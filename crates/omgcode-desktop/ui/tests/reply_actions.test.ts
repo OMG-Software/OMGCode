@@ -812,4 +812,47 @@ describe("prompt and tool call actions", () => {
       node.remove();
     });
   }
+
+  /**
+   * A call's output is in a block that scrolls, and the painter clips such a block to its own box
+   * before it paints the text inside. Calling `fillText` is not enough: a block with an empty or
+   * wrong box would clip every glyph. So the clip is recorded and the text's coordinates checked
+   * against it.
+   */
+  describe("a call's output in the image", () => {
+    function paintCall(blockBox: [number, number, number, number]): string[] {
+      stubRangeRects();
+      const card = callCard() as HTMLDetailsElement;
+      card.open = true;
+      document.body.append(card);
+      const block = card.querySelector(".tool-output") as HTMLElement;
+      // The stylesheet is not loaded here, so give the block the overflow it has on screen.
+      block.style.overflow = "auto";
+      placeAt(card, 90, 0, 400, 200);
+      placeAt(block, ...blockBox);
+      const { context, calls } = recordingContext();
+      paintElement(context, card, { x: 90, y: 0 }, { runs: 1000 });
+      card.remove();
+      return calls;
+    }
+
+    it("is painted inside the clip of its block", () => {
+      // The block is x 0 to 300 and y 40 to 100 in the image; the stub puts text at y 50.
+      const calls = paintCall([90, 40, 300, 60]);
+      const clip = calls.indexOf("rect(0,40,300,60)");
+      expect(clip, "the block is clipped to its own box").toBeGreaterThan(-1);
+      expect(calls[clip + 1]).toBe("clip()");
+      const text = calls.findIndex((c, i) => i > clip && c.startsWith("fillText(main(),"));
+      expect(text, "the output is painted after the clip starts").toBeGreaterThan(clip);
+      const end = calls.findIndex((c, i) => i > clip && c === "restore()");
+      expect(text).toBeLessThan(end);
+      const match = /^fillText\(main\(\),([\d.]+),([\d.]+)\)$/.exec(calls[text] ?? "");
+      const x = Number(match?.[1]);
+      const y = Number(match?.[2]);
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThanOrEqual(300);
+      expect(y).toBeGreaterThanOrEqual(40);
+      expect(y).toBeLessThanOrEqual(100);
+    });
+  });
 });
