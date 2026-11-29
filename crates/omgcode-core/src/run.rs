@@ -142,6 +142,9 @@ pub struct RunReport {
     pub stdout: CapturedText,
     /// Standard error.
     pub stderr: CapturedText,
+    /// The granted folders included in the sandbox at admission.
+    #[serde(skip)]
+    pub(crate) granted_folder_ids: Vec<WorkspaceId>,
     /// Whether the Linux per-run scratch directory was removed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scratch_removed: Option<bool>,
@@ -277,6 +280,7 @@ struct Prepared {
     start: RunStart,
     spec: ProcessSpec,
     confinement: Confinement,
+    granted_folder_ids: Vec<WorkspaceId>,
     scratch: Option<Scratch>,
     /// What each path core listed is for, to name a refused one.
     listed: ListedPaths,
@@ -475,6 +479,7 @@ pub fn run(
                 .map(|o| o.stderr.clone())
                 .unwrap_or_default(),
         ),
+        granted_folder_ids: prepared.granted_folder_ids,
         scratch_removed,
         revoked_because,
     };
@@ -1041,7 +1046,7 @@ fn prepare(
     let mut environment = vec![(OsString::from("PATH"), search_path)];
     let listed_roots = roots.clone();
     let PlatformSetup {
-        confinement,
+        mut confinement,
         scratch,
         support_paths,
         package_cache,
@@ -1064,6 +1069,11 @@ fn prepare(
         }
         environment.push((variable.name().into(), variable.value().into()));
     }
+    // Folders granted to the workspace with `execute` join the sandbox after
+    // every other entry, so the profile roots keep their positions (ADR-0118).
+    let granted = granted_folder_roots(control, request.workspace_id)?;
+    confinement.read_only.extend(granted.read_only);
+    confinement.read_write.extend(granted.read_write);
     let package_cache_root = control.package_cache_root(request.workspace_id).cloned();
     let start = RunStart {
         run_id,
@@ -1107,6 +1117,7 @@ fn prepare(
         roots: listed_roots,
         package_cache,
         workspace,
+        granted_folders: granted.listed,
     };
     Ok(Prepared {
         start,
@@ -1117,6 +1128,7 @@ fn prepare(
             environment,
         },
         confinement,
+        granted_folder_ids: granted.ids,
         scratch,
         listed,
     })
@@ -1140,6 +1152,53 @@ fn current_roots(
             native_form(root.live_path()?)
         })
         .collect()
+}
+
+/// The sandbox paths of the folders granted to a workspace with `execute`
+/// (ADR-0118), as live native paths.
+pub(crate) struct GrantedRoots {
+    /// Folders a command may read and run: `execute` without `write`.
+    pub(crate) read_only: Vec<PathBuf>,
+    /// Folders a command may also change: `execute` with `write`.
+    pub(crate) read_write: Vec<PathBuf>,
+    /// The scope IDs of the folders the command can use.
+    ids: Vec<WorkspaceId>,
+    /// Every listed folder by name, for naming it in a refusal.
+    pub(crate) listed: Vec<(String, PathBuf)>,
+}
+
+/// Recheck and list the workspace's granted folders that a command may use.
+/// A folder without `execute` is for the file tools and adds nothing. A folder
+/// that was moved, replaced, or removed, or that now overlaps application
+/// storage, refuses the run rather than silently dropping access.
+pub(crate) fn granted_folder_roots(
+    control: &ControlStore,
+    workspace_id: WorkspaceId,
+) -> Result<GrantedRoots, RunError> {
+    let mut roots = GrantedRoots {
+        read_only: Vec::new(),
+        read_write: Vec::new(),
+        ids: Vec::new(),
+        listed: Vec::new(),
+    };
+    for folder in control.granted_folders(workspace_id) {
+        let access = folder.access();
+        if !access.execute {
+            continue;
+        }
+        control
+            .check_scope_directory(folder.id())
+            .map_err(|_| RunError::Refused("a granted folder was moved, replaced, or removed"))?;
+        let path = native_form(folder.directory().live_path()?)?;
+        roots.ids.push(folder.id());
+        roots.listed.push((folder.name().to_owned(), path.clone()));
+        if access.write {
+            roots.read_write.push(path);
+        } else {
+            roots.read_only.push(path);
+        }
+    }
+    Ok(roots)
 }
 
 /// Resolve the working directory inside the workspace.
@@ -1669,6 +1728,7 @@ mod tests {
             roots: vec![base.join("system-lambda"), root.clone()],
             package_cache: None,
             workspace: base.join("work-mu"),
+            granted_folders: Vec::new(),
         };
         let run_id = Uuid::new_v4();
         let ungranted = UngrantedPath {

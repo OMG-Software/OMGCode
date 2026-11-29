@@ -113,13 +113,7 @@ pub(super) fn preflight_context(
 /// replays them only under live `model_tools` and `read`, as the runtime
 /// does. Unreadable settings fail closed to the withheld form.
 fn replay_allowed_now(journal: &SessionJournal, data_root: &Path, tools_enabled: bool) -> bool {
-    tools_enabled
-        && tool_replay_allowed(
-            data_root,
-            journal.snapshot().workspace_id,
-            journal.schema_version(),
-        )
-        .unwrap_or(false)
+    tools_enabled && tool_replay_allowed(data_root, journal).unwrap_or(false)
 }
 
 /// The history the next request of this mode would send: the active journal
@@ -176,7 +170,9 @@ pub(crate) struct NextTurnParts {
 /// `instructions` is the composed custom instruction text a turn would send
 /// and `global_bytes` the bytes of it that belong to the global part, never
 /// more than `instructions.len()`. `tools_enabled` is whether the turn would
-/// offer the workspace tools, and `reasoning_effort` the effort the turn
+/// offer the workspace tools, `folder_schema_bytes` what the workspace's
+/// granted folders add to their definitions (ADR-0118), and
+/// `reasoning_effort` the effort the turn
 /// would send, whose field counts as framing. Skills are loaded per turn and
 /// are not counted.
 ///
@@ -189,11 +185,12 @@ pub(crate) fn estimate_next_turn_parts(
     instructions: &str,
     global_bytes: usize,
     tools_enabled: bool,
+    folder_schema_bytes: usize,
     reasoning_effort: Option<ReasoningEffort>,
 ) -> Result<NextTurnParts, AppError> {
     let history = active_history(journal, data_root, tools_enabled);
     let tools = if tools_enabled {
-        TOOL_SCHEMA_ESTIMATE_BYTES
+        TOOL_SCHEMA_ESTIMATE_BYTES.saturating_add(folder_schema_bytes)
     } else {
         0
     };
@@ -380,6 +377,7 @@ mod tests {
             instructions,
             global,
             tools_enabled,
+            0,
             effort,
         )
         .expect("parts");
@@ -446,7 +444,7 @@ mod tests {
     fn a_withheld_summary_is_counted_as_its_notice_and_keeps_every_retained_message() {
         let directory = tempfile::tempdir().expect("data root");
         let journal = journal_with(directory.path(), true, true);
-        let parts = estimate_next_turn_parts(&journal, directory.path(), "", 0, false, None)
+        let parts = estimate_next_turn_parts(&journal, directory.path(), "", 0, false, 0, None)
             .expect("parts");
         let overhead = u64::try_from(MESSAGE_OVERHEAD).expect("overhead");
         let notice =

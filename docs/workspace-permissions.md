@@ -147,6 +147,9 @@ zero-based sequence, UTC timestamp, global revision, and tagged `action`:
 | `package_fetch_finished` | Trusted package-fetch outcome; preserve revision |
 | `package_cache_root_set` | Select one workspace's package cache root; increment revision |
 | `package_cache_root_cleared` | Clear one workspace's package cache root; increment revision |
+| `granted_folder_added` | Grant a workspace one folder outside it, with its name and `read`, `write`, `execute` flags (ADR-0118); increment revision |
+| `granted_folder_access_changed` | Replace the flags of one granted folder; increment revision |
+| `granted_folder_removed` | Remove one granted folder, and its checkpoint record; the folder is left in place; increment revision |
 | `workspace_store_bound` | Create or adopt a workspace's `.OMGCode` checkpoint folder (ADR-0070); preserve revision |
 | `workspace_store_forgotten` | Abandon that folder, which is left in place; preserve revision |
 | `provider_profile_added` | New provider profile; increment revision |
@@ -333,6 +336,60 @@ and `package_cache_root_cleared`. `workspace status` lists selected roots under
 written by 0.23.0 cannot be read by 0.22.0. The
 [execution guide](execution.md#trusted-package-fetch) owns the fetch, exposure,
 and grant rules.
+
+## Granted folders (ADR-0118)
+
+A workspace may be granted folders outside it, for example another project or
+a reference folder. A grant records one existing directory (volume, file
+identifier, and creation time, as a registration does), a name, and three
+independent flags: `read` (the model's read and list tools), `write` (its six
+file-write tools), and `execute` (model commands may use the folder). At least
+one is set, and a workspace holds at most 16. A grant is configuration. It
+authorizes nothing by itself and widens only *where* the workspace's own
+`read`, `write`, and `execute` preferences apply: a call that names a folder
+without the needed flag is denied, and a flag never turns a denied preference
+on. The preference still decides whether a permitted call is denied, asks for
+an approval, or runs ([deny, prompt, or allow](#deny-prompt-or-allow-adr-0063)).
+
+`workspace folder-add <workspace-id> <dir> --revision <n> [--name <name>]
+[--read] [--write] [--execute]` grants a folder. The folder must exist and
+must not be a filesystem or drive root, the home folder or one of its
+ancestors, or application storage. It must not be the workspace, contain it,
+or lie inside it, must not overlap a Claude Code connection's sign-in folder,
+and must not overlap another folder of the same workspace;
+the same folder may be granted to two workspaces. Its own name must pass the
+broker's name rules, which refuse `.OMGCode` and Windows device names. The
+name the model uses is `--name`, or the folder's own name reduced to ASCII
+letters, digits, `-`, `_`, and `.` and made unique in the workspace.
+`folder-set <grant-id> --revision <n> [--read] [--write] [--execute]` replaces
+the flags with exactly those named, `folder-remove <grant-id> --revision <n>`
+removes the grant and leaves the folder and its files, and `folder-list
+<workspace-id>` lists the grants. `workspace status` lists them under
+`granted_folders` and omits the field until one exists. No list of sensitive
+folders is kept: the operator names the folder, and the desktop shows it in a
+native confirmation.
+
+A grant's identifier is also the scope identifier of the file layer. It has
+the shape of a workspace identifier, no workspace has it, and the file broker,
+file audit, approval digests, and checkpoint stores take it where they take a
+workspace identifier ([file access](file-access.md#granted-folders)). The
+approval record and the [model action journal](#model-action-journal) keep the
+owning workspace's identifier; an approval's digest covers the folder, and the
+journal names it in the target as `@<name>/<path>`.
+`execute` adds the folder to the sandbox of a model command, read-only
+without `write` and read-write with it; on Windows that is a recorded
+container grant ([execution](execution.md#granted-folders)). Narrowing
+`execute`, losing `write` while `execute` stays, and removing a folder that had
+`execute` count as a container revocation and stop a running command that held
+the access, as [container grants](#container-grants) do. On Windows, a granted
+folder and an ordinary container grant cannot use the same directory for the
+same workspace. Each new folder container grant records the folder's scope
+ID, and a folder change revokes only the entry it owns. If an older entry has
+no owner and the folder currently has or would gain `execute`, revoke that
+entry with `workspace container-revoke` first. Unregistering a
+workspace drops its granted folders and their checkpoint records; no folder on
+disk is touched. A control journal that holds a granted folder cannot be read
+by a build before 0.80.0.
 
 ## Provider profiles
 

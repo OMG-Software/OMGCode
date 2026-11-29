@@ -1,5 +1,6 @@
 import type {
   ChatBudgets,
+  FolderFlags,
   NewConnectionKind,
   PermissionFlags,
   ProviderKind,
@@ -89,6 +90,15 @@ export interface Actions {
   addWebFetchHost(workspaceId: string, pattern: string): Change;
   /** Removes one host pattern from a workspace's allowlist; Rust confirms natively. */
   removeWebFetchHost(workspaceId: string, pattern: string): Change;
+  /**
+   * Grants the workspace a folder outside it (ADR-0118). Rust opens the folder dialog and a
+   * native confirmation; the window sends the three flags only.
+   */
+  addGrantedFolder(workspaceId: string, flags: FolderFlags): Change;
+  /** Replaces the operations a granted folder allows; Rust confirms a change that adds one. */
+  setGrantedFolderAccess(grantId: string, flags: FolderFlags): Change;
+  /** Removes a granted folder. The folder and its files are not touched. */
+  removeGrantedFolder(grantId: string): Change;
   /** Windows only. Rust opens the folder dialog. */
   grantContainerFolder(workspaceId: string, access: ContainerAccess): Change;
   revokeContainerGrant(grantId: string): Change;
@@ -148,6 +158,8 @@ export interface ViewState {
   instructionDrafts: Map<string, string>;
   /** Typed but unadded web host patterns, by workspace identifier. */
   webHostDrafts: Map<string, string>;
+  /** The operations ticked for the next granted folder, by workspace identifier. */
+  folderDrafts: Map<string, FolderFlags>;
   /** The Advanced section's three add forms, kept until an add succeeds (ADR-0088). */
   executionForms: ExecutionForms;
 }

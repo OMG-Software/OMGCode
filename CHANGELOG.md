@@ -25,6 +25,105 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.80.0 lets an operator grant a workspace folders outside it
+  (ADR-0118, amending ADR-0063, ADR-0070, and ADR-0107). A granted folder
+  records one existing directory, a name, and independent `read`, `write`, and
+  `execute` flags; a workspace holds 16 at most. The workspace's own `read`,
+  `write`, and `execute` preferences still decide whether a call is denied,
+  asks, or runs, and a flag the folder lacks denies the operation. The folder
+  must not be a drive root, the home folder or an ancestor of it, application
+  storage, the workspace or anything containing or inside it, or overlap
+  another folder of the workspace. The trusted CLI gains `workspace
+  folder-add`, `folder-set`, `folder-remove`, and `folder-list`. The
+  `settings` window gains a Granted folders block on each workspace page with
+  Read, Write, and Execute tick boxes (ticking Write ticks Read, because every
+  write tool reads first, and clearing Read or Execute clears Write when both
+  are off; a folder with Execute shows Apply again where the sandbox has
+  permissions to set, to finish a change that failed halfway); Rust opens the
+  native folder dialog and
+  a native confirmation, a request carries no path, adding or ticking
+  confirms, and narrowing or removing does not. Three settings-only commands
+  are added (73 commands, 39 in `settings`). A granted folder is a file-layer
+  scope: the broker, file audit, approvals, action journal, and checkpoint
+  store address it by its own identifier, opened through its parent and
+  checked against its recorded identity and creation time. The model's eight
+  file tools take an optional `folder` name, advertised with its allowed names
+  only when the workspace holds a folder that carries what the tool needs (the
+  read and list tools need `read`, the write tools need `write` and `read`), so
+  a workspace with none sends the same definitions as before. An unknown name
+  or a missing flag is the recoverable `folder_not_granted` or
+  `folder_access_denied`, recorded as refused. Approval digests bind the
+  folder, summaries and the review name it, and the action journal records
+  `@<name>/<path>`. An edit or delete keeps its checkpoint in the folder's own
+  `.OMGCode`. A folder with `execute` joins the command sandbox, read-only or,
+  with `write`, read-write; on Windows it gets a recorded container grant,
+  applied after the folder is recorded and revoked before it changes or goes,
+  and a run refused for lack of it names the folder. Losing `execute`, losing
+  `write` while `execute` stays, and removal count as a container revocation
+  and stop a running command, which the CLI and the desktop wait for even when
+  the change then fails. Widening is recorded before its container grant and
+  narrowing revokes first, only an `active` grant of the wanted level counts as
+  matching, and a failed add revokes the grant it made. On Windows, new folder
+  entries record their owning grant ID, and either add path refuses a directory
+  already used by the other for that workspace. Claude Code sign-in folders
+  and workspace folder grants cannot overlap in either registration order.
+  Saved tool results and summaries that include them replay only while every
+  original folder grant still has `read`. Reusing a folder name does not
+  authorize old results. Command results record the external folder grants
+  available when the sandbox started. Saved command output also requires
+  those grants to retain `execute`. Each model request rechecks its folder
+  access. Only core workspace results supply folder IDs for these checks.
+  File reads check the whole file for the configured server token
+  before any slice. A protected file can return a redacted whole-file result
+  if it fits. Replay restores the call ID on compact errors. The
+  request estimate for tool definitions stays 11 KiB and adds exactly the bytes
+  of the workspace's folder names (`folder_schema_bytes`; 6,002 for 16 names of
+  32 characters). Three new events (`granted_folder_added`,
+  `granted_folder_access_changed`, `granted_folder_removed`) mean a build before
+  0.80.0 cannot open a settings journal that holds a folder. On Windows an edit
+  or delete in a folder whose permissions name an untrusted principal is
+  refused by the broker, as for a workspace; create, rename, directory
+  creation, read, and list work. Removing a folder whose directory was deleted
+  needs the directory again to revoke its container grant. Checked on Windows
+  with the core, CLI, app, desktop, and doc tests (2,378 passed; the run
+  `an_ungranted_package_cache_root_fails_the_run` failed once with `Access is
+  denied` while starting the CLI and passed in two reruns), Clippy, rustfmt,
+  the UI type check, Biome, and 1,007 Vitest tests, with the real broker and
+  real access-control changes on temporary folders. No real model addressed a
+  granted folder and no native dialog was observed. The register now lists
+  ADR-0114.
+- Version 0.79.0 lets the model read a file larger than one tool message in
+  slices (ADR-0114, amending ADR-0026 and ADR-0063). `workspace_read_file`
+  takes an optional `offset`, a byte position from 0 to 1 MiB. `max_bytes`
+  (1 to 15 KiB, default 8 KiB) now limits the text one call returns, not the
+  file; a file over 15 KiB used to be refused and could not be read at all. The
+  core reads the file whole through the unchanged broker, which still refuses
+  one over 1 MiB, and returns the longest slice that starts at `offset`, holds
+  at most `max_bytes`, ends on a character boundary, and fits the 16 KiB tool
+  message once encoded as JSON. The one exception to `max_bytes` is a first
+  character wider than it, which is returned whole so a successful slice that
+  holds text advances; the message limit has no exception, and a first
+  character that cannot fit it is `output_too_large`. A turn now accepts no
+  tool message limit below 128 bytes, and a recoverable refusal whose standard
+  label does not fit the selected limit is sent in a compact fixed form, so a
+  small limit no longer ends the turn. This also fixes a file under 15 KiB that was
+  refused as `output_too_large` because quotes and newlines are longer once
+  escaped. A read of a whole file from its start keeps its result. Any other
+  read adds `offset`, `bytes`, `total_bytes`, `truncated`, `next_offset` while
+  text remains, and the file's `sha256`; the model continues by passing
+  `next_offset` as `offset`. An offset inside a multi-byte character is
+  `offset_not_boundary` and one past the end is `offset_out_of_range`; neither
+  is moved. The runtime does not detect a file that changes between slices; a
+  changed `sha256` shows it to the model. The read approval digest now binds the
+  offset (domain `omgcode-file-read-v2`), so a read approval recorded before this
+  version is stale and the next call records a new one; the approval summary
+  and review show the starting byte when it is above 0. The advertised tool
+  definitions grow by 293 bytes to 10,869, inside the 11 KiB allowance. The
+  `ToolArguments::ReadFile` variant gains `offset`, so it is a minor version.
+  `MAX_FILE_BYTES`, the 16 KiB message bound, and the 256 KiB turn bound are
+  unchanged. One behaviour changes: a read of a file larger than `max_bytes`
+  returns its first slice with `truncated` instead of being refused. Checked with the core, app, and CLI tests and Clippy on Windows,
+  against a scripted model and the real broker; a real model was not run.
 - Version 0.78.0 puts the three copy buttons of a reply, **Copy Markdown**,
   **Copy text**, and **Copy image**, on your prompt and on each tool call card
   (ADR-0117, amending ADR-0068). A prompt has them under its text, in a group

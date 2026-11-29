@@ -141,6 +141,12 @@ const ACTIONS: Omit<Actions, "signInChatGpt" | "signOutChatGpt"> = {
     settingsApi.addWebFetchHost(revision, workspaceId, pattern),
   removeWebFetchHost: (workspaceId, pattern) => (revision) =>
     settingsApi.removeWebFetchHost(revision, workspaceId, pattern),
+  addGrantedFolder: (workspaceId, flags) => (revision) =>
+    settingsApi.addGrantedFolder(revision, workspaceId, flags),
+  setGrantedFolderAccess: (grantId, flags) => (revision) =>
+    settingsApi.setGrantedFolderAccess(revision, grantId, flags),
+  removeGrantedFolder: (grantId) => (revision) =>
+    settingsApi.removeGrantedFolder(revision, grantId),
   grantContainerFolder: (workspaceId, access) => (revision) =>
     settingsApi.grantContainerFolder(revision, workspaceId, access),
   revokeContainerGrant: (grantId) => (revision) =>
@@ -172,6 +178,7 @@ export function startSettings(root: HTMLElement): SettingsApp {
     chatDraft: null,
     instructionDrafts: new Map(),
     webHostDrafts: new Map(),
+    folderDrafts: new Map(),
     executionForms: newExecutionForms(),
   };
   // A change's error stays until the next change starts; a read's failure until a read succeeds.

@@ -571,18 +571,19 @@ impl<'a> FileBroker<'a> {
         // Native setup and audit sync can take time. Recheck the live lease
         // immediately before admitting the target operation; no persisted
         // policy result is reused as an executor permit.
+        // The target may be a granted folder's scope (ADR-0118); translate it
+        // to the owning workspace and the preferences that apply to the scope.
+        let (request, permissions) = self.control.scope_request(&PolicyRequest {
+            session_id: target.session_id,
+            workspace_id: target.workspace_id,
+            operation: permission,
+        });
         let current = crate::policy::evaluate(
             store_id,
             self.control.revision(),
-            self.control
-                .workspace(target.workspace_id)
-                .map(|workspace| workspace.permissions()),
+            permissions,
             binding,
-            &PolicyRequest {
-                session_id: target.session_id,
-                workspace_id: target.workspace_id,
-                operation: permission,
-            },
+            &request,
         );
         if !current.configured_allowed() {
             audit.finish(operation_id, FileOutcome::Failed)?;

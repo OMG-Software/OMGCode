@@ -446,6 +446,42 @@ Rules:
   the reason, `needs_administrator` or `access_unknown`, as `profile-assign`
   does. Runs in that workspace are refused until it has the grant.
 
+## Granted folders
+
+A folder granted to a workspace with `execute` (ADR-0118; [workspace
+settings](workspace-permissions.md#granted-folders-adr-0118)) is part of a
+model command's sandbox. Read and execute travel together in the confinement
+lists, so the flags combine like this: `execute` alone or with `read` makes the
+folder read-only, readable and runnable; `execute` with `write` makes it
+read-write; `read` or `write` without `execute` adds nothing to a command and
+concerns the model's file tools only. The folders follow every other entry in
+the lists, so the toolchain profile roots keep their positions. Core rechecks
+each folder when a run starts and refuses the run, rather than dropping the
+folder, when it was moved, replaced, or removed or now overlaps application
+storage.
+
+On Linux the paths join the Landlock rules. On Windows a command reaches a
+folder only through the workspace container's access-control entry, which core
+records, applies, and revokes through the [container grants](#container-grants)
+mechanism: read-execute for `execute`, read-write when `write` is also set. The
+rule that keeps an ordinary container grant on the workspace, or inside it, does
+not apply to a validated granted folder. The other checks still apply, including
+checks for overlap with application storage or a Claude Code sign-in folder.
+A workspace can have up to 16 granted folders. Each Windows container grant
+for a folder with `execute` counts toward the limit of 32 container grants per
+workspace. That total includes ordinary grants.
+
+An ordinary container grant and a granted folder cannot share the same
+directory for one workspace. Core records a widening before applying
+the native grant, and revokes the owned entry before narrowing or removal.
+A failed add tries to revoke the entry it created and remove the folder record.
+A revocation that fails leaves the folder listed so the removal can run again.
+A run refused because the container lacks the access names the granted folder.
+Reapplying the recorded flags can restore a missing entry. If an older entry
+has no recorded owner, revoke it explicitly before changing or removing the
+folder's command access. Removing a folder whose owned entry still exists
+requires the original directory at its recorded path.
+
 ## Trusted runs
 
 The user chose the C4 options on 2026-11-11; see
@@ -934,8 +970,8 @@ and a tool turn keeps that process for all its rounds.
   holds an active grant for the folder it names. A folder that holds the
   development root, a workspace, or application storage, or is a drive root
   or the home folder or its ancestor, is refused. The sign-in folder must
-  also stay apart from every workspace container grant, every other
-  connection's sign-in folder, and every other connection's program and
+  also stay apart from every workspace container grant, every granted folder,
+  every other connection's sign-in folder, and every other connection's program and
   relay grants, and a new development root, workspace container grant, or
   other connection's program or relay folder may not overlap it. A grant or
   sign-in record whose folder changed is refused until that grant is

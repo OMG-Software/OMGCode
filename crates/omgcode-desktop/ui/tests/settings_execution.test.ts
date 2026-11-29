@@ -46,6 +46,7 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
         host_services: "deny",
         web_fetch: "deny",
         web_fetch_hosts: [],
+        granted_folders: [],
         profiles: [],
         write_tools: {
           edit: "allow",

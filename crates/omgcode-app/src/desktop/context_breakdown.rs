@@ -100,9 +100,12 @@ impl DesktopService {
         let global_bytes = instructions::global_share(&settings.instructions, &workspace_text);
         let mode = tool_mode::select(&inner.data_root, &journal)
             .map_err(|error| DesktopError::from_app(&error))?;
-        let (tools_enabled, tools_reason) = match mode {
-            ToolMode::Enabled { .. } => (true, None),
-            ToolMode::Disabled { reason } => (false, Some(reason)),
+        let (tools_enabled, tools_reason, folder_schema_bytes) = match mode {
+            ToolMode::Enabled {
+                folder_schema_bytes,
+                ..
+            } => (true, None, folder_schema_bytes),
+            ToolMode::Disabled { reason } => (false, Some(reason), 0),
         };
         // The effort the composer sends with the next turn is the one the
         // session records; an unreadable choices file records none.
@@ -116,6 +119,7 @@ impl DesktopService {
             &composed,
             global_bytes,
             tools_enabled,
+            folder_schema_bytes,
             reasoning_effort,
         )
         .map_err(|error| DesktopError::from_app(&error))?;

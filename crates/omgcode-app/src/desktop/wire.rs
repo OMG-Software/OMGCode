@@ -963,6 +963,9 @@ pub struct WorkspaceSettingsView {
     /// the order added. Configuration only: it grants nothing while
     /// `web_fetch` is `deny`.
     pub web_fetch_hosts: Vec<String>,
+    /// The folders outside the workspace that it may use (ADR-0118), in the
+    /// order granted, at most 16. Configuration only.
+    pub granted_folders: Vec<GrantedFolderView>,
     /// Per-tool limits on the five model file-write tools.
     pub write_tools: WriteToolAccess,
     /// The names of the toolchain profiles assigned to the workspace, in the
@@ -979,6 +982,25 @@ pub struct WorkspaceSettingsView {
     /// `None` when the saved global text cannot be read now, so the room is
     /// unknown and a save of non-empty text is refused.
     pub instructions_max_bytes: Option<usize>,
+}
+
+/// One folder outside a workspace that the operator granted to it, as the
+/// `settings` window shows it (ADR-0118). Display text and flags only: the
+/// window never receives a path to send back.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct GrantedFolderView {
+    /// The grant's identifier, which a change names it by.
+    pub id: Uuid,
+    /// The short name the model addresses the folder by (display-safe).
+    pub name: String,
+    /// Display-safe folder text. For people to read; never a path to reopen.
+    pub folder_display: String,
+    /// The model may read and list files in the folder.
+    pub read: bool,
+    /// The model may create, edit, rename, and delete files in the folder.
+    pub write: bool,
+    /// Model commands may use the folder.
+    pub execute: bool,
 }
 
 /// Arguments of a settings change that names only the expected revision

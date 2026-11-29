@@ -426,6 +426,11 @@ fn the_server_token_in_a_workspace_file_is_redacted_before_the_journal_and_model
     .expect("write file with the token");
     let server = SequenceServer::start(vec![
         tool_call(
+            "partial",
+            "workspace_read_file",
+            &json!({"path": "secret.txt", "max_bytes": 15}),
+        ),
+        tool_call(
             "call-1",
             "workspace_read_file",
             &json!({"path": "secret.txt"}),
@@ -449,9 +454,13 @@ fn the_server_token_in_a_workspace_file_is_redacted_before_the_journal_and_model
     let requests = server.finish();
 
     assert_success(&output);
-    assert_eq!(json_output(&output)["model_tools"]["tool_calls"], 1);
+    assert_eq!(json_output(&output)["model_tools"]["tool_calls"], 2);
     assert!(!String::from_utf8_lossy(&output.stdout).contains(TOKEN));
-    let tool_text = user_texts(&requests[1])
+    assert!(user_texts(&requests[1]).iter().any(|text| {
+        text.starts_with("Tool error [call partial")
+            && text.contains("file_contains_protected_text")
+    }));
+    let tool_text = user_texts(&requests[2])
         .into_iter()
         .find(|text| text.starts_with("Tool result [call call-1"))
         .expect("tool result sent to the model");
@@ -766,6 +775,7 @@ fn an_approved_model_command_runs_successfully_through_the_trusted_runner() {
         result.contains("\"status\":\"executed\""),
         "the model must receive the executed result: {result}"
     );
+    assert!(result.contains("\"command_folder_ids\":[]"), "{result}");
     let expected_stdout = if cfg!(windows) {
         "\"stdout\":\"approved\\r\\n\""
     } else {

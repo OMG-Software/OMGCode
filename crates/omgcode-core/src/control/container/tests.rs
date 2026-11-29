@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::super::{Action, ControlError, ControlStore, MAX_BYTES};
+use super::super::{Action, ControlError, ControlStore, FolderAccess, MAX_BYTES, folders};
 use super::*;
 use crate::policy::Access;
 
@@ -65,6 +65,7 @@ fn grant_for(
         sid: "S-1-15-2-1-2-3-4-5-6-7".to_owned(),
         directory: DirectoryRecord::capture(path).expect("directory"),
         access,
+        folder_id: None,
     }
 }
 
@@ -168,6 +169,94 @@ fn replay_refuses_inconsistent_grant_records() {
         "revocation requested twice"
     );
     apply(&mut state, &Action::ContainerGrantRevoked { grant_id: id }).expect("revoked");
+    assert!(state.container_grants.is_empty());
+}
+
+#[test]
+fn legacy_external_read_write_replay_requires_write_and_execute() {
+    let scene = Scene::new();
+    let (mut store, workspace) = scene.store();
+    let folder = store
+        .add_granted_folder(
+            workspace,
+            &scene.toolchain,
+            None,
+            FolderAccess::new(true, false, false),
+            store.revision(),
+        )
+        .expect("folder without native grant");
+    let grant = grant_for(workspace, &scene.toolchain, ContainerGrantAccess::ReadWrite);
+    let requested = Action::ContainerGrantRequested { grant };
+    for (write, execute) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut state = store.snapshot().clone();
+        folders::apply(
+            &mut state,
+            &Action::GrantedFolderAccessChanged {
+                grant_id: folder.id(),
+                access: FolderAccess::new(true, write, execute),
+            },
+        )
+        .expect("folder access change");
+        let result = apply(&mut state, &requested);
+        if write && execute {
+            result.expect("legacy request for recorded command access");
+            assert_eq!(state.container_grants.len(), 1);
+        } else {
+            assert!(matches!(result, Err(ControlError::Invalid(_))));
+            assert!(state.container_grants.is_empty());
+        }
+    }
+}
+
+#[test]
+fn replay_removes_a_folder_only_after_its_owned_container_grant_is_revoked() {
+    let scene = Scene::new();
+    let (mut store, workspace) = scene.store();
+    let folder = store
+        .add_granted_folder(
+            workspace,
+            &scene.toolchain,
+            None,
+            FolderAccess::new(true, false, false),
+            store.revision(),
+        )
+        .expect("folder without native grant");
+    let mut state = store.snapshot().clone();
+    folders::apply(
+        &mut state,
+        &Action::GrantedFolderAccessChanged {
+            grant_id: folder.id(),
+            access: FolderAccess::new(true, false, true),
+        },
+    )
+    .expect("record execute before the container grant");
+    let mut grant = grant_for(
+        workspace,
+        &scene.toolchain,
+        ContainerGrantAccess::ReadExecute,
+    );
+    grant.folder_id = Some(*folder.id().as_uuid());
+    let grant_id = grant.id;
+    apply(&mut state, &Action::ContainerGrantRequested { grant }).expect("request grant");
+
+    let remove_folder = Action::GrantedFolderRemoved {
+        grant_id: folder.id(),
+    };
+    for action in [
+        Action::ContainerGrantApplied { grant_id },
+        Action::ContainerRevokeRequested { grant_id },
+        Action::ContainerGrantRevoked { grant_id },
+    ] {
+        assert!(matches!(
+            folders::apply(&mut state, &remove_folder),
+            Err(ControlError::Invalid(_))
+        ));
+        assert_eq!(state.granted_folders.len(), 1);
+        assert_eq!(state.container_grants.len(), 1);
+        apply(&mut state, &action).expect("grant transition");
+    }
+    folders::apply(&mut state, &remove_folder).expect("remove after revocation");
+    assert!(state.granted_folders.is_empty());
     assert!(state.container_grants.is_empty());
 }
 

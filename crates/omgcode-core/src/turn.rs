@@ -8,7 +8,9 @@
 //! never authorize an edit or a command by themselves; each needs a trusted
 //! single-use approval bound to the live request. One network tool,
 //! `web_fetch`, sends one HTTPS GET from this process behind its own
-//! preference, host allowlist, and approval (ADR-0098).
+//! preference, host allowlist, and approval (ADR-0098). The read, list, and
+//! file-write tools can name a folder granted to the workspace instead of the
+//! workspace itself (ADR-0118); see `granted_folder`.
 
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -19,6 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use omgcode_platform::broker::MAX_FILE_BYTES as MAX_READ_FILE_BYTES;
 use omgcode_platform::broker::{is_missing_entry, is_oversize_entry};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -52,6 +55,11 @@ use crate::web_fetch::{
 };
 
 mod approval_wait;
+mod granted_folder;
+pub use granted_folder::{
+    SavedFolders, advertise_folders, folder_schema_bytes, replay_authorized, saved_result_folders,
+};
+mod read_slice;
 mod review;
 
 pub use approval_wait::{ApprovalWaitSlot, AwaitedCall, WaitObserver};
@@ -72,8 +80,11 @@ pub use review::{
 /// toolchain profiles in `workspace_run_command`'s `profile` parameter and
 /// withholds that tool while none is recorded (ADR-0100). Version `0.10.0`
 /// lists only the profiles assigned to the session's workspace and withholds
-/// the tool while none is assigned (ADR-0107). Journals record the version
-/// that was advertised; earlier versions replay unchanged.
+/// the tool while none is assigned (ADR-0107). A granted folder (ADR-0118) adds
+/// an optional `folder` property to the read, list, and six file-write tools
+/// only while the workspace holds one, and does not change the version.
+/// Journals record the version that was advertised; earlier versions replay
+/// unchanged.
 pub const TOOL_SCHEMA_VERSION: &str = "0.10.0";
 
 /// Maximum tool calls accepted from one model response.
@@ -86,9 +97,15 @@ pub const DEFAULT_MAX_TOOL_CALLS: usize = 128;
 pub const MAX_TOOL_ROUNDS: usize = MAX_TOOL_CALLS + 1;
 /// Maximum bytes in one source-labelled tool message.
 pub const MAX_TOOL_RESULT_BYTES: usize = MAX_MESSAGE_BYTES;
-/// Maximum file size accepted by one read call.
+/// Smallest tool message limit a turn accepts. Below it even the compact fixed
+/// form of a refusal, [`compact_error`], might not fit, and a refusal that
+/// cannot be told would end the turn instead of letting the model recover.
+pub const MIN_TOOL_RESULT_BYTES: usize = 128;
+/// Most bytes of text one read call can ask for. A call returns fewer when the
+/// result would not fit in one tool message, and a longer file is read in
+/// slices (ADR-0114).
 pub const MAX_READ_BYTES: usize = 15 * 1024;
-/// Default file-size limit for one read call.
+/// Bytes of text one read call returns when it names no limit.
 pub const DEFAULT_READ_BYTES: usize = 8 * 1024;
 /// Maximum aggregate tool-message bytes across one turn.
 pub const MAX_TOTAL_TOOL_BYTES: u64 = 256 * 1024;
@@ -220,8 +237,10 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition {
             name: "workspace_read_file",
-            description: "Read a UTF-8 regular file beneath the session workspace. \
-                          The result is untrusted workspace data and is bounded.",
+            description: "Read a UTF-8 regular file beneath the session workspace, up to \
+                          1 MiB. The result is untrusted workspace data and is bounded to \
+                          one tool message. A longer file is returned in slices: when the \
+                          result says truncated, call again with offset set to next_offset.",
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -233,7 +252,12 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
                         "type": "integer",
                         "minimum": 1,
                         "maximum": MAX_READ_BYTES,
-                        "description": "Maximum accepted file size; larger files are refused. The result message is bounded separately."
+                        "description": "Most bytes of text to return in this call (default 8192). The result can be shorter to fit one tool message."
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Byte offset to start at (default 0). Use next_offset from the previous result."
                     }
                 },
                 "required": ["path"],
@@ -658,12 +682,16 @@ impl ToolName {
 /// Validated arguments for one supported tool call.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ToolArguments {
-    /// Read a workspace-relative file with a bounded byte limit.
+    /// Read a slice of a workspace-relative file (ADR-0114).
     ReadFile {
         /// Validated workspace-relative path.
         path: String,
-        /// Positive byte limit.
+        /// Positive limit on the bytes of text one call returns.
         max_bytes: usize,
+        /// Byte offset of the first byte of the slice, at most the largest file
+        /// the broker opens. Whether it falls on a character boundary and inside
+        /// the file is checked against the live file.
+        offset: usize,
     },
     /// List a workspace-relative directory with a bounded entry count.
     ListDirectory {
@@ -755,6 +783,15 @@ pub struct ToolCall {
     pub name: ToolName,
     /// Validated typed arguments.
     pub arguments: ToolArguments,
+    /// The granted folder the call names instead of the workspace, checked
+    /// only for its shape here (ADR-0118). Dispatch resolves the name against
+    /// the live settings; parsing grants nothing. Only the read, list, and six
+    /// file-write tools accept it.
+    pub folder: Option<String>,
+    /// The scope the named folder resolved to at dispatch, set only then. Results
+    /// carry it, so saved data stays bound to that grant and not to a name that a
+    /// later grant could reuse (ADR-0118).
+    folder_scope: Option<WorkspaceId>,
     arguments_json: String,
 }
 
@@ -825,12 +862,25 @@ impl ToolCall {
         let arguments_object = arguments_value
             .as_object()
             .ok_or(ToolCallError::InvalidArguments)?;
+        // Only a file tool may name a granted folder; for the other two the
+        // key stays an unknown argument. The value is checked here, and the
+        // per-tool loops below skip the key.
+        let folder = if granted_folder::need_of(name).is_some() {
+            arguments_object
+                .get("folder")
+                .map(granted_folder::parse_name)
+                .transpose()?
+        } else {
+            None
+        };
         let arguments = match name {
             ToolName::ReadFile => {
                 let mut path = None;
                 let mut max_bytes = DEFAULT_READ_BYTES;
+                let mut offset = 0;
                 for (key, value) in arguments_object {
                     match key.as_str() {
+                        "folder" => {}
                         "path" => {
                             path = Some(value.as_str().ok_or(ToolCallError::InvalidArguments)?);
                         }
@@ -843,6 +893,17 @@ impl ToolCall {
                             }
                             max_bytes = number;
                         }
+                        "offset" => {
+                            let number = value.as_u64().ok_or(ToolCallError::InvalidArguments)?;
+                            let number = usize::try_from(number)
+                                .map_err(|_| ToolCallError::InvalidArguments)?;
+                            // No file the tool opens is longer, so a larger
+                            // offset is a mistake, not a position.
+                            if number > MAX_READ_FILE_BYTES {
+                                return Err(ToolCallError::InvalidArguments);
+                            }
+                            offset = number;
+                        }
                         _ => return Err(ToolCallError::InvalidArguments),
                     }
                 }
@@ -851,6 +912,7 @@ impl ToolCall {
                 ToolArguments::ReadFile {
                     path: path.to_owned(),
                     max_bytes,
+                    offset,
                 }
             }
             ToolName::ListDirectory => {
@@ -858,6 +920,7 @@ impl ToolCall {
                 let mut max_entries = DEFAULT_LIST_ENTRIES;
                 for (key, value) in arguments_object {
                     match key.as_str() {
+                        "folder" => {}
                         "path" => {
                             path = Some(value.as_str().ok_or(ToolCallError::InvalidArguments)?);
                         }
@@ -887,6 +950,7 @@ impl ToolCall {
                 for (key, value) in arguments_object {
                     let text = value.as_str().ok_or(ToolCallError::InvalidArguments)?;
                     match key.as_str() {
+                        "folder" => {}
                         "path" => path = Some(text),
                         "old_text" => old_text = Some(text),
                         "new_text" => new_text = Some(text),
@@ -911,6 +975,7 @@ impl ToolCall {
                 let mut edits = None;
                 for (key, value) in arguments_object {
                     match key.as_str() {
+                        "folder" => {}
                         "path" => {
                             path = Some(value.as_str().ok_or(ToolCallError::InvalidArguments)?);
                         }
@@ -942,6 +1007,7 @@ impl ToolCall {
                 for (key, value) in arguments_object {
                     let text = value.as_str().ok_or(ToolCallError::InvalidArguments)?;
                     match key.as_str() {
+                        "folder" => {}
                         "path" => path = Some(text),
                         "content" => content = Some(text),
                         _ => return Err(ToolCallError::InvalidArguments),
@@ -960,6 +1026,7 @@ impl ToolCall {
                 for (key, value) in arguments_object {
                     let text = value.as_str().ok_or(ToolCallError::InvalidArguments)?;
                     match key.as_str() {
+                        "folder" => {}
                         "path" => path = Some(text),
                         _ => return Err(ToolCallError::InvalidArguments),
                     }
@@ -976,6 +1043,7 @@ impl ToolCall {
                 for (key, value) in arguments_object {
                     let text = value.as_str().ok_or(ToolCallError::InvalidArguments)?;
                     match key.as_str() {
+                        "folder" => {}
                         "from" => from = Some(text),
                         "to" => to = Some(text),
                         _ => return Err(ToolCallError::InvalidArguments),
@@ -995,6 +1063,7 @@ impl ToolCall {
                 for (key, value) in arguments_object {
                     let text = value.as_str().ok_or(ToolCallError::InvalidArguments)?;
                     match key.as_str() {
+                        "folder" => {}
                         "path" => path = Some(text),
                         _ => return Err(ToolCallError::InvalidArguments),
                     }
@@ -1076,8 +1145,18 @@ impl ToolCall {
             call_id: call_id.to_owned(),
             name,
             arguments,
+            folder,
+            folder_scope: None,
             arguments_json: arguments_json.to_owned(),
         })
+    }
+
+    /// The same call with the scope its folder resolved to, for dispatch.
+    fn in_scope(&self, scope: WorkspaceId) -> Self {
+        Self {
+            folder_scope: Some(scope),
+            ..self.clone()
+        }
     }
 
     /// Parse the arguments of a `web_fetch` call. The URL is checked later,
@@ -1271,7 +1350,7 @@ impl TurnLimits {
         if !(1..=MAX_TOOL_ROUNDS).contains(&self.max_rounds)
             || !(1..=MAX_TOOL_CALLS_PER_ROUND).contains(&self.max_calls_per_round)
             || !(1..=MAX_TOOL_CALLS).contains(&self.max_tool_calls)
-            || !(1..=MAX_TOOL_RESULT_BYTES).contains(&self.max_result_bytes)
+            || !(MIN_TOOL_RESULT_BYTES..=MAX_TOOL_RESULT_BYTES).contains(&self.max_result_bytes)
             || self.max_total_tool_bytes < u64::try_from(self.max_result_bytes).unwrap_or(u64::MAX)
             || self.max_total_tool_bytes > MAX_TOTAL_TOOL_BYTES
             || self.deadline > MAX_TURN_DEADLINE
@@ -1357,6 +1436,9 @@ pub enum TurnError {
     /// or its recorded digest changed. Nothing further was dispatched.
     #[error("a selected skill was withdrawn")]
     SkillWithdrawn,
+    /// A folder that supplied results in this turn is no longer authorized.
+    #[error("access to a folder needed for the next model request was withdrawn")]
+    FolderAccessWithdrawn,
     /// Current policy or native checks denied the tool operation.
     #[error("tool operation denied: {0}")]
     ToolDenied(#[source] Box<FileError>),
@@ -1405,11 +1487,13 @@ pub struct TurnReport {
 }
 
 /// Text sent in place of a saved tool result whose replay is not authorized.
-pub const WITHHELD_TOOL_RESULT: &str = "Tool result withheld [source omgcode_runtime]: current workspace settings do not allow model file reads, so this earlier workspace data is not sent again.";
+pub const WITHHELD_TOOL_RESULT: &str = "Tool result withheld [source omgcode_runtime]: the runtime could not verify current access to this earlier tool result.";
 
 /// Text sent in place of a compaction summary built from saved tool results
 /// when live settings do not authorize replaying those results.
-pub const WITHHELD_COMPACTION_SUMMARY: &str = "Compacted earlier context withheld [source omgcode_runtime]: the summary was built from earlier workspace tool results, and current workspace settings do not allow model file reads, so it is not sent again.";
+pub const WITHHELD_COMPACTION_SUMMARY: &str = "Compacted earlier context withheld [source omgcode_runtime]: the runtime could not verify current access to the tool results used in this summary.";
+
+const COMPACT_TOOL_ERROR_PREFIX: &str = "Tool error [source core_observed]: ";
 
 /// Map a journal's active context (summary plus retained messages) to history.
 ///
@@ -1461,10 +1545,18 @@ pub fn replay_history(
                 role: ConversationRole::Assistant,
                 content: message.text.clone(),
             },
-            // Stored tool text is already source-labelled untrusted data.
+            // A compact error omits its call ID to fit the live tool budget.
             MessageRole::Tool if tool_results_allowed => ConversationMessage {
                 role: ConversationRole::User,
-                content: message.text.clone(),
+                content: match (
+                    message.call_id.as_deref(),
+                    message.text.strip_prefix(COMPACT_TOOL_ERROR_PREFIX),
+                ) {
+                    (Some(call_id), Some(code)) => {
+                        format!("Tool error [call {call_id}; source core_observed]: {code}")
+                    }
+                    _ => message.text.clone(),
+                },
             },
             MessageRole::Tool => {
                 withheld = withheld.saturating_add(1);
@@ -1492,6 +1584,7 @@ pub struct TurnRuntime<'a> {
     limits: TurnLimits,
     cancel: CancelToken,
     tool_text_filter: Option<&'a dyn Fn(&str) -> String>,
+    file_text_guard: Option<&'a dyn Fn(&str) -> bool>,
     skills: Vec<SkillPrompt>,
     approval_wait: Option<ApprovalWaitSlot>,
     /// The network boundary of `web_fetch`. The runtime holds one shared
@@ -1528,6 +1621,7 @@ impl<'a> TurnRuntime<'a> {
             limits,
             cancel: CancelToken::new(),
             tool_text_filter: None,
+            file_text_guard: None,
             skills: Vec::new(),
             approval_wait: None,
             web_fetcher: Arc::new(HttpsFetcher::new()),
@@ -1557,6 +1651,14 @@ impl<'a> TurnRuntime<'a> {
     #[must_use]
     pub fn with_tool_text_filter(mut self, filter: &'a dyn Fn(&str) -> String) -> Self {
         self.tool_text_filter = Some(filter);
+        self
+    }
+
+    /// Require the complete decoded file to pass `guard` before returning any read slice.
+    /// The caller supplies this check for known secrets that could cross slice boundaries.
+    #[must_use]
+    pub fn with_file_text_guard(mut self, guard: &'a dyn Fn(&str) -> bool) -> Self {
+        self.file_text_guard = Some(guard);
         self
     }
 
@@ -1635,13 +1737,25 @@ impl<'a> TurnRuntime<'a> {
         // One settings snapshot selects the advertised tools; every call
         // rechecks the live preferences before dispatch.
         let mut tools = tool_definitions();
-        if let Some((permissions, profiles)) = self.tool_settings() {
+        if let Some(settings) = self.tool_settings() {
+            let ToolSettings {
+                permissions,
+                profiles,
+                folders,
+            } = settings;
+            // The same snapshot decides which granted folders the file tools
+            // name. With none, every definition is unchanged (ADR-0118).
+            for definition in &mut tools {
+                granted_folder::advertise(definition, &folders);
+            }
             let directories_offered = permissions
                 .model_write(WriteTool::CreateDirectory)
                 .permits();
             for tool in WriteTool::ALL {
                 if permissions.model_write(tool).permits() {
-                    tools.push(write_tool_definition(tool, directories_offered));
+                    let mut definition = write_tool_definition(tool, directories_offered);
+                    granted_folder::advertise(&mut definition, &folders);
+                    tools.push(definition);
                 }
             }
             // Every command names a profile, so with none recorded for this
@@ -1678,8 +1792,13 @@ impl<'a> TurnRuntime<'a> {
         // Active context is the compaction summary plus retained messages.
         // Saved tool results, and summaries built from them, are replayed only
         // under live read authority.
-        let (mut history, withheld_tool_results) =
-            replay_active(self.journal, self.tool_replay_allowed());
+        let mut replayed_folders = saved_result_folders(&self.journal.snapshot().messages);
+        let replay_allowed = self.tool_replay_allowed(&replayed_folders);
+        let (mut history, withheld_tool_results) = replay_active(self.journal, replay_allowed);
+        if !replay_allowed {
+            replayed_folders = SavedFolders::default();
+        }
+        let mut current_folders = SavedFolders::default();
         history.push(ConversationMessage {
             role: ConversationRole::User,
             content: user_text.to_owned(),
@@ -1740,6 +1859,9 @@ impl<'a> TurnRuntime<'a> {
                         return Err(self.abort(request_id, "prompt_limit", error.into()));
                     }
                 };
+            if !self.folder_results_current(&replayed_folders, &current_folders) {
+                return Err(self.abort_for(request_id, TurnError::FolderAccessWithdrawn));
+            }
             let reply = match model.complete(ToolModelRequest {
                 messages: &messages,
                 tools: &tools,
@@ -1898,6 +2020,8 @@ impl<'a> TurnRuntime<'a> {
                     cancel: self.cancel.clone(),
                     skills: &self.skills,
                     approval_wait: self.approval_wait.as_ref(),
+                    file_text_guard: self.file_text_guard,
+                    tool_text_filter: self.tool_text_filter,
                     fetcher: self.web_fetcher.as_ref(),
                     web_content: &web_content,
                 };
@@ -1915,12 +2039,29 @@ impl<'a> TurnRuntime<'a> {
                 // Time spent waiting for the operator is not the turn's own.
                 deadline = deadline.checked_add(execution.waited).unwrap_or(deadline);
                 if let Some(filter) = self.tool_text_filter {
-                    execution.text = filter(&execution.text);
+                    let filtered = filter(&execution.text);
+                    execution.text =
+                        if granted_folder::retains_result_scope(&execution.text, &filtered) {
+                            filtered
+                        } else {
+                            filter(granted_folder::WITHHELD_SCOPE_RESULT)
+                        };
                 }
                 let message_limit = self.limits.max_result_bytes.min(MAX_MESSAGE_BYTES);
                 if execution.text.len() > message_limit {
-                    let error = TurnError::Limit(TurnLimit::ResultBytes);
-                    return Err(self.abort_for(request_id, error));
+                    // A refusal or failure can always be told briefly, so a small
+                    // limit that the standard labelled error does not fit leaves
+                    // the model a recoverable result. Anything else that does not
+                    // fit ends the turn.
+                    match execution.code {
+                        Some(code) if compact_error(code).len() <= message_limit => {
+                            execution.text = compact_error(code);
+                        }
+                        _ => {
+                            let error = TurnError::Limit(TurnLimit::ResultBytes);
+                            return Err(self.abort_for(request_id, error));
+                        }
+                    }
                 }
                 let text_bytes = match u64::try_from(execution.text.len()) {
                     Ok(bytes) => bytes,
@@ -1943,6 +2084,7 @@ impl<'a> TurnRuntime<'a> {
                 {
                     return Err(self.abort(request_id, "persistence", error.into()));
                 }
+                current_folders.add_result(&execution.text);
                 // The result carries the call it answers, so a provider that
                 // pairs calls with outputs can send both (ADR-0097). Only the
                 // call parsed, recorded, and dispatched above is attached.
@@ -2015,30 +2157,51 @@ impl<'a> TurnRuntime<'a> {
 
     /// Report whether live settings let the model see saved tool results.
     ///
-    /// It needs the session workspace's `model_tools` and `read` preferences.
-    /// Any settings failure withholds them. The settings lock is released
-    /// before the first model request.
-    fn tool_replay_allowed(&self) -> bool {
-        self.workspace_permissions()
-            .is_some_and(|permissions| permissions.model_read().permits())
-    }
-
-    /// Read the workspace's current preferences, releasing the settings lock.
-    fn workspace_permissions(&self) -> Option<PermissionSet> {
-        self.tool_settings().map(|(permissions, _)| permissions)
-    }
-
-    /// Read the workspace's current preferences and the toolchain profiles a
-    /// command may name on this platform from one settings snapshot,
-    /// releasing the settings lock. Any settings failure returns `None`.
-    fn tool_settings(&self) -> Option<(PermissionSet, Vec<String>)> {
+    /// It needs the session workspace's `model_tools` and `read` preferences,
+    /// and every granted folder that a saved result names to be readable
+    /// still (ADR-0118). Any settings failure withholds them. The settings
+    /// lock is released before the first model request.
+    fn tool_replay_allowed(&self, folders: &SavedFolders) -> bool {
         match open_control(self.data_directory) {
-            Ok(Some(control)) => control.workspace(self.workspace_id).map(|workspace| {
-                (
-                    workspace.permissions(),
-                    platform_profile_names(&control, self.workspace_id),
-                )
-            }),
+            Ok(Some(control)) => {
+                granted_folder::replay_authorized(&control, self.workspace_id, folders)
+            }
+            Ok(None) | Err(_) => false,
+        }
+    }
+
+    /// Check the folder data in the outgoing history against one live settings snapshot.
+    fn folder_results_current(&self, saved: &SavedFolders, current: &SavedFolders) -> bool {
+        if saved.is_empty() && current.is_empty() {
+            return true;
+        }
+        let Ok(Some(control)) = open_control(self.data_directory) else {
+            return false;
+        };
+        (saved.is_empty() || granted_folder::replay_authorized(&control, self.workspace_id, saved))
+            && (current.is_empty()
+                || granted_folder::live_result_folders_authorized(
+                    &control,
+                    self.workspace_id,
+                    current,
+                ))
+    }
+
+    /// Read the workspace's current preferences, the toolchain profiles a
+    /// command may name on this platform, and the folders granted to the
+    /// workspace from one settings snapshot, releasing the settings lock. Any
+    /// settings failure returns `None`.
+    fn tool_settings(&self) -> Option<ToolSettings> {
+        match open_control(self.data_directory) {
+            Ok(Some(control)) => {
+                control
+                    .workspace(self.workspace_id)
+                    .map(|workspace| ToolSettings {
+                        permissions: workspace.permissions(),
+                        profiles: platform_profile_names(&control, self.workspace_id),
+                        folders: granted_folder::granted(&control, self.workspace_id),
+                    })
+            }
             Ok(None) | Err(_) => None,
         }
     }
@@ -2089,6 +2252,7 @@ impl<'a> TurnRuntime<'a> {
             TurnError::Model(_) => "model_error",
             TurnError::Prompt(_) => "prompt_limit",
             TurnError::SkillWithdrawn => "skill_withdrawn",
+            TurnError::FolderAccessWithdrawn => "folder_access_withdrawn",
             TurnError::ToolDenied(_) => "tool_denied",
             TurnError::ToolFailed(_) => "tool_failed",
             TurnError::AuditUnavailable(_) => "audit_unavailable",
@@ -2097,6 +2261,16 @@ impl<'a> TurnRuntime<'a> {
         };
         self.abort(request_id, code, error)
     }
+}
+
+/// What one settings snapshot says about the tools a turn offers.
+struct ToolSettings {
+    /// The workspace's own preferences.
+    permissions: PermissionSet,
+    /// The toolchain profiles a command may name on this platform.
+    profiles: Vec<String>,
+    /// The folders granted to the workspace, with their flags (ADR-0118).
+    folders: Vec<granted_folder::GrantedName>,
 }
 
 /// The definition offered for one model file-write tool. The create and
@@ -2156,46 +2330,67 @@ fn open_control(data_directory: &Path) -> Result<Option<ControlStore>, ControlEr
 }
 
 /// Domain tag for read and list approval digests (ADR-0063).
-const READ_DIGEST_DOMAIN: &[u8] = b"omgcode-file-read-v1";
+const READ_DIGEST_DOMAIN: &[u8] = b"omgcode-file-read-v2";
 
 /// One model read or list call, as its approval digest binds it.
 ///
-/// The digest covers the session, workspace, tool, normalized path, and the
-/// limit the model asked for. It binds no file state: a read changes nothing,
-/// and the operator approves reading that path, not particular bytes.
+/// The digest covers the session, scope, tool, normalized path, the
+/// limit the model asked for, and for a read the offset it started at. It binds
+/// no file state: a read changes nothing, and the operator approves reading
+/// that path, not particular bytes. The scope is the workspace, or the
+/// identifier of the granted folder the call names (ADR-0118), so a path in a
+/// folder never shares a digest with the same path in the workspace.
 pub(super) struct ReadRequest {
     pub(super) list: bool,
     pub(super) path: String,
     pub(super) limit: usize,
+    /// First byte of a read slice. Always `0` for a listing.
+    pub(super) offset: usize,
+    /// The granted folder the call names, for the summary and the review.
+    pub(super) folder: Option<String>,
 }
 
 impl ReadRequest {
     pub(super) fn of(call: &ToolCall) -> Option<Self> {
         match &call.arguments {
-            ToolArguments::ReadFile { path, max_bytes } => Some(Self {
+            ToolArguments::ReadFile {
+                path,
+                max_bytes,
+                offset,
+            } => Some(Self {
                 list: false,
                 path: normalized_path(path),
                 limit: *max_bytes,
+                offset: *offset,
+                folder: call.folder.clone(),
             }),
             ToolArguments::ListDirectory { path, max_entries } => Some(Self {
                 list: true,
                 path: normalized_path(path),
                 limit: *max_entries,
+                offset: 0,
+                folder: call.folder.clone(),
             }),
             _ => None,
         }
     }
 
-    pub(super) fn digest(&self, session_id: Uuid, workspace_id: WorkspaceId) -> String {
+    /// The approval digest. `scope_id` is the workspace's identifier, or the
+    /// granted folder's when the call names one.
+    pub(super) fn digest(&self, session_id: Uuid, scope_id: WorkspaceId) -> String {
         let mut bytes = Vec::new();
         push_field(&mut bytes, READ_DIGEST_DOMAIN);
         push_field(&mut bytes, session_id.as_bytes());
-        push_field(&mut bytes, workspace_id.as_uuid().as_bytes());
+        push_field(&mut bytes, scope_id.as_uuid().as_bytes());
         push_field(&mut bytes, if self.list { b"list" } else { b"read" });
         push_field(&mut bytes, self.path.as_bytes());
         push_field(
             &mut bytes,
             &u64::try_from(self.limit).unwrap_or(u64::MAX).to_le_bytes(),
+        );
+        push_field(
+            &mut bytes,
+            &u64::try_from(self.offset).unwrap_or(u64::MAX).to_le_bytes(),
         );
         sha256_hex(&bytes)
     }
@@ -2236,7 +2431,17 @@ impl ReadRequest {
         } else {
             &self.path
         };
-        bounded_path_summary(prefix, path, &format!(": up to {} {unit}", self.limit))
+        let from = if self.offset > 0 {
+            format!(" from byte {}", self.offset)
+        } else {
+            String::new()
+        };
+        scoped_path_summary(
+            prefix,
+            path,
+            self.folder.as_deref(),
+            &format!(": up to {} {unit}{from}", self.limit),
+        )
     }
 }
 
@@ -2276,8 +2481,21 @@ const fn action_tool(arguments: &ToolArguments) -> ActionTool {
 /// model sent them, or for `web_fetch` the normalised URL. A URL the fetch
 /// policy refuses is passed as the model wrote it, and the journal withholds
 /// it by digest. A command call names no target; its record names the
-/// program only through the request digest, not the files it touches.
-fn action_targets(arguments: &ToolArguments) -> Vec<String> {
+/// program only through the request digest, not the files it touches. A path in
+/// a granted folder is recorded as `@<name>/<path>` (ADR-0118).
+fn action_targets(call: &ToolCall) -> Vec<String> {
+    let targets = path_targets(&call.arguments);
+    match call.folder.as_deref() {
+        Some(name) => targets
+            .iter()
+            .map(|path| granted_folder::journal_target(name, path))
+            .collect(),
+        None => targets,
+    }
+}
+
+/// The targets of a call as the model wrote them, before any folder prefix.
+fn path_targets(arguments: &ToolArguments) -> Vec<String> {
     match arguments {
         ToolArguments::ReadFile { path, .. }
         | ToolArguments::ListDirectory { path, .. }
@@ -2592,7 +2810,10 @@ impl ToolExecution {
     /// A recoverable refusal with a short fixed-format message that names an
     /// edit index or count but never file or model text.
     fn recoverable_detail(code: &'static str, call: &ToolCall, message: &str) -> Self {
-        let body = json!({"tool": call.name.as_str(), "error": code, "message": message});
+        let body = granted_folder::named(
+            call,
+            json!({"tool": call.name.as_str(), "error": code, "message": message}),
+        );
         Self {
             outcome: ToolOutcome::Failed,
             code: Some(code),
@@ -2643,6 +2864,10 @@ struct WorkspaceToolDispatcher<'a> {
     cancel: CancelToken,
     skills: &'a [SkillPrompt],
     approval_wait: Option<&'a ApprovalWaitSlot>,
+    /// The caller's check of the complete file text before slicing.
+    file_text_guard: Option<&'a dyn Fn(&str) -> bool>,
+    /// The caller's redactor for a protected file returned as a whole.
+    tool_text_filter: Option<&'a dyn Fn(&str) -> String>,
     /// The network boundary of `web_fetch`, owned by the runtime.
     fetcher: &'a dyn WebFetcher,
     /// Whether the session has already fetched web content. Every record this
@@ -2756,7 +2981,7 @@ impl WorkspaceToolDispatcher<'_> {
         request_sha256: Option<&str>,
         authorization: Authorization,
     ) -> Result<Uuid, Box<ToolExecution>> {
-        let targets = action_targets(&call.arguments);
+        let targets = action_targets(call);
         let targets: Vec<&str> = targets.iter().map(String::as_str).collect();
         self.audit_start_for(call, &targets, request_sha256, authorization)
     }
@@ -2842,7 +3067,7 @@ impl WorkspaceToolDispatcher<'_> {
     /// Record a call that started no action. If the record cannot be written
     /// the turn stops with `audit_unavailable`.
     fn audit_refusal(&self, call: &ToolCall, execution: &mut ToolExecution) {
-        let targets = action_targets(&call.arguments);
+        let targets = action_targets(call);
         let targets: Vec<&str> = targets.iter().map(String::as_str).collect();
         let refused = RefusedAction {
             session_id: self.session_id,
@@ -3003,6 +3228,26 @@ impl WorkspaceToolDispatcher<'_> {
             }
             return self.dispatch_command(control, call, access, max_result_bytes);
         }
+        // A call that names a granted folder is resolved against these live
+        // settings, never against what the tool definition advertised. The
+        // scope is the workspace, or the folder with the preferences it
+        // leaves in force (ADR-0118). A name that resolves to nothing, or to a
+        // folder without the tick the tool needs, is a recoverable refusal and
+        // never falls back to the workspace.
+        let scope = match granted_folder::resolve(&control, self.workspace_id, permissions, call) {
+            Ok(scope) => scope,
+            Err(refusal) => return *refusal,
+        };
+        let permissions = scope.permissions;
+        // From here the call carries the scope it resolved to, so every result
+        // it produces names the grant it came from.
+        let scoped_call;
+        let call = if call.folder.is_some() {
+            scoped_call = call.in_scope(scope.id);
+            &scoped_call
+        } else {
+            call
+        };
         if let Some(tool) = write_tool(&call.arguments) {
             let access = permissions.model_write(tool);
             if !access.permits() {
@@ -3013,16 +3258,28 @@ impl WorkspaceToolDispatcher<'_> {
                 );
             }
             return match tool {
-                WriteTool::Edit => self.dispatch_edit(control, call, access, max_result_bytes),
+                WriteTool::Edit => {
+                    self.dispatch_edit(control, call, scope.id, access, max_result_bytes)
+                }
                 WriteTool::MultiEdit => {
-                    self.dispatch_multi_edit(control, call, access, max_result_bytes)
+                    self.dispatch_multi_edit(control, call, scope.id, access, max_result_bytes)
                 }
-                WriteTool::Create => self.dispatch_create(control, call, access, max_result_bytes),
-                WriteTool::Rename => self.dispatch_rename(control, call, access, max_result_bytes),
-                WriteTool::Delete => self.dispatch_delete(control, call, access, max_result_bytes),
-                WriteTool::CreateDirectory => {
-                    self.dispatch_create_directory(control, call, access, max_result_bytes)
+                WriteTool::Create => {
+                    self.dispatch_create(control, call, scope.id, access, max_result_bytes)
                 }
+                WriteTool::Rename => {
+                    self.dispatch_rename(control, call, scope.id, access, max_result_bytes)
+                }
+                WriteTool::Delete => {
+                    self.dispatch_delete(control, call, scope.id, access, max_result_bytes)
+                }
+                WriteTool::CreateDirectory => self.dispatch_create_directory(
+                    control,
+                    call,
+                    scope.id,
+                    access,
+                    max_result_bytes,
+                ),
             };
         }
         let binding = match control.bind_session(self.session_id, self.workspace_id) {
@@ -3037,7 +3294,7 @@ impl WorkspaceToolDispatcher<'_> {
         };
         let target = FileTarget {
             session_id: self.session_id,
-            workspace_id: self.workspace_id,
+            workspace_id: scope.id,
             path: PathBuf::from(call.path()),
         };
         // A denied read reaches the broker, which refuses it with its policy
@@ -3047,7 +3304,7 @@ impl WorkspaceToolDispatcher<'_> {
         let action = if read_access.permits()
             && let Some(read) = ReadRequest::of(call)
         {
-            let digest = read.digest(self.session_id, self.workspace_id);
+            let digest = read.digest(self.session_id, scope.id);
             let request = WriteRequest {
                 digest: digest.clone(),
                 summary: read.summary(),
@@ -3071,11 +3328,31 @@ impl WorkspaceToolDispatcher<'_> {
         };
         let mut broker = FileBroker::new(&mut control);
         let execution = match &call.arguments {
-            ToolArguments::ReadFile { max_bytes, .. } => {
-                let limit = (*max_bytes).min(max_result_bytes);
-                match broker.read(&binding, &target, limit) {
+            ToolArguments::ReadFile {
+                max_bytes, offset, ..
+            } => {
+                // The file is read whole, up to the broker's bound, so a slice
+                // can start anywhere; `max_bytes` limits the slice, not the file.
+                match broker.read(&binding, &target, MAX_READ_FILE_BYTES) {
                     Ok(read) => match std::str::from_utf8(&read.bytes) {
-                        Ok(text) => read_result(call, text, max_result_bytes),
+                        Ok(text) if self.file_text_guard.is_some_and(|guard| !guard(text)) => self
+                            .protected_read_result(
+                                call,
+                                text,
+                                *offset,
+                                *max_bytes,
+                                max_result_bytes,
+                            ),
+                        Ok(text) => read_result(
+                            call,
+                            text,
+                            &read.sha256,
+                            ReadWindow {
+                                offset: *offset,
+                                want: *max_bytes,
+                            },
+                            max_result_bytes,
+                        ),
                         Err(_) => ToolExecution::recoverable("non_utf8", call),
                     },
                     Err(error) => classify_file_error(call, error),
@@ -3105,6 +3382,31 @@ impl WorkspaceToolDispatcher<'_> {
         }
     }
 
+    /// Return protected content only as one fully redacted result. Slices use
+    /// byte offsets from the original file, so no slice can use the redacted text.
+    fn protected_read_result(
+        &self,
+        call: &ToolCall,
+        text: &str,
+        offset: usize,
+        want: usize,
+        max_result_bytes: usize,
+    ) -> ToolExecution {
+        if offset == 0
+            && text.len() <= want
+            && let (Some(guard), Some(filter)) = (self.file_text_guard, self.tool_text_filter)
+        {
+            let redacted = filter(text);
+            if guard(&redacted)
+                && let Some(message) = read_message(call, redacted.len(), "", 0, &redacted)
+                && message.len() <= max_result_bytes.min(MAX_MESSAGE_BYTES)
+            {
+                return ToolExecution::success(message);
+            }
+        }
+        ToolExecution::recoverable("file_contains_protected_text", call)
+    }
+
     /// Request or apply one exact edit under one control-store writer.
     ///
     /// The writer is held for the whole bounded call, and the broker read, the
@@ -3117,6 +3419,7 @@ impl WorkspaceToolDispatcher<'_> {
         &self,
         mut control: ControlStore,
         call: &ToolCall,
+        scope_id: WorkspaceId,
         access: Access,
         max_result_bytes: usize,
     ) -> ToolExecution {
@@ -3138,7 +3441,7 @@ impl WorkspaceToolDispatcher<'_> {
                 );
             }
         };
-        let target = edit_target(self.session_id, self.workspace_id, path);
+        let target = edit_target(self.session_id, scope_id, path);
         let current = match read_edit_source(&mut control, &binding, &target) {
             Ok(bytes) => bytes,
             Err(error) => return classify_edit_error(call, error),
@@ -3149,7 +3452,7 @@ impl WorkspaceToolDispatcher<'_> {
         };
         let digest = edit_digest(
             self.session_id,
-            self.workspace_id,
+            scope_id,
             &prepared.normalized,
             &prepared.current_artifact,
             &prepared.proposed_artifact,
@@ -3158,6 +3461,7 @@ impl WorkspaceToolDispatcher<'_> {
             digest: digest.clone(),
             summary: edit_summary(
                 &prepared.normalized,
+                call.folder.as_deref(),
                 &prepared.current_artifact,
                 &prepared.proposed_artifact,
             ),
@@ -3195,6 +3499,7 @@ impl WorkspaceToolDispatcher<'_> {
         &self,
         mut control: ControlStore,
         call: &ToolCall,
+        scope_id: WorkspaceId,
         access: Access,
         max_result_bytes: usize,
     ) -> ToolExecution {
@@ -3211,7 +3516,7 @@ impl WorkspaceToolDispatcher<'_> {
                 );
             }
         };
-        let target = edit_target(self.session_id, self.workspace_id, path);
+        let target = edit_target(self.session_id, scope_id, path);
         let current = match read_edit_source(&mut control, &binding, &target) {
             Ok(bytes) => bytes,
             Err(error) => return classify_edit_error(call, error),
@@ -3222,7 +3527,7 @@ impl WorkspaceToolDispatcher<'_> {
         };
         let digest = multi_edit_digest(
             self.session_id,
-            self.workspace_id,
+            scope_id,
             &prepared.normalized,
             &prepared.current_artifact,
             &prepared.proposed_artifact,
@@ -3231,6 +3536,7 @@ impl WorkspaceToolDispatcher<'_> {
             digest: digest.clone(),
             summary: multi_edit_summary(
                 &prepared.normalized,
+                call.folder.as_deref(),
                 edits.len(),
                 &prepared.current_artifact,
                 &prepared.proposed_artifact,
@@ -3278,6 +3584,7 @@ impl WorkspaceToolDispatcher<'_> {
         &self,
         mut control: ControlStore,
         call: &ToolCall,
+        scope_id: WorkspaceId,
         access: Access,
         max_result_bytes: usize,
     ) -> ToolExecution {
@@ -3300,20 +3607,15 @@ impl WorkspaceToolDispatcher<'_> {
                 );
             }
         };
-        let target = edit_target(self.session_id, self.workspace_id, path);
+        let target = edit_target(self.session_id, scope_id, path);
         if let Some(refusal) = create_precheck(&mut control, &binding, &target, call) {
             return refusal;
         }
         let normalized = normalized_path(path);
-        let digest = create_digest(
-            self.session_id,
-            self.workspace_id,
-            &normalized,
-            &content_artifact,
-        );
+        let digest = create_digest(self.session_id, scope_id, &normalized, &content_artifact);
         let request = WriteRequest {
             digest: digest.clone(),
-            summary: create_summary(&normalized, &content_artifact),
+            summary: create_summary(&normalized, call.folder.as_deref(), &content_artifact),
             widest_success: create_success_message(
                 call,
                 &normalized,
@@ -3365,6 +3667,7 @@ impl WorkspaceToolDispatcher<'_> {
         &self,
         mut control: ControlStore,
         call: &ToolCall,
+        scope_id: WorkspaceId,
         access: Access,
         max_result_bytes: usize,
     ) -> ToolExecution {
@@ -3381,15 +3684,20 @@ impl WorkspaceToolDispatcher<'_> {
                 );
             }
         };
-        let target = edit_target(self.session_id, self.workspace_id, path);
+        let target = edit_target(self.session_id, scope_id, path);
         if let Some(refusal) = create_precheck(&mut control, &binding, &target, call) {
             return refusal;
         }
         let normalized = normalized_path(path);
-        let digest = create_directory_digest(self.session_id, self.workspace_id, &normalized);
+        let digest = create_directory_digest(self.session_id, scope_id, &normalized);
         let request = WriteRequest {
             digest: digest.clone(),
-            summary: bounded_path_summary("create directory ", &normalized, ""),
+            summary: scoped_path_summary(
+                "create directory ",
+                &normalized,
+                call.folder.as_deref(),
+                "",
+            ),
             widest_success: create_directory_success_message(call, &normalized, Some(Uuid::max())),
             noun: "directory creation",
             operation: ApprovalOperation::FileWrite,
@@ -3432,6 +3740,7 @@ impl WorkspaceToolDispatcher<'_> {
         &self,
         mut control: ControlStore,
         call: &ToolCall,
+        scope_id: WorkspaceId,
         access: Access,
         max_result_bytes: usize,
     ) -> ToolExecution {
@@ -3453,8 +3762,8 @@ impl WorkspaceToolDispatcher<'_> {
                 );
             }
         };
-        let source = edit_target(self.session_id, self.workspace_id, from);
-        let destination = edit_target(self.session_id, self.workspace_id, to);
+        let source = edit_target(self.session_id, scope_id, from);
+        let destination = edit_target(self.session_id, scope_id, to);
         let current = match read_move_source(&mut control, &binding, &source, call) {
             Ok(artifact) => artifact,
             Err(refusal) => return *refusal,
@@ -3464,14 +3773,19 @@ impl WorkspaceToolDispatcher<'_> {
         }
         let digest = rename_digest(
             self.session_id,
-            self.workspace_id,
+            scope_id,
             &from_normalized,
             &to_normalized,
             &current,
         );
         let request = WriteRequest {
             digest: digest.clone(),
-            summary: rename_summary(&from_normalized, &to_normalized, &current),
+            summary: rename_summary(
+                &from_normalized,
+                &to_normalized,
+                call.folder.as_deref(),
+                &current,
+            ),
             widest_success: rename_success_message(
                 call,
                 &from_normalized,
@@ -3533,6 +3847,7 @@ impl WorkspaceToolDispatcher<'_> {
         &self,
         mut control: ControlStore,
         call: &ToolCall,
+        scope_id: WorkspaceId,
         access: Access,
         max_result_bytes: usize,
     ) -> ToolExecution {
@@ -3549,16 +3864,16 @@ impl WorkspaceToolDispatcher<'_> {
                 );
             }
         };
-        let target = edit_target(self.session_id, self.workspace_id, path);
+        let target = edit_target(self.session_id, scope_id, path);
         let current = match read_move_source(&mut control, &binding, &target, call) {
             Ok(artifact) => artifact,
             Err(refusal) => return *refusal,
         };
         let normalized = normalized_path(path);
-        let digest = delete_digest(self.session_id, self.workspace_id, &normalized, &current);
+        let digest = delete_digest(self.session_id, scope_id, &normalized, &current);
         let request = WriteRequest {
             digest: digest.clone(),
-            summary: delete_summary(&normalized, &current),
+            summary: delete_summary(&normalized, call.folder.as_deref(), &current),
             widest_success: delete_success_message(
                 call,
                 &normalized,
@@ -4046,6 +4361,7 @@ impl WorkspaceToolDispatcher<'_> {
                     "stderr": report.stderr.text,
                     "stdout_truncated": report.stdout.truncated,
                     "stderr_truncated": report.stderr.truncated,
+                    "command_folder_ids": report.granted_folder_ids,
                 });
                 let message = labelled_result(call, &body.to_string());
                 let run_id = Some(report.start.run_id);
@@ -4483,14 +4799,17 @@ fn edit_success_message(
     operation_id: Option<Uuid>,
     edits: Option<usize>,
 ) -> String {
-    let mut body = json!({
-        "tool": call.name.as_str(),
-        "status": "applied",
-        "path": path,
-        "bytes": bytes,
-        "sha256": sha256,
-        "operation_id": operation_id,
-    });
+    let mut body = granted_folder::named(
+        call,
+        json!({
+            "tool": call.name.as_str(),
+            "status": "applied",
+            "path": path,
+            "bytes": bytes,
+            "sha256": sha256,
+            "operation_id": operation_id,
+        }),
+    );
     if let (Some(edits), Some(object)) = (edits, body.as_object_mut()) {
         object.insert("edits".to_owned(), json!(edits));
     }
@@ -4505,14 +4824,17 @@ fn create_success_message(
     sha256: &str,
     operation_id: Option<Uuid>,
 ) -> String {
-    let body = json!({
-        "tool": call.name.as_str(),
-        "status": "created",
-        "path": path,
-        "bytes": bytes,
-        "sha256": sha256,
-        "operation_id": operation_id,
-    });
+    let body = granted_folder::named(
+        call,
+        json!({
+            "tool": call.name.as_str(),
+            "status": "created",
+            "path": path,
+            "bytes": bytes,
+            "sha256": sha256,
+            "operation_id": operation_id,
+        }),
+    );
     labelled_result(call, &body.to_string())
 }
 
@@ -4522,12 +4844,15 @@ fn create_directory_success_message(
     path: &str,
     operation_id: Option<Uuid>,
 ) -> String {
-    let body = json!({
-        "tool": call.name.as_str(),
-        "status": "created",
-        "path": path,
-        "operation_id": operation_id,
-    });
+    let body = granted_folder::named(
+        call,
+        json!({
+            "tool": call.name.as_str(),
+            "status": "created",
+            "path": path,
+            "operation_id": operation_id,
+        }),
+    );
     labelled_result(call, &body.to_string())
 }
 
@@ -4540,15 +4865,18 @@ fn rename_success_message(
     sha256: &str,
     operation_id: Option<Uuid>,
 ) -> String {
-    let body = json!({
-        "tool": call.name.as_str(),
-        "status": "renamed",
-        "from": from,
-        "to": to,
-        "bytes": bytes,
-        "sha256": sha256,
-        "operation_id": operation_id,
-    });
+    let body = granted_folder::named(
+        call,
+        json!({
+            "tool": call.name.as_str(),
+            "status": "renamed",
+            "from": from,
+            "to": to,
+            "bytes": bytes,
+            "sha256": sha256,
+            "operation_id": operation_id,
+        }),
+    );
     labelled_result(call, &body.to_string())
 }
 
@@ -4561,14 +4889,17 @@ fn delete_success_message(
     sha256: &str,
     operation_id: Option<Uuid>,
 ) -> String {
-    let body = json!({
-        "tool": call.name.as_str(),
-        "status": "deleted",
-        "path": path,
-        "bytes": bytes,
-        "sha256": sha256,
-        "operation_id": operation_id,
-    });
+    let body = granted_folder::named(
+        call,
+        json!({
+            "tool": call.name.as_str(),
+            "status": "deleted",
+            "path": path,
+            "bytes": bytes,
+            "sha256": sha256,
+            "operation_id": operation_id,
+        }),
+    );
     labelled_result(call, &body.to_string())
 }
 
@@ -4952,40 +5283,47 @@ fn replacement_digest(
 /// It never contains file text. Control, invisible, and bidirectional
 /// formatting characters in the path become `?`, and a long path is shortened on a
 /// character boundary so the summary fits [`MAX_EDIT_SUMMARY_BYTES`].
-fn edit_summary(path: &str, current: &RecordedArtifact, proposed: &RecordedArtifact) -> String {
+fn edit_summary(
+    path: &str,
+    folder: Option<&str>,
+    current: &RecordedArtifact,
+    proposed: &RecordedArtifact,
+) -> String {
     let suffix = format!(": {}", size_change(current, proposed));
-    bounded_path_summary("edit ", path, &suffix)
+    scoped_path_summary("edit ", path, folder, &suffix)
 }
 
 /// A bounded multi-edit label: `multi-edit {path} ({n} edits): ...`. It never
 /// contains file text.
 fn multi_edit_summary(
     path: &str,
+    folder: Option<&str>,
     edits: usize,
     current: &RecordedArtifact,
     proposed: &RecordedArtifact,
 ) -> String {
     let suffix = format!(" ({edits} edits): {}", size_change(current, proposed));
-    bounded_path_summary("multi-edit ", path, &suffix)
+    scoped_path_summary("multi-edit ", path, folder, &suffix)
 }
 
 /// A bounded creation label: `create {path}: {n} bytes, sha256 {12}`. It never
 /// contains file text.
-fn create_summary(path: &str, content: &RecordedArtifact) -> String {
+fn create_summary(path: &str, folder: Option<&str>, content: &RecordedArtifact) -> String {
     let suffix = format!(
         ": {} bytes, sha256 {}",
         content.bytes,
         short_digest(&content.sha256)
     );
-    bounded_path_summary("create ", path, &suffix)
+    scoped_path_summary("create ", path, folder, &suffix)
 }
 
 /// A bounded rename label: `rename {from} -> {to}: {n} bytes, sha256 {12}`.
 /// It never contains file text. Both paths are sanitized like an edit path and
 /// share the budget, so the summary fits [`MAX_EDIT_SUMMARY_BYTES`].
-fn rename_summary(from: &str, to: &str, source: &RecordedArtifact) -> String {
+fn rename_summary(from: &str, to: &str, folder: Option<&str>, source: &RecordedArtifact) -> String {
     let suffix = format!(
-        ": {} bytes, sha256 {}",
+        "{}: {} bytes, sha256 {}",
+        granted_folder::summary_tag(folder),
         source.bytes,
         short_digest(&source.sha256)
     );
@@ -5013,13 +5351,13 @@ fn rename_summary(from: &str, to: &str, source: &RecordedArtifact) -> String {
 
 /// A bounded deletion label: `delete {path}: {n} bytes, sha256 {12}`. It never
 /// contains file text.
-fn delete_summary(path: &str, current: &RecordedArtifact) -> String {
+fn delete_summary(path: &str, folder: Option<&str>, current: &RecordedArtifact) -> String {
     let suffix = format!(
         ": {} bytes, sha256 {}",
         current.bytes,
         short_digest(&current.sha256)
     );
-    bounded_path_summary("delete ", path, &suffix)
+    scoped_path_summary("delete ", path, folder, &suffix)
 }
 
 fn short_digest(digest: &str) -> &str {
@@ -5036,14 +5374,19 @@ fn size_change(current: &RecordedArtifact, proposed: &RecordedArtifact) -> Strin
     )
 }
 
-/// Join a fixed prefix, a sanitized and shortened path, and a fixed suffix so
-/// the whole summary fits [`MAX_EDIT_SUMMARY_BYTES`].
-fn bounded_path_summary(prefix: &str, path: &str, suffix: &str) -> String {
+/// Join a fixed prefix, a sanitized and shortened path, an optional granted
+/// folder, and a fixed suffix so the whole summary fits
+/// [`MAX_EDIT_SUMMARY_BYTES`]. A folder is named as ` in folder "docs"` right
+/// after the path (ADR-0118); its name is at most 32 ASCII characters, so it
+/// is never shortened and only the path gives way.
+fn scoped_path_summary(prefix: &str, path: &str, folder: Option<&str>, suffix: &str) -> String {
+    let tag = granted_folder::summary_tag(folder);
     let budget = MAX_EDIT_SUMMARY_BYTES
         .saturating_sub(prefix.len())
+        .saturating_sub(tag.len())
         .saturating_sub(suffix.len());
     let label = shorten_label(sanitize_label(path), budget);
-    format!("{prefix}{label}{suffix}")
+    format!("{prefix}{label}{tag}{suffix}")
 }
 
 /// Replace control, invisible, and bidirectional formatting characters with
@@ -5190,11 +5533,14 @@ fn status_result(
     detail: Value,
     max_result_bytes: usize,
 ) -> ToolExecution {
-    let body = json!({
-        "tool": call.name.as_str(),
-        "status": code,
-        "detail": detail,
-    });
+    let body = granted_folder::named(
+        call,
+        json!({
+            "tool": call.name.as_str(),
+            "status": code,
+            "detail": detail,
+        }),
+    );
     let message = labelled_result(call, &body.to_string());
     if message.len() > max_result_bytes.min(MAX_MESSAGE_BYTES) {
         return ToolExecution::recoverable("output_too_large", call);
@@ -5211,21 +5557,90 @@ fn status_result(
     }
 }
 
-/// Render a UTF-8 read result within the selected tool-message bound.
-fn read_result(call: &ToolCall, text: &str, max_result_bytes: usize) -> ToolExecution {
-    let body = match serde_json::to_string(&json!({
-        "tool": call.name.as_str(),
-        "path": call.path(),
-        "text": text,
-    })) {
-        Ok(body) => body,
-        Err(_) => return ToolExecution::recoverable("encode_error", call),
+/// Where a read call asked its slice to start and how long it may be.
+#[derive(Clone, Copy)]
+struct ReadWindow {
+    /// First byte of the slice.
+    offset: usize,
+    /// Most bytes of text the slice may hold.
+    want: usize,
+}
+
+/// Render one slice of a UTF-8 file as a tool result within the selected
+/// tool-message bound (ADR-0114).
+///
+/// The slice is the longest one that starts at the requested offset, holds at
+/// most the wanted bytes, and renders within the bound, so a file whose JSON
+/// encoding is larger than its text is returned in more, shorter slices
+/// instead of being refused. A read of a whole file from its start keeps the
+/// original body. Any other read adds where the slice is, the file's size and
+/// SHA-256, and `next_offset` while text remains. The digest lets a model see
+/// that a file changed between slices; the runtime does not detect it.
+fn read_result(
+    call: &ToolCall,
+    text: &str,
+    sha256: &str,
+    window: ReadWindow,
+    max_result_bytes: usize,
+) -> ToolExecution {
+    let start = match read_slice::checked_start(text, window.offset) {
+        Ok(start) => start,
+        Err(read_slice::OffsetError::PastEnd) => {
+            return ToolExecution::recoverable("offset_out_of_range", call);
+        }
+        Err(read_slice::OffsetError::NotBoundary) => {
+            return ToolExecution::recoverable("offset_not_boundary", call);
+        }
     };
-    let message = labelled_result(call, &body);
-    if message.len() > max_result_bytes.min(MAX_MESSAGE_BYTES) {
+    let message_limit = max_result_bytes.min(MAX_MESSAGE_BYTES);
+    let render = |slice: &str| read_message(call, text.len(), sha256, start, slice);
+    let slice = read_slice::largest_fitting(text, start, window.want, |slice| {
+        render(slice).is_some_and(|message| message.len() <= message_limit)
+    });
+    if slice.is_empty() && start < text.len() {
         return ToolExecution::recoverable("output_too_large", call);
     }
-    ToolExecution::success(message)
+    match render(slice) {
+        // A read that starts at the end of the file holds no text, so the
+        // search above never measured it. It is measured here, or a limit
+        // below the message's own size would end the turn.
+        Some(message) if message.len() <= message_limit => ToolExecution::success(message),
+        Some(_) => ToolExecution::recoverable("output_too_large", call),
+        None => ToolExecution::recoverable("encode_error", call),
+    }
+}
+
+/// The labelled message for one slice that starts at byte `start` of a file of
+/// `total` bytes, or `None` when it cannot be encoded.
+fn read_message(
+    call: &ToolCall,
+    total: usize,
+    sha256: &str,
+    start: usize,
+    slice: &str,
+) -> Option<String> {
+    let end = start.saturating_add(slice.len());
+    let mut body = granted_folder::named(
+        call,
+        json!({
+            "tool": call.name.as_str(),
+            "path": call.path(),
+            "text": slice,
+        }),
+    );
+    if start != 0 || end != total {
+        body["offset"] = json!(start);
+        body["bytes"] = json!(slice.len());
+        body["total_bytes"] = json!(total);
+        body["truncated"] = json!(end < total);
+        if end < total {
+            body["next_offset"] = json!(end);
+        }
+        body["sha256"] = json!(sha256);
+    }
+    serde_json::to_string(&body)
+        .ok()
+        .map(|body| labelled_result(call, &body))
 }
 
 /// Render a bounded listing result, stopping before the selected message limit.
@@ -5246,12 +5661,15 @@ fn list_result(call: &ToolCall, listing: FileListing, max_result_bytes: usize) -
             }),
         };
         entries.push(entry_value);
-        let body = match serde_json::to_string(&json!({
-            "tool": call.name.as_str(),
-            "path": call.path(),
-            "entries": &entries,
-            "truncated": truncated,
-        })) {
+        let body = match serde_json::to_string(&granted_folder::named(
+            call,
+            json!({
+                "tool": call.name.as_str(),
+                "path": call.path(),
+                "entries": &entries,
+                "truncated": truncated,
+            }),
+        )) {
             Ok(body) => body,
             Err(_) => return ToolExecution::recoverable("encode_error", call),
         };
@@ -5264,12 +5682,15 @@ fn list_result(call: &ToolCall, listing: FileListing, max_result_bytes: usize) -
     if had_entries && entries.is_empty() {
         return ToolExecution::recoverable("output_too_large", call);
     }
-    let body = match serde_json::to_string(&json!({
-        "tool": call.name.as_str(),
-        "path": call.path(),
-        "entries": &entries,
-        "truncated": truncated,
-    })) {
+    let body = match serde_json::to_string(&granted_folder::named(
+        call,
+        json!({
+            "tool": call.name.as_str(),
+            "path": call.path(),
+            "entries": &entries,
+            "truncated": truncated,
+        }),
+    )) {
         Ok(body) => body,
         Err(_) => return ToolExecution::recoverable("encode_error", call),
     };
@@ -5324,9 +5745,17 @@ fn labelled_result(call: &ToolCall, body: &str) -> String {
     )
 }
 
+/// The shortest source-labelled form of a tool error: the label and the code.
+/// It stands in for [`labelled_error`] when the selected limit is too small
+/// for that, and always fits [`MIN_TOOL_RESULT_BYTES`] because every code is a
+/// short fixed word.
+fn compact_error(code: &str) -> String {
+    format!("{COMPACT_TOOL_ERROR_PREFIX}{code}")
+}
+
 /// Label a tool error without including host paths or provider text.
 fn labelled_error(call: &ToolCall, code: &'static str) -> String {
-    let body = json!({"tool": call.name.as_str(), "error": code});
+    let body = granted_folder::named(call, json!({"tool": call.name.as_str(), "error": code}));
     format!(
         "Tool error [call {}; source core_observed; untrusted workspace data]:\n{body}",
         call.call_id
@@ -5373,7 +5802,7 @@ mod summary_tests {
     fn an_edit_summary_is_bounded_and_holds_no_text_or_control_characters() {
         let current = artifact(b"secret current text").expect("current");
         let proposed = artifact(b"secret proposed text").expect("proposed");
-        let summary = edit_summary("src/main.rs", &current, &proposed);
+        let summary = edit_summary("src/main.rs", None, &current, &proposed);
         assert_eq!(
             summary,
             format!(
@@ -5385,7 +5814,7 @@ mod summary_tests {
         assert!(!summary.contains("secret"));
 
         let hostile = format!("{}\u{202e}\u{7}\u{2028}{}", "d/".repeat(40), "é".repeat(80));
-        let summary = edit_summary(&hostile, &current, &proposed);
+        let summary = edit_summary(&hostile, None, &current, &proposed);
         assert!(summary.len() <= MAX_EDIT_SUMMARY_BYTES, "{}", summary.len());
         assert!(summary.is_char_boundary(summary.len()));
         assert!(!summary.chars().any(char::is_control));
@@ -5397,7 +5826,7 @@ mod summary_tests {
     fn multi_edit_and_create_summaries_are_bounded_and_hold_no_text() {
         let current = artifact(b"secret current text").expect("current");
         let proposed = artifact(b"secret proposed text").expect("proposed");
-        let summary = multi_edit_summary("src/main.rs", 3, &current, &proposed);
+        let summary = multi_edit_summary("src/main.rs", None, 3, &current, &proposed);
         assert_eq!(
             summary,
             format!(
@@ -5406,7 +5835,7 @@ mod summary_tests {
                 &proposed.sha256[..12]
             )
         );
-        let created = create_summary("src/new.rs", &current);
+        let created = create_summary("src/new.rs", None, &current);
         assert_eq!(
             created,
             format!(
@@ -5418,8 +5847,8 @@ mod summary_tests {
 
         let hostile = format!("{}\u{202e}\u{7}\u{2028}{}", "d/".repeat(40), "é".repeat(80));
         for summary in [
-            multi_edit_summary(&hostile, 16, &current, &proposed),
-            create_summary(&hostile, &current),
+            multi_edit_summary(&hostile, None, 16, &current, &proposed),
+            create_summary(&hostile, None, &current),
         ] {
             assert!(summary.len() <= MAX_EDIT_SUMMARY_BYTES, "{}", summary.len());
             assert!(!summary.chars().any(char::is_control));
@@ -5442,6 +5871,129 @@ mod summary_tests {
         assert_ne!(multi, create);
     }
 
+    fn read_of(offset: usize) -> super::ReadRequest {
+        super::ReadRequest {
+            list: false,
+            path: "a.txt".to_owned(),
+            limit: 8192,
+            offset,
+            folder: None,
+        }
+    }
+
+    #[test]
+    fn a_summary_names_the_granted_folder_and_stays_bounded() {
+        let current = artifact(b"secret current text").expect("current");
+        let proposed = artifact(b"secret proposed text").expect("proposed");
+        let in_workspace = edit_summary("a.txt", None, &current, &proposed);
+        let in_folder = edit_summary("a.txt", Some("docs"), &current, &proposed);
+        assert_eq!(
+            in_folder,
+            in_workspace.replacen("a.txt", "a.txt in folder \"docs\"", 1)
+        );
+        let created = create_summary("a.txt", Some("docs"), &current);
+        assert!(
+            created.starts_with("create a.txt in folder \"docs\": "),
+            "{created}"
+        );
+        let mut read = read_of(0);
+        read.folder = Some("docs".to_owned());
+        assert_eq!(
+            read.summary(),
+            "read a.txt in folder \"docs\": up to 8192 bytes"
+        );
+
+        // The longest name and a hostile path still fit, and only the path
+        // is shortened.
+        let name = "n".repeat(crate::control::MAX_FOLDER_NAME_BYTES);
+        let hostile = format!("{}\u{202e}\u{7}{}", "d/".repeat(60), "é".repeat(80));
+        for summary in [
+            edit_summary(&hostile, Some(&name), &current, &proposed),
+            multi_edit_summary(&hostile, Some(&name), 16, &current, &proposed),
+            create_summary(&hostile, Some(&name), &current),
+            super::rename_summary(&hostile, &hostile, Some(&name), &current),
+            super::delete_summary(&hostile, Some(&name), &current),
+        ] {
+            assert!(summary.len() <= MAX_EDIT_SUMMARY_BYTES, "{}", summary.len());
+            assert!(
+                summary.contains(&format!(" in folder \"{name}\"")),
+                "{summary}"
+            );
+            assert!(!summary.chars().any(char::is_control));
+        }
+    }
+
+    #[test]
+    fn every_digest_differs_between_the_workspace_and_a_granted_folder() {
+        let session = uuid::Uuid::from_u128(1);
+        let workspace = crate::policy::WorkspaceId::fresh();
+        let folder = crate::policy::WorkspaceId::fresh();
+        let current = artifact(b"alpha").expect("current");
+        let proposed = artifact(b"beta").expect("proposed");
+        let pairs = [
+            (
+                edit_digest(session, workspace, "a.txt", &current, &proposed),
+                edit_digest(session, folder, "a.txt", &current, &proposed),
+            ),
+            (
+                multi_edit_digest(session, workspace, "a.txt", &current, &proposed),
+                multi_edit_digest(session, folder, "a.txt", &current, &proposed),
+            ),
+            (
+                create_digest(session, workspace, "a.txt", &proposed),
+                create_digest(session, folder, "a.txt", &proposed),
+            ),
+            (
+                super::create_directory_digest(session, workspace, "a"),
+                super::create_directory_digest(session, folder, "a"),
+            ),
+            (
+                super::rename_digest(session, workspace, "a", "b", &current),
+                super::rename_digest(session, folder, "a", "b", &current),
+            ),
+            (
+                super::delete_digest(session, workspace, "a", &current),
+                super::delete_digest(session, folder, "a", &current),
+            ),
+            (
+                read_of(0).digest(session, workspace),
+                read_of(0).digest(session, folder),
+            ),
+        ];
+        for (in_workspace, in_folder) in pairs {
+            assert_ne!(in_workspace, in_folder);
+        }
+    }
+
+    #[test]
+    fn the_read_digest_binds_the_offset_and_the_limit() {
+        let session = uuid::Uuid::from_u128(1);
+        let workspace = crate::policy::WorkspaceId::fresh();
+        let start = read_of(0).digest(session, workspace);
+        assert_eq!(start, read_of(0).digest(session, workspace));
+        assert_ne!(start, read_of(8192).digest(session, workspace));
+        assert_ne!(
+            read_of(1).digest(session, workspace),
+            read_of(2).digest(session, workspace)
+        );
+        let mut shorter = read_of(0);
+        shorter.limit = 4096;
+        assert_ne!(start, shorter.digest(session, workspace));
+        // The listing of the same path and number is another digest domain.
+        let mut listing = read_of(0);
+        listing.list = true;
+        assert_ne!(start, listing.digest(session, workspace));
+    }
+
+    #[test]
+    fn a_read_summary_names_a_nonzero_offset_and_never_file_text() {
+        assert_eq!(read_of(0).summary(), "read a.txt: up to 8192 bytes");
+        assert_eq!(
+            read_of(16_384).summary(),
+            "read a.txt: up to 8192 bytes from byte 16384"
+        );
+    }
+
     #[test]
     fn overlapping_occurrences_are_ambiguous_and_a_single_one_is_found() {
         assert!(matches!(unique_match("aaa", "aa"), TextMatch::Many));
@@ -5461,6 +6013,45 @@ mod summary_tests {
         assert!(summary.len() <= 180);
         assert!(summary.is_char_boundary(summary.len()));
         assert!(summary.starts_with("run system/"));
+    }
+}
+
+#[cfg(test)]
+mod read_result_tests {
+    use serde_json::json;
+
+    use super::{ReadWindow, ToolCall, read_result};
+
+    fn read_call(arguments: &serde_json::Value) -> ToolCall {
+        ToolCall::parse(&json!({
+            "id": "call-1",
+            "type": "function",
+            "function": {
+                "name": "workspace_read_file",
+                "arguments": arguments.to_string(),
+            }
+        }))
+        .expect("a read call")
+    }
+
+    /// A read that starts at the end of the file returns no text. Its message
+    /// is still held to the limit, so a limit below the message's own size is
+    /// the recoverable `output_too_large` and not a result that ends the turn.
+    #[test]
+    fn an_end_of_file_read_is_held_to_the_message_limit() {
+        let text = "twelve bytes";
+        let call = read_call(&json!({"path": "a.txt", "offset": text.len()}));
+        let window = ReadWindow {
+            offset: text.len(),
+            want: 64,
+        };
+
+        let fits = read_result(&call, text, &"a".repeat(64), window, 16 * 1024);
+        assert!(fits.text.contains("\"text\":\"\""), "{}", fits.text);
+        assert_eq!(fits.code, None);
+
+        let too_small = read_result(&call, text, &"a".repeat(64), window, 16);
+        assert_eq!(too_small.code, Some("output_too_large"));
     }
 }
 

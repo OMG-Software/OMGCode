@@ -751,6 +751,35 @@ trusted application-data directory, and the workspace ID. The runtime:
   without one under `allow`;
 - offers `web_fetch` under live `model_tools` and a `web_fetch` preference
   other than `deny`, whatever `read`, `write`, and `execute` say (ADR-0098);
+- lets the read, list, and six file-write tools address a folder granted to
+  the workspace through an optional `folder` argument
+  ([ADR-0118](adr/0118-grant-a-workspace-access-to-folders-outside-it.md)). The
+  argument is a string of 1 to 32 ASCII letters, digits, `-`, `_`, or `.`,
+  starting with a letter or digit, and any other value is an
+  `invalid_arguments` result; the command and web-fetch tools do not accept
+  it. The `folder` property is added to a tool's definition, with the names
+  that carry what the tool needs as its allowed values and a one-sentence
+  description, only when the settings snapshot that selects the tools holds at
+  least one such folder: `read` for the read and list tools, `read` and
+  `write` together for the write tools, because each write tool performs a
+  live read first, as the workspace's `write` already requires `read`. A
+  workspace with no granted folder sends every definition byte for byte as
+  before. Sixteen folders with names of 32 characters add 6,002 bytes to the
+  eight tools' definitions; the desktop's 11 KiB tool-schema allowance and its
+  test cover the definitions without folders only;
+- resolves the name again against the live settings at every dispatch and
+  never trusts the advertised list. A name the workspace does not hold is a
+  recoverable `folder_not_granted` result, and a folder without the needed
+  tick is a recoverable `folder_access_denied` result. Neither falls back to
+  the workspace, both name the folder in the result, and each is recorded as
+  refused in the model action journal while the turn continues. Otherwise the
+  call runs in the folder's scope: the broker target, the approval digest, and
+  the checkpoint store take the folder's identifier, while the session binding,
+  the approval record, and the action record keep the owning workspace's. The
+  workspace's `deny`, `prompt`, or `allow` for the operation still decides
+  whether the call asks, runs, or is refused. A successful or failed result
+  carries `"folder": "<name>"` when the call named one and is otherwise
+  unchanged;
 - reports the final reply's provider `finish_reason`.
 
 The runtime has no Git or MCP tool, and its only network tool is `web_fetch`,
@@ -807,6 +836,23 @@ When the workspace enables `model_tools`, chat offers `workspace_read_file` and
 `workspace_edit_file`, `workspace_multi_edit_file`,
 `workspace_create_file`, `workspace_rename_file`, `workspace_delete_file`, and
 `workspace_create_directory`.
+`workspace_read_file` takes `path`, an optional `max_bytes` (1 to 15 KiB,
+default 8 KiB) for the text one call returns, and an optional `offset`, a byte
+position from 0 to 1 MiB (ADR-0114). The runtime reads the whole file through
+the broker, which refuses one over 1 MiB, and returns the longest slice that
+starts at `offset`, holds at most `max_bytes` (except that a first character
+wider than it is returned whole), ends on a character boundary,
+and fits one tool message once encoded as JSON, so text that JSON escapes
+heavily comes back in more, shorter slices instead of failing. A read of a
+whole file from its start returns `tool`, `path`, and `text` as before. Any
+other read adds `offset`, `bytes`, `total_bytes`, `truncated`, `next_offset`
+while text remains, and the file's `sha256`; to continue, the model passes
+`next_offset` as `offset`. An `offset` inside a multi-byte character is
+`offset_not_boundary`, and one past the end is `offset_out_of_range`; neither
+is moved to a boundary. Each slice is a separate call that reads the file again,
+so the runtime does not detect a change between slices; a changed `sha256`
+shows it to the model. When not even one character fits the selected tool
+message limit the result is `output_too_large`.
 When `execute`, `read`, and `write`
 also allow it and a toolchain profile is recorded for the running platform, it
 offers `workspace_run_command`, whose `profile` parameter
@@ -1090,7 +1136,8 @@ can archive, restore, and interrupt a session; see the
 | Model edit and multi-edit file size, before and after | 1 MiB |
 | Model rename and delete source size | 1 MiB |
 | Model multi-edit replacements per call | 16 |
-| Read file size per call | 15 KiB maximum, 8 KiB default |
+| Read file size | 1 MiB, the broker's bound; a longer file is refused (ADR-0114) |
+| Read text per call | 15 KiB at most, 8 KiB default, and never more than fits one 16 KiB tool message once encoded; a longer file is read in slices with `offset` |
 | Edit preview content | 1 MiB per side |
 | Edit preview lines | 65,536 per side when changed |
 | Edit preview diff | 64 KiB |

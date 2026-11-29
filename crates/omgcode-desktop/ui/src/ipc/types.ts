@@ -334,6 +334,28 @@ export interface SessionSkills {
   skills: string[];
 }
 
+/**
+ * One folder outside a workspace that the operator granted to it (ADR-0118). Display text and
+ * flags: the window receives no path it could send back, and a change names the grant by `id`.
+ */
+export interface GrantedFolderView {
+  id: string;
+  /** The short name the model addresses the folder by. */
+  name: string;
+  /** Display-safe folder text. */
+  folder_display: string;
+  read: boolean;
+  write: boolean;
+  execute: boolean;
+}
+
+/** The three operations a granted folder allows. */
+export interface FolderFlags {
+  read: boolean;
+  write: boolean;
+  execute: boolean;
+}
+
 export interface WorkspaceSettingsView {
   workspace_id: string;
   folder_display: string;
@@ -351,6 +373,8 @@ export interface WorkspaceSettingsView {
    * `web_fetch` is `deny`.
    */
   web_fetch_hosts: string[];
+  /** The folders outside the workspace it may use, in the order granted, at most 16. */
+  granted_folders: GrantedFolderView[];
   write_tools: WriteToolAccess;
   /**
    * The names of the toolchain profiles assigned to the workspace, in the order assigned

@@ -160,8 +160,9 @@ The snapshot reports the active compaction record when present. The synthetic
 summary is a labelled user-level message; it is not a recorded journal message
 and never becomes an instruction. A summary whose `includes_tool_results` is
 true carries earlier workspace data: it is replayed only under live
-`model_tools` and `read`, and is otherwise replaced by a withheld notice, like
-a saved tool result. Chat and the turn runtime build active
+`model_tools` and `read` and the same readable folder grants as the saved
+results. Otherwise it is replaced by a withheld notice. Chat and the turn
+runtime build active
 history from the summary plus messages after the boundary. See
 [ADR-0041](adr/0041-compact-active-context-with-readable-summaries.md).
 
@@ -202,24 +203,57 @@ one for the final reply. Tool messages are bounded to 16 KiB each and 256 KiB
 in aggregate.
 The core defaults to a 30-second cooperative deadline. Chat defaults to 300
 seconds and can use up to the core maximum of 3600 seconds. Approval waits
-are excluded. A read call accepts at most
-15 KiB of file content and defaults to 8 KiB; larger files are refused rather
-than truncated. Before a tool-enabled turn starts, the history and pending
+are excluded. A read call returns at most
+15 KiB of file text (8 KiB by default) and never more than fits one tool
+message once encoded. A file up to 1 MiB is read in slices with `offset`; a
+larger file is refused (ADR-0114). Before a tool-enabled turn starts, the history and pending
 user message must leave room for two messages per configured tool call.
 Before each dispatch the runtime reserves the largest possible
 tool message against the assembled-prompt budget; if the next request could not
 fit, it fails the turn before recording an intent or opening the target. Every
 rendered tool message, including an error, must fit the selected per-message
-limit and the 16 KiB session message limit before it is recorded. Interim
+limit and the 16 KiB session message limit before it is recorded. A compact
+error can omit its call ID from the stored text. Replay restores it from the
+message event's recorded call ID. Interim
 assistant text returned with tool calls is recorded and retained in the
 follow-up history. Saved tool messages from earlier turns are sent again only
-while the live `model_tools` and `read` preferences both allow it, checked when
-the turn starts; otherwise each is replaced by a fixed withheld notice, and the
+while the live `model_tools` and `read` preferences both allow it at turn start.
+Otherwise each is replaced by a fixed withheld notice, and the
 journal keeps the original. Text-only chat always withholds them. Call
 identifiers are scoped to one turn: a failed turn may
 leave a pending intent, and a later turn may reuse that identifier.
 Cancellation and the deadline are checked between bounded operations; they do
 not preempt a broker call already in progress.
+
+A call of the read, list, or one of the six file-write tools can carry an
+optional `folder` argument naming a folder granted to the workspace
+([ADR-0118](adr/0118-grant-a-workspace-access-to-folders-outside-it.md)). The
+recorded `tool.requested` arguments keep it as the model wrote it. The model
+action journal records each path of such a call as `@<name>/<path>`, and the
+folder's own root, which only a listing can name, as `@<name>/`; a rename records
+both names that way. The record carries the owning workspace's identifier, and
+nothing else marks the target as a folder path, so a workspace path that
+begins with `@` reads the same. A call whose folder name is not granted, or
+whose folder lacks the tick the tool needs, is answered with a recoverable
+`folder_not_granted` or `folder_access_denied` result and recorded as refused
+(`invalid_request` and `access_denied`), and a result for a call that named a
+folder carries `"folder": "<name>"`. A resolved grant also contributes
+`"folder_id"` with its scope ID. Both fields count toward the per-message
+limit and the 16 KiB session message limit. Replay requires the original
+grant to retain `read`. A replacement grant with the same name has a different
+ID. An earlier folder result with data and no grant ID withholds saved tool
+results and summaries that include them. If text redaction removes the grant
+binding, core withholds that result's text before saving it. Refusals without
+folder data do not add a replay dependency.
+
+A successful command result has a `command_folder_ids` list from the
+sandbox's admission snapshot. The list is empty when no external folder was
+available. Replay requires each listed grant to retain `read` and `execute`.
+An older command result without a list cannot establish its provenance. Core
+rechecks the grants supplying folder data before each model request and ends
+the turn with `folder_access_withdrawn` if the required access is gone. The
+check uses `execute` for command results from the current turn, and also
+requires `read` for saved command results.
 
 `workspace_list_directory` returns a Unicode name as a JSON string. A native
 name that cannot be represented as Unicode is returned with `name: null`,

@@ -20,6 +20,8 @@ import type {
   ContextPart,
   ContextPartId,
   FixedHostedKind,
+  FolderFlags,
+  GrantedFolderView,
   PermissionFlags,
   ProcessEntry,
   ReasoningEffort,
@@ -139,6 +141,8 @@ const MOCK_COMPONENT_CHARS_MAX = 255;
 
 /** Rust's bound on the patterns in a workspace's host allowlist (ADR-0098, ADR-0110). */
 const MOCK_WEB_HOSTS_MAX = 100;
+/** Rust's bound on the folders one workspace may be granted (ADR-0118). */
+const MOCK_FOLDERS_MAX = 16;
 
 /**
  * The platform the mock's toolchain profiles name. It matches its container grants, which exist
@@ -427,6 +431,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
   // Grant identifiers come from this counter, never from the list's length, so a revoked
   // grant's identifier is never reused (core gives each grant a new UUID).
   let grantsMade = 0;
+  let foldersMade = 0;
   /** The next sample folder a mock dialog "chooses". */
   const nextMockFolder = (kind: string): string => {
     mockFolders += 1;
@@ -1122,6 +1127,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             host_services: "deny",
             web_fetch: "deny",
             web_fetch_hosts: [],
+            granted_folders: [],
             write_tools: {
               edit: "allow",
               multi_edit: "allow",
@@ -1688,6 +1694,33 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           }
           workspace.web_fetch_hosts.splice(index, 1);
         });
+      // Like core: at least one operation, at most 16 folders per workspace, and a name made
+      // unique. The folder dialog "chooses" a fixed folder and the confirmation is accepted.
+      case "settings_add_granted_folder":
+        return changeSettings(args, () => {
+          const workspace = mockWorkspace(args);
+          const flags = mockFolderFlags(args);
+          if (workspace.granted_folders.length >= MOCK_FOLDERS_MAX) {
+            fail("invalid_request", "A workspace may hold at most 16 granted folders.");
+          }
+          foldersMade += 1;
+          workspace.granted_folders.push({
+            id: `00000000-0000-4000-8002-${String(foldersMade + 1).padStart(12, "0")}`,
+            name: `folder-${foldersMade}`,
+            folder_display: `/home/dev/granted-${foldersMade}`,
+            ...flags,
+          });
+        });
+      case "settings_set_granted_folder_access":
+        return changeSettings(args, () => {
+          const flags = mockFolderFlags(args);
+          Object.assign(mockGrantedFolder(args).folder, flags);
+        });
+      case "settings_remove_granted_folder":
+        return changeSettings(args, () => {
+          const { workspace, folder } = mockGrantedFolder(args);
+          workspace.granted_folders.splice(workspace.granted_folders.indexOf(folder), 1);
+        });
       case "settings_grant_container_folder":
         return changeSettings(args, () => {
           const workspaceId = str(args, "workspace_id");
@@ -2240,6 +2273,34 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     });
   }
 
+  /** The three flags of a granted-folder request; at least one is set, as core requires. */
+  function mockFolderFlags(args: Record<string, unknown>): FolderFlags {
+    const flags = {
+      read: args.read === true,
+      write: args.write === true,
+      execute: args.execute === true,
+    };
+    if (!flags.read && !flags.write && !flags.execute) {
+      fail("invalid_request", "Choose at least one of read, write, and execute.");
+    }
+    return flags;
+  }
+
+  /** The granted folder a request names, with the workspace that holds it. */
+  function mockGrantedFolder(args: Record<string, unknown>): {
+    workspace: WorkspaceSettingsView;
+    folder: GrantedFolderView;
+  } {
+    const id = str(args, "grant_id");
+    for (const workspace of settings.workspaces) {
+      const folder = workspace.granted_folders.find((candidate) => candidate.id === id);
+      if (folder !== undefined) {
+        return { workspace, folder };
+      }
+    }
+    return fail("control", "container grant refused: no such granted folder");
+  }
+
   function mockWorkspace(args: Record<string, unknown>): WorkspaceSettingsView {
     const id = str(args, "workspace_id");
     const found = settings.workspaces.find((w) => w.workspace_id === id);
@@ -2266,6 +2327,16 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           host_services: "deny",
           web_fetch: "prompt",
           web_fetch_hosts: ["docs.example.com", "*.example.org"],
+          granted_folders: [
+            {
+              id: "00000000-0000-4000-8002-000000000001",
+              name: "reference",
+              folder_display: "/home/dev/reference",
+              read: true,
+              write: false,
+              execute: false,
+            },
+          ],
           write_tools: {
             edit: "allow",
             multi_edit: "allow",
@@ -2290,6 +2361,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           host_services: "deny",
           web_fetch: "deny",
           web_fetch_hosts: [],
+          granted_folders: [],
           write_tools: {
             edit: "allow",
             multi_edit: "allow",

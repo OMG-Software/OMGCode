@@ -211,10 +211,25 @@ The `workspace_create_directory` tool creates one bound to the normalized
 path, and consumes an approved record immediately before the single-directory
 create (ADR-0079).
 Since 0.43.0 the `workspace_read_file` and `workspace_list_directory` tools
-create a `file_read` request bound to the tool, path, and limit when `read` is
+create a `file_read` request bound to the tool, path, and limit, and for a file
+read since 0.79.0 the starting offset (ADR-0114), when `read` is
 `prompt`, and consume an approved record immediately before the broker read.
+A request recorded under the earlier digest, `omgcode-file-read-v1`, does not
+match and is stale; the model's next call records a new one.
 Each tool has its own digest domain,
-so a record for one tool never authorizes another. In the desktop shell the
+so a record for one tool never authorizes another. A call of any of these eight
+file tools that names a folder granted to the workspace (`folder`,
+[ADR-0118](adr/0118-grant-a-workspace-access-to-folders-outside-it.md))
+hashes the folder's scope identifier where it hashed the workspace identifier,
+so the digest of a path in a folder never equals the digest of the same path in
+the workspace, and a record for one cannot be consumed by the other. The
+digests of calls that name no folder are unchanged. The record itself, and
+the session binding that consumption checks, stay the owning workspace's. The
+summary names the folder, as `edit a.txt in folder "docs": ...`, and the
+approvals window's review shows a **Folder** field before the tool's own
+fields; review resolves the folder name against the live settings, so a grant
+removed since the request leaves nothing that reproduces the digest. In the
+desktop shell the
 turn waits for the operator's decision and the approved call completes in the
 same turn; the call is dispatched again first, so every live check is
 repeated. The CLI `chat` command does not wait: each first call returns

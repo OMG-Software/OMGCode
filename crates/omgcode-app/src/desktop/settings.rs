@@ -41,9 +41,9 @@ use super::wire::{
     BranchState, BranchView, ClaudeCodeGrantView, ClaudeCodeView, ConnectionChoice,
     ConnectionOrigin, ConnectionSourceView, ConnectionStatus, ConnectionStatusRequest,
     ConnectionView, ContainerGrantView, GitIndexState, GitPathView, GitStatusState, GitStatusView,
-    GitWorktreeState, PackageProfileView, ProviderProfileView, SessionContext, SessionRequest,
-    SessionSkills, SettingsOverview, SkillOverrideView, SkillSettingView, ToolchainProfileView,
-    WorkspaceSettingsView,
+    GitWorktreeState, GrantedFolderView, PackageProfileView, ProviderProfileView, SessionContext,
+    SessionRequest, SessionSkills, SettingsOverview, SkillOverrideView, SkillSettingView,
+    ToolchainProfileView, WorkspaceSettingsView,
 };
 use super::{DesktopService, Inner, TokenResolver};
 use crate::TokenSource;
@@ -103,6 +103,17 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
                     .web_fetch_hosts(workspace.id())
                     .iter()
                     .map(|pattern| display_safe_line(pattern.as_str()))
+                    .collect(),
+                granted_folders: store
+                    .granted_folders(workspace.id())
+                    .map(|grant| GrantedFolderView {
+                        id: *grant.id().as_uuid(),
+                        name: display_safe_line(grant.name()),
+                        folder_display: display_safe_line(&grant.directory_display()),
+                        read: grant.access().read,
+                        write: grant.access().write,
+                        execute: grant.access().execute,
+                    })
                     .collect(),
                 write_tools: permissions.write_tools,
                 profiles: store

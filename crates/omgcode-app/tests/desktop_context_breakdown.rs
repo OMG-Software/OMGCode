@@ -7,9 +7,10 @@ use std::path::Path;
 
 use omgcode_app::create_session;
 use omgcode_app::desktop::{ContextBreakdown, ContextPartDto, ContextPartId, DesktopService};
-use omgcode_core::control::ControlStore;
+use omgcode_core::control::{ControlStore, FolderAccess};
 use omgcode_core::provider::{ReasoningEffort, effort_field_bytes};
 use omgcode_core::session::{CompactionRecord, MessageRole, SessionJournal};
+use omgcode_core::turn::folder_schema_bytes;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -184,6 +185,48 @@ fn tools_are_counted_only_when_live_settings_would_offer_them() {
         );
         assert_eq!(sum(&with), with.estimated_input_tokens);
     }
+}
+
+/// A workspace's granted folders add exactly what their names add to the tool
+/// definitions (ADR-0118); a workspace with none reserves the plain allowance.
+#[test]
+fn granted_folders_add_only_their_own_bytes_to_the_tools_part() {
+    if !omgcode_app::MODEL_TOOLS_SUPPORTED {
+        return;
+    }
+    let fixture = Fixture::new();
+    let plain = fixture.workspace("tools-plain", read_tools());
+    let granted = fixture.workspace("tools-folders", read_tools());
+    let outside = fixture.development.join("..").join("reference");
+    fs::create_dir_all(&outside).expect("outside folder");
+    let access = FolderAccess::new(true, false, false);
+    {
+        let mut control = ControlStore::open(&fixture.data).expect("control store");
+        let id = control
+            .registered_workspace(granted.id)
+            .expect("registered")
+            .id();
+        let revision = control.revision();
+        control
+            .add_granted_folder(id, &outside, Some("reference"), access, revision)
+            .expect("grant");
+    }
+    let (plain_id, plain_journal) = session(&fixture.data, &plain.path, false);
+    let (granted_id, granted_journal) = session(&fixture.data, &granted.path, false);
+    drop((plain_journal, granted_journal));
+    let service = fixture.service(NO_ENDPOINT);
+
+    let without = breakdown(&service, plain_id);
+    let with = breakdown(&service, granted_id);
+
+    let extra =
+        u64::try_from(folder_schema_bytes(&[("reference".to_owned(), access)])).expect("length");
+    assert!(extra > 0);
+    assert_eq!(part(&without, ContextPartId::Tools).tokens, TOOL_ALLOWANCE);
+    assert_eq!(
+        part(&with, ContextPartId::Tools).tokens,
+        TOOL_ALLOWANCE + extra
+    );
 }
 
 #[test]

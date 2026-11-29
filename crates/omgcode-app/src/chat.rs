@@ -35,7 +35,7 @@ use crate::credential_source::{LmToken, LocalConnection};
 use crate::error::{AppError, ErrorKind};
 use crate::model_client::ModelClient;
 use crate::secrets::redact_known_secret;
-use crate::tool_mode::{TOOL_SCHEMA_ESTIMATE_BYTES, ToolMode, select};
+use crate::tool_mode::{ToolMode, select};
 
 /// Default cooperative deadline for a tool-enabled chat turn, in seconds.
 ///
@@ -410,15 +410,12 @@ pub fn run_chat_turn_with_clients(
     let loaded_skills = skills::load_selected(data_root, journal, input.skills, input.token)?;
     turn.skills = &loaded_skills;
     let tools_enabled = matches!(mode, ToolMode::Enabled { .. });
+    let tool_schema_bytes = mode.schema_bytes().unwrap_or(0);
     let skill_extra = skills::context_bytes(&loaded_skills);
     // The effort field is sent with every request of the turn, so the trigger
     // counts it as the client's own checks do (ADR-0102).
     let fixed_extra = skill_extra
-        .saturating_add(if tools_enabled {
-            TOOL_SCHEMA_ESTIMATE_BYTES
-        } else {
-            0
-        })
+        .saturating_add(tool_schema_bytes)
         .saturating_add(preflight::effort_extra_bytes(
             clients.chat.reasoning_effort(),
         ));
@@ -451,7 +448,7 @@ pub fn run_chat_turn_with_clients(
     };
     // Live settings decide whether this turn offers the workspace tools.
     match mode {
-        ToolMode::Enabled { workspace_id } => tools::run(
+        ToolMode::Enabled { workspace_id, .. } => tools::run(
             journal,
             workspace_id,
             &clients.chat,

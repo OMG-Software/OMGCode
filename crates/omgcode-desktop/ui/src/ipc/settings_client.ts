@@ -2,6 +2,7 @@ import { invokeCommand } from "./client";
 import type {
   ChatBudgets,
   ChatGptSignOutResult,
+  FolderFlags,
   NewConnectionKind,
   PermissionFlags,
   SettingsOverview,
@@ -189,6 +190,37 @@ export const settingsApi = {
       revision,
       workspace_id: workspaceId,
       pattern,
+    }),
+  /**
+   * Grants the workspace a folder outside it (ADR-0118). Rust opens the system folder dialog and
+   * then a confirmation that names the folder and the operations. Only the flags are sent: no
+   * path and no name.
+   */
+  addGrantedFolder: (revision: number, workspaceId: string, flags: FolderFlags) =>
+    invokeCommand<SettingsOverview>("settings_add_granted_folder", {
+      revision,
+      workspace_id: workspaceId,
+      read: flags.read,
+      write: flags.write,
+      execute: flags.execute,
+    }),
+  /**
+   * Replaces the operations one granted folder allows. Rust confirms a change that ticks an
+   * operation and applies one that only clears operations.
+   */
+  setGrantedFolderAccess: (revision: number, grantId: string, flags: FolderFlags) =>
+    invokeCommand<SettingsOverview>("settings_set_granted_folder_access", {
+      revision,
+      grant_id: grantId,
+      read: flags.read,
+      write: flags.write,
+      execute: flags.execute,
+    }),
+  /** Removes one granted folder. The folder and its files are not touched. */
+  removeGrantedFolder: (revision: number, grantId: string) =>
+    invokeCommand<SettingsOverview>("settings_remove_granted_folder", {
+      revision,
+      grant_id: grantId,
     }),
   /**
    * Windows only. Asks Rust for a folder in a system dialog, confirms natively, and grants it to

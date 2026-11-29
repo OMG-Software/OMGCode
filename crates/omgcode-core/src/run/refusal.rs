@@ -42,6 +42,11 @@ pub enum RefusedPathRole {
     PackageCache,
     /// The program file the profile resolved.
     Program,
+    /// A folder granted to the workspace with `execute` (ADR-0118).
+    GrantedFolder {
+        /// The folder's name, as the model and the settings list it.
+        name: String,
+    },
     /// A path core did not list itself. No current run has one; it keeps a
     /// future path refused with its level rather than misnamed.
     Other,
@@ -117,6 +122,10 @@ impl fmt::Display for UngrantedRunPath {
                 "the workspace's sandbox has {held} to the workspace's package cache root, \
                  which needs {needed}; grant it {needed} {WHERE_TO_GRANT}"
             ),
+            RefusedPathRole::GrantedFolder { name } => write!(
+                formatter,
+                "the workspace's sandbox has {held} to the granted folder `{name}`, which                  needs {needed}; its access-control entry may have been changed outside                  OMGCode. Remove the folder from the workspace and add it again"
+            ),
             RefusedPathRole::Program => write!(
                 formatter,
                 "the workspace's sandbox has {held} to the program file the profile \
@@ -147,6 +156,8 @@ pub(super) struct ListedPaths {
     pub(super) package_cache: Option<PathBuf>,
     /// The workspace folder.
     pub(super) workspace: PathBuf,
+    /// The folders granted to the workspace with `execute`, by name (ADR-0118).
+    pub(super) granted_folders: Vec<(String, PathBuf)>,
 }
 
 impl ListedPaths {
@@ -171,10 +182,16 @@ impl ListedPaths {
             // At most 16 roots, so this cannot saturate.
             number: index.saturating_add(1),
         };
+        let folder = || {
+            self.granted_folders
+                .iter()
+                .find(|(_, listed)| listed == path)
+                .map(|(name, _)| RefusedPathRole::GrantedFolder { name: name.clone() })
+        };
         match entry {
             ConfinementEntry::Program => RefusedPathRole::Program,
             ConfinementEntry::ReadWrite(_) if path == self.workspace => RefusedPathRole::Workspace,
-            ConfinementEntry::ReadWrite(_) => RefusedPathRole::Other,
+            ConfinementEntry::ReadWrite(_) => folder().unwrap_or(RefusedPathRole::Other),
             ConfinementEntry::ReadOnly(index) => {
                 if self.roots.get(index).is_some_and(|listed| listed == path) {
                     root(index)
@@ -183,7 +200,7 @@ impl ListedPaths {
                 } else if let Some(index) = self.roots.iter().position(|listed| listed == path) {
                     root(index)
                 } else {
-                    RefusedPathRole::Other
+                    folder().unwrap_or(RefusedPathRole::Other)
                 }
             }
         }
@@ -212,6 +229,7 @@ mod tests {
             ],
             package_cache: Some(home.join("pkgstore-delta")),
             workspace: home.join("devroot-epsilon").join("project-zeta"),
+            granted_folders: vec![("reference".into(), home.join("granted-eta"))],
         }
     }
 
@@ -298,6 +316,28 @@ mod tests {
                 ),
                 RefusedPathRole::Other,
             ),
+            (
+                ungranted(
+                    ConfinementEntry::ReadOnly(7),
+                    listed.granted_folders[0].1.clone(),
+                    ContainerAccess::ReadExecute,
+                    None,
+                ),
+                RefusedPathRole::GrantedFolder {
+                    name: "reference".into(),
+                },
+            ),
+            (
+                ungranted(
+                    ConfinementEntry::ReadWrite(1),
+                    listed.granted_folders[0].1.clone(),
+                    ContainerAccess::ReadWrite,
+                    Some(ContainerAccess::ReadExecute),
+                ),
+                RefusedPathRole::GrantedFolder {
+                    name: "reference".into(),
+                },
+            ),
         ]
     }
 
@@ -377,10 +417,14 @@ mod tests {
                 RefusedPathRole::Workspace => "the workspace folder".to_owned(),
                 RefusedPathRole::PackageCache => "package cache root".to_owned(),
                 RefusedPathRole::Program => "the program file".to_owned(),
+                RefusedPathRole::GrantedFolder { name } => format!("the granted folder `{name}`"),
                 RefusedPathRole::Other => "a path the run lists".to_owned(),
             };
             assert!(text.contains(&expected), "{role:?}: {text}");
-            if role != RefusedPathRole::Other {
+            if matches!(role, RefusedPathRole::GrantedFolder { .. }) {
+                // Its remedy is to add the folder again, not to grant a path.
+                assert!(text.contains("add it again"), "{role:?}: {text}");
+            } else if role != RefusedPathRole::Other {
                 assert!(
                     text.contains("Container grants") && text.contains("container-grant"),
                     "{role:?} does not say where to grant: {text}"

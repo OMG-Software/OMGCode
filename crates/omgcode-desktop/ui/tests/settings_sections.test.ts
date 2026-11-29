@@ -65,6 +65,7 @@ function workspace(id: string, folder: string, extra: Partial<WorkspaceSettingsV
     host_services: "deny",
     web_fetch: "deny",
     web_fetch_hosts: [],
+    granted_folders: [],
     profiles: [],
     write_tools: { ...ALL_TOOLS },
     package_cache_root: null,

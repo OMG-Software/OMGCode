@@ -27,6 +27,7 @@ mod assignment;
 mod claude_code;
 mod container;
 mod credential;
+mod folders;
 mod package;
 mod profile;
 mod provider;
@@ -65,6 +66,7 @@ pub use credential::{
     delete_unbound_credential, probe_credential_store,
 };
 /// Whether this platform can record and apply container grants.
+pub use folders::{FolderAccess, GrantedFolder, MAX_FOLDER_NAME_BYTES, MAX_GRANTED_FOLDERS};
 pub use omgcode_platform::container::CONTAINER_GRANTS_SUPPORTED;
 /// Operator-confirmed removal of extra grants from the data folder (ADR-0073).
 pub use omgcode_platform::private_store::{
@@ -349,6 +351,10 @@ pub struct ControlSnapshot {
     /// application storage and the development root.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     package_cache_roots: Vec<PackageCacheRootStatus>,
+    /// Folders outside a workspace that the operator granted to it, with the
+    /// operations each allows (ADR-0118). Configuration, never authority.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    granted_folders: Vec<GrantedFolder>,
     /// Each workspace's bound `.OMGCode` checkpoint folder (ADR-0070). A
     /// record is identity evidence for comparison, never authority.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -586,6 +592,21 @@ enum Action {
     PackageFetchFinished {
         finish: PackageFetchFinish,
     },
+    /// The operator granted a workspace one folder outside it (ADR-0118).
+    GrantedFolderAdded {
+        grant: GrantedFolder,
+    },
+    /// The operations one granted folder allows changed.
+    GrantedFolderAccessChanged {
+        #[serde(deserialize_with = "deserialize_workspace_id")]
+        grant_id: WorkspaceId,
+        access: FolderAccess,
+    },
+    /// One granted folder was removed. The folder is left in place.
+    GrantedFolderRemoved {
+        #[serde(deserialize_with = "deserialize_workspace_id")]
+        grant_id: WorkspaceId,
+    },
     PackageCacheRootSet {
         #[serde(deserialize_with = "deserialize_workspace_id")]
         workspace_id: WorkspaceId,
@@ -698,6 +719,10 @@ pub struct ControlStore {
     /// its request is recorded, as a real failure would.
     #[cfg(test)]
     fail_next_revocation: bool,
+    /// Fail the next container grant's access-control change, after its
+    /// request is recorded, as a real failure would.
+    #[cfg(test)]
+    fail_next_grant: bool,
 }
 
 /// Descriptive directory records. Only the broker's live checks can authorize I/O.
@@ -714,6 +739,9 @@ impl ControlStore {
     /// Get current records after configuration checks; this does not mint a permit.
     pub(crate) fn file_scope(&self, workspace_id: WorkspaceId) -> Result<FileScope, ControlError> {
         self.ensure_healthy()?;
+        if let Some(folder) = self.granted_folder(workspace_id) {
+            return self.folder_file_scope(folder);
+        }
         let workspace = self
             .workspace(workspace_id)
             .ok_or(ControlError::UnknownWorkspace)?;
@@ -765,14 +793,20 @@ impl ControlStore {
         workspace_id: WorkspaceId,
         directory: DirectoryRecord,
     ) -> Result<(), ControlError> {
-        let workspace = self
-            .workspace(workspace_id)
-            .ok_or(ControlError::UnknownWorkspace)?;
-        let expected = workspace
-            .directory
+        // The scope is a workspace or a granted folder (ADR-0118); either way
+        // the checkpoint folder is the scope directory's own `.OMGCode`.
+        let scope_directory = match self.workspace(workspace_id) {
+            Some(workspace) => workspace.directory.clone(),
+            None => self
+                .granted_folder(workspace_id)
+                .ok_or(ControlError::UnknownWorkspace)?
+                .directory()
+                .clone(),
+        };
+        let expected = scope_directory
             .live_path()?
             .join(omgcode_platform::broker::RESERVED_STORE_NAME);
-        if directory.live_path()? != expected || directory.volume != workspace.directory.volume {
+        if directory.live_path()? != expected || directory.volume != scope_directory.volume {
             return Err(ControlError::Invalid(
                 "a checkpoint folder must be the workspace's own .OMGCode folder",
             ));
@@ -792,7 +826,7 @@ impl ControlStore {
         &mut self,
         workspace_id: WorkspaceId,
     ) -> Result<bool, ControlError> {
-        if self.workspace(workspace_id).is_none() {
+        if self.workspace(workspace_id).is_none() && self.granted_folder(workspace_id).is_none() {
             return Err(ControlError::UnknownWorkspace);
         }
         if self.workspace_store(workspace_id).is_none() {
@@ -952,6 +986,7 @@ impl ControlStore {
                 profiles: Vec::new(),
                 package_profiles: Vec::new(),
                 package_cache_roots: Vec::new(),
+                granted_folders: Vec::new(),
                 workspace_stores: Vec::new(),
                 provider_profiles: Vec::new(),
                 active_provider: None,
@@ -970,6 +1005,8 @@ impl ControlStore {
             fail_next_sync: false,
             #[cfg(test)]
             fail_next_revocation: false,
+            #[cfg(test)]
+            fail_next_grant: false,
         })
     }
 
@@ -1427,17 +1464,17 @@ impl ControlStore {
         if !valid_uuid(request.session_id) {
             return Err(ControlError::Invalid("session ID must be version 4"));
         }
-        let permissions = self.workspace(request.workspace_id).and_then(|workspace| {
-            self.check_directory_scope(&workspace.directory)
-                .ok()
-                .map(|()| workspace.permissions)
-        });
+        // A granted folder's scope is judged by its owning workspace's
+        // preferences, with the operations the folder lacks denied (ADR-0118).
+        let scope = request.workspace_id;
+        let (request, permissions) = self.scope_request(request);
+        let permissions = permissions.filter(|_| self.check_scope_directory(scope).is_ok());
         let decision = policy::evaluate(
             self.snapshot.store_id,
             self.revision(),
             permissions,
             binding,
-            request,
+            &request,
         );
         // A full settings log must not leave usable file authority that the
         // operator cannot revoke. Keep a conservative bounded permission-event
@@ -1736,9 +1773,21 @@ impl ControlStore {
                 state
                     .package_cache_roots
                     .retain(|status| status.workspace_id != *workspace_id);
+                // The workspace's granted folders go with it, and so do their
+                // checkpoint records (ADR-0118). The folders stay on disk.
+                let folder_scopes: Vec<WorkspaceId> = state
+                    .granted_folders
+                    .iter()
+                    .filter(|grant| grant.workspace_id() == *workspace_id)
+                    .map(GrantedFolder::id)
+                    .collect();
+                state.workspace_stores.retain(|status| {
+                    status.workspace_id != *workspace_id
+                        && !folder_scopes.contains(&status.workspace_id)
+                });
                 state
-                    .workspace_stores
-                    .retain(|status| status.workspace_id != *workspace_id);
+                    .granted_folders
+                    .retain(|grant| grant.workspace_id() != *workspace_id);
                 state.grant_revocations.remove(workspace_id);
                 state.model_tool_revocations.remove(workspace_id);
                 skill::drop_workspace_overrides(state, *workspace_id);
@@ -1858,10 +1907,14 @@ impl ControlStore {
                 directory,
             } => {
                 if !directory.validate_shape()
-                    || !state
+                    || !(state
                         .workspaces
                         .iter()
                         .any(|workspace| workspace.id == *workspace_id)
+                        || state
+                            .granted_folders
+                            .iter()
+                            .any(|folder| folder.id() == *workspace_id))
                     || state
                         .workspace_stores
                         .iter()
@@ -1884,6 +1937,9 @@ impl ControlStore {
                     ))?;
                 state.workspace_stores.remove(index);
             }
+            Action::GrantedFolderAdded { .. }
+            | Action::GrantedFolderAccessChanged { .. }
+            | Action::GrantedFolderRemoved { .. } => folders::apply(state, &entry.action)?,
             Action::ProviderProfileAdded { .. }
             | Action::ProviderProfileRemoved { .. }
             | Action::ActiveProviderSelected { .. } => {
@@ -1924,6 +1980,9 @@ mod skill_reserve_tests;
 
 #[cfg(test)]
 mod unregister_tests;
+
+#[cfg(test)]
+mod folders_tests;
 
 #[cfg(test)]
 mod tests {
