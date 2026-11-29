@@ -124,6 +124,45 @@ and other special files cannot supply file data. Listed names and kinds are
 observations only; every later access is reopened and checked. Listings can
 reflect concurrent directory changes and are not consistent snapshots.
 
+## Granted folders
+
+A folder granted to a workspace (ADR-0118; [workspace
+settings](workspace-permissions.md#granted-folders-adr-0118)) is reached
+through the same broker, audit, approval, and checkpoint paths as a workspace,
+under its own scope identifier. That identifier has the shape of a workspace
+identifier and no workspace has it. Core resolves it to the owning workspace
+for policy and uses the owning workspace's `read`, `write`, and `execute`
+preferences with each operation the folder lacks denied. The session binding
+stays the workspace's, so a binding for a different workspace still fails with
+`WorkspaceMismatch`.
+
+The broker opens a granted folder through its parent: core captures the
+parent's directory as the anchor for each call, and `Workspace::open` walks the
+folder's name from it and refuses unless the opened folder's volume, file
+identifier, and creation time match the grant's record. Only the folder's
+identity is recorded; the parent adds no authority, because every later
+operation is relative to the opened folder. The folder's name must pass the
+broker's own name rules, so a folder named `.OMGCode` or a Windows device name
+cannot be granted. A folder that is a mount point, or that sits on another
+volume than its parent, is refused by the broker's own mount and volume rules
+and cannot be used. Paths inside the folder follow the rules above unchanged:
+relative, no parent segments, no links or reparse points.
+
+An edit or delete of an existing file in a granted folder keeps its checkpoint
+in that folder's own `.OMGCode`, created on the first such write under the
+rules of [ADR-0070](adr/0070-keep-checkpoints-in-a-protected-per-workspace-omgcode-folder.md)
+(an empty or absent folder, owner-only access, the same volume). The control
+journal's checkpoint record is keyed by the scope identifier, and the trusted
+CLI inspects and restores it by that identifier. Removing the grant, or
+unregistering the workspace, drops the record and leaves `.OMGCode`; granting
+the same folder again needs it moved or emptied, as registering a workspace
+again does. On Windows the broker refuses a folder whose permissions name an
+untrusted principal, which many folders on a non-system drive do through
+inherited entries; such a folder can be read, listed, and written to with
+create, rename, and directory creation, and an edit or delete fails with the
+broker's refusal. The `.OMGCode` checkpoint inside a granted folder was tested
+on Linux only.
+
 ## Bounds and creation results
 
 | Resource | Bound |

@@ -415,3 +415,23 @@
   min-width: 12ch;
   font-family: var(--mono);
 }
+
+/* The folders granted to a workspace from outside it: one bordered row per folder with a tick box
+   per operation and a Remove button, then the add control. */
+.granted-folders {
+  margin: 4px 0 8px;
+  padding-left: 12px;
+}
+
+.folder-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 4px;
+}
+
+.folder-flag {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}

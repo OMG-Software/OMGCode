@@ -31,6 +31,14 @@
 //! The same rules run again when a journal is read, so a hand-edited file
 //! cannot smuggle such values into an operator's terminal.
 //!
+//! A path in a folder granted to the workspace (ADR-0118) is recorded as
+//! `@<name>/<path>`, and the folder's own root, which only a listing can name,
+//! as `@<name>/`. The name is the one the model sent, which is at most 32 ASCII
+//! letters, digits, `-`, `_`, or `.`. The record still carries the owning
+//! workspace's identifier. Nothing else marks the target as a folder path, so
+//! a workspace path that itself begins with `@` reads the same; the rules below
+//! apply to the whole string unchanged.
+//!
 //! A `network` record (a `web_fetch` call, ADR-0098) names the normalised URL
 //! as its target. The URL must re-parse under the fetch URL policy, at most
 //! 2048 bytes, or it is withheld like any other invalid target.
@@ -1366,7 +1374,11 @@ fn validate_stored_targets(
 }
 
 /// A target is a relative path as the model wrote it, not a resolved path.
-/// Only listing may name the workspace root with an empty string.
+/// Only listing may name the workspace root with an empty string. A path in a
+/// granted folder is written `@<name>/<path>` (ADR-0118); the listing of the
+/// folder's own root is `@<name>/`, which this check accepts like any other
+/// non-empty relative path, and the absolute, drive-prefix, and parent-segment
+/// refusals below apply to the whole string.
 fn validate_target(tool: ActionTool, target: &str) -> Result<(), ActionJournalError> {
     validate_text(target, MAX_TARGET_BYTES)?;
     if tool == ActionTool::Network {

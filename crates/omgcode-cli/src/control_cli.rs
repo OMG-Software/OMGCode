@@ -5,7 +5,7 @@
 use clap::{Args, Subcommand, ValueEnum};
 use omgcode_core::control::{
     AssignmentFailure, CLAUDE_CODE_TURN_STOP_WAIT, ClaudeCodeDeclaration, ClaudeCodeRevokeFailure,
-    ContainerGrantAccess, ControlError, ControlStore, CredentialId, FolderGrant,
+    ContainerGrantAccess, ControlError, ControlStore, CredentialId, FolderAccess, FolderGrant,
     PackageProfileDeclaration, ProfileDeclaration, ProviderProfileDeclaration, Revocations,
     acknowledge_claude_code_cleanup, wait_for_claude_code_turns,
 };
@@ -93,6 +93,49 @@ pub(crate) enum WorkspaceCommand {
     },
     /// List a workspace's `web_fetch` preference and host allowlist.
     WebHostList { workspace: String },
+    /// Grant a workspace one folder outside it (ADR-0118), for the
+    /// operations you name: `--read` lets the model read and list files,
+    /// `--write` lets it create, edit, rename, and delete files, and
+    /// `--execute` lets model commands use the folder. Name at least one. The
+    /// workspace's own `read`, `write`, and `execute` preferences still decide
+    /// whether each call asks, runs, or is denied. The model addresses the
+    /// folder by its name; without `--name` the name comes from the folder's
+    /// own. The folder must exist, and must not be a drive root, the home
+    /// folder or one of its ancestors, application storage, the workspace or
+    /// anything containing or inside it, or overlap another granted folder.
+    /// At most 16 per workspace.
+    FolderAdd {
+        workspace: String,
+        /// The existing folder to grant.
+        path: PathBuf,
+        /// The name the model uses, 1 to 32 of A-Z a-z 0-9 - _ .
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        access: FolderAccessFlags,
+        #[arg(long)]
+        revision: u64,
+    },
+    /// Replace the operations one granted folder allows with exactly those
+    /// named. Runs that could use the folder stop when it loses `--execute`,
+    /// or `--write` while it keeps `--execute`.
+    FolderSet {
+        /// The identifier shown by `folder-add` and `folder-list`.
+        grant: String,
+        #[command(flatten)]
+        access: FolderAccessFlags,
+        #[arg(long)]
+        revision: u64,
+    },
+    /// Remove one granted folder. The folder and its files are untouched, and
+    /// runs that could use it stop.
+    FolderRemove {
+        grant: String,
+        #[arg(long)]
+        revision: u64,
+    },
+    /// List the folders granted to a workspace.
+    FolderList { workspace: String },
     /// Evaluate one diagnostic policy request and record it in the audit log.
     Check(CheckArgs),
     /// Show recent policy audit entries.
@@ -750,6 +793,84 @@ pub(crate) fn run(action: WorkspaceCommand, data_root: &Path) -> Result<(), CliE
                 "revision": store.revision(),
             }))
         }
+        WorkspaceCommand::FolderAdd {
+            workspace,
+            path,
+            name,
+            access,
+            revision,
+        } => {
+            let workspace_id = parse_workspace_id(&workspace)?;
+            let mut store = open_existing(data_root)?
+                .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
+            let granted = store
+                .add_granted_folder(
+                    workspace_id,
+                    &path,
+                    name.as_deref(),
+                    access.access()?,
+                    revision,
+                )
+                .map_err(control_error)?;
+            print_json(&json!({
+                "granted_folder": granted,
+                "snapshot": store.snapshot(),
+            }))
+        }
+        WorkspaceCommand::FolderSet {
+            grant,
+            access,
+            revision,
+        } => {
+            let grant = parse_workspace_id(&grant)?;
+            let mut store = open_existing(data_root)?
+                .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
+            let held = FolderRuns::before(&store, grant);
+            let granted = store
+                .set_granted_folder_access(grant, access.access()?, revision)
+                .map_err(control_error)?;
+            let snapshot = store.snapshot();
+            let listed = held.withdrawn(&store);
+            drop(store);
+            stop_withdrawn_runs(data_root, listed.as_deref().unwrap_or(&[]))?;
+            listed?;
+            print_json(&json!({
+                "granted_folder": granted,
+                "snapshot": snapshot,
+            }))
+        }
+        WorkspaceCommand::FolderRemove { grant, revision } => {
+            let grant = parse_workspace_id(&grant)?;
+            let mut store = open_existing(data_root)?
+                .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
+            let held = FolderRuns::before(&store, grant);
+            let removed = store
+                .remove_granted_folder(grant, revision)
+                .map_err(control_error)?;
+            let snapshot = store.snapshot();
+            let listed = held.withdrawn(&store);
+            drop(store);
+            stop_withdrawn_runs(data_root, listed.as_deref().unwrap_or(&[]))?;
+            listed?;
+            print_json(&json!({
+                "removed_folder": removed,
+                "snapshot": snapshot,
+            }))
+        }
+        WorkspaceCommand::FolderList { workspace } => {
+            let workspace_id = parse_workspace_id(&workspace)?;
+            let store = open_existing(data_root)?
+                .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
+            if store.workspace(workspace_id).is_none() {
+                return Err(CliError::new("control", "Workspace is not registered"));
+            }
+            let folders: Vec<_> = store.granted_folders(workspace_id).collect();
+            print_json(&json!({
+                "workspace_id": workspace_id,
+                "granted_folders": folders,
+                "revision": store.revision(),
+            }))
+        }
         WorkspaceCommand::Check(args) => check(args, data_root),
         WorkspaceCommand::Audit { limit } => audit(limit, data_root),
         WorkspaceCommand::ContainerGrant(args) => container_grant(args, data_root),
@@ -1393,6 +1514,85 @@ fn provider_profile_add(args: ProviderProfileAddArgs, data_root: &Path) -> Resul
         "provider_profile_id": profile.id(),
         "snapshot": store.snapshot(),
     }))
+}
+
+/// The pending runs of the workspace that holds a granted folder, listed under
+/// the control lock before a change to the folder. A change that takes away
+/// access a command could hold counts as a container revocation, which
+/// withdraws every run of the workspace, so those runs are waited for as well
+/// as the runs the settings no longer allow (ADR-0118).
+struct FolderRuns {
+    workspace_id: Option<WorkspaceId>,
+    revocations: u64,
+    runs: Result<Vec<Uuid>, run::RunError>,
+}
+
+impl FolderRuns {
+    fn before(store: &ControlStore, folder: WorkspaceId) -> Self {
+        let workspace_id = store
+            .granted_folder(folder)
+            .map(omgcode_core::control::GrantedFolder::workspace_id);
+        Self {
+            workspace_id,
+            revocations: workspace_id.map_or(0, |id| store.grant_revocations(id)),
+            runs: workspace_id.map_or_else(|| Ok(Vec::new()), |id| run::workspace_runs(store, id)),
+        }
+    }
+
+    /// The runs the recorded change withdrew: those the settings no longer
+    /// allow, and every run of the workspace when the change counted a
+    /// revocation.
+    fn withdrawn(self, store: &ControlStore) -> Result<Vec<Uuid>, CliError> {
+        let mut listed = withdrawn_runs(store)?;
+        let revoked = self
+            .workspace_id
+            .is_some_and(|id| store.grant_revocations(id) != self.revocations);
+        if revoked {
+            let before = self.runs.map_err(|error| {
+                CliError::new(
+                    "run",
+                    format!(
+                        "The settings change was recorded, but the runs it withdrew could not be listed: {error}. Their watchers still stop them; inspect them with `runs audit`."
+                    ),
+                )
+            })?;
+            for run_id in before {
+                if !listed.contains(&run_id) {
+                    listed.push(run_id);
+                }
+            }
+        }
+        Ok(listed)
+    }
+}
+
+/// The operations a granted folder allows, as presence flags. Naming none is
+/// refused when the command runs, with a message that says what to add.
+#[derive(Args)]
+pub(crate) struct FolderAccessFlags {
+    /// The model may read and list files in the folder.
+    #[arg(long)]
+    read: bool,
+    /// The model may create, edit, rename, and delete files in the folder.
+    #[arg(long)]
+    write: bool,
+    /// Model commands may use the folder: readable and runnable, and writable
+    /// as well with `--write`.
+    #[arg(long)]
+    execute: bool,
+}
+
+impl FolderAccessFlags {
+    fn access(&self) -> Result<FolderAccess, CliError> {
+        let access = FolderAccess::new(self.read, self.write, self.execute);
+        if access.is_empty() {
+            return Err(CliError::new(
+                "configuration",
+                "Name at least one of --read, --write, and --execute",
+            ));
+        }
+        Ok(access)
+    }
 }
 
 fn set_permissions(args: PermissionsArgs, data_root: &Path) -> Result<(), CliError> {

@@ -128,3 +128,5 @@ meaningful alternative does not need an ADR.
 | [0111: Choose and chat through a Claude Code connection in the desktop](0111-choose-and-chat-through-a-claude-code-connection-in-the-desktop.md) | Accepted | 2026-11-28 |
 | [0112: Group tool calls in a closed card and default the turn timeout to 300 seconds](0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md) | Accepted | 2026-11-29 |
 | [0113: Add critical review, code, and reporting rules to the base prompt](0113-add-critical-review-code-and-reporting-rules-to-the-base-prompt.md) | Accepted | 2026-11-29 |
+| [0114: Read large files in slices](0114-read-large-files-in-slices.md) | Accepted | 2026-11-29 |
+| [0118: Grant a workspace access to folders outside it](0118-grant-a-workspace-access-to-folders-outside-it.md) | Accepted | 2026-11-29 |

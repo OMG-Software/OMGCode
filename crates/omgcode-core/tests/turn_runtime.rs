@@ -1524,14 +1524,42 @@ fn prompt_capacity_is_reserved_before_dispatch() {
     assert_eq!(fixture.last_failure_code().as_deref(), Some("prompt_limit"));
 }
 
+/// The JSON body of every tool message, in order, after its source label.
+fn tool_bodies(fixture: &Fixture) -> Vec<Value> {
+    fixture
+        .snapshot()
+        .messages
+        .iter()
+        .filter(|message| message.role == MessageRole::Tool)
+        .map(|message| {
+            let (_, body) = message
+                .text
+                .split_once("]:\n")
+                .expect("a source-labelled tool message");
+            serde_json::from_str(body).unwrap_or_else(|_| panic!("a JSON body: {}", message.text))
+        })
+        .collect()
+}
+
+/// A run of letters with no character that JSON escapes, so a slice's size
+/// is its text's size.
+fn plain_text(bytes: usize) -> String {
+    (0..bytes)
+        .map(|index| char::from(b'a' + u8::try_from(index % 26).expect("below 26")))
+        .collect()
+}
+
+fn read_call(id: &str, arguments: Value) -> Value {
+    call(id, "workspace_read_file", arguments)
+}
+
 #[test]
-fn selected_tool_message_limit_is_enforced_before_recording() {
+fn a_read_that_would_overflow_the_selected_message_limit_returns_the_slice_that_fits() {
     let mut fixture = Fixture::new();
     fs::write(fixture.workspace.join("quotes.txt"), "\"".repeat(1_000)).expect("write quoted file");
     let mut model = ScriptedModel::new(vec![
-        tool_reply(vec![call(
+        tool_reply(vec![read_call(
             "read-1",
-            "workspace_read_file",
             json!({"path": "quotes.txt", "max_bytes": 1024}),
         )]),
         text_reply("done"),
@@ -1543,17 +1571,241 @@ fn selected_tool_message_limit_is_enforced_before_recording() {
 
     let report = fixture
         .run(&mut model, limits)
-        .expect("oversized rendered output is a recoverable tool error");
+        .expect("a read that does not fit is shortened, not refused");
 
     assert_eq!(report.reply, "done");
-    let tool_message = fixture
-        .snapshot()
-        .messages
+    let message = fixture.last_tool_message();
+    assert!(message.len() <= 1024, "{} bytes", message.len());
+    assert!(!message.contains("output_too_large"), "{message}");
+    let body = &tool_bodies(&fixture)[0];
+    assert_eq!(body["truncated"], true);
+    assert_eq!(body["total_bytes"], 1_000);
+    assert_eq!(body["offset"], 0);
+    let bytes = body["bytes"].as_u64().expect("a slice size");
+    assert!(bytes > 0 && bytes < 1_000, "{bytes}");
+    assert_eq!(body["next_offset"], bytes);
+    assert_eq!(
+        body["text"].as_str().map(str::len),
+        usize::try_from(bytes).ok()
+    );
+}
+
+#[test]
+fn a_read_whose_message_limit_cannot_hold_even_one_character_is_too_large() {
+    let mut fixture = Fixture::new();
+    // Long enough that the whole file is not returned, so the result needs
+    // its range fields, which do not fit in 200 bytes even with no text. The
+    // limit still holds the short error that answers the call.
+    fs::write(fixture.workspace.join("notes.txt"), plain_text(3_000)).expect("write file");
+    let mut model = ScriptedModel::new(vec![
+        tool_reply(vec![read_call("read-1", json!({"path": "notes.txt"}))]),
+        text_reply("done"),
+    ]);
+    let limits = TurnLimits {
+        max_result_bytes: 200,
+        ..TurnLimits::default()
+    };
+
+    fixture
+        .run(&mut model, limits)
+        .expect("a recoverable result");
+
+    let message = fixture.last_tool_message();
+    assert!(message.len() <= 200, "{message}");
+    assert!(message.contains("output_too_large"), "{message}");
+}
+
+#[test]
+fn a_file_over_the_old_read_limit_is_read_in_slices_that_join_to_the_original() {
+    let mut fixture = Fixture::new();
+    let original = plain_text(25_000);
+    fs::write(fixture.workspace.join("big.txt"), &original).expect("write a 25,000-byte file");
+    let mut model = ScriptedModel::new(vec![
+        tool_reply(vec![
+            read_call("read-1", json!({"path": "big.txt", "max_bytes": 10_000})),
+            read_call(
+                "read-2",
+                json!({"path": "big.txt", "max_bytes": 10_000, "offset": 10_000}),
+            ),
+            read_call(
+                "read-3",
+                json!({"path": "big.txt", "max_bytes": 10_000, "offset": 20_000}),
+            ),
+        ]),
+        text_reply("done"),
+    ]);
+
+    fixture
+        .run(&mut model, TurnLimits::default())
+        .expect("a larger file is read in slices");
+
+    let bodies = tool_bodies(&fixture);
+    assert_eq!(bodies.len(), 3);
+    let offsets: Vec<u64> = bodies
         .iter()
-        .find(|message| message.role == MessageRole::Tool)
-        .expect("tool message");
-    assert!(tool_message.text.len() <= 1024);
-    assert!(tool_message.text.contains("output_too_large"));
+        .map(|body| body["offset"].as_u64().expect("an offset"))
+        .collect();
+    assert_eq!(offsets, [0, 10_000, 20_000]);
+    assert_eq!(bodies[0]["truncated"], true);
+    assert_eq!(bodies[0]["next_offset"], 10_000);
+    assert_eq!(bodies[1]["truncated"], true);
+    assert_eq!(bodies[1]["next_offset"], 20_000);
+    assert_eq!(bodies[2]["truncated"], false);
+    assert!(bodies[2].get("next_offset").is_none(), "{}", bodies[2]);
+    assert_eq!(bodies[2]["bytes"], 5_000);
+    for body in &bodies {
+        assert_eq!(body["total_bytes"], 25_000);
+        assert_eq!(body["sha256"], sha256(original.as_bytes()).as_str());
+    }
+    let joined: String = bodies
+        .iter()
+        .map(|body| body["text"].as_str().expect("slice text"))
+        .collect();
+    assert_eq!(joined, original);
+}
+
+#[test]
+fn a_read_without_arguments_beyond_the_path_returns_the_first_default_slice_of_a_larger_file() {
+    let mut fixture = Fixture::new();
+    fs::write(fixture.workspace.join("big.txt"), plain_text(20_000)).expect("write file");
+    let mut model = ScriptedModel::new(vec![
+        tool_reply(vec![read_call("read-1", json!({"path": "big.txt"}))]),
+        text_reply("done"),
+    ]);
+
+    fixture
+        .run(&mut model, TurnLimits::default())
+        .expect("the read succeeds");
+
+    let body = &tool_bodies(&fixture)[0];
+    assert_eq!(body["bytes"], 8 * 1024);
+    assert_eq!(body["total_bytes"], 20_000);
+    assert_eq!(body["truncated"], true);
+    assert_eq!(body["next_offset"], 8 * 1024);
+}
+
+#[test]
+fn a_file_under_the_old_limit_that_json_escaping_inflated_is_now_read_in_slices() {
+    let mut fixture = Fixture::new();
+    // 14,000 quotes are under 15 KiB but 28,000 bytes once escaped, so they
+    // used to fail with `output_too_large` under the 16 KiB message limit.
+    fs::write(fixture.workspace.join("quotes.txt"), "\"".repeat(14_000)).expect("write file");
+    let mut model = ScriptedModel::new(vec![
+        tool_reply(vec![read_call(
+            "read-1",
+            json!({"path": "quotes.txt", "max_bytes": 14_000}),
+        )]),
+        text_reply("done"),
+    ]);
+
+    fixture
+        .run(&mut model, TurnLimits::default())
+        .expect("the read succeeds");
+
+    let message = fixture.last_tool_message();
+    assert!(message.len() <= 16 * 1024, "{} bytes", message.len());
+    let body = &tool_bodies(&fixture)[0];
+    assert_eq!(body["truncated"], true);
+    let bytes = body["bytes"].as_u64().expect("a slice size");
+    assert!((7_000..14_000).contains(&bytes), "{bytes}");
+    assert_eq!(body["next_offset"], bytes);
+}
+
+#[test]
+fn a_slice_ends_on_a_character_boundary_and_an_offset_inside_a_character_is_refused() {
+    let mut fixture = Fixture::new();
+    fs::write(fixture.workspace.join("accents.txt"), "é".repeat(5_000)).expect("write file");
+    let mut model = ScriptedModel::new(vec![
+        tool_reply(vec![
+            // 1,001 bytes would end inside the 501st two-byte character.
+            read_call("read-1", json!({"path": "accents.txt", "max_bytes": 1_001})),
+            read_call("read-2", json!({"path": "accents.txt", "offset": 1_001})),
+        ]),
+        text_reply("done"),
+    ]);
+
+    fixture
+        .run(&mut model, TurnLimits::default())
+        .expect("both calls are answered");
+
+    let bodies = tool_bodies(&fixture);
+    assert_eq!(bodies[0]["bytes"], 1_000);
+    assert_eq!(bodies[0]["next_offset"], 1_000);
+    assert_eq!(bodies[0]["text"], "é".repeat(500));
+    assert_eq!(bodies[1]["error"], "offset_not_boundary");
+}
+
+#[test]
+fn an_offset_past_the_end_is_refused_and_one_at_the_end_returns_nothing() {
+    let mut fixture = Fixture::new();
+    fs::write(fixture.workspace.join("notes.txt"), "hello").expect("write file");
+    let mut model = ScriptedModel::new(vec![
+        tool_reply(vec![
+            read_call("read-1", json!({"path": "notes.txt", "offset": 6})),
+            read_call("read-2", json!({"path": "notes.txt", "offset": 5})),
+            read_call("read-3", json!({"path": "notes.txt"})),
+        ]),
+        text_reply("done"),
+    ]);
+
+    fixture
+        .run(&mut model, TurnLimits::default())
+        .expect("all three calls are answered");
+
+    let bodies = tool_bodies(&fixture);
+    assert_eq!(bodies[0]["error"], "offset_out_of_range");
+    assert_eq!(bodies[1]["text"], "");
+    assert_eq!(bodies[1]["bytes"], 0);
+    assert_eq!(bodies[1]["total_bytes"], 5);
+    assert_eq!(bodies[1]["truncated"], false);
+    assert!(bodies[1].get("next_offset").is_none(), "{}", bodies[1]);
+}
+
+#[test]
+fn a_whole_file_read_keeps_its_original_result_shape() {
+    let mut fixture = Fixture::new();
+    fs::write(fixture.workspace.join("notes.txt"), "hello").expect("write file");
+    let mut model = ScriptedModel::new(vec![
+        tool_reply(vec![read_call("read-1", json!({"path": "notes.txt"}))]),
+        text_reply("done"),
+    ]);
+
+    fixture
+        .run(&mut model, TurnLimits::default())
+        .expect("the read succeeds");
+
+    let body = &tool_bodies(&fixture)[0];
+    let mut keys: Vec<&str> = body
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["path", "text", "tool"]);
+    assert_eq!(body["text"], "hello");
+}
+
+#[test]
+fn a_file_over_the_broker_bound_is_still_refused_as_a_whole() {
+    let mut fixture = Fixture::new();
+    fs::write(
+        fixture.workspace.join("huge.txt"),
+        plain_text(1024 * 1024 + 1),
+    )
+    .expect("write file");
+    let mut model = ScriptedModel::new(vec![
+        tool_reply(vec![read_call("read-1", json!({"path": "huge.txt"}))]),
+        text_reply("done"),
+    ]);
+
+    fixture
+        .run(&mut model, TurnLimits::default())
+        .expect("a recoverable result");
+
+    let body = &tool_bodies(&fixture)[0];
+    assert!(body.get("text").is_none(), "{body}");
+    assert_eq!(body["error"], "invalid_request");
 }
 
 #[test]
@@ -5971,6 +6223,39 @@ fn unknown_tools_malformed_arguments_and_bad_paths_are_answered_and_the_turn_con
                 "range",
                 "workspace_read_file",
                 json!({"path": "notes.txt", "max_bytes": 1_000_000}),
+            ),
+            "invalid_arguments",
+            "invalid_arguments",
+            "read_file",
+            "workspace_read_file",
+        ),
+        (
+            call(
+                "negative-offset",
+                "workspace_read_file",
+                json!({"path": "notes.txt", "offset": -1}),
+            ),
+            "invalid_arguments",
+            "invalid_arguments",
+            "read_file",
+            "workspace_read_file",
+        ),
+        (
+            call(
+                "text-offset",
+                "workspace_read_file",
+                json!({"path": "notes.txt", "offset": "10"}),
+            ),
+            "invalid_arguments",
+            "invalid_arguments",
+            "read_file",
+            "workspace_read_file",
+        ),
+        (
+            call(
+                "offset-over-the-bound",
+                "workspace_read_file",
+                json!({"path": "notes.txt", "offset": 1_048_577}),
             ),
             "invalid_arguments",
             "invalid_arguments",

@@ -13,12 +13,12 @@ use omgcode_app::desktop::{
     ApiKeySetRequest, ApiKeyText, ChatBudgetsDto, ChatBudgetsSaveRequest, ChatGptRequest,
     ChatGptSignOutResult, ClaudeCodeAddRequest, ClaudeCodeConnectionRequest, ConnectionAddRequest,
     ConnectionRemoveRequest, ConnectionSelectRequest, ContainerAccessChoice, ContainerGrantRequest,
-    ContainerRevokeRequest, DiscoveredProfilesRequest, EnvironmentEntry, NewConnectionKind,
-    PackageProfileAddRequest, PermissionFlags, PermissionsChangeRequest, ProfileAssignmentRequest,
-    ProfileRemoveRequest, SettingsOverview, SettingsRevisionRequest, SkillChoice,
-    SkillRemoveRequest, SkillStateRequest, ToolchainDiscovery, ToolchainDiscoveryRequest,
-    ToolchainProfileAddRequest, WebHostChangeRequest, WorkspaceInstructionsRequest,
-    WorkspaceRevisionRequest, discovery_host,
+    ContainerRevokeRequest, DiscoveredProfilesRequest, EnvironmentEntry, FolderAddRequest,
+    FolderRemoveRequest, FolderSetRequest, NewConnectionKind, PackageProfileAddRequest,
+    PermissionFlags, PermissionsChangeRequest, ProfileAssignmentRequest, ProfileRemoveRequest,
+    SettingsOverview, SettingsRevisionRequest, SkillChoice, SkillRemoveRequest, SkillStateRequest,
+    ToolchainDiscovery, ToolchainDiscoveryRequest, ToolchainProfileAddRequest,
+    WebHostChangeRequest, WorkspaceInstructionsRequest, WorkspaceRevisionRequest, discovery_host,
 };
 use tauri::Webview;
 use uuid::Uuid;
@@ -969,6 +969,97 @@ pub async fn settings_remove_web_fetch_host(
     };
     blocking(&state, move |service| {
         service.settings_remove_web_fetch_host(request, &prompt)
+    })
+    .await
+}
+
+/// `settings` only. Opens a native folder dialog and, after a native
+/// confirmation that names the workspace, the folder, and the operations,
+/// grants the folder to the workspace (ADR-0118). The request carries the
+/// workspace, three flags, and the revision; no path and no name.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`invalid_request` when no flag
+/// is set, `unknown_workspace`, `cancelled`, `stale_revision`, or `control`
+/// with core's reason).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_add_granted_folder(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    workspace_id: Uuid,
+    read: bool,
+    write: bool,
+    execute: bool,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsAddGrantedFolder, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    let request = FolderAddRequest {
+        revision,
+        workspace_id,
+        read,
+        write,
+        execute,
+    };
+    blocking(&state, move |service| {
+        service.settings_add_granted_folder(request, &prompt)
+    })
+    .await
+}
+
+/// `settings` only. Replaces the operations one granted folder allows. A
+/// change that ticks an operation is confirmed natively; one that only clears
+/// operations applies at once and stops the runs that held the access.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`invalid_request` when no flag
+/// is set, `control`, `cancelled`, `stale_revision`, `runs_not_stopped`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_set_granted_folder_access(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    grant_id: Uuid,
+    read: bool,
+    write: bool,
+    execute: bool,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsSetGrantedFolderAccess, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    let request = FolderSetRequest {
+        revision,
+        grant_id,
+        read,
+        write,
+        execute,
+    };
+    blocking(&state, move |service| {
+        service.settings_set_granted_folder_access(request, &prompt)
+    })
+    .await
+}
+
+/// `settings` only. Removes one granted folder, which narrows access and
+/// needs no dialog, and stops the runs that held it. The folder and its files
+/// are not touched.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`control`, `stale_revision`,
+/// `runs_not_stopped`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_remove_granted_folder(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    grant_id: Uuid,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsRemoveGrantedFolder, webview.label())?;
+    let request = FolderRemoveRequest { revision, grant_id };
+    blocking(&state, move |service| {
+        service.settings_remove_granted_folder(request)
     })
     .await
 }

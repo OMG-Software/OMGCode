@@ -9,6 +9,7 @@ use std::path::Path;
 use omgcode_core::control::ControlStore;
 use omgcode_core::policy::WorkspaceId;
 use omgcode_core::session::SessionJournal;
+use omgcode_core::turn::folder_schema_bytes;
 use uuid::Uuid;
 
 use crate::error::{AppError, ErrorKind};
@@ -23,8 +24,11 @@ pub const MODEL_TOOLS_SUPPORTED: bool = cfg!(any(target_os = "linux", target_os 
 ///
 /// The largest set (read, list, edit, multi-edit, create, create directory,
 /// rename, delete, command, and web fetch), with the command tool listing 32
-/// profiles of 64-character names (ADR-0100), serializes to 10,543 bytes in
-/// the adapter's wire shape; a unit test keeps this allowance above it.
+/// profiles of 64-character names (ADR-0100), serializes to 10,869 bytes in
+/// the adapter's wire shape (ADR-0114 added the read tool's `offset`); a unit
+/// test keeps this allowance above it. The names of a workspace's granted
+/// folders (ADR-0118) are counted on top of it, exactly, by
+/// [`ToolMode::schema_bytes`]; a workspace with none pays nothing.
 pub(crate) const TOOL_SCHEMA_ESTIMATE_BYTES: usize = 11 * 1024;
 
 /// Whether this chat turn offers the model the workspace tools.
@@ -34,12 +38,30 @@ pub enum ToolMode {
     Enabled {
         /// The registered workspace taken from current settings.
         workspace_id: WorkspaceId,
+        /// The bytes the workspace's granted folders add to the file tool
+        /// definitions (ADR-0118); zero with none.
+        folder_schema_bytes: usize,
     },
     /// Text-only chat, with the reason tools were not offered.
     Disabled {
         /// A stable reason code, such as `preference_disabled`.
         reason: &'static str,
     },
+}
+
+impl ToolMode {
+    /// The bytes a request reserves for the advertised tool definitions: the
+    /// allowance and the workspace's granted folders, or `None` when no tools
+    /// are offered.
+    pub(crate) fn schema_bytes(&self) -> Option<usize> {
+        match self {
+            Self::Enabled {
+                folder_schema_bytes,
+                ..
+            } => Some(TOOL_SCHEMA_ESTIMATE_BYTES.saturating_add(*folder_schema_bytes)),
+            Self::Disabled { .. } => None,
+        }
+    }
 }
 
 /// Decide the tool mode from current settings without holding the settings lock.
@@ -63,14 +85,24 @@ pub fn select(data_root: &Path, journal: &SessionJournal) -> Result<ToolMode, Ap
     };
     // The journal's UUID only selects a registration; the ID used afterwards
     // and its preference come from current settings.
-    let (workspace_id, enabled) =
+    let (workspace_id, enabled, folder_schema_bytes) =
         match control.registered_workspace(journal.snapshot().workspace_id) {
             None => {
                 return Ok(ToolMode::Disabled {
                     reason: "workspace_unregistered",
                 });
             }
-            Some(workspace) => (workspace.id(), workspace.permissions().model_tools),
+            Some(workspace) => {
+                let folders: Vec<_> = control
+                    .granted_folders(workspace.id())
+                    .map(|folder| (folder.name().to_owned(), folder.access()))
+                    .collect();
+                (
+                    workspace.id(),
+                    workspace.permissions().model_tools,
+                    folder_schema_bytes(&folders),
+                )
+            }
         };
     // Release the settings lock before any model request.
     drop(control);
@@ -84,7 +116,10 @@ pub fn select(data_root: &Path, journal: &SessionJournal) -> Result<ToolMode, Ap
             reason: "session_schema_v1",
         });
     }
-    Ok(ToolMode::Enabled { workspace_id })
+    Ok(ToolMode::Enabled {
+        workspace_id,
+        folder_schema_bytes,
+    })
 }
 
 /// Whether live settings authorize replaying saved tool results for a session:
@@ -117,15 +152,59 @@ pub fn tool_replay_allowed(
 
 #[cfg(test)]
 mod tests {
-    use omgcode_core::control::{MAX_PROFILE_NAME_CHARS, MAX_PROFILES};
+    use omgcode_core::control::{
+        FolderAccess, MAX_FOLDER_NAME_BYTES, MAX_GRANTED_FOLDERS, MAX_PROFILE_NAME_CHARS,
+        MAX_PROFILES,
+    };
     use omgcode_core::turn::{
-        command_tool_definition, create_directory_tool_definition, create_tool_definition,
-        delete_tool_definition, edit_tool_definition, multi_edit_tool_definition,
-        rename_tool_definition, tool_definitions, web_fetch_tool_definition,
+        advertise_folders, command_tool_definition, create_directory_tool_definition,
+        create_tool_definition, delete_tool_definition, edit_tool_definition, folder_schema_bytes,
+        multi_edit_tool_definition, rename_tool_definition, tool_definitions,
+        web_fetch_tool_definition,
     };
     use serde_json::{Value, json};
 
     use super::TOOL_SCHEMA_ESTIMATE_BYTES;
+
+    /// The folder bytes core reports are what advertising the most folders of
+    /// the longest name adds to the wire shape, so the estimate plus them
+    /// covers the largest request settings can produce (ADR-0118).
+    #[test]
+    fn the_folder_bytes_cover_the_most_folders_of_the_longest_name() {
+        let folders: Vec<(String, FolderAccess)> = (0..MAX_GRANTED_FOLDERS)
+            .map(|index| {
+                (
+                    format!("{index:x<MAX_FOLDER_NAME_BYTES$}"),
+                    FolderAccess::new(true, true, true),
+                )
+            })
+            .collect();
+        let mut definitions = tool_definitions();
+        definitions.push(edit_tool_definition());
+        definitions.push(multi_edit_tool_definition());
+        definitions.push(create_tool_definition());
+        definitions.push(rename_tool_definition());
+        definitions.push(delete_tool_definition());
+        definitions.push(create_directory_tool_definition());
+        let wire_size = |definitions: &[omgcode_core::turn::ToolDefinition]| {
+            let wire: Vec<Value> = definitions
+                .iter()
+                .map(|definition| json!({"type": "function", "function": definition}))
+                .collect();
+            serde_json::to_vec(&wire).expect("serialize").len()
+        };
+        let without = wire_size(&definitions);
+        for definition in &mut definitions {
+            advertise_folders(definition, &folders);
+        }
+        let with = wire_size(&definitions);
+
+        let reported = folder_schema_bytes(&folders);
+
+        assert_eq!(reported, with - without, "the report is the real growth");
+        assert!(reported > 0);
+        assert_eq!(folder_schema_bytes(&[]), 0, "no folder adds nothing");
+    }
 
     /// The estimate must cover the largest advertised tool set in the exact
     /// OpenAI-compatible wire shape the adapter sends, with the command tool

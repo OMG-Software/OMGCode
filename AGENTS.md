@@ -99,6 +99,19 @@ host: after a native confirmation, core approves the fetch and adds the
 exact host that its review found, never a wildcard and never a host from the
 webview, and the fetch runs under the standing allow
 ([ADR-0110](docs/adr/0110-allow-a-web-host-from-a-fetch-approval-and-list-100-hosts.md)).
+A workspace can also be granted folders outside it, each with its own `read`,
+`write`, and `execute` flag, through the trusted CLI `workspace folder-add` or
+its page in the `settings` window, which opens a native folder dialog and a
+native confirmation. The model's eight file tools take an optional `folder`
+name; the workspace's `read`, `write`, and `execute` preferences still decide
+whether a call is denied, asks, or runs, and a flag the folder lacks denies it.
+A folder with `execute` joins the command sandbox (a recorded container grant on
+Windows), and the folder's own `.OMGCode` keeps its checkpoints. A workspace
+holds 16 at most, and a drive root, the home folder or an ancestor, application
+storage, and the workspace itself are refused. On Windows an edit or delete in
+a folder whose permissions name an untrusted principal is refused. No real
+model addressed a granted folder, and no native dialog was observed
+([ADR-0118](docs/adr/0118-grant-a-workspace-access-to-folders-outside-it.md)).
 No other model network tool, and no Git or MCP tool, exists. Chat offers tools only for a
 workspace whose `model_tools` preference is enabled. A model write or command
 runs without a per-call approval only where the operator set it to `allow`.

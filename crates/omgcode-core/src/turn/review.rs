@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::json;
 use thiserror::Error;
 
+use super::granted_folder;
 use super::{
     PreparedEdit, ReadRequest, TextEdit, ToolArguments, ToolCall, ToolName, artifact,
     command_digest, command_run_request, create_digest, create_directory_digest, delete_digest,
@@ -220,8 +221,9 @@ pub fn review_approval(
             review_command(approval, relevant)
         }
         ApprovalOperation::FileRead => {
+            let found = review_file_read(&control, approval, relevant);
             drop(control);
-            review_file_read(approval, relevant)
+            found
         }
         ApprovalOperation::Network => {
             let found = review_web_fetch(&control, approval, relevant);
@@ -288,9 +290,12 @@ fn review_command<'a>(
 }
 
 /// Find the newest read or list candidate that reproduces the approval's
-/// digest. The digest binds only the session, workspace, tool, normalized
-/// path, and limit, so no file is read during review.
+/// digest. The digest binds only the session, scope, tool, normalized path,
+/// limit, and offset, so no file is read during review. A candidate that names
+/// a granted folder is reviewed in that folder's scope, which the workspace
+/// must hold now (ADR-0118).
 fn review_file_read<'a>(
+    control: &ControlStore,
     approval: &ApprovalStatus,
     candidates: impl Iterator<Item = &'a ReviewCandidate<'a>>,
 ) -> Option<ReviewedRequest> {
@@ -303,10 +308,14 @@ fn review_file_read<'a>(
         let Some(read) = ReadRequest::of(&call) else {
             continue;
         };
-        if read.digest(approval.session_id, approval.workspace_id) == approval.request_sha256 {
+        let Some(scope) = granted_folder::review_scope(control, approval.workspace_id, &call)
+        else {
+            continue;
+        };
+        if read.digest(approval.session_id, scope) == approval.request_sha256 {
             return Some(ReviewedRequest {
                 tool: call.name.as_str().to_owned(),
-                fields: read_fields(&read),
+                fields: with_folder(&call, read_fields(&read)),
                 allow_host: None,
             });
         }
@@ -404,8 +413,14 @@ fn review_file_write<'a>(
             break;
         }
         evaluated += 1;
+        // A call that names a granted folder is reviewed in that folder's
+        // scope, which the workspace must hold now with what the tool needs.
+        let Some(scope) = granted_folder::review_scope(&control, approval.workspace_id, &call)
+        else {
+            continue;
+        };
         let path = call.path();
-        let target = edit_target(approval.session_id, approval.workspace_id, path);
+        let target = edit_target(approval.session_id, scope, path);
         let current = match read_edit_source(&mut control, &binding, &target) {
             Ok(bytes) => Some(bytes),
             // A creation is reviewable only while its path is absent and its
@@ -439,7 +454,7 @@ fn review_file_write<'a>(
                 .filter(|prepared| {
                     edit_digest(
                         approval.session_id,
-                        approval.workspace_id,
+                        scope,
                         &prepared.normalized,
                         &prepared.current_artifact,
                         &prepared.proposed_artifact,
@@ -452,7 +467,7 @@ fn review_file_write<'a>(
                     .filter(|prepared| {
                         multi_edit_digest(
                             approval.session_id,
-                            approval.workspace_id,
+                            scope,
                             &prepared.normalized,
                             &prepared.current_artifact,
                             &prepared.proposed_artifact,
@@ -464,7 +479,7 @@ fn review_file_write<'a>(
                 let from_normalized = normalized_path(from);
                 let to_normalized = normalized_path(to);
                 // A rename is reviewable only while its destination is absent.
-                let destination = edit_target(approval.session_id, approval.workspace_id, to);
+                let destination = edit_target(approval.session_id, scope, to);
                 let absent = match read_edit_source(&mut control, &binding, &destination) {
                     Ok(_) => false,
                     Err(FileError::Native(native)) if is_missing_entry(&native) => true,
@@ -479,7 +494,7 @@ fn review_file_write<'a>(
                             && from_normalized != to_normalized
                             && rename_digest(
                                 approval.session_id,
-                                approval.workspace_id,
+                                scope,
                                 &from_normalized,
                                 &to_normalized,
                                 source,
@@ -491,12 +506,8 @@ fn review_file_write<'a>(
                 let normalized = normalized_path(path);
                 artifact(&current)
                     .filter(|source| {
-                        delete_digest(
-                            approval.session_id,
-                            approval.workspace_id,
-                            &normalized,
-                            source,
-                        ) == approval.request_sha256
+                        delete_digest(approval.session_id, scope, &normalized, source)
+                            == approval.request_sha256
                     })
                     .map(|source| delete_fields(&normalized, &source))
             }
@@ -504,18 +515,14 @@ fn review_file_write<'a>(
                 let normalized = normalized_path(path);
                 artifact(content.as_bytes())
                     .filter(|content_artifact| {
-                        create_digest(
-                            approval.session_id,
-                            approval.workspace_id,
-                            &normalized,
-                            content_artifact,
-                        ) == approval.request_sha256
+                        create_digest(approval.session_id, scope, &normalized, content_artifact)
+                            == approval.request_sha256
                     })
                     .map(|content_artifact| create_fields(&normalized, content, &content_artifact))
             }
             (ToolArguments::CreateDirectory { .. }, None) => {
                 let normalized = normalized_path(path);
-                (create_directory_digest(approval.session_id, approval.workspace_id, &normalized)
+                (create_directory_digest(approval.session_id, scope, &normalized)
                     == approval.request_sha256)
                     .then(|| create_directory_fields(&normalized))
             }
@@ -524,12 +531,22 @@ fn review_file_write<'a>(
         if let Some(fields) = reviewed {
             return Ok(Some(ReviewedRequest {
                 tool: tool.as_str().to_owned(),
-                fields,
+                fields: with_folder(&call, fields),
                 allow_host: None,
             }));
         }
     }
     Ok(None)
+}
+
+/// Put the granted folder a reviewed call names first among its fields, so a
+/// person sees where the call lands before what it does (ADR-0118). A call in
+/// the workspace gains nothing.
+fn with_folder(call: &ToolCall, mut fields: Vec<ReviewField>) -> Vec<ReviewField> {
+    if let Some(name) = call.folder.as_deref() {
+        fields.insert(0, single("Folder", display_safe_line(name)));
+    }
+    fields
 }
 
 /// Every tool whose requests a `FileWrite` approval can be bound to.
@@ -787,7 +804,7 @@ fn delete_fields(path: &str, current: &crate::replacement::RecordedArtifact) -> 
 }
 
 fn read_fields(read: &ReadRequest) -> Vec<ReviewField> {
-    vec![
+    let mut fields = vec![
         single("Action", read.action().to_owned()),
         single(
             "Path",
@@ -798,7 +815,12 @@ fn read_fields(read: &ReadRequest) -> Vec<ReviewField> {
             },
         ),
         single(read.limit_label(), read.limit.to_string()),
-    ]
+    ];
+    // A read from the start shows no offset, as before.
+    if read.offset > 0 {
+        fields.push(single("Starting at byte", read.offset.to_string()));
+    }
+    fields
 }
 
 fn single(label: &'static str, value: String) -> ReviewField {

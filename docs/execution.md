@@ -446,6 +446,37 @@ Rules:
   the reason, `needs_administrator` or `access_unknown`, as `profile-assign`
   does. Runs in that workspace are refused until it has the grant.
 
+## Granted folders
+
+A folder granted to a workspace with `execute` (ADR-0118; [workspace
+settings](workspace-permissions.md#granted-folders-adr-0118)) is part of a
+model command's sandbox. Read and execute travel together in the confinement
+lists, so the flags combine like this: `execute` alone or with `read` makes the
+folder read-only, readable and runnable; `execute` with `write` makes it
+read-write; `read` or `write` without `execute` adds nothing to a command and
+concerns the model's file tools only. The folders follow every other entry in
+the lists, so the toolchain profile roots keep their positions. Core rechecks
+each folder when a run starts and refuses the run, rather than dropping the
+folder, when it was moved, replaced, or removed or now overlaps application
+storage.
+
+On Linux the paths join the Landlock rules. On Windows a command reaches a
+folder only through the workspace container's access-control entry, which core
+records, applies, and revokes through the [container grants](#container-grants)
+mechanism: read-execute for `execute`, read-write when `write` is also set. The
+rule that keeps an ordinary container grant on the workspace, or inside it, does
+not apply to a validated granted folder; the other checks do (application
+storage, a Claude Code sign-in folder, one grant per folder, 32 per
+workspace). The grant is applied before the folder is recorded, so a refusal
+leaves nothing recorded and a grant left `pending` is revoked from the
+container grants. Changing the flags revokes the grant and applies the wanted
+one; removing the folder revokes it first, and a revocation that fails leaves
+the folder listed so the removal can run again. A run refused because the
+container lacks the access names the granted folder. A container grant revoked
+apart from its folder leaves the folder listed with `execute` and runs refused
+until the folder is removed and added again. Removing a folder whose directory
+was deleted needs that directory to exist again, like any container grant.
+
 ## Trusted runs
 
 The user chose the C4 options on 2026-11-11; see

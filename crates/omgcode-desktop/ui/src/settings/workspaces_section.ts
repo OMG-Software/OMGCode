@@ -9,6 +9,7 @@ import type {
 import { segmented } from "../ui/segmented";
 import { workspaceInstructionsBlock } from "./chat_section";
 import { type SectionContext, scopedWorkspace } from "./context";
+import { grantedFoldersBlock } from "./granted_folders";
 import { emptyLine, facts, sectionHead } from "./parts";
 import { webHostsBlock } from "./web_hosts";
 import { workspaceProfilesBlock } from "./workspace_profiles";
@@ -319,6 +320,7 @@ function workspaceBlock(
       }
       return key === "web_fetch" ? [row, webHostsBlock(workspace, ctx)] : [row];
     }),
+    grantedFoldersBlock(workspace, ctx),
     el(
       "div",
       { class: "workspace-details" },

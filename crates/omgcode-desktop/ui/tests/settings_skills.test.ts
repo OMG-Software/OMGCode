@@ -31,6 +31,7 @@ function workspace(id: string, folder: string): SettingsOverview["workspaces"][n
     host_services: "deny",
     web_fetch: "deny",
     web_fetch_hosts: [],
+    granted_folders: [],
     profiles: [],
     write_tools: {
       edit: "allow",

@@ -107,6 +107,7 @@ mod settings_chatgpt;
 mod settings_claude_code;
 mod settings_discovery;
 mod settings_execution;
+mod settings_folders;
 mod settings_skills;
 mod settings_web_hosts;
 mod state;
@@ -144,6 +145,7 @@ pub use self::settings_execution::{
     PackageProfileAddRequest, ProfileAssignmentRequest, ProfileRemoveRequest,
     ToolchainProfileAddRequest,
 };
+pub use self::settings_folders::{FolderAddRequest, FolderRemoveRequest, FolderSetRequest};
 pub use self::settings_skills::{SkillChoice, SkillRemoveRequest, SkillStateRequest};
 pub use self::settings_web_hosts::WebHostChangeRequest;
 use self::state::IndexState;
@@ -164,11 +166,11 @@ pub use self::wire::{
     ConnectionRemoveRequest, ConnectionSelectRequest, ConnectionSourceView, ConnectionStatus,
     ConnectionStatusRequest, ConnectionView, ContainerGrantView, ContextBreakdown, ContextMeterDto,
     ContextPartDto, ContextPartId, Decision, EntryKind, GitIndexState, GitPathView, GitStatusState,
-    GitStatusView, GitWorktreeState, MessageRoleDto, ModelChoice, NewConnectionKind,
-    PackageProfileView, PermissionFlags, PermissionsChangeRequest, PreferencesSource,
-    ProviderProfileView, SearchHit, SearchRequest, SearchResult, SearchRoleDto, SessionContext,
-    SessionCreateRequest, SessionEffortSelectRequest, SessionModelSelectRequest, SessionRequest,
-    SessionSkills, SessionStatus, SessionSummary, SessionTree, SettingsOverview,
+    GitStatusView, GitWorktreeState, GrantedFolderView, MessageRoleDto, ModelChoice,
+    NewConnectionKind, PackageProfileView, PermissionFlags, PermissionsChangeRequest,
+    PreferencesSource, ProviderProfileView, SearchHit, SearchRequest, SearchResult, SearchRoleDto,
+    SessionContext, SessionCreateRequest, SessionEffortSelectRequest, SessionModelSelectRequest,
+    SessionRequest, SessionSkills, SessionStatus, SessionSummary, SessionTree, SettingsOverview,
     SettingsRevisionRequest, SettingsScope, SkillOverrideView, SkillSettingView, SnippetPart,
     ToolOutcomeDto, ToolchainProfileView, ToolsMode, TranscriptEntry, TranscriptPage,
     TranscriptRequest, TreeRequest, TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup,

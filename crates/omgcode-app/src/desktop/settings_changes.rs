@@ -91,6 +91,8 @@ pub enum FolderPurpose {
     /// A folder to grant read and execute to a workspace's container. A
     /// read-write grant opens no dialog (ADR-0104).
     ContainerGrant,
+    /// A folder outside a workspace to grant to it (ADR-0118).
+    GrantedFolder,
 }
 
 impl FolderPurpose {
@@ -107,6 +109,7 @@ impl FolderPurpose {
             // The access goes to the workspace's AppContainer, not to the
             // operator or the folder (ADR-0104).
             Self::ContainerGrant => "Choose a folder the workspace's sandbox may read and execute",
+            Self::GrantedFolder => "Choose a folder outside the workspace to grant to it",
         }
     }
 }
@@ -2141,6 +2144,10 @@ mod tests {
         assert_eq!(
             FolderPurpose::ContainerGrant.title(),
             "Choose a folder the workspace's sandbox may read and execute"
+        );
+        assert_eq!(
+            FolderPurpose::GrantedFolder.title(),
+            "Choose a folder outside the workspace to grant to it"
         );
     }
 }

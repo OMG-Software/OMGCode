@@ -202,9 +202,10 @@ one for the final reply. Tool messages are bounded to 16 KiB each and 256 KiB
 in aggregate.
 The core defaults to a 30-second cooperative deadline. Chat defaults to 300
 seconds and can use up to the core maximum of 3600 seconds. Approval waits
-are excluded. A read call accepts at most
-15 KiB of file content and defaults to 8 KiB; larger files are refused rather
-than truncated. Before a tool-enabled turn starts, the history and pending
+are excluded. A read call returns at most
+15 KiB of file text (8 KiB by default) and never more than fits one tool
+message once encoded. A file up to 1 MiB is read in slices with `offset`; a
+larger file is refused (ADR-0114). Before a tool-enabled turn starts, the history and pending
 user message must leave room for two messages per configured tool call.
 Before each dispatch the runtime reserves the largest possible
 tool message against the assembled-prompt budget; if the next request could not
@@ -220,6 +221,22 @@ identifiers are scoped to one turn: a failed turn may
 leave a pending intent, and a later turn may reuse that identifier.
 Cancellation and the deadline are checked between bounded operations; they do
 not preempt a broker call already in progress.
+
+A call of the read, list, or one of the six file-write tools can carry an
+optional `folder` argument naming a folder granted to the workspace
+([ADR-0118](adr/0118-grant-a-workspace-access-to-folders-outside-it.md)). The
+recorded `tool.requested` arguments keep it as the model wrote it. The model
+action journal records each path of such a call as `@<name>/<path>`, and the
+folder's own root, which only a listing can name, as `@<name>/`; a rename records
+both names that way. The record carries the owning workspace's identifier, and
+nothing else marks the target as a folder path, so a workspace path that
+begins with `@` reads the same. A call whose folder name is not granted, or
+whose folder lacks the tick the tool needs, is answered with a recoverable
+`folder_not_granted` or `folder_access_denied` result and recorded as refused
+(`invalid_request` and `access_denied`), and a result for a call that named a
+folder carries `"folder": "<name>"`. The result is bounded like any other: the
+folder's name counts toward the selected per-message limit and the 16 KiB
+session message limit.
 
 `workspace_list_directory` returns a Unicode name as a JSON string. A native
 name that cannot be represented as Unicode is returned with `name: null`,

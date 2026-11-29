@@ -312,7 +312,7 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 70 commands (31 in `main`, 3 in `approvals`, and 36 in `settings`). No other command exists.
+The shell has three webview windows and 73 commands (31 in `main`, 3 in `approvals`, and 39 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -362,6 +362,9 @@ their registered identifier, and approvals by identifier.
 | `settings_clear_package_cache` | settings | Clear one workspace's package cache root; files stay in place |
 | `settings_add_web_fetch_host` | settings | Add one host pattern to a workspace's `web_fetch` allowlist after a native confirmation that names the folder and the canonical pattern (ADR-0098) |
 | `settings_remove_web_fetch_host` | settings | Remove one host pattern from a workspace's `web_fetch` allowlist after a native confirmation (ADR-0098) |
+| `settings_add_granted_folder` | settings | Grant a workspace one folder outside it: the workspace, `read`, `write`, `execute`, and the revision; Rust opens a native folder dialog, then a native confirmation that names the workspace folder, the folder, and the operations and, on Windows for `execute`, says the folder's permissions change for the workspace's sandbox. No path or name is sent (ADR-0118) |
+| `settings_set_granted_folder_access` | settings | Replace the operations one granted folder allows, by its identifier, three flags, and the revision. Ticking an operation is confirmed natively; clearing operations is not, and the runs that lost access are stopped. Flags equal to the recorded ones record nothing (ADR-0118) |
+| `settings_remove_granted_folder` | settings | Remove one granted folder by its identifier and the revision, with no dialog, and stop the runs that held it. The folder and its files are untouched (ADR-0118) |
 | `settings_unregister_workspace` | settings | Remove one workspace's registration after a native confirmation that names its folder and the container grants revoked first; its settings and instructions file go, its files and sessions stay (ADR-0081, ADR-0107) |
 | `settings_select_connection` | settings | Choose the default or a recorded profile with an endpoint (a hosted one also needs a bound credential) as the model connection, after a native confirmation |
 | `settings_add_connection` | settings | Record an `lm_studio` or `ollama_local` profile with a loopback endpoint and no credential, a named hosted profile with its fixed endpoint and a write-only API key, or an `openai_compatible` profile with a typed HTTPS endpoint and a write-only API key (ADR-0092) |
@@ -1392,7 +1395,35 @@ waits. The window shows:
   when only the AppContainer profile could not be deleted. Turning one off calls
   `settings_unassign_toolchain_profile`, whose confirmation names the grants
   it revokes and says the workspace's running commands stop. A declined
-  confirmation or a refusal shows the recorded state again. Then the
+  confirmation or a refusal shows the recorded state again. Then **Granted
+  folders** (since 0.78.0,
+  [ADR-0118](adr/0118-grant-a-workspace-access-to-folders-outside-it.md)) lists the folders outside the workspace
+  that the operator granted to it, up to 16, as `n of 16`. Each row shows the
+  folder's name and display-safe folder text, **Read**, **Write**, and
+  **Execute** checkboxes named for the folder, and **Remove**. Ticking or
+  clearing a box sends the whole new set through
+  `settings_set_granted_folder_access`; Rust confirms natively when the set
+  gains an operation and applies a set that only loses operations at once,
+  and a set with nothing ticked is not sent. **Remove** calls
+  `settings_remove_granted_folder` with no dialog. Below the list, three
+  checkboxes (Read ticked at first, kept while the window is open) and
+  **Choose folder…** call `settings_add_granted_folder`; the button is
+  disabled while nothing is ticked and when the workspace holds 16 folders.
+  The request carries the workspace, the three flags, and the revision. Rust
+  opens the native folder dialog, then a native confirmation that Rust
+  composes from fixed words and display-safe values: the workspace folder,
+  the chosen folder, the operations, that the folder is outside the
+  workspace, that each operation still follows the workspace's own `read`,
+  `write`, and `execute` preferences, and, on Windows only when `execute` is
+  ticked, that the folder's permissions on disk change for the workspace's
+  sandbox. A closed dialog or a declined confirmation records nothing and the
+  window says nothing changed. The window holds and sends no path and no name:
+  core derives the name, and a refusal such as the workspace folder itself,
+  an overlapping folder, or a drive root shows core's display-safe reason. A
+  change made while the operator decides is refused as `stale_revision`, and a
+  second change while one waits as `settings_change_running`. Only the
+  `settings` window offers any of this; the `main` window's `workspace_list`
+  summaries carry no granted folder. Then the
   workspace identifier and its package cache root with
   **Choose…** and, when one is set, **Clear**, and one line of help: the root
   is where the trusted CLI command `omgcode packages fetch` stores downloads
@@ -2105,7 +2136,8 @@ Reviewed fields:
 - **Delete:** File, Size, and SHA-256. The review is stale once the file
   changed or is gone.
 - **Read:** Action (`Read a file` or `List a directory`), Path, and `Most bytes` or
-  `Most entries`. Reviewing it reads no file.
+  `Most entries`, and, since 0.77.0 for a file read that starts after its first
+  byte, `Starting at byte` (ADR-0114). Reviewing it reads no file.
 - **Web fetch** (since 0.64.0, ADR-0098): URL, Host, Host on the allowlist
   now (`yes` or `no`), Offset, and Maximum bytes. The URL is shown whole,
   escaped to one line. An exact pending review adds "Approving sends this
@@ -2418,7 +2450,7 @@ What it does not do:
 
 | Item | Value |
 | --- | --- |
-| Commands | 70 |
+| Commands | 73 |
 | Git status changed paths | 1,000, and a 10-second deadline |
 | Sessions per listing | 5,000 |
 | Search terms and length | 16 terms, 256 characters |
@@ -2750,6 +2782,18 @@ ACLs the private store refuses, see the notes in
 - Opening a very large first index can take seconds, because each journal
   commits once.
 - No installer, signing, auto-update, or crash reporting exists.
+- ADR-0118: the window's granted folder commands were checked by service
+  tests with a scripted prompt
+  (`crates/omgcode-app/tests/desktop_settings_folders.rs`: the two native
+  steps and their text, a closed dialog, a declined confirmation, stale and
+  unknown requests, no dialog for narrowing, removal, or an unchanged set,
+  the 16-folder limit, core refusals, a change made while confirming, and a
+  second change while one waits), by layer and unit tests that count the
+  commands, by Vitest against a fake transport and the mock backend
+  (`ui/tests/settings_folders.test.ts`), and by the bundle test. The native
+  dialogs and the real shell's settings window were not driven by
+  automation, and the run stop after a narrowing or removal was not observed
+  from the window.
 - ADR-0111: the Claude Code connection in the desktop was checked by service
   tests with a scripted prompt, by layer and bundle tests, and by Vitest
   against a fake transport and the mock backend. No desktop turn of the real
