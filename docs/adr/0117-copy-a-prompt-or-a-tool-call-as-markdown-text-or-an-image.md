@@ -1,8 +1,8 @@
-# 0116: Copy a prompt or a tool call as Markdown, text, or an image
+# 0117: Copy a prompt or a tool call as Markdown, text, or an image
 
 - Status: Accepted
 - Date: 2026-11-29
-- Implemented: version 0.77.0
+- Implemented: version 0.78.0
 - Amends: [ADR-0068](0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md)
   for which cards have the copy buttons
 
@@ -23,7 +23,7 @@ Facts established before the decision, on 2026-11-29:
 - A prompt is a message with the role `user`. It is shown as typed, in a text
   block, not rendered as Markdown.
 - A tool call is one closed card holding its arguments, the output the model was
-  shown, and the result ([ADR-0115](0115-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md)).
+  shown, and the result ([ADR-0116](0116-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md)).
   What it holds is untrusted: arguments are model text, and output is file text,
   command output, or web text.
 - A closed `details` element has no layout for its body, so a PNG of a closed card
@@ -99,4 +99,4 @@ Facts established before the decision, on 2026-11-29:
 
 - [Desktop interface](../desktop-interface.md), **Transcript**
 - [ADR-0068](0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md),
-  [ADR-0115](0115-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md)
+  [ADR-0116](0116-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md)

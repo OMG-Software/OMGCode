@@ -1284,7 +1284,7 @@ mark {
   height: 28px;
 }
 
-/* The copy actions at the end of a call card (ADR-0116) use its width, like its other parts. */
+/* The copy actions at the end of a call card (ADR-0117) use its width, like its other parts. */
 .tool-call > .reply-actions {
   margin: 0;
   padding: 4px 8px;

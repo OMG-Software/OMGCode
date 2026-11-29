@@ -82,7 +82,7 @@ meaningful alternative does not need an ADR.
 | [0065: Redesign the desktop windows with one dark theme and split layouts](0065-redesign-the-desktop-windows-with-one-dark-theme-and-split-layouts.md) | Accepted; amended by ADR-0095 and ADR-0112 | 2026-11-19 |
 | [0066: Choose the chat model from the local server's model list](0066-choose-the-chat-model-from-the-local-servers-model-list.md) | Accepted | 2026-11-19 |
 | [0067: Render recorded replies as inert Markdown](0067-render-recorded-replies-as-inert-markdown.md) | Accepted | 2026-11-20 |
-| [0068: Name replies by model and copy them as Markdown, text, or an image](0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md) | Accepted, amended by ADR-0080 and ADR-0116 | 2026-11-20 |
+| [0068: Name replies by model and copy them as Markdown, text, or an image](0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md) | Accepted, amended by ADR-0080 and ADR-0117 | 2026-11-20 |
 | [0069: Allow ReFS, btrfs, XFS, tmpfs, and ZFS for trusted apply](0069-allow-refs-btrfs-xfs-tmpfs-and-zfs-for-trusted-apply.md) | Accepted | 2026-11-20 |
 | [0070: Keep checkpoints in a protected per-workspace `.OMGCode` folder](0070-keep-checkpoints-in-a-protected-per-workspace-omgcode-folder.md) | Accepted | 2026-11-20 |
 | [0071: Choose the provider and model per session and add Ollama Cloud](0071-choose-the-provider-and-model-per-session-and-add-ollama-cloud.md) | Accepted, amended by ADR-0080, ADR-0084, ADR-0089, and ADR-0092 | 2026-11-20 |
@@ -126,7 +126,7 @@ meaningful alternative does not need an ADR.
 | [0109: Drive the signed-in Claude Code CLI as a model connection](0109-drive-the-signed-in-claude-code-cli-as-a-model-connection.md) | Accepted | 2026-11-28 |
 | [0110: Allow a web host from a fetch approval and list 100 hosts](0110-allow-a-web-host-from-a-fetch-approval-and-list-100-hosts.md) | Accepted | 2026-11-28 |
 | [0111: Choose and chat through a Claude Code connection in the desktop](0111-choose-and-chat-through-a-claude-code-connection-in-the-desktop.md) | Accepted | 2026-11-28 |
-| [0112: Group tool calls in a closed card and default the turn timeout to 300 seconds](0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md) | Accepted, amended by ADR-0115 | 2026-11-29 |
+| [0112: Group tool calls in a closed card and default the turn timeout to 300 seconds](0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md) | Accepted, amended by ADR-0116 | 2026-11-29 |
 | [0113: Add critical review, code, and reporting rules to the base prompt](0113-add-critical-review-code-and-reporting-rules-to-the-base-prompt.md) | Accepted | 2026-11-29 |
-| [0115: Put each tool call and its output in its own card inside the tool card](0115-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md) | Accepted | 2026-11-29 |
-| [0116: Copy a prompt or a tool call as Markdown, text, or an image](0116-copy-a-prompt-or-a-tool-call-as-markdown-text-or-an-image.md) | Accepted | 2026-11-29 |
+| [0116: Put each tool call and its output in its own card inside the tool card](0116-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md) | Accepted | 2026-11-29 |
+| [0117: Copy a prompt or a tool call as Markdown, text, or an image](0117-copy-a-prompt-or-a-tool-call-as-markdown-text-or-an-image.md) | Accepted | 2026-11-29 |

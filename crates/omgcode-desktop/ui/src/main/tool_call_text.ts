@@ -1,6 +1,6 @@
 /**
  * The journal entries of one tool call, and the text its **Copy Markdown** and **Copy text**
- * buttons write (ADR-0116). The strings are built from the recorded entries, not read back from the
+ * buttons write (ADR-0117). The strings are built from the recorded entries, not read back from the
  * page, so they do not depend on whether a card is open. Every string is untrusted: it is copied
  * as text, never parsed, and bidirectional overrides become the same visible markers the screen
  * shows.

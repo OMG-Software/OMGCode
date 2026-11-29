@@ -1,8 +1,8 @@
-# 0115: Put each tool call and its output in its own card inside the tool card
+# 0116: Put each tool call and its output in its own card inside the tool card
 
 - Status: Accepted
 - Date: 2026-11-29
-- Implemented: version 0.77.0
+- Implemented: version 0.78.0
 - Amends: [ADR-0112](0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md)
   decisions 1 and 2
 

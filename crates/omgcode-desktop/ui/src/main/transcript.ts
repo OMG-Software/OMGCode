@@ -143,7 +143,7 @@ export function entryContexts(entries: readonly TranscriptEntry[]): EntryContext
 const REPLY_ACTION_CLASS = "icon-button reply-action";
 
 /**
- * The three copy actions of a card (ADR-0068, ADR-0116): copy its Markdown, copy it as plain text,
+ * The three copy actions of a card (ADR-0068, ADR-0117): copy its Markdown, copy it as plain text,
  * and copy an image of the whole card. Each writes to the clipboard only on a click; nothing reads
  * it. The row is left out of the image. `markdown` and `text` are read at the click, and both are
  * copied with the same visible markers the screen shows in place of bidirectional overrides.
@@ -306,9 +306,9 @@ function toolOutput(entry: OutputEntry): HTMLElement {
 }
 
 /**
- * One tool call as a closed card (ADR-0115). The summary shows the tool, a one-line preview of its
+ * One tool call as a closed card (ADR-0116). The summary shows the tool, a one-line preview of its
  * arguments, and the outcome; opening it shows the full arguments, the output the model saw, and
- * the result, then the copy actions (ADR-0116), which are in the body so a click on the summary
+ * the result, then the copy actions (ADR-0117), which are in the body so a click on the summary
  * only opens the card. The card carries the request's sequence number, or the first part's when
  * the request is on an earlier page, and each other part keeps its own so a search hit can find it.
  */
@@ -441,7 +441,7 @@ function bodyItems(
 }
 
 /**
- * One collapsed card for a run of tool activity (ADR-0112, ADR-0115). Its summary says how many
+ * One collapsed card for a run of tool activity (ADR-0112, ADR-0116). Its summary says how many
  * calls ran, which tools they were, and whether any failed or were denied, so the card can stay
  * closed without hiding a problem. Inside, each call is its own closed card holding the call's
  * arguments, output, and result (`renderToolCall`); a request manifest between calls stays a thin

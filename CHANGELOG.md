@@ -6,9 +6,9 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
-- Version 0.77.0 puts the three copy buttons of a reply, **Copy Markdown**,
+- Version 0.78.0 puts the three copy buttons of a reply, **Copy Markdown**,
   **Copy text**, and **Copy image**, on your prompt and on each tool call card
-  (ADR-0116, amending ADR-0068). A prompt has them under its text, in a group
+  (ADR-0117, amending ADR-0068). A prompt has them under its text, in a group
   named **Prompt actions**; it is shown as typed, so its first two buttons copy
   the same text. A tool call card has them at the end of its body, in a group
   named **Tool call actions**, so they show while the card is open and a click
@@ -704,8 +704,8 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
-- Version 0.77.0 puts a tool call's output in the tool card and gives each call
-  its own closed card inside the one closed card (ADR-0115, amending ADR-0112
+- Version 0.78.0 puts a tool call's output in the tool card and gives each call
+  its own closed card inside the one closed card (ADR-0116, amending ADR-0112
   decisions 1 and 2). Version 0.75.0 ended a card at any message, and the output
   a tool returns is a message whose role is `tool`, so every output showed as a
   `Tool` bubble between two cards. A run now continues through the output, and

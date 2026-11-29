@@ -516,7 +516,7 @@ The `main` window is laid out as follows.
   8,192 pixels on a side, 4096 × 4096 in area, and 50,000 text runs. Each
   writes to the clipboard on a click and nothing reads it. Your prompt has the
   same three buttons under its text, in a group named **Prompt actions**
-  (ADR-0116); it is shown as typed, not as Markdown, so its first two buttons
+  (ADR-0117); it is shown as typed, not as Markdown, so its first two buttons
   copy the same text. Each tool call card has them at the end of its body, in a
   group named **Tool call actions**, so they show while the card is open (a
   click on the summary only opens or closes it). **Copy Markdown** writes a
@@ -538,7 +538,7 @@ The `main` window is laid out as follows.
   gives one card on each side of its message. The summary shows the number of
   calls, up to four distinct tool names and a count of the rest, and, when any
   call failed or was denied, how many did not succeed, so a closed card hides
-  no problem. Inside, each call is its own closed card (ADR-0115): the
+  no problem. Inside, each call is its own closed card (ADR-0116): the
   entries of one call are found by their call identifier, wherever they sit,
   and shown together at the place of the call's first entry. The call card's
   summary shows the tool name, a one-line preview of its arguments (whitespace
@@ -2416,7 +2416,7 @@ What it does not do:
   overrides, but zero-width and other invisible characters are neither marked
   nor removed, so they are copied too. The **Copy Markdown**, **Copy
   text**, and **Copy image** buttons of a reply, a prompt, and a tool call
-  follow the same rule (ADR-0068, ADR-0116). A
+  follow the same rule (ADR-0068, ADR-0117). A
   reply's label is the model id from the turn's request manifest, which the
   model server chooses; it names the model asked, not an identity. Copying has
   been checked under jsdom with stubbed clipboard, canvas, and layout, and as
