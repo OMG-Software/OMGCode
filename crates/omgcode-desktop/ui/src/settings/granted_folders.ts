@@ -30,6 +30,9 @@ export const FOLDER_FLAGS_LABEL = "Operations for the next folder";
 export const NEED_ONE_FLAG = "Tick at least one operation. To stop using a folder, remove it.";
 export const FOLDERS_FULL = `This workspace holds ${MAX_GRANTED_FOLDERS} folders, the most allowed. Remove one to add another.`;
 export const REMOVE_FOLDER_LABEL = "Remove";
+export const APPLY_AGAIN_LABEL = "Apply again";
+export const APPLY_AGAIN_HELP =
+  "Finish a change to this folder's sandbox permissions that failed, without changing what it allows.";
 
 /** Text the heading shows for the number of folders, such as `3 of 16`. */
 export function folderCount(count: number): string {
@@ -116,9 +119,30 @@ function folderRow(folder: GrantedFolderView, ctx: SectionContext): HTMLElement 
       el("div", { class: "row-meta root", text: folder.folder_display }),
       el("div", { class: "folder-flags" }, ...flags.map((flag) => flag.label)),
     ),
-    button(REMOVE_FOLDER_LABEL, () => submit(actions.removeGrantedFolder(folder.id)), {
-      attrs: { "aria-label": `Remove folder ${folder.name}` },
-    }),
+    el(
+      "div",
+      { class: "row-actions" },
+      // Where the sandbox has permissions to set, a change that failed halfway leaves the record
+      // showing the new set, so ticking again would clear it. This sends the recorded set as it
+      // is, and Rust finishes the change without a dialog, since nothing widens.
+      ...(ctx.overview.container_grants_supported && folder.execute
+        ? [
+            button(
+              APPLY_AGAIN_LABEL,
+              () => submit(actions.setGrantedFolderAccess(folder.id, flagsOf(folder))),
+              {
+                attrs: {
+                  "aria-label": `Apply ${folder.name} again`,
+                  title: APPLY_AGAIN_HELP,
+                },
+              },
+            ),
+          ]
+        : []),
+      button(REMOVE_FOLDER_LABEL, () => submit(actions.removeGrantedFolder(folder.id)), {
+        attrs: { "aria-label": `Remove folder ${folder.name}` },
+      }),
+    ),
   );
 }
 

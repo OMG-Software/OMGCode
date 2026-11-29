@@ -328,6 +328,42 @@ describe("granted folders in the settings window", () => {
     expect(document.activeElement?.id).toBe(`folder-${G1}-read`);
   });
 
+  it("offers Apply again only for an Execute folder where the sandbox has permissions", async () => {
+    const folders = [
+      folder(G1, "docs", { execute: true }),
+      folder(G2, "notes", { execute: false }),
+    ];
+    await start(() => overview(folders, { container_grants_supported: true }));
+    expect(buttonByLabel(root, "Apply docs again")).toBeDefined();
+    expect(root.querySelector('button[aria-label="Apply notes again"]')).toBeNull();
+
+    await start(() => overview(folders, { container_grants_supported: false }));
+    expect(root.querySelector('button[aria-label="Apply docs again"]')).toBeNull();
+  });
+
+  it("sends the recorded flags unchanged to finish a change that failed halfway", async () => {
+    // The record already shows the widened set, so a tick would clear it; Apply again sends it as is.
+    await start(
+      () =>
+        overview([folder(G1, "docs", { read: true, write: true, execute: true })], {
+          container_grants_supported: true,
+        }),
+      {
+        settings_set_granted_folder_access: () =>
+          overview([folder(G1, "docs", { read: true, write: true, execute: true })], {
+            revision: 4,
+            container_grants_supported: true,
+          }),
+      },
+    );
+    buttonByLabel(root, "Apply docs again").click();
+    await settle();
+    expect(ipc.callsTo("settings_set_granted_folder_access").map((call) => call.args)).toEqual([
+      { revision: 3, grant_id: G1, read: true, write: true, execute: true },
+    ]);
+    expect(box("Execute docs").checked).toBe(true);
+  });
+
   it("removes the named folder by its identifier", async () => {
     await start(() => overview([folder(G1, "docs"), folder(G2, "tools")]), {
       settings_remove_granted_folder: () => overview([folder(G2, "tools")], { revision: 4 }),

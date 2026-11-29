@@ -1428,7 +1428,11 @@ waits. The window shows:
   clearing **Read** clears **Write** unless **Execute** is ticked, where a
   command can still change the folder; the add control follows the same rule.
   Flags equal to the recorded ones are still sent, so core can finish a native
-  change that an earlier failure left undone; no dialog opens for them.
+  change that an earlier failure left undone; no dialog opens for them. Where
+  the sandbox has permissions to set, a folder with **Execute** also shows
+  **Apply again**, which sends the recorded set as it is, because after a change
+  that failed halfway the record already shows the new set and a tick would
+  clear it.
   **Remove** calls
   `settings_remove_granted_folder` with no dialog. Below the list, three
   checkboxes (Read ticked at first, kept while the window is open) and

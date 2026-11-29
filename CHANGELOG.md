@@ -38,7 +38,9 @@ Changes are recorded here before a release version is assigned.
   `settings` window gains a Granted folders block on each workspace page with
   Read, Write, and Execute tick boxes (ticking Write ticks Read, because every
   write tool reads first, and clearing Read clears Write unless Execute is
-  ticked); Rust opens the native folder dialog and
+  ticked; a folder with Execute shows Apply again where the sandbox has
+  permissions to set, to finish a change that failed halfway); Rust opens the
+  native folder dialog and
   a native confirmation, a request carries no path, adding or ticking
   confirms, and narrowing or removing does not. Three settings-only commands
   are added (73 commands, 39 in `settings`). A granted folder is a file-layer
