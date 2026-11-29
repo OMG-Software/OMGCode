@@ -46,7 +46,10 @@ Facts established before the decision, on 2026-11-29:
    file over 1 MiB is still refused as a whole with `invalid_request`.
 3. **The runtime returns the longest slice that fits.** The slice starts at
    `offset`, holds at most `max_bytes`, ends on a character boundary, and
-   renders within the selected tool-message limit. It is found by binary search
+   renders within the selected tool-message limit. The one exception to
+   `max_bytes` is a first character wider than it: with `max_bytes` 1, a file
+   that starts with a four-byte character returns that character whole, so a
+   read always advances. The encoded-message limit has no exception. It is found by binary search
    on the rendered size, which grows with the text, so text that encodes long
    comes back in shorter slices and is never refused for that. A slice holds at
    least one whole character, so following `next_offset` always advances. When

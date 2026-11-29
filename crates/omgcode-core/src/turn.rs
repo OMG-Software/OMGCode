@@ -56,7 +56,9 @@ use crate::web_fetch::{
 
 mod approval_wait;
 mod granted_folder;
-pub use granted_folder::{advertise_folders, folder_schema_bytes};
+pub use granted_folder::{
+    advertise_folders, folder_schema_bytes, replay_authorized, saved_result_folders,
+};
 mod read_slice;
 mod review;
 
@@ -2087,17 +2089,19 @@ impl<'a> TurnRuntime<'a> {
 
     /// Report whether live settings let the model see saved tool results.
     ///
-    /// It needs the session workspace's `model_tools` and `read` preferences.
-    /// Any settings failure withholds them. The settings lock is released
-    /// before the first model request.
+    /// It needs the session workspace's `model_tools` and `read` preferences,
+    /// and every granted folder that a saved result names to be readable
+    /// still (ADR-0118). Any settings failure withholds them. The settings
+    /// lock is released before the first model request.
     fn tool_replay_allowed(&self) -> bool {
-        self.workspace_permissions()
-            .is_some_and(|permissions| permissions.model_read().permits())
-    }
-
-    /// Read the workspace's current preferences, releasing the settings lock.
-    fn workspace_permissions(&self) -> Option<PermissionSet> {
-        self.tool_settings().map(|settings| settings.permissions)
+        match open_control(self.data_directory) {
+            Ok(Some(control)) => granted_folder::replay_authorized(
+                &control,
+                self.workspace_id,
+                &granted_folder::saved_result_folders(&self.journal.snapshot().messages),
+            ),
+            Ok(None) | Err(_) => false,
+        }
     }
 
     /// Read the workspace's current preferences, the toolchain profiles a
@@ -5466,7 +5470,11 @@ fn read_result(
         return ToolExecution::recoverable("output_too_large", call);
     }
     match render(slice) {
-        Some(message) => ToolExecution::success(message),
+        // A read that starts at the end of the file holds no text, so the
+        // search above never measured it. It is measured here, or a limit
+        // below the message's own size would end the turn.
+        Some(message) if message.len() <= message_limit => ToolExecution::success(message),
+        Some(_) => ToolExecution::recoverable("output_too_large", call),
         None => ToolExecution::recoverable("encode_error", call),
     }
 }
@@ -5866,6 +5874,45 @@ mod summary_tests {
         assert!(summary.len() <= 180);
         assert!(summary.is_char_boundary(summary.len()));
         assert!(summary.starts_with("run system/"));
+    }
+}
+
+#[cfg(test)]
+mod read_result_tests {
+    use serde_json::json;
+
+    use super::{ReadWindow, ToolCall, read_result};
+
+    fn read_call(arguments: &serde_json::Value) -> ToolCall {
+        ToolCall::parse(&json!({
+            "id": "call-1",
+            "type": "function",
+            "function": {
+                "name": "workspace_read_file",
+                "arguments": arguments.to_string(),
+            }
+        }))
+        .expect("a read call")
+    }
+
+    /// A read that starts at the end of the file returns no text. Its message
+    /// is still held to the limit, so a limit below the message's own size is
+    /// the recoverable `output_too_large` and not a result that ends the turn.
+    #[test]
+    fn an_end_of_file_read_is_held_to_the_message_limit() {
+        let text = "twelve bytes";
+        let call = read_call(&json!({"path": "a.txt", "offset": text.len()}));
+        let window = ReadWindow {
+            offset: text.len(),
+            want: 64,
+        };
+
+        let fits = read_result(&call, text, &"a".repeat(64), window, 16 * 1024);
+        assert!(fits.text.contains("\"text\":\"\""), "{}", fits.text);
+        assert_eq!(fits.code, None);
+
+        let too_small = read_result(&call, text, &"a".repeat(64), window, 16);
+        assert_eq!(too_small.code, Some("output_too_large"));
     }
 }
 

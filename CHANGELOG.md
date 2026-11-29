@@ -56,7 +56,14 @@ Changes are recorded here before a release version is assigned.
   applied after the folder is recorded and revoked before it changes or goes,
   and a run refused for lack of it names the folder. Losing `execute`, losing
   `write` while `execute` stays, and removal count as a container revocation
-  and stop a running command, which the CLI and the desktop wait for. The
+  and stop a running command, which the CLI and the desktop wait for even when
+  the change then fails. Widening is recorded before its container grant and
+  narrowing revokes first, only an `active` grant of the wanted level counts as
+  matching, a directory that already has a container grant is refused, and a
+  failed add revokes the grant it made. A folder must not overlap a Claude Code
+  sign-in folder. Saved tool results, and a summary built from them, are sent
+  to the model again only while every folder they name is still granted with
+  `read`. The
   request estimate for tool definitions stays 11 KiB and adds exactly the bytes
   of the workspace's folder names (`folder_schema_bytes`; 6,002 for 16 names of
   32 characters). Three new events (`granted_folder_added`,
@@ -81,7 +88,9 @@ Changes are recorded here before a release version is assigned.
   core reads the file whole through the unchanged broker, which still refuses
   one over 1 MiB, and returns the longest slice that starts at `offset`, holds
   at most `max_bytes`, ends on a character boundary, and fits the 16 KiB tool
-  message once encoded as JSON. This also fixes a file under 15 KiB that was
+  message once encoded as JSON. The one exception to `max_bytes` is a first
+  character wider than it, which is returned whole so a read always advances;
+  the message limit has no exception. This also fixes a file under 15 KiB that was
   refused as `output_too_large` because quotes and newlines are longer once
   escaped. A read of a whole file from its start keeps its result. Any other
   read adds `offset`, `bytes`, `total_bytes`, `truncated`, `next_offset` while

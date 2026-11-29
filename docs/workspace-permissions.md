@@ -355,7 +355,8 @@ an approval, or runs ([deny, prompt, or allow](#deny-prompt-or-allow-adr-0063)).
 [--read] [--write] [--execute]` grants a folder. The folder must exist and
 must not be a filesystem or drive root, the home folder or one of its
 ancestors, or application storage. It must not be the workspace, contain it,
-or lie inside it, and must not overlap another folder of the same workspace;
+or lie inside it, must not overlap a Claude Code connection's sign-in folder,
+and must not overlap another folder of the same workspace;
 the same folder may be granted to two workspaces. Its own name must pass the
 broker's name rules, which refuse `.OMGCode` and Windows device names. The
 name the model uses is `--name`, or the folder's own name reduced to ASCII
@@ -370,8 +371,11 @@ native confirmation.
 
 A grant's identifier is also the scope identifier of the file layer. It has
 the shape of a workspace identifier, no workspace has it, and the file broker,
-file audit, approval bindings, model action journal, and checkpoint stores
-take it where they take a workspace identifier ([file access](file-access.md#granted-folders)).
+file audit, approval digests, and checkpoint stores take it where they take a
+workspace identifier ([file access](file-access.md#granted-folders)). The
+approval record and the [model action journal](#model-action-journal) keep the
+owning workspace's identifier; an approval's digest covers the folder, and the
+journal names it in the target as `@<name>/<path>`.
 `execute` adds the folder to the sandbox of a model command, read-only
 without `write` and read-write with it; on Windows that is a recorded
 container grant ([execution](execution.md#granted-folders)). Narrowing

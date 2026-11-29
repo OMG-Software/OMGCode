@@ -113,13 +113,7 @@ pub(super) fn preflight_context(
 /// replays them only under live `model_tools` and `read`, as the runtime
 /// does. Unreadable settings fail closed to the withheld form.
 fn replay_allowed_now(journal: &SessionJournal, data_root: &Path, tools_enabled: bool) -> bool {
-    tools_enabled
-        && tool_replay_allowed(
-            data_root,
-            journal.snapshot().workspace_id,
-            journal.schema_version(),
-        )
-        .unwrap_or(false)
+    tools_enabled && tool_replay_allowed(data_root, journal).unwrap_or(false)
 }
 
 /// The history the next request of this mode would send: the active journal

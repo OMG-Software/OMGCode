@@ -840,7 +840,8 @@ When the workspace enables `model_tools`, chat offers `workspace_read_file` and
 default 8 KiB) for the text one call returns, and an optional `offset`, a byte
 position from 0 to 1 MiB (ADR-0114). The runtime reads the whole file through
 the broker, which refuses one over 1 MiB, and returns the longest slice that
-starts at `offset`, holds at most `max_bytes`, ends on a character boundary,
+starts at `offset`, holds at most `max_bytes` (except that a first character
+wider than it is returned whole), ends on a character boundary,
 and fits one tool message once encoded as JSON, so text that JSON escapes
 heavily comes back in more, shorter slices instead of failing. A read of a
 whole file from its start returns `tool`, `path`, and `text` as before. Any

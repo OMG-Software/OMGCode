@@ -35,13 +35,20 @@ export function folderCount(count: number): string {
   return `${count} of ${MAX_GRANTED_FOLDERS}`;
 }
 
+/**
+ * One tick box. Its identifier is stable across a redraw, so the window's focus restoration finds
+ * the replacement control and a keyboard operator keeps their place.
+ */
 function checkbox(
+  id: string,
   label: string,
   accessibleName: string,
   checked: boolean,
   onChange: (checked: boolean) => void,
 ): { label: HTMLElement; input: HTMLInputElement } {
-  const input = el("input", { attrs: { type: "checkbox", "aria-label": accessibleName } });
+  const input = el("input", {
+    attrs: { type: "checkbox", id, "aria-label": accessibleName },
+  });
   input.checked = checked;
   input.addEventListener("change", () => onChange(input.checked));
   return { label: el("label", { class: "folder-flag" }, input, label), input };
@@ -63,14 +70,20 @@ function anyFlag(flags: FolderFlags): boolean {
 function folderRow(folder: GrantedFolderView, ctx: SectionContext): HTMLElement {
   const { submit, actions, rerender } = ctx;
   const flags = FOLDER_FLAGS.map(([key, label]) =>
-    checkbox(label, `${label} ${folder.name}`, folder[key], (checked) => {
-      const wanted = { ...flagsOf(folder), [key]: checked };
-      if (anyFlag(wanted)) {
-        submit(actions.setGrantedFolderAccess(folder.id, wanted));
-      } else {
-        rerender();
-      }
-    }),
+    checkbox(
+      `folder-${folder.id}-${key}`,
+      label,
+      `${label} ${folder.name}`,
+      folder[key],
+      (checked) => {
+        const wanted = { ...flagsOf(folder), [key]: checked };
+        if (anyFlag(wanted)) {
+          submit(actions.setGrantedFolderAccess(folder.id, wanted));
+        } else {
+          rerender();
+        }
+      },
+    ),
   );
   return el(
     "li",
@@ -117,10 +130,16 @@ function addControl(workspace: WorkspaceSettingsView, ctx: SectionContext): HTML
     note.hidden = anyFlag(draft);
   };
   const flags = FOLDER_FLAGS.map(([key, label]) =>
-    checkbox(label, `${label}, ${FOLDER_FLAGS_LABEL}`, draft[key], (checked) => {
-      draft[key] = checked;
-      sync();
-    }),
+    checkbox(
+      `folder-add-${workspace.workspace_id}-${key}`,
+      label,
+      `${label}, ${FOLDER_FLAGS_LABEL}`,
+      draft[key],
+      (checked) => {
+        draft[key] = checked;
+        sync();
+      },
+    ),
   );
   sync();
   return el(

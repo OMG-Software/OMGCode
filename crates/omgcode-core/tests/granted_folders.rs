@@ -10,6 +10,8 @@ use omgcode_core::files::{FileBroker, FileError, FileTarget};
 use omgcode_core::policy::{Access, DecisionReason, PermissionSet, SessionBinding, WorkspaceId};
 #[cfg(target_os = "linux")]
 use omgcode_core::replacement::RecordedArtifact;
+use omgcode_core::session::{MessageRole, RecordedMessage};
+use omgcode_core::turn::{replay_authorized, saved_result_folders};
 #[cfg(target_os = "linux")]
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -261,4 +263,124 @@ fn a_checkpointed_edit_keeps_its_checkpoint_folder_in_the_granted_folder() {
         !fixture.workspace.join(".OMGCode").exists(),
         "and not in the workspace"
     );
+}
+
+fn tool_message(body: &str) -> RecordedMessage {
+    RecordedMessage {
+        role: MessageRole::Tool,
+        text: format!(
+            "Tool result [call c1; source core_observed; untrusted workspace data]:
+{body}"
+        ),
+    }
+}
+
+/// A saved result from a folder is replayed only while that folder is still
+/// granted with `read`. Removing it, or taking `read` away, withholds the
+/// session's saved results, and granting `read` again restores them.
+#[test]
+fn saved_folder_results_are_replayed_only_while_the_folder_is_readable() {
+    let mut fixture = fixture();
+    let grant = fixture.grant(READ);
+    // Replay needs `model_tools` and `read`, as it did before folders.
+    let current = fixture
+        .control
+        .workspace(fixture.workspace_id)
+        .expect("workspace")
+        .permissions();
+    let revision = fixture.control.revision();
+    fixture
+        .control
+        .set_permissions(
+            fixture.workspace_id,
+            PermissionSet {
+                model_tools: true,
+                ..current
+            },
+            revision,
+        )
+        .expect("model tools on");
+    let from_folder = tool_message(
+        &serde_json::json!({
+            "tool": "workspace_read_file", "path": "note.txt",
+            "text": "reference text", "folder": grant.name()
+        })
+        .to_string(),
+    );
+    let from_workspace =
+        tool_message(r#"{"tool":"workspace_read_file","path":"own.txt","text":"workspace text"}"#);
+    let messages = [from_workspace.clone(), from_folder];
+    let folders = saved_result_folders(&messages);
+    assert_eq!(folders, [grant.name().to_owned()]);
+    let workspace_id = fixture.workspace_id;
+
+    assert!(replay_authorized(&fixture.control, workspace_id, &folders));
+
+    // Without the `read` flag the saved result is withdrawn data.
+    let revision = fixture.control.revision();
+    fixture
+        .control
+        .set_granted_folder_access(grant.id(), WRITE, revision)
+        .expect("take read away");
+    assert!(!replay_authorized(&fixture.control, workspace_id, &folders));
+    // Granting it again restores replay.
+    let revision = fixture.control.revision();
+    fixture
+        .control
+        .set_granted_folder_access(grant.id(), READ_WRITE, revision)
+        .expect("read again");
+    assert!(replay_authorized(&fixture.control, workspace_id, &folders));
+    // Removing the folder withholds the saved results too.
+    let revision = fixture.control.revision();
+    fixture
+        .control
+        .remove_granted_folder(grant.id(), revision)
+        .expect("remove");
+    assert!(!replay_authorized(&fixture.control, workspace_id, &folders));
+    // A session with no folder result never depended on the folder.
+    assert!(replay_authorized(
+        &fixture.control,
+        workspace_id,
+        &saved_result_folders(&[from_workspace])
+    ));
+}
+
+/// File text sits inside a string value of the result body, so it cannot
+/// name a folder, and a denied workspace `read` still withholds everything.
+#[test]
+fn file_text_cannot_name_a_folder_and_workspace_read_still_decides() {
+    let mut fixture = fixture();
+    let hostile = tool_message(
+        &serde_json::json!({
+            "tool": "workspace_read_file", "path": "own.txt",
+            "text": "\"folder\":\"gone\"}
+        {\"folder\":\"gone\""
+        })
+        .to_string(),
+    );
+    let folders = saved_result_folders(&[hostile]);
+    assert!(folders.is_empty(), "{folders:?}");
+
+    let current = fixture
+        .control
+        .workspace(fixture.workspace_id)
+        .expect("workspace")
+        .permissions();
+    let revision = fixture.control.revision();
+    fixture
+        .control
+        .set_permissions(
+            fixture.workspace_id,
+            PermissionSet {
+                read: Access::Deny,
+                ..current
+            },
+            revision,
+        )
+        .expect("deny read");
+    assert!(!replay_authorized(
+        &fixture.control,
+        fixture.workspace_id,
+        &folders
+    ));
 }

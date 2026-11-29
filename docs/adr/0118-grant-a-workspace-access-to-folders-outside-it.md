@@ -57,15 +57,18 @@ Facts established before the decision, on 2026-11-29:
    names a folder without the needed flag is denied; a tick never turns a
    denied preference on.
 3. **A granted folder is a scope.** Its identifier has the shape of a workspace
-   identifier, no workspace has it, and the file layer, audit, approval
-   bindings, action journal, and checkpoint stores take it where they took a
-   workspace identifier. Policy resolves a scope to its owning workspace. Code
-   that has not been taught about scopes finds no workspace and fails closed.
+   identifier, no workspace has it, and the file broker, file audit, approval
+   digests, and checkpoint stores take it where they took a workspace
+   identifier. The approval record and the model action journal keep the owning
+   workspace's identifier, and the journal names the folder in its target.
+   Policy resolves a scope to its owning workspace. Code that has not been
+   taught about scopes finds no workspace and fails closed.
 4. **Only safe folders are accepted.** The folder must exist and be a
    directory. It must not be a filesystem or drive root, the home folder or any
    ancestor of it, or application storage. It must not be the workspace, contain
    it, or lie inside it, and it must not overlap another folder of the same
-   workspace (the same folder may be granted to two workspaces). Its name must
+   workspace (the same folder may be granted to two workspaces), and it must
+   not overlap a Claude Code connection's sign-in folder. Its name must
    pass the broker's name rules, which refuse `.OMGCode` and Windows device
    names. No list of sensitive folders such as `~/.ssh` is kept: the operator
    chooses the folder in a native dialog and confirms a message that names it.
@@ -104,7 +107,14 @@ Facts established before the decision, on 2026-11-29:
    only, for read-execute, or read-write when `write` is set, and only when this
    account can change the folder's access. Losing `execute`, losing `write`
    while `execute` stays, and removal stop a running command that held the
-   access, as a container revocation does.
+   access, as a container revocation does. The record never claims less than
+   the native grant gives: widening is recorded first and then granted, so a
+   crash between them leaves a command refused for lack of access, and
+   narrowing revokes first. Only an `active` grant of the wanted level counts
+   as matching; a `pending` or `revoking` one is revoked and made again. Adding
+   a folder whose directory already has a container grant is refused before
+   anything is recorded, and an add whose grant fails revokes the grant it
+   made and removes the folder again.
 9. **The desktop adds a folder through two native steps.** The `settings` window
    sends the workspace, the three flags, and the revision. Rust opens the
    native folder dialog, then a native confirmation that names the folder and
@@ -116,7 +126,16 @@ Facts established before the decision, on 2026-11-29:
    cache root or a web host, a folder keeps its confirmation. No request carries
    a path, the webview gains no authority, and the trusted CLI offers
    `folder-add`, `folder-set`, `folder-remove`, and `folder-list`.
-10. **A journal with a granted folder needs this build.** The three events are
+10. **Saved results from a folder are replayed only while it is readable.** A
+    tool result or error from a granted folder carries a top-level `folder`
+    field in its JSON body; file text sits inside a string value and cannot add
+    one. Saved tool results, and a compaction summary built from them, are sent
+    to the model again only when the workspace still allows model reads and
+    every folder any saved result names is still granted with `read`. One
+    withdrawn folder withholds all saved tool results of the session, because a
+    summary cannot be split by origin; granting the folder `read` again
+    restores them.
+11. **A journal with a granted folder needs this build.** The three events are
     new `Action` variants, and a build before this change refuses a journal that
     holds one, as ADR-0063 documents for other additions.
 

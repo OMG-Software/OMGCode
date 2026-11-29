@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use super::{ToolCall, ToolCallError, ToolDefinition, ToolExecution, ToolName, known_tool};
 use crate::control::{ControlStore, FolderAccess};
 use crate::policy::{PermissionSet, WorkspaceId};
-use crate::session::ToolOutcome;
+use crate::session::{MessageRole, RecordedMessage, ToolOutcome};
 
 /// What a tool needs of a granted folder.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -174,6 +174,57 @@ pub fn folder_schema_bytes(folders: &[(String, FolderAccess)]) -> usize {
             size(&advertised).saturating_sub(size(definition))
         })
         .sum()
+}
+
+/// The folder a saved tool message names, if it does. A result or an error
+/// from a granted folder carries a top-level `"folder"` field in its JSON body
+/// (see [`named`]). File text sits inside a string value of that body, so it
+/// cannot add the field.
+fn result_folder(text: &str) -> Option<String> {
+    let (_, body) = text.split_once("]:\n")?;
+    let value: Value = serde_json::from_str(body).ok()?;
+    value.get("folder")?.as_str().map(str::to_owned)
+}
+
+/// The names of the granted folders that a session's saved tool messages
+/// name, each once. Taken from the journal before a compaction starts, so the
+/// check against live settings needs no hold on the journal.
+pub fn saved_result_folders(messages: &[RecordedMessage]) -> Vec<String> {
+    let mut names: Vec<String> = messages
+        .iter()
+        .filter(|message| message.role == MessageRole::Tool)
+        .filter_map(|message| result_folder(&message.text))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Whether live settings let a session's saved tool results, and a summary
+/// built from them, be sent to the model again (ADR-0118).
+///
+/// The workspace must still allow model reads, as before. Beyond that, every
+/// folder that a saved tool message names (see [`saved_result_folders`]) must
+/// still be granted to the workspace with `read`: a result read from a folder
+/// whose grant was removed or lost `read` is data the operator withdrew. One
+/// such result withholds all saved tool results of the session, because a
+/// summary of earlier messages cannot be split into what came from where.
+/// Granting the folder `read` again restores replay. Every unknown or damaged
+/// state is `false`.
+pub fn replay_authorized(
+    control: &ControlStore,
+    workspace_id: WorkspaceId,
+    saved_folders: &[String],
+) -> bool {
+    let Some(workspace) = control.workspace(workspace_id) else {
+        return false;
+    };
+    workspace.permissions().model_read().permits()
+        && saved_folders.iter().all(|name| {
+            control
+                .granted_folder_named(workspace_id, name)
+                .is_some_and(|folder| folder.access().read)
+        })
 }
 
 /// Where one file call lands, with the preferences that apply there.

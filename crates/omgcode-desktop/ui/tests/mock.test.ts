@@ -396,6 +396,111 @@ describe("mock backend", () => {
     expect(endpointTakesEffort(endpoint)).toBe(takes);
   });
 
+  it("grants, changes, and removes a folder like core, and refuses what core refuses", async () => {
+    const { invoke } = createMockBackend();
+    const start = (await invoke("settings_overview", {})) as SettingsOverview;
+    const workspace = start.workspaces[0];
+    if (workspace === undefined) {
+      throw new Error("the mock has a workspace");
+    }
+    const id = workspace.workspace_id;
+    const before = workspace.granted_folders.length;
+
+    // Nothing ticked is refused, as core refuses a grant that names no operation.
+    await expect(
+      invoke("settings_add_granted_folder", {
+        revision: start.revision,
+        workspace_id: id,
+        read: false,
+        write: false,
+        execute: false,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+    // A stale revision is refused, as the window's own change would be.
+    await expect(
+      invoke("settings_add_granted_folder", {
+        revision: start.revision - 1,
+        workspace_id: id,
+        read: true,
+        write: false,
+        execute: false,
+      }),
+    ).rejects.toMatchObject({ code: "stale_revision" });
+
+    const added = (await invoke("settings_add_granted_folder", {
+      revision: start.revision,
+      workspace_id: id,
+      read: true,
+      write: true,
+      execute: false,
+    })) as SettingsOverview;
+    const granted = added.workspaces[0]?.granted_folders ?? [];
+    expect(granted).toHaveLength(before + 1);
+    const folder = granted[granted.length - 1];
+    if (folder === undefined) {
+      throw new Error("the folder was added");
+    }
+    expect(folder).toMatchObject({ read: true, write: true, execute: false });
+
+    const changed = (await invoke("settings_set_granted_folder_access", {
+      revision: added.revision,
+      grant_id: folder.id,
+      read: false,
+      write: false,
+      execute: true,
+    })) as SettingsOverview;
+    expect(changed.workspaces[0]?.granted_folders.find((f) => f.id === folder.id)).toMatchObject({
+      read: false,
+      write: false,
+      execute: true,
+    });
+    await expect(
+      invoke("settings_set_granted_folder_access", {
+        revision: changed.revision,
+        grant_id: folder.id,
+        read: false,
+        write: false,
+        execute: false,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(
+      invoke("settings_remove_granted_folder", {
+        revision: changed.revision,
+        grant_id: "00000000-0000-4000-8002-0000000000ff",
+      }),
+    ).rejects.toMatchObject({ code: "control" });
+
+    const removed = (await invoke("settings_remove_granted_folder", {
+      revision: changed.revision,
+      grant_id: folder.id,
+    })) as SettingsOverview;
+    expect(removed.workspaces[0]?.granted_folders).toHaveLength(before);
+  });
+
+  it("refuses a seventeenth folder, as core does", async () => {
+    const { invoke } = createMockBackend();
+    let overview = (await invoke("settings_overview", {})) as SettingsOverview;
+    const id = overview.workspaces[0]?.workspace_id;
+    for (let held = overview.workspaces[0]?.granted_folders.length ?? 0; held < 16; held += 1) {
+      overview = (await invoke("settings_add_granted_folder", {
+        revision: overview.revision,
+        workspace_id: id,
+        read: true,
+        write: false,
+        execute: false,
+      })) as SettingsOverview;
+    }
+    await expect(
+      invoke("settings_add_granted_folder", {
+        revision: overview.revision,
+        workspace_id: id,
+        read: true,
+        write: false,
+        execute: false,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+  });
+
   it("records an IPv6 loopback connection and refuses port 0", async () => {
     const { invoke } = createMockBackend();
     let { revision } = (await invoke("settings_overview", {})) as SettingsOverview;

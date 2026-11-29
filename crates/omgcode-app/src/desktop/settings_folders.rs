@@ -310,7 +310,7 @@ impl DesktopService {
         if let Some(confirmation) = confirmation {
             confirm(prompt, &confirmation)?;
         }
-        self.apply_checked_also(|store| {
+        self.apply_reporting(|store| {
             stopping_runs(store, grant.workspace_id(), |store| {
                 store
                     .set_granted_folder_access(grant.id(), access, request.revision)
@@ -340,7 +340,7 @@ impl DesktopService {
             check_revision(&store, request.revision)?;
             find_grant(&store, request.grant_id)?
         };
-        self.apply_checked_also(|store| {
+        self.apply_reporting(|store| {
             stopping_runs(store, grant.workspace_id(), |store| {
                 store
                     .remove_granted_folder(grant.id(), request.revision)
@@ -357,19 +357,25 @@ impl DesktopService {
 /// revocation (ADR-0118), which withdraws every run of the workspace, though
 /// the settings alone do not show those runs as withdrawn. As the CLI does,
 /// the workspace's pending runs are listed under the lock before the change,
-/// and an unreadable journal is reported only afterwards.
+/// and an unreadable journal is reported only afterwards. A change can revoke
+/// the sandbox's access and then fail, so its error is handed back beside the
+/// runs, to be reported after they are waited for.
 fn stopping_runs(
     store: &mut ControlStore,
     workspace_id: omgcode_core::policy::WorkspaceId,
     change: impl FnOnce(&mut ControlStore) -> Result<(), DesktopError>,
-) -> Result<AlsoWithdrawn, DesktopError> {
+) -> Result<(AlsoWithdrawn, Option<DesktopError>), DesktopError> {
     let revocations = store.grant_revocations(workspace_id);
     let runs = run::workspace_runs(store, workspace_id);
-    change(store)?;
+    let deferred = change(store).err();
     if store.grant_revocations(workspace_id) == revocations {
-        return Ok(AlsoWithdrawn::default());
+        // Nothing was revoked: a failure is plain, and no run is withdrawn.
+        return match deferred {
+            Some(error) => Err(error),
+            None => Ok((AlsoWithdrawn::default(), None)),
+        };
     }
-    Ok(match runs {
+    let withdrawn = match runs {
         Ok(runs) => AlsoWithdrawn {
             runs,
             unchecked: false,
@@ -378,7 +384,8 @@ fn stopping_runs(
             runs: Vec::new(),
             unchecked: true,
         },
-    })
+    };
+    Ok((withdrawn, deferred))
 }
 
 #[cfg(test)]

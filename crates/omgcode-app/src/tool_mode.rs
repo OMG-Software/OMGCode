@@ -9,7 +9,7 @@ use std::path::Path;
 use omgcode_core::control::ControlStore;
 use omgcode_core::policy::WorkspaceId;
 use omgcode_core::session::SessionJournal;
-use omgcode_core::turn::folder_schema_bytes;
+use omgcode_core::turn::{folder_schema_bytes, replay_authorized, saved_result_folders};
 use uuid::Uuid;
 
 use crate::error::{AppError, ErrorKind};
@@ -123,16 +123,31 @@ pub fn select(data_root: &Path, journal: &SessionJournal) -> Result<ToolMode, Ap
 }
 
 /// Whether live settings authorize replaying saved tool results for a session:
-/// the same `model_tools` and `read` rule the turn runtime applies.
+/// the same `model_tools` and `read` rule the turn runtime applies, and every
+/// granted folder that a saved result names must still be readable
+/// (ADR-0118).
 ///
-/// The session is named by its recorded workspace UUID and schema version, so
-/// compaction can recheck while it holds the journal. Each call reads current
-/// settings. Every condition that gives text-only chat gives `false`; invalid
-/// settings return a `control` error.
-pub fn tool_replay_allowed(
+/// The session's recorded workspace, schema version, and saved messages are
+/// read from the journal the caller holds, so compaction can recheck while it
+/// holds it. Each call reads current settings. Every condition that gives
+/// text-only chat gives `false`; invalid settings return a `control` error.
+pub fn tool_replay_allowed(data_root: &Path, journal: &SessionJournal) -> Result<bool, AppError> {
+    tool_replay_allowed_for(
+        data_root,
+        journal.snapshot().workspace_id,
+        journal.schema_version(),
+        &saved_result_folders(&journal.snapshot().messages),
+    )
+}
+
+/// As [`tool_replay_allowed`], for a caller that cannot keep the journal
+/// borrowed: the workspace, schema version, and the folders the saved results
+/// name ([`saved_result_folders`]) are taken from it beforehand.
+pub fn tool_replay_allowed_for(
     data_root: &Path,
     workspace: Uuid,
     schema_version: u32,
+    saved_folders: &[String],
 ) -> Result<bool, AppError> {
     if !MODEL_TOOLS_SUPPORTED || schema_version < 2 {
         return Ok(false);
@@ -142,12 +157,10 @@ pub fn tool_replay_allowed(
     else {
         return Ok(false);
     };
-    Ok(control
-        .registered_workspace(workspace)
-        .is_some_and(|workspace| {
-            let permissions = workspace.permissions();
-            permissions.model_read().permits()
-        }))
+    let Some(workspace) = control.registered_workspace(workspace) else {
+        return Ok(false);
+    };
+    Ok(replay_authorized(&control, workspace.id(), saved_folders))
 }
 
 #[cfg(test)]

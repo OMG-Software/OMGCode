@@ -363,7 +363,7 @@ impl ControlStore {
         &self,
         workspace_id: WorkspaceId,
         folder: &DirectoryRecord,
-    ) -> Option<(Uuid, ContainerGrantAccess)> {
+    ) -> Option<(Uuid, ContainerGrantAccess, ContainerGrantState)> {
         self.snapshot
             .container_grants
             .iter()
@@ -371,7 +371,7 @@ impl ControlStore {
                 status.grant.workspace_id == workspace_id
                     && status.grant.directory.same_directory(folder)
             })
-            .map(|status| (status.grant.id, status.grant.access))
+            .map(|status| (status.grant.id, status.grant.access, status.state))
     }
 
     fn grant_of_kind(

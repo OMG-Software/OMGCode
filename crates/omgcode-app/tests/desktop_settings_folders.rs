@@ -282,10 +282,12 @@ fn adding_asks_for_a_folder_then_confirms_it_with_the_operations_and_records_it(
         message.contains(&folder.to_string_lossy().into_owned()),
         "{message}"
     );
-    assert!(
-        message.contains(&project.to_string_lossy().into_owned()),
-        "{message}"
-    );
+    // The workspace is shown as recorded, in its canonical spelling, which can
+    // differ from the temporary path's (a short 8.3 user folder on a Windows
+    // runner), so it is matched by its own name. The folder the dialog returned
+    // is shown exactly as returned.
+    let project_name = project.file_name().expect("a name").to_string_lossy();
+    assert!(message.contains(project_name.as_ref()), "{message}");
     assert!(
         message.contains("Allowed operations: read, write."),
         "{message}"
@@ -688,10 +690,10 @@ fn widening_a_folder_confirms_and_declining_changes_nothing() {
         message.contains("Allowed after this change: read, write."),
         "{message}"
     );
-    assert!(
-        message.contains(&folder.to_string_lossy().into_owned()),
-        "{message}"
-    );
+    // A recorded folder is shown in its canonical spelling, which can differ
+    // from the temporary path's, so it is matched by its own name.
+    let folder_name = folder.file_name().expect("a name").to_string_lossy();
+    assert!(message.contains(folder_name.as_ref()), "{message}");
     assert!(overview.workspaces[0].granted_folders[0].write);
     assert_eq!(
         recorded(&fixture.data, workspace)[0].2,

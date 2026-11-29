@@ -14,13 +14,13 @@ use omgcode_core::context::{
 use omgcode_core::prompt::{self, ConversationMessage};
 use omgcode_core::provider::ProviderError;
 use omgcode_core::session::SessionJournal;
-use omgcode_core::turn::CancelToken;
+use omgcode_core::turn::{CancelToken, saved_result_folders};
 use serde::Serialize;
 
 use crate::error::{AppError, ErrorKind};
 use crate::model_client::ModelClient;
 use crate::secrets::redact_known_secret;
-use crate::tool_mode::tool_replay_allowed;
+use crate::tool_mode::tool_replay_allowed_for;
 
 /// Most output tokens reserved for one summary request.
 const MAX_SUMMARY_OUTPUT_TOKENS: u64 = 2048;
@@ -55,6 +55,9 @@ pub fn compact_journal(
     let model = client.model().to_owned();
     let workspace = journal.snapshot().workspace_id;
     let schema_version = journal.schema_version();
+    // The folders the saved results name, taken before compaction holds the
+    // journal, so a result from a folder no longer readable is not summarized.
+    let saved_folders = saved_result_folders(&journal.snapshot().messages);
     compact(
         journal,
         CompactionLimits {
@@ -63,7 +66,10 @@ pub fn compact_journal(
         },
         model,
         // Unreadable settings fail closed: no tool data reaches the summarizer.
-        || tool_replay_allowed(data_root, workspace, schema_version).unwrap_or(false),
+        || {
+            tool_replay_allowed_for(data_root, workspace, schema_version, &saved_folders)
+                .unwrap_or(false)
+        },
         |history: &[ConversationMessage]| {
             let redacted: Vec<ConversationMessage> = history
                 .iter()

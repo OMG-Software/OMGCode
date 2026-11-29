@@ -12,6 +12,7 @@ use tempfile::TempDir;
 use uuid::Uuid;
 
 use omgcode_core::control::ControlStore;
+use support::spawn_gate::without_child_spawns;
 use support::{
     assert_control_error, assert_error_code, assert_success, json_output, path_arg, run_cli,
 };
@@ -34,17 +35,21 @@ fn scene() -> Scene {
     let outside = temporary.path().join("elsewhere").join("Reference Docs");
     fs::create_dir_all(&workspace).expect("workspace");
     fs::create_dir_all(&outside).expect("outside folder");
-    let mut store = ControlStore::open(&data_root).expect("store");
-    store
-        .set_development_root(&development_root, 0)
-        .expect("root");
-    let revision = store.revision();
-    let workspace_id = store
-        .register_workspace(&workspace, revision)
-        .expect("workspace")
-        .id()
-        .to_string();
-    drop(store);
+    // The store is opened and closed while no test thread can start a child,
+    // which would otherwise share its lock on Unix and make the next open
+    // report `Busy`.
+    let workspace_id = without_child_spawns(|| {
+        let mut store = ControlStore::open(&data_root).expect("store");
+        store
+            .set_development_root(&development_root, 0)
+            .expect("root");
+        let revision = store.revision();
+        store
+            .register_workspace(&workspace, revision)
+            .expect("workspace")
+            .id()
+            .to_string()
+    });
     Scene {
         data_root,
         workspace_id,

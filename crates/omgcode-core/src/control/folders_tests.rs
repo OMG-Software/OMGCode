@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{ControlError, ControlStore};
+use super::{ClaudeCodeDeclaration, ControlError, ControlStore};
 use super::{FolderAccess, MAX_GRANTED_FOLDERS};
 use crate::policy::WorkspaceId;
 
@@ -437,6 +437,43 @@ fn access_sets_compare_and_print_in_a_fixed_order() {
     assert_eq!(FolderAccess::default().to_string(), "none");
 }
 
+/// A Claude Code connection's sign-in folder holds its credentials, so a
+/// granted folder must not be that folder, contain it, or lie inside it.
+#[test]
+fn a_folder_that_overlaps_a_claude_code_sign_in_folder_is_refused() {
+    let mut scene = scene();
+    let tools = scene.outside("claude-tools");
+    let program = tools.join(if cfg!(windows) {
+        "claude.exe"
+    } else {
+        "claude"
+    });
+    fs::write(&program, b"not a real program").expect("program");
+    let holder = scene.outside("holder");
+    let sign_in = holder.join("claude-sign-in");
+    fs::create_dir(&sign_in).expect("sign-in folder");
+    let inside = sign_in.join("sessions");
+    fs::create_dir(&inside).expect("a folder inside it");
+    let revision = scene.store.revision();
+    scene
+        .store
+        .add_claude_code_profile(
+            &ClaudeCodeDeclaration {
+                name: "claude".to_owned(),
+                program,
+                config_folder: sign_in.clone(),
+            },
+            revision,
+        )
+        .expect("connection");
+
+    for path in [&sign_in, &holder, &inside] {
+        let reason = refused(scene.grant(path, None, READ));
+        assert!(reason.contains("Claude Code sign-in"), "{path:?}: {reason}");
+    }
+    assert_eq!(scene.store.granted_folders(scene.workspace_id).count(), 0);
+}
+
 /// A command's sandbox holds only folders granted `execute`: read-only
 /// without `write`, read-write with it, and never one granted for the file
 /// tools alone (ADR-0118). Windows records container grants for these, which
@@ -538,6 +575,68 @@ mod windows {
         assert_eq!(access(&scene, &folder), None);
         assert!(scene.store.container_grants().is_empty());
         assert!(scene.store.grant_revocations(scene.workspace_id) > before);
+    }
+
+    /// A change that stopped halfway is finished by asking again: when the
+    /// recorded access already matches but the container grant is gone, the
+    /// same request grants it again instead of returning early.
+    #[test]
+    fn asking_again_restores_a_container_grant_that_is_missing() {
+        let mut scene = scene();
+        let folder = scene.outside("tools");
+        let granted = scene.grant(&folder, None, ALL).expect("read-write");
+        let (grant_id, _, _) = scene
+            .store
+            .folder_container_grant(scene.workspace_id, granted.directory())
+            .expect("the container grant");
+        scene
+            .store
+            .revoke_container_grant(grant_id)
+            .expect("lose the grant behind the folder's back");
+        assert_eq!(access(&scene, &folder), None);
+
+        let revision = scene.store.revision();
+        scene
+            .store
+            .set_granted_folder_access(granted.id(), ALL, revision)
+            .expect("the same request repairs it");
+
+        assert_eq!(access(&scene, &folder), Some(ContainerAccess::ReadWrite));
+        let revision = scene.store.revision();
+        scene
+            .store
+            .remove_granted_folder(granted.id(), revision)
+            .expect("remove");
+    }
+
+    /// A container grant the operator already made for the directory is not
+    /// ours to reuse or undo: the add is refused before anything is recorded,
+    /// and the existing grant stays.
+    #[test]
+    fn a_directory_with_a_container_grant_already_is_refused_and_the_grant_stays() {
+        let mut scene = scene();
+        let folder = scene.outside("tools");
+        let revision = scene.store.revision();
+        let existing = scene
+            .store
+            .grant_container_access(
+                scene.workspace_id,
+                &folder,
+                crate::control::ContainerGrantAccess::ReadExecute,
+                revision,
+            )
+            .expect("an ordinary grant outside the development root");
+        let events = scene.store.revision();
+
+        let reason = refused(scene.grant(&folder, None, RUN));
+
+        assert!(reason.contains("already has a container grant"), "{reason}");
+        assert_eq!(scene.store.revision(), events, "nothing was recorded");
+        assert_eq!(access(&scene, &folder), Some(ContainerAccess::ReadExecute));
+        scene
+            .store
+            .revoke_container_grant(existing.id())
+            .expect("clean up");
     }
 
     #[test]

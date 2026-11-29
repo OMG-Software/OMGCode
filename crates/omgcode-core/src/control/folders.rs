@@ -19,7 +19,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::container::ContainerGrantAccess;
+use super::container::{ContainerGrantAccess, ContainerGrantState};
 use super::{
     Action, ControlError, ControlSnapshot, ControlStore, FileScope, deserialize_workspace_id,
 };
@@ -245,6 +245,13 @@ impl ControlStore {
         // contains application storage, and its own reason is the clearer one.
         check_not_broad(&directory)?;
         self.check_storage_overlap(&directory)?;
+        // A Claude Code connection's sign-in folder holds its credentials. A
+        // granted folder must not reach it, whatever its flags (ADR-0109).
+        if self.overlaps_claude_code_sign_in(&directory, None)? {
+            return Err(ControlError::GrantRefused(
+                "a granted folder must not overlap a Claude Code sign-in folder",
+            ));
+        }
         broker_name(&directory.live_path()?)?;
         if directory.contains(&workspace_directory)? || workspace_directory.contains(&directory)? {
             return Err(ControlError::GrantRefused(
@@ -276,6 +283,19 @@ impl ControlStore {
             }
             None => self.unique_name(workspace_id, &directory)?,
         };
+        // A container grant that already covers this directory is not ours to
+        // reuse or to undo, so refuse before recording anything. Any grant
+        // found for it after a failed attempt below is then this attempt's.
+        if omgcode_platform::container::CONTAINER_GRANTS_SUPPORTED
+            && access.container_access().is_some()
+            && self
+                .folder_container_grant(workspace_id, &directory)
+                .is_some()
+        {
+            return Err(ControlError::GrantRefused(
+                "this directory already has a container grant for the workspace; revoke it first",
+            ));
+        }
         let grant = GrantedFolder {
             id: WorkspaceId::fresh(),
             workspace_id,
@@ -292,10 +312,11 @@ impl ControlStore {
         // On Windows a command reaches the folder only through a recorded
         // container grant, and a read-write grant is accepted only for a folder
         // that is recorded, so the folder comes first. When the grant is
-        // refused or fails, the folder is removed again so none is left
-        // listed with `execute` and no access; a grant that stays `pending` is
-        // revoked from the container grants. If the removal cannot be
-        // recorded either, that error is returned because the folder stays.
+        // refused or fails, the grant this attempt recorded is revoked, since a
+        // `pending` one would refuse every command of the workspace, and then
+        // the folder is removed again so none is left listed with `execute` and
+        // no access. If either step cannot be done, that error is returned and
+        // the folder stays listed, so the removal can be run again.
         if omgcode_platform::container::CONTAINER_GRANTS_SUPPORTED
             && let Some(container_access) = access.container_access()
         {
@@ -306,6 +327,11 @@ impl ControlStore {
                 container_access,
                 revision,
             ) {
+                if let Some((grant_id, _, _)) =
+                    self.folder_container_grant(workspace_id, &grant.directory)
+                {
+                    self.revoke_container_grant(grant_id)?;
+                }
                 self.append(
                     Action::GrantedFolderRemoved { grant_id: grant.id },
                     self.next_revision()?,
@@ -340,14 +366,30 @@ impl ControlStore {
                 "a folder grant needs read, write, or execute; remove it instead",
             ));
         }
-        if existing.access == access {
+        if existing.access == access && self.container_matches(&existing, access) {
             return Ok(existing);
         }
-        self.reconcile_container(&existing, access)?;
-        self.append(
-            Action::GrantedFolderAccessChanged { grant_id, access },
-            self.next_revision()?,
-        )?;
+        // The record never claims less than the native grant gives. Widening
+        // records first, so a crash after it leaves a command refused for lack
+        // of access, never one that can do more than was recorded; narrowing
+        // changes the native grant first for the same reason.
+        let widening = container_rank(access) >= container_rank(existing.access);
+        let record = |store: &mut Self| -> Result<(), ControlError> {
+            if existing.access != access {
+                store.append(
+                    Action::GrantedFolderAccessChanged { grant_id, access },
+                    store.next_revision()?,
+                )?;
+            }
+            Ok(())
+        };
+        if widening {
+            record(self)?;
+            self.reconcile_container(&existing, access)?;
+        } else {
+            self.reconcile_container(&existing, access)?;
+            record(self)?;
+        }
         Ok(GrantedFolder { access, ..existing })
     }
 
@@ -377,6 +419,24 @@ impl ControlStore {
         Ok(existing)
     }
 
+    /// Whether the folder's container grant is exactly what `after` needs: on
+    /// Windows, no grant when `after` needs none, and otherwise an `active`
+    /// grant of the wanted level. A `pending` or `revoking` grant does not
+    /// count, since the access it gives is unknown. Always true elsewhere.
+    fn container_matches(&self, folder: &GrantedFolder, after: FolderAccess) -> bool {
+        if !omgcode_platform::container::CONTAINER_GRANTS_SUPPORTED {
+            return true;
+        }
+        match (
+            self.folder_container_grant(folder.workspace_id, &folder.directory),
+            after.container_access(),
+        ) {
+            (None, None) => true,
+            (Some((_, held, ContainerGrantState::Active)), Some(wanted)) => held == wanted,
+            _ => false,
+        }
+    }
+
     /// Bring a granted folder's container grant in line with `after` on
     /// Windows, where a command reaches a folder only through one. A grant
     /// that differs is revoked, which stops a running command that held it,
@@ -392,10 +452,12 @@ impl ControlStore {
         }
         let wanted = after.container_access();
         let held = self.folder_container_grant(folder.workspace_id, &folder.directory);
-        if held.is_some_and(|(_, access)| Some(access) == wanted) {
+        if self.container_matches(folder, after) {
             return Ok(());
         }
-        if let Some((grant_id, _)) = held {
+        // A grant that is not `active`, or not the wanted level, is revoked:
+        // a `pending` or `revoking` one is not known to give the access.
+        if let Some((grant_id, _, _)) = held {
             self.revoke_container_grant(grant_id)?;
         }
         if let Some(access) = wanted {
@@ -539,6 +601,16 @@ fn broker_name(path: &Path) -> Result<omgcode_platform::broker::RelativePath, Co
     ))?;
     omgcode_platform::broker::RelativePath::new(Path::new(name))
         .map_err(ControlError::WorkspacePath)
+}
+
+/// How much of the sandbox a set of flags gives, for ordering a change: none,
+/// read-execute, or read-write.
+const fn container_rank(access: FolderAccess) -> u8 {
+    match access.container_access() {
+        None => 0,
+        Some(ContainerGrantAccess::ReadExecute) => 1,
+        Some(ContainerGrantAccess::ReadWrite) => 2,
+    }
 }
 
 /// Refuse a folder that would hand over a whole drive or the user's home.

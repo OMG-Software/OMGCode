@@ -254,6 +254,26 @@ describe("granted folders in the settings window", () => {
     expect(box("Read docs").checked).toBe(true);
   });
 
+  it("gives every tick box a stable identifier from its folder and operation", async () => {
+    await start(() => overview([folder(G1, "docs"), folder(G2, "tools")]));
+    const ids = Array.from(root.querySelectorAll<HTMLInputElement>("input[type=checkbox]"))
+      .map((input) => input.id)
+      .filter((id) => id.startsWith("folder-"));
+    expect(ids).toContain(`folder-${G1}-read`);
+    expect(ids).toContain(`folder-${G2}-execute`);
+    expect(ids).toContain(`folder-add-${A}-write`);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toHaveLength(9);
+  });
+
+  it("keeps keyboard focus on a tick box the window draws again", async () => {
+    await start(() => overview([folder(G1, "docs")]));
+    box("Read docs").focus();
+    tick("Read docs", false);
+    await settle();
+    expect(document.activeElement?.id).toBe(`folder-${G1}-read`);
+  });
+
   it("removes the named folder by its identifier", async () => {
     await start(() => overview([folder(G1, "docs"), folder(G2, "tools")]), {
       settings_remove_granted_folder: () => overview([folder(G2, "tools")], { revision: 4 }),

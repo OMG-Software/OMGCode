@@ -826,13 +826,16 @@ pub(crate) fn run(action: WorkspaceCommand, data_root: &Path) -> Result<(), CliE
             let mut store = open_existing(data_root)?
                 .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
             let held = FolderRuns::before(&store, grant);
-            let granted = store
-                .set_granted_folder_access(grant, access.access()?, revision)
-                .map_err(control_error)?;
+            // A change can revoke the sandbox's access and then fail, so the
+            // runs it withdrew are waited for whether or not it succeeded, and
+            // the change's own error comes first.
+            let outcome = store.set_granted_folder_access(grant, access.access()?, revision);
             let snapshot = store.snapshot();
             let listed = held.withdrawn(&store);
             drop(store);
-            stop_withdrawn_runs(data_root, listed.as_deref().unwrap_or(&[]))?;
+            let stopped = stop_withdrawn_runs(data_root, listed.as_deref().unwrap_or(&[]));
+            let granted = outcome.map_err(control_error)?;
+            stopped?;
             listed?;
             print_json(&json!({
                 "granted_folder": granted,
@@ -844,13 +847,13 @@ pub(crate) fn run(action: WorkspaceCommand, data_root: &Path) -> Result<(), CliE
             let mut store = open_existing(data_root)?
                 .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
             let held = FolderRuns::before(&store, grant);
-            let removed = store
-                .remove_granted_folder(grant, revision)
-                .map_err(control_error)?;
+            let outcome = store.remove_granted_folder(grant, revision);
             let snapshot = store.snapshot();
             let listed = held.withdrawn(&store);
             drop(store);
-            stop_withdrawn_runs(data_root, listed.as_deref().unwrap_or(&[]))?;
+            let stopped = stop_withdrawn_runs(data_root, listed.as_deref().unwrap_or(&[]));
+            let removed = outcome.map_err(control_error)?;
+            stopped?;
             listed?;
             print_json(&json!({
                 "removed_folder": removed,
