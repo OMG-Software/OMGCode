@@ -89,8 +89,9 @@ Changes are recorded here before a release version is assigned.
   one over 1 MiB, and returns the longest slice that starts at `offset`, holds
   at most `max_bytes`, ends on a character boundary, and fits the 16 KiB tool
   message once encoded as JSON. The one exception to `max_bytes` is a first
-  character wider than it, which is returned whole so a read always advances;
-  the message limit has no exception. This also fixes a file under 15 KiB that was
+  character wider than it, which is returned whole so a successful slice that
+  holds text advances; the message limit has no exception, and a first
+  character that cannot fit it is `output_too_large`. This also fixes a file under 15 KiB that was
   refused as `output_too_large` because quotes and newlines are longer once
   escaped. A read of a whole file from its start keeps its result. Any other
   read adds `offset`, `bytes`, `total_bytes`, `truncated`, `next_offset` while

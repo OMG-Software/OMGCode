@@ -639,6 +639,159 @@ mod windows {
             .expect("clean up");
     }
 
+    /// A native grant that fails after its intent is recorded leaves a
+    /// `pending` container grant, which would refuse every command of the
+    /// workspace. The failed add revokes it and removes the folder, and the
+    /// same add then works.
+    #[test]
+    fn a_failed_native_grant_leaves_no_folder_and_no_pending_grant() {
+        let mut scene = scene();
+        let folder = scene.outside("tools");
+        scene.store.fail_next_grant = true;
+
+        let error = scene
+            .grant(&folder, None, RUN)
+            .expect_err("the native grant fails");
+
+        assert!(matches!(error, ControlError::Container(_)), "{error:?}");
+        assert!(
+            scene
+                .store
+                .granted_folders(scene.workspace_id)
+                .next()
+                .is_none()
+        );
+        assert!(
+            scene.store.container_grants().is_empty(),
+            "the pending grant was revoked"
+        );
+        assert_eq!(access(&scene, &folder), None);
+
+        let granted = scene.grant(&folder, None, RUN).expect("a retry works");
+        assert_eq!(access(&scene, &folder), Some(ContainerAccess::ReadExecute));
+        let revision = scene.store.revision();
+        scene
+            .store
+            .remove_granted_folder(granted.id(), revision)
+            .expect("remove");
+    }
+
+    /// When the cleanup cannot revoke either, the folder stays listed with
+    /// its grant `revoking`, and removing the folder runs the revocation
+    /// again and finishes.
+    #[test]
+    fn a_failed_cleanup_keeps_the_folder_listed_and_removal_finishes_it() {
+        let mut scene = scene();
+        let folder = scene.outside("tools");
+        scene.store.fail_next_grant = true;
+        scene.store.fail_next_revocation = true;
+
+        let error = scene
+            .grant(&folder, None, RUN)
+            .expect_err("the grant and its cleanup fail");
+
+        assert!(matches!(error, ControlError::Container(_)), "{error:?}");
+        let listed: Vec<_> = scene.store.granted_folders(scene.workspace_id).collect();
+        assert_eq!(listed.len(), 1, "the folder stays listed for recovery");
+        let id = listed[0].id();
+        assert_eq!(scene.store.container_grants().len(), 1);
+
+        let revision = scene.store.revision();
+        scene
+            .store
+            .remove_granted_folder(id, revision)
+            .expect("removal runs the revocation again");
+
+        assert!(
+            scene
+                .store
+                .granted_folders(scene.workspace_id)
+                .next()
+                .is_none()
+        );
+        assert!(scene.store.container_grants().is_empty());
+    }
+
+    /// The record never claims less than the native grant gives. Widening
+    /// records first: when the native step then fails, the record is wider and
+    /// the grant is still the old one, so a command is refused, never given
+    /// more than was recorded. Asking again finishes the change.
+    #[test]
+    fn widening_records_first_and_a_failed_native_step_is_finished_by_asking_again() {
+        let mut scene = scene();
+        let folder = scene.outside("tools");
+        let granted = scene.grant(&folder, None, RUN).expect("read-execute");
+        let revision = scene.store.revision();
+        scene.store.fail_next_revocation = true;
+
+        let failed = scene
+            .store
+            .set_granted_folder_access(granted.id(), ALL, revision);
+
+        assert!(failed.is_err(), "the native step fails");
+        let recorded = scene.store.granted_folder(granted.id()).expect("folder");
+        assert_eq!(recorded.access(), ALL, "the widening was recorded first");
+        let held: Vec<_> = scene.store.container_grants().iter().collect();
+        assert_eq!(held.len(), 1);
+        assert_eq!(
+            held[0].grant().access(),
+            crate::control::ContainerGrantAccess::ReadExecute,
+            "the native grant was not widened"
+        );
+
+        let revision = scene.store.revision();
+        scene
+            .store
+            .set_granted_folder_access(granted.id(), ALL, revision)
+            .expect("asking again finishes it");
+        assert_eq!(access(&scene, &folder), Some(ContainerAccess::ReadWrite));
+        let revision = scene.store.revision();
+        scene
+            .store
+            .remove_granted_folder(granted.id(), revision)
+            .expect("remove");
+    }
+
+    /// Narrowing changes the native grant first: when that fails, the record
+    /// keeps the wider access, which the grant still gives, and asking again
+    /// finishes the change.
+    #[test]
+    fn narrowing_changes_the_native_grant_first_and_a_failure_keeps_the_record() {
+        let mut scene = scene();
+        let folder = scene.outside("tools");
+        let granted = scene.grant(&folder, None, ALL).expect("read-write");
+        let revision = scene.store.revision();
+        scene.store.fail_next_revocation = true;
+
+        let failed = scene
+            .store
+            .set_granted_folder_access(granted.id(), READ, revision);
+
+        assert!(failed.is_err(), "the revocation fails");
+        let recorded = scene.store.granted_folder(granted.id()).expect("folder");
+        assert_eq!(
+            recorded.access(),
+            ALL,
+            "the record still says what the grant gives"
+        );
+
+        let revision = scene.store.revision();
+        scene
+            .store
+            .set_granted_folder_access(granted.id(), READ, revision)
+            .expect("asking again finishes it");
+        assert_eq!(access(&scene, &folder), None);
+        assert!(scene.store.container_grants().is_empty());
+        assert_eq!(
+            scene
+                .store
+                .granted_folder(granted.id())
+                .expect("folder")
+                .access(),
+            READ
+        );
+    }
+
     #[test]
     fn removing_a_runnable_folder_revokes_its_grant_and_keeps_the_folder() {
         let mut scene = scene();

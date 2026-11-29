@@ -406,6 +406,12 @@ impl ControlStore {
             self.next_revision()?,
         )?;
         let live = grant.directory.live_path()?;
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_next_grant) {
+            return Err(ControlError::Container(std::io::Error::other(
+                "injected grant failure",
+            )));
+        }
         platform::grant(
             &live,
             grant.directory.native_identity(),

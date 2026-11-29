@@ -49,10 +49,13 @@ Facts established before the decision, on 2026-11-29:
    renders within the selected tool-message limit. The one exception to
    `max_bytes` is a first character wider than it: with `max_bytes` 1, a file
    that starts with a four-byte character returns that character whole, so a
-   read always advances. The encoded-message limit has no exception. It is found by binary search
+   successful slice that holds text always advances. The encoded-message limit
+   has no exception: a first character that cannot fit it is the recoverable
+   `output_too_large`. It is found by binary search
    on the rendered size, which grows with the text, so text that encodes long
-   comes back in shorter slices and is never refused for that. A slice holds at
-   least one whole character, so following `next_offset` always advances. When
+   comes back in shorter slices and is never refused for that. A successful
+   slice holds at least one whole character, so following `next_offset`
+   advances. When
    not even the first character fits the limit, the result is the recoverable
    `output_too_large`. The 16 KiB message bound, the 256 KiB turn bound, and
    the broker's bound are unchanged.

@@ -719,6 +719,10 @@ pub struct ControlStore {
     /// its request is recorded, as a real failure would.
     #[cfg(test)]
     fail_next_revocation: bool,
+    /// Fail the next container grant's access-control change, after its
+    /// request is recorded, as a real failure would.
+    #[cfg(test)]
+    fail_next_grant: bool,
 }
 
 /// Descriptive directory records. Only the broker's live checks can authorize I/O.
@@ -1001,6 +1005,8 @@ impl ControlStore {
             fail_next_sync: false,
             #[cfg(test)]
             fail_next_revocation: false,
+            #[cfg(test)]
+            fail_next_grant: false,
         })
     }
 
