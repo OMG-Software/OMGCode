@@ -271,6 +271,70 @@ describe("search", () => {
     );
     expect(cards.map((card) => card.open)).toEqual([true, false]);
     expect(root.querySelector('.entry.highlight[data-seq="2"]')).not.toBeNull();
+    // The hit is the call itself, so its own card opens too, and the other call's stays closed.
+    const calls = Array.from(root.querySelectorAll<HTMLDetailsElement>(".tool-call"));
+    expect(calls.map((call) => call.open)).toEqual([true, false]);
+  });
+
+  it("opens the outer and the call card around a hit on a tool's output", async () => {
+    const s = hit.hits[0]?.session as SessionSummary;
+    const stamp = "2026-01-02T10:00:00Z";
+    const call = (seq: number, id: string): TranscriptEntry[] => [
+      {
+        seq,
+        timestamp: stamp,
+        kind: "tool_requested",
+        request_id: "r",
+        call_id: id,
+        tool: "workspace_read_file",
+        arguments: "{}",
+      },
+      {
+        seq: seq + 1,
+        timestamp: stamp,
+        kind: "tool_completed",
+        request_id: "r",
+        call_id: id,
+        outcome: "succeeded",
+        code: null,
+        output_bytes: 6,
+      },
+      {
+        seq: seq + 2,
+        timestamp: stamp,
+        kind: "message",
+        role: "tool",
+        source: "tool",
+        text: `needle ${id}`,
+        call_id: id,
+      },
+    ];
+    const outputHit: SearchResult = {
+      truncated: false,
+      hits: [{ ...(hit.hits[0] as SearchResult["hits"][number]), seq: 4, role: "tool" }],
+    };
+    await start({
+      session_search: () => outputHit,
+      session_transcript: () =>
+        page(s, [
+          userMessage(1, "one"),
+          ...call(2, "a"),
+          userMessage(5, "between"),
+          ...call(6, "b"),
+        ]),
+    });
+    type(root.querySelector('input[type="search"]') as HTMLInputElement, "need");
+    await settle(250);
+    (root.querySelector(".hit") as HTMLButtonElement).click();
+    await settle();
+    const cards = Array.from(
+      root.querySelectorAll<HTMLDetailsElement>(".transcript > .tool-group"),
+    );
+    expect(cards.map((card) => card.open)).toEqual([true, false]);
+    const calls = Array.from(root.querySelectorAll<HTMLDetailsElement>(".tool-call"));
+    expect(calls.map((item) => item.open)).toEqual([true, false]);
+    const found = root.querySelector('.highlight[data-seq="4"]') as HTMLElement;
+    expect(found.textContent).toContain("needle a");
   });
 });
 

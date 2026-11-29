@@ -366,7 +366,11 @@ export function createConversation(deps: ConversationDeps): Conversation {
       (node) => node.dataset.seq === String(seq),
     );
     if (target !== undefined) {
-      // A hit inside a collapsed tool card would scroll to nothing, so open the cards around it.
+      // A hit inside a collapsed tool card would scroll to nothing, so open the cards around it,
+      // and the hit itself when it is a call's card.
+      if (target instanceof HTMLDetailsElement) {
+        target.open = true;
+      }
       for (let up = target.parentElement; up !== null; up = up.parentElement) {
         if (up instanceof HTMLDetailsElement) {
           up.open = true;

@@ -822,6 +822,46 @@ mark {
   padding: 0 8px;
 }
 
+/* A call's outcome in its closed card, so a failure shows without opening it. */
+.tool-outcome {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.tool-outcome.tool-failed,
+.tool-outcome.tool-denied {
+  color: var(--danger);
+}
+
+/* The output a tool returned: text that wraps, in a block that scrolls. */
+.tool-output {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+}
+
+.tool-part-label {
+  padding: 4px 8px 0;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+}
+
+/* The parts of a call use the call card's width and have no card of their own to centre. */
+.tool-call > .entry {
+  align-self: stretch;
+  width: auto;
+}
+
+.tool-call > .tool-part > .tool-output {
+  border-top: 0;
+}
+
+.tool-call > .tool-result {
+  padding: 4px 8px;
+  border-top: 1px solid var(--border);
+}
+
 /* All the tool calls of one stretch of activity sit in one card, closed until the operator opens
    it, so they do not come between a prompt and the reply. */
 .tool-group {
@@ -1242,6 +1282,12 @@ mark {
 .icon-button.reply-action {
   width: 28px;
   height: 28px;
+}
+
+/* The copy actions at the end of a call card (ADR-0116) use its width, like its other parts. */
+.tool-call > .reply-actions {
+  margin: 0;
+  padding: 4px 8px;
 }
 
 /* While a reply is painted into an image, its controls leave the layout (src/main/capture.ts). */

@@ -1,6 +1,8 @@
 # 0068: Name replies by model and copy them as Markdown, text, or an image
 
 - Status: Accepted, amended by [ADR-0080](0080-move-chat-budgets-to-settings-and-add-workspace-instructions.md)
+  and [ADR-0116](0116-copy-a-prompt-or-a-tool-call-as-markdown-text-or-an-image.md), which
+  put the same buttons on a prompt and a tool call
 - Date: 2026-11-20
 
 ## Context

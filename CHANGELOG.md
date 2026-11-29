@@ -6,6 +6,25 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.77.0 puts the three copy buttons of a reply, **Copy Markdown**,
+  **Copy text**, and **Copy image**, on your prompt and on each tool call card
+  (ADR-0116, amending ADR-0068). A prompt has them under its text, in a group
+  named **Prompt actions**; it is shown as typed, so its first two buttons copy
+  the same text. A tool call card has them at the end of its body, in a group
+  named **Tool call actions**, so they show while the card is open and a click
+  on the summary still only opens or closes it. **Copy Markdown** writes a
+  heading with the tool, then the arguments and the output each in a code fence
+  longer than any run of backticks inside it, then the result. **Copy text**
+  writes the tool and arguments, the output, and the result row without Markdown
+  symbols. **Copy image** paints the open card without its buttons, within the
+  bounds a reply's image has, so a long output that scrolls in its block is cut
+  at the block. A part a call does not have is left out. Both texts are built
+  from the recorded entries, not read back from the page, so they do not depend
+  on whether a card is open, and bidirectional overrides become the same visible
+  markers as in a reply. The clipboard is still written only on a click and read
+  by nothing. Checked with the frontend type check, Biome, and Vitest with a
+  stubbed clipboard, canvas, and layout; a copy to the real clipboard in the
+  desktop app was not observed.
 - Version 0.76.0 adds working rules to the compiled base prompt, which is now
   version 0.1.5 (ADR-0113, amending ADR-0008). The model is told to be
   critical and not agreeable by default, to say when a better approach exists
@@ -685,6 +704,21 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.77.0 puts a tool call's output in the tool card and gives each call
+  its own closed card inside the one closed card (ADR-0115, amending ADR-0112
+  decisions 1 and 2). Version 0.75.0 ended a card at any message, and the output
+  a tool returns is a message whose role is `tool`, so every output showed as a
+  `Tool` bubble between two cards. A run now continues through the output, and
+  the entries of one call are found by call identifier, wherever they sit, and
+  shown as one card at the place of the call's first entry. A call card's summary
+  shows the tool, a one-line preview of its arguments, and the outcome, in red
+  for a failed or denied call; opening it shows the arguments, the output in a
+  block that scrolls, and the result. The outer summary counts calls, not
+  entries. A search hit opens the outer card, the call card around it, and the
+  hit when it is a call. This is presentation only: the journals, approvals, and
+  every string's handling are unchanged. Checked with the frontend type check,
+  Biome, and Vitest, and seen in the browser pane with the mock backend; a real
+  model's turn in the desktop app was not observed.
 - A third-party apt repository on a Linux CI runner can no longer fail a job.
   Every apt step in `rust.yml` and `testing-build.yml` now runs
   `.github/scripts/apt-install-ubuntu.sh`, which reads only the image's

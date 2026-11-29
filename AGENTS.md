@@ -23,9 +23,11 @@ scrolls up
 Every other section divider in the three windows moves without collapsing,
 and one module writes the frontend's only style, a listed size property
 ([ADR-0101](docs/adr/0101-make-every-section-divider-movable.md)).
-A run of tool requests and results is one card, closed until the operator opens
-it, and a tool-enabled turn's timeout defaults to 300 seconds
-([ADR-0112](docs/adr/0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md)).
+A run of tool requests, results, and outputs is one card, closed until the
+operator opens it, with a closed card inside for each call, and a tool-enabled
+turn's timeout defaults to 300 seconds
+([ADR-0112](docs/adr/0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md),
+[ADR-0115](docs/adr/0115-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md)).
 Session rows are one line with the time since the last update. The right-hand
 panel's tabs read only while visible: a Terminal note that starts no shell and
 runs no command; a Files tree of names and kinds only
@@ -43,6 +45,8 @@ A reply is labelled with the model from its turn's request manifest and can be
 copied as Markdown, as plain text, or as a PNG repainted on a canvas, through
 the clipboard only, with icon buttons named in their tooltips
 ([ADR-0068](docs/adr/0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md)).
+Your prompt and each tool call card have the same three buttons
+([ADR-0116](docs/adr/0116-copy-a-prompt-or-a-tool-call-as-markdown-text-or-an-image.md)).
 Chat offers the session's model read and list tools; when the workspace
 also enables `read` and `write`, six file-write tools (exact edit, multi-edit,
 create, rename, delete, and directory creation); and, when it also enables `execute`, `read`, and

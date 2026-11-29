@@ -1,6 +1,7 @@
 # 0112: Group tool calls in a closed card and default the turn timeout to 300 seconds
 
-- Status: Accepted
+- Status: Accepted, amended by [ADR-0115](0115-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md)
+  decisions 1 and 2, which add the tool output and a card for each call
 - Date: 2026-11-29
 - Implemented: version 0.75.0
 - Amends: [ADR-0077](0077-configure-the-tool-enabled-turn-timeout.md) for the
