@@ -765,9 +765,11 @@ describe("prompt and tool call actions", () => {
     expect(writes[0]).toMatch(/^### Tool call\n/);
   });
 
-  for (const [what, make] of [
-    ["your prompt", () => renderEntry(userMessage(1, "Hello"))],
-    ["a tool call", callCard],
+  // Each card must paint every word listed. For a call, the tool name is in its summary and
+  // `main()` is only in its output, so the image is shown to hold the output as well.
+  for (const [what, make, painted] of [
+    ["your prompt", () => renderEntry(userMessage(1, "Hello")), ["Hello"]],
+    ["a tool call", callCard, ["workspace_read_file", "main()"]],
   ] as const) {
     it(`paints ${what} into one PNG without its buttons`, async () => {
       stubRangeRects();
@@ -799,9 +801,12 @@ describe("prompt and tool call actions", () => {
       await vi.waitFor(() => expect(nameOf(button)).toBe("Copied"));
       expect(items).toHaveLength(1);
       await expect(items[0]?.["image/png"]).resolves.toBe(png);
-      expect(
-        calls.some((c) => c.startsWith("fillText(Hello") || c.includes("workspace_read_file")),
-      ).toBe(true);
+      for (const word of painted) {
+        expect(
+          calls.some((c) => c.startsWith(`fillText(${word},`)),
+          `${word} is painted`,
+        ).toBe(true);
+      }
       expect(calls.some((c) => c.includes("Copy"))).toBe(false);
       expect(node.classList.contains("capturing")).toBe(false);
       node.remove();
