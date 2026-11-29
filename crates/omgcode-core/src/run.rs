@@ -142,6 +142,9 @@ pub struct RunReport {
     pub stdout: CapturedText,
     /// Standard error.
     pub stderr: CapturedText,
+    /// The granted folders included in the sandbox at admission.
+    #[serde(skip)]
+    pub(crate) granted_folder_ids: Vec<WorkspaceId>,
     /// Whether the Linux per-run scratch directory was removed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scratch_removed: Option<bool>,
@@ -277,6 +280,7 @@ struct Prepared {
     start: RunStart,
     spec: ProcessSpec,
     confinement: Confinement,
+    granted_folder_ids: Vec<WorkspaceId>,
     scratch: Option<Scratch>,
     /// What each path core listed is for, to name a refused one.
     listed: ListedPaths,
@@ -475,6 +479,7 @@ pub fn run(
                 .map(|o| o.stderr.clone())
                 .unwrap_or_default(),
         ),
+        granted_folder_ids: prepared.granted_folder_ids,
         scratch_removed,
         revoked_because,
     };
@@ -1123,6 +1128,7 @@ fn prepare(
             environment,
         },
         confinement,
+        granted_folder_ids: granted.ids,
         scratch,
         listed,
     })
@@ -1155,6 +1161,8 @@ pub(crate) struct GrantedRoots {
     pub(crate) read_only: Vec<PathBuf>,
     /// Folders a command may also change: `execute` with `write`.
     pub(crate) read_write: Vec<PathBuf>,
+    /// The scope IDs of the folders the command can use.
+    ids: Vec<WorkspaceId>,
     /// Every listed folder by name, for naming it in a refusal.
     pub(crate) listed: Vec<(String, PathBuf)>,
 }
@@ -1170,6 +1178,7 @@ pub(crate) fn granted_folder_roots(
     let mut roots = GrantedRoots {
         read_only: Vec::new(),
         read_write: Vec::new(),
+        ids: Vec::new(),
         listed: Vec::new(),
     };
     for folder in control.granted_folders(workspace_id) {
@@ -1181,6 +1190,7 @@ pub(crate) fn granted_folder_roots(
             .check_scope_directory(folder.id())
             .map_err(|_| RunError::Refused("a granted folder was moved, replaced, or removed"))?;
         let path = native_form(folder.directory().live_path()?)?;
+        roots.ids.push(folder.id());
         roots.listed.push((folder.name().to_owned(), path.clone()));
         if access.write {
             roots.read_write.push(path);

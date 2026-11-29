@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::provider::ReasoningEffort;
 use crate::storage::{self, StorageError};
+use crate::turn::ToolName;
 
 mod discovery;
 mod filename;
@@ -176,7 +177,7 @@ pub struct RecordedToolRequest {
     pub arguments: String,
 }
 
-/// One user or assistant message stored in the transcript snapshot.
+/// One user, assistant, or tool message stored in the transcript snapshot.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordedMessage {
@@ -184,6 +185,12 @@ pub struct RecordedMessage {
     pub role: MessageRole,
     /// Message text, bounded to 16 KiB in UTF-8.
     pub text: String,
+    /// Provider call identifier for a tool result. Loaded from the journal for replay.
+    #[serde(skip)]
+    pub call_id: Option<String>,
+    /// Whether the matching request and completion identify successful command output.
+    #[serde(skip)]
+    pub command_output: bool,
 }
 
 /// The active summary replacing messages before `compacted_messages`.
@@ -247,7 +254,15 @@ struct ToolState {
     pending: HashSet<String>,
     completed: HashSet<String>,
     messaged: HashSet<String>,
-    outputs: HashMap<String, (u64, String)>,
+    outputs: HashMap<String, PendingToolOutput>,
+}
+
+/// A completed result whose message has not been appended yet.
+#[derive(Debug)]
+struct PendingToolOutput {
+    bytes: u64,
+    sha256: String,
+    command_output: bool,
 }
 
 impl ToolState {
@@ -486,6 +501,8 @@ impl SessionJournal {
             messages.push(RecordedMessage {
                 role: MessageRole::User,
                 text: format!("{COMPACTION_LABEL}{}", record.summary),
+                call_id: None,
+                command_output: false,
             });
         }
         messages.extend(self.snapshot.messages.iter().skip(start).cloned());
@@ -617,7 +634,9 @@ impl SessionJournal {
         let bytes = self.append("message.recorded", &payload)?;
         self.snapshot.messages.push(RecordedMessage {
             role,
-            text: text.to_owned(),
+            text: payload.text,
+            call_id: None,
+            command_output: false,
         });
         self.commit_accounting(bytes)?;
         Ok(())
@@ -697,12 +716,16 @@ impl SessionJournal {
         let bytes = self.append("tool.completed", &payload)?;
         self.tool_state.pending.remove(call_id);
         self.tool_state.completed.insert(call_id.to_owned());
-        self.tool_state
-            .outputs
-            .insert(call_id.to_owned(), (output_bytes, output_sha256.to_owned()));
-        if outcome == ToolOutcome::Succeeded
-            && is_web_fetch_request(&self.tool_requests, request_id, call_id)
-        {
+        let tool = succeeded_tool_name(&self.tool_requests, request_id, call_id, outcome);
+        self.tool_state.outputs.insert(
+            call_id.to_owned(),
+            PendingToolOutput {
+                bytes: output_bytes,
+                sha256: output_sha256.to_owned(),
+                command_output: tool == Some(ToolName::Command.as_str()),
+            },
+        );
+        if tool == Some(ToolName::WebFetch.as_str()) {
             self.web_content_fetched = true;
         }
         self.commit_accounting(bytes)
@@ -736,11 +759,12 @@ impl SessionJournal {
                 "tool message has no recorded output identity",
             ))?;
         let text_bytes = u64::try_from(text.len()).map_err(|_| SessionError::LimitReached)?;
-        if expected.0 != text_bytes || expected.1 != sha256_hex(text.as_bytes()) {
+        if expected.bytes != text_bytes || expected.sha256 != sha256_hex(text.as_bytes()) {
             return Err(SessionError::InvalidValue(
                 "tool message does not match its recorded output identity",
             ));
         }
+        let command_output = expected.command_output;
         let payload = MessagePayload {
             role: MessageRole::Tool,
             source: MessageSource::CoreTool,
@@ -752,7 +776,9 @@ impl SessionJournal {
         self.tool_state.messaged.insert(call_id.to_owned());
         self.snapshot.messages.push(RecordedMessage {
             role: MessageRole::Tool,
-            text: text.to_owned(),
+            text: payload.text,
+            call_id: payload.call_id,
+            command_output,
         });
         self.commit_accounting(bytes)
     }
@@ -1625,7 +1651,7 @@ fn replay(
                 if message.text.len() > MAX_MESSAGE_BYTES {
                     return Err(SessionError::InvalidJournal("message exceeds 16 KiB"));
                 }
-                match (message.role, message.source) {
+                let command_output = match (message.role, message.source) {
                     (MessageRole::User, MessageSource::UserCli)
                     | (MessageRole::Assistant, MessageSource::Provider) => {
                         if message.call_id.is_some() {
@@ -1633,6 +1659,7 @@ fn replay(
                                 "non-tool message has a call identifier",
                             ));
                         }
+                        false
                     }
                     (MessageRole::Tool, MessageSource::CoreTool) => {
                         if envelope.schema_version < SCHEMA_VERSION_V2 {
@@ -1671,22 +1698,24 @@ fn replay(
                                 ))?;
                         let text_bytes = u64::try_from(message.text.len())
                             .map_err(|_| SessionError::LimitReached)?;
-                        if expected.0 != text_bytes
-                            || expected.1 != sha256_hex(message.text.as_bytes())
+                        if expected.bytes != text_bytes
+                            || expected.sha256 != sha256_hex(message.text.as_bytes())
                         {
                             return Err(SessionError::InvalidJournal(
                                 "tool message does not match its recorded output identity",
                             ));
                         }
+                        let command_output = expected.command_output;
                         tool_state.outputs.remove(call_id);
                         tool_state.messaged.insert(call_id.to_owned());
+                        command_output
                     }
                     _ => {
                         return Err(SessionError::InvalidJournal(
                             "message role and source do not match",
                         ));
                     }
-                }
+                };
                 note_entry(&mut entries, seq, at, || TranscriptEntryKind::Message {
                     role: message.role,
                     source: message.source,
@@ -1696,6 +1725,8 @@ fn replay(
                 target.messages.push(RecordedMessage {
                     role: message.role,
                     text: message.text,
+                    call_id: message.call_id,
+                    command_output,
                 });
             }
             "turn.started" => {
@@ -1797,9 +1828,13 @@ fn replay(
                 validate_tool_output(payload.output_bytes, &payload.output_sha256).map_err(
                     |_| SessionError::InvalidJournal("tool result output metadata is invalid"),
                 )?;
-                if payload.outcome == ToolOutcome::Succeeded
-                    && is_web_fetch_request(&tool_requests, payload.request_id, &payload.call_id)
-                {
+                let tool = succeeded_tool_name(
+                    &tool_requests,
+                    payload.request_id,
+                    &payload.call_id,
+                    payload.outcome,
+                );
+                if tool == Some(ToolName::WebFetch.as_str()) {
                     web_content_fetched = true;
                 }
                 tool_state.pending.remove(&payload.call_id);
@@ -1816,7 +1851,11 @@ fn replay(
                 });
                 tool_state.outputs.insert(
                     payload.call_id,
-                    (payload.output_bytes, payload.output_sha256),
+                    PendingToolOutput {
+                        bytes: payload.output_bytes,
+                        sha256: payload.output_sha256,
+                        command_output: tool == Some(ToolName::Command.as_str()),
+                    },
                 );
             }
             "request.manifest" => {
@@ -1982,14 +2021,22 @@ fn replay(
     })
 }
 
-/// Whether the call `(request_id, call_id)` was requested as `web_fetch`.
-/// Call identifiers are unique only within one turn, so both must match.
-fn is_web_fetch_request(requests: &[RecordedToolRequest], request_id: Uuid, call_id: &str) -> bool {
+/// Return the name of a successful tool's matching request. Call identifiers
+/// are unique only within a turn, so both identifiers must match.
+fn succeeded_tool_name<'a>(
+    requests: &'a [RecordedToolRequest],
+    request_id: Uuid,
+    call_id: &str,
+    outcome: ToolOutcome,
+) -> Option<&'a str> {
+    if outcome != ToolOutcome::Succeeded {
+        return None;
+    }
     requests
         .iter()
         .rev()
         .find(|request| request.request_id == request_id && request.call_id == call_id)
-        .is_some_and(|request| request.tool == crate::turn::ToolName::WebFetch.as_str())
+        .map(|request| request.tool.as_str())
 }
 
 /// Reject transcript changes while replay says the session is archived.

@@ -69,7 +69,12 @@ Changes are recorded here before a release version is assigned.
   and workspace folder grants cannot overlap in either registration order.
   Saved tool results and summaries that include them replay only while every
   original folder grant still has `read`. Reusing a folder name does not
-  authorize old results. The
+  authorize old results. Command results record the external folder grants
+  available when the sandbox started. Saved command output also requires
+  those grants to retain `execute`. Each model request rechecks its folder
+  access. File reads check the whole file for the configured server token
+  before any slice. A protected file can return a redacted whole-file result
+  if it fits. Replay restores the call ID on compact errors. The
   request estimate for tool definitions stays 11 KiB and adds exactly the bytes
   of the workspace's folder names (`folder_schema_bytes`; 6,002 for 16 names of
   32 characters). Three new events (`granted_folder_added`,

@@ -465,10 +465,14 @@ folder only through the workspace container's access-control entry, which core
 records, applies, and revokes through the [container grants](#container-grants)
 mechanism: read-execute for `execute`, read-write when `write` is also set. The
 rule that keeps an ordinary container grant on the workspace, or inside it, does
-not apply to a validated granted folder; the other checks do (application
-storage, a Claude Code sign-in folder, one grant per folder, 32 per
-workspace). An ordinary container grant and a granted folder cannot share
-the same directory for one workspace. Core records a widening before applying
+not apply to a validated granted folder. The other checks still apply, including
+checks for overlap with application storage or a Claude Code sign-in folder.
+A workspace can have up to 16 granted folders. Each Windows container grant
+for a folder with `execute` counts toward the limit of 32 container grants per
+workspace. That total includes ordinary grants.
+
+An ordinary container grant and a granted folder cannot share the same
+directory for one workspace. Core records a widening before applying
 the native grant, and revokes the owned entry before narrowing or removal.
 A failed add tries to revoke the entry it created and remove the folder record.
 A revocation that fails leaves the folder listed so the removal can run again.

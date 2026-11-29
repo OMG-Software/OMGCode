@@ -1638,6 +1638,30 @@ fn a_refusal_the_smallest_limit_cannot_label_is_told_in_the_compact_form() {
     assert!(message.len() <= MIN_TOOL_RESULT_BYTES, "{message}");
     assert!(message.contains("output_too_large"), "{message}");
     assert!(!message.contains("[call "), "the compact form: {message}");
+    let stored = fixture
+        .snapshot()
+        .messages
+        .iter()
+        .find(|message| message.role == MessageRole::Tool)
+        .expect("stored tool result");
+    assert_eq!(stored.call_id.as_deref(), Some("read-1"));
+
+    fixture.close_journal();
+    fixture.journal =
+        Some(SessionJournal::open(&fixture.journal_path).expect("reopen the session"));
+    let mut next = ScriptedModel::new(vec![text_reply("done again")]);
+    fixture.run(&mut next, limits).expect("the next turn");
+    let replayed = next.requests[0]
+        .messages
+        .iter()
+        .find(|message| message.content.contains("output_too_large"))
+        .expect("replayed compact error");
+    assert_eq!(replayed.role, ModelRole::User);
+    assert_eq!(
+        replayed.content,
+        "Tool error [call read-1; source core_observed]: output_too_large"
+    );
+    assert_eq!(fixture.last_tool_message(), message);
 }
 
 #[test]

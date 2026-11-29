@@ -21,8 +21,8 @@ use omgcode_core::prompt::{self, BASE_PROMPT, BASE_PROMPT_VERSION};
 use omgcode_core::session::{MessageRole, RequestManifest, SessionJournal};
 use omgcode_core::turn::{
     ApprovalReview, ModelError, ReviewCandidate, ToolArguments, ToolCall, ToolCallError,
-    ToolDefinition, ToolModel, ToolModelReply, ToolModelRequest, TurnLimits, TurnRuntime,
-    create_directory_tool_definition, create_tool_definition, delete_tool_definition,
+    ToolDefinition, ToolModel, ToolModelReply, ToolModelRequest, TurnError, TurnLimits,
+    TurnRuntime, create_directory_tool_definition, create_tool_definition, delete_tool_definition,
     edit_tool_definition, multi_edit_tool_definition, rename_tool_definition, review_approval,
     tool_definitions,
 };
@@ -141,21 +141,7 @@ impl Fixture {
         limits: TurnLimits,
         filter: impl Fn(&str) -> String,
     ) -> Seen {
-        let mut model = ScriptedModel {
-            replies: VecDeque::from([
-                Ok(ToolModelReply {
-                    content: String::new(),
-                    tool_calls: calls,
-                    finish_reason: "tool_calls".to_owned(),
-                }),
-                Ok(ToolModelReply {
-                    content: "reported".to_owned(),
-                    tool_calls: Vec::new(),
-                    finish_reason: "stop".to_owned(),
-                }),
-            ]),
-            offered: Vec::new(),
-        };
+        let mut model = ScriptedModel::with_calls(calls);
         let journal = self.journal.as_mut().expect("the journal is open");
         let mut runtime = TurnRuntime::new(journal, &self.data, self.workspace_id, limits)
             .expect("build runtime")
@@ -289,6 +275,26 @@ impl Seen {
 struct ScriptedModel {
     replies: VecDeque<Result<ToolModelReply, ModelError>>,
     offered: Vec<Vec<ToolDefinition>>,
+}
+
+impl ScriptedModel {
+    fn with_calls(calls: Vec<Value>) -> Self {
+        Self {
+            replies: VecDeque::from([
+                Ok(ToolModelReply {
+                    content: String::new(),
+                    tool_calls: calls,
+                    finish_reason: "tool_calls".to_owned(),
+                }),
+                Ok(ToolModelReply {
+                    content: "reported".to_owned(),
+                    tool_calls: Vec::new(),
+                    finish_reason: "stop".to_owned(),
+                }),
+            ]),
+            offered: Vec::new(),
+        }
+    }
 }
 
 impl ToolModel for ScriptedModel {
@@ -693,6 +699,102 @@ fn a_filtered_result_with_no_folder_binding_is_withheld() {
         messages,
         ["Tool result withheld because its folder ID could not be preserved."]
     );
+}
+
+#[test]
+fn a_file_rejected_by_the_text_guard_returns_no_slice() {
+    let mut fixture = Fixture::new(Access::Allow, Access::Deny);
+    let folder = fixture.grant("ref", READ);
+    fs::write(folder.join("guarded.txt"), "sensitive-file-marker").expect("guarded file");
+    let mut model = ScriptedModel::with_calls(vec![
+        call(
+            "c-1",
+            READ_TOOL,
+            json!({"folder": "ref", "path": "guarded.txt", "max_bytes": 5}),
+        ),
+        call(
+            "c-2",
+            READ_TOOL,
+            json!({"folder": "ref", "path": "guarded.txt", "offset": 5}),
+        ),
+        call(
+            "c-3",
+            READ_TOOL,
+            json!({"folder": "ref", "path": "note.txt", "max_bytes": 3}),
+        ),
+        call(
+            "c-4",
+            READ_TOOL,
+            json!({"folder": "ref", "path": "guarded.txt"}),
+        ),
+    ]);
+    let guard = |text: &str| !text.contains("sensitive-file-marker");
+    let redact = |text: &str| text.replace("sensitive-file-marker", "[REDACTED]");
+    TurnRuntime::new(
+        fixture.journal.as_mut().expect("open journal"),
+        &fixture.data,
+        fixture.workspace_id,
+        TurnLimits::default(),
+    )
+    .expect("build runtime")
+    .with_file_text_guard(&guard)
+    .with_tool_text_filter(&redact)
+    .run(&mut model, "go", "", manifest())
+    .expect("refusals are recoverable");
+    for index in [0, 1] {
+        let result = fixture.tool_body(index);
+        assert_eq!(result["error"], "file_contains_protected_text");
+        assert!(result.get("text").is_none());
+    }
+    assert_eq!(fixture.tool_body(2)["text"], "ref");
+    assert_eq!(fixture.tool_body(3)["text"], "[REDACTED]");
+}
+
+#[test]
+fn a_grant_withdrawn_between_requests_prevents_resending_its_results() {
+    for saved in [false, true] {
+        let mut fixture = Fixture::new(Access::Allow, Access::Deny);
+        fixture.grant("ref", READ);
+        let id = fixture
+            .control()
+            .granted_folder_named(fixture.workspace_id, "ref")
+            .expect("folder grant")
+            .id();
+        let folder_read = call(
+            "c-1",
+            READ_TOOL,
+            json!({"folder": "ref", "path": "note.txt"}),
+        );
+        let calls = if saved {
+            fixture.turn(vec![folder_read]);
+            vec![call("c-2", READ_TOOL, json!({"path": "own.txt"}))]
+        } else {
+            vec![folder_read]
+        };
+        let mut model = ScriptedModel::with_calls(calls);
+        let withdraw = |text: &str| {
+            let mut control = ControlStore::open(&fixture.data).expect("control store");
+            control
+                .remove_granted_folder(id, control.revision())
+                .expect("withdraw folder");
+            text.to_owned()
+        };
+        let error = TurnRuntime::new(
+            fixture.journal.as_mut().expect("open journal"),
+            &fixture.data,
+            fixture.workspace_id,
+            TurnLimits::default(),
+        )
+        .expect("build runtime")
+        .with_tool_text_filter(&withdraw)
+        .run(&mut model, "go", "", manifest())
+        .expect_err("withdrawal prevents the second request");
+        assert!(
+            matches!(error, TurnError::FolderAccessWithdrawn),
+            "{error:?}"
+        );
+        assert_eq!(model.offered.len(), 1);
+    }
 }
 
 #[test]

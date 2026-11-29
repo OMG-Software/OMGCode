@@ -63,9 +63,15 @@ Facts established before the decision, on 2026-11-29:
    error's standard label, which names the call, the result is its compact
    fixed form, `Tool error [source core_observed]: output_too_large`, so the
    turn continues; the same holds for every recoverable refusal. A turn accepts
-   no result limit below 128 bytes, which that form always fits. The 16 KiB
+   no result limit below 128 bytes, which that form always fits. Replay adds
+   the recorded call ID to the compact label. The 16 KiB
    message bound, the 256 KiB turn bound, and the broker's bound are
    unchanged.
+   Before any slice, chat checks the complete file for the configured server
+   token. If a match is present, chat can return a fully redacted whole-file
+   result when that result fits the selected limits. It refuses partial reads
+   with `file_contains_protected_text`. This keeps a token that spans slice
+   boundaries out of both the model request and the saved result.
 4. **The result keeps its shape for a whole file.** A read from offset 0 that
    returns the whole file has `tool`, `path`, and `text`, as before. Any other
    read adds `offset`, `bytes`, `total_bytes`, `truncated`, `next_offset` while

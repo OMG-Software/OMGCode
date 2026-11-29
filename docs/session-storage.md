@@ -212,11 +212,13 @@ Before each dispatch the runtime reserves the largest possible
 tool message against the assembled-prompt budget; if the next request could not
 fit, it fails the turn before recording an intent or opening the target. Every
 rendered tool message, including an error, must fit the selected per-message
-limit and the 16 KiB session message limit before it is recorded. Interim
+limit and the 16 KiB session message limit before it is recorded. A compact
+error can omit its call ID from the stored text. Replay restores it from the
+message event's recorded call ID. Interim
 assistant text returned with tool calls is recorded and retained in the
 follow-up history. Saved tool messages from earlier turns are sent again only
-while the live `model_tools` and `read` preferences both allow it, checked when
-the turn starts; otherwise each is replaced by a fixed withheld notice, and the
+while the live `model_tools` and `read` preferences both allow it at turn start.
+Otherwise each is replaced by a fixed withheld notice, and the
 journal keeps the original. Text-only chat always withholds them. Call
 identifiers are scoped to one turn: a failed turn may
 leave a pending intent, and a later turn may reuse that identifier.
@@ -243,6 +245,15 @@ ID. An earlier folder result with data and no grant ID withholds saved tool
 results and summaries that include them. If text redaction removes the grant
 binding, core withholds that result's text before saving it. Refusals without
 folder data do not add a replay dependency.
+
+A successful command result has a `command_folder_ids` list from the
+sandbox's admission snapshot. The list is empty when no external folder was
+available. Replay requires each listed grant to retain `read` and `execute`.
+An older command result without a list cannot establish its provenance. Core
+rechecks the grants supplying folder data before each model request and ends
+the turn with `folder_access_withdrawn` if the required access is gone. The
+check uses `execute` for command results from the current turn, and also
+requires `read` for saved command results.
 
 `workspace_list_directory` returns a Unicode name as a JSON string. A native
 name that cannot be represented as Unicode is returned with `name: null`,

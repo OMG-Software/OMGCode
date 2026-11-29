@@ -1436,6 +1436,9 @@ pub enum TurnError {
     /// or its recorded digest changed. Nothing further was dispatched.
     #[error("a selected skill was withdrawn")]
     SkillWithdrawn,
+    /// A folder that supplied results in this turn is no longer authorized.
+    #[error("access to a folder needed for the next model request was withdrawn")]
+    FolderAccessWithdrawn,
     /// Current policy or native checks denied the tool operation.
     #[error("tool operation denied: {0}")]
     ToolDenied(#[source] Box<FileError>),
@@ -1484,11 +1487,13 @@ pub struct TurnReport {
 }
 
 /// Text sent in place of a saved tool result whose replay is not authorized.
-pub const WITHHELD_TOOL_RESULT: &str = "Tool result withheld [source omgcode_runtime]: current workspace settings do not allow model file reads, so this earlier workspace data is not sent again.";
+pub const WITHHELD_TOOL_RESULT: &str = "Tool result withheld [source omgcode_runtime]: the runtime could not verify current access to this earlier tool result.";
 
 /// Text sent in place of a compaction summary built from saved tool results
 /// when live settings do not authorize replaying those results.
-pub const WITHHELD_COMPACTION_SUMMARY: &str = "Compacted earlier context withheld [source omgcode_runtime]: the summary was built from earlier workspace tool results, and current workspace settings do not allow model file reads, so it is not sent again.";
+pub const WITHHELD_COMPACTION_SUMMARY: &str = "Compacted earlier context withheld [source omgcode_runtime]: the runtime could not verify current access to the tool results used in this summary.";
+
+const COMPACT_TOOL_ERROR_PREFIX: &str = "Tool error [source core_observed]: ";
 
 /// Map a journal's active context (summary plus retained messages) to history.
 ///
@@ -1540,10 +1545,18 @@ pub fn replay_history(
                 role: ConversationRole::Assistant,
                 content: message.text.clone(),
             },
-            // Stored tool text is already source-labelled untrusted data.
+            // A compact error omits its call ID to fit the live tool budget.
             MessageRole::Tool if tool_results_allowed => ConversationMessage {
                 role: ConversationRole::User,
-                content: message.text.clone(),
+                content: match (
+                    message.call_id.as_deref(),
+                    message.text.strip_prefix(COMPACT_TOOL_ERROR_PREFIX),
+                ) {
+                    (Some(call_id), Some(code)) => {
+                        format!("Tool error [call {call_id}; source core_observed]: {code}")
+                    }
+                    _ => message.text.clone(),
+                },
             },
             MessageRole::Tool => {
                 withheld = withheld.saturating_add(1);
@@ -1571,6 +1584,7 @@ pub struct TurnRuntime<'a> {
     limits: TurnLimits,
     cancel: CancelToken,
     tool_text_filter: Option<&'a dyn Fn(&str) -> String>,
+    file_text_guard: Option<&'a dyn Fn(&str) -> bool>,
     skills: Vec<SkillPrompt>,
     approval_wait: Option<ApprovalWaitSlot>,
     /// The network boundary of `web_fetch`. The runtime holds one shared
@@ -1607,6 +1621,7 @@ impl<'a> TurnRuntime<'a> {
             limits,
             cancel: CancelToken::new(),
             tool_text_filter: None,
+            file_text_guard: None,
             skills: Vec::new(),
             approval_wait: None,
             web_fetcher: Arc::new(HttpsFetcher::new()),
@@ -1636,6 +1651,14 @@ impl<'a> TurnRuntime<'a> {
     #[must_use]
     pub fn with_tool_text_filter(mut self, filter: &'a dyn Fn(&str) -> String) -> Self {
         self.tool_text_filter = Some(filter);
+        self
+    }
+
+    /// Require the complete decoded file to pass `guard` before returning any read slice.
+    /// The caller supplies this check for known secrets that could cross slice boundaries.
+    #[must_use]
+    pub fn with_file_text_guard(mut self, guard: &'a dyn Fn(&str) -> bool) -> Self {
+        self.file_text_guard = Some(guard);
         self
     }
 
@@ -1769,8 +1792,13 @@ impl<'a> TurnRuntime<'a> {
         // Active context is the compaction summary plus retained messages.
         // Saved tool results, and summaries built from them, are replayed only
         // under live read authority.
-        let (mut history, withheld_tool_results) =
-            replay_active(self.journal, self.tool_replay_allowed());
+        let mut replayed_folders = saved_result_folders(&self.journal.snapshot().messages);
+        let replay_allowed = self.tool_replay_allowed(&replayed_folders);
+        let (mut history, withheld_tool_results) = replay_active(self.journal, replay_allowed);
+        if !replay_allowed {
+            replayed_folders = SavedFolders::default();
+        }
+        let mut current_folders = SavedFolders::default();
         history.push(ConversationMessage {
             role: ConversationRole::User,
             content: user_text.to_owned(),
@@ -1831,6 +1859,9 @@ impl<'a> TurnRuntime<'a> {
                         return Err(self.abort(request_id, "prompt_limit", error.into()));
                     }
                 };
+            if !self.folder_results_current(&replayed_folders, &current_folders) {
+                return Err(self.abort_for(request_id, TurnError::FolderAccessWithdrawn));
+            }
             let reply = match model.complete(ToolModelRequest {
                 messages: &messages,
                 tools: &tools,
@@ -1989,6 +2020,8 @@ impl<'a> TurnRuntime<'a> {
                     cancel: self.cancel.clone(),
                     skills: &self.skills,
                     approval_wait: self.approval_wait.as_ref(),
+                    file_text_guard: self.file_text_guard,
+                    tool_text_filter: self.tool_text_filter,
                     fetcher: self.web_fetcher.as_ref(),
                     web_content: &web_content,
                 };
@@ -2007,14 +2040,12 @@ impl<'a> TurnRuntime<'a> {
                 deadline = deadline.checked_add(execution.waited).unwrap_or(deadline);
                 if let Some(filter) = self.tool_text_filter {
                     let filtered = filter(&execution.text);
-                    execution.text = if granted_folder::retains_result_scope(
-                        &execution.text,
-                        &filtered,
-                    ) {
-                        filtered
-                    } else {
-                        filter("Tool result withheld because its folder ID could not be preserved.")
-                    };
+                    execution.text =
+                        if granted_folder::retains_result_scope(&execution.text, &filtered) {
+                            filtered
+                        } else {
+                            filter(granted_folder::WITHHELD_SCOPE_RESULT)
+                        };
                 }
                 let message_limit = self.limits.max_result_bytes.min(MAX_MESSAGE_BYTES);
                 if execution.text.len() > message_limit {
@@ -2053,6 +2084,7 @@ impl<'a> TurnRuntime<'a> {
                 {
                     return Err(self.abort(request_id, "persistence", error.into()));
                 }
+                current_folders.add_result(&execution.text);
                 // The result carries the call it answers, so a provider that
                 // pairs calls with outputs can send both (ADR-0097). Only the
                 // call parsed, recorded, and dispatched above is attached.
@@ -2129,15 +2161,30 @@ impl<'a> TurnRuntime<'a> {
     /// and every granted folder that a saved result names to be readable
     /// still (ADR-0118). Any settings failure withholds them. The settings
     /// lock is released before the first model request.
-    fn tool_replay_allowed(&self) -> bool {
+    fn tool_replay_allowed(&self, folders: &SavedFolders) -> bool {
         match open_control(self.data_directory) {
-            Ok(Some(control)) => granted_folder::replay_authorized(
-                &control,
-                self.workspace_id,
-                &granted_folder::saved_result_folders(&self.journal.snapshot().messages),
-            ),
+            Ok(Some(control)) => {
+                granted_folder::replay_authorized(&control, self.workspace_id, folders)
+            }
             Ok(None) | Err(_) => false,
         }
+    }
+
+    /// Check the folder data in the outgoing history against one live settings snapshot.
+    fn folder_results_current(&self, saved: &SavedFolders, current: &SavedFolders) -> bool {
+        if saved.is_empty() && current.is_empty() {
+            return true;
+        }
+        let Ok(Some(control)) = open_control(self.data_directory) else {
+            return false;
+        };
+        (saved.is_empty() || granted_folder::replay_authorized(&control, self.workspace_id, saved))
+            && (current.is_empty()
+                || granted_folder::live_result_folders_authorized(
+                    &control,
+                    self.workspace_id,
+                    current,
+                ))
     }
 
     /// Read the workspace's current preferences, the toolchain profiles a
@@ -2205,6 +2252,7 @@ impl<'a> TurnRuntime<'a> {
             TurnError::Model(_) => "model_error",
             TurnError::Prompt(_) => "prompt_limit",
             TurnError::SkillWithdrawn => "skill_withdrawn",
+            TurnError::FolderAccessWithdrawn => "folder_access_withdrawn",
             TurnError::ToolDenied(_) => "tool_denied",
             TurnError::ToolFailed(_) => "tool_failed",
             TurnError::AuditUnavailable(_) => "audit_unavailable",
@@ -2816,6 +2864,10 @@ struct WorkspaceToolDispatcher<'a> {
     cancel: CancelToken,
     skills: &'a [SkillPrompt],
     approval_wait: Option<&'a ApprovalWaitSlot>,
+    /// The caller's check of the complete file text before slicing.
+    file_text_guard: Option<&'a dyn Fn(&str) -> bool>,
+    /// The caller's redactor for a protected file returned as a whole.
+    tool_text_filter: Option<&'a dyn Fn(&str) -> String>,
     /// The network boundary of `web_fetch`, owned by the runtime.
     fetcher: &'a dyn WebFetcher,
     /// Whether the session has already fetched web content. Every record this
@@ -3283,6 +3335,14 @@ impl WorkspaceToolDispatcher<'_> {
                 // can start anywhere; `max_bytes` limits the slice, not the file.
                 match broker.read(&binding, &target, MAX_READ_FILE_BYTES) {
                     Ok(read) => match std::str::from_utf8(&read.bytes) {
+                        Ok(text) if self.file_text_guard.is_some_and(|guard| !guard(text)) => self
+                            .protected_read_result(
+                                call,
+                                text,
+                                *offset,
+                                *max_bytes,
+                                max_result_bytes,
+                            ),
                         Ok(text) => read_result(
                             call,
                             text,
@@ -3320,6 +3380,31 @@ impl WorkspaceToolDispatcher<'_> {
             Some(action) => self.audit_finish(action, execution),
             None => execution,
         }
+    }
+
+    /// Return protected content only as one fully redacted result. Slices use
+    /// byte offsets from the original file, so no slice can use the redacted text.
+    fn protected_read_result(
+        &self,
+        call: &ToolCall,
+        text: &str,
+        offset: usize,
+        want: usize,
+        max_result_bytes: usize,
+    ) -> ToolExecution {
+        if offset == 0
+            && text.len() <= want
+            && let (Some(guard), Some(filter)) = (self.file_text_guard, self.tool_text_filter)
+        {
+            let redacted = filter(text);
+            if guard(&redacted)
+                && let Some(message) = read_message(call, redacted.len(), "", 0, &redacted)
+                && message.len() <= max_result_bytes.min(MAX_MESSAGE_BYTES)
+            {
+                return ToolExecution::success(message);
+            }
+        }
+        ToolExecution::recoverable("file_contains_protected_text", call)
     }
 
     /// Request or apply one exact edit under one control-store writer.
@@ -4276,6 +4361,7 @@ impl WorkspaceToolDispatcher<'_> {
                     "stderr": report.stderr.text,
                     "stdout_truncated": report.stdout.truncated,
                     "stderr_truncated": report.stderr.truncated,
+                    "command_folder_ids": report.granted_folder_ids,
                 });
                 let message = labelled_result(call, &body.to_string());
                 let run_id = Some(report.start.run_id);
@@ -5664,7 +5750,7 @@ fn labelled_result(call: &ToolCall, body: &str) -> String {
 /// for that, and always fits [`MIN_TOOL_RESULT_BYTES`] because every code is a
 /// short fixed word.
 fn compact_error(code: &str) -> String {
-    format!("Tool error [source core_observed]: {code}")
+    format!("{COMPACT_TOOL_ERROR_PREFIX}{code}")
 }
 
 /// Label a tool error without including host paths or provider text.

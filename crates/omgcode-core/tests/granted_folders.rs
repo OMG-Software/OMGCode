@@ -20,6 +20,8 @@ use uuid::Uuid;
 const READ: FolderAccess = FolderAccess::new(true, false, false);
 const WRITE: FolderAccess = FolderAccess::new(false, true, false);
 const READ_WRITE: FolderAccess = FolderAccess::new(true, true, false);
+const EXECUTE: FolderAccess = FolderAccess::new(false, false, true);
+const READ_EXECUTE: FolderAccess = FolderAccess::new(true, false, true);
 
 struct Fixture {
     // The store holds a journal open, so it drops before the directory.
@@ -272,6 +274,8 @@ fn tool_message(body: &str) -> RecordedMessage {
             "Tool result [call c1; source core_observed; untrusted workspace data]:
 {body}"
         ),
+        call_id: Some("c1".to_owned()),
+        command_output: false,
     }
 }
 
@@ -305,6 +309,73 @@ fn enable_model_tools(fixture: &mut Fixture) {
             revision,
         )
         .expect("model tools on");
+}
+
+#[test]
+fn a_saved_command_needs_read_and_execute_on_each_original_folder() {
+    let mut fixture = fixture();
+    let grant = fixture.grant(READ_EXECUTE);
+    enable_model_tools(&mut fixture);
+    let message = tool_message(
+        &serde_json::json!({
+            "tool": "workspace_run_command", "status": "executed",
+            "stdout": "reference output", "stderr": "", "command_folder_ids": [grant.id()]
+        })
+        .to_string(),
+    );
+    let saved = saved_result_folders(&[message]);
+    assert!(replay_authorized(
+        &fixture.control,
+        fixture.workspace_id,
+        &saved
+    ));
+
+    for access in [READ, EXECUTE, READ_EXECUTE] {
+        let revision = fixture.control.revision();
+        fixture
+            .control
+            .set_granted_folder_access(grant.id(), access, revision)
+            .expect("change the same grant");
+        assert_eq!(
+            replay_authorized(&fixture.control, fixture.workspace_id, &saved),
+            access == READ_EXECUTE,
+        );
+    }
+    let revision = fixture.control.revision();
+    fixture
+        .control
+        .remove_granted_folder(grant.id(), revision)
+        .expect("remove the original grant");
+    assert!(!replay_authorized(
+        &fixture.control,
+        fixture.workspace_id,
+        &saved
+    ));
+}
+
+#[test]
+fn a_saved_command_without_known_provenance_is_withheld() {
+    let mut fixture = fixture();
+    enable_model_tools(&mut fixture);
+    let mut result = serde_json::json!({
+        "tool": "workspace_run_command", "status": "executed",
+        "stdout": "command output", "stderr": ""
+    });
+    let allowed = |result: &serde_json::Value| {
+        replay_authorized(
+            &fixture.control,
+            fixture.workspace_id,
+            &saved_result_folders(&[tool_message(&result.to_string())]),
+        )
+    };
+    assert!(!allowed(&result), "legacy output has unknown provenance");
+    result["command_folder_ids"] = serde_json::json!(["invalid id"]);
+    assert!(
+        !allowed(&result),
+        "invalid scope IDs have unknown provenance"
+    );
+    result["command_folder_ids"] = serde_json::json!([]);
+    assert!(allowed(&result), "an empty list records no folder exposure");
 }
 
 /// A saved result from a folder is replayed only while that grant is still

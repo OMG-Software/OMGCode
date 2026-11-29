@@ -722,6 +722,15 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                 .iter()
                 .position(|grant| grant.id == *grant_id)
                 .ok_or(ControlError::Invalid("removing an unknown folder grant"))?;
+            if state
+                .container_grants
+                .iter()
+                .any(|status| status.grant().belongs_to_folder(*grant_id))
+            {
+                return Err(ControlError::Invalid(
+                    "removing a folder before revoking its container grant",
+                ));
+            }
             let removed = state.granted_folders.remove(index);
             // The folder's checkpoint record goes with the grant, as a
             // workspace's does with its registration (ADR-0081). The `.OMGCode`

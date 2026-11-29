@@ -99,6 +99,8 @@ fn dispatch(scene: &Scene, skills: &[SkillPrompt]) -> ToolExecution {
         workspace_id: scene.workspace_id,
         cancel: CancelToken::default(),
         approval_wait: None,
+        file_text_guard: None,
+        tool_text_filter: None,
         skills,
         fetcher: &HttpsFetcher::new(),
         web_content: &Cell::new(false),

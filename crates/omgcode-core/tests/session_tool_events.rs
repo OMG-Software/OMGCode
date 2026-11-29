@@ -6,6 +6,7 @@ use omgcode_core::session::{
     ManifestSkill, MessageRole, RequestManifest, SessionError, SessionJournal, ToolOutcome,
 };
 use omgcode_core::skills::SkillName;
+use omgcode_core::turn::{SavedFolders, saved_result_folders};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -105,6 +106,55 @@ fn tool_result(session_id: Uuid, seq: u64, schema: u32) -> Value {
 }
 
 #[test]
+fn opaque_legacy_command_output_withholds_saved_results_after_reopen() {
+    let (_temporary, path, _) = setup();
+    let mut journal = SessionJournal::open(&path).expect("open journal");
+    let request_id = journal.start_turn().expect("start turn");
+    let call_id = "call-1";
+    let opaque_output = "Legacy output without a recognizable result envelope";
+    journal
+        .record_tool_request(
+            request_id,
+            call_id,
+            "workspace_run_command",
+            r#"{"profile":"test","program":"dummy"}"#,
+        )
+        .expect("record command request");
+    journal
+        .record_tool_result(
+            request_id,
+            call_id,
+            ToolOutcome::Succeeded,
+            None,
+            u64::try_from(opaque_output.len()).expect("result length"),
+            &digest(opaque_output),
+        )
+        .expect("record command completion");
+    journal
+        .record_tool_message(call_id, opaque_output)
+        .expect("record legacy command output");
+    journal.complete_turn(request_id).expect("complete turn");
+    assert!(journal.snapshot().messages[0].command_output);
+    drop(journal);
+
+    let reopened = SessionJournal::open(&path).expect("reopen journal");
+    let messages = &reopened.snapshot().messages;
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].text, opaque_output);
+    assert!(messages[0].command_output);
+    assert_ne!(saved_result_folders(messages), SavedFolders::default());
+    let serialized = serde_json::to_value(&messages[0]).expect("serialize snapshot message");
+    assert!(serialized.get("command_output").is_none());
+    drop(reopened);
+    let events = read_events(&path);
+    assert!(
+        events
+            .iter()
+            .all(|event| event["payload"].get("command_output").is_none())
+    );
+}
+
+#[test]
 fn tool_events_round_trip_through_replay() {
     let temporary = TempDir::new().expect("private temporary directory");
     let data = temporary.path().join("application-data");
@@ -148,6 +198,7 @@ fn tool_events_round_trip_through_replay() {
     assert_eq!(reopened.snapshot().active_turn, None);
     assert_eq!(reopened.snapshot().messages.len(), 2);
     assert_eq!(reopened.snapshot().messages[0].role, MessageRole::Tool);
+    assert!(!reopened.snapshot().messages[0].command_output);
     assert_eq!(reopened.snapshot().messages[1].role, MessageRole::Assistant);
     drop(reopened);
     let events = read_events(&path);

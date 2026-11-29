@@ -14,10 +14,12 @@
 //! nothing, or to a folder without the tick, is a recoverable refusal and
 //! never falls back to the workspace.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 
 use super::{ToolCall, ToolCallError, ToolDefinition, ToolExecution, ToolName, known_tool};
-use crate::control::{ControlStore, FolderAccess};
+use crate::control::{ControlStore, FolderAccess, MAX_GRANTED_FOLDERS};
 use crate::policy::{PermissionSet, WorkspaceId};
 use crate::session::{MessageRole, RecordedMessage, ToolOutcome};
 
@@ -176,78 +178,143 @@ pub fn folder_schema_bytes(folders: &[(String, FolderAccess)]) -> usize {
         .sum()
 }
 
-/// What a saved tool message says about a granted folder.
-enum SavedFolder {
+/// What a tool result says about the granted folders it could read.
+#[derive(Eq, PartialEq)]
+enum ResultFolders {
     /// It names none, or it is a refusal that read nothing from one.
     None,
-    /// It holds data read from the grant with this scope identifier.
-    Scope(WorkspaceId),
-    /// It names a folder but not the grant, so its source cannot be checked.
+    /// It holds file data from this scope.
+    File(WorkspaceId),
+    /// The folders made available to a command, including an empty set.
+    Command(BTreeSet<WorkspaceId>),
+    /// The result may contain folder data whose source cannot be checked.
     Unverifiable,
 }
 
-/// The folder a saved tool message came from. A result from a granted folder
-/// carries top-level `"folder"` and `"folder_id"` fields in its JSON body (see
-/// [`named`]). File text sits inside a string value of that body, so it cannot
-/// add either. Refusals and approval notices have no folder data.
-fn result_folder(text: &str) -> SavedFolder {
-    let Some((_, body)) = text.split_once("]:\n") else {
-        return SavedFolder::None;
+/// Read provenance only from the tool's JSON envelope. File text and command
+/// output are string fields, so they cannot add top-level keys.
+fn result_folders(text: &str) -> ResultFolders {
+    let Some((label, body)) = text.split_once("]:\n") else {
+        return ResultFolders::None;
     };
     let Ok(value) = serde_json::from_str::<Value>(body) else {
-        return SavedFolder::None;
+        return if label.starts_with("Tool result [call ") {
+            ResultFolders::Unverifiable
+        } else {
+            ResultFolders::None
+        };
     };
+    let status = value.get("status").and_then(Value::as_str);
+    if value.get("tool").and_then(Value::as_str) == Some(ToolName::Command.as_str())
+        && status == Some("executed")
+    {
+        return command_folders(&value).map_or(ResultFolders::Unverifiable, ResultFolders::Command);
+    }
+    if value.get("command_folder_ids").is_some()
+        || value.get("stdout").is_some()
+        || value.get("stderr").is_some()
+    {
+        return ResultFolders::Unverifiable;
+    }
     if value.get("folder").is_none()
         || value.get("error").is_some()
         || matches!(
-            value.get("status").and_then(Value::as_str),
+            status,
             Some("approval_required" | "approval_denied" | "approval_expired")
         )
     {
-        return SavedFolder::None;
+        return ResultFolders::None;
     }
     value
         .get("folder_id")
         .and_then(Value::as_str)
         .and_then(|id| id.parse::<WorkspaceId>().ok())
-        .map_or(SavedFolder::Unverifiable, SavedFolder::Scope)
+        .map_or(ResultFolders::Unverifiable, ResultFolders::File)
 }
+
+/// Read the scope IDs of a command's sandbox snapshot. Missing, malformed
+/// or duplicate IDs cannot establish which folders it could read.
+fn command_folders(value: &Value) -> Option<BTreeSet<WorkspaceId>> {
+    let ids = value.get("command_folder_ids")?.as_array()?;
+    if ids.len() > MAX_GRANTED_FOLDERS {
+        return None;
+    }
+    let parsed = ids
+        .iter()
+        .map(|id| id.as_str()?.parse().ok())
+        .collect::<Option<BTreeSet<_>>>()?;
+    (parsed.len() == ids.len()).then_some(parsed)
+}
+
+/// The notice recorded in place of a result whose folder binding was lost.
+pub(super) const WITHHELD_SCOPE_RESULT: &str =
+    "Tool result withheld because its folder ID could not be preserved.";
 
 /// Check that a text filter kept the binding of a result that carries folder data.
 pub(super) fn retains_result_scope(original: &str, filtered: &str) -> bool {
     if original == filtered {
         return true;
     }
-    match result_folder(original) {
-        SavedFolder::Scope(scope) => {
-            matches!(result_folder(filtered), SavedFolder::Scope(filtered) if filtered == scope)
-        }
-        _ => true,
-    }
+    let folders = result_folders(original);
+    folders == ResultFolders::None || folders == result_folders(filtered)
 }
 
 /// The granted folders that a session's saved tool messages hold data from.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SavedFolders {
-    scopes: Vec<WorkspaceId>,
+    file_scopes: BTreeSet<WorkspaceId>,
+    command_scopes: BTreeSet<WorkspaceId>,
     unverifiable: bool,
 }
 
-/// The grants that a session's saved tool messages hold data from, each once,
-/// and whether any message names a folder without saying which grant. Taken
-/// from the journal before a compaction starts, so the check against live
-/// settings needs no hold on the journal.
+impl SavedFolders {
+    /// Whether all collected results are free of folder dependencies.
+    pub(super) fn is_empty(&self) -> bool {
+        !self.unverifiable && self.file_scopes.is_empty() && self.command_scopes.is_empty()
+    }
+
+    /// Collect the grants a result can depend on. More distinct IDs than the
+    /// workspace can hold means they cannot all still be authorized.
+    pub(super) fn add_result(&mut self, text: &str) {
+        if self.unverifiable {
+            return;
+        }
+        self.add_provenance(result_folders(text));
+    }
+
+    fn add_provenance(&mut self, provenance: ResultFolders) {
+        match provenance {
+            ResultFolders::None => {}
+            ResultFolders::File(scope) => {
+                self.file_scopes.insert(scope);
+            }
+            ResultFolders::Command(scopes) => self.command_scopes.extend(scopes),
+            ResultFolders::Unverifiable => self.unverifiable = true,
+        }
+        if self.file_scopes.union(&self.command_scopes).count() > MAX_GRANTED_FOLDERS {
+            self.unverifiable = true;
+        }
+    }
+}
+
+/// Collect provenance from the journal before compaction. This lets the
+/// live settings check run without holding the journal.
 pub fn saved_result_folders(messages: &[RecordedMessage]) -> SavedFolders {
     let mut saved = SavedFolders::default();
     for message in messages.iter().filter(|m| m.role == MessageRole::Tool) {
-        match result_folder(&message.text) {
-            SavedFolder::None => {}
-            SavedFolder::Scope(scope) => saved.scopes.push(scope),
-            SavedFolder::Unverifiable => saved.unverifiable = true,
+        let provenance = result_folders(&message.text);
+        if message.command_output
+            && !matches!(&provenance, ResultFolders::Command(_))
+            && message.text != WITHHELD_SCOPE_RESULT
+        {
+            saved.unverifiable = true;
+        } else {
+            saved.add_provenance(provenance);
+        }
+        if saved.unverifiable {
+            break;
         }
     }
-    saved.scopes.sort();
-    saved.scopes.dedup();
     saved
 }
 
@@ -256,28 +323,57 @@ pub fn saved_result_folders(messages: &[RecordedMessage]) -> SavedFolders {
 ///
 /// The workspace must still allow model reads, as before. Beyond that, every
 /// grant that a saved tool message holds data from (see [`saved_result_folders`])
-/// must still exist for this workspace with `read`. It is the grant, by its scope
-/// identifier, and not a folder of the same name: a result read from a grant that
-/// was removed or lost `read` is data the operator withdrew, and a later grant
-/// that reuses its name does not bring it back. A message that names a folder
-/// without its grant cannot be checked and withholds the results. One
-/// such result withholds all saved tool results of the session, because a
-/// summary of earlier messages cannot be split into what came from where.
-/// Restoring `read` on the original grant restores replay.
+/// must still exist for this workspace with `read`. A command scope also
+/// needs `execute`. A new grant of the same name has a different ID. One
+/// unverifiable or unauthorized result withholds all saved tool results of
+/// the session because an earlier summary cannot be split by source.
 pub fn replay_authorized(
     control: &ControlStore,
     workspace_id: WorkspaceId,
     saved_folders: &SavedFolders,
 ) -> bool {
-    let Some(workspace) = control.workspace(workspace_id) else {
-        return false;
+    control
+        .workspace(workspace_id)
+        .is_some_and(|workspace| workspace.permissions().model_read().permits())
+        && folders_authorized(control, workspace_id, saved_folders, true)
+}
+
+/// Check the scope of output generated in the active turn. Command output
+/// may come from an Execute-only folder until the next turn treats it as
+/// saved data under the read policy.
+pub(super) fn live_result_folders_authorized(
+    control: &ControlStore,
+    workspace_id: WorkspaceId,
+    folders: &SavedFolders,
+) -> bool {
+    folders.is_empty()
+        || (control.workspace(workspace_id).is_some_and(|workspace| {
+            let permissions = workspace.permissions();
+            permissions.model_read().permits()
+                && (folders.command_scopes.is_empty() || permissions.model_command().permits())
+        }) && folders_authorized(control, workspace_id, folders, false))
+}
+
+fn folders_authorized(
+    control: &ControlStore,
+    workspace_id: WorkspaceId,
+    folders: &SavedFolders,
+    require_command_read: bool,
+) -> bool {
+    let access = |scope| {
+        control
+            .granted_folder(scope)
+            .filter(|folder| folder.workspace_id() == workspace_id)
+            .map(|folder| folder.access())
     };
-    workspace.permissions().model_read().permits()
-        && !saved_folders.unverifiable
-        && saved_folders.scopes.iter().all(|scope| {
-            control
-                .granted_folder(*scope)
-                .is_some_and(|folder| folder.workspace_id() == workspace_id && folder.access().read)
+    !folders.unverifiable
+        && folders
+            .file_scopes
+            .iter()
+            .all(|scope| access(*scope).is_some_and(|access| access.read))
+        && folders.command_scopes.iter().all(|scope| {
+            access(*scope)
+                .is_some_and(|access| access.execute && (!require_command_read || access.read))
         })
 }
 

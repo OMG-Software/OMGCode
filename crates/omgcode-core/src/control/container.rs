@@ -664,24 +664,25 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                 .iter()
                 .filter(|status| status.grant.workspace_id == grant.workspace_id)
                 .count();
-            let matching_folder = |folder: &GrantedFolder| {
+            let matching_folder_with_access = |folder: &GrantedFolder| {
                 folder.workspace_id() == grant.workspace_id
                     && folder.directory().same_directory(&grant.directory)
+                    && folder.access().execute
+                    && (grant.access != ContainerGrantAccess::ReadWrite || folder.access().write)
             };
             let scope_allows_access = if let Some(folder_id) = grant.folder_id {
                 state.granted_folders.iter().any(|folder| {
-                    matching_folder(folder)
-                        && *folder.id().as_uuid() == folder_id
-                        && folder.access().execute
-                        && (grant.access != ContainerGrantAccess::ReadWrite
-                            || folder.access().write)
+                    *folder.id().as_uuid() == folder_id && matching_folder_with_access(folder)
                 })
             } else {
-                // Keep earlier journals readable. A legacy grant on an external
-                // folder can lack an owner even when it recorded read-write.
+                // Earlier external read-write records lack an owner. The
+                // matching folder must still have allowed that access then.
                 grant.access != ContainerGrantAccess::ReadWrite
                     || workspace.directory.same_directory(&grant.directory)
-                    || state.granted_folders.iter().any(matching_folder)
+                    || state
+                        .granted_folders
+                        .iter()
+                        .any(matching_folder_with_access)
             };
             if !valid_uuid(grant.id)
                 || grant.container != container_name(grant.workspace_id)?.as_str()

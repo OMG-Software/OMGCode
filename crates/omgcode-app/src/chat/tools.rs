@@ -80,12 +80,15 @@ pub(super) fn run(
     // Tool results are recorded before the next model request, so they need
     // their own redaction; the model wrapper sees them only afterwards.
     let redact_tool_text = |text: &str| redact_known_secret(text, token);
+    let file_text_allowed =
+        |text: &str| token.is_none_or(|token| token.is_empty() || !text.contains(token));
     let limits = chat_limits(turn.settings);
     let report: TurnReport = TurnRuntime::new(journal, turn.data_root, workspace_id, limits)
         .and_then(|runtime| {
             let runtime = runtime
                 .with_cancel_token(turn.cancel.clone())
                 .with_tool_text_filter(&redact_tool_text)
+                .with_file_text_guard(&file_text_allowed)
                 .with_skills(turn.skills.to_vec());
             let mut runtime = match approval_wait {
                 Some(slot) => runtime.with_approval_wait(slot),
@@ -248,6 +251,10 @@ fn turn_error(error: TurnError, provider: Option<ProviderError>, deadline: Durat
         TurnError::SkillWithdrawn => AppError::skill(
             "skill_withdrawn",
             "A selected skill was disabled, removed, or changed during the turn; the turn ended",
+        ),
+        TurnError::FolderAccessWithdrawn => AppError::new(
+            ErrorKind::Permission,
+            "Access to a folder needed for the next model request was withdrawn",
         ),
         other => AppError::new(ErrorKind::Turn, other.to_string()),
     }

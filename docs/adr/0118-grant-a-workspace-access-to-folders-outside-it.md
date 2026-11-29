@@ -142,6 +142,13 @@ Facts established before the decision, on 2026-11-29:
     no grant ID withholds all saved tool results of the session because the
     summary cannot be split by origin. Refusals without folder data do not
     add a replay dependency.
+    A command result records the folder grant IDs in its admitted sandbox.
+    Replay requires both `read` and `execute` on each of those grants. An
+    earlier command result without this list cannot establish its provenance.
+    Before a model request, the runtime checks the grants for folder data in
+    the request. It ends the turn with `folder_access_withdrawn` if a grant is
+    no longer authorized. For a command result from the current turn, the
+    check uses `execute`. Saved command results also require `read`.
 11. **A journal with a granted folder needs this build.** The three events are
     new `Action` variants, and a build before this change refuses a journal that
     holds one, as ADR-0063 documents for other additions.
