@@ -6,6 +6,22 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.76.0 adds working rules to the compiled base prompt, which is now
+  version 0.1.5 (ADR-0113, amending ADR-0008). The model is told to be
+  critical and not agreeable by default, to say when a better approach exists
+  or the user's reasoning is wrong, not to invent facts, to verify material
+  claims when its tools allow it, to flag likely bugs, edge cases, unsafe
+  assumptions, missing evidence, and missing tests in code, and not to call
+  code or tests correct unless it verified them. It reasons thoroughly but
+  explains briefly, writes technical descriptions, explanations, and
+  procedures in ASD-STE100 Simplified Technical English, and ends each final
+  answer to the user with a 0% to 100% confidence score that reflects the
+  evidence. The rules are merged into the prompt's existing sections, not
+  appended, and grant no permission; the authority sections are unchanged. It
+  is a minor version because the public `BASE_PROMPT_VERSION` and the prompt
+  digest change. The prompt grows by 1,011 bytes per request. The core test
+  pins the new version and digest. How well a real model follows the rules was
+  not observed.
 - Version 0.75.0 groups the tool calls of a turn into one card that is closed
   until the operator opens it, and raises the built-in tool-enabled turn
   timeout from 120 to 300 seconds (ADR-0112, amending ADR-0077 and ADR-0065).
