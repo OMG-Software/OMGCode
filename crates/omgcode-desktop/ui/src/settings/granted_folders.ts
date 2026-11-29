@@ -14,10 +14,11 @@ export const FOLDER_FLAGS: ReadonlyArray<[keyof FolderFlags, string]> = [
 
 /** Shown above the list: what a granted folder is and what it does not change. */
 export const GRANTED_FOLDERS_HELP =
-  "Folders outside the workspace that the model may use. Read lets it read and list files, " +
-  "Write lets it create, change, rename, and delete files, and Execute lets the workspace's " +
-  "commands use the folder. Each still follows the workspace's Read, Write, and Execute " +
-  "settings above. A system dialog asks before a folder is added or an operation is added.";
+  "Folders outside the workspace that the model may use. Read lets it read and list files. " +
+  "Write lets it create, change, rename, and delete files, and needs Read too, because every " +
+  "write first reads the file. Execute lets the workspace's commands use the folder. Each " +
+  "still follows the workspace's Read, Write, and Execute settings above. A system dialog " +
+  "asks before a folder is added or an operation is added.";
 
 /** Added to the help where Execute changes the folder's permissions on disk (Windows). */
 export const GRANTED_FOLDERS_SANDBOX_HELP =
@@ -63,6 +64,26 @@ function anyFlag(flags: FolderFlags): boolean {
 }
 
 /**
+ * The set a tick leads to. The model's file-write tools read their target first, so Write is of
+ * no use to them without Read: ticking Write ticks Read, and clearing Read clears Write unless
+ * Execute is ticked, when Write still lets a command change the folder.
+ */
+function withDependencies(
+  flags: FolderFlags,
+  changed: keyof FolderFlags,
+  on: boolean,
+): FolderFlags {
+  const next = { ...flags, [changed]: on };
+  if (changed === "write" && on) {
+    next.read = true;
+  }
+  if (changed === "read" && !on && !next.execute) {
+    next.write = false;
+  }
+  return next;
+}
+
+/**
  * One granted folder: its name and display text, a tick box per operation, and Remove. A tick
  * sends the whole new set of operations. Rust asks natively when the set widens, and applies a
  * narrower set at once. A set with nothing ticked is not sent: the row is drawn again as it was.
@@ -76,7 +97,7 @@ function folderRow(folder: GrantedFolderView, ctx: SectionContext): HTMLElement 
       `${label} ${folder.name}`,
       folder[key],
       (checked) => {
-        const wanted = { ...flagsOf(folder), [key]: checked };
+        const wanted = withDependencies(flagsOf(folder), key, checked);
         if (anyFlag(wanted)) {
           submit(actions.setGrantedFolderAccess(folder.id, wanted));
         } else {
@@ -129,18 +150,24 @@ function addControl(workspace: WorkspaceSettingsView, ctx: SectionContext): HTML
     choose.disabled = full || !anyFlag(draft);
     note.hidden = anyFlag(draft);
   };
-  const flags = FOLDER_FLAGS.map(([key, label]) =>
-    checkbox(
+  const inputs = new Map<keyof FolderFlags, HTMLInputElement>();
+  const flags = FOLDER_FLAGS.map(([key, label]) => {
+    const made = checkbox(
       `folder-add-${workspace.workspace_id}-${key}`,
       label,
       `${label}, ${FOLDER_FLAGS_LABEL}`,
       draft[key],
       (checked) => {
-        draft[key] = checked;
+        Object.assign(draft, withDependencies(draft, key, checked));
+        for (const [other, input] of inputs) {
+          input.checked = draft[other];
+        }
         sync();
       },
-    ),
-  );
+    );
+    inputs.set(key, made.input);
+    return made;
+  });
   sync();
   return el(
     "div",

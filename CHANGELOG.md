@@ -36,7 +36,9 @@ Changes are recorded here before a release version is assigned.
   another folder of the workspace. The trusted CLI gains `workspace
   folder-add`, `folder-set`, `folder-remove`, and `folder-list`. The
   `settings` window gains a Granted folders block on each workspace page with
-  Read, Write, and Execute tick boxes; Rust opens the native folder dialog and
+  Read, Write, and Execute tick boxes (ticking Write ticks Read, because every
+  write tool reads first, and clearing Read clears Write unless Execute is
+  ticked); Rust opens the native folder dialog and
   a native confirmation, a request carries no path, adding or ticking
   confirms, and narrowing or removing does not. Three settings-only commands
   are added (73 commands, 39 in `settings`). A granted folder is a file-layer
@@ -91,7 +93,10 @@ Changes are recorded here before a release version is assigned.
   message once encoded as JSON. The one exception to `max_bytes` is a first
   character wider than it, which is returned whole so a successful slice that
   holds text advances; the message limit has no exception, and a first
-  character that cannot fit it is `output_too_large`. This also fixes a file under 15 KiB that was
+  character that cannot fit it is `output_too_large`. A turn now accepts no
+  tool message limit below 128 bytes, and a recoverable refusal whose standard
+  label does not fit the selected limit is sent in a compact fixed form, so a
+  small limit no longer ends the turn. This also fixes a file under 15 KiB that was
   refused as `output_too_large` because quotes and newlines are longer once
   escaped. A read of a whole file from its start keeps its result. Any other
   read adds `offset`, `bytes`, `total_bytes`, `truncated`, `next_offset` while

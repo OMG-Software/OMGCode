@@ -695,6 +695,11 @@ mod windows {
         assert_eq!(listed.len(), 1, "the folder stays listed for recovery");
         let id = listed[0].id();
         assert_eq!(scene.store.container_grants().len(), 1);
+        assert_eq!(
+            scene.store.container_grants()[0].state(),
+            crate::control::ContainerGrantState::Revoking,
+            "the cleanup's revocation was requested and not confirmed"
+        );
 
         let revision = scene.store.revision();
         scene
@@ -744,6 +749,49 @@ mod windows {
             .store
             .set_granted_folder_access(granted.id(), ALL, revision)
             .expect("asking again finishes it");
+        assert_eq!(access(&scene, &folder), Some(ContainerAccess::ReadWrite));
+        let revision = scene.store.revision();
+        scene
+            .store
+            .remove_granted_folder(granted.id(), revision)
+            .expect("remove");
+    }
+
+    /// A native grant that fails after its intent is recorded leaves a
+    /// `pending` one, which gives no known access. Asking again revokes it and
+    /// grants the wanted level, instead of treating it as done.
+    #[test]
+    fn a_pending_grant_is_recovered_by_asking_again() {
+        let mut scene = scene();
+        let folder = scene.outside("tools");
+        let granted = scene.grant(&folder, None, RUN).expect("read-execute");
+        let revision = scene.store.revision();
+        scene.store.fail_next_grant = true;
+
+        let failed = scene
+            .store
+            .set_granted_folder_access(granted.id(), ALL, revision);
+
+        assert!(
+            failed.is_err(),
+            "the native grant fails after the revocation"
+        );
+        let held = scene.store.container_grants();
+        assert_eq!(held.len(), 1);
+        assert_eq!(
+            held[0].state(),
+            crate::control::ContainerGrantState::Pending,
+            "the intent is recorded and the grant is not confirmed"
+        );
+
+        let revision = scene.store.revision();
+        scene
+            .store
+            .set_granted_folder_access(granted.id(), ALL, revision)
+            .expect("asking again recovers it");
+        let held = scene.store.container_grants();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].state(), crate::control::ContainerGrantState::Active);
         assert_eq!(access(&scene, &folder), Some(ContainerAccess::ReadWrite));
         let revision = scene.store.revision();
         scene

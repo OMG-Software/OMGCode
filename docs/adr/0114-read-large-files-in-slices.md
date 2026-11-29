@@ -53,12 +53,19 @@ Facts established before the decision, on 2026-11-29:
    has no exception: a first character that cannot fit it is the recoverable
    `output_too_large`. It is found by binary search
    on the rendered size, which grows with the text, so text that encodes long
-   comes back in shorter slices and is never refused for that. A successful
-   slice holds at least one whole character, so following `next_offset`
-   advances. When
+   comes back in shorter slices and is never refused for that. A slice that
+   holds text holds at least one whole character, so following `next_offset`
+   advances while text remains. A read that starts at the end of the file,
+   which includes the first read of an empty file, holds no text, succeeds when
+   its message fits, and carries no `next_offset`. When
    not even the first character fits the limit, the result is the recoverable
-   `output_too_large`. The 16 KiB message bound, the 256 KiB turn bound, and
-   the broker's bound are unchanged.
+   `output_too_large`. When the selected result limit is too small for that
+   error's standard label, which names the call, the result is its compact
+   fixed form, `Tool error [source core_observed]: output_too_large`, so the
+   turn continues; the same holds for every recoverable refusal. A turn accepts
+   no result limit below 128 bytes, which that form always fits. The 16 KiB
+   message bound, the 256 KiB turn bound, and the broker's bound are
+   unchanged.
 4. **The result keeps its shape for a whole file.** A read from offset 0 that
    returns the whole file has `tool`, `path`, and `text`, as before. Any other
    read adds `offset`, `bytes`, `total_bytes`, `truncated`, `next_offset` while

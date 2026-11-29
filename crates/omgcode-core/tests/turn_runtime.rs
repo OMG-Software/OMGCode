@@ -14,9 +14,9 @@ use omgcode_core::prompt::{
 use omgcode_core::session::{MessageRole, RequestManifest, SessionJournal};
 use omgcode_core::skills::SkillName;
 use omgcode_core::turn::{
-    ApprovalWaitSlot, AwaitedCall, CancelToken, MAX_EDIT_FILE_BYTES, ModelError,
-    TOOL_SCHEMA_VERSION, ToolArguments, ToolCall, ToolCallError, ToolModel, ToolModelReply,
-    ToolModelRequest, TurnError, TurnLimit, TurnLimits, TurnReport, TurnRuntime,
+    ApprovalWaitSlot, AwaitedCall, CancelToken, MAX_EDIT_FILE_BYTES, MIN_TOOL_RESULT_BYTES,
+    ModelError, TOOL_SCHEMA_VERSION, ToolArguments, ToolCall, ToolCallError, ToolModel,
+    ToolModelReply, ToolModelRequest, TurnError, TurnLimit, TurnLimits, TurnReport, TurnRuntime,
     WITHHELD_TOOL_RESULT, edit_tool_definition, multi_edit_tool_definition,
 };
 use serde_json::{Value, json};
@@ -1613,6 +1613,45 @@ fn a_read_whose_message_limit_cannot_hold_even_one_character_is_too_large() {
     let message = fixture.last_tool_message();
     assert!(message.len() <= 200, "{message}");
     assert!(message.contains("output_too_large"), "{message}");
+}
+
+#[test]
+fn a_refusal_the_smallest_limit_cannot_label_is_told_in_the_compact_form() {
+    let mut fixture = Fixture::new();
+    fs::write(fixture.workspace.join("notes.txt"), plain_text(3_000)).expect("write file");
+    let mut model = ScriptedModel::new(vec![
+        tool_reply(vec![read_call("read-1", json!({"path": "notes.txt"}))]),
+        text_reply("done"),
+    ]);
+    // At the smallest accepted limit even a one-character slice does not fit,
+    // and the standard labelled error, which names the call, does not either.
+    let limits = TurnLimits {
+        max_result_bytes: MIN_TOOL_RESULT_BYTES,
+        ..TurnLimits::default()
+    };
+
+    fixture
+        .run(&mut model, limits)
+        .expect("the turn continues instead of ending");
+
+    let message = fixture.last_tool_message();
+    assert!(message.len() <= MIN_TOOL_RESULT_BYTES, "{message}");
+    assert!(message.contains("output_too_large"), "{message}");
+    assert!(!message.contains("[call "), "the compact form: {message}");
+}
+
+#[test]
+fn a_result_limit_below_the_smallest_is_rejected() {
+    let mut fixture = Fixture::new();
+    let limits = TurnLimits {
+        max_result_bytes: MIN_TOOL_RESULT_BYTES - 1,
+        ..TurnLimits::default()
+    };
+    let journal = fixture.journal.as_mut().expect("journal is open");
+    assert!(matches!(
+        TurnRuntime::new(journal, &fixture.data, fixture.workspace_id, limits),
+        Err(TurnError::InvalidLimits)
+    ));
 }
 
 #[test]

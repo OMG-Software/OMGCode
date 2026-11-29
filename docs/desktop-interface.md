@@ -1423,7 +1423,13 @@ waits. The window shows:
   clearing a box sends the whole new set through
   `settings_set_granted_folder_access`; Rust confirms natively when the set
   gains an operation and applies a set that only loses operations at once,
-  and a set with nothing ticked is not sent. **Remove** calls
+  and a set with nothing ticked is not sent. The model's file-write tools read
+  a file before they change it, so ticking **Write** also ticks **Read**, and
+  clearing **Read** clears **Write** unless **Execute** is ticked, where a
+  command can still change the folder; the add control follows the same rule.
+  Flags equal to the recorded ones are still sent, so core can finish a native
+  change that an earlier failure left undone; no dialog opens for them.
+  **Remove** calls
   `settings_remove_granted_folder` with no dialog. Below the list, three
   checkboxes (Read ticked at first, kept while the window is open) and
   **Choose folder…** call `settings_add_granted_folder`; the button is

@@ -39,7 +39,6 @@ use uuid::Uuid;
 
 use super::DesktopService;
 use super::error::DesktopError;
-use super::settings::overview_of;
 use super::settings_changes::{
     AlsoWithdrawn, ChangeGuard, Confirmation, FolderPurpose, SettingsPrompt, check_revision,
     confirm, shown,
@@ -271,7 +270,8 @@ impl DesktopService {
     /// `omgcode workspace folder-set` does, with the revision the window read.
     /// Ticking an operation is confirmed natively. Clearing operations
     /// applies without a dialog and stops the runs that held the access. Flags
-    /// equal to the recorded ones change nothing.
+    /// equal to the recorded ones record nothing, open no dialog, and finish a
+    /// native change that a failure left undone.
     ///
     /// # Errors
     ///
@@ -293,9 +293,10 @@ impl DesktopService {
             let store = self.inner.open_or_create_control()?;
             check_revision(&store, request.revision)?;
             let grant = find_grant(&store, request.grant_id)?;
-            if grant.access() == access {
-                return Ok(overview_of(&self.inner, store));
-            }
+            // Flags equal to the recorded ones still go to core: it records
+            // nothing when the sandbox's grant already matches, and finishes a
+            // native change that an earlier failure left undone. Nothing
+            // widens then, so no dialog opens.
             let confirmation = (!access.is_within(grant.access())).then(|| {
                 widen_confirmation(
                     &workspace_folder_of(&store, &grant),

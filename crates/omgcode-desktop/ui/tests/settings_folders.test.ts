@@ -190,8 +190,10 @@ describe("granted folders in the settings window", () => {
   it("sends the flags and the revision to add, and never a path or a name", async () => {
     await start(() => overview([]), {
       settings_add_granted_folder: () =>
-        overview([folder(G1, "docs", { write: true })], { revision: 4 }),
+        overview([folder(G1, "docs", { write: true, execute: true })], { revision: 4 }),
     });
+    // Write without Read is kept only with Execute, where a command can still change the folder.
+    tick(EXECUTE_NEXT, true);
     tick(WRITE_NEXT, true);
     tick(NEXT, false);
     buttonByText(root, ADD_FOLDER_LABEL).click();
@@ -203,7 +205,7 @@ describe("granted folders in the settings window", () => {
       workspace_id: A,
       read: false,
       write: true,
-      execute: false,
+      execute: true,
     });
     expect(root.querySelectorAll(".granted-folder")).toHaveLength(1);
   });
@@ -244,6 +246,58 @@ describe("granted folders in the settings window", () => {
       { revision: 3, grant_id: G1, read: true, write: true, execute: true },
       { revision: 4, grant_id: G1, read: true, write: false, execute: false },
     ]);
+  });
+
+  it("ticks Read with Write on a folder, because every write reads first", async () => {
+    await start(() => overview([folder(G1, "docs", { read: false, execute: true })]), {
+      settings_set_granted_folder_access: () => overview([folder(G1, "docs")], { revision: 4 }),
+    });
+    tick("Write docs", true);
+    await settle();
+    expect(ipc.callsTo("settings_set_granted_folder_access").map((call) => call.args)).toEqual([
+      { revision: 3, grant_id: G1, read: true, write: true, execute: true },
+    ]);
+  });
+
+  it("clears Write with Read unless Execute is ticked", async () => {
+    await start(
+      () =>
+        overview([
+          folder(G1, "docs", { write: true }),
+          folder(G2, "tools", { write: true, execute: true }),
+        ]),
+      {
+        settings_set_granted_folder_access: () => overview([folder(G1, "docs")], { revision: 4 }),
+      },
+    );
+    tick("Read docs", false);
+    await settle();
+    tick("Read tools", false);
+    await settle();
+    expect(ipc.callsTo("settings_set_granted_folder_access").map((call) => call.args)).toEqual([
+      // Nothing is left ticked, so that one is not sent; this is the second folder.
+      { revision: 3, grant_id: G2, read: false, write: true, execute: true },
+    ]);
+  });
+
+  it("keeps the add control's boxes in step: Write ticks Read, and clearing Read clears Write", async () => {
+    await start(() => overview([]));
+    tick(WRITE_NEXT, true);
+    expect(box(NEXT).checked).toBe(true);
+    expect(box(WRITE_NEXT).checked).toBe(true);
+    tick(NEXT, false);
+    expect(box(WRITE_NEXT).checked).toBe(false);
+    tick(EXECUTE_NEXT, true);
+    tick(WRITE_NEXT, true);
+    tick(NEXT, false);
+    expect(box(WRITE_NEXT).checked).toBe(true);
+    expect(box(EXECUTE_NEXT).checked).toBe(true);
+  });
+
+  it("says in its help that Write needs Read", async () => {
+    await start(() => overview([]));
+    expect(GRANTED_FOLDERS_HELP).toContain("needs Read too");
+    expect(root.textContent).toContain(GRANTED_FOLDERS_HELP);
   });
 
   it("does not send a set with nothing ticked, and draws the folder as it was", async () => {

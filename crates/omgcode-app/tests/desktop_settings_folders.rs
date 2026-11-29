@@ -701,6 +701,45 @@ fn widening_a_folder_confirms_and_declining_changes_nothing() {
     );
 }
 
+/// The same flags reach core, which finishes a native change that a failure
+/// left undone, and no dialog opens because nothing widens. On Windows an
+/// `execute` folder has a container grant; here it is lost behind the
+/// folder's back and the same request restores it.
+#[cfg(windows)]
+#[test]
+fn the_same_flags_repair_a_container_grant_that_is_missing() {
+    let fixture = Fixture::new();
+    let (workspace, _project) = with_workspace(&fixture);
+    let folder = outside(&fixture, "tools");
+    let service = service(&fixture.data);
+    let id = grant(
+        &service,
+        &fixture.data,
+        workspace,
+        &folder,
+        (true, false, true),
+    );
+    {
+        let mut store = open(&fixture.data);
+        let grant_id = store.container_grants()[0].grant().id();
+        store.revoke_container_grant(grant_id).expect("revoked");
+        assert!(store.container_grants().is_empty());
+    }
+    // No answer is scripted: any dialog would fail the test.
+    let silent = ScriptedPrompt::new();
+
+    let revision = current_revision(&fixture.data);
+    service
+        .settings_set_granted_folder_access(set(revision, id, true, false, true), &silent)
+        .expect("the same flags repair it");
+
+    assert_eq!(open(&fixture.data).container_grants().len(), 1);
+    service
+        .settings_remove_granted_folder(remove(current_revision(&fixture.data), id))
+        .expect("remove");
+    assert!(open(&fixture.data).container_grants().is_empty());
+}
+
 #[test]
 fn narrowing_removal_and_an_unchanged_set_open_no_dialog() {
     let fixture = Fixture::new();

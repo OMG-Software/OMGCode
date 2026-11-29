@@ -97,6 +97,10 @@ pub const DEFAULT_MAX_TOOL_CALLS: usize = 128;
 pub const MAX_TOOL_ROUNDS: usize = MAX_TOOL_CALLS + 1;
 /// Maximum bytes in one source-labelled tool message.
 pub const MAX_TOOL_RESULT_BYTES: usize = MAX_MESSAGE_BYTES;
+/// Smallest tool message limit a turn accepts. Below it even the compact fixed
+/// form of a refusal, [`compact_error`], might not fit, and a refusal that
+/// cannot be told would end the turn instead of letting the model recover.
+pub const MIN_TOOL_RESULT_BYTES: usize = 128;
 /// Most bytes of text one read call can ask for. A call returns fewer when the
 /// result would not fit in one tool message, and a longer file is read in
 /// slices (ADR-0114).
@@ -1333,7 +1337,7 @@ impl TurnLimits {
         if !(1..=MAX_TOOL_ROUNDS).contains(&self.max_rounds)
             || !(1..=MAX_TOOL_CALLS_PER_ROUND).contains(&self.max_calls_per_round)
             || !(1..=MAX_TOOL_CALLS).contains(&self.max_tool_calls)
-            || !(1..=MAX_TOOL_RESULT_BYTES).contains(&self.max_result_bytes)
+            || !(MIN_TOOL_RESULT_BYTES..=MAX_TOOL_RESULT_BYTES).contains(&self.max_result_bytes)
             || self.max_total_tool_bytes < u64::try_from(self.max_result_bytes).unwrap_or(u64::MAX)
             || self.max_total_tool_bytes > MAX_TOTAL_TOOL_BYTES
             || self.deadline > MAX_TURN_DEADLINE
@@ -1993,8 +1997,19 @@ impl<'a> TurnRuntime<'a> {
                 }
                 let message_limit = self.limits.max_result_bytes.min(MAX_MESSAGE_BYTES);
                 if execution.text.len() > message_limit {
-                    let error = TurnError::Limit(TurnLimit::ResultBytes);
-                    return Err(self.abort_for(request_id, error));
+                    // A refusal or failure can always be told briefly, so a small
+                    // limit that the standard labelled error does not fit leaves
+                    // the model a recoverable result. Anything else that does not
+                    // fit ends the turn.
+                    match execution.code {
+                        Some(code) if compact_error(code).len() <= message_limit => {
+                            execution.text = compact_error(code);
+                        }
+                        _ => {
+                            let error = TurnError::Limit(TurnLimit::ResultBytes);
+                            return Err(self.abort_for(request_id, error));
+                        }
+                    }
                 }
                 let text_bytes = match u64::try_from(execution.text.len()) {
                     Ok(bytes) => bytes,
@@ -5612,6 +5627,14 @@ fn labelled_result(call: &ToolCall, body: &str) -> String {
         "Tool result [call {}; source core_observed; untrusted workspace data]:\n{body}",
         call.call_id
     )
+}
+
+/// The shortest source-labelled form of a tool error: the label and the code.
+/// It stands in for [`labelled_error`] when the selected limit is too small
+/// for that, and always fits [`MIN_TOOL_RESULT_BYTES`] because every code is a
+/// short fixed word.
+fn compact_error(code: &str) -> String {
+    format!("Tool error [source core_observed]: {code}")
 }
 
 /// Label a tool error without including host paths or provider text.
