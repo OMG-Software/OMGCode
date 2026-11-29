@@ -197,6 +197,11 @@ fn result_folders(text: &str) -> ResultFolders {
     let Some((label, body)) = text.split_once("]:\n") else {
         return ResultFolders::None;
     };
+    // Web results can contain arbitrary page text, including JSON. Only a
+    // result labelled by the workspace tools can supply folder provenance.
+    if !label.ends_with("; source core_observed; untrusted workspace data") {
+        return ResultFolders::None;
+    }
     let Ok(value) = serde_json::from_str::<Value>(body) else {
         return if label.starts_with("Tool result [call ") {
             ResultFolders::Unverifiable

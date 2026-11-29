@@ -72,7 +72,8 @@ Changes are recorded here before a release version is assigned.
   authorize old results. Command results record the external folder grants
   available when the sandbox started. Saved command output also requires
   those grants to retain `execute`. Each model request rechecks its folder
-  access. File reads check the whole file for the configured server token
+  access. Only core workspace results supply folder IDs for these checks.
+  File reads check the whole file for the configured server token
   before any slice. A protected file can return a redacted whole-file result
   if it fits. Replay restores the call ID on compact errors. The
   request estimate for tool definitions stays 11 KiB and adds exactly the bytes
