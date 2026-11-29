@@ -89,7 +89,8 @@ Facts established before the decision, on 2026-11-29:
 - **Raise a saved 120 to 300 on load.** Rejected for the reason in decision 5.
 - **A larger default, or no deadline.** The deadline is also the operator's
   limit on a runaway turn, and 3600 seconds stays available. Five minutes
-  covers a multi-step plan turn without making the limit nominal.
+  gives a multi-step turn more room than two without making the limit
+  nominal, but it does not guarantee that a long plan turn fits.
 - **A separate setting for tool turns.** The existing setting already is the
   timeout of tool-enabled turns; a second one would split a limit that the
   turn checks once.
