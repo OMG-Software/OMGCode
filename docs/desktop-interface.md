@@ -67,7 +67,8 @@ merged to `main` at the time of writing):
   the development root, workspace registrations, all six workspace
   preferences, and package cache roots. Rust opens a native folder dialog for
   every folder and a native confirmation before every change that widens
-  access. The settings store is created empty the first time the window
+  access, except a workspace's preferences, which need none since 0.77.0
+  (ADR-0115). The settings store is created empty the first time the window
   reads it, so no CLI command is needed first.
 - Since version 0.42.0 (ADR-0062), Enter sends the composer's message and
   Shift+Enter adds a newline. An **Enter to send** chat preference, on by
@@ -357,7 +358,7 @@ their registered identifier, and approvals by identifier.
 | `settings_set_workspace_instructions` | settings | Replace one registered workspace's custom instructions; empty removes them; no dialog (ADR-0080) |
 | `settings_choose_root` | settings | Choose the development root in a native folder dialog, after a native confirmation |
 | `settings_register_workspace` | settings | Register a folder below the root, chosen in a native dialog, after a native confirmation; on Windows the confirmation also says the workspace's sandbox gets read and write on the folder, which registering grants (ADR-0107) |
-| `settings_set_permissions` | settings | Set one workspace's preferences and per-tool write limits; widening any needs a native confirmation |
+| `settings_set_permissions` | settings | Set one workspace's preferences and per-tool write limits; no confirmation, in either direction (ADR-0115) |
 | `settings_choose_package_cache` | settings | Choose one workspace's package cache root in a native dialog, after a native confirmation |
 | `settings_clear_package_cache` | settings | Clear one workspace's package cache root; files stay in place |
 | `settings_add_web_fetch_host` | settings | Add one host pattern to a workspace's `web_fetch` allowlist after a native confirmation that names the folder and the canonical pattern (ADR-0098) |
@@ -1391,8 +1392,8 @@ waits. The window shows:
   **Set all** is one more Deny, Prompt, or Allow control named "All file-write
   tools" (since 0.57.0, ADR-0090). Choosing a state sends the whole
   preference set once with all six limits at that state and `write`
-  unchanged, so a widening change shows one native confirmation that names
-  each widened limit. It marks a state only while all six limits share it,
+  unchanged, and since 0.77.0 it shows no confirmation (ADR-0115). It marks
+  a state only while all six limits share it,
   and none while they differ. Under Execute, **Toolchain profiles**
   (ADR-0107) has one switch per recorded profile of this platform, named
   "Use NAME in this workspace" and on while the profile is assigned, with
@@ -1694,13 +1695,12 @@ takes a path. Each returns the new overview.
   command exists, so no webview can open, answer, or read a dialog.
 - **Widening needs a native confirmation.** These changes are applied only
   after the operator answers Yes in a native message box: setting the root,
-  registering a workspace, widening any preference or tool limit, and
-  choosing a package cache root. A state widens when it moves towards Allow:
-  from Deny to Prompt or Allow, or from Prompt to Allow. The service composes
-  the text from fixed words and display-safe values. It names each widened
-  preference with its old and new states, what it allows, and whether model
-  calls will ask first or run without asking. Narrowing and clearing a cache
-  root show no dialog.
+  registering a workspace, and choosing a package cache root. The service
+  composes the text from fixed words and display-safe values. Clearing a cache
+  root shows no dialog. Setting a workspace's preferences and per-tool write
+  limits shows none either, in either direction, since 0.77.0
+  (ADR-0115): the service method takes no prompt, so no dialog can open on
+  that path, and a model call at `prompt` still needs its own trusted approval.
 - **No lock while the operator decides.** The service checks the revision,
   releases the store, shows the dialogs, and then reopens the store and
   applies the change with the same revision. A change made meanwhile, for

@@ -88,13 +88,13 @@ pub async fn settings_register_workspace(
     .await
 }
 
-/// `settings` only. Sets one workspace's complete preference set. Turning any
-/// preference on first needs a native confirmation.
+/// `settings` only. Sets one workspace's complete preference set. It shows no
+/// dialog, whichever way a preference moves (ADR-0115).
 ///
 /// # Errors
 ///
 /// `forbidden_window`, or the service's error (`unknown_workspace`,
-/// `cancelled`, `runs_not_stopped`).
+/// `runs_not_stopped`).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn settings_set_permissions(
     webview: Webview,
@@ -104,14 +104,13 @@ pub async fn settings_set_permissions(
     permissions: PermissionFlags,
 ) -> Result<SettingsOverview, CommandError> {
     authorize(Command::SettingsSetPermissions, webview.label())?;
-    let prompt = NativePrompt::new(webview.window());
     let request = PermissionsChangeRequest {
         workspace_id,
         revision,
         permissions,
     };
     blocking(&state, move |service| {
-        service.settings_set_permissions(request, &prompt)
+        service.settings_set_permissions(request)
     })
     .await
 }

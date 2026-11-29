@@ -183,9 +183,8 @@ function sharedToolState(tools: WriteToolAccess): Access | null {
 
 /**
  * One control that sets every file-write tool limit to the same state. It sends the whole
- * preference set once, so Rust shows one confirmation naming each limit the change widens. It
- * shows no state as chosen while the limits differ. Like each tool's own limit, it only narrows
- * Write and never changes Write itself.
+ * preference set once, with no confirmation (ADR-0115). It shows no state as chosen while the
+ * limits differ. Like each tool's own limit, it only narrows Write and never changes Write itself.
  */
 function allToolLimits(workspace: WorkspaceSettingsView, ctx: SectionContext): HTMLElement {
   return el(
