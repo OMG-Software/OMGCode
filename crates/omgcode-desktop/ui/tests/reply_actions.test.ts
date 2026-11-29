@@ -16,7 +16,14 @@ import {
 import { COPY_FEEDBACK_MS } from "../src/main/clipboard";
 import { renderMarkdown } from "../src/main/markdown";
 import { plainText } from "../src/main/plain_text";
-import { createLiveEntry, entryContexts, renderEntry, replyLabel } from "../src/main/transcript";
+import { toolCallMarkdown, toolCallText } from "../src/main/tool_call_text";
+import {
+  createLiveEntry,
+  entryContexts,
+  renderEntry,
+  renderToolGroup,
+  replyLabel,
+} from "../src/main/transcript";
 import mainCss from "../src/styles/main.css?raw";
 import {
   installFakeIpc,
@@ -173,7 +180,7 @@ describe("reply actions", () => {
   const SOURCE =
     "Run `server.py`:\n\n```bash\npython3 server.py\n```\n\n- **one**\n- [docs](https://x.example)";
 
-  it("appear only on assistant replies, outside the image", () => {
+  it("appear on assistant replies, outside the image", () => {
     const node = renderEntry(reply(1, SOURCE), { model: "m" });
     const row = node.querySelector(".reply-actions");
     expect(row?.getAttribute("data-capture")).toBe("skip");
@@ -186,7 +193,9 @@ describe("reply actions", () => {
       expect(button.title).toBe(nameOf(button));
       expect(button.classList.contains("icon-button")).toBe(true);
     }
-    expect(renderEntry(userMessage(2, "hi")).querySelector(".reply-actions")).toBeNull();
+    // The reply's row is named for replies; a prompt and a tool call have their own (below).
+    expect(row?.getAttribute("aria-label")).toBe("Reply actions");
+    // A reply that is still generating has no recorded text to copy.
     expect(createLiveEntry("m").element.querySelector(".reply-actions")).toBeNull();
   });
 
@@ -601,5 +610,249 @@ describe("copy image", () => {
     const button = actionButton(node, "Copy image");
     button.click();
     await vi.waitFor(() => expect(nameOf(button)).toBe("Copy failed"));
+  });
+});
+
+describe("prompt and tool call actions", () => {
+  type Request = Extract<TranscriptEntry, { kind: "tool_requested" }>;
+  type Result = Extract<TranscriptEntry, { kind: "tool_completed" }>;
+  type Output = Extract<TranscriptEntry, { kind: "message" }>;
+
+  const REQUEST: Request = {
+    seq: 2,
+    timestamp: at,
+    kind: "tool_requested",
+    request_id: "r",
+    call_id: "c",
+    tool: "workspace_read_file",
+    arguments: '{"path":"src/lib.rs"}',
+  };
+  const RESULT: Result = {
+    seq: 3,
+    timestamp: at,
+    kind: "tool_completed",
+    request_id: "r",
+    call_id: "c",
+    outcome: "succeeded",
+    code: null,
+    output_bytes: 13,
+  };
+  const OUTPUT: Output = {
+    seq: 4,
+    timestamp: at,
+    kind: "message",
+    role: "tool",
+    source: "tool",
+    text: "fn main() {}\n",
+    call_id: "c",
+  };
+  const PARTS = { request: REQUEST, result: RESULT, output: OUTPUT };
+
+  function callCard(): HTMLElement {
+    const group = renderToolGroup([REQUEST, RESULT, OUTPUT]);
+    return group.querySelector(".tool-call") as HTMLElement;
+  }
+
+  const NAMES = ["Copy Markdown", "Copy text", "Copy image"];
+
+  it("puts the three actions on your prompt, outside the image", () => {
+    const node = renderEntry(userMessage(2, "hi"));
+    const row = node.querySelector(".reply-actions");
+    expect(row?.getAttribute("aria-label")).toBe("Prompt actions");
+    expect(row?.getAttribute("data-capture")).toBe("skip");
+    const buttons = Array.from(node.querySelectorAll<HTMLButtonElement>(".reply-action"));
+    expect(buttons.map(nameOf)).toEqual(NAMES);
+    for (const button of buttons) {
+      expect(button.textContent).toBe("");
+      expect(button.querySelector("svg.icon")).not.toBeNull();
+      expect(button.title).toBe(nameOf(button));
+    }
+    // The row follows the text, so it is the last thing in the card.
+    expect(node.lastElementChild).toBe(row);
+  });
+
+  it("copies your prompt as typed, with overrides as their visible markers", async () => {
+    const writes: string[] = [];
+    stubClipboard({ writeText: async (value: string) => void writes.push(value) });
+    const text = `line one\nline two ${RLO}x`;
+    const node = renderEntry(userMessage(1, text));
+    for (const name of ["Copy Markdown", "Copy text"]) {
+      const button = actionButton(node, name);
+      button.click();
+      await vi.waitFor(() => expect(nameOf(button)).toBe("Copied"));
+    }
+    // A prompt is not rendered as Markdown, so both copies are the text shown.
+    const shown = text.replace(RLO, "[U+202E]");
+    expect(writes).toEqual([shown, shown]);
+  });
+
+  it("reports a refused write on a prompt and restores the label", async () => {
+    vi.useFakeTimers();
+    stubClipboard({ writeText: () => Promise.reject(new Error("denied")) });
+    const button = actionButton(renderEntry(userMessage(1, "x")), "Copy text");
+    button.click();
+    await vi.waitFor(() => expect(nameOf(button)).toBe("Copy failed"));
+    vi.advanceTimersByTime(COPY_FEEDBACK_MS);
+    expect(nameOf(button)).toBe("Copy text");
+  });
+
+  it("puts the three actions at the end of a tool call card, not in its summary", () => {
+    const card = callCard();
+    const row = card.querySelector(":scope > .reply-actions");
+    expect(row?.getAttribute("aria-label")).toBe("Tool call actions");
+    expect(row?.getAttribute("data-capture")).toBe("skip");
+    expect(Array.from(row?.querySelectorAll("button") ?? []).map(nameOf)).toEqual(NAMES);
+    expect(card.lastElementChild).toBe(row);
+    expect(card.querySelector("summary button, summary .reply-actions")).toBeNull();
+  });
+
+  it("gives each call its own row and the outer card none", () => {
+    const group = renderToolGroup([
+      REQUEST,
+      RESULT,
+      OUTPUT,
+      { ...REQUEST, seq: 5, call_id: "d" },
+      { ...RESULT, seq: 6, call_id: "d" },
+      { ...OUTPUT, seq: 7, call_id: "d" },
+    ]);
+    expect(group.querySelectorAll(".tool-call > .reply-actions")).toHaveLength(2);
+    expect(group.querySelectorAll(".reply-actions")).toHaveLength(2);
+    expect(group.querySelector(":scope > summary .reply-actions")).toBeNull();
+  });
+
+  it("gives a request shown alone the same actions", () => {
+    const node = renderEntry(REQUEST);
+    expect(Array.from(node.querySelectorAll(".reply-action")).map(nameOf)).toEqual(NAMES);
+  });
+
+  it("copies a tool call as Markdown and as text", async () => {
+    const writes: string[] = [];
+    stubClipboard({ writeText: async (value: string) => void writes.push(value) });
+    const card = callCard();
+    for (const name of ["Copy Markdown", "Copy text"]) {
+      const button = actionButton(card, name);
+      button.click();
+      await vi.waitFor(() => expect(nameOf(button)).toBe("Copied"));
+    }
+    expect(writes).toEqual([toolCallMarkdown(PARTS), toolCallText(PARTS)]);
+    expect(writes[0]).toContain("### Tool call: workspace_read_file");
+    expect(writes[0]).toContain("fn main() {}");
+    expect(writes[1]).toContain('workspace_read_file\n{"path":"src/lib.rs"}');
+  });
+
+  it("copies hostile call text as inert text with overrides made visible", async () => {
+    const writes: string[] = [];
+    stubClipboard({ writeText: async (value: string) => void writes.push(value) });
+    const hostile = `<img src=x onerror=alert(1)> ${RLO}gpj`;
+    const group = renderToolGroup([REQUEST, RESULT, { ...OUTPUT, text: hostile }]);
+    const card = group.querySelector(".tool-call") as HTMLElement;
+    const button = actionButton(card, "Copy text");
+    button.click();
+    await vi.waitFor(() => expect(nameOf(button)).toBe("Copied"));
+    expect(writes[0]).toContain("<img src=x onerror=alert(1)> [U+202E]gpj");
+    expect(writes[0]).not.toContain(RLO);
+    expect(card.querySelector("img")).toBeNull();
+  });
+
+  it("copies a call whose request is on an earlier page from what is loaded", async () => {
+    const writes: string[] = [];
+    stubClipboard({ writeText: async (value: string) => void writes.push(value) });
+    const card = renderToolGroup([RESULT, OUTPUT]).querySelector(".tool-call") as HTMLElement;
+    const button = actionButton(card, "Copy Markdown");
+    button.click();
+    await vi.waitFor(() => expect(nameOf(button)).toBe("Copied"));
+    expect(writes).toEqual([toolCallMarkdown({ result: RESULT, output: OUTPUT })]);
+    expect(writes[0]).toMatch(/^### Tool call\n/);
+  });
+
+  // Each card must paint every word listed. For a call, the tool name is in its summary and
+  // `main()` is only in its output, so the image is shown to hold the output as well.
+  for (const [what, make, painted] of [
+    ["your prompt", () => renderEntry(userMessage(1, "Hello")), ["Hello"]],
+    ["a tool call", callCard, ["workspace_read_file", "main()"]],
+  ] as const) {
+    it(`paints ${what} into one PNG without its buttons`, async () => {
+      stubRangeRects();
+      const { context, calls } = recordingContext();
+      vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+        context as unknown as ReturnType<HTMLCanvasElement["getContext"]>,
+      );
+      const png = new Blob(["png"], { type: "image/png" });
+      vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => {
+        callback(png);
+      });
+      const items: Array<Record<string, Promise<Blob>>> = [];
+      class FakeItem {
+        constructor(readonly parts: Record<string, Promise<Blob>>) {
+          items.push(parts);
+        }
+      }
+      Object.defineProperty(globalThis, "ClipboardItem", { value: FakeItem, configurable: true });
+      stubClipboard({ write: async () => undefined, writeText: async () => undefined });
+
+      const node = make();
+      if (node instanceof HTMLDetailsElement) {
+        node.open = true;
+      }
+      document.body.append(node);
+      placeAt(node, 0, 0, 300, 80);
+      const button = actionButton(node, "Copy image");
+      button.click();
+      await vi.waitFor(() => expect(nameOf(button)).toBe("Copied"));
+      expect(items).toHaveLength(1);
+      await expect(items[0]?.["image/png"]).resolves.toBe(png);
+      for (const word of painted) {
+        expect(
+          calls.some((c) => c.startsWith(`fillText(${word},`)),
+          `${word} is painted`,
+        ).toBe(true);
+      }
+      expect(calls.some((c) => c.includes("Copy"))).toBe(false);
+      expect(node.classList.contains("capturing")).toBe(false);
+      node.remove();
+    });
+  }
+
+  /**
+   * A call's output is in a block that scrolls, and the painter clips such a block to its own box
+   * before it paints the text inside. Calling `fillText` is not enough: a block with an empty or
+   * wrong box would clip every glyph. So the clip is recorded and the text's coordinates checked
+   * against it.
+   */
+  describe("a call's output in the image", () => {
+    function paintCall(blockBox: [number, number, number, number]): string[] {
+      stubRangeRects();
+      const card = callCard() as HTMLDetailsElement;
+      card.open = true;
+      document.body.append(card);
+      const block = card.querySelector(".tool-output") as HTMLElement;
+      // The stylesheet is not loaded here, so give the block the overflow it has on screen.
+      block.style.overflow = "auto";
+      placeAt(card, 90, 0, 400, 200);
+      placeAt(block, ...blockBox);
+      const { context, calls } = recordingContext();
+      paintElement(context, card, { x: 90, y: 0 }, { runs: 1000 });
+      card.remove();
+      return calls;
+    }
+
+    it("is painted inside the clip of its block", () => {
+      // The block is x 0 to 300 and y 40 to 100 in the image; the stub puts text at y 50.
+      const calls = paintCall([90, 40, 300, 60]);
+      const clip = calls.indexOf("rect(0,40,300,60)");
+      expect(clip, "the block is clipped to its own box").toBeGreaterThan(-1);
+      expect(calls[clip + 1]).toBe("clip()");
+      const text = calls.findIndex((c, i) => i > clip && c.startsWith("fillText(main(),"));
+      expect(text, "the output is painted after the clip starts").toBeGreaterThan(clip);
+      const end = calls.findIndex((c, i) => i > clip && c === "restore()");
+      expect(text).toBeLessThan(end);
+      const match = /^fillText\(main\(\),([\d.]+),([\d.]+)\)$/.exec(calls[text] ?? "");
+      const x = Number(match?.[1]);
+      const y = Number(match?.[2]);
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThanOrEqual(300);
+      expect(y).toBeGreaterThanOrEqual(40);
+      expect(y).toBeLessThanOrEqual(100);
+    });
   });
 });

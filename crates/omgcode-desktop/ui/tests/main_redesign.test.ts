@@ -548,6 +548,15 @@ describe("transcript in the window", () => {
         code: null,
         output_bytes: 2,
       },
+      {
+        seq: 4,
+        timestamp: "2026-01-02T10:00:01Z",
+        kind: "message",
+        role: "tool",
+        source: "tool",
+        text: "[]",
+        call_id: "c",
+      },
     ];
     await start({
       session_tree: treeOf(s),
@@ -560,16 +569,22 @@ describe("transcript in the window", () => {
     await settle();
     expect(root.querySelectorAll(".tool-block")).toHaveLength(1);
     expect(root.querySelector(".tool-result")).toBeNull();
+    expect(root.querySelector(".tool-output")).toBeNull();
     buttonByText(root, "Load more").click();
     await settle();
+    // The call's request, its output, and its result, in the order its card shows them.
     const rows = Array.from(root.querySelectorAll<HTMLElement>(".transcript [data-seq]"));
-    expect(rows.map((row) => row.dataset.seq)).toEqual(["1", "2", "3"]);
+    expect(rows.map((row) => row.dataset.seq)).toEqual(["1", "2", "4", "3"]);
     expect(rows[1]?.classList.contains("tool-block")).toBe(true);
-    expect(rows[2]?.classList.contains("tool-result")).toBe(true);
-    // The two rows joined one card when the second page arrived.
+    expect(rows[3]?.classList.contains("tool-result")).toBe(true);
+    // The rows joined one call card, in one tool card, when the second page arrived.
     const cards = root.querySelectorAll(".transcript > .tool-group");
     expect(cards).toHaveLength(1);
-    expect(cards[0]?.querySelectorAll(".tool-block, .tool-result")).toHaveLength(2);
+    expect(cards[0]?.querySelectorAll(".tool-call")).toHaveLength(1);
+    const callCard = cards[0]?.querySelector(".tool-call");
+    expect(callCard?.querySelector(".tool-output")?.textContent).toBe("[]");
+    expect(callCard?.querySelector(".tool-result")).not.toBeNull();
+    expect(root.querySelectorAll(".bubble-tool")).toHaveLength(0);
   });
 
   it("keeps a turn's tool calls in one closed card between the prompt and the reply", async () => {
@@ -600,6 +615,15 @@ describe("transcript in the window", () => {
         seq: 5,
         timestamp: stamp,
         kind: "message",
+        role: "tool",
+        source: "tool",
+        text: "hello",
+        call_id: "c1",
+      },
+      {
+        seq: 6,
+        timestamp: stamp,
+        kind: "message",
         role: "assistant",
         source: "chat",
         text: "It says hello.",
@@ -624,10 +648,14 @@ describe("transcript in the window", () => {
     expect(card.querySelector("summary")?.textContent).toContain("1 tool call");
     expect(children[0]?.classList.contains("bubble-user")).toBe(true);
     expect(children[3]?.classList.contains("bubble-assistant")).toBe(true);
-    // Nothing of the tool activity sits outside the card.
+    // Nothing of the tool activity sits outside the card, and the output is inside it.
     expect(
       root.querySelectorAll(".transcript > .tool-block, .transcript > .tool-result"),
     ).toHaveLength(0);
+    expect(root.querySelectorAll(".bubble-tool")).toHaveLength(0);
+    expect(card.querySelector(".tool-call .tool-output")?.textContent).toBe("hello");
+    // The call is its own closed card inside the closed outer card.
+    expect((card.querySelector(".tool-call") as HTMLDetailsElement).open).toBe(false);
   });
 
   it("offers no inline waiting marker, since no per-session signal reaches this window", async () => {

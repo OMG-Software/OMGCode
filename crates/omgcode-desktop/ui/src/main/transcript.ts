@@ -6,6 +6,16 @@ import type { ChatPreview } from "./chat_runner";
 import { copyPng, copyText, iconFeedbackButton } from "./clipboard";
 import { renderMarkdown } from "./markdown";
 import { plainText } from "./plain_text";
+import {
+  type OutputEntry,
+  outcomeText,
+  type RequestEntry,
+  type ResultEntry,
+  resultText,
+  type ToolCallParts,
+  toolCallMarkdown,
+  toolCallText,
+} from "./tool_call_text";
 
 const ROLE_LABELS = { user: "You", assistant: "Assistant", tool: "Tool" } as const;
 
@@ -133,32 +143,31 @@ export function entryContexts(entries: readonly TranscriptEntry[]): EntryContext
 const REPLY_ACTION_CLASS = "icon-button reply-action";
 
 /**
- * The actions of a recorded reply (ADR-0068): copy its Markdown source, copy it as plain text,
- * and copy an image of the whole entry. Each writes to the clipboard only on a click; nothing
- * reads it. The row is left out of the image. The source is copied with the same visible markers
- * the screen shows in place of bidirectional overrides.
+ * The three copy actions of a card (ADR-0068, ADR-0117): copy its Markdown, copy it as plain text,
+ * and copy an image of the whole card. Each writes to the clipboard only on a click; nothing reads
+ * it. The row is left out of the image. `markdown` and `text` are read at the click, and both are
+ * copied with the same visible markers the screen shows in place of bidirectional overrides.
  */
-function replyActions(entry: MessageEntry, node: HTMLElement, body: HTMLElement): HTMLElement {
+function copyActions(
+  label: string,
+  node: HTMLElement,
+  markdown: () => string,
+  text: () => string,
+): HTMLElement {
   return el(
     "div",
     {
       class: "reply-actions",
-      attrs: { role: "group", "aria-label": "Reply actions", "data-capture": "skip" },
+      attrs: { role: "group", "aria-label": label, "data-capture": "skip" },
     },
     iconFeedbackButton(
       "markdown",
       "Copy Markdown",
       "Copied",
-      () => copyText(neutralise(entry.text)),
+      () => copyText(markdown()),
       REPLY_ACTION_CLASS,
     ),
-    iconFeedbackButton(
-      "copy",
-      "Copy text",
-      "Copied",
-      () => copyText(plainText(body)),
-      REPLY_ACTION_CLASS,
-    ),
+    iconFeedbackButton("copy", "Copy text", "Copied", () => copyText(text()), REPLY_ACTION_CLASS),
     iconFeedbackButton(
       "image",
       "Copy image",
@@ -166,6 +175,29 @@ function replyActions(entry: MessageEntry, node: HTMLElement, body: HTMLElement)
       () => copyPng(renderPng(node)),
       REPLY_ACTION_CLASS,
     ),
+  );
+}
+
+/** The actions of a recorded reply: its Markdown source, its rendered text, and an image. */
+function replyActions(entry: MessageEntry, node: HTMLElement, body: HTMLElement): HTMLElement {
+  return copyActions(
+    "Reply actions",
+    node,
+    () => neutralise(entry.text),
+    () => plainText(body),
+  );
+}
+
+/**
+ * The actions of your prompt. It is shown as typed, not as Markdown, so the first two copy the
+ * same text.
+ */
+function promptActions(entry: MessageEntry, node: HTMLElement, body: HTMLElement): HTMLElement {
+  return copyActions(
+    "Prompt actions",
+    node,
+    () => neutralise(entry.text),
+    () => plainText(body),
   );
 }
 
@@ -185,7 +217,12 @@ export function renderEntry(entry: TranscriptEntry, context?: EntryContext): HTM
       const node = entryShell(entry, `bubble bubble-${entry.role}`);
       const body = messageBody(entry);
       if (entry.role !== "assistant") {
-        append(node, head(ROLE_LABELS[entry.role], entry, entry.source), body);
+        append(
+          node,
+          head(ROLE_LABELS[entry.role], entry, entry.source),
+          body,
+          entry.role === "user" ? promptActions(entry, node, body) : null,
+        );
         return node;
       }
       append(
@@ -196,35 +233,13 @@ export function renderEntry(entry: TranscriptEntry, context?: EntryContext): HTM
       );
       return node;
     }
-    case "tool_requested": {
+    case "tool_requested":
       // A compact row: the tool name and a clamped one-line preview in the summary, the full
-      // arguments in the body that opens on demand.
-      const node = el("details", {
-        class: "entry tool-block",
-        attrs: { "data-seq": String(entry.seq) },
-      });
-      append(
-        node,
-        el(
-          "summary",
-          { class: "tool-summary" },
-          el("span", { class: "tool-label", text: "Tool request" }),
-          el("span", { class: "tool-name", text: entry.tool }),
-          el("span", { class: "tool-preview clamp-1", text: argumentPreview(entry.arguments) }),
-          el("span", { class: "entry-time", text: formatAbsolute(entry.timestamp) }),
-        ),
-        el("pre", { class: "tool-args", text: entry.arguments }),
-      );
-      return node;
-    }
-    case "tool_completed": {
-      const code = entry.code === null ? "" : ` (${entry.code})`;
-      return note(
-        entry,
-        `tool-result tool-${entry.outcome}`,
-        `Tool result: ${entry.outcome}${code}, ${entry.output_bytes} bytes of output`,
-      );
-    }
+      // arguments in the body that opens on demand. In a transcript the call's output and result
+      // join this card (`renderToolGroup`).
+      return renderToolCall({ request: entry });
+    case "tool_completed":
+      return note(entry, `tool-result tool-${entry.outcome}`, resultText(entry));
     case "turn_started":
       return noteLine(entry, "turn", "Turn started");
     case "turn_completed":
@@ -269,10 +284,72 @@ function assertNever(value: never): never {
   throw new Error(`Unhandled transcript entry: ${JSON.stringify(value)}`);
 }
 
-type ToolEntry = Extract<TranscriptEntry, { kind: "tool_requested" | "tool_completed" }>;
+type ToolEntry = RequestEntry | ResultEntry | OutputEntry;
+
+/** The text a tool returned: the journal records it as a message whose role is "tool". */
+function isToolOutput(entry: TranscriptEntry): entry is OutputEntry {
+  return entry.kind === "message" && entry.role === "tool";
+}
 
 function isToolEntry(entry: TranscriptEntry): entry is ToolEntry {
-  return entry.kind === "tool_requested" || entry.kind === "tool_completed";
+  return entry.kind === "tool_requested" || entry.kind === "tool_completed" || isToolOutput(entry);
+}
+
+/** What a tool returned, as text in a block that scrolls. It is untrusted and never parsed. */
+function toolOutput(entry: OutputEntry): HTMLElement {
+  return el(
+    "div",
+    { class: "entry tool-part", attrs: { "data-seq": String(entry.seq) } },
+    el("div", { class: "tool-part-label", text: "Output" }),
+    el("pre", { class: "tool-args tool-output", text: entry.text }),
+  );
+}
+
+/**
+ * One tool call as a closed card (ADR-0116). The summary shows the tool, a one-line preview of its
+ * arguments, and the outcome; opening it shows the full arguments, the output the model saw, and
+ * the result, then the copy actions (ADR-0117), which are in the body so a click on the summary
+ * only opens the card. The card carries the request's sequence number, or the first part's when
+ * the request is on an earlier page, and each other part keeps its own so a search hit can find it.
+ */
+function renderToolCall(parts: ToolCallParts): HTMLElement {
+  const first = parts.request ?? parts.result ?? parts.output;
+  const node = el("details", {
+    class: "entry tool-block tool-call",
+    attrs: first === undefined ? {} : { "data-seq": String(first.seq) },
+  });
+  const { request, result, output } = parts;
+  append(
+    node,
+    el(
+      "summary",
+      { class: "tool-summary" },
+      el("span", {
+        class: "tool-label",
+        text: request === undefined ? "Tool call" : "Tool request",
+      }),
+      request === undefined ? null : el("span", { class: "tool-name", text: request.tool }),
+      request === undefined
+        ? null
+        : el("span", { class: "tool-preview clamp-1", text: argumentPreview(request.arguments) }),
+      result === undefined
+        ? null
+        : el("span", { class: `tool-outcome tool-${result.outcome}`, text: outcomeText(result) }),
+      first === undefined
+        ? null
+        : el("span", { class: "entry-time", text: formatAbsolute(first.timestamp) }),
+    ),
+    request === undefined ? null : el("pre", { class: "tool-args", text: request.arguments }),
+    output === undefined ? null : toolOutput(output),
+    result === undefined ? null : renderEntry(result),
+    copyActions(
+      "Tool call actions",
+      node,
+      () => toolCallMarkdown(parts),
+      () => toolCallText(parts),
+    ),
+  );
+  return node;
 }
 
 /** One item of the transcript as shown: a single entry, or a run of tool activity in one card. */
@@ -281,12 +358,13 @@ export type EntryItem =
   | { kind: "tools"; start: number; end: number };
 
 /**
- * Splits entries into display items. A run starts at a tool request or result and continues
- * through further tool entries and the request manifests between them, so one stretch of tool
- * activity is one card. It ends at the last tool entry before anything else, such as a message.
- * A manifest after that last tool entry stays outside: it belongs to the request that produces
- * the next reply. Order is never changed. A run that begins with a result, because its request is
- * on an earlier page, is still a card.
+ * Splits entries into display items. A tool entry is a request, a result, or the output a tool
+ * returned (a message whose role is "tool"). A run starts at a tool entry and continues through
+ * further tool entries and the request manifests between them, so one stretch of tool activity is
+ * one card. It ends at the last tool entry before anything else, such as a message from the
+ * assistant or the operator. A manifest after that last tool entry stays outside: it belongs to the
+ * request that produces the next reply. Order is never changed. A run that begins with a result or
+ * an output, because its request is on an earlier page, is still a card.
  */
 export function groupEntries(entries: readonly TranscriptEntry[]): EntryItem[] {
   const items: EntryItem[] = [];
@@ -319,27 +397,68 @@ export function groupEntries(entries: readonly TranscriptEntry[]): EntryItem[] {
 /** The most tool names the card's summary lists before it counts the rest. */
 export const GROUP_NAME_LIMIT = 4;
 
+/** One place in a card's body: a whole tool call, or an entry that is not part of one. */
+type BodyItem =
+  | { kind: "call"; parts: ToolCallParts }
+  | { kind: "entry"; entry: TranscriptEntry; context: EntryContext | undefined };
+
+function addPart(parts: ToolCallParts, entry: ToolEntry): void {
+  if (entry.kind === "tool_requested") {
+    parts.request = entry;
+  } else if (entry.kind === "tool_completed") {
+    parts.result = entry;
+  } else {
+    parts.output = entry;
+  }
+}
+
 /**
- * One collapsed card for a run of tool activity (ADR-0112). Its summary says how many calls ran,
- * which tools they were, and whether any failed or were denied, so the card can stay closed
- * without hiding a problem. Each call keeps its own row inside, built by `renderEntry`. Every
- * string is untrusted and shown as text.
+ * Orders a run's body. The entries of one call, found by call identifier wherever they sit, become
+ * one item at the place of the call's first entry; every other entry, such as a request manifest,
+ * stays where it was. An output with no call identifier is a call of its own.
+ */
+function bodyItems(
+  entries: readonly TranscriptEntry[],
+  contexts: readonly EntryContext[],
+): BodyItem[] {
+  const calls = new Map<string, ToolCallParts>();
+  const items: BodyItem[] = [];
+  entries.forEach((entry, index) => {
+    if (!isToolEntry(entry)) {
+      items.push({ kind: "entry", entry, context: contexts[index] });
+      return;
+    }
+    const key = entry.call_id === null ? `seq:${entry.seq}` : `call:${entry.call_id}`;
+    let parts = calls.get(key);
+    if (parts === undefined) {
+      parts = {};
+      calls.set(key, parts);
+      items.push({ kind: "call", parts });
+    }
+    addPart(parts, entry);
+  });
+  return items;
+}
+
+/**
+ * One collapsed card for a run of tool activity (ADR-0112, ADR-0116). Its summary says how many
+ * calls ran, which tools they were, and whether any failed or were denied, so the card can stay
+ * closed without hiding a problem. Inside, each call is its own closed card holding the call's
+ * arguments, output, and result (`renderToolCall`); a request manifest between calls stays a thin
+ * line. Every string is untrusted and shown as text.
  */
 export function renderToolGroup(
   entries: readonly TranscriptEntry[],
   contexts: readonly EntryContext[] = [],
 ): HTMLElement {
-  const requests = entries.filter(
-    (entry): entry is Extract<TranscriptEntry, { kind: "tool_requested" }> =>
-      entry.kind === "tool_requested",
-  );
-  const results = entries.filter(
-    (entry): entry is Extract<TranscriptEntry, { kind: "tool_completed" }> =>
-      entry.kind === "tool_completed",
-  );
-  const problems = results.filter((entry) => entry.outcome !== "succeeded").length;
-  const calls = requests.length > 0 ? requests.length : results.length;
-  const names = [...new Set(requests.map((entry) => entry.tool))];
+  const items = bodyItems(entries, contexts);
+  const calls = items.flatMap((item) => (item.kind === "call" ? [item.parts] : []));
+  const problems = calls.filter(
+    (parts) => parts.result !== undefined && parts.result.outcome !== "succeeded",
+  ).length;
+  const names = [
+    ...new Set(calls.flatMap((parts) => (parts.request === undefined ? [] : [parts.request.tool]))),
+  ];
   const listed = names.slice(0, GROUP_NAME_LIMIT).join(", ");
   const more = names.length > GROUP_NAME_LIMIT ? `, +${names.length - GROUP_NAME_LIMIT} more` : "";
   const stamp = entries[0]?.timestamp;
@@ -351,7 +470,7 @@ export function renderToolGroup(
       { class: "tool-summary tool-group-summary" },
       el("span", {
         class: "tool-label",
-        text: calls === 1 ? "1 tool call" : `${calls} tool calls`,
+        text: calls.length === 1 ? "1 tool call" : `${calls.length} tool calls`,
       }),
       el("span", { class: "tool-preview clamp-1", text: `${listed}${more}` }),
       problems === 0
@@ -362,7 +481,9 @@ export function renderToolGroup(
     el(
       "div",
       { class: "tool-group-body" },
-      ...entries.map((entry, index) => renderEntry(entry, contexts[index])),
+      ...items.map((item) =>
+        item.kind === "call" ? renderToolCall(item.parts) : renderEntry(item.entry, item.context),
+      ),
     ),
   );
   return node;
