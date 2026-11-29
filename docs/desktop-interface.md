@@ -67,7 +67,8 @@ merged to `main` at the time of writing):
   the development root, workspace registrations, all six workspace
   preferences, and package cache roots. Rust opens a native folder dialog for
   every folder and a native confirmation before every change that widens
-  access. The settings store is created empty the first time the window
+  access, except a workspace's preferences, which need none since 0.77.0
+  (ADR-0115). The settings store is created empty the first time the window
   reads it, so no CLI command is needed first.
 - Since version 0.42.0 (ADR-0062), Enter sends the composer's message and
   Shift+Enter adds a newline. An **Enter to send** chat preference, on by
@@ -357,7 +358,7 @@ their registered identifier, and approvals by identifier.
 | `settings_set_workspace_instructions` | settings | Replace one registered workspace's custom instructions; empty removes them; no dialog (ADR-0080) |
 | `settings_choose_root` | settings | Choose the development root in a native folder dialog, after a native confirmation |
 | `settings_register_workspace` | settings | Register a folder below the root, chosen in a native dialog, after a native confirmation; on Windows the confirmation also says the workspace's sandbox gets read and write on the folder, which registering grants (ADR-0107) |
-| `settings_set_permissions` | settings | Set one workspace's preferences and per-tool write limits; widening any needs a native confirmation |
+| `settings_set_permissions` | settings | Set one workspace's preferences and per-tool write limits; no confirmation, in either direction (ADR-0115) |
 | `settings_choose_package_cache` | settings | Choose one workspace's package cache root in a native dialog, after a native confirmation |
 | `settings_clear_package_cache` | settings | Clear one workspace's package cache root; files stay in place |
 | `settings_add_web_fetch_host` | settings | Add one host pattern to a workspace's `web_fetch` allowlist after a native confirmation that names the folder and the canonical pattern (ADR-0098) |
@@ -517,26 +518,44 @@ The `main` window is laid out as follows.
   buttons. After a click a tick or a cross replaces the icon, and the
   tooltip says "Copied" or "Copy failed", for 1.5 seconds. The image is repainted on a canvas from the computed layout and bounded at
   8,192 pixels on a side, 4096 × 4096 in area, and 50,000 text runs. Each
-  writes to the clipboard on a click and nothing reads it. A run of tool
+  writes to the clipboard on a click and nothing reads it. Your prompt has the
+  same three buttons under its text, in a group named **Prompt actions**
+  (ADR-0117); it is shown as typed, not as Markdown, so its first two buttons
+  copy the same text. Each tool call card has them at the end of its body, in a
+  group named **Tool call actions**, so they show while the card is open (a
+  click on the summary only opens or closes it). **Copy Markdown** writes a
+  heading with the tool, the arguments and the output each in a code fence
+  longer than any run of backticks inside it, and the result; **Copy text**
+  writes the tool and its arguments, the output, and the result row without
+  Markdown symbols, with one final newline dropped from each part; **Copy
+  image** paints the open card without its buttons. A part the call does not
+  have, such as a request on an unloaded page, is left out. Both texts are
+  built from the recorded entries, so they do not depend on whether a card is
+  open. A run of tool
   activity is one card, closed until the operator opens it (ADR-0112), so the
   calls do not come between a prompt and its reply. A run starts at a tool
-  request or result and continues through further ones and the request
-  manifests between them; a message, a turn note, or any other entry ends it,
-  and a manifest after the last call stays outside. The order of entries never
-  changes, so a model that speaks between calls gives one card on each side of
-  its message. The summary shows the number of calls, up to four distinct tool
-  names and a count of the rest, and, when any call failed or was denied, how
-  many did not succeed, so a closed card hides no problem. Inside, a tool
-  request is a collapsed row whose summary shows the tool name and a
-  one-line preview of its arguments (whitespace collapsed, cut at 160 UTF-16
-  code units without splitting a surrogate pair); opening it shows the full
-  arguments. A tool result is a compact muted row. Turn notes, the request
-  manifest, and archive or restore notes are thin divider lines. A tool
-  request and its result stay separate rows, because paging can put them on
-  different pages; a card is built from the entries loaded, so a result whose
-  request is on an unloaded page still forms a card, and **Load more** joins
-  them. Opening a search hit that is inside a closed card opens that card.
-  Nothing is stored: a reload closes every card.
+  request, a tool result, or the output a tool returned (a message whose role
+  is `tool`) and continues through further ones and the request manifests
+  between them; a message from the assistant or the operator, a turn note, or
+  any other entry ends it, and a manifest after the last call stays outside.
+  The order of entries never changes, so a model that speaks between calls
+  gives one card on each side of its message. The summary shows the number of
+  calls, up to four distinct tool names and a count of the rest, and, when any
+  call failed or was denied, how many did not succeed, so a closed card hides
+  no problem. Inside, each call is its own closed card (ADR-0116): the
+  entries of one call are found by their call identifier, wherever they sit,
+  and shown together at the place of the call's first entry. The call card's
+  summary shows the tool name, a one-line preview of its arguments (whitespace
+  collapsed, cut at 160 UTF-16 code units without splitting a surrogate pair),
+  and the outcome, in red when the call failed or was denied; opening it shows
+  the full arguments, the output the model was shown, in a block of at most
+  240 pixels that scrolls, and the result as a compact muted row. Turn notes,
+  the request manifest, and archive or restore notes are thin divider lines. A
+  call's entries can be on different pages; a card is built from the entries
+  loaded, so a result or output whose request is on an unloaded page still
+  forms a card, and **Load more** joins them. Opening a search hit that is
+  inside a closed card opens that card, the call card around it, and the hit
+  itself when it is a call. Nothing is stored: a reload closes every card.
 - **Composer.** A movable top line that sets the message box's height
   (see [section dividers](#section-dividers)), the message box, then one
   toolbar on the right. Left to
@@ -1376,8 +1395,8 @@ waits. The window shows:
   **Set all** is one more Deny, Prompt, or Allow control named "All file-write
   tools" (since 0.57.0, ADR-0090). Choosing a state sends the whole
   preference set once with all six limits at that state and `write`
-  unchanged, so a widening change shows one native confirmation that names
-  each widened limit. It marks a state only while all six limits share it,
+  unchanged, and since 0.77.0 it shows no confirmation (ADR-0115). It marks
+  a state only while all six limits share it,
   and none while they differ. Under Execute, **Toolchain profiles**
   (ADR-0107) has one switch per recorded profile of this platform, named
   "Use NAME in this workspace" and on while the profile is assigned, with
@@ -1396,7 +1415,7 @@ waits. The window shows:
   `settings_unassign_toolchain_profile`, whose confirmation names the grants
   it revokes and says the workspace's running commands stop. A declined
   confirmation or a refusal shows the recorded state again. Then **Granted
-  folders** (since 0.78.0,
+  folders** (since 0.80.0,
   [ADR-0118](adr/0118-grant-a-workspace-access-to-folders-outside-it.md)) lists the folders outside the workspace
   that the operator granted to it, up to 16, as `n of 16`. Each row shows the
   folder's name and display-safe folder text, **Read**, **Write**, and
@@ -1707,13 +1726,12 @@ takes a path. Each returns the new overview.
   command exists, so no webview can open, answer, or read a dialog.
 - **Widening needs a native confirmation.** These changes are applied only
   after the operator answers Yes in a native message box: setting the root,
-  registering a workspace, widening any preference or tool limit, and
-  choosing a package cache root. A state widens when it moves towards Allow:
-  from Deny to Prompt or Allow, or from Prompt to Allow. The service composes
-  the text from fixed words and display-safe values. It names each widened
-  preference with its old and new states, what it allows, and whether model
-  calls will ask first or run without asking. Narrowing and clearing a cache
-  root show no dialog.
+  registering a workspace, and choosing a package cache root. The service
+  composes the text from fixed words and display-safe values. Clearing a cache
+  root shows no dialog. Setting a workspace's preferences and per-tool write
+  limits shows none either, in either direction, since 0.77.0
+  (ADR-0115): the service method takes no prompt, so no dialog can open on
+  that path, and a model call at `prompt` still needs its own trusted approval.
 - **No lock while the operator decides.** The service checks the revision,
   releases the store, shows the dialogs, and then reopens the store and
   applies the change with the same revision. A change made meanwhile, for
@@ -2136,7 +2154,7 @@ Reviewed fields:
 - **Delete:** File, Size, and SHA-256. The review is stale once the file
   changed or is gone.
 - **Read:** Action (`Read a file` or `List a directory`), Path, and `Most bytes` or
-  `Most entries`, and, since 0.77.0 for a file read that starts after its first
+  `Most entries`, and, since 0.79.0 for a file read that starts after its first
   byte, `Starting at byte` (ADR-0114). Reviewing it reads no file.
 - **Web fetch** (since 0.64.0, ADR-0098): URL, Host, Host on the allowlist
   now (`yes` or `no`), Offset, and Maximum bytes. The URL is shown whole,
@@ -2428,8 +2446,9 @@ What it does not do:
   text such as a workspace folder in a tooltip or an accessible name cannot
   reorder what is shown or announced. Visible markers replace bidirectional
   overrides, but zero-width and other invisible characters are neither marked
-  nor removed, so they are copied too. A reply's **Copy Markdown**, **Copy
-  text**, and **Copy image** buttons follow the same rule (ADR-0068). A
+  nor removed, so they are copied too. The **Copy Markdown**, **Copy
+  text**, and **Copy image** buttons of a reply, a prompt, and a tool call
+  follow the same rule (ADR-0068, ADR-0117). A
   reply's label is the model id from the turn's request manifest, which the
   model server chooses; it names the model asked, not an identity. Copying has
   been checked under jsdom with stubbed clipboard, canvas, and layout, and as

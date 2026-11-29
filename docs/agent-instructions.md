@@ -212,7 +212,7 @@ path, and consumes an approved record immediately before the single-directory
 create (ADR-0079).
 Since 0.43.0 the `workspace_read_file` and `workspace_list_directory` tools
 create a `file_read` request bound to the tool, path, and limit, and for a file
-read since 0.77.0 the starting offset (ADR-0114), when `read` is
+read since 0.79.0 the starting offset (ADR-0114), when `read` is
 `prompt`, and consume an approved record immediately before the broker read.
 A request recorded under the earlier digest, `omgcode-file-read-v1`, does not
 match and is stale; the model's next call records a new one.

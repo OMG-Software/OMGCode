@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-29
-- Implemented: version 0.78.0
+- Implemented: version 0.80.0
 - Amends: [ADR-0063](0063-deny-prompt-or-allow-each-preference-wait-for-approvals-in-the-turn-and-journal-model-actions.md)
   for where a preference applies,
   [ADR-0070](0070-keep-checkpoints-in-a-protected-per-workspace-omgcode-folder.md)
@@ -110,9 +110,12 @@ Facts established before the decision, on 2026-11-29:
    native folder dialog, then a native confirmation that names the folder and
    the operations, and says on Windows that `execute` changes the folder's
    permissions. Widening (adding a folder, or ticking a flag) confirms;
-   narrowing and removal do not. No request carries a path, the webview gains no
-   authority, and the trusted CLI offers `folder-add`, `folder-set`,
-   `folder-remove`, and `folder-list`.
+   narrowing and removal do not. A granted folder is not a workspace
+   preference, so [ADR-0115](0115-apply-workspace-preference-changes-without-a-confirmation.md),
+   which removes the box for preference changes, does not apply: like a package
+   cache root or a web host, a folder keeps its confirmation. No request carries
+   a path, the webview gains no authority, and the trusted CLI offers
+   `folder-add`, `folder-set`, `folder-remove`, and `folder-list`.
 10. **A journal with a granted folder needs this build.** The three events are
     new `Action` variants, and a build before this change refuses a journal that
     holds one, as ADR-0063 documents for other additions.

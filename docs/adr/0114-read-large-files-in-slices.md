@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-29
-- Implemented: version 0.77.0
+- Implemented: version 0.79.0
 - Amends: [ADR-0026](0026-offer-read-list-tools-through-a-workspace-preference.md)
   for the read tool's limits, and
   [ADR-0063](0063-deny-prompt-or-allow-each-preference-wait-for-approvals-in-the-turn-and-journal-model-actions.md)

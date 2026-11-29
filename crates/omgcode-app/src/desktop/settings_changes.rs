@@ -14,10 +14,10 @@
 //! - A change that widens access is applied only after
 //!   [`SettingsPrompt::confirm`] returns `true`. This module composes the
 //!   confirmation text from core's display-safe values; the caller supplies
-//!   none of it. Widening changes are setting the development root,
-//!   registering a workspace, turning any preference on, and choosing a
-//!   package cache root. Turning preferences off and clearing a package cache
-//!   root narrow access and need no confirmation.
+//!   none of it. Those changes are setting the development root, registering
+//!   a workspace, and choosing a package cache root. Setting a workspace's
+//!   preferences, in either direction, and clearing a package cache root need
+//!   no confirmation (ADR-0115).
 //! - A change of where chat turns are sent is also confirmed (ADR-0064):
 //!   choosing the active connection, from `settings` or the `main` status
 //!   bar, and removing the active connection, which returns turns to the
@@ -200,25 +200,22 @@ impl Drop for ChangeGuard<'_> {
     }
 }
 
-/// One preference as the confirmation names it: its label, what permitting
-/// it lets happen, and its state. `model_tools` is shown as `deny` or `allow`.
+/// One preference as the registration confirmation names it: its label and
+/// its state. `model_tools` is shown as `deny` or `allow`.
 struct Preference {
     name: &'static str,
-    effect: &'static str,
     state: Access,
 }
 
 /// Every preference in display order, including the per-tool write limits.
 fn preferences_of(set: &PermissionSet) -> [Preference; 13] {
-    let tool = |name, effect, tool| Preference {
+    let tool = |name, tool| Preference {
         name,
-        effect,
         state: set.write_tools.get(tool),
     };
     [
         Preference {
             name: "model tools",
-            effect: "chat offers the local model the workspace tools",
             state: if set.model_tools {
                 Access::Allow
             } else {
@@ -227,74 +224,35 @@ fn preferences_of(set: &PermissionSet) -> [Preference; 13] {
         },
         Preference {
             name: "read",
-            effect: "tools may read files in the workspace",
             state: set.read,
         },
         Preference {
             name: "write",
-            effect: "model tools and trusted commands may change files in the workspace",
             state: set.write,
         },
         Preference {
             name: "execute",
-            effect: "the trusted runner and the model command tool may start programs in the workspace",
             state: set.execute,
         },
         Preference {
             name: "task network",
-            effect: "a trusted run may select network access",
             state: set.task_network,
         },
         Preference {
             name: "host services",
-            effect: "a trusted run may select host-service socket access (Linux)",
             state: set.host_services,
         },
         Preference {
             name: "web fetch",
-            effect: "the model may fetch public HTTPS pages; under prompt each fetch asks you, and under allow pages on this workspace's allowed hosts are fetched without asking while other hosts still ask",
             state: set.web_fetch,
         },
-        tool(
-            "edit tool",
-            "the model may edit existing files",
-            WriteTool::Edit,
-        ),
-        tool(
-            "multi-edit tool",
-            "the model may make several edits to one file",
-            WriteTool::MultiEdit,
-        ),
-        tool(
-            "create tool",
-            "the model may create new files",
-            WriteTool::Create,
-        ),
-        tool(
-            "rename tool",
-            "the model may rename files",
-            WriteTool::Rename,
-        ),
-        tool(
-            "delete tool",
-            "the model may delete files (each is checkpointed first)",
-            WriteTool::Delete,
-        ),
-        tool(
-            "create directory tool",
-            "the model may create new directories",
-            WriteTool::CreateDirectory,
-        ),
+        tool("edit tool", WriteTool::Edit),
+        tool("multi-edit tool", WriteTool::MultiEdit),
+        tool("create tool", WriteTool::Create),
+        tool("rename tool", WriteTool::Rename),
+        tool("delete tool", WriteTool::Delete),
+        tool("create directory tool", WriteTool::CreateDirectory),
     ]
-}
-
-/// What a widened state adds, for the confirmation text.
-const fn widened_meaning(state: Access) -> &'static str {
-    match state {
-        Access::Deny => "",
-        Access::Prompt => "each model call asks you first",
-        Access::Allow => "model calls run without asking you",
-    }
 }
 
 /// The preference set a window asked for.
@@ -309,50 +267,6 @@ const fn permission_set(flags: PermissionFlags) -> PermissionSet {
         web_fetch: flags.web_fetch,
         write_tools: flags.write_tools,
     }
-}
-
-/// The confirmation for widening preferences, or `None` when nothing is
-/// widened. A preference widens when its state moves towards `allow`, from
-/// `deny` to `prompt` or `allow`, or from `prompt` to `allow`.
-fn raise_confirmation(
-    folder: &str,
-    current: &PermissionSet,
-    wanted: &PermissionSet,
-) -> Option<Confirmation> {
-    let raised: Vec<(Preference, Access)> = preferences_of(current)
-        .into_iter()
-        .zip(preferences_of(wanted))
-        .filter(|(was, now)| now.state > was.state)
-        .map(|(was, now)| (now, was.state))
-        .collect();
-    if raised.is_empty() {
-        return None;
-    }
-    let names: Vec<&str> = raised.iter().map(|(now, _)| now.name).collect();
-    let mut message = format!(
-        "Widen {} for this workspace?\n\n{folder}\n",
-        names.join(", ")
-    );
-    for (now, was) in &raised {
-        message.push_str(&format!(
-            "\n- {}: {} to {}. {}",
-            now.name,
-            was.as_str(),
-            now.state.as_str(),
-            now.effect
-        ));
-        let meaning = widened_meaning(now.state);
-        // `model tools` has no per-call meaning, and `web fetch` states its own
-        // (allowlisted hosts skip approval; other hosts still ask).
-        if now.name != "model tools" && now.name != "web fetch" && !meaning.is_empty() {
-            message.push_str(&format!("; {meaning}"));
-        }
-        message.push('.');
-    }
-    Some(Confirmation {
-        title: "Allow more access",
-        message,
-    })
 }
 
 /// Largest profile name accepted before core applies its own, smaller bound.
@@ -755,38 +669,32 @@ impl DesktopService {
         })
     }
 
-    /// `settings` only. Set one workspace's complete preference set. When any
-    /// preference is turned on, a native confirmation lists each one and what
-    /// it allows; turning preferences off needs none.
+    /// `settings` only. Set one workspace's complete preference set. Raising a
+    /// preference or a tool limit needs no confirmation (ADR-0115): the
+    /// settings window is the operator's own surface, a preference only
+    /// decides what a model call needs, and every call at `prompt` still waits
+    /// for a trusted approval.
     ///
     /// # Errors
     ///
-    /// `unknown_workspace`; otherwise as
-    /// [`settings_choose_root`](Self::settings_choose_root).
+    /// `unknown_workspace`, `stale_revision`, `settings_change_running`,
+    /// `busy`, `control`, `runs_not_stopped`.
     pub fn settings_set_permissions(
         &self,
         request: PermissionsChangeRequest,
-        prompt: &dyn SettingsPrompt,
     ) -> Result<SettingsOverview, DesktopError> {
         let _guard = ChangeGuard::take(&self.inner.settings_change)?;
-        let (workspace_id, wanted, confirmation) = {
-            let store = self.inner.open_or_create_control()?;
-            check_revision(&store, request.revision)?;
-            let workspace = store
+        self.apply(|store| {
+            let workspace_id = store
                 .registered_workspace(request.workspace_id)
-                .ok_or_else(DesktopError::unknown_workspace)?;
-            let folder = folder_of_directory(workspace.directory_path());
-            let wanted = permission_set(request.permissions);
-            (
-                workspace.id(),
-                wanted,
-                raise_confirmation(&folder, &workspace.permissions(), &wanted),
+                .map(|workspace| workspace.id())
+                .ok_or(ControlError::UnknownWorkspace)?;
+            store.set_permissions(
+                workspace_id,
+                permission_set(request.permissions),
+                request.revision,
             )
-        };
-        if let Some(confirmation) = confirmation {
-            confirm(prompt, &confirmation)?;
-        }
-        self.apply(|store| store.set_permissions(workspace_id, wanted, request.revision))
+        })
     }
 
     /// `settings` only. Ask the operator for a folder and, after a native
@@ -1873,81 +1781,6 @@ impl DesktopError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn set(model_tools: bool, states: [Access; 5]) -> PermissionSet {
-        let [read, write, execute, task_network, host_services] = states;
-        PermissionSet {
-            read,
-            write,
-            execute,
-            task_network,
-            model_tools,
-            host_services,
-            web_fetch: Access::Deny,
-            write_tools: WriteToolAccess::default(),
-        }
-    }
-
-    use Access::{Allow, Deny, Prompt};
-    use omgcode_core::policy::WriteToolAccess;
-
-    #[test]
-    fn narrowing_preferences_needs_no_confirmation() {
-        let current = set(true, [Allow, Allow, Allow, Allow, Allow]);
-        let wanted = set(false, [Allow, Prompt, Deny, Deny, Prompt]);
-        assert_eq!(raise_confirmation("folder", &current, &wanted), None);
-        assert_eq!(raise_confirmation("folder", &current, &current), None);
-        let mut limited = current;
-        limited.write_tools.set(WriteTool::Delete, Prompt);
-        assert_eq!(raise_confirmation("folder", &current, &limited), None);
-    }
-
-    #[test]
-    fn each_widened_preference_is_named_with_both_states() {
-        let current = set(false, [Allow, Prompt, Deny, Deny, Deny]);
-        let wanted = set(true, [Allow, Allow, Prompt, Deny, Allow]);
-        let confirmation = raise_confirmation("C:\\code\\app", &current, &wanted).expect("a raise");
-        assert_eq!(confirmation.title, "Allow more access");
-        assert!(
-            confirmation.message.starts_with(
-                "Widen model tools, write, execute, host services for this workspace?"
-            ),
-            "{}",
-            confirmation.message
-        );
-        assert!(confirmation.message.contains("C:\\code\\app"));
-        assert!(
-            confirmation
-                .message
-                .contains("- write: prompt to allow. model tools and trusted commands may change files in the workspace; model calls run without asking you."),
-            "{}",
-            confirmation.message
-        );
-        assert!(
-            confirmation
-                .message
-                .contains("- execute: deny to prompt. the trusted runner"),
-            "{}",
-            confirmation.message
-        );
-        // A preference narrowed, or left alone, is not listed.
-        assert!(!confirmation.message.contains("- read"));
-        assert!(!confirmation.message.contains("- task network"));
-    }
-
-    #[test]
-    fn widening_a_tool_limit_is_confirmed() {
-        let mut current = set(true, [Allow, Allow, Deny, Deny, Deny]);
-        current.write_tools.set(WriteTool::Delete, Prompt);
-        let mut wanted = current;
-        wanted.write_tools.set(WriteTool::Delete, Allow);
-        let confirmation = raise_confirmation("folder", &current, &wanted).expect("a raise");
-        assert!(
-            confirmation
-                .message
-                .contains("- delete tool: prompt to allow.")
-        );
-    }
 
     fn removal_failed() -> ControlError {
         ControlError::ProfileRemoval(std::io::Error::other("operating system text"))

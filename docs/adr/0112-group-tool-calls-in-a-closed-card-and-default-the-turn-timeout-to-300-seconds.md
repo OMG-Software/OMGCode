@@ -1,6 +1,7 @@
 # 0112: Group tool calls in a closed card and default the turn timeout to 300 seconds
 
-- Status: Accepted
+- Status: Accepted, amended by [ADR-0116](0116-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md)
+  decisions 1 and 2, which add the tool output and a card for each call
 - Date: 2026-11-29
 - Implemented: version 0.75.0
 - Amends: [ADR-0077](0077-configure-the-tool-enabled-turn-timeout.md) for the
@@ -89,7 +90,8 @@ Facts established before the decision, on 2026-11-29:
 - **Raise a saved 120 to 300 on load.** Rejected for the reason in decision 5.
 - **A larger default, or no deadline.** The deadline is also the operator's
   limit on a runaway turn, and 3600 seconds stays available. Five minutes
-  covers a multi-step plan turn without making the limit nominal.
+  gives a multi-step turn more room than two without making the limit
+  nominal, but it does not guarantee that a long plan turn fits.
 - **A separate setting for tool turns.** The existing setting already is the
   timeout of tool-enabled turns; a second one would split a limit that the
   turn checks once.
@@ -99,10 +101,14 @@ Facts established before the decision, on 2026-11-29:
 - A prompt and its reply are no longer separated by a list of rows. Seeing
   the calls takes one click, and a failure is visible without it.
 - A turn can run for five minutes by default before it stops, so a stuck
-  model request holds the session longer. Cancelling still ends it at once.
-- A plan turn of several requests fits the default, which eases the limit
-  that ADR-0093 described. The turn deadline is still checked between
-  operations, so one slow request can end a turn whose setting is shorter.
+  model request holds the session longer. Cancelling interrupts a model
+  request at once, but a read, list, or edit tool call already in progress is
+  not interruptible, so the turn ends only after that call finishes.
+- The higher default permits longer plan turns, which eases the limit that
+  ADR-0093 described, but it does not guarantee that they fit: three
+  sequential plan requests of 120 seconds each need 360 seconds, more than
+  300. The turn deadline is still checked between operations, so one slow
+  request can end a turn whose setting is shorter.
 - An operator whose saved value is 120 must raise it in the settings window.
 - Not observed: the card in a running application with a real model. The
   behaviour is covered by unit and window tests with a fake IPC, and the

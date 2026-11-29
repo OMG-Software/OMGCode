@@ -380,7 +380,7 @@ container grant ([execution](execution.md#granted-folders)). Narrowing
 the access, as [container grants](#container-grants) do. Unregistering a
 workspace drops its granted folders and their checkpoint records; no folder on
 disk is touched. A control journal that holds a granted folder cannot be read
-by a build before 0.78.0.
+by a build before 0.80.0.
 
 ## Provider profiles
 
