@@ -14,7 +14,7 @@ No prompt can guarantee that a model will ignore malicious instructions.
 
 ## Implemented prototype (v0.4.0)
 
-The compiled base is prompt version 0.1.4. The Rust core embeds
+The compiled base is prompt version 0.1.5. The Rust core embeds
 [`prompts/system.md`](../prompts/system.md), computes the SHA-256 digest from
 those compiled bytes, and exposes the text, version, and digest through the
 `prompt` CLI command. Each current chat request begins with those exact
@@ -86,7 +86,7 @@ The SYSTEM prompt settings page must show:
 - A preview of OMGCode's assembled instructions for the next request.
 - The selected provider profile and the token count or labelled estimate.
 
-The initial base text is [prompt version 0.1.4](../prompts/system.md). It is a
+The initial base text is [prompt version 0.1.5](../prompts/system.md). It is a
 reviewable draft. Compile this versioned source into the Rust application. The
 current prototype uses `include_str!` at build time. The installed application
 must use the

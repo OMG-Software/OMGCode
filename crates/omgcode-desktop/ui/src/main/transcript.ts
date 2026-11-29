@@ -268,3 +268,122 @@ export function renderEntry(entry: TranscriptEntry, context?: EntryContext): HTM
 function assertNever(value: never): never {
   throw new Error(`Unhandled transcript entry: ${JSON.stringify(value)}`);
 }
+
+type ToolEntry = Extract<TranscriptEntry, { kind: "tool_requested" | "tool_completed" }>;
+
+function isToolEntry(entry: TranscriptEntry): entry is ToolEntry {
+  return entry.kind === "tool_requested" || entry.kind === "tool_completed";
+}
+
+/** One item of the transcript as shown: a single entry, or a run of tool activity in one card. */
+export type EntryItem =
+  | { kind: "entry"; index: number }
+  | { kind: "tools"; start: number; end: number };
+
+/**
+ * Splits entries into display items. A run starts at a tool request or result and continues
+ * through further tool entries and the request manifests between them, so one stretch of tool
+ * activity is one card. It ends at the last tool entry before anything else, such as a message.
+ * A manifest after that last tool entry stays outside: it belongs to the request that produces
+ * the next reply. Order is never changed. A run that begins with a result, because its request is
+ * on an earlier page, is still a card.
+ */
+export function groupEntries(entries: readonly TranscriptEntry[]): EntryItem[] {
+  const items: EntryItem[] = [];
+  let index = 0;
+  while (index < entries.length) {
+    const first = entries[index];
+    if (first === undefined || !isToolEntry(first)) {
+      items.push({ kind: "entry", index });
+      index += 1;
+      continue;
+    }
+    let end = index;
+    for (let next = index + 1; next < entries.length; next += 1) {
+      const entry = entries[next];
+      if (entry === undefined) {
+        break;
+      }
+      if (isToolEntry(entry)) {
+        end = next;
+      } else if (entry.kind !== "request_manifest") {
+        break;
+      }
+    }
+    items.push({ kind: "tools", start: index, end });
+    index = end + 1;
+  }
+  return items;
+}
+
+/** The most tool names the card's summary lists before it counts the rest. */
+export const GROUP_NAME_LIMIT = 4;
+
+/**
+ * One collapsed card for a run of tool activity (ADR-0112). Its summary says how many calls ran,
+ * which tools they were, and whether any failed or were denied, so the card can stay closed
+ * without hiding a problem. Each call keeps its own row inside, built by `renderEntry`. Every
+ * string is untrusted and shown as text.
+ */
+export function renderToolGroup(
+  entries: readonly TranscriptEntry[],
+  contexts: readonly EntryContext[] = [],
+): HTMLElement {
+  const requests = entries.filter(
+    (entry): entry is Extract<TranscriptEntry, { kind: "tool_requested" }> =>
+      entry.kind === "tool_requested",
+  );
+  const results = entries.filter(
+    (entry): entry is Extract<TranscriptEntry, { kind: "tool_completed" }> =>
+      entry.kind === "tool_completed",
+  );
+  const problems = results.filter((entry) => entry.outcome !== "succeeded").length;
+  const calls = requests.length > 0 ? requests.length : results.length;
+  const names = [...new Set(requests.map((entry) => entry.tool))];
+  const listed = names.slice(0, GROUP_NAME_LIMIT).join(", ");
+  const more = names.length > GROUP_NAME_LIMIT ? `, +${names.length - GROUP_NAME_LIMIT} more` : "";
+  const stamp = entries[0]?.timestamp;
+  const node = el("details", { class: "tool-group" });
+  append(
+    node,
+    el(
+      "summary",
+      { class: "tool-summary tool-group-summary" },
+      el("span", {
+        class: "tool-label",
+        text: calls === 1 ? "1 tool call" : `${calls} tool calls`,
+      }),
+      el("span", { class: "tool-preview clamp-1", text: `${listed}${more}` }),
+      problems === 0
+        ? null
+        : el("span", { class: "tool-group-problems", text: `${problems} not succeeded` }),
+      stamp === undefined ? null : el("span", { class: "entry-time", text: formatAbsolute(stamp) }),
+    ),
+    el(
+      "div",
+      { class: "tool-group-body" },
+      ...entries.map((entry, index) => renderEntry(entry, contexts[index])),
+    ),
+  );
+  return node;
+}
+
+/**
+ * Renders a transcript: each run of tool activity as one collapsed card and every other entry as
+ * `renderEntry` does. `contexts` is `entryContexts(entries)`.
+ */
+export function renderEntries(
+  entries: readonly TranscriptEntry[],
+  contexts: readonly EntryContext[],
+): HTMLElement[] {
+  return groupEntries(entries).map((item) => {
+    if (item.kind === "entry") {
+      const entry = entries[item.index] as TranscriptEntry;
+      return renderEntry(entry, contexts[item.index]);
+    }
+    return renderToolGroup(
+      entries.slice(item.start, item.end + 1),
+      contexts.slice(item.start, item.end + 1),
+    );
+  });
+}

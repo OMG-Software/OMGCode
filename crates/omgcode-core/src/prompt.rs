@@ -10,7 +10,7 @@ use crate::skills::{MAX_BODY_BYTES, MAX_SELECTED_SKILLS, SkillName};
 pub const BASE_PROMPT: &str = include_str!("../../../prompts/system.md");
 
 /// The version of [`BASE_PROMPT`].
-pub const BASE_PROMPT_VERSION: &str = "0.1.4";
+pub const BASE_PROMPT_VERSION: &str = "0.1.5";
 
 const MAX_CUSTOM_INSTRUCTIONS_BYTES: usize = 16 * 1024;
 const MAX_HISTORY_MESSAGE_BYTES: usize = 16 * 1024;
@@ -388,10 +388,10 @@ mod tests {
 
         assert_eq!(messages[0].role, ModelRole::System);
         assert_eq!(messages[0].content.as_bytes(), BASE_PROMPT.as_bytes());
-        assert_eq!(BASE_PROMPT_VERSION, "0.1.4");
+        assert_eq!(BASE_PROMPT_VERSION, "0.1.5");
         assert_eq!(
             base_prompt_sha256(),
-            "34b0fc1b3ee5726a99d8b0c94fbc83bd91047c219c62ab9c0423b62c5d919585"
+            "80fa3d1f16005e4b696986a04c9023af6c796549985548866540edd790bba07a"
         );
     }
 

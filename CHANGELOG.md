@@ -6,6 +6,45 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.76.0 adds working rules to the compiled base prompt, which is now
+  version 0.1.5 (ADR-0113, amending ADR-0008). The model is told to be
+  critical and not agreeable by default, to say when a better approach exists
+  or the user's reasoning is wrong, not to invent facts, to verify material
+  claims when its tools allow it, to flag likely bugs, edge cases, unsafe
+  assumptions, missing evidence, and missing tests in code, and not to call
+  code or tests correct unless it verified them. It reasons thoroughly but
+  explains briefly, writes technical descriptions, explanations, and
+  procedures in ASD-STE100 Simplified Technical English, and ends each final
+  answer to the user with a 0% to 100% confidence score that reflects the
+  evidence. The rules are merged into the prompt's existing sections, not
+  appended, and grant no permission; the authority sections are unchanged. It
+  is a minor version because the public `BASE_PROMPT_VERSION` and the prompt
+  digest change. The prompt grows by 1,011 bytes per request. The core test
+  pins the new version and digest. How well a real model follows the rules was
+  not observed.
+- Version 0.75.0 groups the tool calls of a turn into one card that is closed
+  until the operator opens it, and raises the built-in tool-enabled turn
+  timeout from 120 to 300 seconds (ADR-0112, amending ADR-0077 and ADR-0065).
+  The `main` window's transcript used to show every tool request and result
+  as a row of its own, which put a long list between the operator's prompt and
+  the model's reply. A run of tool activity now starts at a tool request or
+  result and continues through further ones and the request manifests between
+  them; any other entry ends it, and a manifest after the last call stays
+  outside. Entries are never reordered, so a model that speaks between calls
+  gives one card on each side of its message. The summary shows the number of
+  calls, up to four tool names, and how many calls failed or were denied, so a
+  closed card hides no problem; inside, each call keeps its own row. A search
+  hit inside a closed card opens it. No card state is stored, so a reload
+  closes every card, and the journals, approvals, and the **Processes** and
+  **Web** tabs are unchanged. The turn timeout was already a saved setting
+  (**Tool-enabled turn timeout (seconds)**, 1 to 3600, and `chat
+  --turn-timeout-seconds`); only the default changed, for a preferences file
+  or request that omits it. A value already saved, including 120, is kept, so
+  change it in the `settings` window to use the new length. It is a minor
+  version because the public `DEFAULT_TURN_TIMEOUT_SECONDS` changes value.
+  Checked with the frontend type check, Biome, and Vitest (994 tests, with
+  the bundle checks after a rebuild) and the `omgcode-app` tests; the card was
+  not observed in a running application with a real model.
 - Version 0.74.0 lets a desktop session choose a Claude Code connection and
   run its turns through the operator's signed-in `claude` program, and adds,
   grants, and revokes the connection in the `settings` window, where Add

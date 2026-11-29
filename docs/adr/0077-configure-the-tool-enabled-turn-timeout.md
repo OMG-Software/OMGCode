@@ -1,6 +1,8 @@
 # 0077: Configure the tool-enabled turn timeout
 
 - Status: Accepted, amended by [ADR-0080](0080-move-chat-budgets-to-settings-and-add-workspace-instructions.md)
+  and [ADR-0112](0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md),
+  which raises the default to 300 seconds
 - Date: 2026-11-23
 - Implemented: version 0.52.1
 - Amends: [ADR-0075](0075-budget-model-requests-for-sequential-tool-calls.md)

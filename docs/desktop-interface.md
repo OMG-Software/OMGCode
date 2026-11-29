@@ -514,14 +514,26 @@ The `main` window is laid out as follows.
   buttons. After a click a tick or a cross replaces the icon, and the
   tooltip says "Copied" or "Copy failed", for 1.5 seconds. The image is repainted on a canvas from the computed layout and bounded at
   8,192 pixels on a side, 4096 × 4096 in area, and 50,000 text runs. Each
-  writes to the clipboard on a click and nothing reads it. A
-  tool request is a collapsed row whose summary shows the tool name and a
+  writes to the clipboard on a click and nothing reads it. A run of tool
+  activity is one card, closed until the operator opens it (ADR-0112), so the
+  calls do not come between a prompt and its reply. A run starts at a tool
+  request or result and continues through further ones and the request
+  manifests between them; a message, a turn note, or any other entry ends it,
+  and a manifest after the last call stays outside. The order of entries never
+  changes, so a model that speaks between calls gives one card on each side of
+  its message. The summary shows the number of calls, up to four distinct tool
+  names and a count of the rest, and, when any call failed or was denied, how
+  many did not succeed, so a closed card hides no problem. Inside, a tool
+  request is a collapsed row whose summary shows the tool name and a
   one-line preview of its arguments (whitespace collapsed, cut at 160 UTF-16
   code units without splitting a surrogate pair); opening it shows the full
   arguments. A tool result is a compact muted row. Turn notes, the request
   manifest, and archive or restore notes are thin divider lines. A tool
   request and its result stay separate rows, because paging can put them on
-  different pages.
+  different pages; a card is built from the entries loaded, so a result whose
+  request is on an unloaded page still forms a card, and **Load more** joins
+  them. Opening a search hit that is inside a closed card opens that card.
+  Nothing is stored: a reload closes every card.
 - **Composer.** A movable top line that sets the message box's height
   (see [section dividers](#section-dividers)), the message box, then one
   toolbar on the right. Left to
@@ -818,8 +830,10 @@ defaults to 128. **Save chat defaults** keeps the value.
 If the next batch would exceed the cap, the turn stops and reports the cap,
 calls used, and calls requested. Calls from that batch are skipped.
 
-**Tool-enabled turn timeout (seconds)**, beside it, defaults to 120 and
-accepts whole numbers from 1 to 3600.
+**Tool-enabled turn timeout (seconds)**, beside it, defaults to 300 since
+version 0.75.0 (ADR-0112; it was 120) and accepts whole numbers from 1 to
+3600. A value already saved, even 120, is kept: the default applies only where
+nothing is saved, so change it here to use a longer deadline.
 The runtime checks the deadline between operations and excludes approval waits.
 Each model request still has a 30-second timeout of its own (120 seconds on
 the ChatGPT plan route, ADR-0093).
@@ -965,7 +979,7 @@ untouched controls take the returned values.
   instructions longer than the room the overview reports (see "Settings
   window"). Neither saves the model name; a file's saved
   name is kept. A file without `max_tool_calls` reads as 128, and one
-  without `turn_timeout_seconds` reads as 120. A file or request
+  without `turn_timeout_seconds` reads as 300 (120 before 0.75.0). A file or request
   without `enter_to_send`, such
   as a file saved before version 0.42.0, reads it as on. An older build
   refuses a file that has the field as unknown, reports it as `unreadable`,
