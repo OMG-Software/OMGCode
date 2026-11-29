@@ -132,6 +132,15 @@ impl Fixture {
     /// Run one turn in which the model makes `calls` and then replies, and
     /// return what the model was offered.
     fn turn_with(&mut self, calls: Vec<Value>, limits: TurnLimits) -> Seen {
+        self.turn_with_filter(calls, limits, str::to_owned)
+    }
+
+    fn turn_with_filter(
+        &mut self,
+        calls: Vec<Value>,
+        limits: TurnLimits,
+        filter: impl Fn(&str) -> String,
+    ) -> Seen {
         let mut model = ScriptedModel {
             replies: VecDeque::from([
                 Ok(ToolModelReply {
@@ -149,7 +158,8 @@ impl Fixture {
         };
         let journal = self.journal.as_mut().expect("the journal is open");
         let mut runtime = TurnRuntime::new(journal, &self.data, self.workspace_id, limits)
-            .expect("build runtime");
+            .expect("build runtime")
+            .with_tool_text_filter(&filter);
         runtime
             .run(&mut model, "go", "", manifest())
             .expect("the turn completes");
@@ -609,6 +619,12 @@ fn sixteen_folders_of_the_longest_names_add_a_bounded_amount_to_the_definitions(
 fn a_granted_folder_is_read_and_listed_and_the_workspace_is_left_alone() {
     let mut fixture = Fixture::new(Access::Allow, Access::Deny);
     fixture.grant("ref", READ);
+    let folder_id = fixture
+        .control()
+        .granted_folder_named(fixture.workspace_id, "ref")
+        .expect("the granted folder")
+        .id()
+        .to_string();
     fixture.turn(vec![
         call(
             "c-1",
@@ -625,10 +641,12 @@ fn a_granted_folder_is_read_and_listed_and_the_workspace_is_left_alone() {
     );
     let read = fixture.tool_body(0);
     assert_eq!(read["folder"], "ref");
+    assert_eq!(read["folder_id"], folder_id);
     assert_eq!(read["path"], "note.txt");
     assert_eq!(read["text"], "ref note");
     let root = fixture.tool_body(1);
     assert_eq!(root["folder"], "ref");
+    assert_eq!(root["folder_id"], folder_id);
     let names: Vec<&str> = root["entries"]
         .as_array()
         .expect("entries")
@@ -645,6 +663,7 @@ fn a_granted_folder_is_read_and_listed_and_the_workspace_is_left_alone() {
     let own = fixture.tool_body(3);
     assert_eq!(own["text"], "workspace text");
     assert!(own.get("folder").is_none(), "{own}");
+    assert!(own.get("folder_id").is_none(), "{own}");
     // The action journal names each target with the folder, and the record
     // still carries the owning workspace.
     assert_eq!(path_target(&fixture.action("c-1")), ["@ref/note.txt"]);
@@ -654,6 +673,26 @@ fn a_granted_folder_is_read_and_listed_and_the_workspace_is_left_alone() {
     for id in ["c-1", "c-2", "c-3", "c-4"] {
         assert_eq!(fixture.action(id).workspace_id, fixture.workspace_id);
     }
+}
+
+#[test]
+fn a_filtered_result_with_no_folder_binding_is_withheld() {
+    let mut fixture = Fixture::new(Access::Allow, Access::Deny);
+    fixture.grant("ref", READ);
+    fixture.turn_with_filter(
+        vec![call(
+            "c-1",
+            READ_TOOL,
+            json!({"folder": "ref", "path": "note.txt"}),
+        )],
+        TurnLimits::default(),
+        |text| text.replace("folder_id", "redacted"),
+    );
+    let messages = fixture.tool_messages();
+    assert_eq!(
+        messages,
+        ["Tool result withheld because its folder ID could not be preserved."]
+    );
 }
 
 #[test]

@@ -20,6 +20,7 @@ use omgcode_platform::container::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::folders::GrantedFolder;
 use super::{
     Action, ControlError, ControlSnapshot, ControlStore, deserialize_workspace_id, valid_uuid,
 };
@@ -142,6 +143,9 @@ pub struct ContainerGrant {
     sid: String,
     directory: DirectoryRecord,
     access: ContainerGrantAccess,
+    /// The granted folder that owns this entry. Older records can lack an owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder_id: Option<Uuid>,
 }
 
 impl ContainerGrant {
@@ -158,6 +162,10 @@ impl ContainerGrant {
     /// The recorded access level.
     pub const fn access(&self) -> ContainerGrantAccess {
         self.access
+    }
+
+    pub(super) fn belongs_to_folder(&self, folder_id: WorkspaceId) -> bool {
+        self.folder_id.as_ref() == Some(folder_id.as_uuid())
     }
 
     /// The granted directory as recorded.
@@ -266,6 +274,7 @@ impl ControlStore {
             sid: "S-1-15-2-1-2-3-4-5-6-7".to_owned(),
             directory: DirectoryRecord::capture(path).expect("directory"),
             access,
+            folder_id: None,
         };
         let id = grant.id;
         let revision = self.next_revision().expect("revision");
@@ -341,37 +350,31 @@ impl ControlStore {
     /// `folder`.
     pub(super) fn grant_folder_container_access(
         &mut self,
-        workspace_id: WorkspaceId,
-        folder: &DirectoryRecord,
+        folder: &GrantedFolder,
         access: ContainerGrantAccess,
         expected_revision: u64,
     ) -> Result<ContainerGrant, ControlError> {
-        let path = folder.live_path()?;
+        let path = folder.directory().live_path()?;
         self.grant_of_kind(
-            GrantKind::GrantedFolder,
-            workspace_id,
+            GrantKind::GrantedFolder(folder.id()),
+            folder.workspace_id(),
             &path,
-            Some(folder),
+            Some(folder.directory()),
             access,
             expected_revision,
         )
     }
 
-    /// The recorded grant that gives a workspace's container access to a
-    /// granted folder's directory, if one exists in any state.
-    pub(super) fn folder_container_grant(
+    /// The container entry recorded for this workspace and directory, in any state.
+    pub(super) fn container_grant_on(
         &self,
         workspace_id: WorkspaceId,
-        folder: &DirectoryRecord,
-    ) -> Option<(Uuid, ContainerGrantAccess, ContainerGrantState)> {
-        self.snapshot
-            .container_grants
-            .iter()
-            .find(|status| {
-                status.grant.workspace_id == workspace_id
-                    && status.grant.directory.same_directory(folder)
-            })
-            .map(|status| (status.grant.id, status.grant.access, status.state))
+        directory: &DirectoryRecord,
+    ) -> Option<&ContainerGrantStatus> {
+        self.snapshot.container_grants.iter().find(|status| {
+            status.grant.workspace_id == workspace_id
+                && status.grant.directory.same_directory(directory)
+        })
     }
 
     fn grant_of_kind(
@@ -398,6 +401,10 @@ impl ControlStore {
             sid: platform::container_sid(&name).map_err(ControlError::Container)?,
             directory,
             access,
+            folder_id: match kind {
+                GrantKind::Ordinary => None,
+                GrantKind::GrantedFolder(id) => Some(*id.as_uuid()),
+            },
         };
         self.append(
             Action::ContainerGrantRequested {
@@ -477,16 +484,21 @@ impl ControlStore {
         self.check_storage_overlap(&directory)?;
         if kind == GrantKind::Ordinary {
             self.check_grant_scope(&workspace.directory, &directory, access)?;
+            if self
+                .granted_folders(workspace_id)
+                .any(|folder| folder.directory().same_directory(&directory))
+            {
+                return Err(ControlError::GrantRefused(
+                    "this directory is already a granted folder for the workspace; remove it first",
+                ));
+            }
         }
         if self.overlaps_claude_code_sign_in(&directory, None)? {
             return Err(ControlError::GrantRefused(
                 "a container grant must not overlap a Claude Code sign-in folder",
             ));
         }
-        if self.snapshot.container_grants.iter().any(|status| {
-            status.grant.workspace_id == workspace_id
-                && status.grant.directory.same_directory(&directory)
-        }) {
+        if self.container_grant_on(workspace_id, &directory).is_some() {
             return Err(ControlError::GrantRefused(
                 "this directory already has a grant for the workspace; revoke it first",
             ));
@@ -618,14 +630,14 @@ impl ControlStore {
 
 /// Which scope rule a container grant is held to.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum GrantKind {
+enum GrantKind {
     /// A grant the operator asks for directly: read-write only on the
     /// workspace, and read-execute inside it or outside the development root.
     Ordinary,
     /// A grant for a folder granted to the workspace (ADR-0118). The folder
     /// has passed its own, stricter checks, so any folder it names may be
     /// read-execute or read-write.
-    GrantedFolder,
+    GrantedFolder(WorkspaceId),
 }
 
 /// Whether an action moves a grant toward revocation and may use the reserve.
@@ -652,19 +664,30 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                 .iter()
                 .filter(|status| status.grant.workspace_id == grant.workspace_id)
                 .count();
+            let matching_folder = |folder: &GrantedFolder| {
+                folder.workspace_id() == grant.workspace_id
+                    && folder.directory().same_directory(&grant.directory)
+            };
+            let scope_allows_access = if let Some(folder_id) = grant.folder_id {
+                state.granted_folders.iter().any(|folder| {
+                    matching_folder(folder)
+                        && *folder.id().as_uuid() == folder_id
+                        && folder.access().execute
+                        && (grant.access != ContainerGrantAccess::ReadWrite
+                            || folder.access().write)
+                })
+            } else {
+                // Keep earlier journals readable. A legacy grant on an external
+                // folder can lack an owner even when it recorded read-write.
+                grant.access != ContainerGrantAccess::ReadWrite
+                    || workspace.directory.same_directory(&grant.directory)
+                    || state.granted_folders.iter().any(matching_folder)
+            };
             if !valid_uuid(grant.id)
                 || grant.container != container_name(grant.workspace_id)?.as_str()
                 || !valid_sid(&grant.sid)
                 || !grant.directory.validate_shape()
-                || (grant.access == ContainerGrantAccess::ReadWrite
-                    && !workspace.directory.same_directory(&grant.directory)
-                    // A folder granted to the workspace may be read-write too
-                    // (ADR-0118). Replay cannot see the live access, so the
-                    // record's existence is all it can ask for.
-                    && !state.granted_folders.iter().any(|folder| {
-                        folder.workspace_id() == grant.workspace_id
-                            && folder.directory().same_directory(&grant.directory)
-                    }))
+                || !scope_allows_access
                 || per_workspace >= MAX_GRANTS_PER_WORKSPACE
                 || state.container_grants.len() >= MAX_GRANTS
                 || state.container_grants.iter().any(|status| {

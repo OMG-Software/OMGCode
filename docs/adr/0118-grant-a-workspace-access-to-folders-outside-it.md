@@ -68,7 +68,8 @@ Facts established before the decision, on 2026-11-29:
    ancestor of it, or application storage. It must not be the workspace, contain
    it, or lie inside it, and it must not overlap another folder of the same
    workspace (the same folder may be granted to two workspaces), and it must
-   not overlap a Claude Code connection's sign-in folder. Its name must
+   not overlap a Claude Code connection's sign-in folder. Both admission
+   paths check this, so the order of registration makes no difference. Its name must
    pass the broker's name rules, which refuse `.OMGCode` and Windows device
    names. No list of sensitive folders such as `~/.ssh` is kept: the operator
    chooses the folder in a native dialog and confirms a message that names it.
@@ -112,9 +113,14 @@ Facts established before the decision, on 2026-11-29:
    crash between them leaves a command refused for lack of access, and
    narrowing revokes first. Only an `active` grant of the wanted level counts
    as matching; a `pending` or `revoking` one is revoked and made again. Adding
-   a folder whose directory already has a container grant is refused before
-   anything is recorded, and an add whose grant fails revokes the grant it
-   made and removes the folder again.
+   a folder and an ordinary container grant on the same directory for the
+   same workspace is refused in either order, regardless of the flags.
+   The native grant record identifies its owning folder grant by scope ID.
+   Folder changes and failed adds revoke only the native grant they own.
+   Older records without an owner still open. An unowned record on a folder
+   with `execute` needs explicit container revocation before folder access
+   can change or the folder can be removed. A file-only folder can be removed
+   independently of an unowned record.
 9. **The desktop adds a folder through two native steps.** The `settings` window
    sends the workspace, the three flags, and the revision. Rust opens the
    native folder dialog, then a native confirmation that names the folder and
@@ -127,14 +133,15 @@ Facts established before the decision, on 2026-11-29:
    a path, the webview gains no authority, and the trusted CLI offers
    `folder-add`, `folder-set`, `folder-remove`, and `folder-list`.
 10. **Saved results from a folder are replayed only while it is readable.** A
-    tool result or error from a granted folder carries a top-level `folder`
-    field in its JSON body; file text sits inside a string value and cannot add
-    one. Saved tool results, and a compaction summary built from them, are sent
-    to the model again only when the workspace still allows model reads and
-    every folder any saved result names is still granted with `read`. One
-    withdrawn folder withholds all saved tool results of the session, because a
-    summary cannot be split by origin; granting the folder `read` again
-    restores them.
+    tool result from a resolved grant carries `folder` and `folder_id` in its
+    JSON body. File text sits inside a string value. Saved tool results and any
+    compaction summary built from them replay only when the workspace still
+    allows model reads and each original grant still has `read`. Restoring
+    `read` on the same grant restores replay. A new grant has its own ID, even
+    if it reuses the name. One withdrawn grant or an older folder result with
+    no grant ID withholds all saved tool results of the session because the
+    summary cannot be split by origin. Refusals without folder data do not
+    add a replay dependency.
 11. **A journal with a granted folder needs this build.** The three events are
     new `Action` variants, and a build before this change refuses a journal that
     holds one, as ADR-0063 documents for other additions.

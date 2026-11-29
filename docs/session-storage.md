@@ -160,8 +160,9 @@ The snapshot reports the active compaction record when present. The synthetic
 summary is a labelled user-level message; it is not a recorded journal message
 and never becomes an instruction. A summary whose `includes_tool_results` is
 true carries earlier workspace data: it is replayed only under live
-`model_tools` and `read`, and is otherwise replaced by a withheld notice, like
-a saved tool result. Chat and the turn runtime build active
+`model_tools` and `read` and the same readable folder grants as the saved
+results. Otherwise it is replaced by a withheld notice. Chat and the turn
+runtime build active
 history from the summary plus messages after the boundary. See
 [ADR-0041](adr/0041-compact-active-context-with-readable-summaries.md).
 
@@ -234,9 +235,14 @@ begins with `@` reads the same. A call whose folder name is not granted, or
 whose folder lacks the tick the tool needs, is answered with a recoverable
 `folder_not_granted` or `folder_access_denied` result and recorded as refused
 (`invalid_request` and `access_denied`), and a result for a call that named a
-folder carries `"folder": "<name>"`. The result is bounded like any other: the
-folder's name counts toward the selected per-message limit and the 16 KiB
-session message limit.
+folder carries `"folder": "<name>"`. A resolved grant also contributes
+`"folder_id"` with its scope ID. Both fields count toward the per-message
+limit and the 16 KiB session message limit. Replay requires the original
+grant to retain `read`. A replacement grant with the same name has a different
+ID. An earlier folder result with data and no grant ID withholds saved tool
+results and summaries that include them. If text redaction removes the grant
+binding, core withholds that result's text before saving it. Refusals without
+folder data do not add a replay dependency.
 
 `workspace_list_directory` returns a Unicode name as a JSON string. A native
 name that cannot be represented as Unicode is returned with `name: null`,

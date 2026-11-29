@@ -19,7 +19,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::container::{ContainerGrantAccess, ContainerGrantState};
+use super::container::{ContainerGrantAccess, ContainerGrantState, ContainerGrantStatus};
 use super::{
     Action, ControlError, ControlSnapshot, ControlStore, FileScope, deserialize_workspace_id,
 };
@@ -283,14 +283,9 @@ impl ControlStore {
             }
             None => self.unique_name(workspace_id, &directory)?,
         };
-        // A container grant that already covers this directory is not ours to
-        // reuse or to undo, so refuse before recording anything. Any grant
-        // found for it after a failed attempt below is then this attempt's.
+        // A folder and an ordinary container grant cannot share a directory.
         if omgcode_platform::container::CONTAINER_GRANTS_SUPPORTED
-            && access.container_access().is_some()
-            && self
-                .folder_container_grant(workspace_id, &directory)
-                .is_some()
+            && self.container_grant_on(workspace_id, &directory).is_some()
         {
             return Err(ControlError::GrantRefused(
                 "this directory already has a container grant for the workspace; revoke it first",
@@ -321,16 +316,11 @@ impl ControlStore {
             && let Some(container_access) = access.container_access()
         {
             let revision = self.revision();
-            if let Err(error) = self.grant_folder_container_access(
-                workspace_id,
-                &grant.directory,
-                container_access,
-                revision,
-            ) {
-                if let Some((grant_id, _, _)) =
-                    self.folder_container_grant(workspace_id, &grant.directory)
-                {
-                    self.revoke_container_grant(grant_id)?;
+            if let Err(error) =
+                self.grant_folder_container_access(&grant, container_access, revision)
+            {
+                if let Some(held) = self.folder_container_grant(&grant, access)? {
+                    self.revoke_container_grant(held.grant().id())?;
                 }
                 self.append(
                     Action::GrantedFolderRemoved { grant_id: grant.id },
@@ -366,7 +356,9 @@ impl ControlStore {
                 "a folder grant needs read, write, or execute; remove it instead",
             ));
         }
-        if existing.access == access && self.container_matches(&existing, access) {
+        // Check for a legacy unowned grant before recording a change.
+        let held = self.folder_container_grant(&existing, access)?;
+        if existing.access == access && container_matches(held, access) {
             return Ok(existing);
         }
         // The record never claims less than the native grant gives. Widening
@@ -419,22 +411,29 @@ impl ControlStore {
         Ok(existing)
     }
 
-    /// Whether the folder's container grant is exactly what `after` needs: on
-    /// Windows, no grant when `after` needs none, and otherwise an `active`
-    /// grant of the wanted level. A `pending` or `revoking` grant does not
-    /// count, since the access it gives is unknown. Always true elsewhere.
-    fn container_matches(&self, folder: &GrantedFolder, after: FolderAccess) -> bool {
+    /// Find the native grant owned by this folder. Legacy journal entries
+    /// without an owner need an explicit revocation before changing command
+    /// access. A file-only folder can be removed independently of such an entry.
+    fn folder_container_grant(
+        &self,
+        folder: &GrantedFolder,
+        after: FolderAccess,
+    ) -> Result<Option<&ContainerGrantStatus>, ControlError> {
         if !omgcode_platform::container::CONTAINER_GRANTS_SUPPORTED {
-            return true;
+            return Ok(None);
         }
-        match (
-            self.folder_container_grant(folder.workspace_id, &folder.directory),
-            after.container_access(),
-        ) {
-            (None, None) => true,
-            (Some((_, held, ContainerGrantState::Active)), Some(wanted)) => held == wanted,
-            _ => false,
+        let Some(held) = self.container_grant_on(folder.workspace_id, &folder.directory) else {
+            return Ok(None);
+        };
+        if held.grant().belongs_to_folder(folder.id) {
+            return Ok(Some(held));
         }
+        if folder.access.execute || after.execute {
+            return Err(ControlError::GrantRefused(
+                "this directory already has a container grant without this folder's ownership; revoke it first",
+            ));
+        }
+        Ok(None)
     }
 
     /// Bring a granted folder's container grant in line with `after` on
@@ -450,24 +449,18 @@ impl ControlStore {
         if !omgcode_platform::container::CONTAINER_GRANTS_SUPPORTED {
             return Ok(());
         }
-        let wanted = after.container_access();
-        let held = self.folder_container_grant(folder.workspace_id, &folder.directory);
-        if self.container_matches(folder, after) {
+        let held = self.folder_container_grant(folder, after)?;
+        if container_matches(held, after) {
             return Ok(());
         }
         // A grant that is not `active`, or not the wanted level, is revoked:
         // a `pending` or `revoking` one is not known to give the access.
-        if let Some((grant_id, _, _)) = held {
-            self.revoke_container_grant(grant_id)?;
+        if let Some(held) = held {
+            self.revoke_container_grant(held.grant().id())?;
         }
-        if let Some(access) = wanted {
+        if let Some(access) = after.container_access() {
             let revision = self.revision();
-            self.grant_folder_container_access(
-                folder.workspace_id,
-                &folder.directory,
-                access,
-                revision,
-            )?;
+            self.grant_folder_container_access(folder, access, revision)?;
         }
         Ok(())
     }
@@ -601,6 +594,18 @@ fn broker_name(path: &Path) -> Result<omgcode_platform::broker::RelativePath, Co
     ))?;
     omgcode_platform::broker::RelativePath::new(Path::new(name))
         .map_err(ControlError::WorkspacePath)
+}
+
+/// A pending or revoking grant cannot satisfy the requested access.
+fn container_matches(held: Option<&ContainerGrantStatus>, wanted: FolderAccess) -> bool {
+    !omgcode_platform::container::CONTAINER_GRANTS_SUPPORTED
+        || match (held, wanted.container_access()) {
+            (None, None) => true,
+            (Some(held), Some(wanted)) => {
+                held.state() == ContainerGrantState::Active && held.grant().access() == wanted
+            }
+            _ => false,
+        }
 }
 
 /// How much of the sandbox a set of flags gives, for ordering a change: none,

@@ -11,7 +11,7 @@ use omgcode_core::policy::{Access, DecisionReason, PermissionSet, SessionBinding
 #[cfg(target_os = "linux")]
 use omgcode_core::replacement::RecordedArtifact;
 use omgcode_core::session::{MessageRole, RecordedMessage};
-use omgcode_core::turn::{replay_authorized, saved_result_folders};
+use omgcode_core::turn::{SavedFolders, replay_authorized, saved_result_folders};
 #[cfg(target_os = "linux")]
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -275,14 +275,19 @@ fn tool_message(body: &str) -> RecordedMessage {
     }
 }
 
-/// A saved result from a folder is replayed only while that folder is still
-/// granted with `read`. Removing it, or taking `read` away, withholds the
-/// session's saved results, and granting `read` again restores them.
-#[test]
-fn saved_folder_results_are_replayed_only_while_the_folder_is_readable() {
-    let mut fixture = fixture();
-    let grant = fixture.grant(READ);
-    // Replay needs `model_tools` and `read`, as it did before folders.
+/// A result read from the granted folder `name` whose scope is `scope`.
+fn folder_result(name: &str, scope: WorkspaceId) -> RecordedMessage {
+    tool_message(
+        &serde_json::json!({
+            "tool": "workspace_read_file", "path": "note.txt",
+            "text": "reference text", "folder": name, "folder_id": scope.to_string()
+        })
+        .to_string(),
+    )
+}
+
+/// Replay needs `model_tools` and `read`, as it did before folders.
+fn enable_model_tools(fixture: &mut Fixture) {
     let current = fixture
         .control
         .workspace(fixture.workspace_id)
@@ -300,21 +305,26 @@ fn saved_folder_results_are_replayed_only_while_the_folder_is_readable() {
             revision,
         )
         .expect("model tools on");
-    let from_folder = tool_message(
-        &serde_json::json!({
-            "tool": "workspace_read_file", "path": "note.txt",
-            "text": "reference text", "folder": grant.name()
-        })
-        .to_string(),
-    );
+}
+
+/// A saved result from a folder is replayed only while that grant is still
+/// readable. Removing it, or taking `read` away, withholds the session's saved
+/// results, and granting `read` again restores them.
+#[test]
+fn saved_folder_results_are_replayed_only_while_the_grant_is_readable() {
+    let mut fixture = fixture();
+    let grant = fixture.grant(READ);
+    enable_model_tools(&mut fixture);
     let from_workspace =
         tool_message(r#"{"tool":"workspace_read_file","path":"own.txt","text":"workspace text"}"#);
-    let messages = [from_workspace.clone(), from_folder];
-    let folders = saved_result_folders(&messages);
-    assert_eq!(folders, [grant.name().to_owned()]);
+    let messages = [
+        from_workspace.clone(),
+        folder_result(grant.name(), grant.id()),
+    ];
+    let saved = saved_result_folders(&messages);
     let workspace_id = fixture.workspace_id;
 
-    assert!(replay_authorized(&fixture.control, workspace_id, &folders));
+    assert!(replay_authorized(&fixture.control, workspace_id, &saved));
 
     // Without the `read` flag the saved result is withdrawn data.
     let revision = fixture.control.revision();
@@ -322,21 +332,21 @@ fn saved_folder_results_are_replayed_only_while_the_folder_is_readable() {
         .control
         .set_granted_folder_access(grant.id(), WRITE, revision)
         .expect("take read away");
-    assert!(!replay_authorized(&fixture.control, workspace_id, &folders));
-    // Granting it again restores replay.
+    assert!(!replay_authorized(&fixture.control, workspace_id, &saved));
+    // Granting it again restores replay: it is the same grant.
     let revision = fixture.control.revision();
     fixture
         .control
         .set_granted_folder_access(grant.id(), READ_WRITE, revision)
         .expect("read again");
-    assert!(replay_authorized(&fixture.control, workspace_id, &folders));
+    assert!(replay_authorized(&fixture.control, workspace_id, &saved));
     // Removing the folder withholds the saved results too.
     let revision = fixture.control.revision();
     fixture
         .control
         .remove_granted_folder(grant.id(), revision)
         .expect("remove");
-    assert!(!replay_authorized(&fixture.control, workspace_id, &folders));
+    assert!(!replay_authorized(&fixture.control, workspace_id, &saved));
     // A session with no folder result never depended on the folder.
     assert!(replay_authorized(
         &fixture.control,
@@ -345,21 +355,94 @@ fn saved_folder_results_are_replayed_only_while_the_folder_is_readable() {
     ));
 }
 
-/// File text sits inside a string value of the result body, so it cannot
-/// name a folder, and a denied workspace `read` still withholds everything.
+/// A name can be reused. Data read from one grant is not brought back by a
+/// later grant of another directory under the same name.
+#[test]
+fn a_new_grant_that_reuses_a_name_does_not_restore_the_old_grants_results() {
+    let mut fixture = fixture();
+    let first = fixture.grant(READ);
+    enable_model_tools(&mut fixture);
+    let saved = saved_result_folders(&[folder_result(first.name(), first.id())]);
+    let workspace_id = fixture.workspace_id;
+    assert!(replay_authorized(&fixture.control, workspace_id, &saved));
+    let revision = fixture.control.revision();
+    fixture
+        .control
+        .remove_granted_folder(first.id(), revision)
+        .expect("remove the first grant");
+
+    // Another directory, granted under the same name.
+    let other = fixture.outside.with_file_name("reference-two");
+    fs::create_dir_all(&other).expect("another folder");
+    let revision = fixture.control.revision();
+    let second = fixture
+        .control
+        .add_granted_folder(workspace_id, &other, Some(first.name()), READ, revision)
+        .expect("a new grant under the same name");
+
+    assert_eq!(second.name(), first.name());
+    assert_ne!(second.id(), first.id());
+    assert!(
+        !replay_authorized(&fixture.control, workspace_id, &saved),
+        "the old results belong to a grant that is gone"
+    );
+}
+
+/// A result that names a folder without saying which grant cannot be checked,
+/// and a refusal holds no folder data.
+#[test]
+fn an_unbound_folder_result_withholds_replay_and_a_refusal_does_not() {
+    let mut fixture = fixture();
+    let grant = fixture.grant(READ);
+    enable_model_tools(&mut fixture);
+    let workspace_id = fixture.workspace_id;
+    let unbound = tool_message(
+        &serde_json::json!({"tool": "workspace_read_file", "path": "a", "text": "x", "folder": grant.name()})
+            .to_string(),
+    );
+    let refusal = tool_message(
+        &serde_json::json!({"tool": "workspace_read_file", "error": "folder_not_granted", "folder": "gone"})
+            .to_string(),
+    );
+    let approval_results = ["approval_required", "approval_denied", "approval_expired"].map(|status| {
+        tool_message(
+            &serde_json::json!({"tool": "workspace_create_file", "status": status, "detail": {}, "folder": grant.name()})
+                .to_string(),
+        )
+    });
+
+    assert!(!replay_authorized(
+        &fixture.control,
+        workspace_id,
+        &saved_result_folders(&[unbound])
+    ));
+    assert!(replay_authorized(
+        &fixture.control,
+        workspace_id,
+        &saved_result_folders(&[refusal])
+    ));
+    assert!(replay_authorized(
+        &fixture.control,
+        workspace_id,
+        &saved_result_folders(&approval_results)
+    ));
+}
+
+/// File text sits inside a string value of the result body, so it cannot name
+/// a folder, and a denied workspace `read` still withholds everything.
 #[test]
 fn file_text_cannot_name_a_folder_and_workspace_read_still_decides() {
     let mut fixture = fixture();
     let hostile = tool_message(
         &serde_json::json!({
             "tool": "workspace_read_file", "path": "own.txt",
-            "text": "\"folder\":\"gone\"}
+            "text": "\"folder\":\"gone\", \"folder_id\":\"x\"}
         {\"folder\":\"gone\""
         })
         .to_string(),
     );
-    let folders = saved_result_folders(&[hostile]);
-    assert!(folders.is_empty(), "{folders:?}");
+    let saved = saved_result_folders(&[hostile]);
+    assert_eq!(saved, SavedFolders::default(), "{saved:?}");
 
     let current = fixture
         .control
@@ -381,6 +464,6 @@ fn file_text_cannot_name_a_folder_and_workspace_read_still_decides() {
     assert!(!replay_authorized(
         &fixture.control,
         fixture.workspace_id,
-        &folders
+        &saved
     ));
 }

@@ -9,7 +9,9 @@ use std::path::Path;
 use omgcode_core::control::ControlStore;
 use omgcode_core::policy::WorkspaceId;
 use omgcode_core::session::SessionJournal;
-use omgcode_core::turn::{folder_schema_bytes, replay_authorized, saved_result_folders};
+use omgcode_core::turn::{
+    SavedFolders, folder_schema_bytes, replay_authorized, saved_result_folders,
+};
 use uuid::Uuid;
 
 use crate::error::{AppError, ErrorKind};
@@ -147,7 +149,7 @@ pub fn tool_replay_allowed_for(
     data_root: &Path,
     workspace: Uuid,
     schema_version: u32,
-    saved_folders: &[String],
+    saved_folders: &SavedFolders,
 ) -> Result<bool, AppError> {
     if !MODEL_TOOLS_SUPPORTED || schema_version < 2 {
         return Ok(false);

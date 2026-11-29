@@ -474,6 +474,48 @@ fn a_folder_that_overlaps_a_claude_code_sign_in_folder_is_refused() {
     assert_eq!(scene.store.granted_folders(scene.workspace_id).count(), 0);
 }
 
+/// The reverse of the sign-in refusal: a connection's sign-in folder must not
+/// lie in a granted folder or hold one, or the model could read its credentials.
+#[test]
+fn a_claude_code_sign_in_folder_that_overlaps_a_granted_folder_is_refused() {
+    let mut scene = scene();
+    let tools = scene.outside("claude-tools");
+    let program = tools.join(if cfg!(windows) {
+        "claude.exe"
+    } else {
+        "claude"
+    });
+    fs::write(&program, b"not a real program").expect("program");
+    let outer = scene.outside("outer");
+    let holder = scene.outside("outer/holder");
+    let inner = scene.outside("outer/holder/inner");
+    let apart = scene.outside("apart");
+    scene.grant(&holder, None, READ).expect("granted first");
+    let declaration = |folder: &Path| ClaudeCodeDeclaration {
+        name: "claude".to_owned(),
+        program: program.clone(),
+        config_folder: folder.to_path_buf(),
+    };
+
+    for folder in [&inner, &holder, &outer] {
+        let revision = scene.store.revision();
+        let error = scene
+            .store
+            .add_claude_code_profile(&declaration(folder), revision)
+            .expect_err("a sign-in folder in reach of the model");
+        assert!(
+            matches!(&error, ControlError::ProviderRefused(reason) if reason.contains("granted to a workspace")),
+            "{folder:?}: {error:?}"
+        );
+    }
+    // A folder that overlaps no granted folder is accepted.
+    let revision = scene.store.revision();
+    scene
+        .store
+        .add_claude_code_profile(&declaration(&apart), revision)
+        .expect("a separate sign-in folder");
+}
+
 /// A command's sandbox holds only folders granted `execute`: read-only
 /// without `write`, read-write with it, and never one granted for the file
 /// tools alone (ADR-0118). Windows records container grants for these, which
@@ -519,7 +561,7 @@ fn a_moved_runnable_folder_refuses_the_run() {
 }
 
 /// On Windows a command reaches a runnable folder only through a container
-/// grant, applied before the folder is recorded and revoked before it changes
+/// grant, applied after the folder is recorded and revoked before it changes
 /// or goes. These tests change real access-control entries on temporary
 /// folders and delete the container profile they create.
 #[cfg(windows)]
@@ -585,10 +627,12 @@ mod windows {
         let mut scene = scene();
         let folder = scene.outside("tools");
         let granted = scene.grant(&folder, None, ALL).expect("read-write");
-        let (grant_id, _, _) = scene
+        let grant_id = scene
             .store
-            .folder_container_grant(scene.workspace_id, granted.directory())
-            .expect("the container grant");
+            .container_grant_on(scene.workspace_id, granted.directory())
+            .expect("the container grant")
+            .grant()
+            .id();
         scene
             .store
             .revoke_container_grant(grant_id)
@@ -628,9 +672,10 @@ mod windows {
             .expect("an ordinary grant outside the development root");
         let events = scene.store.revision();
 
-        let reason = refused(scene.grant(&folder, None, RUN));
-
-        assert!(reason.contains("already has a container grant"), "{reason}");
+        for flags in [READ, RUN] {
+            let reason = refused(scene.grant(&folder, None, flags));
+            assert!(reason.contains("already has a container grant"), "{reason}");
+        }
         assert_eq!(scene.store.revision(), events, "nothing was recorded");
         assert_eq!(access(&scene, &folder), Some(ContainerAccess::ReadExecute));
         scene
@@ -838,6 +883,122 @@ mod windows {
                 .access(),
             READ
         );
+    }
+
+    #[test]
+    fn a_read_only_folder_prevents_an_ordinary_grant_on_the_same_directory() {
+        let mut scene = scene();
+        let folder = scene.outside("tools");
+        scene
+            .grant(&folder, None, READ)
+            .expect("a read-only folder");
+        let revision = scene.store.revision();
+        let access_level = crate::control::ContainerGrantAccess::ReadExecute;
+        let (index, preview_error) = scene
+            .store
+            .check_container_grants(
+                scene.workspace_id,
+                std::slice::from_ref(&folder),
+                access_level,
+            )
+            .expect_err("the preview must also refuse the duplicate");
+        assert_eq!(index, 0);
+        let reason = refused(scene.store.grant_container_access(
+            scene.workspace_id,
+            &folder,
+            access_level,
+            revision,
+        ));
+        assert!(reason.contains("already a granted folder"), "{reason}");
+        assert!(matches!(preview_error, ControlError::GrantRefused(message) if message == reason));
+        assert_eq!(scene.store.revision(), revision);
+        assert_eq!(access(&scene, &folder), None);
+    }
+
+    #[test]
+    fn a_legacy_read_only_folder_leaves_an_ordinary_grant_in_place() {
+        let mut scene = scene();
+        let folder = scene.outside("tools");
+        let granted = scene
+            .grant(&folder, None, READ)
+            .expect("a read-only folder");
+        let ordinary = scene.store.test_record_grant(
+            scene.workspace_id,
+            &folder,
+            crate::control::ContainerGrantAccess::ReadExecute,
+        );
+
+        let revision = scene.store.revision();
+        let refused = scene
+            .store
+            .set_granted_folder_access(granted.id(), RUN, revision);
+        assert!(
+            matches!(&refused, Err(ControlError::GrantRefused(reason)) if reason.contains("already has a container grant")),
+            "{refused:?}"
+        );
+        assert_eq!(
+            scene
+                .store
+                .granted_folder(granted.id())
+                .expect("folder")
+                .access(),
+            READ,
+            "nothing was recorded"
+        );
+
+        let revision = scene.store.revision();
+        scene
+            .store
+            .remove_granted_folder(granted.id(), revision)
+            .expect("remove the read-only folder");
+
+        assert_eq!(
+            scene.store.container_grants().len(),
+            1,
+            "the ordinary grant stays"
+        );
+        assert_eq!(scene.store.container_grants()[0].grant().id(), ordinary);
+    }
+
+    #[test]
+    fn a_legacy_executable_folder_requires_explicit_revocation_of_an_unowned_entry() {
+        let mut scene = scene();
+        let folder = scene.outside("tools");
+        let granted = scene.grant(&folder, None, RUN).expect("a runnable folder");
+        let prior = scene.store.container_grants()[0].grant().id();
+        scene
+            .store
+            .revoke_container_grant(prior)
+            .expect("clear owned entry");
+        let legacy = scene.store.test_record_grant(
+            scene.workspace_id,
+            &folder,
+            crate::control::ContainerGrantAccess::ReadExecute,
+        );
+        let Scene {
+            store,
+            data,
+            _directory,
+            ..
+        } = scene;
+        drop(store);
+        let mut store = ControlStore::open(&data).expect("legacy journal is readable");
+        let revision = store.revision();
+        let reason = refused(store.set_granted_folder_access(granted.id(), READ, revision));
+        assert!(reason.contains("revoke it first"), "{reason}");
+        assert_eq!(
+            refused(store.remove_granted_folder(granted.id(), revision)),
+            reason
+        );
+        assert_eq!(store.revision(), revision);
+        assert_eq!(store.container_grants()[0].grant().id(), legacy);
+        store
+            .revoke_container_grant(legacy)
+            .expect("explicit revocation");
+        let revision = store.revision();
+        store
+            .remove_granted_folder(granted.id(), revision)
+            .expect("remove after revocation");
     }
 
     #[test]

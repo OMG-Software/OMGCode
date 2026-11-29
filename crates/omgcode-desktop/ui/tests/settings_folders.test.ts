@@ -280,6 +280,18 @@ describe("granted folders in the settings window", () => {
     ]);
   });
 
+  it("clears Write when Execute is cleared with Read off", async () => {
+    await start(() => overview([folder(G1, "docs", { read: false, write: true, execute: true })]), {
+      settings_set_granted_folder_access: () => overview([folder(G1, "docs")], { revision: 4 }),
+    });
+    tick("Execute docs", false);
+    await settle();
+    // The proposed access is empty. Keep the recorded flags and send no change.
+    expect(ipc.callsTo("settings_set_granted_folder_access")).toHaveLength(0);
+    expect(box("Write docs").checked).toBe(true);
+    expect(box("Execute docs").checked).toBe(true);
+  });
+
   it("keeps the add control's boxes in step: Write ticks Read, and clearing Read clears Write", async () => {
     await start(() => overview([]));
     tick(WRITE_NEXT, true);

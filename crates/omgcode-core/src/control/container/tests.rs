@@ -65,6 +65,7 @@ fn grant_for(
         sid: "S-1-15-2-1-2-3-4-5-6-7".to_owned(),
         directory: DirectoryRecord::capture(path).expect("directory"),
         access,
+        folder_id: None,
     }
 }
 

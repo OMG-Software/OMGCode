@@ -37,8 +37,8 @@ Changes are recorded here before a release version is assigned.
   folder-add`, `folder-set`, `folder-remove`, and `folder-list`. The
   `settings` window gains a Granted folders block on each workspace page with
   Read, Write, and Execute tick boxes (ticking Write ticks Read, because every
-  write tool reads first, and clearing Read clears Write unless Execute is
-  ticked; a folder with Execute shows Apply again where the sandbox has
+  write tool reads first, and clearing Read or Execute clears Write when both
+  are off; a folder with Execute shows Apply again where the sandbox has
   permissions to set, to finish a change that failed halfway); Rust opens the
   native folder dialog and
   a native confirmation, a request carries no path, adding or ticking
@@ -63,11 +63,13 @@ Changes are recorded here before a release version is assigned.
   and stop a running command, which the CLI and the desktop wait for even when
   the change then fails. Widening is recorded before its container grant and
   narrowing revokes first, only an `active` grant of the wanted level counts as
-  matching, a directory that already has a container grant is refused, and a
-  failed add revokes the grant it made. A folder must not overlap a Claude Code
-  sign-in folder. Saved tool results, and a summary built from them, are sent
-  to the model again only while every folder they name is still granted with
-  `read`. The
+  matching, and a failed add revokes the grant it made. On Windows, new folder
+  entries record their owning grant ID, and either add path refuses a directory
+  already used by the other for that workspace. Claude Code sign-in folders
+  and workspace folder grants cannot overlap in either registration order.
+  Saved tool results and summaries that include them replay only while every
+  original folder grant still has `read`. Reusing a folder name does not
+  authorize old results. The
   request estimate for tool definitions stays 11 KiB and adds exactly the bytes
   of the workspace's folder names (`folder_schema_bytes`; 6,002 for 16 names of
   32 characters). Three new events (`granted_folder_added`,

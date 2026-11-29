@@ -467,15 +467,16 @@ mechanism: read-execute for `execute`, read-write when `write` is also set. The
 rule that keeps an ordinary container grant on the workspace, or inside it, does
 not apply to a validated granted folder; the other checks do (application
 storage, a Claude Code sign-in folder, one grant per folder, 32 per
-workspace). The grant is applied before the folder is recorded, so a refusal
-leaves nothing recorded and a grant left `pending` is revoked from the
-container grants. Changing the flags revokes the grant and applies the wanted
-one; removing the folder revokes it first, and a revocation that fails leaves
-the folder listed so the removal can run again. A run refused because the
-container lacks the access names the granted folder. A container grant revoked
-apart from its folder leaves the folder listed with `execute` and runs refused
-until the folder is removed and added again. Removing a folder whose directory
-was deleted needs that directory to exist again, like any container grant.
+workspace). An ordinary container grant and a granted folder cannot share
+the same directory for one workspace. Core records a widening before applying
+the native grant, and revokes the owned entry before narrowing or removal.
+A failed add tries to revoke the entry it created and remove the folder record.
+A revocation that fails leaves the folder listed so the removal can run again.
+A run refused because the container lacks the access names the granted folder.
+Reapplying the recorded flags can restore a missing entry. If an older entry
+has no recorded owner, revoke it explicitly before changing or removing the
+folder's command access. Removing a folder whose owned entry still exists
+requires the original directory at its recorded path.
 
 ## Trusted runs
 
@@ -965,8 +966,8 @@ and a tool turn keeps that process for all its rounds.
   holds an active grant for the folder it names. A folder that holds the
   development root, a workspace, or application storage, or is a drive root
   or the home folder or its ancestor, is refused. The sign-in folder must
-  also stay apart from every workspace container grant, every other
-  connection's sign-in folder, and every other connection's program and
+  also stay apart from every workspace container grant, every granted folder,
+  every other connection's sign-in folder, and every other connection's program and
   relay grants, and a new development root, workspace container grant, or
   other connection's program or relay folder may not overlap it. A grant or
   sign-in record whose folder changed is refused until that grant is

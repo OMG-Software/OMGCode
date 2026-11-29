@@ -69,7 +69,8 @@ function anyFlag(flags: FolderFlags): boolean {
 /**
  * The set a tick leads to. The model's file-write tools read their target first, so Write is of
  * no use to them without Read: ticking Write ticks Read, and clearing Read clears Write unless
- * Execute is ticked, when Write still lets a command change the folder.
+ * Execute is ticked, when Write still lets a command change the folder. Clearing Execute with
+ * Read off clears Write too, since nothing is left for Write to serve.
  */
 function withDependencies(
   flags: FolderFlags,
@@ -81,6 +82,9 @@ function withDependencies(
     next.read = true;
   }
   if (changed === "read" && !on && !next.execute) {
+    next.write = false;
+  }
+  if (changed === "execute" && !on && !next.read) {
     next.write = false;
   }
   return next;

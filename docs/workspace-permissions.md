@@ -381,7 +381,12 @@ without `write` and read-write with it; on Windows that is a recorded
 container grant ([execution](execution.md#granted-folders)). Narrowing
 `execute`, losing `write` while `execute` stays, and removing a folder that had
 `execute` count as a container revocation and stop a running command that held
-the access, as [container grants](#container-grants) do. Unregistering a
+the access, as [container grants](#container-grants) do. On Windows, a granted
+folder and an ordinary container grant cannot use the same directory for the
+same workspace. Each new folder container grant records the folder's scope
+ID, and a folder change revokes only the entry it owns. If an older entry has
+no owner and the folder currently has or would gain `execute`, revoke that
+entry with `workspace container-revoke` first. Unregistering a
 workspace drops its granted folders and their checkpoint records; no folder on
 disk is touched. A control journal that holds a granted folder cannot be read
 by a build before 0.80.0.

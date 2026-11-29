@@ -57,7 +57,7 @@ use crate::web_fetch::{
 mod approval_wait;
 mod granted_folder;
 pub use granted_folder::{
-    advertise_folders, folder_schema_bytes, replay_authorized, saved_result_folders,
+    SavedFolders, advertise_folders, folder_schema_bytes, replay_authorized, saved_result_folders,
 };
 mod read_slice;
 mod review;
@@ -788,6 +788,10 @@ pub struct ToolCall {
     /// the live settings; parsing grants nothing. Only the read, list, and six
     /// file-write tools accept it.
     pub folder: Option<String>,
+    /// The scope the named folder resolved to at dispatch, set only then. Results
+    /// carry it, so saved data stays bound to that grant and not to a name that a
+    /// later grant could reuse (ADR-0118).
+    folder_scope: Option<WorkspaceId>,
     arguments_json: String,
 }
 
@@ -1142,8 +1146,17 @@ impl ToolCall {
             name,
             arguments,
             folder,
+            folder_scope: None,
             arguments_json: arguments_json.to_owned(),
         })
+    }
+
+    /// The same call with the scope its folder resolved to, for dispatch.
+    fn in_scope(&self, scope: WorkspaceId) -> Self {
+        Self {
+            folder_scope: Some(scope),
+            ..self.clone()
+        }
     }
 
     /// Parse the arguments of a `web_fetch` call. The URL is checked later,
@@ -1993,7 +2006,15 @@ impl<'a> TurnRuntime<'a> {
                 // Time spent waiting for the operator is not the turn's own.
                 deadline = deadline.checked_add(execution.waited).unwrap_or(deadline);
                 if let Some(filter) = self.tool_text_filter {
-                    execution.text = filter(&execution.text);
+                    let filtered = filter(&execution.text);
+                    execution.text = if granted_folder::retains_result_scope(
+                        &execution.text,
+                        &filtered,
+                    ) {
+                        filtered
+                    } else {
+                        filter("Tool result withheld because its folder ID could not be preserved.")
+                    };
                 }
                 let message_limit = self.limits.max_result_bytes.min(MAX_MESSAGE_BYTES);
                 if execution.text.len() > message_limit {
@@ -3166,6 +3187,15 @@ impl WorkspaceToolDispatcher<'_> {
             Err(refusal) => return *refusal,
         };
         let permissions = scope.permissions;
+        // From here the call carries the scope it resolved to, so every result
+        // it produces names the grant it came from.
+        let scoped_call;
+        let call = if call.folder.is_some() {
+            scoped_call = call.in_scope(scope.id);
+            &scoped_call
+        } else {
+            call
+        };
         if let Some(tool) = write_tool(&call.arguments) {
             let access = permissions.model_write(tool);
             if !access.permits() {

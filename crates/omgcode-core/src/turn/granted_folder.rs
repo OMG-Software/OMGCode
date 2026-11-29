@@ -176,54 +176,108 @@ pub fn folder_schema_bytes(folders: &[(String, FolderAccess)]) -> usize {
         .sum()
 }
 
-/// The folder a saved tool message names, if it does. A result or an error
-/// from a granted folder carries a top-level `"folder"` field in its JSON body
-/// (see [`named`]). File text sits inside a string value of that body, so it
-/// cannot add the field.
-fn result_folder(text: &str) -> Option<String> {
-    let (_, body) = text.split_once("]:\n")?;
-    let value: Value = serde_json::from_str(body).ok()?;
-    value.get("folder")?.as_str().map(str::to_owned)
+/// What a saved tool message says about a granted folder.
+enum SavedFolder {
+    /// It names none, or it is a refusal that read nothing from one.
+    None,
+    /// It holds data read from the grant with this scope identifier.
+    Scope(WorkspaceId),
+    /// It names a folder but not the grant, so its source cannot be checked.
+    Unverifiable,
 }
 
-/// The names of the granted folders that a session's saved tool messages
-/// name, each once. Taken from the journal before a compaction starts, so the
-/// check against live settings needs no hold on the journal.
-pub fn saved_result_folders(messages: &[RecordedMessage]) -> Vec<String> {
-    let mut names: Vec<String> = messages
-        .iter()
-        .filter(|message| message.role == MessageRole::Tool)
-        .filter_map(|message| result_folder(&message.text))
-        .collect();
-    names.sort();
-    names.dedup();
-    names
+/// The folder a saved tool message came from. A result from a granted folder
+/// carries top-level `"folder"` and `"folder_id"` fields in its JSON body (see
+/// [`named`]). File text sits inside a string value of that body, so it cannot
+/// add either. Refusals and approval notices have no folder data.
+fn result_folder(text: &str) -> SavedFolder {
+    let Some((_, body)) = text.split_once("]:\n") else {
+        return SavedFolder::None;
+    };
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
+        return SavedFolder::None;
+    };
+    if value.get("folder").is_none()
+        || value.get("error").is_some()
+        || matches!(
+            value.get("status").and_then(Value::as_str),
+            Some("approval_required" | "approval_denied" | "approval_expired")
+        )
+    {
+        return SavedFolder::None;
+    }
+    value
+        .get("folder_id")
+        .and_then(Value::as_str)
+        .and_then(|id| id.parse::<WorkspaceId>().ok())
+        .map_or(SavedFolder::Unverifiable, SavedFolder::Scope)
+}
+
+/// Check that a text filter kept the binding of a result that carries folder data.
+pub(super) fn retains_result_scope(original: &str, filtered: &str) -> bool {
+    if original == filtered {
+        return true;
+    }
+    match result_folder(original) {
+        SavedFolder::Scope(scope) => {
+            matches!(result_folder(filtered), SavedFolder::Scope(filtered) if filtered == scope)
+        }
+        _ => true,
+    }
+}
+
+/// The granted folders that a session's saved tool messages hold data from.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SavedFolders {
+    scopes: Vec<WorkspaceId>,
+    unverifiable: bool,
+}
+
+/// The grants that a session's saved tool messages hold data from, each once,
+/// and whether any message names a folder without saying which grant. Taken
+/// from the journal before a compaction starts, so the check against live
+/// settings needs no hold on the journal.
+pub fn saved_result_folders(messages: &[RecordedMessage]) -> SavedFolders {
+    let mut saved = SavedFolders::default();
+    for message in messages.iter().filter(|m| m.role == MessageRole::Tool) {
+        match result_folder(&message.text) {
+            SavedFolder::None => {}
+            SavedFolder::Scope(scope) => saved.scopes.push(scope),
+            SavedFolder::Unverifiable => saved.unverifiable = true,
+        }
+    }
+    saved.scopes.sort();
+    saved.scopes.dedup();
+    saved
 }
 
 /// Whether live settings let a session's saved tool results, and a summary
 /// built from them, be sent to the model again (ADR-0118).
 ///
 /// The workspace must still allow model reads, as before. Beyond that, every
-/// folder that a saved tool message names (see [`saved_result_folders`]) must
-/// still be granted to the workspace with `read`: a result read from a folder
-/// whose grant was removed or lost `read` is data the operator withdrew. One
+/// grant that a saved tool message holds data from (see [`saved_result_folders`])
+/// must still exist for this workspace with `read`. It is the grant, by its scope
+/// identifier, and not a folder of the same name: a result read from a grant that
+/// was removed or lost `read` is data the operator withdrew, and a later grant
+/// that reuses its name does not bring it back. A message that names a folder
+/// without its grant cannot be checked and withholds the results. One
 /// such result withholds all saved tool results of the session, because a
 /// summary of earlier messages cannot be split into what came from where.
-/// Granting the folder `read` again restores replay. Every unknown or damaged
-/// state is `false`.
+/// Restoring `read` on the original grant restores replay.
 pub fn replay_authorized(
     control: &ControlStore,
     workspace_id: WorkspaceId,
-    saved_folders: &[String],
+    saved_folders: &SavedFolders,
 ) -> bool {
     let Some(workspace) = control.workspace(workspace_id) else {
         return false;
     };
     workspace.permissions().model_read().permits()
-        && saved_folders.iter().all(|name| {
+        && !saved_folders.unverifiable
+        && saved_folders.scopes.iter().all(|scope| {
             control
-                .granted_folder_named(workspace_id, name)
-                .is_some_and(|folder| folder.access().read)
+                .granted_folder(*scope)
+                .is_some_and(|folder| folder.workspace_id() == workspace_id && folder.access().read)
         })
 }
 
@@ -325,10 +379,16 @@ pub(super) fn summary_tag(folder: Option<&str>) -> String {
     folder.map_or_else(String::new, |name| format!(" in folder \"{name}\""))
 }
 
-/// Add `"folder": "<name>"` to a result body when the call named a folder.
+/// Add `"folder": "<name>"` to a result body when the call named a folder, and
+/// `"folder_id"`, the grant's scope identifier, once dispatch resolved it. The
+/// identifier is what binds a saved result to its grant: a name can be reused
+/// by a later grant of another directory.
 pub(super) fn named(call: &ToolCall, mut body: Value) -> Value {
     if let (Some(name), Some(object)) = (call.folder.as_deref(), body.as_object_mut()) {
         object.insert("folder".to_owned(), json!(name));
+        if let Some(scope) = call.folder_scope {
+            object.insert("folder_id".to_owned(), json!(scope.to_string()));
+        }
     }
     body
 }

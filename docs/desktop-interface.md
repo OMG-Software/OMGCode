@@ -1426,7 +1426,9 @@ waits. The window shows:
   and a set with nothing ticked is not sent. The model's file-write tools read
   a file before they change it, so ticking **Write** also ticks **Read**, and
   clearing **Read** clears **Write** unless **Execute** is ticked, where a
-  command can still change the folder; the add control follows the same rule.
+  command can still change the folder. Clearing **Execute** while **Read** is
+  off also clears **Write** in the proposed set. The add control follows the
+  same rules.
   Flags equal to the recorded ones are still sent, so core can finish a native
   change that an earlier failure left undone; no dialog opens for them. Where
   the sandbox has permissions to set, a folder with **Execute** also shows

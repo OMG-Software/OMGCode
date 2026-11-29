@@ -898,9 +898,9 @@ impl ControlStore {
 
     /// Refuse a sign-in folder that is too broad or that any other part of
     /// OMGCode can reach: it must not overlap application storage, the
-    /// development root, any workspace, any workspace container grant, or the
-    /// sign-in folder, program folder, or a program or relay grant of a
-    /// Claude Code connection other than `profile`, or a program or relay
+    /// development root, any workspace, any granted folder, any workspace
+    /// container grant, or the sign-in folder, program folder, or a program or
+    /// relay grant of a Claude Code connection other than `profile`, or a program or relay
     /// folder that a turn record of such a connection names, so no model file
     /// tool, model-run program, or other connection's process can read it. A grant
     /// record whose folder changed proves nothing about where its
@@ -951,6 +951,23 @@ impl ControlStore {
             if directory.contains(granted)? || granted.contains(directory)? {
                 return Err(ControlError::ProviderRefused(
                     "the Claude sign-in folder must not overlap a workspace container grant; revoke that grant first",
+                ));
+            }
+        }
+        // A folder granted to a workspace lets the model read it, so a sign-in
+        // folder that lies in one, or holds one, would put its credentials in
+        // reach (ADR-0118). A granted folder whose record changed proves
+        // nothing about where it is now, so it is refused until removed.
+        for folder in &self.snapshot.granted_folders {
+            let granted = folder.directory();
+            if !granted.is_current()? {
+                return Err(ControlError::ProviderRefused(
+                    "a granted folder changed since it was recorded; remove it first",
+                ));
+            }
+            if directory.contains(granted)? || granted.contains(directory)? {
+                return Err(ControlError::ProviderRefused(
+                    "the Claude sign-in folder must not overlap a folder granted to a workspace; remove that grant first",
                 ));
             }
         }
