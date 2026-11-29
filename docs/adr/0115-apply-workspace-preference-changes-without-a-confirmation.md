@@ -25,9 +25,11 @@ Facts established before the decision, on 2026-11-29:
   sets a workspace's `read`, `write`, `execute`, `task_network`, `model_tools`,
   `host_services`, and `web_fetch` preferences and its six file-write tool
   limits.
-- Raising a preference decides what a model call needs. It starts nothing. At
-  `prompt`, each model call still waits for a trusted single-use approval, and
-  a command still needs an assigned toolchain profile
+- A preference decides what a model call needs, and `execute` is also the
+  live check that the trusted `run` command makes before it starts a program.
+  Raising one starts nothing by itself. At `prompt`, each model call still
+  waits for a trusted single-use approval, and a command, model or CLI, still
+  needs an assigned toolchain profile
   ([ADR-0063](0063-deny-prompt-or-allow-each-preference-wait-for-approvals-in-the-turn-and-journal-model-actions.md),
   [ADR-0107](0107-assign-toolchain-profiles-to-workspaces-and-grant-on-assignment.md)).
   A fetch under `allow` still reaches only the hosts on the workspace's
@@ -50,9 +52,11 @@ Facts established before the decision, on 2026-11-29:
    confirmation: setting the development root, registering and unregistering
    a workspace, setting a package cache root, adding a web host to a
    workspace's allowlist, every toolchain, package-network, container-grant,
-   skill, and Claude Code change, the model connection choices, and the
-   **Allow host** button in the approvals window. A confirmation of a model
-   call in the approvals window is unchanged.
+   and Claude Code change, turning a skill on at a scope and removing a skill,
+   the model connection choices, and the **Allow host** button in the
+   approvals window. Importing a skill and turning one off never asked and
+   still do not. A model call's approval in the approvals window is
+   unchanged.
 4. **`write` and the tool limits keep their rule.** A file-write tool limit
    can only narrow `write` (ADR-0063). **Set all** still sends the whole
    preference set once, now with no box.
@@ -64,8 +68,8 @@ Facts established before the decision, on 2026-11-29:
   operator asked for the box to go, and a state-dependent rule is harder to
   predict than none.
 - **Keep the box for `execute` only.** Rejected for the same reason, and
-  because `execute` alone starts nothing: a command also needs an assigned
-  profile, which is confirmed.
+  because `execute` alone starts no program: a model or CLI command also
+  needs an assigned profile, which is confirmed.
 - **Ask once per session, or add a "do not ask again" choice.** Rejected. A
   saved opt-out is a persistent setting that weakens a control, and the
   frontend may not keep web storage.

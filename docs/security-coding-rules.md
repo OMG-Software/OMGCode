@@ -74,8 +74,10 @@ authorization. See
   a webview. Apply a change that widens access only after the operator
   confirms a native dialog whose text Rust composes from fixed words and
   display-safe values. The one exception is a workspace's own preferences and
-  tool limits, which only decide what a model call needs and which the
-  operator may set without a dialog (ADR-0115). Hold no settings lock while a dialog is open, apply
+  tool limits, which the operator may set without a dialog (ADR-0115). They
+  decide what a model call needs, and `execute` is also the live check that
+  `omgcode_core::run::run` makes, but a program still starts only with an
+  assigned profile and, for a model call at `prompt`, a trusted approval. Hold no settings lock while a dialog is open, apply
   with the revision read before it, and observe the stop of runs that lost
   access. Open native dialogs from Rust without a Tauri plugin, so no webview
   can reach a dialog command (ADR-0060).

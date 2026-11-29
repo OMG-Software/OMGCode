@@ -16,7 +16,8 @@ Changes are recorded here before a release version is assigned.
   method's signature changes. The confirmations that remain are those for the
   development root, registering and unregistering a workspace, a package cache
   root, a workspace's web host allowlist, toolchain and package-network
-  profiles, container grants, skills, Claude Code connections, the model
+  profiles, container grants, turning a skill on and removing one, Claude
+  Code connections, the model
   connection, ChatGPT sign-in and sign-out, the data folder repair, and
   **Allow host**. A model call at `prompt` still needs its own approval. The
   trade-off is recorded in the ADR: script running in the `settings` window can
