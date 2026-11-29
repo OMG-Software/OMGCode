@@ -23,6 +23,9 @@ scrolls up
 Every other section divider in the three windows moves without collapsing,
 and one module writes the frontend's only style, a listed size property
 ([ADR-0101](docs/adr/0101-make-every-section-divider-movable.md)).
+A run of tool requests and results is one card, closed until the operator opens
+it, and a tool-enabled turn's timeout defaults to 300 seconds
+([ADR-0112](docs/adr/0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md)).
 Session rows are one line with the time since the last update. The right-hand
 panel's tabs read only while visible: a Terminal note that starts no shell and
 runs no command; a Files tree of names and kinds only

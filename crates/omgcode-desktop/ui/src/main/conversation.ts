@@ -28,7 +28,7 @@ import {
   TRANSCRIPT_PAGE_SIZE,
 } from "./model";
 import type { ModelBox } from "./model_box";
-import { createLiveEntry, entryContexts, type LiveEntry, renderEntry } from "./transcript";
+import { createLiveEntry, entryContexts, type LiveEntry, renderEntries } from "./transcript";
 
 const MAX_PAGES_PER_LOAD = 50;
 const SCROLL_END_SLACK_PX = 8;
@@ -278,9 +278,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
         nodes.push(el("p", { class: "muted", text: "This session has no entries yet." }));
       }
       const contexts = entryContexts(entries);
-      entries.forEach((entry, index) => {
-        nodes.push(renderEntry(entry, contexts[index]));
-      });
+      nodes.push(...renderEntries(entries, contexts));
       lastTurnModel = contexts[contexts.length - 1]?.model ?? null;
       if (nextAfter !== null) {
         nodes.push(button("Load more", () => void loadMore(), { class: "load-more" }));
@@ -368,6 +366,12 @@ export function createConversation(deps: ConversationDeps): Conversation {
       (node) => node.dataset.seq === String(seq),
     );
     if (target !== undefined) {
+      // A hit inside a collapsed tool card would scroll to nothing, so open the cards around it.
+      for (let up = target.parentElement; up !== null; up = up.parentElement) {
+        if (up instanceof HTMLDetailsElement) {
+          up.open = true;
+        }
+      }
       target.classList.add("highlight");
       if (typeof target.scrollIntoView === "function") {
         target.scrollIntoView({ block: "center" });

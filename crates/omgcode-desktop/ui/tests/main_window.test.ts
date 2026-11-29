@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { neutralise } from "../src/dom";
 import { setInvoker } from "../src/ipc/client";
-import type { ChatDefaults, SearchResult, SessionSummary } from "../src/ipc/types";
+import type { ChatDefaults, SearchResult, SessionSummary, TranscriptEntry } from "../src/ipc/types";
 import { type MainApp, startMain } from "../src/main/app";
 import {
   clampThreshold,
@@ -243,6 +243,34 @@ describe("search", () => {
     await settle();
     expect(root.querySelector('.entry.highlight[data-seq="2"]')).not.toBeNull();
     expect(root.querySelector('.entry.highlight[data-seq="1"]')).toBeNull();
+  });
+
+  it("opens the tool card that holds the hit and leaves other cards closed", async () => {
+    const s = hit.hits[0]?.session as SessionSummary;
+    const stamp = "2026-01-02T10:00:00Z";
+    const call = (seq: number, id: string): TranscriptEntry => ({
+      seq,
+      timestamp: stamp,
+      kind: "tool_requested",
+      request_id: "r",
+      call_id: id,
+      tool: "workspace_read_file",
+      arguments: "{}",
+    });
+    await start({
+      session_search: () => hit,
+      session_transcript: () =>
+        page(s, [userMessage(1, "one"), call(2, "a"), userMessage(3, "between"), call(4, "b")]),
+    });
+    type(root.querySelector('input[type="search"]') as HTMLInputElement, "need");
+    await settle(250);
+    (root.querySelector(".hit") as HTMLButtonElement).click();
+    await settle();
+    const cards = Array.from(
+      root.querySelectorAll<HTMLDetailsElement>(".transcript > .tool-group"),
+    );
+    expect(cards.map((card) => card.open)).toEqual([true, false]);
+    expect(root.querySelector('.entry.highlight[data-seq="2"]')).not.toBeNull();
   });
 });
 

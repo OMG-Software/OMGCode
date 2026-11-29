@@ -730,7 +730,7 @@ trusted application-data directory, and the workspace ID. The runtime:
   to 128. It budgets a model request per allowed call plus the final reply.
   Other maxima include eight calls per response, 16 KiB per source-labelled tool
   message, and 256 KiB of aggregate tool text. The core deadline defaults to
-  30 seconds. Chat defaults to 120 seconds and accepts 1 to 3600 seconds.
+  30 seconds. Chat defaults to 300 seconds and accepts 1 to 3600 seconds.
 - records `tool.requested`, `tool.completed`, and schema-version-2 tool messages,
   and records the exact tool schema version and names in the request manifest;
 - treats every tool result as source-labelled untrusted user-level content and
@@ -1098,7 +1098,7 @@ can archive, restore, and interrupt a session; see the
 | Model requests per tool-enabled turn, including the final reply | 129 default, 257 maximum |
 | Tool calls per response / per turn | 8 / 128 default, configurable from 1 to 256 |
 | Aggregate tool text per turn | 256 KiB |
-| Cooperative turn deadline | 30 seconds in the core by default. Chat defaults to 120 seconds and accepts 1 to 3600 seconds. |
+| Cooperative turn deadline | 30 seconds in the core by default. Chat defaults to 300 seconds and accepts 1 to 3600 seconds. |
 | Raw tool calls accepted from one response | 64 before runtime validation |
 
 These are ordinary quotas. Active turns reserve one terminal event and 1 KiB

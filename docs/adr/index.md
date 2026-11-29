@@ -79,7 +79,7 @@ meaningful alternative does not need an ADR.
 | [0062: Send the desktop message on Enter as a saved chat preference](0062-send-the-desktop-message-on-enter-as-a-saved-chat-preference.md) | Accepted | 2026-11-19 |
 | [0063: Deny, prompt, or allow each preference, wait for approvals in the turn, and journal model actions](0063-deny-prompt-or-allow-each-preference-wait-for-approvals-in-the-turn-and-journal-model-actions.md) | Accepted; amended by ADR-0098 and ADR-0099 | 2026-11-19 |
 | [0064: Choose the model connection in settings and add Ollama Local](0064-choose-the-model-connection-in-settings-and-add-ollama-local.md) | Accepted, amended by ADR-0084 | 2026-11-19 |
-| [0065: Redesign the desktop windows with one dark theme and split layouts](0065-redesign-the-desktop-windows-with-one-dark-theme-and-split-layouts.md) | Accepted; amended by ADR-0095 | 2026-11-19 |
+| [0065: Redesign the desktop windows with one dark theme and split layouts](0065-redesign-the-desktop-windows-with-one-dark-theme-and-split-layouts.md) | Accepted; amended by ADR-0095 and ADR-0112 | 2026-11-19 |
 | [0066: Choose the chat model from the local server's model list](0066-choose-the-chat-model-from-the-local-servers-model-list.md) | Accepted | 2026-11-19 |
 | [0067: Render recorded replies as inert Markdown](0067-render-recorded-replies-as-inert-markdown.md) | Accepted | 2026-11-20 |
 | [0068: Name replies by model and copy them as Markdown, text, or an image](0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md) | Accepted, amended by ADR-0080 | 2026-11-20 |
@@ -91,7 +91,7 @@ meaningful alternative does not need an ADR.
 | [0074: Give chat bubbles a shared width](0074-give-chat-bubbles-a-shared-width.md) | Accepted | 2026-11-23 |
 | [0075: Budget model requests for sequential tool calls](0075-budget-model-requests-for-sequential-tool-calls.md) | Accepted, amended by ADR-0076 and ADR-0077 | 2026-11-23 |
 | [0076: Configure the tool-call budget per turn](0076-configure-the-tool-call-budget-per-turn.md) | Accepted, amended by ADR-0080 | 2026-11-23 |
-| [0077: Configure the tool-enabled turn timeout](0077-configure-the-tool-enabled-turn-timeout.md) | Accepted, amended by ADR-0080 | 2026-11-23 |
+| [0077: Configure the tool-enabled turn timeout](0077-configure-the-tool-enabled-turn-timeout.md) | Accepted, amended by ADR-0080 and ADR-0112 | 2026-11-23 |
 | [0078: Skip Windows local ports held in TIME_WAIT](0078-skip-windows-local-ports-held-in-time-wait.md) | Accepted | 2026-11-23 |
 | [0079: Add a model tool that creates one directory](0079-add-a-model-tool-that-creates-one-directory.md) | Accepted | 2026-11-23 |
 | [0080: Move chat budgets to settings and add workspace instructions](0080-move-chat-budgets-to-settings-and-add-workspace-instructions.md) | Accepted, amended by ADR-0081 | 2026-11-23 |
@@ -126,3 +126,4 @@ meaningful alternative does not need an ADR.
 | [0109: Drive the signed-in Claude Code CLI as a model connection](0109-drive-the-signed-in-claude-code-cli-as-a-model-connection.md) | Accepted | 2026-11-28 |
 | [0110: Allow a web host from a fetch approval and list 100 hosts](0110-allow-a-web-host-from-a-fetch-approval-and-list-100-hosts.md) | Accepted | 2026-11-28 |
 | [0111: Choose and chat through a Claude Code connection in the desktop](0111-choose-and-chat-through-a-claude-code-connection-in-the-desktop.md) | Accepted | 2026-11-28 |
+| [0112: Group tool calls in a closed card and default the turn timeout to 300 seconds](0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md) | Accepted | 2026-11-29 |

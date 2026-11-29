@@ -298,7 +298,7 @@ const BUILT_IN_PREFERENCES: MockPreferences = {
   context_tokens: 8192,
   max_output_tokens: 1024,
   max_tool_calls: 128,
-  turn_timeout_seconds: 120,
+  turn_timeout_seconds: 300,
   instructions: "",
   compact_threshold: 400_000,
   auto_compact: true,

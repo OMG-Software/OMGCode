@@ -822,6 +822,38 @@ mark {
   padding: 0 8px;
 }
 
+/* All the tool calls of one stretch of activity sit in one card, closed until the operator opens
+   it, so they do not come between a prompt and the reply. */
+.tool-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.tool-group[open] > .tool-summary::before {
+  content: "-";
+}
+
+.tool-group-problems {
+  color: var(--danger);
+  white-space: nowrap;
+}
+
+.tool-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border);
+}
+
+/* Rows inside the card use its width and have no card of their own to centre. */
+.tool-group-body > .entry {
+  align-self: stretch;
+  width: auto;
+}
+
 .note-text {
   font-size: 12px;
   color: var(--muted);

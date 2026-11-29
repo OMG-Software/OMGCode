@@ -299,7 +299,7 @@ fn the_settings_window_and_the_composer_each_save_their_own_chat_defaults() {
         PreferencesSource::Defaults
     );
     let defaults = service.chat_defaults();
-    assert_eq!(defaults.settings.turn_timeout_seconds, 120);
+    assert_eq!(defaults.settings.turn_timeout_seconds, 300);
     assert_eq!(
         defaults.tool_call_limit_max,
         omgcode_core::turn::MAX_TOOL_CALLS
