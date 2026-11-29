@@ -477,44 +477,20 @@ fn a_folder_outside_the_root_is_refused_by_core() {
     assert_eq!(current_revision(&fixture.data), 1);
 }
 
+/// Raising a preference records it at once. The service takes no prompt, so no
+/// dialog can open (ADR-0115).
 #[test]
-fn turning_a_preference_on_needs_a_confirmation_that_names_it() {
+fn turning_a_preference_on_applies_without_a_dialog() {
     let fixture = Fixture::new();
     let workspace = fixture.workspace("project", read_tools());
-    let service = service(&fixture.data);
     let start = current_revision(&fixture.data);
 
-    // Declined: nothing changes.
-    let declined = ScriptedPrompt::new().answer(false);
-    assert_eq!(
-        code(service.settings_set_permissions(
-            permissions(workspace.id, start, [true, true, false, true]),
-            &declined,
-        )),
-        "cancelled"
-    );
-    assert_eq!(current_revision(&fixture.data), start);
-
-    // Confirmed: execute is on, and the confirmation named only execute.
-    let confirmed = ScriptedPrompt::new().answer(true);
-    let overview = service
-        .settings_set_permissions(
-            permissions(workspace.id, start, [true, true, false, true]),
-            &confirmed,
-        )
+    let overview = service(&fixture.data)
+        .settings_set_permissions(permissions(workspace.id, start, [true, true, false, true]))
         .expect("execute on");
+
     assert_eq!(overview.revision, start + 1);
     assert_eq!(overview.workspaces[0].execute, Access::Prompt);
-    let shown = confirmed.confirmations();
-    assert_eq!(shown.len(), 1);
-    assert!(
-        shown[0]
-            .message
-            .starts_with("Widen execute for this workspace?"),
-        "{}",
-        shown[0].message
-    );
-    assert!(shown[0].message.contains("project"), "{}", shown[0].message);
 }
 
 #[test]
@@ -522,16 +498,15 @@ fn turning_preferences_off_applies_without_a_dialog() {
     let fixture = Fixture::new();
     let workspace = fixture.workspace("project", read_tools());
     let start = current_revision(&fixture.data);
-    let prompt = ScriptedPrompt::new();
 
     let overview = service(&fixture.data)
-        .settings_set_permissions(
-            permissions(workspace.id, start, [false, false, false, false]),
-            &prompt,
-        )
+        .settings_set_permissions(permissions(
+            workspace.id,
+            start,
+            [false, false, false, false],
+        ))
         .expect("narrowed");
 
-    assert!(prompt.asked().is_empty());
     let listed = &overview.workspaces[0];
     assert!(
         !listed.model_tools
@@ -565,17 +540,17 @@ fn a_desktop_permission_change_sets_web_fetch_and_keeps_the_hosts() {
             .expect("host");
     }
     let start = current_revision(&fixture.data);
-    let prompt = ScriptedPrompt::new();
 
-    // Allow to deny narrows: no dialog, and the flag is the one sent.
+    // Allow to deny: the flag sent is the one recorded.
     let overview = service(&fixture.data)
-        .settings_set_permissions(
-            permissions_with_web_fetch(workspace.id, start, [false, false, false, false], "deny"),
-            &prompt,
-        )
+        .settings_set_permissions(permissions_with_web_fetch(
+            workspace.id,
+            start,
+            [false, false, false, false],
+            "deny",
+        ))
         .expect("narrowed");
 
-    assert!(prompt.asked().is_empty());
     assert!(!overview.workspaces[0].model_tools);
     assert_eq!(overview.workspaces[0].web_fetch, Access::Deny);
     assert_eq!(overview.workspaces[0].web_fetch_hosts, ["docs.example.com"]);
@@ -592,50 +567,24 @@ fn a_desktop_permission_change_sets_web_fetch_and_keeps_the_hosts() {
 }
 
 #[test]
-fn raising_web_fetch_is_confirmed_and_names_what_it_permits() {
+fn raising_web_fetch_applies_without_a_dialog() {
     let fixture = Fixture::new();
     let workspace = fixture.workspace("project", read_tools());
     let service = service(&fixture.data);
     let flags = [true, true, false, false];
 
-    // Deny to prompt, then prompt to allow, each raises and is confirmed.
-    for (wanted, was) in [("prompt", "deny"), ("allow", "prompt")] {
+    // Deny to prompt, then prompt to allow.
+    for wanted in ["prompt", "allow"] {
         let start = current_revision(&fixture.data);
-        let declined = ScriptedPrompt::new().answer(false);
-        assert_eq!(
-            code(service.settings_set_permissions(
-                permissions_with_web_fetch(workspace.id, start, flags, wanted),
-                &declined,
-            )),
-            "cancelled"
-        );
-        assert_eq!(current_revision(&fixture.data), start);
-
-        let confirmed = ScriptedPrompt::new().answer(true);
         let overview = service
-            .settings_set_permissions(
-                permissions_with_web_fetch(workspace.id, start, flags, wanted),
-                &confirmed,
-            )
+            .settings_set_permissions(permissions_with_web_fetch(
+                workspace.id,
+                start,
+                flags,
+                wanted,
+            ))
             .expect("web fetch raised");
         assert_eq!(overview.revision, start + 1);
-        let shown = confirmed.confirmations();
-        assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].title, "Allow more access");
-        assert!(
-            shown[0]
-                .message
-                .starts_with("Widen web fetch for this workspace?"),
-            "{}",
-            shown[0].message
-        );
-        assert!(
-            shown[0].message.contains(&format!(
-                "- web fetch: {was} to {wanted}. the model may fetch public HTTPS pages; under prompt each fetch asks you, and under allow pages on this workspace's allowed hosts are fetched without asking while other hosts still ask."
-            )),
-            "{}",
-            shown[0].message
-        );
     }
     let store = ControlStore::open_existing(&fixture.data)
         .expect("open")
@@ -651,30 +600,25 @@ fn raising_web_fetch_is_confirmed_and_names_what_it_permits() {
 }
 
 #[test]
-fn raising_web_fetch_straight_from_deny_to_allow_is_confirmed() {
+fn raising_web_fetch_straight_from_deny_to_allow_applies_without_a_dialog() {
     let fixture = Fixture::new();
     let workspace = fixture.workspace("project", read_tools());
     let start = current_revision(&fixture.data);
-    let confirmed = ScriptedPrompt::new().answer(true);
 
-    service(&fixture.data)
-        .settings_set_permissions(
-            permissions_with_web_fetch(workspace.id, start, [true, true, false, false], "allow"),
-            &confirmed,
-        )
+    let overview = service(&fixture.data)
+        .settings_set_permissions(permissions_with_web_fetch(
+            workspace.id,
+            start,
+            [true, true, false, false],
+            "allow",
+        ))
         .expect("deny to allow");
 
-    let shown = confirmed.confirmations();
-    assert_eq!(shown.len(), 1);
-    assert!(
-        shown[0].message.contains("- web fetch: deny to allow."),
-        "{}",
-        shown[0].message
-    );
+    assert_eq!(overview.workspaces[0].web_fetch, Access::Allow);
 }
 
 #[test]
-fn narrowing_web_fetch_needs_no_dialog() {
+fn narrowing_web_fetch_applies() {
     let fixture = Fixture::new();
     let workspace = fixture.workspace(
         "project",
@@ -684,16 +628,16 @@ fn narrowing_web_fetch_needs_no_dialog() {
         },
     );
     let start = current_revision(&fixture.data);
-    let prompt = ScriptedPrompt::new();
 
     let overview = service(&fixture.data)
-        .settings_set_permissions(
-            permissions_with_web_fetch(workspace.id, start, [true, true, false, false], "prompt"),
-            &prompt,
-        )
+        .settings_set_permissions(permissions_with_web_fetch(
+            workspace.id,
+            start,
+            [true, true, false, false],
+            "prompt",
+        ))
         .expect("narrowed");
 
-    assert!(prompt.asked().is_empty());
     assert_eq!(overview.workspaces[0].web_fetch, Access::Prompt);
 }
 
@@ -707,15 +651,14 @@ fn an_unreadable_run_journal_still_records_the_narrowing_and_reports_it() {
     let workspace = fixture.workspace("project", read_tools());
     let start = current_revision(&fixture.data);
     fs::write(fixture.data.join("runs-v1.jsonl"), b"{\"sequence\":").expect("partial record");
-    let prompt = ScriptedPrompt::new();
 
-    let result = service(&fixture.data).settings_set_permissions(
-        permissions(workspace.id, start, [false, false, false, false]),
-        &prompt,
-    );
+    let result = service(&fixture.data).settings_set_permissions(permissions(
+        workspace.id,
+        start,
+        [false, false, false, false],
+    ));
 
     assert_eq!(code(result), "runs_not_stopped");
-    assert!(prompt.asked().is_empty());
     assert_eq!(current_revision(&fixture.data), start + 1);
     let store = ControlStore::open_existing(&fixture.data)
         .expect("open settings")
@@ -739,12 +682,11 @@ fn an_unknown_workspace_is_refused_before_any_dialog() {
     let prompt = ScriptedPrompt::new();
     let unknown = uuid::Uuid::new_v4();
     assert_eq!(
-        code(
-            service(&fixture.data).settings_set_permissions(
-                permissions(unknown, 1, [true, true, true, true]),
-                &prompt,
-            )
-        ),
+        code(service(&fixture.data).settings_set_permissions(permissions(
+            unknown,
+            1,
+            [true, true, true, true]
+        ))),
         "unknown_workspace"
     );
     assert_eq!(
@@ -1007,10 +949,7 @@ fn unregistering_refuses_unknown_stale_or_declined_requests_without_changing_any
     let id = workspace.id;
     let racing = ScriptedPrompt::new().answer(true).meanwhile(move || {
         self::service(&data)
-            .settings_set_permissions(
-                permissions(id, start, [false, true, false, false]),
-                &ScriptedPrompt::new().answer(true),
-            )
+            .settings_set_permissions(permissions(id, start, [false, true, false, false]))
             .expect("a concurrent change");
     });
     assert_eq!(

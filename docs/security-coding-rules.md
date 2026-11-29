@@ -73,7 +73,9 @@ authorization. See
   every folder from a native dialog that Rust opens; never accept a path from
   a webview. Apply a change that widens access only after the operator
   confirms a native dialog whose text Rust composes from fixed words and
-  display-safe values. Hold no settings lock while a dialog is open, apply
+  display-safe values. The one exception is a workspace's own preferences and
+  tool limits, which only decide what a model call needs and which the
+  operator may set without a dialog (ADR-0115). Hold no settings lock while a dialog is open, apply
   with the revision read before it, and observe the stop of runs that lost
   access. Open native dialogs from Rust without a Tauri plugin, so no webview
   can reach a dialog command (ADR-0060).

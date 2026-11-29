@@ -232,8 +232,10 @@ its folder, files, and sessions, revokes its container grants first, and
 stays registered if one cannot be revoked
 ([ADR-0081](docs/adr/0081-unregister-a-workspace.md), ADR-0107). Rust opens a native folder
 dialog for each folder and a native confirmation before each change that
-widens access, and creates an empty settings store on first use
-([ADR-0060](docs/adr/0060-change-workspace-settings-from-the-desktop-with-native-dialogs.md)).
+widens access, except a workspace's own preferences and tool limits, which
+need none, and creates an empty settings store on first use
+([ADR-0060](docs/adr/0060-change-workspace-settings-from-the-desktop-with-native-dialogs.md),
+[ADR-0115](docs/adr/0115-apply-workspace-preference-changes-without-a-confirmation.md)).
 On Windows, a data folder that grants another account access is reported as
 `credential_storage_not_private`. The `settings` window can remove exactly
 those grants after a native confirmation that names each account; nothing

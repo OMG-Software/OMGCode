@@ -4,6 +4,24 @@ Changes are recorded here before a release version is assigned.
 
 ## Unreleased
 
+### Changed
+
+- Version 0.77.0 applies a workspace's preference changes in the `settings`
+  window without a native confirmation (ADR-0115, amending ADR-0060 and
+  ADR-0090). Raising a preference or a file-write tool limit used to show an
+  **Allow more access** box naming each widened preference; **Set all** showed
+  it once for the six limits. `DesktopService::settings_set_permissions` now
+  takes no prompt, so no dialog can open on that path, and the Rust code that
+  composed the text is removed. This is a minor version because the public
+  method's signature changes. The confirmations that remain are those for the
+  development root, registering and unregistering a workspace, a package cache
+  root, a workspace's web host allowlist, toolchain and package-network
+  profiles, container grants, skills, Claude Code connections, the model
+  connection, ChatGPT sign-in and sign-out, the data folder repair, and
+  **Allow host**. A model call at `prompt` still needs its own approval. The
+  trade-off is recorded in the ADR: script running in the `settings` window can
+  now raise a workspace's preferences without a box; no injection test was run.
+
 ### Added
 
 - Version 0.76.0 adds working rules to the compiled base prompt, which is now
