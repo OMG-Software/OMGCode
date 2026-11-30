@@ -63,7 +63,11 @@ a terminal.
    output, not a security boundary: one that lies only removes its own bound.
    Output travels as base64 so a UTF-8 sequence split between reads survives.
    Input is at most 64 KiB per call, and a paste is accepted whole or refused
-   whole, so a bracketed paste is never cut before its end marker.
+   whole, so a bracketed paste is never cut before its end marker. Once the
+   shell has ended, the sender takes the output as complete after one second of
+   quiet and does not wait for end-of-output, because a pseudoconsole host that
+   is stuck keeps its pipe open, and without that bound the terminal would never
+   report that its shell ended.
 7. **Close hangs up, then ends.** Closing drops the master side, which
    closes the pseudoconsole on Windows. On Unix it does not hang the shell up
    by itself, because `portable-pty`'s reader and writer each keep a duplicate
@@ -154,19 +158,26 @@ a terminal.
   glyph is not two cells wide drifts.
 - Verification. The real Rust path ran against a real PowerShell through
   ConPTY on Windows, and against a real shell through a pseudoterminal on
-  Ubuntu 24.04 under WSL, with the same seven tests on both: it started in the
+  Ubuntu 24.04 under WSL, with the same ten tests on both: it started in the
   workspace folder after a confirmation, evaluated a command there, reported
   `exit 7` as `Some(7)`, closed safely twice, refused a fifth terminal, ended
-  four at shutdown, and refused a declined confirmation, an unknown session, and
-  out-of-range sizes. The frontend ran in jsdom and, against the mock backend,
-  in the browser pane, where real key events drew a prompt, echoed input, and a
-  response. Not observed: a terminal in the running Tauri shell (the `main`
-  window, its dialog, and its channel), a Linux desktop session, and WebView2 or
-  WebKitGTK rendering of the screen. On Linux, the group kill after a shell
-  ignores the hang-up is written but no test makes a shell ignore it.
+  four at shutdown and then refused a new one without asking, held output the
+  screen had not acknowledged to the 1 MiB bound and resumed on acknowledgement,
+  ended the shell of a subscriber that went away and freed its place, and
+  refused a declined confirmation, an unknown session, and out-of-range sizes.
+  The frontend ran in jsdom and, against the mock backend, in the browser pane,
+  where real key events drew a prompt, echoed input, and a response. Not
+  observed: a terminal in the running Tauri shell (the `main` window, its
+  dialog, and its channel), a Linux desktop session, and WebView2 or WebKitGTK
+  rendering of the screen. No test makes a shell ignore the hang-up on a close,
+  so the kill after the grace period is exercised only by a subscriber that goes
+  away. A first version of that test never answered the pseudoconsole's startup
+  query, which left its host stuck and showed that the sender had no bound on
+  waiting for the end of the output after the shell ended; decision 6's
+  quiet-after-exit rule came from that.
 - A new `main` command set is a change to the policy. The tests that pin the
   command counts and the frontend's calls were updated, and a new test holds the
-  four commands to the `main` window.
+  five commands to the `main` window.
 
 ## References
 
