@@ -176,7 +176,22 @@ struct Setup {
     folder_name: String,
 }
 
+/// Starting a shell forks. Until the child executes its program it holds a copy
+/// of every descriptor the process has open, and a copy keeps a file lock held
+/// after its owner closed the file. A test building its fixture then found the
+/// settings store it had just closed still locked: `control store: Busy`, seen
+/// on a CI runner when another test started its shell at that moment. So no
+/// test builds a fixture while another starts a shell.
+static FORK_GATE: Mutex<()> = Mutex::new(());
+
+fn fork_gate() -> std::sync::MutexGuard<'static, ()> {
+    FORK_GATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn setup() -> Setup {
+    let _no_shell_starts = fork_gate();
     let fixture = Fixture::new();
     let workspace = fixture.workspace("terminal-ws", text_only());
     let journal = create_session(&fixture.data, &workspace.path, "terminal").expect("session");
@@ -198,6 +213,8 @@ fn setup() -> Setup {
 
 fn open(setup: &Setup, prompt: &Prompt) -> Result<Open, omgcode_app::desktop::DesktopError> {
     let (sender, events) = mpsc::channel();
+    // The gate is held through the confirmation as well: the start is one call.
+    let no_fixture_builds = fork_gate();
     let opened = setup.service.terminal_open(
         TerminalOpenRequest {
             session_id: setup.session,
@@ -206,7 +223,9 @@ fn open(setup: &Setup, prompt: &Prompt) -> Result<Open, omgcode_app::desktop::De
         },
         prompt,
         Box::new(move |event| sender.send(event.clone()).is_ok()),
-    )?;
+    );
+    drop(no_fixture_builds);
+    let opened = opened?;
     Ok(Open {
         opened,
         events,
@@ -541,6 +560,7 @@ fn a_subscriber_that_goes_away_ends_its_shell_and_frees_its_place() {
     let alive = Arc::new(AtomicBool::new(true));
     let (sender, events) = mpsc::channel();
     let sink_alive = Arc::clone(&alive);
+    let no_fixture_builds = fork_gate();
     let opened = setup
         .service
         .terminal_open(
@@ -555,6 +575,7 @@ fn a_subscriber_that_goes_away_ends_its_shell_and_frees_its_place() {
             }),
         )
         .expect("a terminal");
+    drop(no_fixture_builds);
     let mut first = Open {
         opened,
         events,

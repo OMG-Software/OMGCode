@@ -76,7 +76,9 @@ Changes are recorded here before a release version is assigned.
   the shell's process group on Unix) and then ends the shell and its process
   group; closing the application does this to every terminal, refuses new ones,
   and waits, through a lock with no deadline, for a start under way, so its shell
-  is closed too. A webview that goes away ends its shell. The webview
+  is closed too. A webview that goes away ends its shell, and a terminal whose
+  shell has ended, either way, closes its input so its writer thread ends and
+  takes no more input. The webview
   draws the screen from `@xterm/headless` (the parser and buffer only) and its
   own inert rows, because the full `@xterm/xterm` needs inline styles that the
   content security policy refuses. Titles, links, clipboard writes, and mouse

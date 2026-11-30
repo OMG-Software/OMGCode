@@ -399,6 +399,10 @@ impl Credit {
 struct Shared {
     /// The master side. `None` after the hang-up, which ends the reader.
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+    /// The queue of operator input for the writer thread. The writer waits on
+    /// it, so it ends only when this sender is dropped (see
+    /// [`Self::close_input`]) or a write fails.
+    input: Mutex<Option<SyncSender<Vec<u8>>>>,
     /// A handle that can end the shell while the waiter blocks on it.
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     /// The shell's process identifier, which is its group's too. Only Unix
@@ -422,6 +426,14 @@ impl Shared {
     /// descriptor; [`Self::hang_up_group`] does that. Idempotent.
     fn hang_up(&self) {
         drop(lock(&self.master).take());
+    }
+
+    /// Stop taking input and let the writer thread end, which releases its
+    /// duplicate of the master side. A writer waiting on an empty queue would
+    /// otherwise wait for as long as the hub keeps the terminal, which is until
+    /// a later start, a close, or shutdown. Idempotent.
+    fn close_input(&self) {
+        drop(lock(&self.input).take());
     }
 
     /// Signal the shell's process group, when the shell is still there. The
@@ -469,10 +481,12 @@ impl Shared {
     /// so it must not drop the master side: closing a Windows pseudoconsole can
     /// wait for its output to be read and for its client to end, and the sender
     /// would be waiting on itself. The waiter thread drops the master once the
-    /// shell has ended, which is what ends the reader.
+    /// shell has ended, which is what ends the reader. The input queue is
+    /// closed here, since its writer waits on it and nothing else would end it.
     fn abandon(&self) {
         self.closing.store(true, Ordering::Release);
         self.credit.wake();
+        self.close_input();
         self.hang_up_group();
         self.kill();
     }
@@ -481,7 +495,6 @@ impl Shared {
 /// One running terminal.
 struct Terminal {
     shared: Arc<Shared>,
-    input: Mutex<Option<SyncSender<Vec<u8>>>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -494,7 +507,7 @@ impl Terminal {
     fn begin_close(&self) {
         self.shared.closing.store(true, Ordering::Release);
         self.shared.credit.wake();
-        drop(lock(&self.input).take());
+        self.shared.close_input();
         self.shared.hang_up();
         self.shared.hang_up_group();
     }
@@ -514,7 +527,7 @@ impl Terminal {
 
     /// Queue operator input for the writer thread.
     fn send_input(&self, bytes: Vec<u8>) -> Result<(), DesktopError> {
-        let guard = lock(&self.input);
+        let guard = lock(&self.shared.input);
         let Some(queue) = guard.as_ref() else {
             return Err(DesktopError::not_found("terminal"));
         };
@@ -886,8 +899,10 @@ fn start(
             return Err(start_failed());
         }
     };
+    let (input_in, input_out) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
     let shared = Arc::new(Shared {
         master: Mutex::new(Some(master)),
+        input: Mutex::new(Some(input_in)),
         killer: Mutex::new(child.clone_killer()),
         #[cfg(unix)]
         process_id: child.process_id(),
@@ -897,7 +912,6 @@ fn start(
         credit: Credit::new(),
     });
     let (output_in, output_out) = mpsc::sync_channel::<Vec<u8>>(OUTPUT_QUEUE);
-    let (input_in, input_out) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
     let (status_in, status_out) = mpsc::channel::<Option<u32>>();
     let spawn = |name: &str, work: Box<dyn FnOnce() + Send>| {
         std::thread::Builder::new()
@@ -928,7 +942,6 @@ fn start(
     }
     let terminal = Arc::new(Terminal {
         shared,
-        input: Mutex::new(Some(input_in)),
         threads: Mutex::new(handles),
     });
     if failed {
@@ -1090,6 +1103,9 @@ fn send_loop(
             code,
         });
     }
+    // A shell that ended by itself leaves nothing to type into: let the writer
+    // go now instead of when the hub forgets the terminal.
+    shared.close_input();
     shared.finished.store(true, Ordering::Release);
 }
 
@@ -1346,6 +1362,90 @@ mod tests {
             shared.exited.load(Ordering::Acquire),
             "the shell had ended when shutdown returned"
         );
+    }
+
+    /// The writer thread waits on the input queue, which its terminal owns, so
+    /// ending a shell because its subscriber went away has to close that queue
+    /// too. Otherwise the writer, and its duplicate of the master side, stay
+    /// until the hub next forgets the terminal. This starts a real shell and
+    /// watches the writer thread itself end, with the terminal still in hand.
+    #[test]
+    fn a_subscriber_that_goes_away_lets_the_writer_end() {
+        let seen = Arc::new(AtomicBool::new(false));
+        let gone = Arc::new(AtomicBool::new(false));
+        let sink_seen = Arc::clone(&seen);
+        let sink_gone = Arc::clone(&gone);
+        let shell = default_shell().expect("a shell");
+        let terminal = start(
+            Uuid::new_v4(),
+            &shell,
+            &std::env::temp_dir(),
+            pty_size(24, 80).expect("a size"),
+            Box::new(move |_| {
+                sink_seen.store(true, Ordering::Release);
+                !sink_gone.load(Ordering::Acquire)
+            }),
+        )
+        .expect("a shell starts");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !seen.load(Ordering::Acquire) && Instant::now() < deadline {
+            std::thread::sleep(POLL);
+        }
+        assert!(seen.load(Ordering::Acquire), "the shell printed something");
+        // A Windows pseudoconsole waits for its host to answer a cursor-position
+        // query before it goes on; this stands in for the webview's answer.
+        #[cfg(windows)]
+        {
+            terminal
+                .send_input(b"\x1b[1;1R".to_vec())
+                .expect("the answer is taken");
+            // Let what the answer sets going settle, so the only thing left to
+            // write is the line below.
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        // The subscriber goes away, then the shell prints something it would
+        // have been sent: the typed text is echoed. The writer has taken that
+        // line and is waiting for more when the shell is ended, so it can end
+        // only because its queue was closed, not because a write failed.
+        gone.store(true, Ordering::Release);
+        terminal
+            .send_input(b"echo x\r".to_vec())
+            .expect("the input is taken");
+        let writer_ended = || {
+            lock(&terminal.threads).iter().any(|thread| {
+                thread.thread().name() == Some("omgcode-terminal-write") && thread.is_finished()
+            })
+        };
+        while !writer_ended() && Instant::now() < deadline {
+            std::thread::sleep(POLL);
+        }
+        let ended = writer_ended();
+        // End the shell whatever the result, so a failure leaves nothing behind.
+        terminal.begin_close();
+        terminal.finish_close(Instant::now() + CLOSE_GRACE);
+        assert!(
+            ended,
+            "the writer thread ended once the subscriber went away"
+        );
+    }
+
+    #[test]
+    fn a_terminal_whose_input_is_closed_takes_no_more_input() {
+        let terminal = start(
+            Uuid::new_v4(),
+            &default_shell().expect("a shell"),
+            &std::env::temp_dir(),
+            pty_size(24, 80).expect("a size"),
+            Box::new(|_| true),
+        )
+        .expect("a shell starts");
+        terminal.shared.close_input();
+        let refused = terminal
+            .send_input(b"echo late\r".to_vec())
+            .expect_err("a terminal whose input is closed takes none");
+        assert_eq!(refused.code(), "not_found");
+        terminal.begin_close();
+        terminal.finish_close(Instant::now() + CLOSE_GRACE);
     }
 
     #[test]

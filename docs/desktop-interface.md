@@ -1303,7 +1303,9 @@ ADR-0072 left.
   any terminal asked for from then on, and waits, through a lock with no
   deadline, for a start already under way, so that start's terminal is closed
   too; the operator's confirmation dialog is outside that lock. A webview that goes away ends
-  its shell at once and frees its place. A program that detaches or ignores the
+  its shell at once and frees its place. A terminal whose shell has ended, by
+  itself or because its webview went away, closes its input, which ends its
+  writer thread, and takes no more input. A program that detaches or ignores the
   hang-up can outlive the terminal.
 - **The screen.** `@xterm/headless` parses the shell's bytes and keeps the
   buffer; it has no DOM, network, clipboard, or links, and answers the

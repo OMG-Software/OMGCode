@@ -88,7 +88,12 @@ a terminal.
    outside the gate, so a dialog left open cannot hold shutdown; a start that
    wedged inside the operating system's pty or spawn call would. A webview that goes away
    (its sink refuses an event) ends its shell at once and frees its place. A
-   shell that ends by itself frees its place.
+   shell that ends by itself frees its place. Either way the terminal closes its
+   input queue, which is what ends the writer thread: the writer waits on that
+   queue, and the hub keeps the terminal until a later start, a close, or
+   shutdown, so without this the writer and its duplicate of the master side
+   would stay that long. A terminal whose input is closed answers `not_found`
+   to more input.
 8. **The webview draws the screen itself.** The VT parser and screen buffer are
    `@xterm/headless` 6.0.0 (MIT), which has no DOM, no network, no clipboard
    and no links, and answers the cursor-position and device-attribute queries
@@ -183,9 +188,18 @@ a terminal.
   away. A first version of that test never answered the pseudoconsole's startup
   query, which left its host stuck and showed that the sender had no bound on
   waiting for the end of the output after the shell ended; decision 6's
-  quiet-after-exit rule came from that. Two unit tests with a real shell hold
-  decision 7's gate: shutdown waits for a start in progress, and a shell
-  started before shutdown but not yet in the hub is closed by it. Panel tests
+  quiet-after-exit rule came from that. The integration tests run in parallel in
+  one process, and starting a shell forks: until the child executes its program
+  it holds a copy of every descriptor the process has open, and a copy keeps a
+  file lock held after its owner closed the file. A CI runner then reported a
+  test's settings store as busy while another test started its shell, and the
+  failure reproduced in 29 of 120 runs pinned to two cores. The tests now take a
+  process-wide gate while a fixture is built and while a shell is started.
+  Unit tests with a real shell hold two more rules. Decision 7's gate: shutdown
+  waits for a start in progress, and a shell started before shutdown but not yet
+  in the hub is closed by it. Decision 7's writer: a vanished subscriber lets the
+  writer thread end, which the test watches and which fails, after 20 seconds,
+  when the input queue is left open. Panel tests
   in jsdom hold decision 6's paste rules (the end marker is closed after a
   refused later piece, nothing is sent to close a paste that never opened, and a
   cut never falls inside the end marker).
