@@ -420,9 +420,12 @@ impl DesktopService {
     /// shutdown, `chat_send` is refused.
     pub fn shutdown(&self, grace: Duration) -> ShutdownReport {
         // Terminals hang up first and are ended within their own short grace
-        // period, so a shell never outlives the application (ADR-0124).
-        self.inner.close_terminals();
-        let report = self.inner.shutdown_turns(grace);
+        // period, so a shell never outlives the application (ADR-0124). A
+        // shell that the operating system did not end in that time is
+        // reported, not hidden.
+        let shells_still_running = self.inner.close_terminals();
+        let mut report = self.inner.shutdown_turns(grace);
+        report.shells_still_running = shells_still_running;
         // No turn starts after shutdown, so the observer is no longer needed.
         // Dropping it ends the cycle a shell observer may form with this
         // service. A poisoned lock is recovered: the value is a whole `Option`.

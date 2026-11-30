@@ -49,6 +49,11 @@ pub struct ShutdownReport {
     /// that has not yet handed over its token. Such a thread may still be
     /// waiting; its journal may be left with an open turn.
     pub still_running: usize,
+    /// Terminal shells not confirmed gone when the terminals were closed: a
+    /// shell that outlived its kill and its grace period, or one from a start
+    /// that failed after it had begun, whose end could not be confirmed. It is
+    /// the operating system that did not end them (ADR-0124).
+    pub shells_still_running: usize,
 }
 
 /// Where one session's turn stands.
@@ -310,6 +315,7 @@ impl Inner {
                 return ShutdownReport {
                     finished: 0,
                     still_running: 0,
+                    shells_still_running: 0,
                 };
             }
         };
@@ -331,6 +337,7 @@ impl Inner {
         ShutdownReport {
             finished: in_flight.saturating_sub(remaining),
             still_running: remaining,
+            shells_still_running: 0,
         }
     }
 

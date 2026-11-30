@@ -110,6 +110,13 @@ a terminal.
    first, because `portable-pty` asks a process to hang up and then kills it
    without waiting. A shell still there after the second is handed to a thread
    that reaps it, so none is left a zombie, and the start does not wait for it.
+   That shell is counted until the thread has reaped it, and the count is
+   shutdown's to see: it waits for the count within its grace period and reports
+   what is left, together with any terminal whose shell outlived its kill, as
+   `shells_still_running` in the shutdown report, so an unconfirmed cleanup is
+   never reported as a finished one. Only the operating system declining to end
+   a process leaves one. If no thread can be had for the reaping, the shell stays
+   counted for good, since nothing will confirm it.
    The same holds when no thread can be had for the waiter: the child is kept in
    a slot the waiter empties as it starts, so a failed spawn gives it back, to
    be ended and reaped by the start that failed. On Unix a shell is signalled
@@ -206,7 +213,16 @@ a terminal.
   in a group of its own, which the kill does not reach: it gets the hang-up from
   the shell, as in any terminal, and survives if it ignores it. Ending the whole
   tree needs the platform's way of grouping processes (a job object on Windows, a
-  control group on Linux), which is not built.
+  control group on Linux), which is not built. On Unix a descendant that keeps
+  the pseudoterminal open also keeps its reader thread, and that thread's
+  duplicate of the master side, until it ends, because the reader sees the end of
+  the output only when no process holds the slave. Every other worker ends once
+  the shell is gone (the writer when its queue is closed or its write fails, the
+  waiter at the reap, the sender after the output is complete), and a close or
+  shutdown joins them within a bound. The screen closes a terminal when it sees
+  its exit event, which is that join; a terminal whose webview has gone has no
+  one to do it, and its workers end on their own, with nothing left for a join
+  to release.
 - Terminal output can hold secrets. It is not recorded, but it is on the screen
   and in the emulator's 1,000 lines of scrollback until the terminal is closed.
 - Not supported: mouse reporting (so mouse-driven programs such as `tmux`
@@ -244,14 +260,20 @@ a terminal.
   process-wide gate while a fixture is built and while a shell is started.
   Unit tests with a real shell hold three more rules of decision 7. The gate:
   shutdown cannot pass a start in progress, which the tests establish from the
-  lock itself and a channel, not from sleeping, and a shell started before
-  shutdown but not yet in the hub is closed by it. The writer: a vanished
+  lock itself and from a count of shutdowns at the gate, which a shutdown raises
+  before it asks for the gate, so the tests wait for that state instead of
+  pausing (both fail, by timing out, with the gate taken out), and a shell
+  started before shutdown but not yet in the hub is closed by it. The writer: a vanished
   subscriber lets the writer thread end, which the test watches and which fails,
   after 20 seconds, when the input queue is left open. The failed start: the
   failure is injected after the shell started, into a shell that ignores the
   hang-up, and the process is gone when the start returns; on Linux the same
   test fails against the earlier kill-and-return. That Unix check needs no
-  `unsafe`; on Windows only the helper's own confirmation is tested. The close:
+  `unsafe`; on Windows only the helper's own confirmation is tested. The paths a
+  real shell does not take are reached with a stand-in child: one that is still
+  there when the grace period ends, one that cannot be asked, and a reaping
+  thread that cannot start, each counted as above, and shutdown waiting for the
+  count and reporting what is left. The close:
   a terminal being closed still counts and is still found (Unix, with a shell that
   ignores the hang-up, ended by the test). The reaping: the shell is not reaped
   while a signaller holds the lock, and nothing is signalled after it has been

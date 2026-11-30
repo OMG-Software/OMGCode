@@ -85,6 +85,12 @@ pub fn begin(app: &AppHandle, code: i32) {
                     report.still_running
                 );
             }
+            if report.shells_still_running > 0 {
+                eprintln!(
+                    "omgcode-desktop: {} terminal shell(s) could not be confirmed ended",
+                    report.shells_still_running
+                );
+            }
             handle.state::<ShutdownGate>().finish();
             handle.exit(code);
         });

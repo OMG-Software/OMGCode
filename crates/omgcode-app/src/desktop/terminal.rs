@@ -675,10 +675,21 @@ impl HubState {
 /// call would hold shutdown with it; those calls return in milliseconds, and the
 /// operator's confirmation, which can take as long as they like, is outside the
 /// gate. Lock order is always the gate, then `state`.
+///
+/// A start that fails after its shell began, and cannot confirm the shell gone
+/// within a second, hands it to a thread that reaps it and is counted in
+/// `unreaped` until that thread has. Shutdown waits for that count within its
+/// grace period, and reports what is left, so an unconfirmed cleanup is never
+/// reported as a finished one.
 #[derive(Default)]
 pub(super) struct TerminalHub {
     state: Mutex<HubState>,
     gate: RwLock<()>,
+    /// Shells of failed starts that no one has yet confirmed gone.
+    unreaped: Arc<AtomicUsize>,
+    /// Shutdowns at the gate: waiting for it or about to. A test reads it to
+    /// know that a shutdown has reached the gate, which no pause can show.
+    closers_at_gate: AtomicUsize,
 }
 
 /// A place reserved for a terminal that is starting. It counts against
@@ -781,9 +792,20 @@ impl TerminalHub {
     /// one grace period and not one per terminal. It first waits, through the
     /// gate, for every start under way, so each of their terminals is among
     /// those it closes (see the type's documentation).
-    pub(super) fn close_all(&self) {
+    ///
+    /// Returns how many shells are not confirmed gone: terminals whose shell
+    /// outlived its kill and the grace period, and shells of failed starts that
+    /// are still unreaped after it.
+    pub(super) fn close_all(&self) -> usize {
+        self.close_all_within(CLOSE_GRACE)
+    }
+
+    /// [`Self::close_all`] with the grace period given.
+    fn close_all_within(&self, grace: Duration) -> usize {
+        self.closers_at_gate.fetch_add(1, Ordering::AcqRel);
         let terminals: Vec<Arc<Terminal>> = {
             let _no_start_in_progress = self.gate.write().unwrap_or_else(PoisonError::into_inner);
+            self.closers_at_gate.fetch_sub(1, Ordering::AcqRel);
             let mut state = lock(&self.state);
             state.closed = true;
             state.live.drain().map(|(_, one)| one).collect()
@@ -791,10 +813,20 @@ impl TerminalHub {
         for terminal in &terminals {
             terminal.begin_close();
         }
-        let deadline = Instant::now() + CLOSE_GRACE;
+        let deadline = Instant::now() + grace;
         for terminal in &terminals {
             terminal.finish_close(deadline);
         }
+        // A failed start's shell that its start could not confirm gone is given
+        // the rest of the same grace period to be reaped.
+        while self.unreaped.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+            std::thread::sleep(POLL);
+        }
+        let shells_alive = terminals
+            .iter()
+            .filter(|terminal| !terminal.shared.exited.load(Ordering::Acquire))
+            .count();
+        shells_alive.saturating_add(self.unreaped.load(Ordering::Acquire))
     }
 }
 
@@ -847,7 +879,14 @@ impl DesktopService {
         // taken only now. A close that has begun since refuses it here.
         let admission = self.inner.terminals.admit()?;
         let id = Uuid::new_v4();
-        let terminal = start(id, &shell, &folder, size, sink)?;
+        let terminal = start(
+            &self.inner.terminals.unreaped,
+            id,
+            &shell,
+            &folder,
+            size,
+            sink,
+        )?;
         if let Err(terminal) = admission.insert(id, terminal) {
             // Not expected while the admission holds the shutdown gate. If it
             // happens, end the shell here, before the admission is dropped, so
@@ -942,9 +981,10 @@ impl DesktopService {
 }
 
 impl Inner {
-    /// Close every terminal. Called by [`DesktopService::shutdown`].
-    pub(super) fn close_terminals(&self) {
-        self.terminals.close_all();
+    /// Close every terminal. Called by [`DesktopService::shutdown`]. Returns how
+    /// many shells are not confirmed gone.
+    pub(super) fn close_terminals(&self) -> usize {
+        self.terminals.close_all()
     }
 }
 
@@ -971,13 +1011,32 @@ type Streams = (Box<dyn Read + Send>, Box<dyn Write + Send>);
 /// The wait is bounded by [`CLOSE_GRACE`], because a start must not hold
 /// shutdown for as long as a process that cannot be killed lives. A shell still
 /// there after it is handed to a thread that reaps it, so none is left a
-/// zombie. Returns whether the shell was confirmed gone.
-fn end_unstarted(mut child: Box<dyn Child + Send + Sync>) -> bool {
+/// zombie, and is counted in `unreaped` until that thread has: shutdown waits
+/// for that count and reports what is left of it, so the cleanup that could not
+/// be confirmed here is not mistaken for one that was. If no thread can be had
+/// for the reaping the shell stays counted, since nothing will ever reap it.
+/// Returns whether the shell was confirmed gone.
+fn end_unstarted(child: Box<dyn Child + Send + Sync>, unreaped: &Arc<AtomicUsize>) -> bool {
+    end_unstarted_within(child, CLOSE_GRACE, unreaped, |work| {
+        std::thread::Builder::new()
+            .name("omgcode-terminal-reap".to_owned())
+            .spawn(work)
+    })
+}
+
+/// [`end_unstarted`] with the grace period and the way to make the reaping
+/// thread given, so a test can reach the paths that a real shell does not.
+fn end_unstarted_within(
+    mut child: Box<dyn Child + Send + Sync>,
+    grace: Duration,
+    unreaped: &Arc<AtomicUsize>,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<JoinHandle<()>>,
+) -> bool {
     #[cfg(unix)]
     signal_process_group(child.process_id(), rustix::process::Signal::KILL);
     // A shell that already ended is the goal.
     drop(child.kill());
-    let deadline = Instant::now() + CLOSE_GRACE;
+    let deadline = Instant::now() + grace;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => return true,
@@ -990,35 +1049,47 @@ fn end_unstarted(mut child: Box<dyn Child + Send + Sync>) -> bool {
         }
         std::thread::sleep(POLL);
     }
-    // If no thread can be had, the child is dropped, which does not wait for it.
-    let _ = std::thread::Builder::new()
-        .name("omgcode-terminal-reap".to_owned())
-        .spawn(move || {
-            let _ = child.wait();
-        });
+    unreaped.fetch_add(1, Ordering::AcqRel);
+    let counted = Arc::clone(unreaped);
+    // A `spawn` that fails drops the closure and the child with it, which does
+    // not wait for the process; the count then stays, as it should.
+    let _ = spawn(Box::new(move || {
+        let _ = child.wait();
+        counted.fetch_sub(1, Ordering::AcqRel);
+    }));
     false
 }
 
 /// Start `shell` in `folder` on a new pseudoterminal and its four threads.
 fn start(
+    unreaped: &Arc<AtomicUsize>,
     id: Uuid,
     shell: &ShellSpec,
     folder: &Path,
     size: PtySize,
     sink: TerminalEventSink,
 ) -> Result<Arc<Terminal>, DesktopError> {
-    start_with(id, shell, folder, size, sink, |master, _process_id| {
-        master
-            .try_clone_reader()
-            .ok()
-            .and_then(|reader| master.take_writer().ok().map(|writer| (reader, writer)))
-    })
+    start_with(
+        unreaped,
+        id,
+        shell,
+        folder,
+        size,
+        sink,
+        |master, _process_id| {
+            master
+                .try_clone_reader()
+                .ok()
+                .and_then(|reader| master.take_writer().ok().map(|writer| (reader, writer)))
+        },
+    )
 }
 
 /// [`start`] with the opening of the reader and writer given, so a test can
 /// make it fail after the shell has started. `open_streams` is told the shell's
 /// process identifier too, and returns `None` when it fails.
 fn start_with(
+    unreaped: &Arc<AtomicUsize>,
     id: Uuid,
     shell: &ShellSpec,
     folder: &Path,
@@ -1047,7 +1118,7 @@ fn start_with(
         // gone before reporting the failure: the caller's admission, and with
         // it the shutdown gate, is held until this returns, so shutdown cannot
         // finish while the shell lives.
-        end_unstarted(child);
+        end_unstarted(child, unreaped);
         return Err(start_failed());
     };
     let (input_in, input_out) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
@@ -1083,7 +1154,7 @@ fn start_with(
         Ok(handle) => handle,
         Err(child) => {
             if let Some(child) = child {
-                end_unstarted(child);
+                end_unstarted(child, unreaped);
             }
             return Err(start_failed());
         }
@@ -1618,23 +1689,27 @@ mod tests {
         assert_eq!(hub.open_count(), 0, "a dropped admission frees its place");
 
         let held = hub.admit().expect("a place");
-        let (began, closer_began) = mpsc::channel::<()>();
         std::thread::scope(|scope| {
-            let closer = scope.spawn(|| {
-                began.send(()).expect("the test is listening");
-                hub.close_all();
+            let closer = scope.spawn(|| hub.close_all());
+            // Shutdown is at the gate, or about to take it, while the admission
+            // is held. It counts itself before it asks for the gate, so this is
+            // the state itself, not a pause that probably let it get there.
+            wait_until("shutdown to reach the gate", || {
+                hub.closers_at_gate.load(Ordering::Acquire) == 1
             });
-            closer_began.recv().expect("shutdown began");
-            // The ordering comes from the lock, not from waiting: while the
-            // admission is held the gate cannot be taken for writing, so
-            // shutdown cannot have closed the hub, whenever it ran.
+            // From here a shutdown that did not wait would close the hub within
+            // moments, and a gate that works cannot be taken for writing.
             assert!(
                 hub.gate.try_write().is_err(),
                 "a start in progress holds the gate"
             );
-            assert!(!hub.is_closed());
+            assert!(!hub.is_closed(), "shutdown did not wait for the start");
             drop(held);
-            closer.join().expect("shutdown returns once it ended");
+            assert_eq!(
+                closer.join().expect("shutdown returns once it ended"),
+                0,
+                "no shell was left"
+            );
         });
         // Closed: no new admission.
         assert!(hub.is_closed());
@@ -1657,6 +1732,7 @@ mod tests {
         let admission = hub.admit().expect("a place");
         let id = Uuid::new_v4();
         let terminal = start(
+            &Arc::default(),
             id,
             &shell,
             &std::env::temp_dir(),
@@ -1665,13 +1741,13 @@ mod tests {
         )
         .expect("a shell starts");
         let shared = Arc::clone(&terminal.shared);
-        let (began, closer_began) = mpsc::channel::<()>();
         std::thread::scope(|scope| {
-            let closer = scope.spawn(|| {
-                began.send(()).expect("the test is listening");
-                hub.close_all();
+            let closer = scope.spawn(|| hub.close_all());
+            // Shutdown has reached the gate while the admission, and the shell
+            // that has no place in the hub yet, are still held.
+            wait_until("shutdown to reach the gate", || {
+                hub.closers_at_gate.load(Ordering::Acquire) == 1
             });
-            closer_began.recv().expect("shutdown began");
             assert!(
                 hub.gate.try_write().is_err(),
                 "the start between its shell and the hub holds the gate"
@@ -1681,13 +1757,204 @@ mod tests {
                 "the hub has not closed while the admission holds the gate"
             );
             drop(admission);
-            closer
-                .join()
-                .expect("shutdown returns once it has closed it");
+            assert_eq!(
+                closer
+                    .join()
+                    .expect("shutdown returns once it has closed it"),
+                0,
+                "no shell was left"
+            );
         });
         assert!(
             shared.exited.load(Ordering::Acquire),
             "the shell had ended when shutdown returned"
+        );
+    }
+
+    /// What a [`FakeChild`] says when it is asked whether it has ended.
+    #[derive(Clone, Copy, Debug)]
+    enum Answer {
+        Running,
+        Failed,
+        Ended,
+    }
+
+    /// A child that is not a process, for the paths of the cleanup that a real
+    /// shell does not take: one that does not end in time, one that cannot be
+    /// asked, and a reaper that cannot start. `try_wait` gives its answers in
+    /// order and repeats the last; `wait` says it was called and then blocks
+    /// until the test lets it return.
+    #[derive(Debug)]
+    struct FakeChild {
+        answers: Mutex<std::collections::VecDeque<Answer>>,
+        waited: Mutex<mpsc::Sender<()>>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+
+    #[derive(Debug)]
+    struct FakeKiller;
+
+    impl ChildKiller for FakeKiller {
+        fn kill(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(FakeKiller)
+        }
+    }
+
+    impl ChildKiller for FakeChild {
+        fn kill(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(FakeKiller)
+        }
+    }
+
+    impl Child for FakeChild {
+        fn try_wait(&mut self) -> std::io::Result<Option<portable_pty::ExitStatus>> {
+            let mut answers = lock(&self.answers);
+            let answer = if answers.len() > 1 {
+                answers.pop_front()
+            } else {
+                answers.front().copied()
+            };
+            match answer.unwrap_or(Answer::Running) {
+                Answer::Running => Ok(None),
+                Answer::Failed => Err(std::io::Error::other("it cannot be asked")),
+                Answer::Ended => Ok(Some(portable_pty::ExitStatus::with_exit_code(0))),
+            }
+        }
+
+        fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
+            let _ = lock(&self.waited).send(());
+            let _ = lock(&self.release).recv();
+            Ok(portable_pty::ExitStatus::with_exit_code(0))
+        }
+
+        fn process_id(&self) -> Option<u32> {
+            None
+        }
+
+        #[cfg(windows)]
+        fn as_raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
+            None
+        }
+    }
+
+    /// A [`FakeChild`], the channel that says its `wait` was called, and the one
+    /// that lets that `wait` return.
+    fn fake_child(
+        answers: &[Answer],
+    ) -> (
+        Box<dyn Child + Send + Sync>,
+        mpsc::Receiver<()>,
+        mpsc::Sender<()>,
+    ) {
+        let (waited, was_waited) = mpsc::channel();
+        let (release_it, release) = mpsc::channel();
+        let child = FakeChild {
+            answers: Mutex::new(answers.iter().copied().collect()),
+            waited: Mutex::new(waited),
+            release: Mutex::new(release),
+        };
+        (Box::new(child), was_waited, release_it)
+    }
+
+    fn real_thread(work: Box<dyn FnOnce() + Send>) -> std::io::Result<std::thread::JoinHandle<()>> {
+        std::thread::Builder::new().spawn(work)
+    }
+
+    /// A shell that is still there when the grace period ends, and one that
+    /// cannot be asked about, take the same way out: a thread reaps it, it is
+    /// counted until that thread has, and the start reports no confirmation.
+    #[test]
+    fn a_shell_not_confirmed_gone_is_counted_until_a_thread_has_reaped_it() {
+        for answers in [&[Answer::Running][..], &[Answer::Failed][..]] {
+            let (child, waited, release) = fake_child(answers);
+            let unreaped = Arc::new(AtomicUsize::new(0));
+            let confirmed =
+                end_unstarted_within(child, Duration::from_millis(30), &unreaped, real_thread);
+            assert!(!confirmed, "{answers:?} is not a confirmation");
+            // The reaper has the child and is waiting on it, and the count says so.
+            waited
+                .recv_timeout(Duration::from_secs(20))
+                .expect("the reaper waited on the child");
+            assert_eq!(unreaped.load(Ordering::Acquire), 1, "{answers:?}");
+            release.send(()).expect("the reaper is still there");
+            wait_until("the reaper to finish", || {
+                unreaped.load(Ordering::Acquire) == 0
+            });
+        }
+    }
+
+    #[test]
+    fn a_shell_that_ends_while_it_is_waited_for_is_confirmed_and_not_counted() {
+        let (child, waited, _release) =
+            fake_child(&[Answer::Running, Answer::Running, Answer::Ended]);
+        let unreaped = Arc::new(AtomicUsize::new(0));
+        assert!(end_unstarted_within(
+            child,
+            Duration::from_secs(20),
+            &unreaped,
+            real_thread
+        ));
+        assert_eq!(unreaped.load(Ordering::Acquire), 0);
+        assert!(
+            matches!(
+                waited.try_recv(),
+                Err(mpsc::TryRecvError::Disconnected | mpsc::TryRecvError::Empty)
+            ),
+            "no reaper had anything to wait for"
+        );
+    }
+
+    /// When not even a reaping thread can be had the child is dropped, which
+    /// does not wait for it, and nothing will ever confirm it gone: it stays
+    /// counted, which is what shutdown then reports.
+    #[test]
+    fn a_shell_that_cannot_even_be_handed_to_a_reaper_stays_counted() {
+        let (child, _waited, _release) = fake_child(&[Answer::Running]);
+        let unreaped = Arc::new(AtomicUsize::new(0));
+        let confirmed = end_unstarted_within(
+            child,
+            Duration::from_millis(30),
+            &unreaped,
+            |work: Box<dyn FnOnce() + Send>| {
+                drop(work);
+                Err(std::io::Error::other("no thread could be made"))
+            },
+        );
+        assert!(!confirmed);
+        assert_eq!(unreaped.load(Ordering::Acquire), 1);
+    }
+
+    /// Shutdown gives an unreaped shell the rest of its grace period, and
+    /// reports it only if it is still there after that.
+    #[test]
+    fn shutdown_waits_for_an_unreaped_shell_and_reports_one_that_stays() {
+        let hub = TerminalHub::default();
+        hub.unreaped.fetch_add(1, Ordering::AcqRel);
+        let reported = std::thread::scope(|scope| {
+            let closer = scope.spawn(|| hub.close_all_within(Duration::from_secs(20)));
+            // The reaper finishes, as the thread of a failed start would.
+            hub.unreaped.fetch_sub(1, Ordering::AcqRel);
+            closer.join().expect("shutdown returns")
+        });
+        assert_eq!(reported, 0, "the shell was reaped within the grace period");
+
+        hub.unreaped.fetch_add(1, Ordering::AcqRel);
+        let hub_for_the_second = TerminalHub {
+            unreaped: Arc::clone(&hub.unreaped),
+            ..TerminalHub::default()
+        };
+        assert_eq!(
+            hub_for_the_second.close_all_within(Duration::from_millis(50)),
+            1,
+            "a shell still unreaped when the grace period ends is reported"
         );
     }
 
@@ -1713,6 +1980,7 @@ mod tests {
         let seen = Arc::clone(&process);
         let waiting_for = ready.clone();
         let error = start_with(
+            &Arc::default(),
             Uuid::new_v4(),
             &shell,
             &std::env::temp_dir(),
@@ -1762,7 +2030,10 @@ mod tests {
     #[test]
     fn ending_an_unstarted_shell_waits_until_it_is_gone() {
         let (child, _master) = spawn_shell();
-        assert!(end_unstarted(child), "the shell was confirmed gone");
+        assert!(
+            end_unstarted(child, &Arc::default()),
+            "the shell was confirmed gone"
+        );
     }
 
     /// A shell started on a pseudoterminal the way [`start_with`] does it: the
@@ -1796,7 +2067,10 @@ mod tests {
         )
         .expect_err("the failed spawn is reported");
         let child = given_back.expect("the child was not lost with the closure");
-        assert!(end_unstarted(child), "and it can still be ended and reaped");
+        assert!(
+            end_unstarted(child, &Arc::default()),
+            "and it can still be ended and reaped"
+        );
     }
 
     #[test]
@@ -1807,7 +2081,7 @@ mod tests {
             |work| std::thread::Builder::new().spawn(work),
             child,
             move |child| {
-                let _ = reported.send(end_unstarted(child));
+                let _ = reported.send(end_unstarted(child, &Arc::default()));
             },
         )
         .expect("a thread starts");
@@ -1864,6 +2138,7 @@ mod tests {
         let admission = hub.admit().expect("a place");
         let id = Uuid::new_v4();
         let terminal = start(
+            &Arc::default(),
             id,
             &shell_that_ignores_the_hang_up(&ready),
             &std::env::temp_dir(),
@@ -1903,6 +2178,7 @@ mod tests {
     fn the_shell_is_not_reaped_while_a_signaller_holds_the_lock() {
         let ready = ready_file();
         let terminal = start(
+            &Arc::default(),
             Uuid::new_v4(),
             &shell_that_ignores_the_hang_up(&ready),
             &std::env::temp_dir(),
@@ -1955,6 +2231,7 @@ mod tests {
         let sink_seen = Arc::clone(&seen);
         let shell = default_shell().expect("a shell");
         let terminal = start(
+            &Arc::default(),
             Uuid::new_v4(),
             &shell,
             &std::env::temp_dir(),
@@ -2022,6 +2299,7 @@ mod tests {
     #[test]
     fn a_terminal_whose_input_is_closed_takes_no_more_input() {
         let terminal = start(
+            &Arc::default(),
             Uuid::new_v4(),
             &default_shell().expect("a shell"),
             &std::env::temp_dir(),

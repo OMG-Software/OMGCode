@@ -1306,8 +1306,11 @@ ADR-0072 left.
   deadline, for a start already under way, so that start's terminal is closed
   too; the operator's confirmation dialog is outside that lock. A start whose
   streams cannot be opened after the shell started ends the shell and waits, for
-  at most one second, until it is confirmed gone before it reports the failure.
-  A closing terminal stays in the list that counts toward the four, and that
+  at most one second, until it is confirmed gone before it reports the failure;
+  one that is still there then is reaped by a thread and counted until it is,
+  and shutdown waits for that within its grace period and reports what remains,
+  with any terminal whose shell outlived its kill, as `shells_still_running`. A
+  closing terminal stays in the list that counts toward the four, and that
   shutdown closes, until its shell has ended. On Unix the shell is signalled only
   while it is known not to have been reaped. After the operator answers the
   confirmation dialog the folder is checked again, and a folder that is gone
