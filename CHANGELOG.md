@@ -86,8 +86,9 @@ Changes are recorded here before a release version is assigned.
   remains as `shells_still_running`. A closing terminal keeps counting and stays where
   shutdown looks until its shell has ended; on Unix a shell is signalled only
   while it has not been reaped; a folder that goes away during the confirmation
-  starts nothing; and a screen that stays silent for five seconds after the shell
-  has ended no longer holds the terminal's place. A webview that goes away ends its shell, and a terminal whose
+  starts nothing; every close waits for the shell to be seen to end after the
+  kill; and a screen that has not acknowledged anything for five seconds after the
+  shell has ended no longer holds the terminal's place. A webview that goes away ends its shell, and a terminal whose
   shell has ended, either way, closes its input so its writer thread ends and
   takes no more input. The webview
   draws the screen from `@xterm/headless` (the parser and buffer only) and its

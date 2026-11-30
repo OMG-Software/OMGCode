@@ -582,15 +582,41 @@ fn output_the_screen_has_not_acknowledged_is_bounded_and_resumes_when_it_is() {
 /// What the shell prints, in the command below, when its subscriber is to go.
 const GONE_MARKER: &str = "GONE_MARKER_2";
 
-/// A command that appends to `heartbeat.txt` in the shell's folder every tenth
-/// of a second, and prints [`GONE_MARKER`] on its fifth round, which its own
-/// echo does not contain. The loop runs in the shell itself, so it goes on until
-/// the shell is ended.
+/// A command that writes the shell's own process identifier to `shell.pid` in its
+/// folder, then appends to `heartbeat.txt` every tenth of a second, and prints
+/// [`GONE_MARKER`] on its fifth round, which its own echo does not contain. The
+/// loop runs in the shell itself, so it goes on until the shell is ended.
 fn heartbeat_command() -> String {
     if cfg!(windows) {
-        "$i = 0; while ($true) { Add-Content -Path heartbeat.txt -Value x; $i++; if ($i -eq 5) { Write-Output ('GONE_MARKER_' + (1+1)) }; Start-Sleep -Milliseconds 100 }\r".to_owned()
+        "Set-Content -Path shell.pid -Value $PID; $i = 0; while ($true) { Add-Content -Path heartbeat.txt -Value x; $i++; if ($i -eq 5) { Write-Output ('GONE_MARKER_' + (1+1)) }; Start-Sleep -Milliseconds 100 }\r".to_owned()
     } else {
-        "i=0; while :; do echo x >> heartbeat.txt; i=$((i+1)); if [ \"$i\" -eq 5 ]; then echo \"GONE_MARKER_$((1+1))\"; fi; sleep 0.1; done\n".to_owned()
+        "echo $$ > shell.pid; i=0; while :; do echo x >> heartbeat.txt; i=$((i+1)); if [ \"$i\" -eq 5 ]; then echo \"GONE_MARKER_$((1+1))\"; fi; sleep 0.1; done\n".to_owned()
+    }
+}
+
+/// Whether a process with this identifier exists, asked of the system and not of
+/// the terminal. On Unix a process that has ended but is not yet reaped still
+/// counts, and the terminal reaps its shell.
+fn process_exists(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        i32::try_from(pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+            .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
+    }
+    #[cfg(windows)]
+    {
+        // `tasklist` prints a row with the identifier for a process that exists
+        // and a sentence without one for a process that does not.
+        let listing = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .expect("tasklist runs");
+        let wanted = pid.to_string();
+        String::from_utf8_lossy(&listing.stdout)
+            .split_whitespace()
+            .any(|word| word == wanted)
     }
 }
 
@@ -688,26 +714,27 @@ fn a_subscriber_that_goes_away_ends_its_shell_and_frees_its_place() {
             }
         }
     }
-    // A place can be given up while its shell still lives, so the shell itself
-    // is watched. A live loop writes every tenth of a second, so a file that has
-    // stopped growing is the loop's shell gone; one that never stops fails here.
+    // A place can be given up while its shell still lives, so the shell itself is
+    // looked for: the process identifier it wrote down first must name nothing.
+    // That asks the system, and does not depend on the slot, on the subscriber,
+    // or on how long a file has been still.
     let heartbeat = setup.folder.join("heartbeat.txt");
-    let size = || std::fs::metadata(&heartbeat).map_or(0, |meta| meta.len());
-    assert!(size() > 0, "the loop ran before the subscriber went away");
+    assert!(
+        std::fs::metadata(&heartbeat).is_ok_and(|meta| meta.len() > 0),
+        "the loop ran before the subscriber went away"
+    );
+    let pid: u32 = std::fs::read_to_string(setup.folder.join("shell.pid"))
+        .expect("the shell wrote its identifier down")
+        .trim()
+        .parse()
+        .expect("an identifier");
     let started = Instant::now();
-    let mut last = size();
-    let mut unchanged_since = Instant::now();
-    while unchanged_since.elapsed() < Duration::from_secs(1) {
+    while process_exists(pid) {
         assert!(
             started.elapsed() < LIMIT,
-            "the shell kept writing after its subscriber went away"
+            "the shell {pid} outlived its subscriber"
         );
         std::thread::sleep(Duration::from_millis(200));
-        let now = size();
-        if now != last {
-            last = now;
-            unchanged_since = Instant::now();
-        }
     }
     setup.service.shutdown(Duration::from_secs(5));
 }

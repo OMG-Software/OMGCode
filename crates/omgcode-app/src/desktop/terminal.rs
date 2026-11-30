@@ -50,7 +50,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use std::thread::JoinHandle;
@@ -364,6 +364,9 @@ struct Credit {
     /// Reservations waiting for room now. A test reads it to know that a wait
     /// has begun, which no sleep can show.
     waiting: AtomicUsize,
+    /// How many acknowledgements have come, so a wait can tell a screen that is
+    /// making progress from one that has stopped.
+    acknowledgements: AtomicU64,
 }
 
 /// Counts one waiting reservation for as long as it lives.
@@ -388,6 +391,7 @@ impl Credit {
             outstanding: Mutex::new(0),
             changed: Condvar::new(),
             waiting: AtomicUsize::new(0),
+            acknowledgements: AtomicU64::new(0),
         }
     }
 
@@ -426,8 +430,14 @@ impl Credit {
     fn acknowledge(&self, bytes: usize) {
         let mut outstanding = lock(&self.outstanding);
         *outstanding = outstanding.saturating_sub(bytes);
+        self.acknowledgements.fetch_add(1, Ordering::AcqRel);
         drop(outstanding);
         self.changed.notify_all();
+    }
+
+    /// How many acknowledgements have come. It only grows.
+    fn progress(&self) -> u64 {
+        self.acknowledgements.load(Ordering::Acquire)
     }
 
     /// Wake a sender that waits, so it can look at its stop condition.
@@ -582,13 +592,26 @@ impl Terminal {
     }
 
     /// The second half: wait for the shell until `deadline`, kill it if it is
-    /// still there, and join the threads for a bounded time.
+    /// still there and wait for the waiter to record that it has ended, and join
+    /// the threads for a bounded time.
+    ///
+    /// Several closes of one terminal can run at once (the operator's, and
+    /// shutdown's), and only one of them gets the thread handles. Each of them
+    /// waits for the end of the shell itself, so none returns just after it
+    /// sent the kill, before the shell has been seen to end.
     fn finish_close(&self, deadline: Instant) {
-        while !self.shared.exited.load(Ordering::Acquire) && Instant::now() < deadline {
+        let ended = || self.shared.exited.load(Ordering::Acquire);
+        while !ended() && Instant::now() < deadline {
             std::thread::sleep(POLL);
         }
-        if !self.shared.exited.load(Ordering::Acquire) {
+        if !ended() {
             self.shared.kill();
+            // A killed shell is reaped within moments; a shell that is not is
+            // one the system will not end, and is left to be reported.
+            let reaped = Instant::now() + CLOSE_GRACE;
+            while !ended() && Instant::now() < reaped {
+                std::thread::sleep(POLL);
+            }
         }
         let handles: Vec<JoinHandle<()>> = lock(&self.threads).drain(..).collect();
         join_bounded(handles, JOIN_WAIT);
@@ -784,8 +807,12 @@ impl TerminalHub {
         };
         terminal.begin_close();
         terminal.finish_close(Instant::now() + grace);
-        // Forgotten only now: a terminal that is not finished still counts.
-        self.take(id);
+        // Forgotten only once its shell has ended: a terminal that is not
+        // finished still counts. One the system would not end stays, where
+        // shutdown finds it and reports it.
+        if terminal.shared.exited.load(Ordering::Acquire) {
+            self.take(id);
+        }
     }
 
     /// Refuse anything more and close every terminal together, so the bound is
@@ -1297,22 +1324,28 @@ fn reap(child: &mut (dyn Child + Send + Sync), shared: &Shared) -> Option<u32> {
 }
 
 /// Whether the sender has waited long enough for the screen's acknowledgement
-/// now that the shell has ended. The first call that finds the shell ended
-/// starts the count, in `first_seen`; before that the wait has no end, which is
-/// what a screen that is merely slow is owed.
+/// now that the shell has ended. The count starts at the first look that finds
+/// the shell ended, and starts again whenever the screen has acknowledged
+/// something since the last look (`progress` has grown), so a screen that is
+/// slow but moving is never cut off and one that has stopped is, `bound` after
+/// it did. Before the shell has ended the wait has no end, which is what a
+/// screen that is merely slow is owed.
 fn credit_wait_over(
     exited: bool,
-    first_seen: &Cell<Option<Instant>>,
+    progress: u64,
+    last_look: &Cell<Option<(u64, Instant)>>,
     now: Instant,
     bound: Duration,
 ) -> bool {
     if !exited {
         return false;
     }
-    let since = first_seen.get().unwrap_or_else(|| {
-        first_seen.set(Some(now));
-        now
-    });
+    let (seen, since) = match last_look.get() {
+        Some((seen, since)) if seen == progress => (seen, since),
+        // The first look, or the screen has moved since the last one.
+        _ => (progress, now),
+    };
+    last_look.set(Some((seen, since)));
     now.saturating_duration_since(since) >= bound
 }
 
@@ -1335,8 +1368,8 @@ fn send_loop(
     // How long the queue has been empty, counted in polls, so a stall in this
     // thread (waiting for an acknowledgement, say) is never mistaken for quiet.
     let mut idle = Duration::ZERO;
-    // When the shell was first seen to have ended, for the bound on waiting for
-    // the screen after that.
+    // Where the screen stood when it was last looked at after the shell had
+    // ended, for the bound on waiting for it.
     let exit_seen = Cell::new(None);
     loop {
         let first = match output.recv_timeout(EXIT_POLL) {
@@ -1377,6 +1410,7 @@ fn send_loop(
                 shared.closing.load(Ordering::Acquire)
                     || credit_wait_over(
                         shared.exited.load(Ordering::Acquire),
+                        shared.credit.progress(),
                         &exit_seen,
                         Instant::now(),
                         EXIT_CREDIT_WAIT,
@@ -1635,31 +1669,73 @@ mod tests {
     }
 
     #[test]
-    fn the_wait_for_credit_has_an_end_only_after_the_shell_has_ended() {
+    fn the_wait_for_credit_has_an_end_only_after_the_shell_has_ended_and_the_screen_stopped() {
         let bound = Duration::from_secs(5);
-        let first_seen = Cell::new(None);
+        let second = Duration::from_secs(1);
+        let look = Cell::new(None);
         let start = Instant::now();
         // A shell that is still running is owed the wait however long it takes.
-        assert!(!credit_wait_over(false, &first_seen, start, bound));
+        assert!(!credit_wait_over(false, 0, &look, start, bound));
         assert!(!credit_wait_over(
             false,
-            &first_seen,
+            0,
+            &look,
             start + bound * 10,
             bound
         ));
-        assert_eq!(first_seen.get(), None, "nothing counted while it ran");
+        assert_eq!(look.get(), None, "nothing counted while it ran");
         // Once it has ended, the count starts at the first look.
-        assert!(!credit_wait_over(true, &first_seen, start, bound));
-        assert_eq!(first_seen.get(), Some(start));
+        assert!(!credit_wait_over(true, 0, &look, start, bound));
+        assert_eq!(look.get(), Some((0, start)));
         assert!(!credit_wait_over(
             true,
-            &first_seen,
-            start + bound - Duration::from_millis(1),
+            0,
+            &look,
+            start + bound - second,
             bound
         ));
-        assert!(credit_wait_over(true, &first_seen, start + bound, bound));
-        // The start is kept, not moved by a later look.
-        assert_eq!(first_seen.get(), Some(start));
+        // A screen that acknowledged something has not stopped: the count starts
+        // again from the look that saw it.
+        let moved = start + bound - second;
+        assert!(!credit_wait_over(true, 1, &look, moved, bound));
+        assert_eq!(look.get(), Some((1, moved)));
+        assert!(
+            !credit_wait_over(true, 1, &look, start + bound, bound),
+            "the first bound has run out, but the screen moved since"
+        );
+        assert!(!credit_wait_over(
+            true,
+            1,
+            &look,
+            moved + bound - second,
+            bound
+        ));
+        // One that then says nothing for the whole bound is given up on, counted
+        // from when it last moved.
+        assert!(credit_wait_over(true, 1, &look, moved + bound, bound));
+        assert_eq!(
+            look.get(),
+            Some((1, moved)),
+            "the start is not moved by a look"
+        );
+    }
+
+    /// Acknowledging counts as progress, and only that: a reservation that is
+    /// refused or released without an acknowledgement does not.
+    #[test]
+    fn only_an_acknowledgement_counts_as_the_screen_making_progress() {
+        let credit = Credit::new();
+        assert_eq!(credit.progress(), 0);
+        assert!(credit.reserve(10, 100, &|| false));
+        assert_eq!(credit.progress(), 0, "sending is not the screen's progress");
+        credit.acknowledge(10);
+        assert_eq!(credit.progress(), 1);
+        credit.acknowledge(0);
+        assert_eq!(
+            credit.progress(),
+            2,
+            "an acknowledgement is progress, whatever its size"
+        );
     }
 
     #[test]
@@ -2166,6 +2242,125 @@ mod tests {
         assert!(shared.exited.load(Ordering::Acquire));
         assert_eq!(hub.open_count(), 0, "forgotten once its shell had ended");
         assert!(hub.get(id).is_none());
+        drop(std::fs::remove_file(&ready));
+    }
+
+    /// A killer that says when it was used, standing in for the shell.
+    #[derive(Debug)]
+    struct RecordingKiller(Mutex<mpsc::Sender<()>>);
+
+    impl ChildKiller for RecordingKiller {
+        fn kill(&mut self) -> std::io::Result<()> {
+            let _ = lock(&self.0).send(());
+            Ok(())
+        }
+
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(FakeKiller)
+        }
+    }
+
+    /// The shared state of a terminal that has no shell: only what a close looks
+    /// at, with the killer given.
+    fn shared_with(killer: Box<dyn ChildKiller + Send + Sync>) -> Arc<Shared> {
+        Arc::new(Shared {
+            master: Mutex::new(None),
+            input: Mutex::new(None),
+            killer: Mutex::new(killer),
+            #[cfg(unix)]
+            process_id: None,
+            #[cfg(unix)]
+            reap: Mutex::new(()),
+            exited: AtomicBool::new(false),
+            finished: AtomicBool::new(false),
+            closing: AtomicBool::new(false),
+            credit: Credit::new(),
+        })
+    }
+
+    /// Several closes of one terminal can run at once, and only one of them gets
+    /// the thread handles. One that gets none must still not return while the
+    /// shell it has just killed has not been seen to end, or the hub could forget
+    /// a shell that is still dying. Here the handles are already gone, as another
+    /// close took them, and the killer only says when it was used: the close must
+    /// wait for the end that the test then records. A close that returns before
+    /// that finds the test saying so, whatever the machine's speed.
+    #[test]
+    fn a_close_that_finds_no_thread_handles_still_waits_for_the_shell_to_end() {
+        let (killed, was_killed) = mpsc::channel();
+        let shared = shared_with(Box::new(RecordingKiller(Mutex::new(killed))));
+        let terminal = Terminal {
+            shared: Arc::clone(&shared),
+            threads: Mutex::new(Vec::new()),
+        };
+        std::thread::scope(|scope| {
+            let closer = scope.spawn(|| {
+                // The grace period is already over, so the shell is killed at once.
+                terminal.finish_close(Instant::now());
+                shared.exited.load(Ordering::Acquire)
+            });
+            was_killed
+                .recv_timeout(Duration::from_secs(20))
+                .expect("the close killed the shell");
+            // Give it every chance to return. A close that waits for the end does
+            // not, because the end has not been recorded; one that does not wait
+            // returns within moments, which is far inside this bound.
+            let bound = Instant::now() + Duration::from_millis(300);
+            while !closer.is_finished() && Instant::now() < bound {
+                std::thread::sleep(POLL);
+            }
+            let returned_early = closer.is_finished();
+            // The waiter records the end, as it does once the shell is reaped.
+            shared.exited.store(true, Ordering::Release);
+            let saw_the_end = closer.join().expect("the close returns");
+            assert!(
+                !returned_early,
+                "the close returned before the shell had been seen to end"
+            );
+            assert!(saw_the_end, "and it returned once the end was recorded");
+        });
+    }
+
+    /// Two closes of one terminal at once, the operator's and shutdown's, against
+    /// a real shell that ignores the hang-up: the first waits, and the second
+    /// kills it. Both end, and the hub ends up with nothing in it. This checks the
+    /// property end to end; the stand-in test above is what pins the race.
+    #[cfg(unix)]
+    #[test]
+    fn a_second_close_does_not_return_before_the_shell_has_ended() {
+        let ready = ready_file();
+        let hub = TerminalHub::default();
+        let admission = hub.admit().expect("a place");
+        let id = Uuid::new_v4();
+        let terminal = start(
+            &Arc::default(),
+            id,
+            &shell_that_ignores_the_hang_up(&ready),
+            &std::env::temp_dir(),
+            pty_size(24, 80).expect("a size"),
+            Box::new(|_| true),
+        )
+        .expect("a shell starts");
+        let shared = Arc::clone(&terminal.shared);
+        assert!(admission.insert(id, terminal).is_ok(), "the hub is open");
+        drop(admission);
+        wait_until("the shell to ignore the hang-up", || ready.exists());
+        std::thread::scope(|scope| {
+            let _ends_the_shell = KillOnDrop(Arc::clone(&shared));
+            let first = scope.spawn(|| hub.close(id, Duration::from_secs(120)));
+            wait_until("the first close to begin", || {
+                shared.closing.load(Ordering::Acquire)
+            });
+            // Shutdown, with a short grace period: it finds the terminal, which
+            // is still in the hub, kills the shell, and may return only once the
+            // shell has ended, whatever the first close is doing.
+            let not_ended = hub.close_all_within(Duration::from_millis(100));
+            assert_eq!(not_ended, 0, "shutdown returned with the shell still dying");
+            assert!(shared.exited.load(Ordering::Acquire));
+            wait_until("the first close to return", || first.is_finished());
+            first.join().expect("the first close ends");
+        });
+        assert_eq!(hub.open_count(), 0);
         drop(std::fs::remove_file(&ready));
     }
 

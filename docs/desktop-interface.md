@@ -1315,9 +1315,12 @@ ADR-0072 left.
   while it is known not to have been reaped. After the operator answers the
   confirmation dialog the folder is checked again, and a folder that is gone
   starts nothing. A webview that goes away ends
-  its shell at once and frees its place, and so does one that stays silent for
-  five seconds after the shell has ended: the rest of the output is dropped and
-  the exit is reported. A terminal whose shell has ended, by
+  its shell at once and frees its place, and so does one that has not
+  acknowledged anything for five seconds after the shell has ended: the rest of
+  the output is dropped and the exit is reported. Every close, the operator's or
+  shutdown's, waits for the shell to be seen to end after the kill, and a
+  terminal whose shell the system would not end stays listed, where shutdown
+  reports it. A terminal whose shell has ended, by
   itself or because its webview went away, closes its input, which ends its
   writer thread, and takes no more input. A program that detaches or ignores the
   hang-up can outlive the terminal, and so can a foreground job of its own

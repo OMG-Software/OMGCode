@@ -66,11 +66,13 @@ a terminal.
    a terminal whose screen falls behind, was not chosen because a slow screen is
    not a fault. A close, or a webview that goes away, wakes a waiting sender. A
    screen that stops acknowledging after the shell has ended is not waited for
-   for ever: after five seconds the rest of the output is dropped, the exit is
-   reported, and the terminal gives up its place, because a screen that is silent
-   that long is not drawing, and the terminal would otherwise hold one of the
-   four places until it was closed. The exit event is unchanged, so the screen
-   is not told that output was dropped. The
+   for ever: after five seconds without an acknowledgement the rest of the
+   output is dropped, the exit is reported, and the terminal gives up its place,
+   because a screen that is silent that long is not drawing, and the terminal
+   would otherwise hold one of the four places until it was closed. The five
+   seconds count from the screen's last acknowledgement, so a screen that is slow
+   but moving is not cut off. The exit event is unchanged, so the screen is not
+   told that output was dropped. The
    acknowledgement is flow control from the same webview that receives the
    output, not a security boundary: one that lies only removes its own bound.
    Output travels as base64 so a UTF-8 sequence split between reads survives.
@@ -238,8 +240,10 @@ a terminal.
   four at shutdown and then refused a new one without asking, held output the
   screen had not acknowledged to the 1 MiB bound and resumed on acknowledgement,
   ended the shell of a subscriber that went away and freed its place (the shell
-  runs a loop that appends to a file, so its death shows as the file ceasing to
-  grow), started nothing when its folder went away during the dialog, and
+  writes down its own process identifier first, and the test then asks the
+  system whether that process still exists, which does not depend on the place or
+  on the subscriber), started nothing when its folder went away during the
+  dialog, and
   refused a declined confirmation, an unknown session, and out-of-range sizes.
   The frontend ran in jsdom and, against the mock backend, in the browser pane,
   where real key events drew a prompt, echoed input, and a response. Not
@@ -275,7 +279,13 @@ a terminal.
   thread that cannot start, each counted as above, and shutdown waiting for the
   count and reporting what is left. The close:
   a terminal being closed still counts and is still found (Unix, with a shell that
-  ignores the hang-up, ended by the test). The reaping: the shell is not reaped
+  ignores the hang-up, ended by the test), and a second close, shutdown's, kills
+  that shell and returns only once it has ended. That real-shell test checks the
+  property end to end and does not tell the code from one without the wait, since
+  the close that kills also joins the threads. A stand-in terminal whose thread
+  handles another close has already taken pins the race: its killer says when it
+  was used, the test records the end later, and a close that returns before that
+  fails, in a hundredth of a second, with the wait after the kill taken out. The reaping: the shell is not reaped
   while a signaller holds the lock, and nothing is signalled after it has been
   (Unix). The waiter: a spawn that fails gives the child back, and one that
   succeeds hands it over. The credit: the tests that wait for room read a count
