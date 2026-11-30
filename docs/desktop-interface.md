@@ -1284,7 +1284,9 @@ ADR-0072 left.
   order they are sent. A longer paste goes in pieces, and the end marker of a
   bracketed paste is never split between two. When a later piece is refused, the
   refusal is shown at once and the tab sends the end marker so the shell is not
-  left inside the bracket. Output
+  left inside the bracket. The marker can be refused too: the tab offers it
+  again, refuses other input until Rust accepts it, and after about five seconds
+  of refusals closes the terminal and says why. Output
   is throttled to 256 KiB per 100 ms and queued in a bounded queue, and Tauri
   holds a large channel payload until the webview fetches it, so a send that was
   accepted is not one that was consumed. Each terminal therefore keeps at most
@@ -1302,7 +1304,10 @@ ADR-0072 left.
   group. Closing the application does this to every terminal at once, refuses
   any terminal asked for from then on, and waits, through a lock with no
   deadline, for a start already under way, so that start's terminal is closed
-  too; the operator's confirmation dialog is outside that lock. A webview that goes away ends
+  too; the operator's confirmation dialog is outside that lock. A start whose
+  streams cannot be opened after the shell started ends the shell and waits, for
+  at most one second, until it is confirmed gone before it reports the failure.
+  A webview that goes away ends
   its shell at once and frees its place. A terminal whose shell has ended, by
   itself or because its webview went away, closes its input, which ends its
   writer thread, and takes no more input. A program that detaches or ignores the

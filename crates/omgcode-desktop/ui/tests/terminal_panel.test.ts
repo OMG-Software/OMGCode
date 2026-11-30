@@ -9,7 +9,9 @@ import {
   TERMINAL_INPUT_REFUSED,
   TERMINAL_INTRO,
   TERMINAL_NO_SESSION,
+  TERMINAL_PASTE_STUCK,
   TERMINAL_WAITING,
+  type TerminalTabOptions,
 } from "../src/main/terminal_panel";
 import { createMockBackend } from "../src/mock/backend";
 import { installFakeIpc, rejection } from "./helpers";
@@ -142,9 +144,9 @@ function install(options: { open?: () => Promise<TerminalOpened> | TerminalOpene
   };
 }
 
-async function started(session: string = SESSION) {
+async function started(session: string = SESSION, options?: TerminalTabOptions) {
   const world = install();
-  const tab = createTerminalTab();
+  const tab = createTerminalTab(options);
   document.body.append(tab.content);
   tab.setSession(session);
   tab.onVisible?.(true);
@@ -533,6 +535,61 @@ describe("terminal tab with a running shell", () => {
     type(tab.content, "d");
     await until(() => inputs.length === 4, "typing again");
     expect(inputs[3]).toBe("d");
+  });
+
+  it("offers a refused end marker again and takes no typing until it is accepted", async () => {
+    const { tab, inputs, gates, ipc, push } = await started(SESSION, { markerRetryMs: 20 });
+    push(output("\x1b[?2004h"));
+    await until(() => ipc.callsTo("terminal_ack").length >= 1, "the mode to be parsed");
+    const area = tab.content.querySelector<HTMLTextAreaElement>(".term-input");
+    area?.dispatchEvent(pasteOf("x".repeat(PASTE_CHUNK * 2)));
+    await until(() => inputs.length === 1, "the first piece");
+    gates[0]?.resolve();
+    await until(() => inputs.length === 2, "the second piece");
+    // The second piece is refused, and then so is the marker that closes the paste.
+    gates[1]?.reject({ code: "invalid_request", message: "full" });
+    await until(() => inputs.length === 3, "the closing marker");
+    expect(inputs[2]).toBe("\x1b[201~");
+    gates[2]?.reject({ code: "invalid_request", message: "full" });
+    // The shell is still inside the paste, so what is typed now would be taken as pasted text.
+    await settle();
+    type(tab.content, "d");
+    await until(() => inputs.length === 4, "the marker offered again");
+    expect(inputs[3]).toBe("\x1b[201~");
+    expect(inputs).not.toContain("d");
+    gates[3]?.resolve();
+    await settle();
+    // Accepted: the shell is out of the paste and typing goes through again.
+    type(tab.content, "e");
+    await until(() => inputs.length === 5, "typing after the marker");
+    expect(inputs[4]).toBe("e");
+  });
+
+  it("closes a terminal that never takes the end of a paste, and says why", async () => {
+    const attempts = 3;
+    const { tab, inputs, gates, ipc, push } = await started(SESSION, {
+      markerRetryMs: 5,
+      markerAttempts: attempts,
+    });
+    push(output("\x1b[?2004h"));
+    await until(() => ipc.callsTo("terminal_ack").length >= 1, "the mode to be parsed");
+    const area = tab.content.querySelector<HTMLTextAreaElement>(".term-input");
+    area?.dispatchEvent(pasteOf("x".repeat(PASTE_CHUNK * 2)));
+    await until(() => inputs.length === 1, "the first piece");
+    gates[0]?.resolve();
+    await until(() => inputs.length === 2, "the second piece");
+    // The piece is refused, then every offer of the marker. The piece counts as one refusal, so
+    // the refusal of the last allowed offer is the one past the limit, and closes the terminal.
+    gates[1]?.reject({ code: "invalid_request", message: "full" });
+    for (let offer = 0; offer < attempts; offer += 1) {
+      await until(() => inputs.length === 3 + offer, `offer ${offer + 1} of the marker`);
+      expect(inputs[2 + offer]).toBe("\x1b[201~");
+      gates[2 + offer]?.reject({ code: "invalid_request", message: "full" });
+    }
+    await until(() => ipc.callsTo("terminal_close").length === 1, "the terminal to be closed");
+    await until(() => text(tab.content).includes(TERMINAL_PASTE_STUCK), "the reason");
+    expect(inputs).toHaveLength(2 + attempts);
+    expect(startButton(tab.content)).toBeTruthy();
   });
 
   it("sends nothing to close a paste that never opened", async () => {

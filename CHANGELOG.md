@@ -72,11 +72,14 @@ Changes are recorded here before a release version is assigned.
   stops the shell instead of growing a queue. Input is sent in order; a longer
   paste goes in pieces that never split a bracketed paste's end marker, and a
   refused later piece is followed by that marker so the shell is not left inside
-  the paste. Closing hangs the terminal up (SIGHUP to
+  the paste; a refused marker is offered again, other input is refused until it
+  is accepted, and a terminal that never takes it is closed with a reason.
+  Closing hangs the terminal up (SIGHUP to
   the shell's process group on Unix) and then ends the shell and its process
   group; closing the application does this to every terminal, refuses new ones,
   and waits, through a lock with no deadline, for a start under way, so its shell
-  is closed too. A webview that goes away ends its shell, and a terminal whose
+  is closed too; a start that fails after its shell started waits, for at most a
+  second, until that shell is confirmed gone. A webview that goes away ends its shell, and a terminal whose
   shell has ended, either way, closes its input so its writer thread ends and
   takes no more input. The webview
   draws the screen from `@xterm/headless` (the parser and buffer only) and its

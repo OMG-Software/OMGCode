@@ -17,6 +17,20 @@ export const TERMINAL_WAITING = "Waiting for your confirmation in the system dia
 export const TERMINAL_DECLINED = "No terminal was started.";
 /** What the tab says when input could not be sent. */
 export const TERMINAL_INPUT_REFUSED = "The terminal did not accept some input.";
+/** What the tab says when it closed a terminal that would not take the end of a paste. */
+export const TERMINAL_PASTE_STUCK =
+  "The terminal was closed because it would not take the end of a paste, which left its shell inside the paste.";
+
+/** How long to wait before offering the end of a cut-short paste again, in milliseconds. */
+const MARKER_RETRY_MS = 100;
+/** How many times a refused end marker is offered before the terminal is closed. About 5 seconds. */
+const MARKER_ATTEMPTS = 50;
+
+/** Timings a test can shorten. The tab takes none in use. */
+export interface TerminalTabOptions {
+  markerRetryMs?: number;
+  markerAttempts?: number;
+}
 
 /** Most base64 characters in one output event that is accepted. Rust sends at most 44 KiB. */
 const MAX_OUTPUT_CHARS = 128 * 1024;
@@ -42,6 +56,15 @@ interface Instance {
    */
   inPaste: boolean;
   sentTail: string;
+  /**
+   * A paste was cut short, so the shell is owed the end marker, which is queued. Later input is
+   * refused until Rust accepts the marker, or the shell would take it as pasted text.
+   */
+  owesPasteEnd: boolean;
+  /** Times Rust has refused input while the shell was inside a paste. */
+  pasteRefusals: number;
+  /** The timer that offers the end marker again, while one runs. Input waits for it. */
+  retry: ReturnType<typeof setTimeout> | null;
   /** Output bytes the screen has parsed and Rust has not yet been told of. */
   unacked: number;
   ackSending: boolean;
@@ -78,7 +101,9 @@ export function decodeOutput(data: string): Uint8Array | null {
  *
  * The tab is not a `panelTab`: those clear when hidden, which would end a shell's screen.
  */
-export function createTerminalTab(): PanelTab {
+export function createTerminalTab(options?: TerminalTabOptions): PanelTab {
+  const markerRetryMs = options?.markerRetryMs ?? MARKER_RETRY_MS;
+  const markerAttempts = options?.markerAttempts ?? MARKER_ATTEMPTS;
   const instances = new Map<string, Instance>();
   const declined = new Map<string, string>();
   let session: string | null = null;
@@ -107,6 +132,7 @@ export function createTerminalTab(): PanelTab {
       instance.sending ||
       instance.disposed ||
       instance.pending === "" ||
+      instance.retry !== null ||
       instance.terminalId === null ||
       instance.state === "exited"
     ) {
@@ -143,6 +169,8 @@ export function createTerminalTab(): PanelTab {
       instance.inPaste = true;
     } else if (closed > opened) {
       instance.inPaste = false;
+      instance.owesPasteEnd = false;
+      instance.pasteRefusals = 0;
     }
     instance.sentTail = seen.slice(-(PASTE_START.length - 1));
   }
@@ -152,8 +180,10 @@ export function createTerminalTab(): PanelTab {
    * give the shell a different command from the one the operator typed or pasted. Rust can refuse
    * while the shell lives, when its input queue is full, so a paste that was cut short has already
    * opened a bracket: the end marker is queued to close it, or the shell would take whatever is
-   * typed next as pasted text. It goes through the same ordered path as any input. The shell may
-   * also have ended; the exit event says so.
+   * typed next as pasted text. It goes through the same ordered path as any input, and the marker
+   * can be refused too, so the paste stays open until Rust accepts the marker: it is offered again
+   * after a short wait, later input is refused meanwhile, and a terminal that never takes it is
+   * closed. The shell may also have ended; the exit event says so.
    */
   function refuse(instance: Instance): void {
     instance.pending = "";
@@ -162,8 +192,20 @@ export function createTerminalTab(): PanelTab {
     }
     instance.notice = TERMINAL_INPUT_REFUSED;
     if (instance.inPaste) {
-      instance.inPaste = false;
+      instance.pasteRefusals += 1;
+      if (instance.pasteRefusals > markerAttempts) {
+        // The shell is inside a paste and cannot be told it ended. A new shell is the only way
+        // out, and the operator is told why.
+        declined.set(instance.sessionId, TERMINAL_PASTE_STUCK);
+        close(instance);
+        return;
+      }
+      instance.owesPasteEnd = true;
       instance.pending = PASTE_END;
+      instance.retry = setTimeout(() => {
+        instance.retry = null;
+        flush(instance);
+      }, markerRetryMs);
     }
     render();
   }
@@ -177,7 +219,7 @@ export function createTerminalTab(): PanelTab {
     if (instance.state === "exited" || instance.disposed) {
       return;
     }
-    if (instance.pending.length + data.length > MAX_PENDING) {
+    if (instance.owesPasteEnd || instance.pending.length + data.length > MAX_PENDING) {
       instance.notice = TERMINAL_INPUT_REFUSED;
       render();
       return;
@@ -230,6 +272,7 @@ export function createTerminalTab(): PanelTab {
     instance.state = "exited";
     instance.exitCode = value.code;
     instance.pending = "";
+    clearRetry(instance);
     // The shell is over; free its place among the four.
     if (instance.terminalId !== null) {
       api.terminalClose(instance.terminalId).catch(() => undefined);
@@ -237,11 +280,19 @@ export function createTerminalTab(): PanelTab {
     render();
   }
 
+  function clearRetry(instance: Instance): void {
+    if (instance.retry !== null) {
+      clearTimeout(instance.retry);
+      instance.retry = null;
+    }
+  }
+
   function release(instance: Instance): void {
     instance.disposed = true;
     // Nothing queued reaches the shell after the operator closed the view, even by a call that
     // was already in flight and now finishes.
     instance.pending = "";
+    clearRetry(instance);
     instance.view.dispose();
     instances.delete(instance.sessionId);
   }
@@ -271,6 +322,9 @@ export function createTerminalTab(): PanelTab {
       sending: false,
       inPaste: false,
       sentTail: "",
+      owesPasteEnd: false,
+      pasteRefusals: 0,
+      retry: null,
       unacked: 0,
       ackSending: false,
       notice: "",

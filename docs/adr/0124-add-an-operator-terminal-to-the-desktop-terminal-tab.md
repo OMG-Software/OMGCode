@@ -67,7 +67,11 @@ a terminal.
    split between two of them. If a later piece is refused after an earlier one
    was accepted, the shell has been told a paste began, so the tab sends the end
    marker next and the shell is not left inside the bracket; a paste whose first
-   piece is refused sends nothing. Once the
+   piece is refused sends nothing. The marker can be refused too, so the paste
+   counts as open until Rust accepts the marker: the tab offers it again after
+   a short wait, refuses all other input meanwhile, and after about five seconds
+   of refusals closes the terminal and says why, because a shell left inside a
+   paste would take everything typed next as pasted text. Once the
    shell has ended, the sender takes the output as complete after one second of
    quiet and does not wait for end-of-output, because a pseudoconsole host that
    is stuck keeps its pipe open, and without that bound the terminal would never
@@ -86,7 +90,15 @@ a terminal.
    start admitted after shutdown finds the hub closed. A terminal asked for
    after that is refused before its dialog. The operator's confirmation is
    outside the gate, so a dialog left open cannot hold shutdown; a start that
-   wedged inside the operating system's pty or spawn call would. A webview that goes away
+   wedged inside the operating system's pty or spawn call would. A start whose
+   reader or writer cannot be opened after the shell has started ends the shell
+   and waits until the child is confirmed gone, for at most one second, before it
+   reports the failure and releases its admission, so the gate is not released
+   while that shell lives. On Unix the shell's whole process group is killed
+   first, because `portable-pty` asks a process to hang up and then kills it
+   without waiting. A shell still there after the second is handed to a thread
+   that reaps it, so none is left a zombie, and the start does not wait for it.
+   A webview that goes away
    (its sink refuses an event) ends its shell at once and frees its place. A
    shell that ends by itself frees its place. Either way the terminal closes its
    input queue, which is what ends the writer thread: the writer waits on that
@@ -195,14 +207,20 @@ a terminal.
   test's settings store as busy while another test started its shell, and the
   failure reproduced in 29 of 120 runs pinned to two cores. The tests now take a
   process-wide gate while a fixture is built and while a shell is started.
-  Unit tests with a real shell hold two more rules. Decision 7's gate: shutdown
-  waits for a start in progress, and a shell started before shutdown but not yet
-  in the hub is closed by it. Decision 7's writer: a vanished subscriber lets the
-  writer thread end, which the test watches and which fails, after 20 seconds,
-  when the input queue is left open. Panel tests
+  Unit tests with a real shell hold three more rules of decision 7. The gate:
+  shutdown cannot pass a start in progress, which the tests establish from the
+  lock itself and a channel, not from sleeping, and a shell started before
+  shutdown but not yet in the hub is closed by it. The writer: a vanished
+  subscriber lets the writer thread end, which the test watches and which fails,
+  after 20 seconds, when the input queue is left open. The failed start: the
+  failure is injected after the shell started, into a shell that ignores the
+  hang-up, and the process is gone when the start returns; on Linux the same
+  test fails against the earlier kill-and-return. That Unix check needs no
+  `unsafe`; on Windows only the helper's own confirmation is tested. Panel tests
   in jsdom hold decision 6's paste rules (the end marker is closed after a
-  refused later piece, nothing is sent to close a paste that never opened, and a
-  cut never falls inside the end marker).
+  refused later piece, is offered again when it is refused, closes the terminal
+  when it never goes through, nothing is sent to close a paste that never
+  opened, and a cut never falls inside the end marker).
 - A new `main` command set is a change to the policy. The tests that pin the
   command counts and the frontend's calls were updated, and a new test holds the
   five commands to the `main` window.

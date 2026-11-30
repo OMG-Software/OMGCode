@@ -395,6 +395,21 @@ impl Credit {
     }
 }
 
+/// Signal the process group whose leader is `process_id`, when there is one.
+/// The group already being gone is the goal, so a refusal carries nothing to
+/// act on.
+#[cfg(unix)]
+fn signal_process_group(process_id: Option<u32>, signal: rustix::process::Signal) {
+    if let Some(group) = process_id
+        .and_then(|id| i32::try_from(id).ok())
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        // The result is `Copy`, which `drop` would not consume, so it is
+        // discarded by name.
+        let _ = rustix::process::kill_process_group(group, signal);
+    }
+}
+
 /// State the terminal's threads and its owner share.
 struct Shared {
     /// The master side. `None` after the hang-up, which ends the reader.
@@ -445,15 +460,7 @@ impl Shared {
             // Reaped: its identifier may be another group's by now.
             return;
         }
-        if let Some(group) = self
-            .process_id
-            .and_then(|id| i32::try_from(id).ok())
-            .and_then(rustix::process::Pid::from_raw)
-        {
-            // The result is `Copy`, which `drop` would not consume, so it is
-            // discarded by name.
-            let _ = rustix::process::kill_process_group(group, signal);
-        }
+        signal_process_group(self.process_id, signal);
     }
 
     /// Send the hang-up a closed terminal window sends: SIGHUP to the shell's
@@ -863,6 +870,46 @@ fn too_many_terminals() -> DesktopError {
     ))
 }
 
+/// What a terminal's reader and writer are, once the master side gives them.
+type Streams = (Box<dyn Read + Send>, Box<dyn Write + Send>);
+
+/// End a shell that started but never got its threads, and wait until it is
+/// gone, so the start that owns it is not over, and its admission not released,
+/// while the shell lives. On Unix the shell's whole process group goes first,
+/// since the shell is its group's leader, and `portable-pty` asks a process to
+/// hang up before it kills it and does not wait for it to end.
+///
+/// The wait is bounded by [`CLOSE_GRACE`], because a start must not hold
+/// shutdown for as long as a process that cannot be killed lives. A shell still
+/// there after it is handed to a thread that reaps it, so none is left a
+/// zombie. Returns whether the shell was confirmed gone.
+fn end_unstarted(mut child: Box<dyn Child + Send + Sync>) -> bool {
+    #[cfg(unix)]
+    signal_process_group(child.process_id(), rustix::process::Signal::KILL);
+    // A shell that already ended is the goal.
+    drop(child.kill());
+    let deadline = Instant::now() + CLOSE_GRACE;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) => {}
+            // Whether it ended cannot be told; the thread below settles it.
+            Err(_) => break,
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(POLL);
+    }
+    // If no thread can be had, the child is dropped, which does not wait for it.
+    let _ = std::thread::Builder::new()
+        .name("omgcode-terminal-reap".to_owned())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    false
+}
+
 /// Start `shell` in `folder` on a new pseudoterminal and its four threads.
 fn start(
     id: Uuid,
@@ -870,6 +917,25 @@ fn start(
     folder: &Path,
     size: PtySize,
     sink: TerminalEventSink,
+) -> Result<Arc<Terminal>, DesktopError> {
+    start_with(id, shell, folder, size, sink, |master, _process_id| {
+        master
+            .try_clone_reader()
+            .ok()
+            .and_then(|reader| master.take_writer().ok().map(|writer| (reader, writer)))
+    })
+}
+
+/// [`start`] with the opening of the reader and writer given, so a test can
+/// make it fail after the shell has started. `open_streams` is told the shell's
+/// process identifier too, and returns `None` when it fails.
+fn start_with(
+    id: Uuid,
+    shell: &ShellSpec,
+    folder: &Path,
+    size: PtySize,
+    sink: TerminalEventSink,
+    open_streams: impl FnOnce(&dyn MasterPty, Option<u32>) -> Option<Streams>,
 ) -> Result<Arc<Terminal>, DesktopError> {
     let pair = native_pty_system()
         .openpty(size)
@@ -879,7 +945,7 @@ fn start(
     command.cwd(folder);
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
-    let mut child = pair
+    let child = pair
         .slave
         .spawn_command(command)
         .map_err(|_| start_failed())?;
@@ -887,17 +953,13 @@ fn start(
     // the reader from ever seeing the end of the output on Unix.
     drop(pair.slave);
     let master = pair.master;
-    let streams = master
-        .try_clone_reader()
-        .and_then(|reader| master.take_writer().map(|writer| (reader, writer)));
-    let (reader, writer) = match streams {
-        Ok(streams) => streams,
-        Err(_) => {
-            // Setup failed after the shell started: end it, and report the
-            // setup failure. A kill that fails too adds nothing to report.
-            drop(child.kill());
-            return Err(start_failed());
-        }
+    let Some((reader, writer)) = open_streams(master.as_ref(), child.process_id()) else {
+        // Setup failed after the shell started. End it, and wait until it is
+        // gone before reporting the failure: the caller's admission, and with
+        // it the shutdown gate, is held until this returns, so shutdown cannot
+        // finish while the shell lives.
+        end_unstarted(child);
+        return Err(start_failed());
     };
     let (input_in, input_out) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
     let shared = Arc::new(Shared {
@@ -1300,14 +1362,19 @@ mod tests {
         assert_eq!(hub.open_count(), 0, "a dropped admission frees its place");
 
         let held = hub.admit().expect("a place");
+        let (began, closer_began) = mpsc::channel::<()>();
         std::thread::scope(|scope| {
-            let closer = scope.spawn(|| hub.close_all());
-            std::thread::sleep(Duration::from_millis(200));
-            // Shutdown waits, through the gate, for the start under way, and
-            // the hub is not closed before it has.
+            let closer = scope.spawn(|| {
+                began.send(()).expect("the test is listening");
+                hub.close_all();
+            });
+            closer_began.recv().expect("shutdown began");
+            // The ordering comes from the lock, not from waiting: while the
+            // admission is held the gate cannot be taken for writing, so
+            // shutdown cannot have closed the hub, whenever it ran.
             assert!(
-                !closer.is_finished(),
-                "shutdown waits for a start in progress"
+                hub.gate.try_write().is_err(),
+                "a start in progress holds the gate"
             );
             assert!(!hub.is_closed());
             drop(held);
@@ -1342,12 +1409,16 @@ mod tests {
         )
         .expect("a shell starts");
         let shared = Arc::clone(&terminal.shared);
+        let (began, closer_began) = mpsc::channel::<()>();
         std::thread::scope(|scope| {
-            let closer = scope.spawn(|| hub.close_all());
-            std::thread::sleep(Duration::from_millis(200));
+            let closer = scope.spawn(|| {
+                began.send(()).expect("the test is listening");
+                hub.close_all();
+            });
+            closer_began.recv().expect("shutdown began");
             assert!(
-                !closer.is_finished(),
-                "shutdown waits for the start between its shell and the hub"
+                hub.gate.try_write().is_err(),
+                "the start between its shell and the hub holds the gate"
             );
             assert!(
                 admission.insert(id, terminal).is_ok(),
@@ -1362,6 +1433,96 @@ mod tests {
             shared.exited.load(Ordering::Acquire),
             "the shell had ended when shutdown returned"
         );
+    }
+
+    /// A shell that started but whose reader or writer could not be opened must
+    /// be gone before the start reports its failure, because the admission, and
+    /// with it the shutdown gate, is held until then. The failure is injected
+    /// after the shell has started, and the start is not over until the shell is.
+    /// This starts a real shell.
+    #[test]
+    fn a_start_that_fails_after_the_shell_started_leaves_no_shell() {
+        // On Unix the shell ignores the hang-up, so `portable-pty` falls through
+        // to a kill that does not wait for the process to end, which is the case
+        // the start must still wait out. The signal stays ignored through `exec`.
+        // The shell makes a file once the hang-up is ignored, so the failure is
+        // injected only after that: a shell asked to end sooner would die on the
+        // first signal and the test would show nothing.
+        let ready = std::env::temp_dir().join(format!("omgcode-ready-{}", Uuid::new_v4()));
+        #[cfg(unix)]
+        let shell = ShellSpec {
+            program: PathBuf::from("/bin/sh"),
+            args: vec![
+                "-c".into(),
+                "trap '' HUP; : > \"$1\"; exec sleep 60".into(),
+                "sh".into(),
+                ready.clone().into_os_string(),
+            ],
+        };
+        #[cfg(not(unix))]
+        let shell = default_shell().expect("a shell");
+        let process = Arc::new(Mutex::new(None));
+        let seen = Arc::clone(&process);
+        let waiting_for = ready.clone();
+        let error = start_with(
+            Uuid::new_v4(),
+            &shell,
+            &std::env::temp_dir(),
+            pty_size(24, 80).expect("a size"),
+            Box::new(|_| true),
+            move |_master, process_id| {
+                *lock(&seen) = process_id;
+                #[cfg(unix)]
+                {
+                    let deadline = Instant::now() + Duration::from_secs(20);
+                    while !waiting_for.exists() && Instant::now() < deadline {
+                        std::thread::sleep(POLL);
+                    }
+                    assert!(waiting_for.exists(), "the shell ignored the hang-up");
+                }
+                #[cfg(not(unix))]
+                let _ = &waiting_for;
+                None
+            },
+        )
+        .err()
+        .expect("the injected failure fails the start");
+        drop(std::fs::remove_file(&ready));
+        assert_eq!(error.code(), "invalid_request");
+        let process_id = lock(&process).expect("the shell had a process identifier");
+        // On Unix the identifier of a process that was ended and reaped names
+        // nothing. Windows has no equivalent that needs no `unsafe`, so there
+        // the test below, which asks the child itself, is what holds.
+        #[cfg(unix)]
+        {
+            let pid = i32::try_from(process_id)
+                .ok()
+                .and_then(rustix::process::Pid::from_raw)
+                .expect("a valid identifier");
+            assert!(
+                rustix::process::test_kill_process(pid).is_err(),
+                "the shell was gone when the start returned"
+            );
+        }
+        #[cfg(not(unix))]
+        let _ = process_id;
+    }
+
+    /// [`end_unstarted`] returns true only when the child's own `try_wait`
+    /// reported that it had ended, so the result is the confirmation. This starts
+    /// a real shell and ends it the way a failed start does.
+    #[test]
+    fn ending_an_unstarted_shell_waits_until_it_is_gone() {
+        let shell = default_shell().expect("a shell");
+        let pair = native_pty_system()
+            .openpty(pty_size(24, 80).expect("a size"))
+            .expect("a pseudoterminal");
+        let mut command = CommandBuilder::new(&shell.program);
+        command.args(&shell.args);
+        command.cwd(std::env::temp_dir());
+        let child = pair.slave.spawn_command(command).expect("a shell starts");
+        drop(pair.slave);
+        assert!(end_unstarted(child), "the shell was confirmed gone");
     }
 
     /// The writer thread waits on the input queue, which its terminal owns, so
