@@ -71,9 +71,11 @@ a terminal.
    output is dropped, the exit is reported, and the terminal gives up its place,
    because a screen that is silent that long is not drawing, and the terminal
    would otherwise hold one of the four places until it was closed. The five
-   seconds count from the screen's last acknowledgement, so a screen that is slow
-   but moving is not cut off. Output is also read for at most ten seconds after
-   the shell has ended, whatever it does, because a descendant that holds the
+   seconds count from the screen's last acknowledgement that freed anything, so
+   a screen that is slow but moving is not cut off, and one that acknowledges
+   nothing, or nothing it was owed, is. Output is also read for at most ten
+   seconds after the shell has ended, whatever it does, which ends a wait for
+   room too, so acknowledgements that free too little cannot hold it open, because a descendant that holds the
    pseudoterminal open and keeps writing never lets it go quiet; what is read
    after that is dropped, the exit is reported, and the place is given up. The
    exit event is unchanged, so the screen is not told that output was dropped. The

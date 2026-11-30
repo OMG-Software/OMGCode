@@ -385,8 +385,8 @@ struct Credit {
     /// Reservations waiting for room now. A test reads it to know that a wait
     /// has begun, which no sleep can show.
     waiting: AtomicUsize,
-    /// How many acknowledgements have come, so a wait can tell a screen that is
-    /// making progress from one that has stopped.
+    /// How many acknowledgements that freed something have come, so a wait can
+    /// tell a screen that is making progress from one that has stopped.
     acknowledgements: AtomicU64,
 }
 
@@ -469,13 +469,19 @@ impl Credit {
     /// Release `bytes`, never below zero.
     fn acknowledge(&self, bytes: usize) {
         let mut outstanding = lock(&self.outstanding);
-        *outstanding = outstanding.saturating_sub(bytes);
-        self.acknowledgements.fetch_add(1, Ordering::AcqRel);
+        let before = *outstanding;
+        *outstanding = before.saturating_sub(bytes);
+        // Only an acknowledgement that frees something is the screen making
+        // progress. One of nothing, or with nothing outstanding to acknowledge,
+        // would otherwise keep a wait alive for ever.
+        if *outstanding < before {
+            self.acknowledgements.fetch_add(1, Ordering::AcqRel);
+        }
         drop(outstanding);
         self.changed.notify_all();
     }
 
-    /// How many acknowledgements have come. It only grows.
+    /// How many acknowledgements that freed something have come. It only grows.
     fn progress(&self) -> u64 {
         self.acknowledgements.load(Ordering::Acquire)
     }
@@ -1610,14 +1616,18 @@ fn send_loop(
             // and the terminal would hold its place for ever, yet a piece that
             // fits is still sent.
             let closing = || shared.closing.load(Ordering::Acquire);
+            // The drain deadline ends a wait for room as well: acknowledgements that
+            // free too little keep restarting the screen's own wait, and must not
+            // keep the terminal open past the time output is read at all.
             let give_up = || {
+                let exited = shared.exited.load(Ordering::Acquire);
                 credit_wait_over(
-                    shared.exited.load(Ordering::Acquire),
+                    exited,
                     shared.credit.progress(),
                     &exit_seen,
                     Instant::now(),
                     bounds.credit,
-                )
+                ) || drain_over(exited, &drain_started, Instant::now(), bounds.drain)
             };
             if !shared
                 .credit
@@ -1923,10 +1933,11 @@ mod tests {
         );
     }
 
-    /// Acknowledging counts as progress, and only that: a reservation that is
-    /// refused or released without an acknowledgement does not.
+    /// Only an acknowledgement that frees something counts as the screen making
+    /// progress: sending does not, nor does an acknowledgement of nothing, nor one
+    /// with nothing outstanding to acknowledge.
     #[test]
-    fn only_an_acknowledgement_counts_as_the_screen_making_progress() {
+    fn only_an_acknowledgement_that_frees_something_counts_as_progress() {
         let credit = Credit::new();
         assert_eq!(credit.progress(), 0);
         assert!(credit.reserve(10, 100, &|| false));
@@ -1936,9 +1947,11 @@ mod tests {
         credit.acknowledge(0);
         assert_eq!(
             credit.progress(),
-            2,
-            "an acknowledgement is progress, whatever its size"
+            1,
+            "an acknowledgement of nothing is not progress"
         );
+        credit.acknowledge(5);
+        assert_eq!(credit.progress(), 1, "nor is one with nothing outstanding");
     }
 
     #[test]
@@ -2428,6 +2441,73 @@ mod tests {
                 .count(),
             1,
             "and once"
+        );
+        assert!(
+            shared.finished.load(Ordering::Acquire),
+            "the place is given up"
+        );
+    }
+
+    /// A screen that acknowledges, but never enough: each acknowledgement frees a
+    /// byte and the next send takes it back, so credit never has room for the
+    /// piece and every acknowledgement restarts the screen's own wait. The drain
+    /// deadline must still end the wait, and with it the terminal.
+    #[test]
+    fn acknowledgements_that_free_too_little_do_not_hold_a_finished_shell_open() {
+        let (output_in, output_out) = mpsc::sync_channel::<Vec<u8>>(OUTPUT_QUEUE);
+        let (status_in, status_out) = mpsc::channel::<Option<u32>>();
+        status_in.send(Some(0)).expect("the status is taken");
+        let events = Arc::new(Mutex::new(Vec::<TerminalEvent>::new()));
+        let sink_events = Arc::clone(&events);
+        let sink: TerminalEventSink = Box::new(move |event| {
+            lock(&sink_events).push(event.clone());
+            true
+        });
+        let (killed, _was_killed) = mpsc::channel();
+        let shared = shared_with(Box::new(RecordingKiller(Mutex::new(killed))));
+        shared.record_end(true);
+        assert!(
+            shared
+                .credit
+                .reserve(MAX_OUTSTANDING_BYTES, MAX_OUTSTANDING_BYTES, &|| false)
+        );
+        // One piece, which needs room that never comes.
+        output_in
+            .send(vec![b'y'; MAX_EVENT_BYTES])
+            .expect("the output is taken");
+        let bounds = ExitBounds {
+            credit: Duration::from_millis(100),
+            drain: Duration::from_millis(300),
+        };
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let _stop_acknowledging = StopFeeding(&stop);
+            // Frees a byte and takes it back, over and over, faster than the
+            // screen's wait runs out.
+            scope.spawn(|| {
+                while !stop.load(Ordering::Acquire) {
+                    shared.credit.acknowledge(1);
+                    let _ = shared.credit.reserve(1, MAX_OUTSTANDING_BYTES, &|| false);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+            let (sink, shared, bounds) = (&sink, &shared, &bounds);
+            let sender = scope.spawn(move || {
+                send_loop(Uuid::nil(), &output_out, &status_out, sink, shared, bounds);
+            });
+            wait_until(
+                "the sender to end although the screen kept acknowledging",
+                || sender.is_finished(),
+            );
+            sender.join().expect("the sender ends");
+        });
+        let seen = lock(&events);
+        assert!(
+            matches!(
+                seen.last(),
+                Some(TerminalEvent::Exited { code: Some(0), .. })
+            ),
+            "the exit is reported, last"
         );
         assert!(
             shared.finished.load(Ordering::Acquire),
