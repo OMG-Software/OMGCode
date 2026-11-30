@@ -75,6 +75,14 @@ The operator also asked for the same for Claude's sign-in.
   without a callback to the loopback listener, and not read a token. The
   `settings` window is isolated and renders text only, and no injection test
   was run against this path.
+- The address helps when the browser hand-off is slow, never completes, or opens
+  the wrong program, the cases the earlier analysis found most likely: the
+  sign-in keeps waiting for its callback and the window keeps the address. A hard
+  launch failure, where the opener returns an error at once, still ends the
+  sign-in with `browser_unavailable`, as before: the callback listener is dropped
+  with it, so an address pasted afterwards could not complete. Whether such a
+  failure should keep the listener and wait out the five minutes, and how it
+  would then be reported, is a decision this record does not make.
 - The 500 ms poll sends one command per interval while a sign-in waits, which is
   at most five minutes.
 - Verified with Rust tests (the slot, the text it may hold, a poisoned slot, and

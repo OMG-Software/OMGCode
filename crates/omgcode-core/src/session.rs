@@ -516,6 +516,14 @@ impl SessionJournal {
         self.schema_version >= SCHEMA_VERSION
     }
 
+    /// Report whether this journal may record a request's project
+    /// instructions (ADR-0125). Only a version 3 journal may, as for skills. A
+    /// turn in an older one sends none, so the estimate, the request, and the
+    /// manifest agree.
+    pub const fn supports_project_instructions(&self) -> bool {
+        self.schema_version >= SCHEMA_VERSION
+    }
+
     /// Report whether this journal may record a request's reasoning effort
     /// (ADR-0102). Only a version 3 journal may, as for a skill selection.
     pub const fn supports_reasoning_effort(&self) -> bool {

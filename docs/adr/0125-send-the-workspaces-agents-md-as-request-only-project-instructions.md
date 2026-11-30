@@ -59,14 +59,20 @@ do.
    never recorded as a message, replayed in a later turn, or given to the
    compaction summarizer, and the next turn reads the file again.
 5. **Record.** The request manifest records the file's SHA-256, its size, and
-   whether the text was cut, never the text. The field exists only in a version
-   3 journal, and a build that predates it refuses a journal that contains it,
-   as for skills.
+   whether the text was cut, never the text. The manifest is written before the
+   first provider request, so it shows what the request was prepared with, not
+   that a provider received it. The field exists only in a version 3 journal,
+   and a build that predates it refuses a journal that contains it, as for
+   skills. A turn in an older journal loads and sends no project instructions:
+   the chat layer does not load them, and the runtime clears any it is given, so
+   the estimate, the assembled request, and the manifest agree.
 6. **Recheck.** The runtime rechecks the workspace's live `read` state before
-   every model request. A turn whose workspace no longer allows it ends as
-   `project_instructions_withdrawn`: before the turn is recorded, nothing is
-   recorded or sent, and after it, the failure is recorded and no further
-   request is sent. Text already sent to a provider cannot be recalled.
+   every model request, the first included. A turn whose workspace no longer
+   allows it ends as `project_instructions_withdrawn`: before the turn is
+   recorded, nothing is recorded or sent, and after it, the failure is recorded
+   and no further request is sent. Text already sent to a provider cannot be
+   recalled. The recheck reads the live state, not the settings history, so a
+   `read` that is withdrawn and restored between two checks is not seen.
 7. **Estimate.** The pre-turn compaction trigger counts the message with its
    per-message overhead. The Context tab's per-part view does not, as with
    skills: it reads no file, and an audited read for every refresh of a tab

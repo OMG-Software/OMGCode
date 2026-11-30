@@ -83,9 +83,11 @@ Changes are recorded here before a release version is assigned.
   practices, the delegation rules, or the pull request format. The text is not
   history: it is never recorded, replayed, or summarized, and the next turn reads
   the file again. The request manifest records its SHA-256, size, and whether it
-  was cut, never the text (a version-3 journal only; 0.81.0 and earlier refuse a
-  journal that has it). The pre-turn trigger counts the message. The runtime
-  rechecks `read` before every request and ends the turn as
+  was cut, never the text, and shows what the request was prepared with, not that
+  a provider received it (a version-3 journal only; a turn in an older session
+  sends none, and 0.81.0 and earlier refuse a journal that has the field). The
+  pre-turn trigger counts the message. The runtime rechecks `read` before every
+  request, the first included, and ends the turn as
   `project_instructions_withdrawn` when it no longer allows the read. A missing,
   empty, non-UTF-8, unauthorized, or nested file loads nothing. The Context tab
   does not count it, as it does not count skills. The text is repository-controlled

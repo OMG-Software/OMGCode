@@ -23,6 +23,11 @@ pub(super) fn load(
     workspace_id: WorkspaceId,
     token: Option<&str>,
 ) -> Option<ProjectInstructionsPrompt> {
+    // A journal older than version 3 cannot record the manifest field, so a
+    // turn in one sends none; the runtime applies the same gate (ADR-0125).
+    if !journal.supports_project_instructions() {
+        return None;
+    }
     let guard = |text: &str| token.is_none_or(|token| token.is_empty() || !text.contains(token));
     let filter = |text: &str| redact_known_secret(text, token);
     project_instructions::load(

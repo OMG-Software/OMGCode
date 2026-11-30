@@ -1802,6 +1802,12 @@ impl<'a> TurnRuntime<'a> {
         }
         // The runtime owns the exact instruction and tool metadata it sends.
         manifest.custom_instructions = custom_instructions.to_owned();
+        // A journal older than version 3 cannot record the field (ADR-0125), so
+        // a turn in one sends no project instructions. Clearing them here gates
+        // the manifest, every assembled request, and each recheck together.
+        if !self.journal.supports_project_instructions() {
+            self.project_instructions = None;
+        }
         manifest.project_instructions =
             self.project_instructions
                 .as_ref()
@@ -1896,12 +1902,13 @@ impl<'a> TurnRuntime<'a> {
                 None => return Err(self.abort_for(request_id, TurnError::InvalidLimits)),
             };
 
-            // The first request follows the check above; every later request
-            // rechecks live settings before it is built.
-            if rounds > 1 && !self.skills_current() {
+            // Every request, the first included, rechecks live settings before
+            // it is built. The check before the turn was recorded can be stale
+            // once the journal writes between it and this point have finished.
+            if !self.skills_current() {
                 return Err(self.abort_for(request_id, TurnError::SkillWithdrawn));
             }
-            if rounds > 1 && !self.project_instructions_current() {
+            if !self.project_instructions_current() {
                 return Err(self.abort_for(request_id, TurnError::ProjectInstructionsWithdrawn));
             }
             let messages = match prompt::assemble_with_context(

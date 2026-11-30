@@ -26,8 +26,8 @@ const POWERSHELL_FOLDER = '"$env:LOCALAPPDATA\\OMG-Software\\OMGCode\\data"';
 
 /** The steps in File Explorer, one per list item. */
 export const MANUAL_EXPLORER_STEPS: readonly string[] = [
-  `Close OMGCode. Press Win+R, enter ${DATA_FOLDER_PARENT}, and press Enter. If you started OMGCode with a data folder of your own, open the folder that holds it instead.`,
-  "Right-click the folder named data, choose Properties, then Security, then Advanced. If the owner shown is not you, SYSTEM, or Administrators, choose Change beside Owner and select your own account.",
+  `Close OMGCode. Open the folder that contains OMGCode's data folder. By default that is ${DATA_FOLDER_PARENT}: press Win+R, enter it, and press Enter. If you started OMGCode with a data folder of your own, open the folder that contains yours.`,
+  "Right-click OMGCode's data folder, which is named data by default, or the folder of your own if you chose one, whatever its name. Choose Properties, then Security, then Advanced. If the owner shown is not you, SYSTEM, or Administrators, choose Change beside Owner and select your own account.",
   "Choose Disable inheritance, then Convert inherited permissions into explicit permissions on this object.",
   "Select every entry except your own account, SYSTEM, and Administrators, and choose Remove. Choose OK in each dialog.",
   "Open OMGCode and try the change again.",
@@ -43,7 +43,7 @@ export const MANUAL_POWERSHELL_COMMANDS = [
 export const MANUAL_INTRO =
   "OMGCode keeps API keys and sign-in tokens in a protected store under its data folder. It refuses to use the store while another account can open that folder. The folder must be owned by you, SYSTEM, or Administrators, and must allow only those three accounts. This applies to Windows; the repair button is offered only there.";
 export const MANUAL_POWERSHELL_NOTE =
-  "Or in PowerShell: the first command lists the entries, the second copies the inherited entries so they can be edited, and the third removes one account. Run the third once for each account the first command shows besides your own, SYSTEM, and Administrators, replacing ACCOUNT with its name. Never remove those three.";
+  "Or in PowerShell: the first command lists the entries, the second copies the inherited entries so they can be edited, and the third removes one account. The commands name the default data folder. If you chose a folder of your own, replace the quoted path in all three with its full path. Run the third once for each account the first command shows besides your own, SYSTEM, and Administrators, replacing ACCOUNT with its name. Never remove those three.";
 
 function manualSteps(): HTMLElement {
   const explorer = el("ol", { class: "manual-steps" });

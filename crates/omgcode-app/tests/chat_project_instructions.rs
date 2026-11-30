@@ -230,6 +230,46 @@ fn a_workspace_without_tools_or_without_an_allowed_read_sends_nothing() {
 }
 
 #[test]
+fn a_version_two_session_sends_no_instructions_and_its_turn_completes() {
+    // A version 2 journal refuses the manifest field, so its turn must neither
+    // load the file nor count it, and must still complete.
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("tools", read_tools());
+    fs::write(workspace.path.join("AGENTS.md"), BODY).expect("AGENTS.md");
+    let journal = create_session(&fixture.data, &workspace.path, "Old").expect("session");
+    let path = journal.path().to_owned();
+    drop(journal);
+    let raw = fs::read_to_string(&path).expect("journal");
+    fs::write(
+        &path,
+        raw.replace("\"schema_version\":3", "\"schema_version\":2"),
+    )
+    .expect("rewrite as version 2");
+    let mut journal = SessionJournal::open(&path).expect("open version 2");
+    assert!(!journal.supports_project_instructions());
+    let server = MockServer::start(vec![Step::reply(text("answer"))]);
+
+    let output = turn(
+        &mut journal,
+        &fixture.data,
+        &settings(&server.endpoint),
+        "hi",
+    )
+    .expect("a version 2 turn completes");
+
+    assert_eq!(output.reply(), "answer");
+    let (_, requests) = server.finish_recorded();
+    let sent = messages(&requests[0]);
+    assert_eq!(sent.len(), 2, "base prompt and the request: {sent:?}");
+    assert!(
+        sent.iter()
+            .all(|(_, content)| !content.contains("UNIQUE-AGENTS-BODY-MARKER"))
+    );
+    let events = close_and_read(journal);
+    assert!(manifest_project(&events).iter().all(Value::is_null));
+}
+
+#[test]
 fn a_known_server_token_in_the_file_never_reaches_the_request() {
     let fixture = Fixture::new();
     let workspace = fixture.workspace("tools", read_tools());

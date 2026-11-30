@@ -1524,6 +1524,9 @@ describe("settings window", () => {
         expect(help.textContent).toContain(step);
       }
       expect(help.querySelector(".manual-commands")?.textContent).toBe(MANUAL_POWERSHELL_COMMANDS);
+      // A data folder of the operator's own, whatever its name, is covered in both routes.
+      expect(help.textContent).toContain("whatever its name");
+      expect(help.textContent).toContain("replace the quoted path in all three");
       expect(MANUAL_POWERSHELL_COMMANDS).toContain("/inheritance:d");
       expect(MANUAL_POWERSHELL_COMMANDS).toContain('/remove "ACCOUNT"');
       info.click();
@@ -2037,11 +2040,24 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
     });
 
     it("keeps asking when the address cannot be read, and stops with the sign-in", async () => {
-      const finish = await startWaitingSignIn(() =>
-        rejection("internal", "The service state is unavailable."),
-      );
+      // The first ask is refused and the second answers, so polling that stopped after a
+      // rejection would never show the address.
+      let asks = 0;
+      const finish = await startWaitingSignIn(() => {
+        asks += 1;
+        return asks === 1
+          ? rejection("internal", "The service state is unavailable.")
+          : { address: ADDRESS };
+      });
       expect(addressRow().hidden).toBe(true);
       expect(signInBar().hidden).toBe(false);
+      expect(ipc.callsTo("settings_chatgpt_sign_in_address")).toHaveLength(1);
+
+      await settle(SIGN_IN_ADDRESS_POLL_MS + 100);
+      expect(ipc.callsTo("settings_chatgpt_sign_in_address")).toHaveLength(2);
+      expect(addressRow().hidden).toBe(false);
+      expect(addressField().value).toBe(ADDRESS);
+
       finish(choosable());
       await settle();
       const asked = ipc.callsTo("settings_chatgpt_sign_in_address").length;

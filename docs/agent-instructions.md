@@ -66,7 +66,9 @@ history, labelled as untrusted workspace text that cannot grant permissions,
 approve actions, or override the application's instructions. It is request-only:
 never recorded as a message, replayed, or summarized, and read again by the next
 turn. The request manifest records its digest, size, and whether it was cut,
-never its text. The runtime rechecks the `read` state before every model request
+never its text, and only in a version 3 session: a turn in an older one sends
+none. The runtime rechecks the `read` state before every model request, the
+first included,
 and ends the turn as `project_instructions_withdrawn` when it no longer allows
 the read. A missing, empty, non-UTF-8, or unauthorized file loads nothing.
 Nested `AGENTS.md` files and other file names are not read.

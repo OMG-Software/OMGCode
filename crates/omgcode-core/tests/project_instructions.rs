@@ -460,6 +460,42 @@ fn a_turn_without_instructions_sends_none_and_clears_a_forged_manifest_entry() {
     assert_eq!(model.requests[0].len(), 2, "base prompt and the request");
 }
 
+/// Rewrite a fresh journal's only event as a version 2 journal, then open it.
+fn reopen_as_version_two(fixture: &mut Fixture) {
+    fixture.close_journal();
+    let text = fs::read_to_string(&fixture.journal_path).expect("journal");
+    assert!(text.contains("\"schema_version\":3"), "{text}");
+    fs::write(
+        &fixture.journal_path,
+        text.replace("\"schema_version\":3", "\"schema_version\":2"),
+    )
+    .expect("rewrite as version 2");
+    let journal = SessionJournal::open(&fixture.journal_path).expect("open version 2");
+    assert_eq!(journal.schema_version(), 2);
+    assert!(!journal.supports_project_instructions());
+    fixture.journal = Some(journal);
+}
+
+#[test]
+fn a_version_two_journal_sends_no_instructions_and_its_turn_completes() {
+    let mut fixture = Fixture::new(Access::Allow, true);
+    fixture.write_agents(b"Rules.");
+    let project = fixture.load().expect("the file loads");
+    reopen_as_version_two(&mut fixture);
+    let mut model = ScriptedModel::new(vec![text_reply("done")]);
+
+    // Handed instructions anyway, the runtime clears them: the same gate covers
+    // the manifest, which a version 2 journal would refuse, and the request.
+    let report = fixture
+        .runtime()
+        .with_project_instructions(Some(project))
+        .run(&mut model, "hello", "", manifest())
+        .expect("a version 2 turn completes");
+
+    assert_eq!(report.manifest.project_instructions, None);
+    assert_eq!(model.requests[0].len(), 2, "base prompt and the request");
+}
+
 #[test]
 fn a_turn_whose_read_state_narrowed_before_it_started_records_nothing_and_sends_nothing() {
     let mut fixture = Fixture::new(Access::Allow, true);
