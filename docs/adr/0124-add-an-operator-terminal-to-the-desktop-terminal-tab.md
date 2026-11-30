@@ -38,7 +38,13 @@ a terminal.
    that names the program and the folder and says the terminal runs as the
    operator, outside the sandbox that model commands get, that the model cannot
    type into it, and that nothing it prints is sent to the model. No webview
-   can answer it. Declining starts nothing.
+   can answer it. Declining starts nothing. The dialog can stay open as long as
+   the operator likes, and `portable-pty` starts a shell in the home folder,
+   without an error, when its working folder is not a directory, so the
+   registration and the folder are read and checked again after the answer. The
+   shell starts in the folder that was confirmed or not at all. That narrows the
+   window to the spawn and cannot close it, because the spawn resolves the folder
+   itself.
 4. **Five commands, `main` only:** `terminal_open`, `terminal_input`,
    `terminal_resize`, `terminal_ack`, and `terminal_close`, each checked by the
    window policy and granted in the `main` capability. The policy now has 79
@@ -58,7 +64,13 @@ a terminal.
    parsed. At the bound the terminal stops reading the shell until the screen
    catches up, and the program blocks on its full pipe. The alternative, ending
    a terminal whose screen falls behind, was not chosen because a slow screen is
-   not a fault. A close, or a webview that goes away, wakes a waiting sender. The
+   not a fault. A close, or a webview that goes away, wakes a waiting sender. A
+   screen that stops acknowledging after the shell has ended is not waited for
+   for ever: after five seconds the rest of the output is dropped, the exit is
+   reported, and the terminal gives up its place, because a screen that is silent
+   that long is not drawing, and the terminal would otherwise hold one of the
+   four places until it was closed. The exit event is unchanged, so the screen
+   is not told that output was dropped. The
    acknowledgement is flow control from the same webview that receives the
    output, not a security boundary: one that lies only removes its own bound.
    Output travels as base64 so a UTF-8 sequence split between reads survives.
@@ -98,7 +110,18 @@ a terminal.
    first, because `portable-pty` asks a process to hang up and then kills it
    without waiting. A shell still there after the second is handed to a thread
    that reaps it, so none is left a zombie, and the start does not wait for it.
-   A webview that goes away
+   The same holds when no thread can be had for the waiter: the child is kept in
+   a slot the waiter empties as it starts, so a failed spawn gives it back, to
+   be ended and reaped by the start that failed. On Unix a shell is signalled
+   only while it is known not to have been reaped, because reaping frees its
+   identifier for another process. The waiter asks without blocking, inside a
+   lock that every signaller also takes, and sets `exited` before it lets go,
+   so a signal that finds `exited` unset holds an identifier that still names the
+   shell. The cost is that the waiter looks every 20 milliseconds instead of
+   blocking, and the shell's exit is seen that much later. A close removes the
+   terminal from the hub only once its shell has ended, so it counts against the
+   limit of four while it dies, shutdown still finds it, and a second close
+   waits for the shell too. A webview that goes away
    (its sink refuses an event) ends its shell at once and frees its place. A
    shell that ends by itself frees its place. Either way the terminal closes its
    input queue, which is what ends the writer thread: the writer waits on that
@@ -171,10 +194,19 @@ a terminal.
   webview can type into it. The confirmation guards starting a shell, not
   typing. This is the trade every embedded terminal makes, and the webview's
   other defences (the content security policy, inert rendering of model text,
-  no remote content) are what keep that script out.
+  no remote content) are what keep that script out. A separate `terminal`
+  window, whose webview renders no transcript, tool output, or model text and
+  which alone holds the terminal commands, would narrow who can type. It is not
+  built here: it is a new window, capability file, and policy entry, which is a
+  larger change than this one, and the trade above stands until it is.
 - A program that detaches from the terminal or ignores the hang-up may keep
   running after the terminal closes. It is not supervised to the end of its
-  descendants, as a confined `run` is.
+  descendants, as a confined `run` is. The shell's own process group is hung up
+  and then killed. With job control a foreground job of an interactive shell runs
+  in a group of its own, which the kill does not reach: it gets the hang-up from
+  the shell, as in any terminal, and survives if it ignores it. Ending the whole
+  tree needs the platform's way of grouping processes (a job object on Windows, a
+  control group on Linux), which is not built.
 - Terminal output can hold secrets. It is not recorded, but it is on the screen
   and in the emulator's 1,000 lines of scrollback until the terminal is closed.
 - Not supported: mouse reporting (so mouse-driven programs such as `tmux`
@@ -184,20 +216,23 @@ a terminal.
   glyph is not two cells wide drifts.
 - Verification. The real Rust path ran against a real PowerShell through
   ConPTY on Windows, and against a real shell through a pseudoterminal on
-  Ubuntu 24.04 under WSL, with the same ten tests on both: it started in the
+  Ubuntu 24.04 under WSL, with the same eleven tests on both: it started in the
   workspace folder after a confirmation, evaluated a command there, reported
   `exit 7` as `Some(7)`, closed safely twice, refused a fifth terminal, ended
   four at shutdown and then refused a new one without asking, held output the
   screen had not acknowledged to the 1 MiB bound and resumed on acknowledgement,
-  ended the shell of a subscriber that went away and freed its place, and
+  ended the shell of a subscriber that went away and freed its place (the shell
+  runs a loop that appends to a file, so its death shows as the file ceasing to
+  grow), started nothing when its folder went away during the dialog, and
   refused a declined confirmation, an unknown session, and out-of-range sizes.
   The frontend ran in jsdom and, against the mock backend, in the browser pane,
   where real key events drew a prompt, echoed input, and a response. Not
   observed: a terminal in the running Tauri shell (the `main` window, its
   dialog, and its channel), a Linux desktop session, and WebView2 or WebKitGTK
-  rendering of the screen. No test makes a shell ignore the hang-up on a close,
-  so the kill after the grace period is exercised only by a subscriber that goes
-  away. A first version of that test never answered the pseudoconsole's startup
+  rendering of the screen. On Unix, unit tests make a shell ignore the hang-up
+  (for a failed start, a close in progress, and a reaping race), so the kill after
+  the grace period is exercised there; on Windows only a subscriber that goes
+  away exercises it. A first version of that test never answered the pseudoconsole's startup
   query, which left its host stuck and showed that the sender had no bound on
   waiting for the end of the output after the shell ended; decision 6's
   quiet-after-exit rule came from that. The integration tests run in parallel in
@@ -216,7 +251,14 @@ a terminal.
   failure is injected after the shell started, into a shell that ignores the
   hang-up, and the process is gone when the start returns; on Linux the same
   test fails against the earlier kill-and-return. That Unix check needs no
-  `unsafe`; on Windows only the helper's own confirmation is tested. Panel tests
+  `unsafe`; on Windows only the helper's own confirmation is tested. The close:
+  a terminal being closed still counts and is still found (Unix, with a shell that
+  ignores the hang-up, ended by the test). The reaping: the shell is not reaped
+  while a signaller holds the lock, and nothing is signalled after it has been
+  (Unix). The waiter: a spawn that fails gives the child back, and one that
+  succeeds hands it over. The credit: the tests that wait for room read a count
+  of waiting reservations, not a pause, and the bound after the shell's exit is
+  a function tested with chosen instants. Panel tests
   in jsdom hold decision 6's paste rules (the end marker is closed after a
   refused later piece, is offered again when it is refused, closes the terminal
   when it never goes through, nothing is sent to close a paste that never

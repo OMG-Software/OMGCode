@@ -3,7 +3,7 @@ import { api } from "../ipc/client";
 import { toIpcError } from "../ipc/errors";
 import { isTerminalEvent } from "../ipc/types";
 import type { PanelTab } from "./panel_tab";
-import { PASTE_CHUNK, PASTE_END, PASTE_START, splitPoint } from "./terminal/keys";
+import { keepMarkerWhole, PASTE_CHUNK, PASTE_END, PASTE_START, splitPoint } from "./terminal/keys";
 import { createTerminalView, type TerminalView } from "./terminal/view";
 
 /** What the tab says while no session is open. */
@@ -138,13 +138,9 @@ export function createTerminalTab(options?: TerminalTabOptions): PanelTab {
     ) {
       return;
     }
-    let cut = splitPoint(instance.pending, 0, PASTE_CHUNK);
-    // The end of a bracketed paste travels whole in the last piece, so a refusal can never leave
-    // the shell with half of it.
-    const markerAt = instance.pending.length - PASTE_END.length;
-    if (instance.pending.endsWith(PASTE_END) && cut > markerAt && cut < instance.pending.length) {
-      cut = markerAt;
-    }
+    // A bracketed paste's markers travel whole, wherever they are in what is queued, so a
+    // refusal can never leave the shell with half of one.
+    const cut = keepMarkerWhole(instance.pending, splitPoint(instance.pending, 0, PASTE_CHUNK));
     const data = instance.pending.slice(0, cut);
     instance.pending = instance.pending.slice(data.length);
     instance.sending = true;

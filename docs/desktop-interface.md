@@ -1307,11 +1307,18 @@ ADR-0072 left.
   too; the operator's confirmation dialog is outside that lock. A start whose
   streams cannot be opened after the shell started ends the shell and waits, for
   at most one second, until it is confirmed gone before it reports the failure.
-  A webview that goes away ends
-  its shell at once and frees its place. A terminal whose shell has ended, by
+  A closing terminal stays in the list that counts toward the four, and that
+  shutdown closes, until its shell has ended. On Unix the shell is signalled only
+  while it is known not to have been reaped. After the operator answers the
+  confirmation dialog the folder is checked again, and a folder that is gone
+  starts nothing. A webview that goes away ends
+  its shell at once and frees its place, and so does one that stays silent for
+  five seconds after the shell has ended: the rest of the output is dropped and
+  the exit is reported. A terminal whose shell has ended, by
   itself or because its webview went away, closes its input, which ends its
   writer thread, and takes no more input. A program that detaches or ignores the
-  hang-up can outlive the terminal.
+  hang-up can outlive the terminal, and so can a foreground job of its own
+  process group that ignores it: only the shell's group is killed.
 - **The screen.** `@xterm/headless` parses the shell's bytes and keeps the
   buffer; it has no DOM, network, clipboard, or links, and answers the
   terminal queries a Windows pseudoconsole waits for. `ui/src/main/terminal/`

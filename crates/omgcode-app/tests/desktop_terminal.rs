@@ -8,7 +8,7 @@
 //! long on purpose: a loaded host starts a shell slowly, and a slow start is
 //! not a failure.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -39,6 +39,9 @@ const CURSOR_QUERY: &[u8] = b"\x1b[6n";
 struct Prompt {
     confirm: bool,
     asked: Mutex<Vec<String>>,
+    /// Runs while the dialog is open, before it answers: what happens to the
+    /// machine while the operator decides.
+    during: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Prompt {
@@ -46,6 +49,15 @@ impl Prompt {
         Self {
             confirm,
             asked: Mutex::new(Vec::new()),
+            during: None,
+        }
+    }
+
+    /// A dialog that the operator confirms, after `during` has happened.
+    fn confirming_after(during: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            during: Some(Box::new(during)),
+            ..Self::new(true)
         }
     }
 
@@ -68,6 +80,9 @@ impl SettingsPrompt for Prompt {
             .lock()
             .expect("asked")
             .push(confirmation.message.clone());
+        if let Some(during) = &self.during {
+            during();
+        }
         self.confirm
     }
 }
@@ -174,6 +189,8 @@ struct Setup {
     service: DesktopService,
     session: Uuid,
     folder_name: String,
+    /// The registered workspace folder, where the shell starts.
+    folder: PathBuf,
 }
 
 /// Starting a shell forks. Until the child executes its program it holds a copy
@@ -205,6 +222,7 @@ fn setup() -> Setup {
             .expect("workspace folder name")
             .to_string_lossy()
             .into_owned(),
+        folder: workspace.path,
         _fixture: fixture,
         service,
         session,
@@ -517,10 +535,24 @@ fn output_the_screen_has_not_acknowledged_is_bounded_and_resumes_when_it_is() {
     }
     terminal.type_text(&setup.service, &flood_command());
 
+    // The flood is under way once half the bound has arrived. That is data, so
+    // a shell that is slow to start printing delays this and fails nothing.
+    while terminal.seen.len() < TERMINAL_MAX_OUTSTANDING_BYTES / 2 {
+        assert!(
+            started.elapsed() < LIMIT,
+            "the flood never got half way to the bound: {} bytes",
+            terminal.seen.len()
+        );
+        if let Ok(event) = terminal.events.recv_timeout(Duration::from_millis(200)) {
+            terminal.take(&setup.service, event);
+        }
+    }
     // Without an acknowledgement the terminal stops sending at its bound, and so
     // stops reading the shell, whose pipe then fills. Read until it goes quiet.
+    // The quiet is looked for only from here, so it can show that the output
+    // stopped, and the size below says where.
     let mut quiet_since = Instant::now();
-    while quiet_since.elapsed() < Duration::from_secs(4) {
+    while quiet_since.elapsed() < Duration::from_secs(2) {
         assert!(started.elapsed() < LIMIT, "the output never went quiet");
         if let Ok(event) = terminal.events.recv_timeout(Duration::from_millis(200)) {
             terminal.take(&setup.service, event);
@@ -531,10 +563,6 @@ fn output_the_screen_has_not_acknowledged_is_bounded_and_resumes_when_it_is() {
     assert!(
         unacknowledged <= TERMINAL_MAX_OUTSTANDING_BYTES,
         "{unacknowledged} bytes arrived with none acknowledged"
-    );
-    assert!(
-        unacknowledged > TERMINAL_MAX_OUTSTANDING_BYTES / 2,
-        "the output did not reach the bound: {unacknowledged}"
     );
     assert!(
         !terminal.transcript().contains("FLOOD_DONE_2"),
@@ -551,15 +579,38 @@ fn output_the_screen_has_not_acknowledged_is_bounded_and_resumes_when_it_is() {
     setup.service.shutdown(Duration::from_secs(5));
 }
 
+/// What the shell prints, in the command below, when its subscriber is to go.
+const GONE_MARKER: &str = "GONE_MARKER_2";
+
+/// A command that appends to `heartbeat.txt` in the shell's folder every tenth
+/// of a second, and prints [`GONE_MARKER`] on its fifth round, which its own
+/// echo does not contain. The loop runs in the shell itself, so it goes on until
+/// the shell is ended.
+fn heartbeat_command() -> String {
+    if cfg!(windows) {
+        "$i = 0; while ($true) { Add-Content -Path heartbeat.txt -Value x; $i++; if ($i -eq 5) { Write-Output ('GONE_MARKER_' + (1+1)) }; Start-Sleep -Milliseconds 100 }\r".to_owned()
+    } else {
+        "i=0; while :; do echo x >> heartbeat.txt; i=$((i+1)); if [ \"$i\" -eq 5 ]; then echo \"GONE_MARKER_$((1+1))\"; fi; sleep 0.1; done\n".to_owned()
+    }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
 #[test]
 fn a_subscriber_that_goes_away_ends_its_shell_and_frees_its_place() {
     let setup = setup();
     let prompt = Prompt::new(true);
     // The first terminal's webview is there at first, answers the shell's startup
-    // query, and then goes away: its subscriber takes nothing more.
-    let alive = Arc::new(AtomicBool::new(true));
+    // query, and goes away when the shell prints the marker: from then on its
+    // subscriber takes nothing. The marker is something only the command prints,
+    // so nothing else can make the webview go, and nothing is typed after it.
+    let heard = Arc::new(Mutex::new(Vec::<u8>::new()));
     let (sender, events) = mpsc::channel();
-    let sink_alive = Arc::clone(&alive);
+    let sink_heard = Arc::clone(&heard);
     let no_fixture_builds = fork_gate();
     let opened = setup
         .service
@@ -571,7 +622,14 @@ fn a_subscriber_that_goes_away_ends_its_shell_and_frees_its_place() {
             },
             &prompt,
             Box::new(move |event| {
-                sink_alive.load(Ordering::Acquire) && sender.send(event.clone()).is_ok()
+                if let TerminalEvent::Output { data, .. } = event {
+                    let mut all = sink_heard.lock().expect("heard");
+                    all.extend(STANDARD.decode(data).expect("the output is base64"));
+                    if contains(&all, GONE_MARKER.as_bytes()) {
+                        return false;
+                    }
+                }
+                sender.send(event.clone()).is_ok()
             }),
         )
         .expect("a terminal");
@@ -598,11 +656,21 @@ fn a_subscriber_that_goes_away_ends_its_shell_and_frees_its_place() {
             first.take(&setup.service, event);
         }
     }
-    alive.store(false, Ordering::Release);
-    // Anything the shell prints now finds no subscriber.
-    first.type_text(&setup.service, "echo gone\r");
+    first.type_text(&setup.service, &heartbeat_command());
+    // Read until the shell has printed the marker. The subscriber refuses that
+    // output, which is the webview going away.
+    let started = Instant::now();
+    while !contains(&heard.lock().expect("heard"), GONE_MARKER.as_bytes()) {
+        assert!(
+            started.elapsed() < LIMIT,
+            "the shell never printed its marker"
+        );
+        if let Ok(event) = first.events.recv_timeout(Duration::from_millis(200)) {
+            first.take(&setup.service, event);
+        }
+    }
     // Three more fill the other places. A fifth is refused only while the first
-    // still holds its place, so its being served shows that the first ended.
+    // still holds its place, so its being served shows that the first gave it up.
     let _others: Vec<Open> = (0..MAX_TERMINALS - 1)
         .map(|_| open(&setup, &prompt).expect("a terminal within the limit"))
         .collect();
@@ -620,7 +688,45 @@ fn a_subscriber_that_goes_away_ends_its_shell_and_frees_its_place() {
             }
         }
     }
+    // A place can be given up while its shell still lives, so the shell itself
+    // is watched. A live loop writes every tenth of a second, so a file that has
+    // stopped growing is the loop's shell gone; one that never stops fails here.
+    let heartbeat = setup.folder.join("heartbeat.txt");
+    let size = || std::fs::metadata(&heartbeat).map_or(0, |meta| meta.len());
+    assert!(size() > 0, "the loop ran before the subscriber went away");
+    let started = Instant::now();
+    let mut last = size();
+    let mut unchanged_since = Instant::now();
+    while unchanged_since.elapsed() < Duration::from_secs(1) {
+        assert!(
+            started.elapsed() < LIMIT,
+            "the shell kept writing after its subscriber went away"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+        let now = size();
+        if now != last {
+            last = now;
+            unchanged_since = Instant::now();
+        }
+    }
     setup.service.shutdown(Duration::from_secs(5));
+}
+
+/// The folder is read before the dialog and the operator may take as long as they
+/// like to answer, so a folder that is gone by then must not start a shell that
+/// would quietly land in the home folder.
+#[test]
+fn a_folder_that_goes_away_during_the_dialog_starts_nothing() {
+    let setup = setup();
+    let folder = setup.folder.clone();
+    let prompt = Prompt::confirming_after(move || {
+        std::fs::remove_dir_all(&folder).expect("the folder goes while the dialog is open");
+    });
+    let error = open(&setup, &prompt)
+        .err()
+        .expect("no shell starts in a folder that is gone");
+    assert_ne!(error.code(), "cancelled", "the operator did confirm");
+    assert_eq!(prompt.asked().len(), 1, "the operator was asked once");
 }
 
 #[test]

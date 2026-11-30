@@ -183,6 +183,24 @@ export function splitPoint(text: string, start: number, size: number): number {
 }
 
 /**
+ * Moves `cut` back to the start of a bracketed-paste marker it would split, so the shell is never
+ * given half of one: a piece that is refused after that would leave it holding the start of an
+ * escape sequence. Anything can follow a marker in queued input, because typing waits behind a
+ * paste, so every marker in the text counts and not only one that ends it. A cut at either end of
+ * a marker is already whole, and one in a marker at the very start has nowhere earlier to go.
+ */
+export function keepMarkerWhole(text: string, cut: number): number {
+  for (const marker of [PASTE_START, PASTE_END]) {
+    // The earliest place a marker that reaches past `cut` can start.
+    const at = text.indexOf(marker, Math.max(0, cut - marker.length + 1));
+    if (at > 0 && at < cut) {
+      return at;
+    }
+  }
+  return cut;
+}
+
+/**
  * Splits `text` into pieces of at most `size` UTF-16 units, never between the two halves of a
  * surrogate pair. Pieces joined give `text` again.
  */

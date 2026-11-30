@@ -3,7 +3,10 @@ import {
   chunks,
   encodeKey,
   type KeyLike,
+  keepMarkerWhole,
   PASTE_CHUNK,
+  PASTE_END,
+  PASTE_START,
   preparePaste,
   splitPoint,
 } from "../src/main/terminal/keys";
@@ -149,6 +152,37 @@ describe("terminal split point", () => {
     expect(splitPoint("abcdef", 4, 4)).toBe(6);
     // No room to step back: both halves are taken.
     expect(splitPoint("\u{1f600}", 0, 1)).toBe(2);
+  });
+});
+
+describe("terminal marker cut", () => {
+  it("moves a cut that falls inside a paste marker back to the marker's start", () => {
+    const text = `abc${PASTE_END}d`;
+    // The marker is units 3 to 8; any cut from 4 to 8 would give the shell part of it.
+    for (let cut = 4; cut <= 8; cut += 1) {
+      expect(keepMarkerWhole(text, cut)).toBe(3);
+    }
+    const opened = `ab${PASTE_START}cd`;
+    for (let cut = 3; cut <= 7; cut += 1) {
+      expect(keepMarkerWhole(opened, cut)).toBe(2);
+    }
+  });
+
+  it("leaves a cut at either end of a marker, or away from one, where it is", () => {
+    const text = `abc${PASTE_END}d`;
+    expect(keepMarkerWhole(text, 3)).toBe(3);
+    expect(keepMarkerWhole(text, 9)).toBe(9);
+    expect(keepMarkerWhole(text, 2)).toBe(2);
+    expect(keepMarkerWhole("plain text", 5)).toBe(5);
+    // A marker at the very start has nowhere earlier to go.
+    expect(keepMarkerWhole(`${PASTE_START}x`, 3)).toBe(3);
+  });
+
+  it("finds a marker that is not the last thing queued", () => {
+    // Typing queued behind a paste follows the end marker.
+    const text = `${PASTE_START}${"x".repeat(10)}${PASTE_END}dd`;
+    const endAt = PASTE_START.length + 10;
+    expect(keepMarkerWhole(text, endAt + 3)).toBe(endAt);
   });
 });
 

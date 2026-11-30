@@ -32,22 +32,25 @@
 //! exhaust memory here or flood the webview.
 //!
 //! Closing hangs up first, as closing a terminal window does: the master side
-//! is dropped, which sends SIGHUP to the foreground group on Unix and closes
-//! the pseudoconsole on Windows. A shell still alive after [`CLOSE_GRACE`] is
-//! killed, and on Unix its whole process group with it. A program that
-//! detaches from the terminal or ignores the hang-up may keep running; that is
-//! the behaviour of every terminal, and unlike a confined `run` it is not
-//! supervised to the end of its descendants. Application shutdown closes every
-//! terminal the same way.
+//! is dropped, which closes the pseudoconsole on Windows, and on Unix SIGHUP is
+//! sent to the shell's process group, because `portable-pty`'s reader and writer
+//! keep duplicates of the master descriptor and dropping ours hangs nothing up.
+//! A shell still alive after [`CLOSE_GRACE`] is killed, and on Unix its whole
+//! process group with it. A program that detaches from the terminal or ignores
+//! the hang-up may keep running, and so may a foreground job in a process group
+//! of its own; that is the behaviour of every terminal, and unlike a confined
+//! `run` it is not supervised to the end of its descendants. Application
+//! shutdown closes every terminal the same way.
 //!
 //! Output is delivered as base64, so a UTF-8 sequence split between reads
 //! survives the interface and the webview's emulator decodes the stream.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use std::thread::JoinHandle;
@@ -114,6 +117,15 @@ const EXIT_WAIT: Duration = Duration::from_secs(5);
 const EXIT_DRAIN: Duration = Duration::from_secs(1);
 /// How often the sender looks at whether the shell has ended while it waits.
 const EXIT_POLL: Duration = Duration::from_millis(100);
+/// How long the sender goes on waiting for the screen's acknowledgement after
+/// the shell has ended. A screen that has stopped acknowledging has stopped
+/// drawing, so after this the rest of the output is dropped, the exit is
+/// reported, and the terminal gives up its place.
+const EXIT_CREDIT_WAIT: Duration = Duration::from_secs(5);
+/// How often the waiter asks whether the shell has ended, on Unix, where it must
+/// reap the shell inside the lock that its signallers take.
+#[cfg(unix)]
+const REAP_POLL: Duration = Duration::from_millis(20);
 /// How long a closing terminal waits for each of its threads.
 const JOIN_WAIT: Duration = Duration::from_secs(3);
 /// The poll interval while waiting for a flag.
@@ -349,6 +361,25 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Credit {
     outstanding: Mutex<usize>,
     changed: Condvar,
+    /// Reservations waiting for room now. A test reads it to know that a wait
+    /// has begun, which no sleep can show.
+    waiting: AtomicUsize,
+}
+
+/// Counts one waiting reservation for as long as it lives.
+struct Waiting<'credit>(&'credit AtomicUsize);
+
+impl<'credit> Waiting<'credit> {
+    fn begin(counter: &'credit AtomicUsize) -> Self {
+        counter.fetch_add(1, Ordering::AcqRel);
+        Self(counter)
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl Credit {
@@ -356,6 +387,7 @@ impl Credit {
         Self {
             outstanding: Mutex::new(0),
             changed: Condvar::new(),
+            waiting: AtomicUsize::new(0),
         }
     }
 
@@ -364,6 +396,8 @@ impl Credit {
     /// `len` must not exceed `limit`, or the wait would never end.
     fn reserve(&self, len: usize, limit: usize, stop: &dyn Fn() -> bool) -> bool {
         let mut outstanding = lock(&self.outstanding);
+        // Set once the reservation has had to wait, and dropped on return.
+        let mut waiting = None;
         loop {
             if stop() {
                 return false;
@@ -372,6 +406,7 @@ impl Credit {
                 *outstanding = outstanding.saturating_add(len);
                 return true;
             }
+            waiting.get_or_insert_with(|| Waiting::begin(&self.waiting));
             // An acknowledgement wakes this; the interval is for a close.
             outstanding = self
                 .changed
@@ -379,6 +414,12 @@ impl Credit {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
+    }
+
+    /// How many reservations are waiting for room.
+    #[cfg(test)]
+    fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::Acquire)
     }
 
     /// Release `bytes`, never below zero.
@@ -418,12 +459,19 @@ struct Shared {
     /// it, so it ends only when this sender is dropped (see
     /// [`Self::close_input`]) or a write fails.
     input: Mutex<Option<SyncSender<Vec<u8>>>>,
-    /// A handle that can end the shell while the waiter blocks on it.
+    /// A handle that ends the shell where there is no process group to signal.
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     /// The shell's process identifier, which is its group's too. Only Unix
     /// signals the group, so only Unix keeps it.
     #[cfg(unix)]
     process_id: Option<u32>,
+    /// Held by whatever signals the shell, and by the waiter around the moment
+    /// it reaps the shell. Reaping frees the identifier for another process, so a
+    /// signal sent after it could land on a stranger. With this lock the waiter
+    /// reaps and sets `exited` as one step, and a signaller that holds it and
+    /// finds `exited` unset knows the identifier still names the shell.
+    #[cfg(unix)]
+    reap: Mutex<()>,
     /// The shell has ended (set by the waiter).
     exited: AtomicBool,
     /// The sender has delivered everything it will: the terminal is over.
@@ -453,14 +501,22 @@ impl Shared {
 
     /// Signal the shell's process group, when the shell is still there. The
     /// shell is its group's leader, and a group that is already gone is the
-    /// goal, so a refusal carries nothing to act on.
+    /// goal, so a refusal carries nothing to act on. Returns whether a signal
+    /// was sent, that is, whether the shell had not been reaped.
     #[cfg(unix)]
-    fn signal_group(&self, signal: rustix::process::Signal) {
+    fn signal_group(&self, signal: rustix::process::Signal) -> bool {
+        let _not_reaped_meanwhile = lock(&self.reap);
         if self.exited.load(Ordering::Acquire) {
             // Reaped: its identifier may be another group's by now.
-            return;
+            return false;
         }
-        signal_process_group(self.process_id, signal);
+        match self.process_id {
+            Some(_) => {
+                signal_process_group(self.process_id, signal);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Send the hang-up a closed terminal window sends: SIGHUP to the shell's
@@ -471,11 +527,17 @@ impl Shared {
         self.signal_group(rustix::process::Signal::HUP);
     }
 
-    /// End a shell that outlived the hang-up. On Unix its whole process group
-    /// first, since the shell is its group's leader.
+    /// End a shell that outlived the hang-up. On Unix that is its whole process
+    /// group, since the shell is its group's leader, signalled while the shell is
+    /// known not to have been reaped. The killer is for a shell with no process
+    /// group to signal: it holds a bare identifier on Unix, which is not safe to
+    /// use once the shell may have been reaped.
     fn kill(&self) {
         #[cfg(unix)]
-        self.signal_group(rustix::process::Signal::KILL);
+        if self.process_id.is_some() {
+            self.signal_group(rustix::process::Signal::KILL);
+            return;
+        }
         // A shell that already ended is the goal.
         drop(lock(&self.killer).kill());
     }
@@ -697,6 +759,24 @@ impl TerminalHub {
         lock(&self.state).live.remove(&id)
     }
 
+    /// Close the terminal `id`, giving its shell `grace` to end after the
+    /// hang-up. An unknown or already closed terminal is not an error.
+    ///
+    /// The terminal stays in the hub until its shell has ended. So it still
+    /// counts against [`MAX_TERMINALS`], and no shell beyond the limit runs
+    /// while it dies, and [`Self::close_all`] still finds it and waits for it.
+    /// A second close of the same terminal waits for the shell too, instead of
+    /// returning while it lives.
+    fn close(&self, id: Uuid, grace: Duration) {
+        let Some(terminal) = self.get(id) else {
+            return;
+        };
+        terminal.begin_close();
+        terminal.finish_close(Instant::now() + grace);
+        // Forgotten only now: a terminal that is not finished still counts.
+        self.take(id);
+    }
+
     /// Refuse anything more and close every terminal together, so the bound is
     /// one grace period and not one per terminal. It first waits, through the
     /// gate, for every start under way, so each of their terminals is among
@@ -740,18 +820,7 @@ impl DesktopService {
         sink: TerminalEventSink,
     ) -> Result<TerminalOpened, DesktopError> {
         let size = pty_size(request.rows, request.cols)?;
-        let Some((store, workspace_id)) = self.session_workspace(SessionRequest {
-            session_id: request.session_id,
-        })?
-        else {
-            return Err(DesktopError::unknown_workspace());
-        };
-        let folder = workspace_folder(&store, workspace_id)
-            .map(simplified)
-            .map_err(|error| DesktopError::from_entries(&error))?;
-        // The open store is the settings lock; the dialog can wait for a long
-        // time, so release it first.
-        drop(store);
+        let folder = self.session_folder(request.session_id)?;
         let shell = default_shell()
             .ok_or_else(|| DesktopError::invalid_request("No shell was found to start."))?;
         // Refuse before the dialog what would be refused after it.
@@ -763,6 +832,16 @@ impl DesktopService {
         }
         if !prompt.confirm(&confirmation(&shell.program, &folder)) {
             return Err(DesktopError::cancelled());
+        }
+        // The dialog can stay open as long as the operator likes, and the folder
+        // was read before it. `portable-pty` starts a shell in the home folder,
+        // without an error, when its working folder is not a directory, so the
+        // registration and the folder are read again: the shell starts in the
+        // folder the operator confirmed, or not at all. This narrows the window
+        // to the spawn; it cannot close it, because the folder is resolved by
+        // the spawn itself.
+        if self.session_folder(request.session_id)? != folder || !folder.is_dir() {
+            return Err(start_failed());
         }
         // The dialog can take as long as the operator likes, so the place is
         // taken only now. A close that has begun since refuses it here.
@@ -782,6 +861,19 @@ impl DesktopService {
             shell: display_safe_line(&shell.program.to_string_lossy()),
             folder: display_safe_line(&folder.to_string_lossy()),
         })
+    }
+
+    /// The session's registered workspace folder, checked against the identity
+    /// the registration recorded. The settings store it opens is the settings
+    /// lock, which is released on return: a dialog can wait for a long time.
+    fn session_folder(&self, session_id: Uuid) -> Result<PathBuf, DesktopError> {
+        let Some((store, workspace_id)) = self.session_workspace(SessionRequest { session_id })?
+        else {
+            return Err(DesktopError::unknown_workspace());
+        };
+        workspace_folder(&store, workspace_id)
+            .map(simplified)
+            .map_err(|error| DesktopError::from_entries(&error))
     }
 
     /// `main` only. Send the operator's input to a terminal.
@@ -844,10 +936,7 @@ impl DesktopService {
     ///
     /// None at present; the signature leaves room for one.
     pub fn terminal_close(&self, request: TerminalCloseRequest) -> Result<(), DesktopError> {
-        if let Some(terminal) = self.inner.terminals.take(request.terminal_id) {
-            terminal.begin_close();
-            terminal.finish_close(Instant::now() + CLOSE_GRACE);
-        }
+        self.inner.terminals.close(request.terminal_id, CLOSE_GRACE);
         Ok(())
     }
 }
@@ -968,6 +1057,8 @@ fn start_with(
         killer: Mutex::new(child.clone_killer()),
         #[cfg(unix)]
         process_id: child.process_id(),
+        #[cfg(unix)]
+        reap: Mutex::new(()),
         exited: AtomicBool::new(false),
         finished: AtomicBool::new(false),
         closing: AtomicBool::new(false),
@@ -980,21 +1071,34 @@ fn start_with(
             .name(format!("omgcode-terminal-{name}"))
             .spawn(work)
     };
+    // The waiter first, and with the child kept where this function can get it
+    // back: if no thread can be had, nothing else would wait for the shell, and
+    // the shell would outlive this failed start and then stay a zombie.
     let waiter_shared = Arc::clone(&shared);
+    let waiter = match hand_child_to_thread(
+        |work| spawn("wait", work),
+        child,
+        move |child| wait_loop(child, &waiter_shared, &status_in),
+    ) {
+        Ok(handle) => handle,
+        Err(child) => {
+            if let Some(child) = child {
+                end_unstarted(child);
+            }
+            return Err(start_failed());
+        }
+    };
     let sender_shared = Arc::clone(&shared);
     let threads = [
         spawn("read", Box::new(move || read_loop(reader, &output_in))),
         spawn("write", Box::new(move || write_loop(writer, &input_out))),
         spawn(
-            "wait",
-            Box::new(move || wait_loop(child, &waiter_shared, &status_in)),
-        ),
-        spawn(
             "send",
             Box::new(move || send_loop(id, &output_out, &status_out, &sink, &sender_shared)),
         ),
     ];
-    let mut handles = Vec::with_capacity(threads.len());
+    let mut handles = Vec::with_capacity(threads.len() + 1);
+    handles.push(waiter);
     let mut failed = false;
     for thread in threads {
         match thread {
@@ -1053,6 +1157,27 @@ fn write_loop(mut writer: Box<dyn Write + Send>, input: &Receiver<Vec<u8>>) {
     }
 }
 
+/// Run `work` on the thread `spawn` makes, handing it `child`; or, when no
+/// thread can be made, give the child back, so the caller can still end and
+/// reap it. The child waits in a slot that the thread empties first thing, which
+/// is how it survives a `spawn` that drops the closure it was given.
+fn hand_child_to_thread(
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<JoinHandle<()>>,
+    child: Box<dyn Child + Send + Sync>,
+    work: impl FnOnce(Box<dyn Child + Send + Sync>) + Send + 'static,
+) -> Result<JoinHandle<()>, Option<Box<dyn Child + Send + Sync>>> {
+    let slot = Arc::new(Mutex::new(Some(child)));
+    let thread_slot = Arc::clone(&slot);
+    let started = spawn(Box::new(move || {
+        // Emptied before the work starts, so the lock is not held through it.
+        let child = lock(&thread_slot).take();
+        if let Some(child) = child {
+            work(child);
+        }
+    }));
+    started.map_err(|_| lock(&slot).take())
+}
+
 /// Wait for the shell, then hang up. On Windows the pseudoconsole outlives the
 /// shell, so the output only ends once the master side is dropped.
 fn wait_loop(
@@ -1060,12 +1185,64 @@ fn wait_loop(
     shared: &Shared,
     status: &mpsc::Sender<Option<u32>>,
 ) {
-    let code = child.wait().ok().map(|result| result.exit_code());
-    shared.exited.store(true, Ordering::Release);
+    let code = reap(child.as_mut(), shared);
     shared.hang_up();
     // The receiver is gone only after the terminal ended, when nobody needs
     // the status, so a failed send reports nothing.
     let _ = status.send(code);
+}
+
+/// Wait for the shell to end, reap it, and set `exited`, as one step to anything
+/// that signals it (see [`Shared::reap`]). Returns its exit code, when the
+/// system reported one.
+///
+/// Unix: asks without blocking, inside the lock, and sleeps outside it, because
+/// a blocking wait would reap before the lock could be taken and leave a window
+/// in which the shell's identifier is free but `exited` is not yet set.
+#[cfg(unix)]
+fn reap(child: &mut (dyn Child + Send + Sync), shared: &Shared) -> Option<u32> {
+    loop {
+        {
+            let _signallers_wait = lock(&shared.reap);
+            let status = child.try_wait();
+            // `Ok(None)` is a shell that is still running. An error means it
+            // cannot be asked about, which is as ended as it will get.
+            if !matches!(status, Ok(None)) {
+                shared.exited.store(true, Ordering::Release);
+                return status.ok().flatten().map(|result| result.exit_code());
+            }
+        }
+        std::thread::sleep(REAP_POLL);
+    }
+}
+
+/// Windows: a process handle that is open is never reused for another process,
+/// and nothing signals by bare identifier, so a blocking wait is enough.
+#[cfg(not(unix))]
+fn reap(child: &mut (dyn Child + Send + Sync), shared: &Shared) -> Option<u32> {
+    let code = child.wait().ok().map(|result| result.exit_code());
+    shared.exited.store(true, Ordering::Release);
+    code
+}
+
+/// Whether the sender has waited long enough for the screen's acknowledgement
+/// now that the shell has ended. The first call that finds the shell ended
+/// starts the count, in `first_seen`; before that the wait has no end, which is
+/// what a screen that is merely slow is owed.
+fn credit_wait_over(
+    exited: bool,
+    first_seen: &Cell<Option<Instant>>,
+    now: Instant,
+    bound: Duration,
+) -> bool {
+    if !exited {
+        return false;
+    }
+    let since = first_seen.get().unwrap_or_else(|| {
+        first_seen.set(Some(now));
+        now
+    });
+    now.saturating_duration_since(since) >= bound
 }
 
 /// Send the output to the subscriber, throttled, and then the exit.
@@ -1087,6 +1264,9 @@ fn send_loop(
     // How long the queue has been empty, counted in polls, so a stall in this
     // thread (waiting for an acknowledgement, say) is never mistaken for quiet.
     let mut idle = Duration::ZERO;
+    // When the shell was first seen to have ended, for the bound on waiting for
+    // the screen after that.
+    let exit_seen = Cell::new(None);
     loop {
         let first = match output.recv_timeout(EXIT_POLL) {
             Ok(chunk) => {
@@ -1119,11 +1299,21 @@ fn send_loop(
         for piece in batch.chunks(MAX_EVENT_BYTES) {
             // A send that was accepted is not a send that was consumed, so
             // wait for room under the bound before sending. This is what stops
-            // the shell when the screen stops keeping up.
-            let closing = || shared.closing.load(Ordering::Acquire);
+            // the shell when the screen stops keeping up. A close stops the wait,
+            // and so does a screen that stays silent after the shell has ended:
+            // it is not drawing, and the terminal would hold its place for ever.
+            let stop = || {
+                shared.closing.load(Ordering::Acquire)
+                    || credit_wait_over(
+                        shared.exited.load(Ordering::Acquire),
+                        &exit_seen,
+                        Instant::now(),
+                        EXIT_CREDIT_WAIT,
+                    )
+            };
             if !shared
                 .credit
-                .reserve(piece.len(), MAX_OUTSTANDING_BYTES, &closing)
+                .reserve(piece.len(), MAX_OUTSTANDING_BYTES, &stop)
             {
                 delivering = false;
                 break;
@@ -1298,6 +1488,30 @@ mod tests {
         assert!(!forged.contains("\nStart evil"), "{forged}");
     }
 
+    /// Wait for `check` to hold, for as long as a loaded machine could need. The
+    /// wait is for a state a thread signals, never a stand-in for an order.
+    fn wait_until(what: &str, check: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !check() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// Stops a waiting reservation when it is dropped, so a test that fails
+    /// while the reservation waits still leaves a thread its scope can join.
+    struct ReleaseOnDrop<'test> {
+        stop: &'test AtomicBool,
+        credit: &'test Credit,
+    }
+
+    impl Drop for ReleaseOnDrop<'_> {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Release);
+            self.credit.wake();
+        }
+    }
+
     #[test]
     fn credit_lets_output_through_up_to_its_bound_and_no_further() {
         let credit = Credit::new();
@@ -1307,8 +1521,14 @@ mod tests {
         // At the bound a reservation waits, and gives up when told to stop.
         let stop = AtomicBool::new(false);
         std::thread::scope(|scope| {
+            let _release = ReleaseOnDrop {
+                stop: &stop,
+                credit: &credit,
+            };
             let waiter = scope.spawn(|| credit.reserve(1, 100, &|| stop.load(Ordering::Acquire)));
-            std::thread::sleep(Duration::from_millis(150));
+            // The credit counts a reservation once it has had to wait, so this
+            // is the wait having begun, not a guess that it has.
+            wait_until("the reservation to wait", || credit.waiting() == 1);
             assert!(!waiter.is_finished(), "it waits at the bound");
             stop.store(true, Ordering::Release);
             credit.wake();
@@ -1318,6 +1538,7 @@ mod tests {
             );
         });
         assert_eq!(*lock(&credit.outstanding), 100);
+        assert_eq!(credit.waiting(), 0, "a finished wait is not counted");
     }
 
     #[test]
@@ -1325,14 +1546,49 @@ mod tests {
         let credit = Credit::new();
         let never = || false;
         assert!(credit.reserve(100, 100, &never));
+        let stop = AtomicBool::new(false);
         std::thread::scope(|scope| {
-            let waiter = scope.spawn(|| credit.reserve(30, 100, &|| false));
-            std::thread::sleep(Duration::from_millis(100));
-            assert!(!waiter.is_finished());
+            let _release = ReleaseOnDrop {
+                stop: &stop,
+                credit: &credit,
+            };
+            let waiter = scope.spawn(|| credit.reserve(30, 100, &|| stop.load(Ordering::Acquire)));
+            wait_until("the reservation to wait", || credit.waiting() == 1);
             credit.acknowledge(50);
+            // Bounded, and stoppable by the guard above: a release that never
+            // came fails here instead of hanging the test binary.
+            wait_until("the acknowledgement to release it", || waiter.is_finished());
             assert!(waiter.join().expect("the waiter ends"));
         });
         assert_eq!(*lock(&credit.outstanding), 80);
+    }
+
+    #[test]
+    fn the_wait_for_credit_has_an_end_only_after_the_shell_has_ended() {
+        let bound = Duration::from_secs(5);
+        let first_seen = Cell::new(None);
+        let start = Instant::now();
+        // A shell that is still running is owed the wait however long it takes.
+        assert!(!credit_wait_over(false, &first_seen, start, bound));
+        assert!(!credit_wait_over(
+            false,
+            &first_seen,
+            start + bound * 10,
+            bound
+        ));
+        assert_eq!(first_seen.get(), None, "nothing counted while it ran");
+        // Once it has ended, the count starts at the first look.
+        assert!(!credit_wait_over(true, &first_seen, start, bound));
+        assert_eq!(first_seen.get(), Some(start));
+        assert!(!credit_wait_over(
+            true,
+            &first_seen,
+            start + bound - Duration::from_millis(1),
+            bound
+        ));
+        assert!(credit_wait_over(true, &first_seen, start + bound, bound));
+        // The start is kept, not moved by a later look.
+        assert_eq!(first_seen.get(), Some(start));
     }
 
     #[test]
@@ -1450,15 +1706,7 @@ mod tests {
         // first signal and the test would show nothing.
         let ready = std::env::temp_dir().join(format!("omgcode-ready-{}", Uuid::new_v4()));
         #[cfg(unix)]
-        let shell = ShellSpec {
-            program: PathBuf::from("/bin/sh"),
-            args: vec![
-                "-c".into(),
-                "trap '' HUP; : > \"$1\"; exec sleep 60".into(),
-                "sh".into(),
-                ready.clone().into_os_string(),
-            ],
-        };
+        let shell = shell_that_ignores_the_hang_up(&ready);
         #[cfg(not(unix))]
         let shell = default_shell().expect("a shell");
         let process = Arc::new(Mutex::new(None));
@@ -1513,6 +1761,13 @@ mod tests {
     /// a real shell and ends it the way a failed start does.
     #[test]
     fn ending_an_unstarted_shell_waits_until_it_is_gone() {
+        let (child, _master) = spawn_shell();
+        assert!(end_unstarted(child), "the shell was confirmed gone");
+    }
+
+    /// A shell started on a pseudoterminal the way [`start_with`] does it: the
+    /// child, and the master side, which has to outlive it.
+    fn spawn_shell() -> (Box<dyn Child + Send + Sync>, Box<dyn MasterPty + Send>) {
         let shell = default_shell().expect("a shell");
         let pair = native_pty_system()
             .openpty(pty_size(24, 80).expect("a size"))
@@ -1522,7 +1777,165 @@ mod tests {
         command.cwd(std::env::temp_dir());
         let child = pair.slave.spawn_command(command).expect("a shell starts");
         drop(pair.slave);
-        assert!(end_unstarted(child), "the shell was confirmed gone");
+        (child, pair.master)
+    }
+
+    /// When no thread can be had for the waiter, the child comes back, to be
+    /// ended and reaped by the caller, and is not dropped with the closure that
+    /// was to wait for it. This starts a real shell.
+    #[test]
+    fn a_waiter_that_cannot_start_gives_the_child_back() {
+        let (child, _master) = spawn_shell();
+        let given_back = hand_child_to_thread(
+            |work| {
+                drop(work);
+                Err(std::io::Error::other("no thread could be made"))
+            },
+            child,
+            |_| {},
+        )
+        .expect_err("the failed spawn is reported");
+        let child = given_back.expect("the child was not lost with the closure");
+        assert!(end_unstarted(child), "and it can still be ended and reaped");
+    }
+
+    #[test]
+    fn a_waiter_that_starts_is_handed_the_child() {
+        let (child, _master) = spawn_shell();
+        let (reported, outcome) = mpsc::channel();
+        let handle = hand_child_to_thread(
+            |work| std::thread::Builder::new().spawn(work),
+            child,
+            move |child| {
+                let _ = reported.send(end_unstarted(child));
+            },
+        )
+        .expect("a thread starts");
+        assert!(
+            outcome
+                .recv_timeout(Duration::from_secs(20))
+                .expect("the work ran with the child"),
+            "the child it was handed ended"
+        );
+        handle.join().expect("the thread ends");
+    }
+
+    /// A shell that ignores the hang-up, and makes `ready` once it does. A
+    /// signal ignored before `exec` stays ignored through it.
+    #[cfg(unix)]
+    fn shell_that_ignores_the_hang_up(ready: &Path) -> ShellSpec {
+        ShellSpec {
+            program: PathBuf::from("/bin/sh"),
+            args: vec![
+                "-c".into(),
+                "trap '' HUP; : > \"$1\"; exec sleep 60".into(),
+                "sh".into(),
+                ready.as_os_str().to_owned(),
+            ],
+        }
+    }
+
+    #[cfg(unix)]
+    fn ready_file() -> PathBuf {
+        std::env::temp_dir().join(format!("omgcode-ready-{}", Uuid::new_v4()))
+    }
+
+    /// Ends a terminal's shell when dropped, so a test that fails while a close
+    /// waits for a shell that ignores the hang-up does not wait out its grace.
+    #[cfg(unix)]
+    struct KillOnDrop(Arc<Shared>);
+
+    #[cfg(unix)]
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            self.0.kill();
+        }
+    }
+
+    /// While a terminal is being closed its shell is still alive, so it must
+    /// still count against the limit, and shutdown must still find it. A shell
+    /// that ignores the hang-up keeps the close waiting for as long as the test
+    /// needs to look, which no real shell would.
+    #[cfg(unix)]
+    #[test]
+    fn a_terminal_being_closed_still_counts_and_is_still_where_shutdown_looks() {
+        let ready = ready_file();
+        let hub = TerminalHub::default();
+        let admission = hub.admit().expect("a place");
+        let id = Uuid::new_v4();
+        let terminal = start(
+            id,
+            &shell_that_ignores_the_hang_up(&ready),
+            &std::env::temp_dir(),
+            pty_size(24, 80).expect("a size"),
+            Box::new(|_| true),
+        )
+        .expect("a shell starts");
+        let shared = Arc::clone(&terminal.shared);
+        assert!(admission.insert(id, terminal).is_ok(), "the hub is open");
+        drop(admission);
+        wait_until("the shell to ignore the hang-up", || ready.exists());
+        std::thread::scope(|scope| {
+            let _ends_the_shell = KillOnDrop(Arc::clone(&shared));
+            let closer = scope.spawn(|| hub.close(id, Duration::from_secs(120)));
+            wait_until("the close to begin", || {
+                shared.closing.load(Ordering::Acquire)
+            });
+            assert_eq!(hub.open_count(), 1, "a terminal being closed still counts");
+            assert!(hub.get(id).is_some(), "and shutdown still finds it");
+            // The test ends the shell, which is what lets the close finish.
+            shared.kill();
+            wait_until("the close to return", || closer.is_finished());
+            closer.join().expect("the close ends");
+        });
+        assert!(shared.exited.load(Ordering::Acquire));
+        assert_eq!(hub.open_count(), 0, "forgotten once its shell had ended");
+        assert!(hub.get(id).is_none());
+        drop(std::fs::remove_file(&ready));
+    }
+
+    /// The waiter reaps the shell only inside the lock a signaller takes, so
+    /// while the lock is held the shell's identifier cannot have been freed for
+    /// another process. The shell is ended from outside, the way a close racing
+    /// the shell's own exit would see it.
+    #[cfg(unix)]
+    #[test]
+    fn the_shell_is_not_reaped_while_a_signaller_holds_the_lock() {
+        let ready = ready_file();
+        let terminal = start(
+            Uuid::new_v4(),
+            &shell_that_ignores_the_hang_up(&ready),
+            &std::env::temp_dir(),
+            pty_size(24, 80).expect("a size"),
+            Box::new(|_| true),
+        )
+        .expect("a shell starts");
+        let shared = Arc::clone(&terminal.shared);
+        wait_until("the shell to ignore the hang-up", || ready.exists());
+        {
+            let _signaller = lock(&shared.reap);
+            signal_process_group(shared.process_id, rustix::process::Signal::KILL);
+            // The shell is dead but not reaped. However often the waiter looks,
+            // it cannot reap while the lock is held; a safety property watched
+            // over many looks, not an order inferred from a pause.
+            for _ in 0..25 {
+                assert!(
+                    !shared.exited.load(Ordering::Acquire),
+                    "the shell was reaped while a signaller held the lock"
+                );
+                std::thread::sleep(REAP_POLL);
+            }
+        }
+        wait_until("the shell to be reaped once the lock is free", || {
+            shared.exited.load(Ordering::Acquire)
+        });
+        assert!(
+            !shared.signal_group(rustix::process::Signal::KILL),
+            "nothing is signalled once the shell has been reaped"
+        );
+        terminal.begin_close();
+        terminal.finish_close(Instant::now() + CLOSE_GRACE);
+        drop(std::fs::remove_file(&ready));
     }
 
     /// The writer thread waits on the input queue, which its terminal owns, so
@@ -1532,62 +1945,78 @@ mod tests {
     /// watches the writer thread itself end, with the terminal still in hand.
     #[test]
     fn a_subscriber_that_goes_away_lets_the_writer_end() {
-        let seen = Arc::new(AtomicBool::new(false));
-        let gone = Arc::new(AtomicBool::new(false));
+        // The subscriber takes output until the command the test types prints
+        // its marker, and refuses from then on. The shell's startup output, and
+        // the echo of what is typed, never contain the marker, so nothing but
+        // that command can make the subscriber go away, and the writer has taken
+        // every line it was given and is waiting for more when it does. It can
+        // then end only because its queue was closed, not because a write failed.
+        let seen = Arc::new(Mutex::new(Vec::<u8>::new()));
         let sink_seen = Arc::clone(&seen);
-        let sink_gone = Arc::clone(&gone);
         let shell = default_shell().expect("a shell");
         let terminal = start(
             Uuid::new_v4(),
             &shell,
             &std::env::temp_dir(),
             pty_size(24, 80).expect("a size"),
-            Box::new(move |_| {
-                sink_seen.store(true, Ordering::Release);
-                !sink_gone.load(Ordering::Acquire)
+            Box::new(move |event| {
+                let TerminalEvent::Output { data, .. } = event else {
+                    return true;
+                };
+                let mut all = lock(&sink_seen);
+                all.extend(STANDARD.decode(data).unwrap_or_default());
+                !contains(&all, MARKER.as_bytes())
             }),
         )
         .expect("a shell starts");
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while !seen.load(Ordering::Acquire) && Instant::now() < deadline {
-            std::thread::sleep(POLL);
-        }
-        assert!(seen.load(Ordering::Acquire), "the shell printed something");
+        wait_until("the shell to print", || !lock(&seen).is_empty());
         // A Windows pseudoconsole waits for its host to answer a cursor-position
         // query before it goes on; this stands in for the webview's answer.
         #[cfg(windows)]
-        {
-            terminal
-                .send_input(b"\x1b[1;1R".to_vec())
-                .expect("the answer is taken");
-            // Let what the answer sets going settle, so the only thing left to
-            // write is the line below.
-            std::thread::sleep(Duration::from_millis(500));
-        }
-        // The subscriber goes away, then the shell prints something it would
-        // have been sent: the typed text is echoed. The writer has taken that
-        // line and is waiting for more when the shell is ended, so it can end
-        // only because its queue was closed, not because a write failed.
-        gone.store(true, Ordering::Release);
         terminal
-            .send_input(b"echo x\r".to_vec())
-            .expect("the input is taken");
+            .send_input(b"\x1b[1;1R".to_vec())
+            .expect("the answer is taken");
+        terminal
+            .send_input(print_marker().into_bytes())
+            .expect("the command is taken");
         let writer_ended = || {
             lock(&terminal.threads).iter().any(|thread| {
                 thread.thread().name() == Some("omgcode-terminal-write") && thread.is_finished()
             })
         };
+        let deadline = Instant::now() + Duration::from_secs(20);
         while !writer_ended() && Instant::now() < deadline {
             std::thread::sleep(POLL);
         }
         let ended = writer_ended();
+        let marker_seen = contains(&lock(&seen), MARKER.as_bytes());
         // End the shell whatever the result, so a failure leaves nothing behind.
         terminal.begin_close();
         terminal.finish_close(Instant::now() + CLOSE_GRACE);
+        assert!(marker_seen, "the command printed its marker");
         assert!(
             ended,
             "the writer thread ended once the subscriber went away"
         );
+    }
+
+    /// What the test command prints, which its own echo does not contain.
+    const MARKER: &str = "GONE_MARKER_2";
+
+    /// The command line that prints [`MARKER`]: the echo of what is typed shows
+    /// the arithmetic, and only running it shows the result.
+    fn print_marker() -> String {
+        if cfg!(windows) {
+            "Write-Output ('GONE_MARKER_' + (1+1))\r".to_owned()
+        } else {
+            "echo \"GONE_MARKER_$((1+1))\"\n".to_owned()
+        }
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
     }
 
     #[test]

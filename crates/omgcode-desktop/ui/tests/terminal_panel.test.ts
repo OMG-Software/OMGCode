@@ -622,6 +622,27 @@ describe("terminal tab with a running shell", () => {
     expect(inputs.join("")).toBe(`\x1b[200~${body}\x1b[201~`);
   });
 
+  it("keeps a paste marker whole when typing was queued behind the paste", async () => {
+    const { tab, inputs, gates, ipc, push } = await started();
+    push(output("\x1b[?2004h"));
+    await until(() => ipc.callsTo("terminal_ack").length >= 1, "the mode to be parsed");
+    const area = tab.content.querySelector<HTMLTextAreaElement>(".term-input");
+    // A call is pending, so what follows is queued behind it and sent together.
+    type(tab.content, "a");
+    await until(() => inputs.length === 1, "the first call");
+    const body = "x".repeat(PASTE_CHUNK - 9);
+    area?.dispatchEvent(pasteOf(body));
+    type(tab.content, "d");
+    gates[0]?.resolve();
+    await until(() => inputs.length === 2, "the first piece of the paste");
+    // The queued text is the paste and then a letter, so it does not end with the end marker, yet
+    // a cut at the piece size would fall inside that marker.
+    expect(inputs[1]).toBe(`\x1b[200~${body}`);
+    gates[1]?.resolve();
+    await until(() => inputs.length === 3, "the rest");
+    expect(inputs[2]).toBe("\x1b[201~d");
+  });
+
   it("keeps the keyboard in the screen when only its status changes", async () => {
     const { tab, inputs, gates, push } = await started();
     const area = tab.content.querySelector<HTMLTextAreaElement>(".term-input");
