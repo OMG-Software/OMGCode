@@ -62,8 +62,12 @@ a terminal.
    acknowledgement is flow control from the same webview that receives the
    output, not a security boundary: one that lies only removes its own bound.
    Output travels as base64 so a UTF-8 sequence split between reads survives.
-   Input is at most 64 KiB per call, and a paste is accepted whole or refused
-   whole, so a bracketed paste is never cut before its end marker. Once the
+   Input is at most 64 KiB per call. A paste longer than one piece goes in
+   pieces, one call at a time, and the end marker of a bracketed paste is never
+   split between two of them. If a later piece is refused after an earlier one
+   was accepted, the shell has been told a paste began, so the tab sends the end
+   marker next and the shell is not left inside the bracket; a paste whose first
+   piece is refused sends nothing. Once the
    shell has ended, the sender takes the output as complete after one second of
    quiet and does not wait for end-of-output, because a pseudoconsole host that
    is stuck keeps its pipe open, and without that bound the terminal would never
@@ -74,10 +78,15 @@ a terminal.
    of the master descriptor, so SIGHUP is sent to the shell's process group
    explicitly. A shell still alive after one second is killed, and on Unix its
    whole process group with it. Application shutdown closes every terminal the
-   same way, together, first marking the hub closed under the lock that holds
-   the terminals. A terminal asked for after that is refused before its dialog,
-   and one whose shell was starting is rejected at insertion and closes itself;
-   shutdown waits, within a bound, for such starts. A webview that goes away
+   same way, together. A start holds a shutdown gate (a read-write lock) for
+   reading from its admission until its terminal is in the hub, and shutdown
+   takes the gate for writing while it marks the hub closed and drains the
+   terminals. So shutdown waits for every start under way, with no deadline that
+   could expire first, finds that start's terminal in the hub, and closes it; a
+   start admitted after shutdown finds the hub closed. A terminal asked for
+   after that is refused before its dialog. The operator's confirmation is
+   outside the gate, so a dialog left open cannot hold shutdown; a start that
+   wedged inside the operating system's pty or spawn call would. A webview that goes away
    (its sink refuses an event) ends its shell at once and frees its place. A
    shell that ends by itself frees its place.
 8. **The webview draws the screen itself.** The VT parser and screen buffer are
@@ -174,7 +183,12 @@ a terminal.
   away. A first version of that test never answered the pseudoconsole's startup
   query, which left its host stuck and showed that the sender had no bound on
   waiting for the end of the output after the shell ended; decision 6's
-  quiet-after-exit rule came from that.
+  quiet-after-exit rule came from that. Two unit tests with a real shell hold
+  decision 7's gate: shutdown waits for a start in progress, and a shell
+  started before shutdown but not yet in the hub is closed by it. Panel tests
+  in jsdom hold decision 6's paste rules (the end marker is closed after a
+  refused later piece, nothing is sent to close a paste that never opened, and a
+  cut never falls inside the end marker).
 - A new `main` command set is a change to the policy. The tests that pin the
   command counts and the frontend's calls were updated, and a new test holds the
   five commands to the `main` window.

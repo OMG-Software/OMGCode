@@ -146,6 +146,10 @@ export function encodeKey(event: KeyLike, modes: KeyModes): string | null {
   return alt ? `${ESC}${key}` : key;
 }
 
+/** What opens a bracketed paste, and what closes it, which the shell waits for. */
+export const PASTE_START = `${ESC}[200~`;
+export const PASTE_END = `${ESC}[201~`;
+
 /** Most characters a paste sends in one `terminal_input` call, in UTF-16 units, below 64 KiB of UTF-8. */
 export const PASTE_CHUNK = 16 * 1024;
 
@@ -161,7 +165,7 @@ export function preparePaste(text: string, bracketed: boolean): string {
     .replace(/\r\n?|\n/g, "\r")
     // biome-ignore lint/suspicious/noControlCharactersInRegex: removing C0 and C1 controls is the purpose.
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
-  return bracketed ? `${ESC}[200~${clean}${ESC}[201~` : clean;
+  return bracketed ? `${PASTE_START}${clean}${PASTE_END}` : clean;
 }
 
 /**

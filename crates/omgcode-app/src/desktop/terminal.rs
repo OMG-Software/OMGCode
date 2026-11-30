@@ -49,7 +49,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -580,21 +580,39 @@ impl HubState {
 }
 
 /// The terminals of one service.
+///
+/// # The shutdown gate
+///
+/// A start holds `gate` for reading from its admission until its terminal is in
+/// `state.live` (or has been closed), and [`Self::close_all`] takes it for
+/// writing while it marks the hub closed and drains `live`. So shutdown waits
+/// for every start under way, with no deadline that could expire first, and
+/// after it no start can create a shell: one admitted later finds the hub
+/// closed, and one admitted earlier has its terminal in `live` to be closed. The
+/// cost is that a start that wedges inside the operating system's pty or spawn
+/// call would hold shutdown with it; those calls return in milliseconds, and the
+/// operator's confirmation, which can take as long as they like, is outside the
+/// gate. Lock order is always the gate, then `state`.
 #[derive(Default)]
 pub(super) struct TerminalHub {
     state: Mutex<HubState>,
+    gate: RwLock<()>,
 }
 
 /// A place reserved for a terminal that is starting. It counts against
-/// [`MAX_TERMINALS`] and against shutdown until it is used or dropped.
+/// [`MAX_TERMINALS`] and holds the shutdown gate until it is dropped, which the
+/// caller does only after its terminal is in the hub or has been closed.
 struct Admission<'hub> {
     hub: &'hub TerminalHub,
+    _gate: RwLockReadGuard<'hub, ()>,
 }
 
 impl Admission<'_> {
-    /// Remember `terminal`. A hub that closed meanwhile refuses it, and the
-    /// caller closes it, so no shell outlives a shutdown that returned.
-    fn insert(self, id: Uuid, terminal: Arc<Terminal>) -> Result<(), Arc<Terminal>> {
+    /// Remember `terminal`. The hub cannot close while this admission holds the
+    /// gate, so a refusal is not expected; if one comes, the caller ends the
+    /// terminal while the admission still holds the gate, so shutdown cannot
+    /// return before it has.
+    fn insert(&self, id: Uuid, terminal: Arc<Terminal>) -> Result<(), Arc<Terminal>> {
         let mut state = lock(&self.hub.state);
         if state.closed {
             return Err(terminal);
@@ -608,6 +626,8 @@ impl Drop for Admission<'_> {
     fn drop(&mut self) {
         let mut state = lock(&self.hub.state);
         state.starting = state.starting.saturating_sub(1);
+        // The gate is released after this, as a field is dropped after its
+        // owner's `drop`: the place is given back before shutdown can proceed.
     }
 }
 
@@ -620,6 +640,7 @@ impl TerminalHub {
     ///
     /// `invalid_request` when the hub has closed or all places are taken.
     fn admit(&self) -> Result<Admission<'_>, DesktopError> {
+        let gate = self.gate.read().unwrap_or_else(PoisonError::into_inner);
         let mut state = lock(&self.state);
         if state.closed {
             return Err(closing());
@@ -631,7 +652,10 @@ impl TerminalHub {
             return Err(too_many_terminals());
         }
         state.starting = state.starting.saturating_add(1);
-        Ok(Admission { hub: self })
+        Ok(Admission {
+            hub: self,
+            _gate: gate,
+        })
     }
 
     /// Whether the hub has closed, so a request can be refused before it asks
@@ -653,12 +677,13 @@ impl TerminalHub {
         lock(&self.state).live.remove(&id)
     }
 
-    /// Refuse anything more, close every terminal together so the bound is one
-    /// grace period and not one per terminal, and wait, within a bound, for the
-    /// starts admitted before the close to be rejected and closed. A start that
-    /// finishes after the close finds the hub closed and closes its own shell.
+    /// Refuse anything more and close every terminal together, so the bound is
+    /// one grace period and not one per terminal. It first waits, through the
+    /// gate, for every start under way, so each of their terminals is among
+    /// those it closes (see the type's documentation).
     pub(super) fn close_all(&self) {
         let terminals: Vec<Arc<Terminal>> = {
+            let _no_start_in_progress = self.gate.write().unwrap_or_else(PoisonError::into_inner);
             let mut state = lock(&self.state);
             state.closed = true;
             state.live.drain().map(|(_, one)| one).collect()
@@ -669,12 +694,6 @@ impl TerminalHub {
         let deadline = Instant::now() + CLOSE_GRACE;
         for terminal in &terminals {
             terminal.finish_close(deadline);
-        }
-        // A rejected start closes its shell for up to a grace period and then
-        // its threads for up to a join wait; wait for that, no longer.
-        let patience = Instant::now() + CLOSE_GRACE + JOIN_WAIT;
-        while lock(&self.state).starting > 0 && Instant::now() < patience {
-            std::thread::sleep(POLL);
         }
     }
 }
@@ -731,8 +750,9 @@ impl DesktopService {
         let id = Uuid::new_v4();
         let terminal = start(id, &shell, &folder, size, sink)?;
         if let Err(terminal) = admission.insert(id, terminal) {
-            // The application began to close while the shell started: end it,
-            // so no shell outlives a shutdown that has returned.
+            // Not expected while the admission holds the shutdown gate. If it
+            // happens, end the shell here, before the admission is dropped, so
+            // no shell outlives a shutdown that has returned.
             terminal.begin_close();
             terminal.finish_close(Instant::now() + CLOSE_GRACE);
             return Err(closing());
@@ -1266,26 +1286,66 @@ mod tests {
         let held = hub.admit().expect("a place");
         std::thread::scope(|scope| {
             let closer = scope.spawn(|| hub.close_all());
-            let started = Instant::now();
-            while !hub.is_closed() && started.elapsed() < Duration::from_secs(5) {
-                std::thread::sleep(POLL);
-            }
-            assert!(hub.is_closed());
-            // Closed: no new admission, and shutdown waits for the one admitted.
-            let refused = hub.admit().err().expect("closed");
-            assert!(
-                refused.message().contains("closing"),
-                "{}",
-                refused.message()
-            );
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(200));
+            // Shutdown waits, through the gate, for the start under way, and
+            // the hub is not closed before it has.
             assert!(
                 !closer.is_finished(),
                 "shutdown waits for a start in progress"
             );
+            assert!(!hub.is_closed());
             drop(held);
             closer.join().expect("shutdown returns once it ended");
         });
+        // Closed: no new admission.
+        assert!(hub.is_closed());
+        let refused = hub.admit().err().expect("closed");
+        assert!(
+            refused.message().contains("closing"),
+            "{}",
+            refused.message()
+        );
+    }
+
+    /// The ordering the gate exists for: a shell has started and its start is
+    /// still between the shell and the hub when shutdown begins. Shutdown must
+    /// wait for it, find the terminal in the hub, and close it, so no shell is
+    /// left behind. This starts a real shell.
+    #[test]
+    fn a_start_admitted_before_the_close_is_closed_by_it() {
+        let hub = TerminalHub::default();
+        let shell = default_shell().expect("a shell");
+        let admission = hub.admit().expect("a place");
+        let id = Uuid::new_v4();
+        let terminal = start(
+            id,
+            &shell,
+            &std::env::temp_dir(),
+            pty_size(24, 80).expect("a size"),
+            Box::new(|_| true),
+        )
+        .expect("a shell starts");
+        let shared = Arc::clone(&terminal.shared);
+        std::thread::scope(|scope| {
+            let closer = scope.spawn(|| hub.close_all());
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(
+                !closer.is_finished(),
+                "shutdown waits for the start between its shell and the hub"
+            );
+            assert!(
+                admission.insert(id, terminal).is_ok(),
+                "the hub has not closed while the admission holds the gate"
+            );
+            drop(admission);
+            closer
+                .join()
+                .expect("shutdown returns once it has closed it");
+        });
+        assert!(
+            shared.exited.load(Ordering::Acquire),
+            "the shell had ended when shutdown returned"
+        );
     }
 
     #[test]

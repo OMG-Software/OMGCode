@@ -510,6 +510,61 @@ describe("terminal tab with a running shell", () => {
     expect(inputs[0]).toBe("ok");
   });
 
+  it("closes the bracket a cut-short paste opened, so the shell is not left inside it", async () => {
+    const { tab, inputs, gates, ipc, push } = await started();
+    // The program asked for bracketed paste, so a paste is wrapped in start and end markers.
+    push(output("\x1b[?2004h"));
+    await until(() => ipc.callsTo("terminal_ack").length >= 1, "the mode to be parsed");
+    const area = tab.content.querySelector<HTMLTextAreaElement>(".term-input");
+    area?.dispatchEvent(pasteOf("x".repeat(PASTE_CHUNK * 2)));
+    await until(() => inputs.length === 1, "the first piece");
+    expect(inputs[0]?.startsWith("\x1b[200~")).toBe(true);
+    gates[0]?.resolve();
+    await until(() => inputs.length === 2, "the second piece");
+    // Rust accepted the start of the paste, and now refuses a later piece while the shell lives.
+    gates[1]?.reject({ code: "invalid_request", message: "full" });
+    await until(() => inputs.length === 3, "the closing marker");
+    expect(inputs[2]).toBe("\x1b[201~");
+    expect(text(tab.content)).toContain(TERMINAL_INPUT_REFUSED);
+    // Nothing else of the paste follows, and typing works again afterwards.
+    gates[2]?.resolve();
+    await settle();
+    expect(inputs).toHaveLength(3);
+    type(tab.content, "d");
+    await until(() => inputs.length === 4, "typing again");
+    expect(inputs[3]).toBe("d");
+  });
+
+  it("sends nothing to close a paste that never opened", async () => {
+    const { tab, inputs, gates, ipc, push } = await started();
+    push(output("\x1b[?2004h"));
+    await until(() => ipc.callsTo("terminal_ack").length >= 1, "the mode to be parsed");
+    const area = tab.content.querySelector<HTMLTextAreaElement>(".term-input");
+    area?.dispatchEvent(pasteOf("x".repeat(PASTE_CHUNK * 2)));
+    await until(() => inputs.length === 1, "the first piece");
+    // The very first piece is refused, so the shell never saw the start marker.
+    gates[0]?.reject({ code: "invalid_request", message: "full" });
+    await until(() => text(tab.content).includes(TERMINAL_INPUT_REFUSED), "the notice");
+    await settle();
+    expect(inputs).toHaveLength(1);
+  });
+
+  it("never cuts inside the end marker of a bracketed paste", async () => {
+    const { tab, inputs, gates, ipc, push } = await started();
+    push(output("\x1b[?2004h"));
+    await until(() => ipc.callsTo("terminal_ack").length >= 1, "the mode to be parsed");
+    const area = tab.content.querySelector<HTMLTextAreaElement>(".term-input");
+    // With both markers the prepared paste is three units longer than a piece, so a plain cut
+    // would leave three units of the end marker for the next piece.
+    const body = "x".repeat(PASTE_CHUNK - 9);
+    area?.dispatchEvent(pasteOf(body));
+    await until(() => inputs.length === 1, "the first piece");
+    gates[0]?.resolve();
+    await until(() => inputs.length === 2, "the second piece");
+    expect(inputs[1]).toBe("\x1b[201~");
+    expect(inputs.join("")).toBe(`\x1b[200~${body}\x1b[201~`);
+  });
+
   it("keeps the keyboard in the screen when only its status changes", async () => {
     const { tab, inputs, gates, push } = await started();
     const area = tab.content.querySelector<HTMLTextAreaElement>(".term-input");

@@ -69,11 +69,14 @@ Changes are recorded here before a release version is assigned.
   terminals are open; the tab offers one per session, which keeps running while
   its tab is hidden. Output is queued in a bounded queue, throttled, and held to
   1 MiB sent and not acknowledged by the screen, so a screen that falls behind
-  stops the shell instead of growing a queue. Input is sent in order, a paste is
-  accepted whole or refused whole, and closing hangs the terminal up (SIGHUP to
+  stops the shell instead of growing a queue. Input is sent in order; a longer
+  paste goes in pieces that never split a bracketed paste's end marker, and a
+  refused later piece is followed by that marker so the shell is not left inside
+  the paste. Closing hangs the terminal up (SIGHUP to
   the shell's process group on Unix) and then ends the shell and its process
   group; closing the application does this to every terminal, refuses new ones,
-  and waits for a start under way. A webview that goes away ends its shell. The webview
+  and waits, through a lock with no deadline, for a start under way, so its shell
+  is closed too. A webview that goes away ends its shell. The webview
   draws the screen from `@xterm/headless` (the parser and buffer only) and its
   own inert rows, because the full `@xterm/xterm` needs inline styles that the
   content security policy refuses. Titles, links, clipboard writes, and mouse

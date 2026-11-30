@@ -3,7 +3,7 @@ import { api } from "../ipc/client";
 import { toIpcError } from "../ipc/errors";
 import { isTerminalEvent } from "../ipc/types";
 import type { PanelTab } from "./panel_tab";
-import { PASTE_CHUNK, splitPoint } from "./terminal/keys";
+import { PASTE_CHUNK, PASTE_END, PASTE_START, splitPoint } from "./terminal/keys";
 import { createTerminalView, type TerminalView } from "./terminal/view";
 
 /** What the tab says while no session is open. */
@@ -35,6 +35,13 @@ interface Instance {
   /** Input not yet sent. Sent one call at a time, so keystrokes arrive in order. */
   pending: string;
   sending: boolean;
+  /**
+   * Whether the shell has been given the start of a bracketed paste and not its end, judged from
+   * what Rust accepted. `sentTail` is the last few characters accepted, so a marker that was
+   * split between two pieces is still found.
+   */
+  inPaste: boolean;
+  sentTail: string;
   /** Output bytes the screen has parsed and Rust has not yet been told of. */
   unacked: number;
   ackSending: boolean;
@@ -105,25 +112,60 @@ export function createTerminalTab(): PanelTab {
     ) {
       return;
     }
-    const data = instance.pending.slice(0, splitPoint(instance.pending, 0, PASTE_CHUNK));
+    let cut = splitPoint(instance.pending, 0, PASTE_CHUNK);
+    // The end of a bracketed paste travels whole in the last piece, so a refusal can never leave
+    // the shell with half of it.
+    const markerAt = instance.pending.length - PASTE_END.length;
+    if (instance.pending.endsWith(PASTE_END) && cut > markerAt && cut < instance.pending.length) {
+      cut = markerAt;
+    }
+    const data = instance.pending.slice(0, cut);
     instance.pending = instance.pending.slice(data.length);
     instance.sending = true;
     api
       .terminalInput(instance.terminalId, data)
-      .catch(() => {
-        // The shell may have ended meanwhile; the exit event says so. Otherwise say what happened.
-        // What was queued behind the refused piece is dropped with it, because sending the rest
-        // would give the shell a different command from the one the operator typed or pasted.
-        instance.pending = "";
-        if (!instance.disposed && instance.state !== "exited") {
-          instance.notice = TERMINAL_INPUT_REFUSED;
-          render();
-        }
-      })
+      .then(
+        () => trackPaste(instance, data),
+        () => refuse(instance),
+      )
       .finally(() => {
         instance.sending = false;
         flush(instance);
       });
+  }
+
+  /** Follows whether what Rust accepted has opened a bracketed paste without closing it. */
+  function trackPaste(instance: Instance, piece: string): void {
+    const seen = instance.sentTail + piece;
+    const opened = seen.lastIndexOf(PASTE_START);
+    const closed = seen.lastIndexOf(PASTE_END);
+    if (opened > closed) {
+      instance.inPaste = true;
+    } else if (closed > opened) {
+      instance.inPaste = false;
+    }
+    instance.sentTail = seen.slice(-(PASTE_START.length - 1));
+  }
+
+  /**
+   * Rust refused a piece. What was queued behind it is dropped, because sending the rest would
+   * give the shell a different command from the one the operator typed or pasted. Rust can refuse
+   * while the shell lives, when its input queue is full, so a paste that was cut short has already
+   * opened a bracket: the end marker is queued to close it, or the shell would take whatever is
+   * typed next as pasted text. It goes through the same ordered path as any input. The shell may
+   * also have ended; the exit event says so.
+   */
+  function refuse(instance: Instance): void {
+    instance.pending = "";
+    if (instance.disposed || instance.state === "exited") {
+      return;
+    }
+    instance.notice = TERMINAL_INPUT_REFUSED;
+    if (instance.inPaste) {
+      instance.inPaste = false;
+      instance.pending = PASTE_END;
+    }
+    render();
   }
 
   /**
@@ -227,6 +269,8 @@ export function createTerminalTab(): PanelTab {
       exitCode: null,
       pending: "",
       sending: false,
+      inPaste: false,
+      sentTail: "",
       unacked: 0,
       ackSending: false,
       notice: "",

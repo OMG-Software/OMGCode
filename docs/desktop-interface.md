@@ -1281,8 +1281,10 @@ ADR-0072 left.
   a terminal only when the operator selects the tab or starts a shell, never
   because a shell ended in the background. Input is at most 64 KiB per call, and the tab sends
   one call at a time and joins what waits, because commands do not run in the
-  order they are sent. A paste is accepted whole or refused whole, with the
-  refusal shown at once, so a bracketed paste is never cut before its end. Output
+  order they are sent. A longer paste goes in pieces, and the end marker of a
+  bracketed paste is never split between two. When a later piece is refused, the
+  refusal is shown at once and the tab sends the end marker so the shell is not
+  left inside the bracket. Output
   is throttled to 256 KiB per 100 ms and queued in a bounded queue, and Tauri
   holds a large channel payload until the webview fetches it, so a send that was
   accepted is not one that was consumed. Each terminal therefore keeps at most
@@ -1298,8 +1300,9 @@ ADR-0072 left.
   master does not hang the shell up by itself; on Windows, the pseudoconsole
   closed), kills a shell still alive after one second, and on Unix its process
   group. Closing the application does this to every terminal at once, refuses
-  any terminal asked for from then on, and waits, within a bound, for a start
-  already under way, which closes its own shell. A webview that goes away ends
+  any terminal asked for from then on, and waits, through a lock with no
+  deadline, for a start already under way, so that start's terminal is closed
+  too; the operator's confirmation dialog is outside that lock. A webview that goes away ends
   its shell at once and frees its place. A program that detaches or ignores the
   hang-up can outlive the terminal.
 - **The screen.** `@xterm/headless` parses the shell's bytes and keeps the
