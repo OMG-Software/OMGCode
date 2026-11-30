@@ -110,6 +110,17 @@ merged to `main` at the time of writing):
   line above the right-hand panel's footer. Each is a window splitter like
   the column separators, without collapse. No command, IPC shape, or
   permission changed. See [section dividers](#section-dividers).
+- Since version 0.81.0 (ADR-0124), the **Terminal** tab runs the operator's own shell in
+  the open session's workspace folder through five `main` commands,
+  `terminal_open`, `terminal_input`, `terminal_resize`, `terminal_ack`, and
+  `terminal_close`.
+  Starting one needs a native confirmation, and the shell runs as the
+  operator, outside the sandbox. See [Terminal tab](#terminal-tab).
+- Since version 0.81.0 (ADR-0123), the **Context** tab shows the saved compaction
+  threshold and, when the saved context size is what keeps the trigger below
+  it, says why and what size the threshold needs. A provider's refusal of a
+  request that outgrew the context size says the same. See
+  [Context tab](#context-tab).
 - Since version 0.56.0 (ADR-0089, ADR-0084), the provider and model choice
   moved from the composer to a box in the right-hand panel's fixed footer,
   with a **Model** rail icon when the panel is collapsed, and the status bar
@@ -169,10 +180,10 @@ Not implemented:
   are imported, enabled, and removed in the `settings` window since ADR-0082,
   and toolchain profiles, package-network profiles, and container grants are
   added and removed there since ADR-0088 (none can be edited).
-- Development panels: a working terminal, task logs, and diffs. The Terminal
-  tab (ADR-0072) only says that no terminal is available; it starts no shell
-  and runs no command. The Files tab (ADR-0083) shows file and folder names
-  only, with no file content, search, or editing.
+- Development panels: task logs and diffs. The Files tab (ADR-0083) shows
+  file and folder names only, with no file content, search, or editing. The
+  Terminal tab is the operator's own shell (ADR-0124); it is not confined and
+  has no mouse reporting.
 - Git actions (the Git tab only reads the status: no diff, staging, commit,
   or branch change), MCP, and memory interfaces. The `main` window
   can only select an already enabled skill for one turn; the `settings`
@@ -313,7 +324,7 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 74 commands (32 in `main`, 3 in `approvals`, and 39 in `settings`). No other command exists.
+The shell has three webview windows and 79 commands (37 in `main`, 3 in `approvals`, and 39 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -338,6 +349,11 @@ their registered identifier, and approvals by identifier.
 | `workspace_entries` | main | List the names and kinds in one directory of a session's registered workspace, for the Files tab; takes the session id and relative name components (ADR-0083) |
 | `session_processes` | main | List a session's model command-tool calls, newest first, at most 100, read-only (ADR-0086) |
 | `session_web_audit` | main | List a session's `web_fetch` calls and every model action marked `after_web_content`, newest first, at most 100, read-only (ADR-0098) |
+| `terminal_open` | main | Start the operator's shell in the session's workspace folder after a native confirmation, and push its output through a channel; takes the session id, columns, and rows, never a program or a folder (ADR-0124) |
+| `terminal_input` | main | Send the operator's keystrokes or paste to a terminal, at most 64 KiB (ADR-0124) |
+| `terminal_resize` | main | Change a terminal's columns and rows within 2 to 500 and 1 to 200 (ADR-0124) |
+| `terminal_ack` | main | Tell a terminal how many bytes of its output the screen has parsed, so it may send more; at 1 MiB sent and unacknowledged it stops reading the shell. An unknown terminal is not an error (ADR-0124) |
+| `terminal_close` | main | Hang up a terminal and end its shell if it stays; closing a closed terminal is not an error (ADR-0124) |
 | `workspace_git_status` | main | Report the Git branch and a bounded list of changed paths for a session's registered workspace, read in process by `gix` with no program run (ADR-0085); takes the session id |
 | `connection_status` | main | Return a session's connection, where it comes from, its model, its reasoning effort and the efforts its connection takes, and the connections that may be chosen; takes the session id or `null` |
 | `connection_select` | main | Request the default or a recorded profile, a Claude Code connection included (ADR-0111), as one session's provider; Rust shows a native confirmation |
@@ -475,9 +491,8 @@ The `main` window is laid out as follows.
   expanding the panel on its tab, and, at its bottom, a **Model** icon button
   that expands the panel to the model box (ADR-0089).
 - **Right-hand panel.** Tabs, a scrolling content area, and a fixed footer;
-  see [right-hand panel](#right-hand-panel). The Terminal tab holds a note
-  that no terminal is available and that the panel starts no shell and runs
-  no command. It calls no command and has no input.
+  see [right-hand panel](#right-hand-panel). The Terminal tab is the operator's
+  shell (ADR-0124); see [Terminal tab](#terminal-tab).
 - **Sidebar.** A title row with **New session** and a collapse button, then
   the search field with a **View** menu beside it. The menu holds Active or
   Archived as a segmented control, the sort field, and the direction toggle.
@@ -662,7 +677,9 @@ The right-hand column (ADR-0072, ADR-0083) is one panel with tabs built by
   commands, native confirmation, and disabled states: disabled while no
   session accepts a message or a turn runs. Only the place changed.
 
-**Terminal tab.** The note from ADR-0072; no command is called.
+**Terminal tab.** The operator's own shell (ADR-0124), not a `panelTab` view: a
+terminal keeps running while its tab is hidden or another session is open, so
+the tab does not clear when hidden. See [Terminal tab](#terminal-tab).
 
 **Git, Processes, Web, and Context tabs.** Each wraps one session view
 (`createGitTab`, `createProcessesTab`, `createWebTab`, `createContextTab`) through
@@ -1192,11 +1209,21 @@ changes while it is shown, and again when a turn settles; see
   request would send. The estimate leaves out the operator's next message,
   which is not known; the trigger counts it. Tests show that the parts sum to
   the preflight total for the same session state, less that message.
-- **Totals.** The estimate, the output reserve, the effective compaction
-  trigger, the saved context capacity (`null` when none is saved; the
-  trigger is then the saved threshold alone), and whether auto-compaction is
-  on. They come from the saved chat budgets and composer preferences, the
-  values the composer sends with a turn.
+- **Totals.** The estimate, the output reserve, the saved compaction
+  threshold, the effective compaction trigger, the saved context capacity
+  (`null` when none is saved; the trigger is then the saved threshold alone),
+  and whether auto-compaction is on. They come from the saved chat budgets and
+  composer preferences, the values the composer sends with a turn.
+- **Why the trigger is lower (ADR-0123).** The trigger is the smaller of the
+  threshold and the safe input budget (the context size less the output
+  reserve and 512 tokens). When the context size is the smaller, the command
+  also returns `context_needed_for_threshold`: the threshold plus the output
+  reserve plus the 512 tokens, the smallest context size at which the
+  threshold applies. The tab then shows a note with the trigger, the threshold,
+  and that size, and tells the operator to raise **Context tokens** under
+  **Chat defaults** in the `settings` window. The webview computes none of the
+  numbers. When no context size is saved the field is `null` and there is no
+  note.
 - **Errors.** `not_found` for an unknown session; `busy` while a turn runs
   for the session or another process holds its journal; `invalid_journal`;
   `instructions_unreadable` when a turn would also refuse. A session whose
@@ -1226,6 +1253,110 @@ changes while it is shown, and again when a turn settles; see
   A direction with no recorded count shows **Unavailable**. The combined
   total needs a count in each direction. Older turns and provider replies
   that omit usage can leave totals incomplete (ADR-0121).
+
+## Terminal tab
+
+The **Terminal** tab of the right-hand panel is the operator's own shell
+(ADR-0124). It is `createTerminalTab()` in `ui/src/main/terminal_panel.ts`,
+with the screen in `ui/src/main/terminal/`. It replaces the placeholder that
+ADR-0072 left.
+
+- **What runs.** On Windows, Windows PowerShell under `%SystemRoot%\System32`,
+  by absolute path, started with `-NoLogo`. On Linux, `$SHELL` when it is an
+  absolute program, else `/bin/bash`, else `/bin/sh`. It starts in the open
+  session's registered workspace folder, which core returns only while it is
+  still the recorded directory, and inherits the application's environment with
+  `TERM=xterm-256color` and `COLORTERM=truecolor`. The webview names none of
+  this: `terminal_open` takes a session id, columns, and rows, and a push
+  channel.
+- **Authority.** The shell runs as the operator with no sandbox. Starting one
+  shows a native confirmation, which no webview can answer, naming the program
+  and the folder and saying so. Declining starts nothing. Only the `main`
+  window may call the four commands. No model tool reaches a terminal, and its
+  output is not journaled, sent to a model, or logged. After one terminal is
+  confirmed, script in the `main` webview could type into it; the confirmation
+  guards starting a shell, not typing.
+- **Limits.** Rust allows at most four open terminals across all sessions; the
+  tab offers one per session, which Rust does not enforce. The keyboard moves to
+  a terminal only when the operator selects the tab or starts a shell, never
+  because a shell ended in the background. Input is at most 64 KiB per call, and the tab sends
+  one call at a time and joins what waits, because commands do not run in the
+  order they are sent. A longer paste goes in pieces, and the end marker of a
+  bracketed paste is never split between two. When a later piece is refused, the
+  refusal is shown at once and the tab sends the end marker so the shell is not
+  left inside the bracket. The marker can be refused too: the tab offers it
+  again, refuses other input until Rust accepts it, and after about five seconds
+  of refusals closes the terminal and says why. Output
+  is throttled to 256 KiB per 100 ms and queued in a bounded queue, and Tauri
+  holds a large channel payload until the webview fetches it, so a send that was
+  accepted is not one that was consumed. Each terminal therefore keeps at most
+  1 MiB of output sent and unacknowledged. The tab calls `terminal_ack` with
+  the bytes the screen has parsed; at the bound the terminal stops reading the
+  shell, its pipe fills, and the program blocks, so neither the queue nor the
+  webview's channel grows without bound. The screen keeps 1,000 lines of
+  scrollback.
+- **Ending.** A shell that ends reports its exit code and the tab offers **New
+  terminal**; its place is freed. **Close** hangs the terminal up (on Unix,
+  SIGHUP sent to the shell's process group, because `portable-pty` keeps a
+  duplicate of the master descriptor in its reader and writer, so dropping the
+  master does not hang the shell up by itself; on Windows, the pseudoconsole
+  closed), kills a shell still alive after one second, and on Unix its process
+  group. Closing the application first asks every chat turn to stop, then does
+  this to every terminal at once, refuses
+  any terminal asked for from then on, and waits, through a lock with no
+  deadline, for a start already under way, so that start's terminal is closed
+  too; the operator's confirmation dialog is outside that lock. A start whose
+  streams cannot be opened after the shell started ends the shell and waits, for
+  at most one second, until it is confirmed gone before it reports the failure;
+  one that is still there then is reaped by a thread and counted until it is,
+  and shutdown waits for that within its grace period and reports what remains,
+  with any terminal whose shell outlived its kill or whose end could not be
+  confirmed, as `shells_still_running`. A
+  closing terminal stays in the list that counts toward the four, and that
+  shutdown closes, until its shell has ended. On Unix the shell is signalled only
+  while it is known not to have been reaped. After the operator answers the
+  confirmation dialog the folder is checked again, and a folder that is gone
+  starts nothing. A webview that goes away ends
+  its shell at once and frees its place, and so does one that has not
+  acknowledged anything for five seconds after the shell has ended: the rest of
+  the output is dropped and the exit is reported. So does output that is still
+  arriving ten seconds after the shell ended, from a descendant that holds the
+  terminal open: the rest is dropped. Every close, the operator's or
+  shutdown's, waits for the shell to be seen to end after the kill, and a
+  terminal whose shell the system would not end stays listed, where shutdown
+  reports it. A terminal whose shell has ended, by
+  itself or because its webview went away, closes its input, which ends its
+  writer thread, and takes no more input. A program that detaches or ignores the
+  hang-up can outlive the terminal, and so can a foreground job of its own
+  process group that ignores it: only the shell's group is killed.
+- **The screen.** `@xterm/headless` parses the shell's bytes and keeps the
+  buffer; it has no DOM, network, clipboard, or links, and answers the
+  terminal queries a Windows pseudoconsole waits for. `ui/src/main/terminal/`
+  draws the visible rows as text nodes and class names through `dom.ts`, so
+  bidirectional controls are made visible. Colors are the 256 palette classes of
+  `ui/src/styles/terminal_palette.css`, and true color is matched to the
+  nearest. No inline style is written. Titles, hyperlinks, clipboard writes, and
+  mouse modes in the output are parsed and ignored, and a test feeds them in.
+- **Keyboard.** `keys.ts` maps keys to xterm sequences. Control+Shift+C
+  copies the selection, and Control+C copies one when something is selected
+  and otherwise interrupts. A paste turns line breaks into Enter, drops every
+  control character including Escape, and is bracketed when the program asked.
+  Text that arrives as an input event, such as dictation, is sent once. The
+  wheel and Shift+Page keys scroll. The webview reads no clipboard.
+- **Not supported.** Mouse reporting, links, a changed title, a scrollbar, and
+  a reflow of history on resize. Wide characters follow the text flow.
+- **Errors.** `invalid_request` for a size out of range, input over 64 KiB, no
+  shell found, four terminals open, or a shell that cannot start; `not_found`
+  for an unknown session or terminal; `unknown_workspace`; `cancelled` when the
+  operator declines. The tab shows a refusal as text, and says nothing more
+  than "No terminal was started." for a decline.
+- **Verification.** The Rust service ran against a real PowerShell through
+  ConPTY on Windows and a real shell through a pseudoterminal on Linux (WSL,
+  Ubuntu 24.04): a start after a confirmation, a command evaluated in the
+  workspace folder, an exit code, a safe double close, the limit of four, and
+  shutdown. The frontend ran in jsdom and against the mock backend in the
+  browser pane. A terminal in the running desktop application, with its real
+  dialog and channel, was not observed.
 
 ## Processes tab
 
@@ -2327,6 +2458,14 @@ What the design does:
   `ui/src/ui/splitter.ts` the section sizes, each computed and clamped. No
   other frontend code sets a style, and no text reaches one;
   `tests/security.test.ts` checks both.
+- **An operator terminal.** `terminal_open` is the one `main` command that
+  starts a program. It takes no program, folder, argument, or environment
+  from the webview, shows a native confirmation that names both, and runs the
+  shell as the operator, unconfined (ADR-0124). The guards that keep it
+  narrow are the window policy, the confirmation, the absence of any model
+  path, and the screen's inert rendering; `tests/layers.rs` lists
+  `terminal_open` as the one `main` handler besides the two provider choices
+  that may open a dialog.
 - **A names-only file view.** `workspace_entries` lets the `main` webview learn
   the file and folder names of the open session's registered workspace without
   the `read` preference (ADR-0083). It returns no content, size, or date,

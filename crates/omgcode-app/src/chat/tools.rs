@@ -22,7 +22,7 @@ use super::output::{ToolTurnOutput, ToolTurnReply, ToolTurnSummary};
 use super::skills::LoadedSkillSummary;
 use super::stream::StreamSink;
 use super::{ChatHooks, ChatSettings, Turn};
-use crate::context::ContextMeter;
+use crate::context::{ContextMeter, explain_context_limit};
 use crate::error::{AppError, ErrorKind};
 use crate::model_client::{ModelClient, TurnModel};
 use crate::secrets::redact_known_secret;
@@ -108,7 +108,10 @@ pub(super) fn run(
                     "The model returned a tool call containing the configured server token; it was not recorded or run",
                 );
             }
-            turn_error(error, model.inner.last_error(), limits.deadline)
+            explain_context_limit(
+                turn_error(error, model.inner.last_error(), limits.deadline),
+                turn.settings,
+            )
         })?;
     Ok(ToolTurnOutput {
         skills: LoadedSkillSummary::from_prompts(turn.skills),

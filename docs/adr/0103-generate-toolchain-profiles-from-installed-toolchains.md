@@ -212,3 +212,5 @@ confirmed settings revision.
 - [ADR-0030](0030-run-trusted-commands-through-recorded-toolchain-profiles.md),
   [ADR-0060](0060-change-workspace-settings-from-the-desktop-with-native-dialogs.md),
   [ADR-0088](0088-change-execution-settings-in-the-settings-window.md)
+- Extended by [ADR-0122](0122-add-git-to-the-generated-toolchain-profiles.md),
+  which adds Git as a tenth family.

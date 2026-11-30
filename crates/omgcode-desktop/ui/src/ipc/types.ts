@@ -272,6 +272,41 @@ export function isChatEvent(value: unknown): value is ChatEvent {
   }
 }
 
+/** What `terminal_open` returns once the shell has started (ADR-0124). Both strings are display-safe. */
+export interface TerminalOpened {
+  terminal_id: string;
+  /** The program Rust started. The webview never names one. */
+  shell: string;
+  /** The workspace folder it started in. */
+  folder: string;
+}
+
+/**
+ * What a running terminal pushes: output as base64 of raw bytes, or the shell's end. Every value is
+ * untrusted display data, validated by `isTerminalEvent` before it is used.
+ */
+export type TerminalEvent =
+  | { kind: "output"; terminal_id: string; data: string }
+  | { kind: "exited"; terminal_id: string; code: number | null };
+
+/** Checks the shape of a pushed terminal value. Callers ignore anything that fails. */
+export function isTerminalEvent(value: unknown): value is TerminalEvent {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.terminal_id !== "string") {
+    return false;
+  }
+  if (record.kind === "output") {
+    return typeof record.data === "string";
+  }
+  return (
+    record.kind === "exited" &&
+    (record.code === null || (typeof record.code === "number" && Number.isInteger(record.code)))
+  );
+}
+
 /**
  * The chat defaults the composer saves (ADR-0080). The budgets and the global instructions are
  * saved by the settings window and keep their values.
@@ -523,6 +558,13 @@ export interface ContextBreakdown {
   max_output_tokens: number;
   /** The estimate at which compaction triggers. */
   effective_trigger: number;
+  /** The saved compaction threshold; the trigger is lower only when the context size is. */
+  compact_threshold: number;
+  /**
+   * Set only when the saved context size, not the threshold, keeps the trigger below the
+   * threshold: the smallest context size at which the threshold would apply. Rust computes it.
+   */
+  context_needed_for_threshold: number | null;
   /** The saved context capacity, or `null` when none is saved. */
   context_tokens: number | null;
   auto_compaction: boolean;
@@ -769,7 +811,8 @@ export type ToolchainFamily =
   | "go"
   | "node"
   | "dot_net"
-  | "ruby";
+  | "ruby"
+  | "git";
 
 /**
  * One toolchain profile proposal that Rust made by reading install folders (ADR-0103). Every

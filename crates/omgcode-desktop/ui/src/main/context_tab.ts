@@ -190,6 +190,24 @@ function buildTable(data: ContextBreakdown): HTMLTableElement {
   );
 }
 
+/**
+ * Why the compaction trigger is below the saved threshold, and what to change. Every number is
+ * Rust's: the context size sets the trigger when it leaves less input room than the threshold,
+ * and `context_needed_for_threshold` is the size at which the threshold would apply (the
+ * context contract: show the threshold and any lower effective trigger with its reason).
+ */
+export function contextLimitNote(
+  data: Pick<
+    ContextBreakdown,
+    "compact_threshold" | "effective_trigger" | "context_needed_for_threshold"
+  >,
+): string | null {
+  if (data.context_needed_for_threshold === null) {
+    return null;
+  }
+  return `The compaction trigger is ${tokens(data.effective_trigger)} tokens, not your ${tokens(data.compact_threshold)}-token threshold, because the context capacity leaves no more room for input after the output reserve. Raise Context tokens under Chat defaults in the settings window to at least ${tokens(data.context_needed_for_threshold)} to compact at the threshold.`;
+}
+
 function buildTotals(data: ContextBreakdown): HTMLElement {
   const capacity = data.context_tokens;
   const headroom = data.effective_trigger - data.estimated_input_tokens;
@@ -202,6 +220,7 @@ function buildTotals(data: ContextBreakdown): HTMLElement {
     ),
     row("Estimated input", `${tokens(data.estimated_input_tokens)} tokens`),
     row("Output reserve", `${tokens(data.max_output_tokens)} tokens`),
+    row("Compaction threshold", `${tokens(data.compact_threshold)} tokens`),
     row(
       "Compaction trigger",
       `${tokens(data.effective_trigger)} tokens, auto-compaction ${data.auto_compaction ? "on" : "off"}`,
@@ -255,6 +274,7 @@ function buildReport(data: ContextBreakdown): HTMLElement {
     { class: "ctx-bar-note" },
     `Bar: ${tokens(data.estimated_input_tokens)} tokens, ${capacityText}. The line marks the compaction trigger at ${tokens(data.effective_trigger)}.`,
   );
+  const limit = contextLimitNote(data);
   return el(
     "div",
     { class: "ctx-report" },
@@ -262,6 +282,9 @@ function buildReport(data: ContextBreakdown): HTMLElement {
     legend,
     buildTable(data),
     buildTotals(data),
+    limit === null
+      ? null
+      : el("p", { class: "ctx-scope ctx-limit", attrs: { role: "note" }, text: limit }),
     el("p", { class: "ctx-scope", text: CONTEXT_SCOPE }),
     buildUsage(data),
   );

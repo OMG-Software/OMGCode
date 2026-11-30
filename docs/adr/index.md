@@ -136,3 +136,6 @@ meaningful alternative does not need an ADR.
 | [0119: Set default permissions for new workspaces](0119-set-default-permissions-for-new-workspaces.md) | Accepted | 2026-11-29 |
 | [0120: Choose the model connection when creating a desktop session](0120-choose-the-model-connection-when-creating-a-desktop-session.md) | Accepted | 2026-11-29 |
 | [0121: Show recorded session token usage](0121-show-recorded-session-token-usage.md) | Accepted | 2026-11-29 |
+| [0122: Add Git to the generated toolchain profiles](0122-add-git-to-the-generated-toolchain-profiles.md) | Accepted | 2026-11-30 |
+| [0123: Explain a compaction trigger that the context size holds down](0123-explain-a-compaction-trigger-that-the-context-size-holds-down.md) | Accepted | 2026-11-30 |
+| [0124: Add an operator terminal to the desktop Terminal tab](0124-add-an-operator-terminal-to-the-desktop-terminal-tab.md) | Accepted | 2026-11-30 |

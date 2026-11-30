@@ -6,6 +6,7 @@ import {
   CONTEXT_LAST_SHOWN,
   CONTEXT_LOADING,
   CONTEXT_SCOPE,
+  contextLimitNote,
   createContextTab,
 } from "../src/main/context_tab";
 import { createMockBackend } from "../src/mock/backend";
@@ -42,6 +43,8 @@ function breakdown(overrides: Partial<ContextBreakdown> = {}): ContextBreakdown 
     estimated_input_tokens: parts.reduce((total, one) => total + one.tokens, 0),
     max_output_tokens: 1024,
     effective_trigger: 6000,
+    compact_threshold: 6000,
+    context_needed_for_threshold: null,
     context_tokens: 10_000,
     auto_compaction: true,
     estimate_scope: "pre_turn_conservative",
@@ -258,9 +261,42 @@ describe("context tab", () => {
     expect(text).toContain("Conservative estimate before the next turn");
     expect(text).toContain("Context capacity10,000 tokens");
     expect(text).toContain("Output reserve1,024 tokens");
+    expect(text).toContain("Compaction threshold6,000 tokens");
     expect(text).toContain("Compaction trigger6,000 tokens, auto-compaction on");
     expect(text).toContain("Room before the trigger2,680 tokens");
     expect(text).toContain("33.2% of the 10,000-token context");
+    // The threshold applies, so there is nothing to explain.
+    expect(tab.element.querySelector(".ctx-limit")).toBeNull();
+  });
+
+  it("explains a trigger that the context size holds below the saved threshold", async () => {
+    // 256,000 of context, a 10,240 reserve and 512 of headroom leave 245,248 for input, below
+    // the 400,000 threshold, which needs 410,752 of context. Rust sends these numbers.
+    const limited = {
+      context_tokens: 256_000,
+      max_output_tokens: 10_240,
+      effective_trigger: 245_248,
+      compact_threshold: 400_000,
+      context_needed_for_threshold: 410_752,
+    };
+    installFakeIpc({ session_context_breakdown: () => breakdown(limited) });
+    const tab = createContextTab();
+    tab.showSession(SESSION);
+    await settle();
+    const text = textOf(tab.element);
+    expect(text).toContain("Compaction threshold400,000 tokens");
+    expect(text).toContain("Compaction trigger245,248 tokens, auto-compaction on");
+    const note = tab.element.querySelector(".ctx-limit");
+    expect(note?.getAttribute("role")).toBe("note");
+    expect(note?.textContent).toBe(contextLimitNote(limited));
+    expect(note?.textContent).toContain("245,248 tokens, not your 400,000-token threshold");
+    expect(note?.textContent).toContain("to at least 410,752");
+  });
+
+  it("says nothing about a limit when the context size is unknown or the threshold applies", () => {
+    const base = { compact_threshold: 400_000, effective_trigger: 400_000 };
+    expect(contextLimitNote({ ...base, context_needed_for_threshold: null })).toBeNull();
+    expect(contextLimitNote({ ...base, context_needed_for_threshold: 410_752 })).not.toBeNull();
   });
 
   it("reports an estimate over the trigger and an unknown capacity", async () => {

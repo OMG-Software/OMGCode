@@ -6,7 +6,7 @@ import { settingInfo } from "./parts";
 
 /** What the chat defaults block says about where its values apply (ADR-0080). */
 export const CHAT_DEFAULTS_HELP =
-  "Used by every session's next message. The composer keeps auto-compact and the send key.";
+  "Used by every session's next message. The composer keeps auto-compact and the send key. Compaction starts at the composer's threshold or sooner: the context size less the output reserve and 512 tokens must leave room for it, and the Context tab says when it does not.";
 export const GLOBAL_INSTRUCTIONS_HELP =
   "Sent with every message, before the workspace's own instructions, which the limit leaves room for. Instructions grant no permission.";
 export const WORKSPACE_INSTRUCTIONS_HELP =

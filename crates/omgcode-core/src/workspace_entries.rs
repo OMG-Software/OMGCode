@@ -168,6 +168,43 @@ pub fn entries_scope(
     })
 }
 
+/// The folder of a registered workspace, as a native path, for the operator's
+/// own terminal to start in (ADR-0124).
+///
+/// Like a listing it is the operator's view, not a model action: it needs no
+/// workspace preference, writes no audit record, and grants nothing. The
+/// folder is found only through `control` and `workspace_id`, and it is
+/// returned only while it is still the recorded directory (identity and
+/// creation time). The caller supplies no host path.
+///
+/// A path is not a handle: the folder can be replaced between this check and
+/// the moment the program starts in it. Starting a program in a folder by path
+/// has that race on every platform; the terminal runs as the operator and
+/// confers no access they do not already have.
+///
+/// # Errors
+///
+/// [`EntriesError::Control`] for an unknown workspace, a missing root, or a
+/// record that cannot be read, and [`EntriesError::Changed`] when the folder is
+/// no longer the recorded one.
+pub fn workspace_folder(
+    control: &ControlStore,
+    workspace_id: WorkspaceId,
+) -> Result<PathBuf, EntriesError> {
+    let scope = control.file_scope(workspace_id)?;
+    let current = scope
+        .workspace
+        .is_current()
+        .map_err(|error| EntriesError::Control(ControlError::Io(error)))?;
+    if !current {
+        return Err(EntriesError::Changed);
+    }
+    scope
+        .workspace
+        .live_path()
+        .map_err(|error| EntriesError::Control(ControlError::Io(error)))
+}
+
 /// List one directory of a workspace whose scope [`entries_scope`] took. Call
 /// it after the control store is released.
 ///

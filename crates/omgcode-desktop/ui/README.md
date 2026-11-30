@@ -42,7 +42,7 @@ npm run tauri -- dev -- -- --data-dir <an empty scratch directory>
 ## Windows
 
 - `index.html` is the main window: session tree, search, transcript, composer, and a tabbed
-  right-hand panel: a Terminal tab that holds no terminal, a names-only Files tab (ADR-0083),
+  right-hand panel: a Terminal tab that runs the operator's own shell (ADR-0124), a names-only Files tab (ADR-0083),
   and Git, Processes, Web, and Context tabs that read the open session only while visible
   (ADR-0085 to ADR-0087, ADR-0098). The panel's footer holds the session's provider, model, and
   reasoning effort choice (ADR-0089, ADR-0102). Both side panels resize and collapse through the column separators in `src/main/layout.ts`

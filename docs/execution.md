@@ -1231,8 +1231,12 @@ nothing. Adding proposals with a workspace chosen also assigns them to it
 
 - **Families:** Rust (rustup toolchains), C and C++ (MSVC with the Windows
   SDK, Clang, and MinGW GCC on Windows; GCC and Clang on Linux), Java, Python,
-  Perl, Go, Node.js, .NET, and Ruby. Each family is one detector in a
-  registry.
+  Perl, Go, Node.js, .NET, Ruby, and Git. Each family is one detector in a
+  registry. Git (ADR-0122) roots the whole installation, puts only `cmd` on
+  `PATH` on Windows, sets `GIT_TERMINAL_PROMPT=0` so Git does not prompt for a
+  credential on a terminal (it does not turn off a credential helper or askpass
+  program that Git is configured with), and is not qualified: no confined
+  acceptance run was made with it.
 - **Inputs:** the standard install folders, the operator's `PATH`,
   `JAVA_HOME`, `GOROOT`, and `RUSTUP_HOME`, and small files the installers
   wrote (rustup's `settings.toml`, a JDK's `release`, Go's `VERSION`), each

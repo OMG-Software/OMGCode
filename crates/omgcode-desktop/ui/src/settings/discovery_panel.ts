@@ -16,7 +16,7 @@ export const ADD_SELECTED_LABEL = "Add selected profiles…";
 export const MAX_SELECTED = 8;
 
 export const DISCOVERY_HELP =
-  "OMGCode can look for installed toolchains (Rust, C and C++, Java, Python, Perl, Go, Node.js, .NET, and Ruby) in their standard install folders, on your PATH, and in the folders named by JAVA_HOME, GOROOT, and RUSTUP_HOME, and propose a profile for each. It only reads folders and small files the installers wrote. It runs no program and never reads a project's configuration, such as rust-toolchain.toml. Nothing is recorded until you select proposals and confirm them in a system dialog.";
+  "OMGCode can look for installed toolchains (Rust, C and C++, Java, Python, Perl, Go, Node.js, .NET, Ruby, and Git) in their standard install folders, on your PATH, and in the folders named by JAVA_HOME, GOROOT, and RUSTUP_HOME, and propose a profile for each. It only reads folders and small files the installers wrote. It runs no program and never reads a project's configuration, such as rust-toolchain.toml. Nothing is recorded until you select proposals and confirm them in a system dialog.";
 export const DISCOVERY_WORKSPACE_HELP =
   "Choose a workspace to assign the profiles you add to it, so its commands can use them. On Windows each root then says whether that workspace's sandbox can read it, and the add grants the roots it cannot, after the system dialog names each folder. A folder only an administrator can change is named, not granted. A list already shown is generated again for the choice.";
 export const ASSIGN_NOTE = "The profiles you add are also assigned to the chosen workspace.";

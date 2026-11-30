@@ -96,6 +96,9 @@ pub struct CompactionOutcome {
 
 /// Bytes the estimate adds for the label that introduces custom instructions.
 pub const INSTRUCTIONS_LABEL_ESTIMATE: u64 = 64;
+/// Tokens of a model's context kept free for its chat template, beyond the
+/// output reserve. The provider's own request check reserves the same amount.
+pub const TEMPLATE_HEADROOM_TOKENS: u64 = 512;
 
 /// The terms of a conservative input estimate, before they are added.
 ///
@@ -213,12 +216,28 @@ impl ContextBudget {
     pub fn safe_input_budget(self) -> u64 {
         self.context_tokens
             .saturating_sub(u64::from(self.max_output_tokens))
-            .saturating_sub(512)
+            .saturating_sub(TEMPLATE_HEADROOM_TOKENS)
     }
 
     /// Compact when assembled input reaches `min(threshold, safe input)`.
     pub fn trigger(self) -> u64 {
         self.threshold.min(self.safe_input_budget())
+    }
+
+    /// Whether the context size, not the threshold, sets the trigger: the
+    /// safe input budget is below the threshold, so the threshold is never
+    /// reached and compaction starts earlier than the operator asked.
+    pub fn limited_by_context(self) -> bool {
+        self.safe_input_budget() < self.threshold
+    }
+
+    /// The smallest context size at which [`Self::trigger`] is the threshold:
+    /// the threshold plus the output reserve and the template headroom.
+    /// Saturates instead of overflowing.
+    pub fn required_context_tokens(self) -> u64 {
+        self.threshold
+            .saturating_add(u64::from(self.max_output_tokens))
+            .saturating_add(TEMPLATE_HEADROOM_TOKENS)
     }
 
     /// Whether an input-only estimate from [`estimate_history_input_tokens`]
@@ -797,6 +816,54 @@ mod tests {
             max_output_tokens: 1_000,
         };
         assert_eq!(small.trigger(), 109_488);
+    }
+
+    /// The operator's saved values: a 256,000-token context, a 10,240-token
+    /// output reserve, and a 400,000-token threshold. The context sets the
+    /// trigger, and the threshold needs 410,752 tokens of context.
+    #[test]
+    fn a_context_smaller_than_the_threshold_sets_the_trigger_and_says_what_it_needs() {
+        let budget = ContextBudget {
+            threshold: 400_000,
+            context_tokens: 256_000,
+            max_output_tokens: 10_240,
+        };
+        assert_eq!(budget.safe_input_budget(), 245_248);
+        assert_eq!(budget.trigger(), 245_248);
+        assert!(budget.limited_by_context());
+        assert_eq!(budget.required_context_tokens(), 410_752);
+
+        // At the required size the threshold is the trigger, with no slack.
+        let fitted = ContextBudget {
+            context_tokens: budget.required_context_tokens(),
+            ..budget
+        };
+        assert!(!fitted.limited_by_context());
+        assert_eq!(fitted.trigger(), 400_000);
+        // One token less and the context sets the trigger again.
+        let short = ContextBudget {
+            context_tokens: fitted.context_tokens - 1,
+            ..budget
+        };
+        assert!(short.limited_by_context());
+        assert_eq!(short.trigger(), 399_999);
+    }
+
+    #[test]
+    fn the_required_context_saturates_and_a_zero_context_is_limiting() {
+        let huge = ContextBudget {
+            threshold: u64::MAX,
+            context_tokens: 1,
+            max_output_tokens: u32::MAX,
+        };
+        assert_eq!(huge.required_context_tokens(), u64::MAX);
+        let unset = ContextBudget {
+            threshold: 200_000,
+            context_tokens: 0,
+            max_output_tokens: 1_024,
+        };
+        assert_eq!(unset.safe_input_budget(), 0);
+        assert!(unset.limited_by_context());
     }
 
     #[test]

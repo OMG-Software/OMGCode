@@ -6,6 +6,17 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- Version 0.81.0 changes a provider's refusal of a request that outgrew the
+  context size, "local model request exceeds the configured context budget", so
+  that it keeps its `provider` code and
+  message and now adds the input limit, the context size, the output reserve,
+  and, when the context size is below what the threshold needs, the size it
+  needs (ADR-0123). The compaction rule is unchanged: the trigger is still the
+  smaller of the threshold and the safe input budget, and nothing raises the
+  saved context size. A turn can still outgrow its context after preflight, and
+  mid-turn compaction is not built.
+- The **Chat defaults** help text says that the context size must leave room
+  for the composer's compaction threshold (ADR-0123).
 - New workspace registrations allow reads, writes, and all file-write tool
   limits. Execution, host services, task networking, and web fetch start at
   **Ask**. Model tools start off. Existing workspaces retain their saved
@@ -46,6 +57,71 @@ Changes are recorded here before a release version is assigned.
   **Cloud API** groups, sorted by name within each group (ADR-0120).
 - The **Context** tab shows recorded session totals for input tokens, output
   tokens, and both combined (ADR-0121).
+- Version 0.81.0 makes the Terminal tab the operator's own shell (ADR-0124,
+  superseding decision 5 of ADR-0072). **Start terminal** shows a native confirmation that
+  names the program and the workspace folder, then runs Windows PowerShell on
+  Windows, or `$SHELL`, `bash`, or `sh` on Linux, in the open session's
+  workspace folder through a pseudoterminal. It runs as the operator, outside
+  the sandbox that model commands get; no model tool can type into it, and its
+  output is never journaled or sent to a model. Five new `main` commands,
+  `terminal_open`, `terminal_input`, `terminal_resize`, `terminal_ack`, and
+  `terminal_close`, bring the policy to 79 commands (37 in `main`). At most four
+  terminals are open; the tab offers one per session, which keeps running while
+  its tab is hidden. Output is queued in a bounded queue, throttled, and held to
+  1 MiB sent and not acknowledged by the screen, so a screen that falls behind
+  stops the shell instead of growing a queue. Input is sent in order; a longer
+  paste goes in pieces that never split a bracketed paste's end marker, and a
+  refused later piece is followed by that marker so the shell is not left inside
+  the paste, wherever in the queued input a marker falls; a refused marker is
+  offered again, other input is refused until it is accepted, and a terminal that
+  never takes it is closed with a reason.
+  Closing hangs the terminal up (SIGHUP to
+  the shell's process group on Unix) and then ends the shell and its process
+  group; closing the application does this to every terminal, refuses new ones,
+  and waits, through a lock with no deadline, for a start under way, so its shell
+  is closed too; a start that fails after its shell started waits, for at most a
+  second, until that shell is confirmed gone, and so does one that cannot get a
+  thread to wait for the shell; a shell that is still unconfirmed then is reaped
+  by a thread and counted, and shutdown waits for the count and reports what
+  remains, including a shell whose end could not be confirmed, as
+  `shells_still_running`. A closing terminal keeps counting and stays where
+  shutdown looks until its shell has ended; on Unix a shell is signalled only
+  while it has not been reaped; a folder that goes away during the confirmation
+  starts nothing; shutdown asks every chat turn to stop before it closes
+  terminals; a failed start ends its terminal without dropping the master side,
+  and a shell it could not confirm gone still holds one of the four places; a
+  timeout on waiting for the screen ends only a wait for room; every close waits
+  for the shell to be seen to end after the
+  kill; shutdown leaves terminals listed while it closes them and forgets only
+  those whose shells are known to be gone; a terminal whose output has ended but
+  whose shell lives still holds its place; and a screen that has not acknowledged
+  anything for five seconds after the shell has ended, or output that is still
+  arriving ten seconds after it, no longer holds the terminal's place. A webview that goes away ends its shell, and a terminal whose
+  shell has ended, either way, closes its input so its writer thread ends and
+  takes no more input. The webview
+  draws the screen from `@xterm/headless` (the parser and buffer only) and its
+  own inert rows, because the full `@xterm/xterm` needs inline styles that the
+  content security policy refuses. Titles, links, clipboard writes, and mouse
+  modes in the output are ignored; there is no mouse reporting. New
+  dependencies: `portable-pty` 0.9.0 and `@xterm/headless` 6.0.0. Tested against
+  a real PowerShell through ConPTY on Windows and a real shell on Ubuntu 24.04
+  under WSL, and in jsdom and the browser mock. Not observed: a terminal in the
+  running desktop application, and a Linux desktop session.
+- Version 0.81.0 also has toolchain discovery propose a **Git** profile
+  (ADR-0122). On Windows it finds
+  Git for Windows, a per-user installation, and any folder with `cmd\git.exe`
+  that `PATH` leads to; on Linux, `/usr`, `/usr/local`, and a `git` on `PATH`.
+  It roots the installation, puts `cmd` on `PATH` on Windows, sets
+  `GIT_TERMINAL_PROMPT=0`, and is marked not qualified, since no confined run was
+  made with it. Runs are offline, so `clone`, `fetch`, `pull`, and `push` fail.
+- Version 0.81.0 also has the **Context** tab show the saved compaction
+  threshold and, when the saved context size is what holds the trigger below
+  it, a note with the trigger, the
+  threshold, and the context size that would let the threshold apply
+  (ADR-0123). With a 256,000-token context, a 10,240-token output reserve, and
+  a 400,000-token threshold the trigger is 245,248 and the threshold needs
+  410,752. `session_context_breakdown` gains `compact_threshold` and
+  `context_needed_for_threshold`.
 
 - Version 0.80.0 lets an operator grant a workspace folders outside it
   (ADR-0118, amending ADR-0063, ADR-0070, and ADR-0107). A granted folder

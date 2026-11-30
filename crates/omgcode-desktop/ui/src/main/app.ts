@@ -14,7 +14,7 @@ import { createProcessesTab } from "./processes_tab";
 import { createSidePanel } from "./side_panel";
 import { createSidebar } from "./sidebar";
 import { createStatusFooter } from "./status_footer";
-import { terminalTab } from "./terminal_panel";
+import { createTerminalTab } from "./terminal_panel";
 import { createWebTab } from "./web_tab";
 
 export const APPROVALS_POLL_MS = 3000;
@@ -98,6 +98,7 @@ export function startMain(root: HTMLElement): MainApp {
   // The right-hand panel's tabs (ADR-0072, ADR-0083, ADR-0085 to ADR-0087, ADR-0098). One entry adds one
   // tab. The session views read only while their tab is visible.
   const files = createFilesTab();
+  const terminal = createTerminalTab();
   const sessionTabs = [
     panelTab({ id: "git", label: "Git", icon: "gitStatus" }, createGitTab()),
     panelTab({ id: "processes", label: "Processes", icon: "processes" }, createProcessesTab()),
@@ -106,12 +107,13 @@ export function startMain(root: HTMLElement): MainApp {
   ];
   function showSession(sessionId: string): void {
     files.setSession(sessionId);
+    terminal.setSession(sessionId);
     for (const tab of sessionTabs) {
       tab.setSession(sessionId);
     }
   }
   const sidePanel = createSidePanel(
-    [terminalTab(), files, ...sessionTabs],
+    [terminal, files, ...sessionTabs],
     {
       onCollapse: () => layout.right.setCollapsed(true),
       onExpand: () => layout.right.setCollapsed(false),
@@ -156,6 +158,7 @@ export function startMain(root: HTMLElement): MainApp {
       for (const tab of sessionTabs) {
         tab.dispose();
       }
+      terminal.dispose();
       sidebar.dispose();
       footer.dispose();
       connection.dispose();

@@ -688,6 +688,145 @@ fn linux_go_perl_ruby_and_dotnet_are_found_in_their_standard_places() {
     );
 }
 
+#[test]
+fn windows_git_roots_its_whole_install_and_puts_only_cmd_on_the_path() {
+    let tree = Tree::new();
+    let host = tree.windows();
+    tree.file("Program Files/Git/cmd/git.exe");
+    tree.file("Program Files/Git/mingw64/bin/git.exe");
+    tree.text(
+        "Program Files/Git/ReleaseNotes.html",
+        "<h1>Git for Windows v2.52.0 Release Notes</h1>",
+    );
+    let proposals = discover(&host);
+    assert_eq!(of_family(&proposals, ToolchainFamily::Git), ["git"]);
+    let git = named(&proposals, "git");
+    assert_eq!(git.version(), Some("2.52.0"));
+    assert_eq!(
+        git.read_only_roots(),
+        [
+            tree.path("Program Files/Git"),
+            tree.path("Windows/System32")
+        ]
+    );
+    assert_eq!(git.path_entries()[0], tree.path("Program Files/Git/cmd"));
+    assert_eq!(variable_names(git), ["GIT_TERMINAL_PROMPT"]);
+    assert_eq!(variable(git, "GIT_TERMINAL_PROMPT"), Some("0"));
+    // Git has not passed a confined acceptance run, and runs have no network.
+    assert!(git.notes().contains(&ProposalNote::NotQualified));
+    assert!(git.notes().contains(&ProposalNote::GitRemotes));
+}
+
+#[test]
+fn windows_git_is_found_per_user_and_through_a_path_entry_at_any_depth() {
+    let tree = Tree::new();
+    tree.file("Users/operator/AppData/Local/Programs/Git/cmd/git.exe");
+    // A portable Git that only `PATH` leads to, through its `mingw64\bin`.
+    tree.file("Tools/PortableGit/cmd/git.exe");
+    let portable = tree.dir("Tools/PortableGit/mingw64/bin");
+    tree.file("Tools/PortableGit/mingw64/bin/git.exe");
+    // A `git.exe` that belongs to no installation with a `cmd` launcher.
+    let stray = tree.dir("Tools/Stray");
+    tree.file("Tools/Stray/git.exe");
+    let host = tree.windows().with_search_path(vec![portable, stray]);
+    let proposals = discover(&host);
+    assert_eq!(
+        of_family(&proposals, ToolchainFamily::Git),
+        ["git", "git-2"]
+    );
+    assert_eq!(
+        named(&proposals, "git").read_only_roots()[0],
+        tree.path("Users/operator/AppData/Local/Programs/Git")
+    );
+    let portable = named(&proposals, "git-2");
+    assert_eq!(portable.version(), None);
+    assert_eq!(
+        portable.read_only_roots()[0],
+        tree.path("Tools/PortableGit")
+    );
+    assert_eq!(
+        portable.path_entries()[0],
+        tree.path("Tools/PortableGit/cmd")
+    );
+}
+
+#[test]
+fn linux_git_roots_its_prefix() {
+    let tree = Tree::new();
+    tree.file("usr/bin/git");
+    // Not a standard location, and nothing on `PATH` leads here.
+    tree.file("opt/git/bin/git");
+    let proposals = discover(&tree.linux());
+    assert_eq!(of_family(&proposals, ToolchainFamily::Git), ["git"]);
+    let git = named(&proposals, "git");
+    assert_eq!(git.version(), None);
+    assert_eq!(git.read_only_roots(), [tree.path("usr")]);
+    assert_eq!(git.path_entries(), [tree.path("usr/bin")]);
+    assert_eq!(variable(git, "GIT_TERMINAL_PROMPT"), Some("0"));
+}
+
+/// `PATH` entries are resolved with `canonicalize`, which gives a Windows host
+/// verbatim paths, so this Linux layout runs on Unix hosts only.
+#[cfg(unix)]
+#[test]
+fn a_linux_path_git_adds_its_own_prefix() {
+    let tree = Tree::new();
+    tree.file("usr/bin/git");
+    tree.file("opt/git/bin/git");
+    let host = tree
+        .linux()
+        .with_search_path(vec![tree.path("opt/git/bin")]);
+    let proposals = discover(&host);
+    assert_eq!(
+        of_family(&proposals, ToolchainFamily::Git),
+        ["git", "git-2"]
+    );
+    let other = named(&proposals, "git-2");
+    assert_eq!(
+        other.read_only_roots(),
+        [tree.path("opt/git"), tree.path("usr")]
+    );
+    assert_eq!(other.path_entries()[0], tree.path("opt/git/bin"));
+}
+
+/// The folder holding `git` on `PATH` need not be called `bin`: the proposal
+/// keeps that folder, so its `PATH` entry exists, and roots its parent.
+#[cfg(unix)]
+#[test]
+fn a_linux_path_git_in_a_folder_not_called_bin_keeps_that_folder() {
+    let tree = Tree::new();
+    tree.file("opt/git/tools/git");
+    let host = tree
+        .linux()
+        .with_search_path(vec![tree.path("opt/git/tools")]);
+    let proposals = discover(&host);
+    assert_eq!(of_family(&proposals, ToolchainFamily::Git), ["git"]);
+    let git = named(&proposals, "git");
+    assert_eq!(
+        git.read_only_roots(),
+        [tree.path("opt/git"), tree.path("usr")]
+    );
+    assert_eq!(git.path_entries()[0], tree.path("opt/git/tools"));
+    assert!(git.path_entries()[0].is_dir(), "a folder that exists");
+    assert!(
+        !git.path_entries().contains(&tree.path("opt/git/bin")),
+        "no entry invented from the prefix"
+    );
+}
+
+#[test]
+fn a_git_without_a_launcher_or_a_bin_is_not_proposed() {
+    let tree = Tree::new();
+    let host = tree.windows();
+    // Only `bin\git.exe`, no `cmd` launcher: not a layout this detector knows.
+    tree.file("Program Files/Git/bin/git.exe");
+    assert!(of_family(&discover(&host), ToolchainFamily::Git).is_empty());
+    let other = Tree::new();
+    let linux = other.linux();
+    other.dir("usr/bin/git");
+    assert!(of_family(&discover(&linux), ToolchainFamily::Git).is_empty());
+}
+
 /// A host with every family installed, for the invariants below.
 fn everything() -> (Tree, Vec<ToolchainProposal>) {
     let tree = Tree::new();
@@ -707,6 +846,7 @@ fn everything() -> (Tree, Vec<ToolchainProposal>) {
     tree.dir("Program Files/dotnet/shared");
     tree.file("Ruby33-x64/bin/ruby.exe");
     tree.dir("Ruby33-x64/lib/ruby");
+    tree.file("Program Files/Git/cmd/git.exe");
     let proposals = discover(&host);
     (tree, proposals)
 }
@@ -724,6 +864,7 @@ fn every_family_has_a_detector_and_a_proposal_on_a_full_host() {
         ToolchainFamily::Node,
         ToolchainFamily::DotNet,
         ToolchainFamily::Ruby,
+        ToolchainFamily::Git,
     ] {
         assert!(
             !of_family(&proposals, family).is_empty(),
@@ -734,7 +875,8 @@ fn every_family_has_a_detector_and_a_proposal_on_a_full_host() {
     assert_eq!(
         names(&proposals),
         [
-            "rust", "msvc", "clang", "java", "python", "perl", "go", "node", "dotnet", "ruby"
+            "rust", "msvc", "clang", "java", "python", "perl", "go", "node", "dotnet", "ruby",
+            "git"
         ]
     );
 }
