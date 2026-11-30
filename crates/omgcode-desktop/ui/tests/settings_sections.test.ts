@@ -1517,6 +1517,21 @@ describe("toolchain profiles on the workspace page (ADR-0107)", () => {
     expect(ipc.callsTo("settings_unassign_toolchain_profile")).toHaveLength(0);
   });
 
+  it("says None for a profile that records no read-only root and no PATH entry", async () => {
+    await start(() =>
+      overview({
+        toolchain_profiles: [
+          { ...toolchain("bare", "linux"), read_only_roots: [], path_entries: [] },
+        ],
+      }),
+    );
+    buttonByLabel(root, "About bare").click();
+    const help = root.querySelector<HTMLElement>(".workspace-profile .perm-help");
+    expect(
+      Array.from(help?.querySelectorAll("dt, dd") ?? [], (entry) => entry.textContent),
+    ).toEqual(["Read-only roots", "None", "PATH entries", "None"]);
+  });
+
   it("asks Rust to assign or unassign with the revision, the workspace, and the name only", async () => {
     await start(
       () =>

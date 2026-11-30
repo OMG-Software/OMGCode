@@ -67,6 +67,9 @@ const CHAT_DURATION_MS = 2000;
 const MOCK_REPLY_PIECES = ["This ", "is a ", "mock ", "reply."];
 const TOKEN_LIFETIME_MS = 120_000;
 const MOCK_ENDPOINT = "http://127.0.0.1:1234/v1";
+/** Core's `stale_revision` text, which a setup whose provider changed is refused with. */
+const STALE_PROFILE_MESSAGE =
+  "The settings changed since this window read them. Review the current values and try again.";
 /** A mock session's record that follows the global default (a model chosen, no provider). */
 const FOLLOW = Symbol("follow");
 /** The models and efforts Rust offers for a Claude Code connection (ADR-0111). */
@@ -944,6 +947,10 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           if (sessionSetup === null || sessionSetup.result.setup_id !== target.setup_id) {
             fail("invalid_request", "Provider setup expired. Choose the provider again.");
           }
+          // Core inspects the provider again before it lists models again.
+          if (!setupProfileCurrent(sessionSetup.choices)) {
+            fail("stale_revision", STALE_PROFILE_MESSAGE);
+          }
           setupCount += 1;
           sessionSetup.result.setup_id = `mock-setup-${setupCount}`;
           return clone(sessionSetup.result);
@@ -1002,8 +1009,15 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           if (effort !== null && !sessionSetup.result.reasoning_efforts.includes(effort)) {
             fail("invalid_request", "This connection does not take that reasoning effort.");
           }
-          sessionChoices.set(id, { ...sessionSetup.choices, model: selected.model, effort });
+          // Core takes the setup first, then inspects the provider again (`take_session_setup`), so
+          // a profile removed or replaced since the setup refuses the create and the operator
+          // has to choose the provider again.
+          const prepared = sessionSetup;
           sessionSetup = null;
+          if (!setupProfileCurrent(prepared.choices)) {
+            fail("stale_revision", STALE_PROFILE_MESSAGE);
+          }
+          sessionChoices.set(id, { ...prepared.choices, model: selected.model, effort });
         }
         const created: FixtureSession = {
           summary: {
@@ -2121,6 +2135,23 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       !sessionSelectable(profile) ||
       sessionEndpoint(profile) !== choice.endpoint ||
       (isProgramKind(profile.kind) && identityOf(profile) !== choice.profileId)
+    );
+  }
+
+  /**
+   * Whether a prepared setup's named profile is still the one the setup confirmed: present, still
+   * selectable, and the same recorded object (a profile removed and added again is another
+   * identity). Follow and the default endpoint name no profile, so nothing is re-checked.
+   */
+  function setupProfileCurrent(choices: SessionChoice): boolean {
+    if (typeof choices.profile !== "string") {
+      return true;
+    }
+    const profile = settings.provider_profiles.find((each) => each.name === choices.profile);
+    return (
+      profile !== undefined &&
+      sessionSelectable(profile) &&
+      identityOf(profile) === choices.profileId
     );
   }
 

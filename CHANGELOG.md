@@ -14,6 +14,13 @@ Changes are recorded here before a release version is assigned.
   toolchain root per line. **Host services** precedes **Task network**. The
   permissions controls label `prompt` as **Ask**.
 - Tool-call groups use narrower, darker cards. Chat dividers are subtler.
+- The development mock backend re-checks a named provider profile when a
+  session is created or a setup is refreshed, as core's `take_session_setup`
+  does. A profile removed, added again under the same name, or no longer
+  selectable since the setup is refused with `stale_revision`, and creating
+  consumes the setup. Mock-only; no shipped behaviour changes. New tests cover
+  the mock's session setup and creation, the **New session** dialog's refresh,
+  failure, and cancel paths, and the Context tab's totals.
 
 - Version 0.77.0 applies a workspace's preference changes in the `settings`
   window without a native confirmation (ADR-0115, amending ADR-0060 and
