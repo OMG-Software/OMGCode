@@ -406,6 +406,7 @@ describe("terminal tab with a running shell", () => {
     await settle();
     tab.onVisible?.(true);
     await until(() => screen(tab.content).includes("before while hidden"), "the screen");
+    expect(screen(tab.content)).toContain("before while hidden");
   });
 
   it("says so when the shell does not take some input", async () => {
@@ -414,6 +415,7 @@ describe("terminal tab with a running shell", () => {
     await until(() => inputs.length === 1, "the call");
     gates[0]?.reject({ code: "invalid_request", message: "full" });
     await until(() => text(tab.content).includes(TERMINAL_INPUT_REFUSED), "the notice");
+    expect(tab.content.querySelector(".terminal-status")?.textContent).toBe(TERMINAL_INPUT_REFUSED);
   });
 
   it("ignores events that are not well formed", async () => {

@@ -55,10 +55,10 @@ function clamp(value: number, low: number, high: number): number {
  */
 export function createTerminalView(
   handlers: TerminalViewHandlers,
-  initial: { cols: number; rows: number } = { cols: DEFAULT_COLS, rows: DEFAULT_ROWS },
+  initial?: { cols: number; rows: number },
 ): TerminalView {
-  let cols = initial.cols;
-  let rows = initial.rows;
+  let cols = initial?.cols ?? DEFAULT_COLS;
+  let rows = initial?.rows ?? DEFAULT_ROWS;
   let active = false;
   let disposed = false;
   let paintTimer: ReturnType<typeof setTimeout> | null = null;

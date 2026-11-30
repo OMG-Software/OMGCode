@@ -349,11 +349,10 @@ impl Shared {
                 .and_then(rustix::process::Pid::from_raw)
             {
                 // A group with no member left is the goal, so a refusal carries
-                // nothing to act on; the direct kill below still follows.
-                drop(rustix::process::kill_process_group(
-                    group,
-                    rustix::process::Signal::KILL,
-                ));
+                // nothing to act on; the direct kill below still follows. The
+                // result is `Copy`, which `drop` would not consume, so it is
+                // discarded by name.
+                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
             }
         }
         // Likewise: a shell that already ended is the goal.
