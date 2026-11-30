@@ -35,6 +35,7 @@ import type {
   SessionWebAudit,
   SettingsOverview,
   SnippetPart,
+  TerminalOpened,
   ToolchainDiscovery,
   ToolchainProfileView,
   ToolchainProposalView,
@@ -430,6 +431,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
   const chats = new Map<string, ChatRecord>();
   const tokens = new Map<string, { id: string; expires: number }>();
   let subscriber: Subscriber | null = null;
+  /** The mock's terminals: a fake shell that runs nothing (ADR-0124). */
+  const terminals = new Map<string, { sink: Subscriber; line: string }>();
   /** The saved chat defaults, as Rust keeps them in one file; `null` until something is saved. */
   let savedPreferences: MockPreferences | null = null;
   let nextSkillFolder = 0;
@@ -541,6 +544,64 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       clearTimeout(timer);
     }
     record.deltaTimers = [];
+  }
+
+  /** Pushes text from the fake shell as the base64 of its bytes, as Rust does. */
+  function terminalSay(id: string, text: string): void {
+    const sink = terminals.get(id)?.sink;
+    if (sink === undefined) {
+      return;
+    }
+    const bytes = new TextEncoder().encode(text);
+    sink.onmessage({
+      kind: "output",
+      terminal_id: id,
+      data: btoa(String.fromCharCode(...bytes)),
+    });
+  }
+
+  function terminalOpen(args: Record<string, unknown>): TerminalOpened {
+    const sink = args.on_event;
+    const sessionId = str(args, "session_id");
+    session(sessionId);
+    if (!isSubscriber(sink)) {
+      fail("invalid_argument", "Missing on_event.");
+    }
+    if (terminals.size >= 4) {
+      fail("invalid_request", "4 terminals are open. Close one to start another.");
+    }
+    const id = `00000000-0000-4000-8000-${String(terminals.size + 1).padStart(12, "0")}`;
+    terminals.set(id, { sink, line: "" });
+    // Like Rust, output is pushed after the command has resolved.
+    void Promise.resolve().then(() =>
+      terminalSay(id, "mock shell: it echoes what you type and runs nothing.\r\n$ "),
+    );
+    return { terminal_id: id, shell: "mock-shell", folder: "/mock/workspace" };
+  }
+
+  function terminalInput(args: Record<string, unknown>): null {
+    const id = str(args, "terminal_id");
+    const shell = terminals.get(id) ?? fail("not_found", "The terminal was not found.");
+    for (const character of str(args, "data")) {
+      if (character === "\r") {
+        const line = shell.line;
+        shell.line = "";
+        if (line === "exit") {
+          shell.sink.onmessage({ kind: "exited", terminal_id: id, code: 0 });
+          return null;
+        }
+        terminalSay(id, `\r\nmock: ${line}\r\n$ `);
+      } else if (character === "\x7f") {
+        if (shell.line !== "") {
+          shell.line = shell.line.slice(0, -1);
+          terminalSay(id, "\b \b");
+        }
+      } else if (character >= " ") {
+        shell.line += character;
+        terminalSay(id, character);
+      }
+    }
+    return null;
   }
 
   function subscribe(value: unknown): null {
@@ -1088,6 +1149,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           estimated_input_tokens: parts.reduce((total, one) => total + one.tokens, 0),
           max_output_tokens: 1024,
           effective_trigger: 60_000,
+          compact_threshold: 60_000,
+          context_needed_for_threshold: null,
           context_tokens: 128_000,
           auto_compaction: true,
           estimate_scope: "pre_turn_conservative",
@@ -1994,6 +2057,16 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       }
       case "chat_subscribe":
         return subscribe(args.on_event);
+      case "terminal_open":
+        return terminalOpen(args);
+      case "terminal_input":
+        return terminalInput(args);
+      case "terminal_resize":
+        str(args, "terminal_id");
+        return null;
+      case "terminal_close":
+        terminals.delete(str(args, "terminal_id"));
+        return null;
       case "chat_cancel":
         return chatCancel(str(args, "session_id"));
       case "approvals_summary":

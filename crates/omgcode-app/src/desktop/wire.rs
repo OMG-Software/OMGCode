@@ -1450,6 +1450,14 @@ pub struct ContextBreakdown {
     /// The estimate at which compaction triggers. Without a known capacity it
     /// is the saved threshold alone.
     pub effective_trigger: u64,
+    /// The saved compaction threshold. `effective_trigger` is below it only
+    /// when the saved context size leaves less input room than the threshold.
+    pub compact_threshold: u64,
+    /// Set only when the saved context size, not the threshold, keeps
+    /// `effective_trigger` below the threshold: the smallest context size at
+    /// which the trigger would be the threshold. `null` when the threshold
+    /// applies, and when no context size is saved.
+    pub context_needed_for_threshold: Option<u64>,
     /// The saved context capacity; `null` when none is saved.
     pub context_tokens: Option<u64>,
     /// Whether compaction before a turn is on.

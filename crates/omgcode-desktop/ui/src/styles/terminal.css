@@ -1,0 +1,164 @@
+/*
+ * Terminal tab (ADR-0124). The screen is rows of text nodes and spans whose classes come from
+ * terminal_palette.css and the `t-*` rules below. No inline style is used. The theme colors are
+ * variables, so the palette classes and the cursor share them.
+ */
+.terminal-tab {
+  --term-bg: #0c0c0c;
+  --term-fg: #e6e6e6;
+  --term-cursor: var(--accent-fg);
+  --term-0: #2e3436;
+  --term-1: #cc4444;
+  --term-2: #4eae6a;
+  --term-3: #c4a000;
+  --term-4: #5c8de0;
+  --term-5: #b06fc0;
+  --term-6: #3fb5b5;
+  --term-7: #d3d7cf;
+  --term-8: #6b7280;
+  --term-9: #ff6b6b;
+  --term-10: #62d394;
+  --term-11: #f2c94c;
+  --term-12: #7aa7ff;
+  --term-13: #d68cff;
+  --term-14: #5fd6d6;
+  --term-15: #ffffff;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  height: 100%;
+  min-height: 260px;
+}
+
+.terminal-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.terminal-start {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 var(--gap) var(--gap);
+}
+
+.terminal-start .terminal-empty {
+  padding: var(--gap) 0 0;
+}
+
+.terminal-notice {
+  margin: 0;
+  color: var(--warn);
+  font-size: 12px;
+}
+
+.terminal-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.terminal-where {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.terminal-status {
+  color: var(--warn);
+}
+
+.term-view {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 4px 6px;
+  background: var(--term-bg);
+}
+
+.term-surface {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--term-fg);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.term-row {
+  height: 1.25em;
+  white-space: pre;
+}
+
+/* The probe is one line of forty cells, measured to find how many cells fit. */
+.term-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  visibility: hidden;
+  white-space: pre;
+  pointer-events: none;
+}
+
+/* The page's text field that takes the keys. It is off screen and holds no text. */
+.term-input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+}
+
+.t-bold {
+  font-weight: 700;
+}
+
+.t-dim {
+  opacity: 0.6;
+}
+
+.t-italic {
+  font-style: italic;
+}
+
+.t-underline {
+  text-decoration: underline;
+}
+
+.t-strike {
+  text-decoration: line-through;
+}
+
+.t-hidden {
+  color: transparent;
+}
+
+.t-cursor {
+  background-color: var(--term-cursor);
+  color: var(--term-bg);
+}
+
+.term-view:not(:focus-within) .t-cursor {
+  background-color: transparent;
+  outline: 1px solid var(--term-cursor);
+  outline-offset: -1px;
+  color: inherit;
+}

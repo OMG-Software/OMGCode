@@ -10,13 +10,20 @@ description = "Front-end-neutral application services shared by the OMGCode CLI 
 [dependencies]
 omgcode-core = { path = "../omgcode-core" }
 omgcode-platform = { path = "../omgcode-platform" }
+base64.workspace = true
 directories.workspace = true
+# The operator's terminal (ADR-0124).
+portable-pty.workspace = true
 zeroize.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 time.workspace = true
 uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# A safe process-group signal, so closing a terminal ends the shell's group.
+rustix.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

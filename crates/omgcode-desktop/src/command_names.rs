@@ -78,4 +78,8 @@ pub const COMMAND_NAMES: &[&str] = &[
     "settings_add_claude_code",
     "settings_grant_claude_code",
     "settings_revoke_claude_code",
+    "terminal_open",
+    "terminal_input",
+    "terminal_resize",
+    "terminal_close",
 ];

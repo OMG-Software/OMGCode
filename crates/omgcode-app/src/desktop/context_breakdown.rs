@@ -132,6 +132,9 @@ impl DesktopService {
             context_tokens: settings.context_tokens,
             max_output_tokens: settings.max_output_tokens,
         };
+        // Without a saved capacity the safe input budget is unknown, so only
+        // the threshold applies and nothing limits it.
+        let context_limits = settings.context_tokens > 0 && budget.limited_by_context();
         Ok(ContextBreakdown {
             session_id,
             parts: part_list(
@@ -142,13 +145,13 @@ impl DesktopService {
             ),
             estimated_input_tokens: parts.total,
             max_output_tokens: settings.max_output_tokens,
-            // Without a saved capacity the safe input budget is unknown, so
-            // only the threshold applies.
             effective_trigger: if settings.context_tokens == 0 {
                 settings.compact_threshold
             } else {
                 budget.trigger()
             },
+            compact_threshold: settings.compact_threshold,
+            context_needed_for_threshold: context_limits.then(|| budget.required_context_tokens()),
             context_tokens: (settings.context_tokens > 0).then_some(settings.context_tokens),
             auto_compaction: settings.auto_compact,
             estimate_scope: ESTIMATE_SCOPE,

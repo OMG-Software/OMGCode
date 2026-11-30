@@ -44,6 +44,13 @@ authorization. See
   registered identifier, and approvals by identifier, and resolve any path in
   Rust from trusted state. Never return a journal path, the data root, or a
   token to a webview.
+- A desktop terminal starts the operator's shell, so it runs outside every
+  sandbox. Start one only after a native confirmation that names the program
+  and the folder, take both from Rust and never from the webview, let only the
+  `main` window call it, give no model tool a path to it, and keep its output
+  out of journals, model context, and logs. Render its output as inert text
+  and parse and ignore its titles, links, clipboard writes, and mouse modes
+  (ADR-0124).
 - Decide an approval only from the window that renders no transcript content,
   and only with a single-use review token that core issued for an `exact`
   binding between the approval and a recorded request. Show request fields next

@@ -14,7 +14,7 @@ use super::skills::LoadedSkillSummary;
 use super::stream::StreamSink;
 use super::tools::CANCELLED_MESSAGE;
 use super::{ChatHooks, Turn};
-use crate::context::ContextMeter;
+use crate::context::{ContextMeter, explain_context_limit};
 use crate::error::{AppError, ErrorKind};
 use crate::model_client::ModelClient;
 use crate::secrets::redact_known_secret;
@@ -107,7 +107,10 @@ pub(super) fn run(
                         "Provider failed and failure could not be recorded",
                     )
                 })?;
-            return Err(AppError::provider(error));
+            return Err(explain_context_limit(
+                AppError::provider(error),
+                turn.settings,
+            ));
         }
     };
     reply.content = redact_known_secret(&reply.content, token);

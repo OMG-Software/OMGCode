@@ -29,8 +29,12 @@ turn's timeout defaults to 300 seconds
 ([ADR-0112](docs/adr/0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md),
 [ADR-0116](docs/adr/0116-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md)).
 Session rows are one line with the time since the last update. The right-hand
-panel's tabs read only while visible: a Terminal note that starts no shell and
-runs no command; a Files tree of names and kinds only
+panel's tabs: a Terminal that runs the operator's own shell in the session's
+workspace folder, PowerShell on Windows and `$SHELL`, `bash`, or `sh` on Linux,
+through a pseudoterminal. Starting one needs a native confirmation, it runs as
+the operator and outside the sandbox, and no model tool can type into it or read
+it ([ADR-0124](docs/adr/0124-add-an-operator-terminal-to-the-desktop-terminal-tab.md)).
+The other tabs read only while visible: a Files tree of names and kinds only
 ([ADR-0083](docs/adr/0083-show-a-names-only-workspace-file-tree-in-the-right-panel.md));
 a Git branch and changed-path list read in process with `gix`, which applies
 no repository configuration and runs no program or hook
@@ -40,8 +44,11 @@ the session's model command-tool calls, read-only
 the session's web fetches and every model action after its first fetched web
 content, read-only (ADR-0098);
 and a per-part estimate of the next turn's context with recorded token totals
+that says why the compaction trigger is below the saved threshold when the
+context size is the cause
 ([ADR-0087](docs/adr/0087-show-a-per-part-context-estimate-for-the-open-session.md),
-[ADR-0121](docs/adr/0121-show-recorded-session-token-usage.md)).
+[ADR-0121](docs/adr/0121-show-recorded-session-token-usage.md),
+[ADR-0123](docs/adr/0123-explain-a-compaction-trigger-that-the-context-size-holds-down.md)).
 A reply is labelled with the model from its turn's request manifest and can be
 copied as Markdown, as plain text, or as a PNG repainted on a canvas, through
 the clipboard only, with icon buttons named in their tooltips
@@ -303,7 +310,7 @@ A read-write container grant uses the workspace's recorded folder and opens
 no folder dialog; core still checks that folder's identity
 ([ADR-0104](docs/adr/0104-grant-the-workspace-folder-read-write-without-a-folder-dialog.md)).
 It also proposes toolchain profiles for the installed Rust, C and C++, Java,
-Python, Perl, Go, Node.js, .NET, and Ruby toolchains from a core service that
+Python, Perl, Go, Node.js, .NET, Ruby, and Git toolchains from a core service that
 reads install folders, the operator's `PATH`, and installer-written files,
 runs no program, and never reads repository configuration such as
 `rust-toolchain.toml`. The operator selects
@@ -312,11 +319,15 @@ core add call on every platform. With a workspace chosen, the same
 confirmation also assigns the profiles to it and, on Windows, grants its
 container the folders they need that this account can change; discovery
 itself grants nothing
-([ADR-0103](docs/adr/0103-generate-toolchain-profiles-from-installed-toolchains.md), ADR-0107).
+([ADR-0103](docs/adr/0103-generate-toolchain-profiles-from-installed-toolchains.md), ADR-0107,
+[ADR-0122](docs/adr/0122-add-git-to-the-generated-toolchain-profiles.md)). The Git
+profile has not passed a confined acceptance run.
 Other credentials, apart from ChatGPT sign-in and sign-out, still change, and packages are fetched and programs run,
 apart from a Claude Code turn's `claude` and the sign-in a Claude Code Add
-starts, only through the trusted CLI. The desktop shell has no working terminal, diff
-view, installer, or recovery interface. CI publishes unsigned archives of the newest tested merge to
+starts, only through the trusted CLI, and the operator's own terminal in the desktop. The
+desktop shell has no diff view, installer, or recovery interface. Its terminal has run only
+through Rust tests against a real shell on Windows and Linux and in the browser mock, not in
+the running desktop application. CI publishes unsigned archives of the newest tested merge to
 `main` under the rolling `latest` tag ([ADR-0052](docs/adr/0052-publish-rolling-testing-builds-from-main.md)). Most other planned features are not
 implemented.
 The core validates replacement records and can prepare protected checkpoints on

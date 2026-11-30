@@ -38,6 +38,10 @@
     "allow-chat-models",
     "allow-session-context-breakdown",
     "allow-session-processes",
-    "allow-session-web-audit"
+    "allow-session-web-audit",
+    "allow-terminal-open",
+    "allow-terminal-input",
+    "allow-terminal-resize",
+    "allow-terminal-close"
   ]
 }

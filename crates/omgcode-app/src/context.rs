@@ -9,7 +9,7 @@ use std::path::Path;
 
 use omgcode_core::context::{
     COMPACTION_INSTRUCTIONS, CompactionLimits, CompactionOutcome, ContextBudget, ContextError,
-    MAX_SUMMARY_BYTES, SummaryReply, compact,
+    MAX_SUMMARY_BYTES, SummaryReply, TEMPLATE_HEADROOM_TOKENS, compact,
 };
 use omgcode_core::prompt::{self, ConversationMessage};
 use omgcode_core::provider::ProviderError;
@@ -17,6 +17,7 @@ use omgcode_core::session::SessionJournal;
 use omgcode_core::turn::{CancelToken, saved_result_folders};
 use serde::Serialize;
 
+use crate::ChatSettings;
 use crate::error::{AppError, ErrorKind};
 use crate::model_client::ModelClient;
 use crate::secrets::redact_known_secret;
@@ -29,6 +30,45 @@ const MAX_SUMMARY_OUTPUT_TOKENS: u64 = 2048;
 /// at most 2048 tokens and at least one.
 pub fn summary_output_tokens(context_tokens: u64) -> u32 {
     u32::try_from((context_tokens / 4).clamp(1, MAX_SUMMARY_OUTPUT_TOKENS)).unwrap_or(1)
+}
+
+/// Say what limits a request's input when the provider refused it for outgrowing
+/// the context size, and how to allow more.
+///
+/// A turn passes the pre-turn trigger and can still grow, because tool results
+/// join the history before the next model request and nothing compacts
+/// mid-turn. The provider then refuses a request whose estimate exceeds the
+/// context size. Its own message, "exceeds the configured context budget",
+/// names no number and no way out. `error` is returned unchanged unless it is
+/// that refusal. The note carries only the saved budgets, never turn content.
+pub(crate) fn explain_context_limit(error: AppError, settings: &ChatSettings) -> AppError {
+    if error != AppError::provider(ProviderError::ContextLimit) {
+        return error;
+    }
+    error.with_note(&context_limit_note(ContextBudget {
+        threshold: settings.compact_threshold,
+        context_tokens: settings.context_tokens,
+        max_output_tokens: settings.max_output_tokens,
+    }))
+}
+
+/// The text of [`explain_context_limit`]'s note for `budget`.
+fn context_limit_note(budget: ContextBudget) -> String {
+    let mut note = format!(
+        "input is limited to {} tokens: the {}-token context size less a {}-token output reserve and {} tokens of headroom. Compact the session, or raise the context size",
+        budget.safe_input_budget(),
+        budget.context_tokens,
+        budget.max_output_tokens,
+        TEMPLATE_HEADROOM_TOKENS,
+    );
+    if budget.limited_by_context() {
+        note.push_str(&format!(
+            " to at least {} so that the {}-token compaction threshold can be reached",
+            budget.required_context_tokens(),
+            budget.threshold,
+        ));
+    }
+    note
 }
 
 /// Compact the active context with the selected model connection.
@@ -260,6 +300,60 @@ mod tests {
             &cancel,
         );
         assert_eq!(other.code(), ErrorKind::Context.code());
+    }
+
+    fn settings(context_tokens: u64, compact_threshold: u64) -> ChatSettings {
+        let mut settings = ChatSettings::new("http://127.0.0.1:1/v1", "model", context_tokens);
+        settings.max_output_tokens = 10_240;
+        settings.compact_threshold = compact_threshold;
+        settings
+    }
+
+    /// The operator's saved values: the refusal names the real limit and the
+    /// context size that would let the threshold apply.
+    #[test]
+    fn a_context_refusal_names_the_limit_and_the_size_the_threshold_needs() {
+        let error = explain_context_limit(
+            AppError::provider(ProviderError::ContextLimit),
+            &settings(256_000, 400_000),
+        );
+        assert_eq!(error.kind(), ErrorKind::Provider);
+        assert_eq!(error.code(), "provider");
+        assert_eq!(
+            error.message(),
+            "local model request exceeds the configured context budget (input is limited to 245248 tokens: the 256000-token context size less a 10240-token output reserve and 512 tokens of headroom. Compact the session, or raise the context size to at least 410752 so that the 400000-token compaction threshold can be reached)"
+        );
+    }
+
+    #[test]
+    fn a_context_refusal_with_a_reachable_threshold_only_says_to_compact_or_raise() {
+        let error = explain_context_limit(
+            AppError::provider(ProviderError::ContextLimit),
+            &settings(512_000, 400_000),
+        );
+        assert!(
+            error
+                .message()
+                .ends_with("Compact the session, or raise the context size)"),
+            "{}",
+            error.message()
+        );
+        assert!(!error.message().contains("compaction threshold"));
+    }
+
+    #[test]
+    fn every_other_error_is_returned_unchanged() {
+        let settings = settings(256_000, 400_000);
+        for error in [
+            AppError::provider(ProviderError::Transport),
+            AppError::provider(ProviderError::RequestTooLarge),
+            AppError::new(
+                ErrorKind::Context,
+                "local model request exceeds the configured context budget",
+            ),
+        ] {
+            assert_eq!(explain_context_limit(error.clone(), &settings), error);
+        }
     }
 
     #[test]

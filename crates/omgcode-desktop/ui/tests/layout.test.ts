@@ -15,7 +15,7 @@ import {
   SEPARATOR_WIDTH,
 } from "../src/main/layout";
 import { FOOTER_HEIGHT } from "../src/main/side_panel";
-import { TERMINAL_UNAVAILABLE } from "../src/main/terminal_panel";
+import { TERMINAL_NO_SESSION } from "../src/main/terminal_panel";
 import {
   type FakeIpc,
   type Handler,
@@ -273,13 +273,13 @@ describe("the sessions panel", () => {
 });
 
 describe("the terminal panel", () => {
-  it("says that no terminal exists and calls no command for one", async () => {
+  it("asks for a session and starts no terminal on its own", async () => {
     await start();
     byLabel("Show terminal panel").click();
     expect(shell().classList.contains("right-collapsed")).toBe(false);
     const panel = root.querySelector(".terminal-panel") as HTMLElement;
     expect(panel.getAttribute("aria-label")).toBe("Side panel");
-    expect(panel.querySelector(".terminal-empty")?.textContent).toBe(TERMINAL_UNAVAILABLE);
+    expect(panel.querySelector(".terminal-empty")?.textContent).toBe(TERMINAL_NO_SESSION);
     expect(panel.querySelectorAll("input, textarea, [contenteditable]")).toHaveLength(0);
     await settle(3000);
     const commands = new Set(ipc.calls.map((call) => call.command));

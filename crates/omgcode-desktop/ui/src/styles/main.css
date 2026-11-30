@@ -1,4 +1,6 @@
 @import "./tokens.css";
+@import "./terminal_palette.css";
+@import "./terminal.css";
 
 #app {
   height: 100%;
@@ -1336,6 +1338,13 @@ mark {
   margin: 0;
   color: var(--muted);
   font-size: 12px;
+}
+
+.ctx-scope.ctx-limit {
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-radius: var(--radius);
+  padding: 8px 10px;
 }
 
 .ctx-error {

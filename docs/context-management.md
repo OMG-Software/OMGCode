@@ -105,6 +105,14 @@ effective trigger is 110,000 and the UI must explain the earlier compaction.
 If required limit metadata is unavailable, require a validated conservative
 profile before continuing. Never assume every connection supports 200k.
 
+The desktop's Context tab does this (ADR-0123). It shows the saved threshold
+and, when the saved context size is the smaller bound, the effective trigger,
+the threshold, and the context size the threshold needs: the threshold plus the
+output reserve plus the 512 tokens of template headroom. A provider's refusal
+of a request that outgrew the context size carries the same figures. Nothing
+raises the saved context size automatically, because the application does not
+read the context length a server loaded the model with.
+
 Check growth after new messages and tool results and before the next model call.
 Bound tool output before inserting it. Preserve a reference to omitted output
 and disclose truncation. When auto-compaction is off, stop before an oversized

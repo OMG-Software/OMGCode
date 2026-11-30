@@ -21,6 +21,7 @@ import type {
   SessionSummary,
   SessionTree,
   SessionWebAudit,
+  TerminalOpened,
   TranscriptPage,
   TreeSort,
   TreeView,
@@ -91,6 +92,16 @@ export async function invokeWithChannel(
   await invokeCommand<null>(command, { on_event: { onmessage: onMessage } });
 }
 
+/** The push channel of one terminal, in the form the active transport takes (see `invokeWithChannel`). */
+function terminalChannel(onMessage: (value: unknown) => void): unknown {
+  if (injected === null && tauriPresent()) {
+    const channel = new Channel<unknown>();
+    channel.onmessage = onMessage;
+    return channel;
+  }
+  return { onmessage: onMessage };
+}
+
 export const api = {
   appInfo: () => invokeCommand<AppInfo>("app_info", {}),
   sessionTree: (view: TreeView, sort: TreeSort, descending: boolean) =>
@@ -140,6 +151,32 @@ export const api = {
   /** The session's web fetches and the actions after the first one (ADR-0098). Read-only. */
   sessionWebAudit: (sessionId: string) =>
     invokeCommand<SessionWebAudit>("session_web_audit", { session_id: sessionId }),
+  /**
+   * Starts the operator's shell in the session's workspace folder after a native confirmation, and
+   * pushes its output to `onMessage` (ADR-0124). Inside Tauri the push channel is a real `Channel`;
+   * an injected invoker or the mock receives a plain `{ onmessage }` object. The webview names no
+   * program and no folder. `onMessage` receives raw, untrusted values and must validate them.
+   */
+  terminalOpen: (
+    sessionId: string,
+    cols: number,
+    rows: number,
+    onMessage: (value: unknown) => void,
+  ) =>
+    invokeCommand<TerminalOpened>("terminal_open", {
+      session_id: sessionId,
+      cols,
+      rows,
+      on_event: terminalChannel(onMessage),
+    }),
+  /** Sends the operator's keystrokes or paste (at most 64 KiB) to a terminal. */
+  terminalInput: (terminalId: string, data: string) =>
+    invokeCommand<null>("terminal_input", { terminal_id: terminalId, data }),
+  terminalResize: (terminalId: string, cols: number, rows: number) =>
+    invokeCommand<null>("terminal_resize", { terminal_id: terminalId, cols, rows }),
+  /** Closes a terminal; closing one that is already closed is not an error. */
+  terminalClose: (terminalId: string) =>
+    invokeCommand<null>("terminal_close", { terminal_id: terminalId }),
   /** The Git branch and changed paths of the session's workspace, read with no program run. */
   workspaceGitStatus: (sessionId: string) =>
     invokeCommand<GitStatusView>("workspace_git_status", { session_id: sessionId }),

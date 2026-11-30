@@ -336,6 +336,12 @@ fn the_totals_are_those_of_the_composer_meter() {
         unknown.effective_trigger,
         service.chat_defaults().settings.compact_threshold
     );
+    // No capacity is saved, so nothing limits the threshold.
+    assert_eq!(
+        unknown.compact_threshold,
+        service.chat_defaults().settings.compact_threshold
+    );
+    assert_eq!(unknown.context_needed_for_threshold, None);
 
     service
         .settings_save_chat_defaults(wire(json!({"defaults": {
@@ -360,9 +366,49 @@ fn the_totals_are_those_of_the_composer_meter() {
     assert!(!known.auto_compaction);
     // The safe input budget: capacity less the reserve less template headroom.
     assert_eq!(known.effective_trigger, 4096 - 1024 - 512);
+    // The small context, not the 300,000-token threshold, set that trigger, and
+    // the tab is told what size the threshold needs: threshold, reserve, headroom.
+    assert_eq!(known.compact_threshold, 300_000);
+    assert_eq!(
+        known.context_needed_for_threshold,
+        Some(300_000 + 1024 + 512)
+    );
     let json = json_of(&known);
     assert_eq!(json["context_tokens"], 4096);
+    assert_eq!(json["compact_threshold"], 300_000);
+    assert_eq!(json["context_needed_for_threshold"], 301_536);
     assert_eq!(json["parts"][6]["id"], "skills");
+}
+
+/// A context size that leaves room for the threshold is not limiting.
+#[test]
+fn a_context_that_fits_the_threshold_reports_no_limit() {
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("fits", text_only());
+    let (id, journal) = session(&fixture.data, &workspace.path, false);
+    drop(journal);
+    let service = fixture.service(NO_ENDPOINT);
+    service
+        .settings_save_chat_defaults(wire(json!({"defaults": {
+            "context_tokens": 1_000_000,
+            "max_output_tokens": 10_240,
+            "max_tool_calls": 8,
+            "turn_timeout_seconds": 60,
+            "instructions": ""
+        }})))
+        .expect("budgets");
+    service
+        .chat_preferences_save(wire(json!({"preferences": {
+            "compact_threshold": 400_000,
+            "auto_compact": true,
+            "enter_to_send": true
+        }})))
+        .expect("composer");
+    let fitted = breakdown(&service, id);
+    assert_eq!(fitted.effective_trigger, 400_000);
+    assert_eq!(fitted.compact_threshold, 400_000);
+    assert_eq!(fitted.context_needed_for_threshold, None);
+    assert!(json_of(&fitted)["context_needed_for_threshold"].is_null());
 }
 
 #[test]

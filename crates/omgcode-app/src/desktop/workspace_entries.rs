@@ -61,7 +61,7 @@ impl DesktopService {
 
 impl DesktopError {
     /// Map a listing failure. Fixed text only: no path, no native error text.
-    fn from_entries(error: &EntriesError) -> Self {
+    pub(super) fn from_entries(error: &EntriesError) -> Self {
         match error {
             EntriesError::InvalidPath(_) => {
                 Self::invalid_request("The folder path is not acceptable.")

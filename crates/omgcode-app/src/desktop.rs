@@ -112,6 +112,7 @@ mod settings_folders;
 mod settings_skills;
 mod settings_web_hosts;
 mod state;
+mod terminal;
 mod turns;
 mod web_audit;
 mod wire;
@@ -150,6 +151,13 @@ pub use self::settings_folders::{FolderAddRequest, FolderRemoveRequest, FolderSe
 pub use self::settings_skills::{SkillChoice, SkillRemoveRequest, SkillStateRequest};
 pub use self::settings_web_hosts::WebHostChangeRequest;
 use self::state::IndexState;
+use self::terminal::TerminalHub;
+pub use self::terminal::{
+    CLOSE_GRACE as TERMINAL_CLOSE_GRACE, MAX_COLS as TERMINAL_MAX_COLS,
+    MAX_INPUT_BYTES as TERMINAL_MAX_INPUT_BYTES, MAX_ROWS as TERMINAL_MAX_ROWS, MAX_TERMINALS,
+    TerminalCloseRequest, TerminalEvent, TerminalEventSink, TerminalInputRequest,
+    TerminalOpenRequest, TerminalOpened, TerminalResizeRequest,
+};
 pub use self::turns::ShutdownReport;
 use self::turns::TurnTable;
 pub use self::web_audit::{
@@ -367,6 +375,9 @@ struct Inner {
     chatgpt_sign_in: Mutex<Option<omgcode_core::turn::CancelToken>>,
     /// Opens the ChatGPT sign-in address. Tests replace it.
     open_browser: settings_chatgpt::BrowserOpener,
+    /// The operator's open terminals (ADR-0124). Closed by
+    /// [`DesktopService::shutdown`]; each owns its threads.
+    terminals: TerminalHub,
 }
 
 /// The desktop command service. See the [module documentation](self).
@@ -429,6 +440,7 @@ impl DesktopService {
                 preferences: Mutex::new(()),
                 chatgpt_sign_in: Mutex::new(None),
                 open_browser: crate::open_system_browser,
+                terminals: TerminalHub::default(),
             }),
         })
     }

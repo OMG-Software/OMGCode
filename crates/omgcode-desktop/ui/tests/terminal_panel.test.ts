@@ -1,0 +1,458 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { setInvoker } from "../src/ipc/client";
+import type { TerminalOpened } from "../src/ipc/types";
+import {
+  createTerminalTab,
+  decodeOutput,
+  TERMINAL_DECLINED,
+  TERMINAL_INPUT_REFUSED,
+  TERMINAL_INTRO,
+  TERMINAL_NO_SESSION,
+  TERMINAL_WAITING,
+} from "../src/main/terminal_panel";
+import { installFakeIpc, rejection } from "./helpers";
+
+const SESSION = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+const TERMINAL = "33333333-3333-4333-8333-333333333333";
+const OPENED: TerminalOpened = {
+  terminal_id: TERMINAL,
+  shell: "powershell.exe",
+  folder: "C:\\work\\project",
+};
+const encoder = new TextEncoder();
+
+type Sink = { onmessage: (value: unknown) => void };
+
+function base64(text: string): string {
+  return btoa(String.fromCharCode(...encoder.encode(text)));
+}
+
+function output(text: string): unknown {
+  return { kind: "output", terminal_id: TERMINAL, data: base64(text) };
+}
+
+function deferred<T>(): {
+  promise: Promise<T>;
+  resolve(value: T): void;
+  reject(reason: unknown): void;
+} {
+  let resolve: (value: T) => void = () => undefined;
+  let reject: (reason: unknown) => void = () => undefined;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+async function until(check: () => boolean, what: string): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (check()) {
+      return;
+    }
+    await new Promise((done) => setTimeout(done, 10));
+  }
+  throw new Error(`Timed out waiting for ${what}.`);
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+function text(root: Element): string {
+  return root.textContent ?? "";
+}
+
+function screen(root: Element): string {
+  return Array.from(root.querySelectorAll(".term-row"), (row) => row.textContent).join("\n");
+}
+
+function startButton(root: Element): HTMLButtonElement {
+  const found = Array.from(root.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent === "Start terminal",
+  );
+  if (found === undefined) {
+    throw new Error("no Start terminal button");
+  }
+  return found;
+}
+
+function buttonNamed(root: Element, name: string): HTMLButtonElement {
+  const found = Array.from(root.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent === name,
+  );
+  if (found === undefined) {
+    throw new Error(`no ${name} button`);
+  }
+  return found;
+}
+
+function type(root: Element, key: string, extra: KeyboardEventInit = {}): KeyboardEvent {
+  const input = root.querySelector<HTMLTextAreaElement>(".term-input");
+  if (input === null) {
+    throw new Error("no terminal input");
+  }
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...extra });
+  input.dispatchEvent(event);
+  return event;
+}
+
+/** A fake transport whose terminal_open can be held, and which keeps the channel. */
+function install(options: { open?: () => Promise<TerminalOpened> | TerminalOpened } = {}) {
+  let sink: Sink | null = null;
+  const inputs: string[] = [];
+  const gates: Array<{ resolve: () => void; reject: (reason: unknown) => void }> = [];
+  const ipc = installFakeIpc({
+    terminal_open: (args) => {
+      sink = args.on_event as Sink;
+      return options.open === undefined ? OPENED : options.open();
+    },
+    terminal_input: (args) => {
+      inputs.push(args.data as string);
+      const gate = deferred<null>();
+      gates.push({ resolve: () => gate.resolve(null), reject: gate.reject });
+      return gate.promise;
+    },
+    terminal_resize: () => null,
+    terminal_close: () => null,
+  });
+  return {
+    ipc,
+    inputs,
+    gates,
+    push: (value: unknown) => {
+      if (sink === null) {
+        throw new Error("no channel yet");
+      }
+      sink.onmessage(value);
+    },
+  };
+}
+
+async function started(session: string = SESSION) {
+  const world = install();
+  const tab = createTerminalTab();
+  document.body.append(tab.content);
+  tab.setSession(session);
+  tab.onVisible?.(true);
+  startButton(tab.content).click();
+  await until(() => text(tab.content).includes("powershell.exe"), "the terminal to start");
+  return { ...world, tab };
+}
+
+beforeEach(() => {
+  document.body.replaceChildren();
+});
+
+afterEach(() => {
+  setInvoker(null);
+  document.body.replaceChildren();
+});
+
+describe("terminal tab before a terminal exists", () => {
+  it("asks for a session and offers nothing without one", () => {
+    const { ipc } = install();
+    const tab = createTerminalTab();
+    expect(text(tab.content)).toContain(TERMINAL_NO_SESSION);
+    expect(tab.content.querySelector("button")).toBeNull();
+    expect(tab.content.querySelector("textarea")).toBeNull();
+    expect(ipc.calls).toEqual([]);
+    expect(tab.id).toBe("terminal");
+    expect(tab.label).toBe("Terminal");
+  });
+
+  it("says what starting means and starts nothing until asked", () => {
+    const { ipc } = install();
+    const tab = createTerminalTab();
+    tab.setSession(SESSION);
+    expect(text(tab.content)).toContain(TERMINAL_INTRO);
+    expect(text(tab.content)).toContain("outside the sandbox");
+    expect(text(tab.content)).toContain("model cannot type into it");
+    expect(startButton(tab.content)).toBeDefined();
+    expect(ipc.calls).toEqual([]);
+  });
+});
+
+describe("terminal tab while starting", () => {
+  it("names only the session and a size, waits for the confirmation, then shows the shell", async () => {
+    const gate = deferred<TerminalOpened>();
+    const { ipc } = install({ open: () => gate.promise });
+    const tab = createTerminalTab();
+    document.body.append(tab.content);
+    tab.setSession(SESSION);
+    tab.onVisible?.(true);
+    startButton(tab.content).click();
+    await settle();
+    expect(text(tab.content)).toContain(TERMINAL_WAITING);
+    const [call] = ipc.callsTo("terminal_open");
+    // No program, no folder, no argument: the webview does not choose them.
+    expect(Object.keys(call?.args ?? {}).sort()).toEqual([
+      "cols",
+      "on_event",
+      "rows",
+      "session_id",
+    ]);
+    expect(call?.args.session_id).toBe(SESSION);
+    expect(call?.args.cols).toBe(80);
+    expect(call?.args.rows).toBe(24);
+    gate.resolve(OPENED);
+    await until(() => text(tab.content).includes("powershell.exe"), "the shell");
+    expect(text(tab.content)).toContain("powershell.exe in C:\\work\\project");
+    expect(tab.content.querySelector(".term-input")).not.toBeNull();
+    expect(buttonNamed(tab.content, "Close")).toBeDefined();
+  });
+
+  it("says nothing happened when the operator does not confirm, and offers to start again", async () => {
+    installFakeIpc({
+      terminal_open: () => rejection("cancelled", "No change was made."),
+    });
+    const tab = createTerminalTab();
+    tab.setSession(SESSION);
+    startButton(tab.content).click();
+    await until(() => text(tab.content).includes(TERMINAL_DECLINED), "the declined note");
+    expect(startButton(tab.content)).toBeDefined();
+    expect(tab.content.querySelector(".term-view")).toBeNull();
+  });
+
+  it("shows a refusal from Rust as text", async () => {
+    installFakeIpc({
+      terminal_open: () =>
+        rejection("invalid_request", "4 terminals are open. Close one to start another. <b>x</b>"),
+    });
+    const tab = createTerminalTab();
+    tab.setSession(SESSION);
+    startButton(tab.content).click();
+    await until(() => text(tab.content).includes("4 terminals are open"), "the refusal");
+    expect(tab.content.querySelector("b")).toBeNull();
+    expect(text(tab.content)).toContain("<b>x</b>");
+  });
+});
+
+describe("terminal tab with a running shell", () => {
+  it("draws the shell's output as text, never markup", async () => {
+    const { tab, push } = await started();
+    push(output("PS C:\\work> <img src=x onerror=alert(1)>\x1b]0;title\x07"));
+    await until(() => screen(tab.content).includes("PS C:\\work>"), "the output");
+    expect(screen(tab.content)).toContain("<img src=x onerror=alert(1)>");
+    expect(tab.content.querySelector("img")).toBeNull();
+    expect(screen(tab.content)).not.toContain("title");
+  });
+
+  it("sends keystrokes in order, one call at a time, joining those that wait", async () => {
+    const { tab, inputs, gates, ipc } = await started();
+    type(tab.content, "a");
+    type(tab.content, "b");
+    type(tab.content, "c");
+    await settle();
+    // The first goes alone; the others wait for it.
+    expect(inputs).toEqual(["a"]);
+    gates[0]?.resolve();
+    await until(() => inputs.length === 2, "the second call");
+    expect(inputs).toEqual(["a", "bc"]);
+    type(tab.content, "Enter");
+    await settle();
+    expect(inputs).toEqual(["a", "bc"]);
+    gates[1]?.resolve();
+    await until(() => inputs.length === 3, "the third call");
+    expect(inputs.join("")).toBe("abc\r");
+    for (const call of ipc.callsTo("terminal_input")) {
+      expect(Object.keys(call.args).sort()).toEqual(["data", "terminal_id"]);
+      expect(call.args.terminal_id).toBe(TERMINAL);
+    }
+  });
+
+  it("sends a key's escape sequence and keeps the default action away from the page", async () => {
+    const { tab, inputs } = await started();
+    const arrow = type(tab.content, "ArrowUp");
+    expect(arrow.defaultPrevented).toBe(true);
+    await until(() => inputs.length === 1, "the call");
+    expect(inputs).toEqual(["\x1b[A"]);
+  });
+
+  it("answers the shell's own queries, as the pseudoterminal waits for them", async () => {
+    const { tab, inputs, push } = await started();
+    push(output("\x1b[6n"));
+    await until(() => inputs.length === 1, "the answer");
+    // A cursor position report: Escape, `[`, row, `;`, column, `R`.
+    expect(inputs[0]?.startsWith("\x1b[")).toBe(true);
+    expect(inputs[0]?.slice(2)).toMatch(/^\d+;\d+R$/);
+    expect(tab.content.querySelector(".term-view")).not.toBeNull();
+  });
+
+  it("pastes plain text with line breaks as Enter, and never an escape", async () => {
+    const { tab, inputs } = await started();
+    const area = tab.content.querySelector<HTMLTextAreaElement>(".term-input");
+    const paste = Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
+      clipboardData: { getData: () => "echo hi\n\x1b[31mred" },
+    });
+    area?.dispatchEvent(paste);
+    expect(paste.defaultPrevented).toBe(true);
+    await until(() => inputs.length === 1, "the paste");
+    expect(inputs[0]).toBe("echo hi\r[31mred");
+  });
+
+  it("sends text that arrives as an input event, once, as dictation and on-screen keyboards deliver it", async () => {
+    const { tab, inputs, gates } = await started();
+    const area = tab.content.querySelector<HTMLTextAreaElement>(".term-input");
+    const edit = (inputType: string, data: string | null, isComposing = false) =>
+      area?.dispatchEvent(new InputEvent("input", { inputType, data, isComposing, bubbles: true }));
+    edit("insertText", "hi");
+    await until(() => inputs.length === 1, "the text");
+    gates[0]?.resolve();
+    edit("insertLineBreak", null);
+    edit("deleteContentBackward", null);
+    // A composition in progress is not sent; its end is, once.
+    edit("insertCompositionText", "ni", true);
+    area?.dispatchEvent(new CompositionEvent("compositionend", { data: "ni" }));
+    await until(() => inputs.length === 2, "the edits");
+    expect(inputs).toEqual(["hi", "\r\x7fni"]);
+    expect(area?.value).toBe("");
+  });
+
+  it("copies a selection on Control+C and interrupts when nothing is selected", async () => {
+    const { tab, inputs } = await started();
+    const written: string[] = [];
+    Object.defineProperty(globalThis.navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: (value: string) => Promise.resolve(void written.push(value)) },
+    });
+    // Nothing selected: Control+C is the interrupt.
+    type(tab.content, "c", { ctrlKey: true });
+    await until(() => inputs.length === 1, "the interrupt");
+    expect(inputs[0]).toBe("\x03");
+    expect(written).toEqual([]);
+    // Control+Shift+C copies a selection inside the screen and sends nothing.
+    const rows = tab.content.querySelector(".term-rows");
+    if (rows === null) {
+      throw new Error("no rows");
+    }
+    rows.firstElementChild?.append("selected text");
+    const range = document.createRange();
+    range.selectNodeContents(rows.firstElementChild as Node);
+    globalThis.getSelection()?.removeAllRanges();
+    globalThis.getSelection()?.addRange(range);
+    const copy = type(tab.content, "C", { ctrlKey: true, shiftKey: true });
+    expect(copy.defaultPrevented).toBe(true);
+    await until(() => written.length === 1, "the copy");
+    expect(written[0]).toContain("selected text");
+    expect(inputs).toHaveLength(1);
+    globalThis.getSelection()?.removeAllRanges();
+  });
+
+  it("does not take the keyboard when the shell ends or input is refused", async () => {
+    const { tab, inputs, gates, push } = await started();
+    // The operator is typing in the message box, not in the terminal.
+    const composer = document.createElement("textarea");
+    document.body.append(composer);
+    composer.focus();
+    expect(document.activeElement).toBe(composer);
+    type(tab.content, "a");
+    await until(() => inputs.length === 1, "the call");
+    composer.focus();
+    gates[0]?.reject({ code: "invalid_request", message: "full" });
+    await until(() => text(tab.content).includes(TERMINAL_INPUT_REFUSED), "the notice");
+    expect(document.activeElement).toBe(composer);
+    push({ kind: "exited", terminal_id: TERMINAL, code: 0 });
+    await until(() => text(tab.content).includes("The shell ended"), "the exit");
+    expect(document.activeElement).toBe(composer);
+    // Selecting the tab is the operator's act, and does take it.
+    tab.onVisible?.(false);
+    tab.onVisible?.(true);
+    expect(document.activeElement).toBe(tab.content.querySelector(".term-input"));
+  });
+
+  it("says the shell ended, ends input, frees the place, and offers a new terminal", async () => {
+    const { tab, inputs, push, ipc } = await started();
+    push({ kind: "exited", terminal_id: TERMINAL, code: 3 });
+    await until(() => text(tab.content).includes("The shell ended with code 3."), "the exit");
+    expect(buttonNamed(tab.content, "New terminal")).toBeDefined();
+    await until(() => ipc.callsTo("terminal_close").length === 1, "the close");
+    expect(ipc.callsTo("terminal_close")[0]?.args).toEqual({ terminal_id: TERMINAL });
+    type(tab.content, "a");
+    await settle();
+    expect(inputs).toEqual([]);
+  });
+
+  it("closes a terminal and goes back to offering one", async () => {
+    const { tab, ipc } = await started();
+    buttonNamed(tab.content, "Close").click();
+    await until(() => ipc.callsTo("terminal_close").length === 1, "the close");
+    expect(ipc.callsTo("terminal_close")[0]?.args).toEqual({ terminal_id: TERMINAL });
+    expect(startButton(tab.content)).toBeDefined();
+    expect(tab.content.querySelector(".term-view")).toBeNull();
+  });
+
+  it("keeps each session's terminal, and shows it again when its session returns", async () => {
+    const { tab, push } = await started();
+    push(output("kept output"));
+    await until(() => screen(tab.content).includes("kept output"), "the output");
+    tab.setSession(OTHER);
+    expect(text(tab.content)).toContain(TERMINAL_INTRO);
+    expect(tab.content.querySelector(".term-view")).toBeNull();
+    tab.setSession(SESSION);
+    await until(() => screen(tab.content).includes("kept output"), "the terminal again");
+    expect(tab.content.querySelector(".term-view")).not.toBeNull();
+  });
+
+  it("keeps the screen when the tab is hidden and shown", async () => {
+    const { tab, push } = await started();
+    push(output("before"));
+    await until(() => screen(tab.content).includes("before"), "the output");
+    tab.onVisible?.(false);
+    push(output(" while hidden"));
+    await settle();
+    tab.onVisible?.(true);
+    await until(() => screen(tab.content).includes("before while hidden"), "the screen");
+  });
+
+  it("says so when the shell does not take some input", async () => {
+    const { tab, inputs, gates } = await started();
+    type(tab.content, "a");
+    await until(() => inputs.length === 1, "the call");
+    gates[0]?.reject({ code: "invalid_request", message: "full" });
+    await until(() => text(tab.content).includes(TERMINAL_INPUT_REFUSED), "the notice");
+  });
+
+  it("ignores events that are not well formed", async () => {
+    const { tab, push } = await started();
+    for (const value of [
+      null,
+      "text",
+      42,
+      {},
+      { kind: "output", terminal_id: TERMINAL },
+      { kind: "output", terminal_id: 1, data: "aGk=" },
+      { kind: "exited", terminal_id: TERMINAL, code: "3" },
+      { kind: "exited", terminal_id: TERMINAL, code: 1.5 },
+      { kind: "other", terminal_id: TERMINAL },
+      { kind: "output", terminal_id: TERMINAL, data: "!!not base64!!" },
+    ]) {
+      push(value);
+    }
+    await settle();
+    expect(text(tab.content)).not.toContain("The shell ended");
+    expect(tab.content.querySelector(".term-view")).not.toBeNull();
+  });
+
+  it("closes every terminal when the window goes", async () => {
+    const { tab, ipc } = await started();
+    tab.dispose();
+    await until(() => ipc.callsTo("terminal_close").length === 1, "the close");
+    expect(ipc.callsTo("terminal_close")[0]?.args).toEqual({ terminal_id: TERMINAL });
+  });
+});
+
+describe("terminal output decoding", () => {
+  it("decodes base64 to bytes", () => {
+    expect(Array.from(decodeOutput("aGk=") ?? [])).toEqual([104, 105]);
+    expect(Array.from(decodeOutput("") ?? [1])).toEqual([]);
+  });
+
+  it("refuses text that is not base64, and text that is too long", () => {
+    expect(decodeOutput("%%%")).toBeNull();
+    expect(decodeOutput("a".repeat(128 * 1024 + 1))).toBeNull();
+  });
+});

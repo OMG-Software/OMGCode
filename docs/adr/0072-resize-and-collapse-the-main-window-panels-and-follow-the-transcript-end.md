@@ -138,3 +138,5 @@ No command, IPC shape, permission, or Rust authority check changes.
 - [ADR-0065: Redesign the desktop windows with one dark theme and split layouts](0065-redesign-the-desktop-windows-with-one-dark-theme-and-split-layouts.md)
 - [ADR-0068: Name replies by model and copy them as Markdown, text, or an image](0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md)
 - [WAI-ARIA window splitter pattern](https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/)
+- Decision 5 and the deferred shell are superseded by
+  [ADR-0124](0124-add-an-operator-terminal-to-the-desktop-terminal-tab.md).

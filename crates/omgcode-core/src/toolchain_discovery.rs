@@ -43,6 +43,7 @@ use crate::control::{MAX_PROFILE_NAME_CHARS, ProfileDeclaration, ProfilePlatform
 
 mod c_cpp;
 mod dotnet;
+mod git;
 mod go;
 mod java;
 mod node;
@@ -71,7 +72,7 @@ const MAX_TEXT_BYTES: u64 = 64 * 1024;
 /// The detectors, one per family, in the order their proposals are listed.
 /// Each looks only at the host it is given and returns its candidates; the
 /// shared flow in [`discover`] does everything else.
-const DETECTORS: [fn(&DiscoveryHost) -> Vec<Candidate>; 9] = [
+const DETECTORS: [fn(&DiscoveryHost) -> Vec<Candidate>; 10] = [
     rust::detect,
     c_cpp::detect,
     java::detect,
@@ -81,6 +82,7 @@ const DETECTORS: [fn(&DiscoveryHost) -> Vec<Candidate>; 9] = [
     node::detect,
     dotnet::detect,
     ruby::detect,
+    git::detect,
 ];
 
 /// A language family that discovery can propose a profile for.
@@ -105,6 +107,8 @@ pub enum ToolchainFamily {
     DotNet,
     /// Ruby.
     Ruby,
+    /// Git (ADR-0122).
+    Git,
 }
 
 impl ToolchainFamily {
@@ -121,6 +125,7 @@ impl ToolchainFamily {
             Self::Node => "Node.js",
             Self::DotNet => ".NET",
             Self::Ruby => "Ruby",
+            Self::Git => "Git",
         }
     }
 }
@@ -142,6 +147,8 @@ pub enum ProposalNote {
     JavaRuntimeOnly,
     /// A .NET runtime without an SDK.
     DotnetRuntimeOnly,
+    /// Git without a network: commands that reach a remote fail.
+    GitRemotes,
 }
 
 impl ProposalNote {
@@ -164,6 +171,9 @@ impl ProposalNote {
             Self::JavaRuntimeOnly => "No javac was found: this is a runtime without the compiler.",
             Self::DotnetRuntimeOnly => {
                 "No .NET SDK was found: this is a runtime, so dotnet build is unavailable."
+            }
+            Self::GitRemotes => {
+                "Runs are offline unless the trusted CLI passes --network, and model runs never are. Commands that reach a remote, such as clone, fetch, pull, and push, fail. Credential prompts are turned off."
             }
         }
     }
