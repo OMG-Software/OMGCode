@@ -419,17 +419,36 @@ impl Credit {
     /// Count `len` more outstanding bytes, waiting while they would pass
     /// `limit`. Returns `false`, counting nothing, as soon as `stop` is true.
     /// `len` must not exceed `limit`, or the wait would never end.
+    #[cfg(test)]
     fn reserve(&self, len: usize, limit: usize, stop: &dyn Fn() -> bool) -> bool {
+        self.reserve_within(len, limit, stop, &|| false)
+    }
+
+    /// [`Self::reserve`] with two ways to end it, which are not alike. `closing`
+    /// ends it at once, before anything is counted: a closing terminal sends
+    /// nothing more. `give_up` ends only a wait for room: it is asked only when
+    /// the bytes do not fit, so a piece that can be counted now is never refused
+    /// because a wait elsewhere ran out.
+    fn reserve_within(
+        &self,
+        len: usize,
+        limit: usize,
+        closing: &dyn Fn() -> bool,
+        give_up: &dyn Fn() -> bool,
+    ) -> bool {
         let mut outstanding = lock(&self.outstanding);
         // Set once the reservation has had to wait, and dropped on return.
         let mut waiting = None;
         loop {
-            if stop() {
+            if closing() {
                 return false;
             }
             if outstanding.saturating_add(len) <= limit {
                 *outstanding = outstanding.saturating_add(len);
                 return true;
+            }
+            if give_up() {
+                return false;
             }
             waiting.get_or_insert_with(|| Waiting::begin(&self.waiting));
             // An acknowledgement wakes this; the interval is for a close.
@@ -667,6 +686,18 @@ impl Terminal {
         self.shared.hang_up_group();
     }
 
+    /// The first half of ending a terminal whose start failed: a close that does
+    /// not drop the master side. Dropping it closes a Windows pseudoconsole, which
+    /// can wait for its output to be read, and a terminal that failed to start may
+    /// have no reader to read it. The waiter drops the master once the shell has
+    /// ended, as it does for any shell, and that wait is not the start's.
+    fn begin_abort(&self) {
+        self.shared.closing.store(true, Ordering::Release);
+        self.shared.credit.wake();
+        self.shared.close_input();
+        self.shared.hang_up_group();
+    }
+
     /// The second half: wait for the shell until `deadline`, kill it if it is
     /// still there and wait for the waiter to record that it has ended, and join
     /// the threads for a bounded time.
@@ -784,8 +815,12 @@ impl HubState {
 pub(super) struct TerminalHub {
     state: Mutex<HubState>,
     gate: RwLock<()>,
-    /// Shells of failed starts that no one has yet confirmed gone.
+    /// Shells of failed starts that no one has yet confirmed gone. Each still
+    /// holds a place, since its shell may be running.
     unreaped: Arc<AtomicUsize>,
+    /// Shutdowns waiting for `unreaped` to clear. A test reads it to know that a
+    /// shutdown has begun that wait, which no pause can show.
+    reaper_waiters: AtomicUsize,
     /// Shutdowns at the gate: waiting for it or about to. A test reads it to
     /// know that a shutdown has reached the gate, which no pause can show.
     closers_at_gate: AtomicUsize,
@@ -840,7 +875,7 @@ impl TerminalHub {
         state
             .live
             .retain(|_, terminal| terminal.shared.keeps_a_place());
-        if state.occupied() >= MAX_TERMINALS {
+        if self.places_taken(&state) >= MAX_TERMINALS {
             return Err(too_many_terminals());
         }
         state.starting = state.starting.saturating_add(1);
@@ -856,9 +891,19 @@ impl TerminalHub {
         lock(&self.state).closed
     }
 
-    /// How many terminals are open now, counting starts in progress.
+    /// How many places are taken: terminals open now, starts in progress, and
+    /// shells of failed starts that are not yet confirmed gone. A shell that is
+    /// still running holds its place whichever way its start ended, so a fifth
+    /// cannot be started beside four while one of them is only presumed dead.
+    fn places_taken(&self, state: &HubState) -> usize {
+        state
+            .occupied()
+            .saturating_add(self.unreaped.load(Ordering::Acquire))
+    }
+
+    /// How many places are taken now (see [`Self::places_taken`]).
     fn open_count(&self) -> usize {
-        lock(&self.state).occupied()
+        self.places_taken(&lock(&self.state))
     }
 
     fn get(&self, id: Uuid) -> Option<Arc<Terminal>> {
@@ -939,8 +984,12 @@ impl TerminalHub {
         }
         // A failed start's shell that its start could not confirm gone is given
         // the rest of the same grace period to be reaped.
-        while self.unreaped.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
-            std::thread::sleep(POLL);
+        if self.unreaped.load(Ordering::Acquire) > 0 {
+            self.reaper_waiters.fetch_add(1, Ordering::AcqRel);
+            while self.unreaped.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+                std::thread::sleep(POLL);
+            }
+            self.reaper_waiters.fetch_sub(1, Ordering::AcqRel);
         }
         let shells_alive = terminals
             .iter()
@@ -1011,7 +1060,7 @@ impl DesktopService {
             // Not expected while the admission holds the shutdown gate. If it
             // happens, end the shell here, before the admission is dropped, so
             // no shell outlives a shutdown that has returned.
-            abort_started(&terminal, CLOSE_GRACE, &self.inner.terminals.unreaped);
+            abort_started(&terminal, &self.inner.terminals.unreaped);
             return Err(closing());
         }
         Ok(TerminalOpened {
@@ -1118,12 +1167,14 @@ fn too_many_terminals() -> DesktopError {
     ))
 }
 
-/// End a terminal whose start failed after its shell began, within `grace`, and
+/// End a terminal whose start failed after its shell began, and
 /// count the shell in `unreaped` if its end was not seen, so that shutdown
 /// reports it.
-fn abort_started(terminal: &Terminal, grace: Duration, unreaped: &Arc<AtomicUsize>) {
-    terminal.begin_close();
-    terminal.finish_close(Instant::now() + grace);
+fn abort_started(terminal: &Terminal, unreaped: &Arc<AtomicUsize>) {
+    terminal.begin_abort();
+    // The terminal never worked, so there is no grace to give: the shell is
+    // killed at once, and its end waited for.
+    terminal.finish_close(Instant::now());
     terminal.shared.count_if_not_known_gone(unreaped);
 }
 
@@ -1325,7 +1376,7 @@ fn start_with(
     if failed {
         // A thread could not start, so the terminal would not work: end it, and
         // count its shell if the end could not be seen.
-        abort_started(&terminal, CLOSE_GRACE, unreaped);
+        abort_started(&terminal, unreaped);
         return Err(start_failed());
     }
     Ok(terminal)
@@ -1553,22 +1604,24 @@ fn send_loop(
         for piece in batch.chunks(MAX_EVENT_BYTES) {
             // A send that was accepted is not a send that was consumed, so
             // wait for room under the bound before sending. This is what stops
-            // the shell when the screen stops keeping up. A close stops the wait,
-            // and so does a screen that stays silent after the shell has ended:
-            // it is not drawing, and the terminal would hold its place for ever.
-            let stop = || {
-                shared.closing.load(Ordering::Acquire)
-                    || credit_wait_over(
-                        shared.exited.load(Ordering::Acquire),
-                        shared.credit.progress(),
-                        &exit_seen,
-                        Instant::now(),
-                        bounds.credit,
-                    )
+            // the shell when the screen stops keeping up. A close ends the
+            // reservation. A screen that stays silent after the shell has ended
+            // is given up on, but only when there is no room: it is not drawing,
+            // and the terminal would hold its place for ever, yet a piece that
+            // fits is still sent.
+            let closing = || shared.closing.load(Ordering::Acquire);
+            let give_up = || {
+                credit_wait_over(
+                    shared.exited.load(Ordering::Acquire),
+                    shared.credit.progress(),
+                    &exit_seen,
+                    Instant::now(),
+                    bounds.credit,
+                )
             };
             if !shared
                 .credit
-                .reserve(piece.len(), MAX_OUTSTANDING_BYTES, &stop)
+                .reserve_within(piece.len(), MAX_OUTSTANDING_BYTES, &closing, &give_up)
             {
                 delivering = false;
                 break;
@@ -2212,7 +2265,7 @@ mod tests {
             threads: Mutex::new(Vec::new()),
         };
         let unreaped = Arc::new(AtomicUsize::new(0));
-        abort_started(&terminal, Duration::from_millis(20), &unreaped);
+        abort_started(&terminal, &unreaped);
         assert_eq!(unreaped.load(Ordering::Acquire), 1, "its end was not seen");
         // The waiter sees it end, and the shell is given back.
         shared.record_end(true);
@@ -2225,7 +2278,7 @@ mod tests {
             shared: Arc::clone(&shared),
             threads: Mutex::new(Vec::new()),
         };
-        abort_started(&terminal, Duration::from_millis(20), &unreaped);
+        abort_started(&terminal, &unreaped);
         assert_eq!(unreaped.load(Ordering::Acquire), 1);
         shared.record_end(false);
         assert_eq!(
@@ -2242,7 +2295,7 @@ mod tests {
             shared,
             threads: Mutex::new(Vec::new()),
         };
-        abort_started(&terminal, Duration::from_millis(20), &unreaped);
+        abort_started(&terminal, &unreaped);
         assert_eq!(unreaped.load(Ordering::Acquire), 2);
     }
 
@@ -2519,6 +2572,83 @@ mod tests {
         assert!(hub.get(id).is_none(), "forgotten once its shell was gone");
     }
 
+    /// A wait that ran out must not refuse what fits: the give-up ends only a wait
+    /// for room, and a close ends a reservation at once.
+    #[test]
+    fn giving_up_a_wait_for_room_never_refuses_a_piece_that_fits() {
+        let credit = Credit::new();
+        let never = || false;
+        let always = || true;
+        // Room, and the wait has run out: the piece is still counted.
+        assert!(credit.reserve_within(10, 100, &never, &always));
+        assert_eq!(*lock(&credit.outstanding), 10);
+        // No room, and the wait has run out: refused, and nothing counted.
+        assert!(!credit.reserve_within(95, 100, &never, &always));
+        assert_eq!(*lock(&credit.outstanding), 10);
+        // A close ends it before anything is counted, room or not.
+        assert!(!credit.reserve_within(1, 100, &always, &never));
+        assert_eq!(*lock(&credit.outstanding), 10);
+        // The ordinary case: room, and nothing wrong.
+        assert!(credit.reserve_within(90, 100, &never, &never));
+        assert_eq!(*lock(&credit.outstanding), 100);
+    }
+
+    /// A shell whose failed start could not confirm it gone still holds its
+    /// place, so no fifth shell starts beside four while one is only presumed
+    /// dead, and the place comes back once it is confirmed.
+    #[test]
+    fn an_unconfirmed_failed_start_keeps_its_place_until_the_shell_is_gone() {
+        let hub = TerminalHub::default();
+        hub.unreaped.fetch_add(1, Ordering::AcqRel);
+        let held: Vec<_> = (0..MAX_TERMINALS - 1)
+            .map(|_| hub.admit().expect("a place within the limit"))
+            .collect();
+        assert_eq!(hub.open_count(), MAX_TERMINALS);
+        assert_eq!(
+            hub.admit().err().expect("the fourth is still there").code(),
+            "invalid_request"
+        );
+        // The reaper confirms the shell gone: the place is free again.
+        hub.unreaped.fetch_sub(1, Ordering::AcqRel);
+        assert!(hub.admit().is_ok());
+        drop(held);
+    }
+
+    /// A terminal that failed to start may have no reader, and dropping the
+    /// master side of a Windows pseudoconsole can wait for its output to be read.
+    /// Ending it must therefore leave the master to the waiter, which drops it
+    /// once the shell has ended. The stand-in's shell never ends here.
+    #[test]
+    fn ending_a_failed_start_does_not_drop_the_master_side() {
+        let pair = native_pty_system()
+            .openpty(pty_size(24, 80).expect("a size"))
+            .expect("a pseudoterminal");
+        drop(pair.slave);
+        let (killed, was_killed) = mpsc::channel();
+        let shared = shared_with_master(
+            Box::new(RecordingKiller(Mutex::new(killed))),
+            Some(pair.master),
+        );
+        let terminal = Terminal {
+            shared: Arc::clone(&shared),
+            threads: Mutex::new(Vec::new()),
+        };
+        let unreaped = Arc::new(AtomicUsize::new(0));
+        abort_started(&terminal, &unreaped);
+        assert!(
+            was_killed.try_recv().is_ok(),
+            "the shell is killed at once, with no grace"
+        );
+        assert!(
+            lock(&shared.master).is_some(),
+            "the master side was dropped before the shell ended"
+        );
+        // The shell ends, and the waiter's hang-up is what drops it.
+        shared.record_end(true);
+        shared.hang_up();
+        assert!(lock(&shared.master).is_none());
+    }
+
     /// Shutdown gives an unreaped shell the rest of its grace period, and
     /// reports it only if it is still there after that.
     #[test]
@@ -2527,7 +2657,12 @@ mod tests {
         hub.unreaped.fetch_add(1, Ordering::AcqRel);
         let reported = std::thread::scope(|scope| {
             let closer = scope.spawn(|| hub.close_all_within(Duration::from_secs(20)));
-            // The reaper finishes, as the thread of a failed start would.
+            // Shutdown has seen the shell and is waiting for it. Only then does
+            // the reaper finish, as the thread of a failed start would, so a
+            // shutdown that did not wait could not pass this.
+            wait_until("shutdown to wait for the reaper", || {
+                hub.reaper_waiters.load(Ordering::Acquire) == 1
+            });
             hub.unreaped.fetch_sub(1, Ordering::AcqRel);
             closer.join().expect("shutdown returns")
         });
@@ -2774,8 +2909,16 @@ mod tests {
     /// The shared state of a terminal that has no shell: only what a close looks
     /// at, with the killer given.
     fn shared_with(killer: Box<dyn ChildKiller + Send + Sync>) -> Arc<Shared> {
+        shared_with_master(killer, None)
+    }
+
+    /// [`shared_with`] holding a master side, to see whether it is dropped.
+    fn shared_with_master(
+        killer: Box<dyn ChildKiller + Send + Sync>,
+        master: Option<Box<dyn MasterPty + Send>>,
+    ) -> Arc<Shared> {
         Arc::new(Shared {
-            master: Mutex::new(None),
+            master: Mutex::new(master),
             input: Mutex::new(None),
             killer: Mutex::new(killer),
             #[cfg(unix)]
@@ -2937,6 +3080,14 @@ mod tests {
         // then end only because its queue was closed, not because a write failed.
         let seen = Arc::new(Mutex::new(Vec::<u8>::new()));
         let sink_seen = Arc::clone(&seen);
+        // The command is Bourne syntax, so on Unix the shell is `sh` and not what
+        // `$SHELL` names, which could be one that does not expand `$((1+1))`.
+        #[cfg(unix)]
+        let shell = ShellSpec {
+            program: PathBuf::from("/bin/sh"),
+            args: Vec::new(),
+        };
+        #[cfg(not(unix))]
         let shell = default_shell().expect("a shell");
         let terminal = start(
             &Arc::default(),

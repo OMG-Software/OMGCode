@@ -87,7 +87,11 @@ Changes are recorded here before a release version is assigned.
   `shells_still_running`. A closing terminal keeps counting and stays where
   shutdown looks until its shell has ended; on Unix a shell is signalled only
   while it has not been reaped; a folder that goes away during the confirmation
-  starts nothing; every close waits for the shell to be seen to end after the
+  starts nothing; shutdown asks every chat turn to stop before it closes
+  terminals; a failed start ends its terminal without dropping the master side,
+  and a shell it could not confirm gone still holds one of the four places; a
+  timeout on waiting for the screen ends only a wait for room; every close waits
+  for the shell to be seen to end after the
   kill; shutdown leaves terminals listed while it closes them and forgets only
   those whose shells are known to be gone; a terminal whose output has ended but
   whose shell lives still holds its place; and a screen that has not acknowledged

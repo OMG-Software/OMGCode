@@ -37,6 +37,13 @@ const SHUTDOWN_POLL: Duration = Duration::from_millis(10);
 /// Message of a turn thread that ended without recording a result.
 const STOPPED_UNEXPECTEDLY: &str = "The chat turn stopped unexpectedly.";
 
+/// Turns that shutdown has asked to stop: how many were in flight, and when the
+/// wait for them ends.
+pub(super) struct TurnShutdown {
+    in_flight: usize,
+    deadline: Option<Instant>,
+}
+
 /// What happened to the threads that were in flight when shutdown began.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ShutdownReport {
@@ -292,34 +299,45 @@ impl Inner {
         Ok(())
     }
 
-    /// Request cancellation of every turn, wait up to `grace`, and report.
-    /// While a Claude Code turn runs, the wait is at least
-    /// [`CLAUDE_CODE_TURN_STOP_WAIT`], so its process tree can stop and be
-    /// observed ended (ADR-0111).
-    pub(super) fn shutdown_turns(&self, grace: Duration) -> ShutdownReport {
+    /// Close the turn table and request cancellation of every turn, which is
+    /// the first half of shutting turns down. It is done before anything else
+    /// that shutdown waits for, so no turn starts, and none goes on sending model
+    /// requests and dispatching tools, while terminals are closed. While a Claude
+    /// Code turn runs, the wait is at least [`CLAUDE_CODE_TURN_STOP_WAIT`], so its
+    /// process tree can stop and be observed ended (ADR-0111). `None` for a table
+    /// that cannot be inspected.
+    pub(super) fn begin_shutdown_turns(&self, grace: Duration) -> Option<TurnShutdown> {
         let started = Instant::now();
-        let (in_flight, grace) = match self.lock_turns() {
-            Ok(mut turns) => {
-                turns.closed = true;
-                turns.request_cancel_all();
-                let grace = if turns.claude_code_unjoined() {
-                    grace.max(CLAUDE_CODE_TURN_STOP_WAIT)
-                } else {
-                    grace
-                };
-                (turns.unjoined_count(), grace)
-            }
-            // A poisoned table cannot be inspected or cancelled; nothing is
-            // known to be finished.
-            Err(_) => {
-                return ShutdownReport {
-                    finished: 0,
-                    still_running: 0,
-                    shells_still_running: 0,
-                };
-            }
+        // A poisoned table cannot be inspected or cancelled; nothing is known to
+        // be finished.
+        let mut turns = self.lock_turns().ok()?;
+        turns.closed = true;
+        turns.request_cancel_all();
+        let grace = if turns.claude_code_unjoined() {
+            grace.max(CLAUDE_CODE_TURN_STOP_WAIT)
+        } else {
+            grace
         };
-        let deadline = started.checked_add(grace);
+        Some(TurnShutdown {
+            in_flight: turns.unjoined_count(),
+            deadline: started.checked_add(grace),
+        })
+    }
+
+    /// Wait for the turns that [`Self::begin_shutdown_turns`] cancelled, up to
+    /// the grace period counted from the cancel request, and report.
+    pub(super) fn finish_shutdown_turns(&self, begun: Option<TurnShutdown>) -> ShutdownReport {
+        let Some(TurnShutdown {
+            in_flight,
+            deadline,
+        }) = begun
+        else {
+            return ShutdownReport {
+                finished: 0,
+                still_running: 0,
+                shells_still_running: 0,
+            };
+        };
         let mut remaining = in_flight;
         loop {
             if self.reap().is_err() {

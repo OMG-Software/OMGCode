@@ -1301,7 +1301,8 @@ ADR-0072 left.
   duplicate of the master descriptor in its reader and writer, so dropping the
   master does not hang the shell up by itself; on Windows, the pseudoconsole
   closed), kills a shell still alive after one second, and on Unix its process
-  group. Closing the application does this to every terminal at once, refuses
+  group. Closing the application first asks every chat turn to stop, then does
+  this to every terminal at once, refuses
   any terminal asked for from then on, and waits, through a lock with no
   deadline, for a start already under way, so that start's terminal is closed
   too; the operator's confirmation dialog is outside that lock. A start whose

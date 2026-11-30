@@ -66,7 +66,8 @@ a terminal.
    a terminal whose screen falls behind, was not chosen because a slow screen is
    not a fault. A close, or a webview that goes away, wakes a waiting sender. A
    screen that stops acknowledging after the shell has ended is not waited for
-   for ever: after five seconds without an acknowledgement the rest of the
+   for ever: after five seconds without an acknowledgement, and only when
+   there is no room, since a piece that fits is still sent, the rest of the
    output is dropped, the exit is reported, and the terminal gives up its place,
    because a screen that is silent that long is not drawing, and the terminal
    would otherwise hold one of the four places until it was closed. The five
@@ -99,7 +100,10 @@ a terminal.
    of the master descriptor, so SIGHUP is sent to the shell's process group
    explicitly. A shell still alive after one second is killed, and on Unix its
    whole process group with it. Application shutdown closes every terminal the
-   same way, together. A start holds a shutdown gate (a read-write lock) for
+   same way, together, after it has asked every chat turn to stop: the turn table
+   closes and each turn is asked to cancel first, so none starts and none keeps
+   sending model requests or dispatching tools while terminals are closed, and
+   the turns' grace period counts from that request. A start holds a shutdown gate (a read-write lock) for
    reading from its admission until its terminal is in the hub, and shutdown
    takes the gate for writing while it marks the hub closed and drains the
    terminals. So shutdown waits for every start under way, with no deadline that
@@ -123,7 +127,12 @@ a terminal.
    a process leaves one. If no thread can be had for the reaping, or the reaping
    wait fails, the shell stays counted for good, since nothing will confirm it.
    The same holds for a start that fails because a thread would not start, if
-   its shell cannot be seen to end. A waiter that cannot ask about a shell
+   its shell cannot be seen to end. Such a start ends its terminal without
+   dropping the master side, which closes a Windows pseudoconsole and can wait
+   for output that no reader is left to read; the waiter drops it once the shell
+   has ended. A shell counted as unreaped holds one of the four places, so a
+   fifth is not started beside four while one is only presumed dead. A waiter
+   that cannot ask about a shell
    records it as ended, so that nothing signals an identifier that may have been
    reused, and as not confirmed, which is a separate fact: the terminal stays
    listed and shutdown reports it.
@@ -300,7 +309,12 @@ a terminal.
   shutdown; another, whose shell does not end until the test says so, stays
   listed through a first shutdown, a second shutdown and a close, and the second
   shutdown, which has the short grace period, is the one that kills it. Each of
-  these fails with its fix reverted. The close:
+  these fails with its fix reverted, and so do four more: a wait for room that
+  ran out refuses nothing that fits, an unconfirmed failed start keeps its place,
+  ending a failed start leaves the master side undropped (a real pseudoterminal
+  stands in for it), and shutdown waits for a reaper, which the test knows from a
+  count of shutdowns waiting and not from a pause. The marker test runs in `sh`
+  on Unix, because its command is Bourne syntax. The close:
   a terminal being closed still counts and is still found (Unix, with a shell that
   ignores the hang-up, ended by the test), and a second close, shutdown's, kills
   that shell and returns only once it has ended. That real-shell test checks the

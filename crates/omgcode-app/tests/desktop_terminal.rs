@@ -2,6 +2,9 @@
 //! ConPTY on Windows, `$SHELL`, `bash` or `sh` through a pseudoterminal on
 //! Linux. Each test starts a real shell in a registered workspace folder.
 //!
+//! The Unix commands these tests type are Bourne syntax, so they need `$SHELL`
+//! to name a Bourne-compatible shell, as it does on the CI runners.
+//!
 //! A Windows pseudoconsole created the way `portable-pty` creates it asks its
 //! host for the cursor position at startup and waits for the answer, so the
 //! host here answers that query as the webview's emulator does. Timeouts are
