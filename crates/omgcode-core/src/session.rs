@@ -1298,11 +1298,31 @@ pub struct RequestManifest {
     /// bytes. An older build refuses a journal that contains it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<ManifestSkill>,
+    /// The workspace's `AGENTS.md`, when this request carried it as project
+    /// instructions (ADR-0125): its digest and size only, never its text. The
+    /// field is omitted when none was sent, so journals without one keep their
+    /// bytes. An older build refuses a journal that contains it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_instructions: Option<ManifestProjectInstructions>,
     /// The reasoning effort the turn's model requests sent (ADR-0102). The
     /// field is omitted when no effort was sent, so journals without one keep
     /// their bytes. An older build refuses a journal that contains it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
+}
+
+/// The project instructions a request carried: identity and digest only. The
+/// text is never recorded.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestProjectInstructions {
+    /// The lowercase SHA-256 of the complete `AGENTS.md` that was read.
+    pub sha256: String,
+    /// The size of the complete file, in bytes.
+    pub bytes: u64,
+    /// Whether only a prefix of the text was sent, because the file was longer
+    /// than the request carries.
+    pub truncated: bool,
 }
 
 /// One skill the operator selected for a request: identity and digest only.
@@ -1405,6 +1425,30 @@ fn validate_manifest(manifest: &RequestManifest, schema_version: u32) -> Result<
         return Err(SessionError::InvalidValue(
             "request manifest reasoning effort needs a version 3 session",
         ));
+    }
+    // Project instructions arrived with version 3 journals, as skills did.
+    if let Some(project) = &manifest.project_instructions {
+        if schema_version < SCHEMA_VERSION {
+            return Err(SessionError::InvalidValue(
+                "request manifest project instructions need a version 3 session",
+            ));
+        }
+        if project.sha256.len() != 64
+            || !project
+                .sha256
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(SessionError::InvalidValue(
+                "request manifest project instructions digest is invalid",
+            ));
+        }
+        // The digest, a 20-digit size, and the flag with their field names.
+        total = total
+            .checked_add(64 + 20 + 5 + 64)
+            .ok_or(SessionError::InvalidValue(
+                "request manifest exceeds event size limit",
+            ))?;
     }
     if manifest.skills.len() > crate::skills::MAX_SELECTED_SKILLS {
         return Err(SessionError::InvalidValue(

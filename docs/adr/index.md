@@ -139,3 +139,7 @@ meaningful alternative does not need an ADR.
 | [0122: Add Git to the generated toolchain profiles](0122-add-git-to-the-generated-toolchain-profiles.md) | Accepted | 2026-11-30 |
 | [0123: Explain a compaction trigger that the context size holds down](0123-explain-a-compaction-trigger-that-the-context-size-holds-down.md) | Accepted | 2026-11-30 |
 | [0124: Add an operator terminal to the desktop Terminal tab](0124-add-an-operator-terminal-to-the-desktop-terminal-tab.md) | Accepted | 2026-11-30 |
+| [0125: Send the workspace's AGENTS.md as request-only project instructions](0125-send-the-workspaces-agents-md-as-request-only-project-instructions.md) | Accepted | 2026-11-30 |
+| [0126: Cap the context size at 2,000,000 tokens](0126-cap-the-context-size-at-2-million-tokens.md) | Accepted | 2026-11-30 |
+| [0127: Show the ChatGPT sign-in address so it can be pasted into a browser](0127-show-the-chatgpt-sign-in-address-so-it-can-be-pasted-into-a-browser.md) | Accepted | 2026-11-30 |
+| [0128: Show a private data folder failure in a red banner with a repair button](0128-show-a-private-data-folder-failure-in-a-red-banner-with-a-repair-button.md) | Accepted | 2026-11-30 |

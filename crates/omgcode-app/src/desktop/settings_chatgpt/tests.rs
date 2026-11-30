@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 
 use super::super::settings_changes::{Confirmation, FolderPurpose, SettingsPrompt};
 use super::super::{DesktopConfig, DesktopService};
-use super::{ChatGptRequest, ChatGptSignOutResult};
+use super::{AddressSlot, ChatGptRequest, ChatGptSignOutResult};
 use crate::TokenSource;
 
 /// Answers confirmations in order and records each title.
@@ -384,6 +384,107 @@ fn a_cancel_during_a_stalled_browser_step_ends_the_sign_in_and_frees_the_slot() 
     let store = fixture.store();
     let profile = store.provider_profile("fresh").expect("recorded profile");
     assert!(profile.credential().is_none(), "no token is recorded");
+}
+
+/// Set once [`address_opener`] has been handed the sign-in address.
+static ADDRESS_HANDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Stalls like [`stalled_opener`], with its own flag because the two tests run
+/// in one process at the same time.
+fn address_opener(_address: &str, cancel: &CancelToken) -> Result<(), SignInError> {
+    ADDRESS_HANDED.store(true, std::sync::atomic::Ordering::SeqCst);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !cancel.is_cancelled() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+#[test]
+fn the_window_can_read_the_address_during_the_browser_step_and_not_after() {
+    let fixture = Fixture::new();
+    let service = fixture.service(address_opener);
+    assert_eq!(
+        service.settings_chatgpt_sign_in_address().address,
+        None,
+        "nothing is held before a sign-in"
+    );
+    let seen = std::thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while !ADDRESS_HANDED.load(std::sync::atomic::Ordering::SeqCst) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the browser step did not start"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let address = service.settings_chatgpt_sign_in_address().address;
+            service.settings_cancel_chatgpt_sign_in();
+            address
+        });
+        let error = service
+            .settings_sign_in_chatgpt(fixture.request("fresh"), &Answers::with(&[true]))
+            .expect_err("cancelled");
+        assert_eq!(error.code(), "cancelled", "{}", error.message());
+        reader.join().expect("the reader finished")
+    });
+    let address = seen.expect("the address is held during the browser step");
+    assert!(address.starts_with("https://auth.openai.com/api/accounts/authorize?"));
+    assert!(
+        address.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A"),
+        "{address}"
+    );
+    // The challenge is public by design; the verifier never leaves the sign-in.
+    assert!(address.contains("code_challenge="), "{address}");
+    assert!(!address.contains("code_verifier"), "{address}");
+    assert_eq!(
+        service.settings_chatgpt_sign_in_address().address,
+        None,
+        "the address is dropped when the sign-in ends"
+    );
+}
+
+#[test]
+fn an_address_that_is_not_an_openai_sign_in_address_is_never_kept() {
+    let slot = std::sync::Mutex::new(None);
+    {
+        let held = AddressSlot(&slot);
+        for other in [
+            "http://auth.openai.com/api/accounts/authorize?x=1",
+            "https://auth.openai.com.evil.test/api/accounts/authorize?x=1",
+            "https://evil.test/?https://auth.openai.com/api/accounts/authorize?",
+            "file:///etc/passwd",
+            "",
+        ] {
+            held.publish(other);
+            assert!(slot.lock().expect("slot").is_none(), "{other:?}");
+        }
+        held.publish("https://auth.openai.com/api/accounts/authorize?x=1");
+        assert_eq!(
+            slot.lock().expect("slot").as_deref(),
+            Some("https://auth.openai.com/api/accounts/authorize?x=1")
+        );
+    }
+    assert!(
+        slot.lock().expect("slot").is_none(),
+        "the address goes with its slot"
+    );
+}
+
+#[test]
+fn a_poisoned_address_slot_shows_nothing() {
+    let fixture = Fixture::new();
+    let service = fixture.service(unreachable_opener);
+    let inner = Arc::clone(&service.inner);
+    let poisoned = std::thread::spawn(move || {
+        let _held = inner.chatgpt_sign_in_address.lock().expect("slot");
+        panic!("poison the address slot");
+    })
+    .join();
+    assert!(poisoned.is_err());
+    assert!(service.inner.chatgpt_sign_in_address.is_poisoned());
+    assert_eq!(service.settings_chatgpt_sign_in_address().address, None);
 }
 
 #[test]

@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::DesktopService;
 use super::error::DesktopError;
 use super::instructions;
-use super::preferences::{self, LoadError, MAX_SAVED_INSTRUCTIONS_BYTES};
+use super::preferences::{self, CONTEXT_TOKENS_MAX, LoadError, MAX_SAVED_INSTRUCTIONS_BYTES};
 use super::wire::{
     ChatBudgetsDto, ChatBudgetsSaveRequest, ChatDefaultsView, PreferencesSource, SettingsOverview,
     WorkspaceInstructionsRequest,
@@ -178,8 +178,10 @@ pub(super) fn longest_for_room(
 
 /// Check the values a `settings` save may record.
 fn check_budgets(defaults: &ChatBudgetsDto) -> Result<(), String> {
-    if defaults.context_tokens == 0 {
-        return Err("Set the context size to a positive number of tokens.".to_owned());
+    if !(1..=CONTEXT_TOKENS_MAX).contains(&defaults.context_tokens) {
+        return Err(format!(
+            "Set the context size to a whole number of tokens from 1 to {CONTEXT_TOKENS_MAX}."
+        ));
     }
     if defaults.max_output_tokens == 0 {
         return Err("Set the output reserve to a positive number of tokens.".to_owned());
@@ -210,6 +212,7 @@ pub(super) fn chat_defaults_view(data_root: &Path) -> ChatDefaultsView {
             instructions: saved.instructions,
         },
         source,
+        context_tokens_max: CONTEXT_TOKENS_MAX,
         max_output_tokens_max: u32::MAX,
         tool_call_limit_max: MAX_TOOL_CALLS,
         turn_timeout_seconds_max: MAX_TURN_DEADLINE.as_secs(),

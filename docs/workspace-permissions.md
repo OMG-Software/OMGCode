@@ -696,6 +696,16 @@ other flags. It needs the expected revision, appends `permissions_changed`, and
 increments the revision. It is not an operation class, so `workspace check` and
 policy audit records do not mention it.
 
+While `model_tools` is on and `read` is `allow`, a chat turn also reads the
+workspace root's `AGENTS.md` itself and sends it with every request of the turn
+as untrusted project instructions
+([ADR-0125](adr/0125-send-the-workspaces-agents-md-as-request-only-project-instructions.md)).
+That read is the model's own, made by the application, so it needs the same
+authority: under `prompt`, which asks for an approval per call, and under `deny`,
+nothing is read. Setting `read` to `prompt` is how an operator stops the file
+being sent. A turn whose workspace stops allowing it ends as
+`project_instructions_withdrawn`.
+
 When `model_tools`, `read`, and `write` are all enabled, the runtime also
 offers `workspace_edit_file`. Because `read` and `write` default to enabled,
 enabling `model_tools` offers it unless `write` is disabled. It replaces one

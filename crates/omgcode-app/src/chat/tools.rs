@@ -89,7 +89,8 @@ pub(super) fn run(
                 .with_cancel_token(turn.cancel.clone())
                 .with_tool_text_filter(&redact_tool_text)
                 .with_file_text_guard(&file_text_allowed)
-                .with_skills(turn.skills.to_vec());
+                .with_skills(turn.skills.to_vec())
+                .with_project_instructions(turn.project_instructions.cloned());
             let mut runtime = match approval_wait {
                 Some(slot) => runtime.with_approval_wait(slot),
                 None => runtime,
@@ -254,6 +255,10 @@ fn turn_error(error: TurnError, provider: Option<ProviderError>, deadline: Durat
         TurnError::SkillWithdrawn => AppError::skill(
             "skill_withdrawn",
             "A selected skill was disabled, removed, or changed during the turn; the turn ended",
+        ),
+        TurnError::ProjectInstructionsWithdrawn => AppError::new(
+            ErrorKind::Permission,
+            "The workspace no longer lets OMGCode read its AGENTS.md, which the turn had sent; the turn ended",
         ),
         TurnError::FolderAccessWithdrawn => AppError::new(
             ErrorKind::Permission,

@@ -169,23 +169,23 @@ pub use self::wire::{
     ApprovalField, ApprovalList, ApprovalOperationDto, ApprovalRequest, ApprovalStateDto,
     ApprovalView, ApprovalsSummary, Binding, BranchState, BranchView, ChatBudgetsDto,
     ChatBudgetsSaveRequest, ChatDefaults, ChatDefaultsView, ChatEvent, ChatGptRequest,
-    ChatGptSignOutResult, ChatModels, ChatOutcome, ChatPreferencesDto, ChatPreferencesSaveRequest,
-    ChatSendRequest, ChatSettingsDto, ChatState, ChatStatus, ClaudeCodeAddRequest,
-    ClaudeCodeConnectionRequest, ClaudeCodeGrantView, ClaudeCodeView, ComposerPreferencesDto,
-    ConnectionAddRequest, ConnectionChoice, ConnectionChooseRequest, ConnectionOrigin,
-    ConnectionRemoveRequest, ConnectionSelectRequest, ConnectionSourceView, ConnectionStatus,
-    ConnectionStatusRequest, ConnectionView, ContainerGrantView, ContextBreakdown, ContextMeterDto,
-    ContextPartDto, ContextPartId, Decision, EntryKind, GitIndexState, GitPathView, GitStatusState,
-    GitStatusView, GitWorktreeState, GrantedFolderView, MessageRoleDto, ModelChoice,
-    NewConnectionKind, PackageProfileView, PermissionFlags, PermissionsChangeRequest,
-    PreferencesSource, ProviderProfileView, SearchHit, SearchRequest, SearchResult, SearchRoleDto,
-    SessionContext, SessionCreateRequest, SessionEffortSelectRequest, SessionModelSelectRequest,
-    SessionRequest, SessionSetup, SessionSetupChoice, SessionSetupProvider, SessionSkills,
-    SessionStatus, SessionSummary, SessionTree, SettingsOverview, SettingsRevisionRequest,
-    SettingsScope, SkillOverrideView, SkillSettingView, SnippetPart, ToolOutcomeDto,
-    ToolchainProfileView, ToolsMode, TranscriptEntry, TranscriptPage, TranscriptRequest,
-    TreeRequest, TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup, WorkspaceInstructionsRequest,
-    WorkspaceList, WorkspaceRevisionRequest, WorkspaceSettingsView,
+    ChatGptSignInAddress, ChatGptSignOutResult, ChatModels, ChatOutcome, ChatPreferencesDto,
+    ChatPreferencesSaveRequest, ChatSendRequest, ChatSettingsDto, ChatState, ChatStatus,
+    ClaudeCodeAddRequest, ClaudeCodeConnectionRequest, ClaudeCodeGrantView, ClaudeCodeView,
+    ComposerPreferencesDto, ConnectionAddRequest, ConnectionChoice, ConnectionChooseRequest,
+    ConnectionOrigin, ConnectionRemoveRequest, ConnectionSelectRequest, ConnectionSourceView,
+    ConnectionStatus, ConnectionStatusRequest, ConnectionView, ContainerGrantView,
+    ContextBreakdown, ContextMeterDto, ContextPartDto, ContextPartId, Decision, EntryKind,
+    GitIndexState, GitPathView, GitStatusState, GitStatusView, GitWorktreeState, GrantedFolderView,
+    MessageRoleDto, ModelChoice, NewConnectionKind, PackageProfileView, PermissionFlags,
+    PermissionsChangeRequest, PreferencesSource, ProviderProfileView, SearchHit, SearchRequest,
+    SearchResult, SearchRoleDto, SessionContext, SessionCreateRequest, SessionEffortSelectRequest,
+    SessionModelSelectRequest, SessionRequest, SessionSetup, SessionSetupChoice,
+    SessionSetupProvider, SessionSkills, SessionStatus, SessionSummary, SessionTree,
+    SettingsOverview, SettingsRevisionRequest, SettingsScope, SkillOverrideView, SkillSettingView,
+    SnippetPart, ToolOutcomeDto, ToolchainProfileView, ToolsMode, TranscriptEntry, TranscriptPage,
+    TranscriptRequest, TreeRequest, TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup,
+    WorkspaceInstructionsRequest, WorkspaceList, WorkspaceRevisionRequest, WorkspaceSettingsView,
 };
 pub use self::workspace_entries::WorkspaceEntriesRequest;
 use crate::credential_source::resolve_connection_and_kind;
@@ -374,6 +374,10 @@ struct Inner {
     preferences: Mutex<()>,
     /// The cancel token of the running ChatGPT sign-in, if any (ADR-0093).
     chatgpt_sign_in: Mutex<Option<omgcode_core::turn::CancelToken>>,
+    /// The address of the running ChatGPT sign-in, held from the moment its
+    /// browser step begins until the sign-in ends, so the `settings` window can
+    /// show it (ADR-0127). Never stored, logged, or journaled.
+    chatgpt_sign_in_address: Mutex<Option<String>>,
     /// Opens the ChatGPT sign-in address. Tests replace it.
     open_browser: settings_chatgpt::BrowserOpener,
     /// The operator's open terminals (ADR-0124). Closed by
@@ -440,6 +444,7 @@ impl DesktopService {
                 session_setup: Mutex::new(None),
                 preferences: Mutex::new(()),
                 chatgpt_sign_in: Mutex::new(None),
+                chatgpt_sign_in_address: Mutex::new(None),
                 open_browser: crate::open_system_browser,
                 terminals: TerminalHub::default(),
             }),

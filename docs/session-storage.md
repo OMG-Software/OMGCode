@@ -143,6 +143,17 @@ selection in such a session with `skill_session_version` before any request.
 Skill messages are never recorded, so replay and compaction never see them.
 A recorded assistant reply can still repeat skill text.
 
+Since 0.82.0 a version-3 `request.manifest` may also carry
+`project_instructions`: `sha256` (the lowercase SHA-256 of the complete
+`AGENTS.md` that was read), `bytes` (its size), and `truncated` (whether only a
+prefix was sent), for a tool-enabled turn that sent the workspace's `AGENTS.md`
+as project instructions (ADR-0125). The text is never recorded. The field is
+written only when a turn sent the file, so other journals keep their bytes, and
+0.81.0 and earlier refuse a journal that has it; the schema version did not
+change. A version-1 or version-2 journal refuses the field. A turn that ends
+because the workspace no longer allows the read records the failure code
+`project_instructions_withdrawn`.
+
 Since 0.67.0 a version-3 `request.manifest` may also carry `reasoning_effort`:
 one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`, the
 effort the chat client sent with the turn's requests (ADR-0102). It is written

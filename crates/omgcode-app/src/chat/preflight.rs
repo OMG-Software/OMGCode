@@ -266,19 +266,21 @@ fn estimate_with_user(
         fixed_extra_bytes,
     )
     .map_err(|error| AppError::new(ErrorKind::Context, error.to_string()))?;
-    let assembly_error =
-        match prompt::assemble_with_skills(turn.instructions, turn.skills, &history) {
-            Ok(_) if tools_enabled => prompt::check_tool_turn_history_capacity(
-                history.len(),
-                turn.settings.max_tool_calls,
-            )
-            .err(),
-            Err(
-                error
-                @ (PromptError::TooManyHistoryMessages | PromptError::AssembledPromptTooLarge),
-            ) => Some(error),
-            _ => None,
-        };
+    let assembly_error = match prompt::assemble_with_context(
+        turn.instructions,
+        turn.project_instructions,
+        turn.skills,
+        &history,
+    ) {
+        Ok(_) if tools_enabled => {
+            prompt::check_tool_turn_history_capacity(history.len(), turn.settings.max_tool_calls)
+                .err()
+        }
+        Err(
+            error @ (PromptError::TooManyHistoryMessages | PromptError::AssembledPromptTooLarge),
+        ) => Some(error),
+        _ => None,
+    };
     Ok((estimate, assembly_error))
 }
 
@@ -360,6 +362,7 @@ mod tests {
             data_root: directory.path(),
             cancel: &cancel,
             skills: &[],
+            project_instructions: None,
         };
         let tools = if tools_enabled {
             TOOL_SCHEMA_ESTIMATE_BYTES

@@ -588,6 +588,7 @@ fn a_schema_v2_journal_keeps_recording_and_replaying_tool_manifests() {
     let (_temporary, path, _session_id) = setup();
     rewrite_first_event_schema(&path, 2);
     let manifest = RequestManifest {
+        project_instructions: None,
         base_prompt: "base instructions".into(),
         prompt_version: "1".into(),
         prompt_sha256: "a".repeat(64),
@@ -632,6 +633,7 @@ fn given_a_version_2_journal_when_a_skill_manifest_is_recorded_or_replayed_then_
         skill_md_sha256: "b".repeat(64),
     }];
     let manifest = RequestManifest {
+        project_instructions: None,
         base_prompt: "base instructions".into(),
         prompt_version: "1".into(),
         prompt_sha256: "a".repeat(64),
@@ -703,6 +705,7 @@ fn given_a_version_2_journal_when_a_skill_manifest_is_recorded_or_replayed_then_
 #[test]
 fn given_a_version_2_journal_when_an_effort_manifest_is_recorded_or_replayed_then_it_is_refused() {
     let manifest = RequestManifest {
+        project_instructions: None,
         base_prompt: "base instructions".into(),
         prompt_version: "1".into(),
         prompt_sha256: "a".repeat(64),
@@ -717,6 +720,7 @@ fn given_a_version_2_journal_when_an_effort_manifest_is_recorded_or_replayed_the
         reasoning_effort: Some(ReasoningEffort::High),
     };
     let without = RequestManifest {
+        project_instructions: None,
         reasoning_effort: None,
         ..manifest.clone()
     };

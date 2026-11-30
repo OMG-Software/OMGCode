@@ -324,7 +324,7 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 79 commands (37 in `main`, 3 in `approvals`, and 39 in `settings`). No other command exists.
+The shell has three webview windows and 80 commands (37 in `main`, 3 in `approvals`, and 40 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -393,6 +393,7 @@ their registered identifier, and approvals by identifier.
 | `settings_revoke_claude_code` | settings | Revoke every grant of a Claude Code connection and delete its AppContainer profile after a native confirmation; its running turns end first, within 30 seconds (ADR-0111) |
 | `settings_sign_in_chatgpt` | settings | After a native confirmation, sign a connection in with ChatGPT, recording an `openai` subscription profile first when the name has none; Rust opens the browser and waits at most five minutes (ADR-0093) |
 | `settings_cancel_chatgpt_sign_in` | settings | End the running ChatGPT sign-in's or sign-out's wait; takes nothing and grants nothing |
+| `settings_chatgpt_sign_in_address` | settings | Return the running ChatGPT sign-in's authorization address, or `null` before its browser step begins or when none runs, so the window can show it for pasting into a browser; takes nothing, grants nothing, and returns only an OpenAI sign-in address (ADR-0127) |
 | `settings_sign_out_chatgpt` | settings | After a native confirmation, revoke a ChatGPT session once, record the sign-out, and delete its tokens; reports whether OpenAI confirmed the revocation |
 | `settings_clear_scope` | settings | Clear the window's workspace scope and return the unscoped overview |
 | `settings_repair_data_folder` | settings | Remove the data folder's extra grants, listed by Rust, after a native confirmation that names each account (ADR-0073) |
@@ -1032,7 +1033,8 @@ untouched controls take the returned values.
   1,000,000 and any other field. The settings window's **Save chat
   defaults** sends the context size, output reserve, tool-call limit,
   tool-enabled turn timeout, and global custom instructions to
-  `settings_save_chat_defaults`, which refuses a zero context size or output
+  `settings_save_chat_defaults`, which refuses a context size outside 1 to
+  2,000,000 (ADR-0126) or a zero output
   reserve, a tool-call limit or timeout out of range, and global
   instructions longer than the room the overview reports (see "Settings
   window"). Neither saves the model name; a file's saved
@@ -1519,7 +1521,8 @@ waits. The window shows:
   labelled **API key** password field (`autocomplete="off"`) and a line that
   names the host prompts go to, or "the address you enter".
   Between the active connection and the connection list, **Chat defaults**
-  (ADR-0080) holds number fields for **Context tokens**, **Max output
+  (ADR-0080) holds number fields for **Context tokens** (at most 2,000,000,
+  which `chat_defaults` reports as `context_tokens_max`; ADR-0126), **Max output
   tokens**, **Tool calls per turn**, and **Tool-enabled turn timeout
   (seconds)**, a **Global custom instructions** box with a UTF-8 byte
   counter against the room left beside the longest workspace text, and **Save chat defaults**, which calls
@@ -2047,10 +2050,22 @@ revision check and validation (ADR-0064, ADR-0071).
   and choosing the connection stays confirmed separately; a failure to delete
   the old item is reported as `credential_orphaned`, which says the new key is
   set and names the old item's identifier, since no profile names it any more.
-- **A data folder that is not private can be repaired** (ADR-0073). On
-  Windows a data folder that grants another account access refuses every key
-  change with `credential_storage_not_private`. The error shows **Remove extra
-  permissions…**, which calls `settings_repair_data_folder` with no arguments.
+- **A data folder that is not private can be repaired** (ADR-0073, ADR-0128).
+  On Windows a data folder that grants another account access refuses every key
+  change with `credential_storage_not_private`, and a ChatGPT sign-in, which
+  opens the credential store itself, reports the same cause under the generic
+  `credential` code with `credential_storage_not_private:` as the first words of
+  its message. The window treats both alike. It leads its content with a solid
+  red banner, which sticks to the top while the content scrolls and has the alert
+  role. The banner names the problem, shows the error text, and says that
+  credentials cannot be kept until the folder allows only the operator's
+  account, SYSTEM, and Administrators. It holds **Correct permissions…** and an
+  information button, "Correcting the permissions by hand", whose help lists the
+  File Explorer steps and the three `icacls` commands for the default data
+  folder, `%LOCALAPPDATA%\OMG-Software\OMGCode\data`, and says to use the
+  operator's own folder if they started OMGCode with one. The text is fixed in
+  the window: no path reaches the webview. The button calls
+  `settings_repair_data_folder` with no arguments.
   Rust lists the folder's allow entries for principals other than the current
   user, SYSTEM, and Administrators and shows the folder and each account, by
   name and SID, in a native Yes/No dialog. On Yes it removes every allow
@@ -2151,10 +2166,21 @@ revision check and validation (ADR-0064, ADR-0071).
   completed sign-in does not show the plan will accept OMGCode's requests.
   After Yes a new name is recorded as an `openai` subscription profile with
   OpenAI's endpoint, and Rust opens the system browser itself: the webview
-  never receives the authorization address, the callback, or a token. From
+  never receives the callback or a token. It receives the authorization
+  address only from `settings_chatgpt_sign_in_address` (ADR-0127), once the
+  browser step has begun, and only so that it can show the address for the
+  operator to copy. From
   the confirmation to the end of the browser step, the window shows a bar
   reading "Confirm the sign-in, then finish it in your browser." with
-  **Cancel sign-in** outside the disabled body; it calls
+  **Cancel sign-in** outside the disabled body. When Rust has the address the
+  bar adds "If your browser did not open, copy this address and paste it into
+  one:" with a read-only field that selects its text when focused and a **Copy
+  address** button, which writes the shown text to the clipboard and reads
+  nothing from it. The window asks every half second until Rust answers with an
+  address, and removes the field with the bar. The address holds the sign-in's
+  `state`, `nonce`, and PKCE challenge and never the PKCE verifier; only a
+  callback that reaches the loopback listener Rust owns can finish the
+  sign-in. A sign-out shows the bar without it. Cancel calls
   `settings_cancel_chatgpt_sign_in`, which only sets the sign-in's cancel
   token, so a cancel sent while the confirmation is open is kept. A cancel
   that arrives after the browser step but before the tokens are recorded

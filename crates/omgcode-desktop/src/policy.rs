@@ -83,6 +83,7 @@ pub enum Command {
     SettingsRemoveConnection,
     SettingsSignInChatGpt,
     SettingsCancelChatGptSignIn,
+    SettingsChatGptSignInAddress,
     SettingsSignOutChatGpt,
     SettingsSetApiKey,
     SettingsClearScope,
@@ -122,7 +123,7 @@ pub enum Command {
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 79] = [
+    pub const ALL: [Self; 80] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -167,6 +168,7 @@ impl Command {
         Self::SettingsRemoveConnection,
         Self::SettingsSignInChatGpt,
         Self::SettingsCancelChatGptSignIn,
+        Self::SettingsChatGptSignInAddress,
         Self::SettingsSignOutChatGpt,
         Self::SettingsSetApiKey,
         Self::SettingsClearScope,
@@ -252,6 +254,7 @@ impl Command {
             Self::SettingsRemoveConnection => "settings_remove_connection",
             Self::SettingsSignInChatGpt => "settings_sign_in_chatgpt",
             Self::SettingsCancelChatGptSignIn => "settings_cancel_chatgpt_sign_in",
+            Self::SettingsChatGptSignInAddress => "settings_chatgpt_sign_in_address",
             Self::SettingsSignOutChatGpt => "settings_sign_out_chatgpt",
             Self::SettingsSetApiKey => "settings_set_api_key",
             Self::SettingsClearScope => "settings_clear_scope",
@@ -308,6 +311,7 @@ impl Command {
             | Self::SettingsRemoveConnection
             | Self::SettingsSignInChatGpt
             | Self::SettingsCancelChatGptSignIn
+            | Self::SettingsChatGptSignInAddress
             | Self::SettingsSignOutChatGpt
             | Self::SettingsSetApiKey
             | Self::SettingsClearScope
@@ -410,10 +414,10 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 79);
+        assert_eq!(Command::ALL.len(), 80);
         assert_eq!(with_window(WindowLabel::Main).len(), 37);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
-        assert_eq!(with_window(WindowLabel::Settings).len(), 39);
+        assert_eq!(with_window(WindowLabel::Settings).len(), 40);
     }
 
     #[test]
@@ -559,8 +563,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 79);
-        assert_eq!(shared.len(), 79);
+        assert_eq!(COMMAND_NAMES.len(), 80);
+        assert_eq!(shared.len(), 80);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

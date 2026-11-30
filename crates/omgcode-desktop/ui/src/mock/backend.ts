@@ -292,6 +292,8 @@ function isSubscriber(value: unknown): value is Subscriber {
 /** The composer's compaction slider range (ADR-0080), as Rust reports it. */
 const COMPACT_MIN = 128_000;
 const COMPACT_MAX = 1_000_000;
+/** Largest context size a save accepts (ADR-0126): twice the slider's largest threshold. */
+const CONTEXT_TOKENS_MAX = 2_000_000;
 /** The bound Rust puts on each saved custom instruction text, in UTF-8 bytes. */
 const INSTRUCTIONS_MAX_BYTES = 16 * 1024;
 /** The largest value of Rust's `u32`, the type of the output reserve. */
@@ -1177,8 +1179,14 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       }
       case "settings_save_chat_defaults": {
         const saved = clone(args.defaults as ChatBudgets);
-        if (saved.context_tokens < 1 || saved.max_output_tokens < 1) {
-          return fail("invalid_request", "Set the context size to a positive number of tokens.");
+        if (saved.context_tokens < 1 || saved.context_tokens > CONTEXT_TOKENS_MAX) {
+          return fail(
+            "invalid_request",
+            `Set the context size to a whole number of tokens from 1 to ${CONTEXT_TOKENS_MAX}.`,
+          );
+        }
+        if (saved.max_output_tokens < 1) {
+          return fail("invalid_request", "Set the output reserve to a positive number of tokens.");
         }
         // Rust's request type holds a 32-bit output reserve; a larger one never reaches the save.
         if (saved.max_output_tokens > U32_MAX) {
@@ -1957,6 +1965,9 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         });
       case "settings_cancel_chatgpt_sign_in":
         return null;
+      // The mock signs in at once, so no sign-in is ever running to have an address.
+      case "settings_chatgpt_sign_in_address":
+        return { address: null };
       case "settings_sign_out_chatgpt": {
         const overview = changeSettings(args, () => {
           const name = str(args, "name");
@@ -2139,6 +2150,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         instructions: saved.instructions,
       },
       source: savedPreferences === null ? "defaults" : "saved",
+      context_tokens_max: CONTEXT_TOKENS_MAX,
       max_output_tokens_max: U32_MAX,
       tool_call_limit_max: 256,
       turn_timeout_seconds_max: 3600,

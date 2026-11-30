@@ -274,7 +274,7 @@ describe("settings navigation", () => {
     buttonByText(root, "Change").click();
     await settle();
     expect(current()).toBe("Workspaces");
-    expect((root.querySelector("[role=alert]") as HTMLElement).hidden).toBe(false);
+    expect((root.querySelector(".change-error[role=alert]") as HTMLElement).hidden).toBe(false);
   });
 
   it("uses no web storage", async () => {
@@ -1126,6 +1126,31 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
       "Set Max output tokens to a whole number from 1 to 4294967295.",
     );
     expect(field<HTMLInputElement>("chat-max-output-tokens").max).toBe("4294967295");
+  });
+
+  it("limits the context size to 2,000,000 tokens, in the input and before sending (ADR-0126)", async () => {
+    await start(() => overview(), {
+      settings_save_chat_defaults: () => overview(),
+    });
+    go("Model");
+    expect(field<HTMLInputElement>("chat-context-tokens").max).toBe("2000000");
+
+    type(field("chat-context-tokens"), "2000001");
+    buttonByText(root, "Save chat defaults").click();
+    await settle();
+    expect(ipc.callsTo("settings_save_chat_defaults")).toHaveLength(0);
+    expect(root.querySelector(".chat-defaults .error")?.textContent).toBe(
+      "Set Context tokens to a whole number from 1 to 2000000.",
+    );
+
+    // The ceiling itself is accepted and sent unchanged.
+    type(field("chat-context-tokens"), "2000000");
+    buttonByText(root, "Save chat defaults").click();
+    await settle();
+    expect(ipc.callsTo("settings_save_chat_defaults")).toHaveLength(1);
+    expect(ipc.callsTo("settings_save_chat_defaults")[0]?.args).toMatchObject({
+      defaults: { context_tokens: 2_000_000 },
+    });
   });
 
   it("refuses a value outside its range without sending, and keeps the draft across a redraw", async () => {

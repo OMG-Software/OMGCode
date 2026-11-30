@@ -1225,6 +1225,22 @@ describe("mock chat defaults (ADR-0080)", () => {
     ).rejects.toMatchObject({ code: "invalid_request" });
   });
 
+  it("reports the context size ceiling and refuses a larger saved size (ADR-0126)", async () => {
+    const { invoke } = createMockBackend();
+    const overview = (await invoke("settings_overview", {})) as SettingsOverview;
+    expect(overview.chat.context_tokens_max).toBe(2_000_000);
+    const defaults = { ...overview.chat.defaults };
+    await expect(
+      invoke("settings_save_chat_defaults", {
+        defaults: { ...defaults, context_tokens: 2_000_001 },
+      }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+    const saved = (await invoke("settings_save_chat_defaults", {
+      defaults: { ...defaults, context_tokens: 2_000_000 },
+    })) as SettingsOverview;
+    expect(saved.chat.defaults.context_tokens).toBe(2_000_000);
+  });
+
   it("stores a workspace's instructions without changing the revision", async () => {
     const { invoke } = createMockBackend();
     const before = (await invoke("settings_overview", {})) as SettingsOverview;

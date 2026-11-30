@@ -11,14 +11,15 @@
 
 use omgcode_app::desktop::{
     ApiKeySetRequest, ApiKeyText, ChatBudgetsDto, ChatBudgetsSaveRequest, ChatGptRequest,
-    ChatGptSignOutResult, ClaudeCodeAddRequest, ClaudeCodeConnectionRequest, ConnectionAddRequest,
-    ConnectionRemoveRequest, ConnectionSelectRequest, ContainerAccessChoice, ContainerGrantRequest,
-    ContainerRevokeRequest, DiscoveredProfilesRequest, EnvironmentEntry, FolderAddRequest,
-    FolderRemoveRequest, FolderSetRequest, NewConnectionKind, PackageProfileAddRequest,
-    PermissionFlags, PermissionsChangeRequest, ProfileAssignmentRequest, ProfileRemoveRequest,
-    SettingsOverview, SettingsRevisionRequest, SkillChoice, SkillRemoveRequest, SkillStateRequest,
-    ToolchainDiscovery, ToolchainDiscoveryRequest, ToolchainProfileAddRequest,
-    WebHostChangeRequest, WorkspaceInstructionsRequest, WorkspaceRevisionRequest, discovery_host,
+    ChatGptSignInAddress, ChatGptSignOutResult, ClaudeCodeAddRequest, ClaudeCodeConnectionRequest,
+    ConnectionAddRequest, ConnectionRemoveRequest, ConnectionSelectRequest, ContainerAccessChoice,
+    ContainerGrantRequest, ContainerRevokeRequest, DiscoveredProfilesRequest, EnvironmentEntry,
+    FolderAddRequest, FolderRemoveRequest, FolderSetRequest, NewConnectionKind,
+    PackageProfileAddRequest, PermissionFlags, PermissionsChangeRequest, ProfileAssignmentRequest,
+    ProfileRemoveRequest, SettingsOverview, SettingsRevisionRequest, SkillChoice,
+    SkillRemoveRequest, SkillStateRequest, ToolchainDiscovery, ToolchainDiscoveryRequest,
+    ToolchainProfileAddRequest, WebHostChangeRequest, WorkspaceInstructionsRequest,
+    WorkspaceRevisionRequest, discovery_host,
 };
 use tauri::Webview;
 use uuid::Uuid;
@@ -346,6 +347,28 @@ pub async fn settings_cancel_chatgpt_sign_in(
     blocking(&state, move |service| {
         service.settings_cancel_chatgpt_sign_in();
         Ok(())
+    })
+    .await
+}
+
+/// `settings` only. Returns the address of the running ChatGPT sign-in, or
+/// `null` when none is running or its browser step has not begun
+/// (ADR-0127). The window shows it so the operator can paste it into a
+/// browser when the system browser did not open. It takes nothing and grants
+/// nothing: only an OpenAI sign-in address is ever returned, and it is
+/// dropped when the sign-in ends.
+///
+/// # Errors
+///
+/// `forbidden_window`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_chatgpt_sign_in_address(
+    webview: Webview,
+    state: Service<'_>,
+) -> Result<ChatGptSignInAddress, CommandError> {
+    authorize(Command::SettingsChatGptSignInAddress, webview.label())?;
+    blocking(&state, move |service| {
+        Ok(service.settings_chatgpt_sign_in_address())
     })
     .await
 }

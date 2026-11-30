@@ -14,7 +14,7 @@ use super::DesktopService;
 use super::error::DesktopError;
 use super::settings::overview_of;
 use super::settings_changes::{ChangeGuard, Confirmation, SettingsPrompt, check_revision, confirm};
-use super::wire::{ChatGptRequest, ChatGptSignOutResult, SettingsOverview};
+use super::wire::{ChatGptRequest, ChatGptSignInAddress, ChatGptSignOutResult, SettingsOverview};
 
 /// The function that opens the sign-in address. Tests replace it so no test
 /// can reach OpenAI.
@@ -24,6 +24,31 @@ pub(crate) type BrowserOpener = fn(&str, &CancelToken) -> Result<(), SignInError
 struct SignInSlot<'a>(&'a std::sync::Mutex<Option<CancelToken>>);
 
 impl Drop for SignInSlot<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = self.0.lock() {
+            *slot = None;
+        }
+    }
+}
+
+/// Holds the running sign-in's address for the `settings` window (ADR-0127)
+/// and removes it when the sign-in ends, however it ends.
+struct AddressSlot<'a>(&'a std::sync::Mutex<Option<String>>);
+
+impl AddressSlot<'_> {
+    /// Keep `address` for the window to ask for, when it is an OpenAI sign-in
+    /// address. Any other text is dropped, so the window can be shown nothing
+    /// else through this slot. A poisoned lock keeps nothing.
+    fn publish(&self, address: &str) {
+        if crate::subscription::is_sign_in_address(address)
+            && let Ok(mut slot) = self.0.lock()
+        {
+            *slot = Some(address.to_owned());
+        }
+    }
+}
+
+impl Drop for AddressSlot<'_> {
     fn drop(&mut self) {
         if let Ok(mut slot) = self.0.lock() {
             *slot = None;
@@ -98,7 +123,13 @@ impl DesktopService {
             revision = store.revision();
         }
         let opener = self.inner.open_browser;
-        let mut open = |address: &str| opener(address, &cancel);
+        // The address is kept while the browser step runs, so the window can show it to an
+        // operator whose browser did not open, and dropped when the sign-in ends (ADR-0127).
+        let address = AddressSlot(&self.inner.chatgpt_sign_in_address);
+        let mut open = |link: &str| {
+            address.publish(link);
+            opener(link, &cancel)
+        };
         let signed_in = crate::sign_in_with_chatgpt(
             &self.inner.data_root,
             &request.name,
@@ -106,6 +137,7 @@ impl DesktopService {
             &mut open,
             &cancel,
         );
+        drop(address);
         drop(slot);
         signed_in.map_err(|error| DesktopError::from_app(&error))?;
         // The sign-in is recorded; a failed read must not report it as failed.
@@ -128,6 +160,26 @@ impl DesktopService {
             && let Some(cancel) = slot.as_ref()
         {
             cancel.cancel();
+        }
+    }
+
+    /// `settings` only. The address of the running ChatGPT sign-in, which the
+    /// window shows so that an operator whose system browser did not open can
+    /// paste it into one (ADR-0127). `None` before the sign-in's browser step
+    /// begins, after it ends, and when none runs. It takes nothing and grants
+    /// nothing, and the address is only ever an OpenAI sign-in address.
+    ///
+    /// The address holds the sign-in's `state`, `nonce`, and PKCE challenge,
+    /// never the PKCE verifier, which stays in the sign-in. A callback that
+    /// carries a code still reaches only the loopback listener that Rust owns.
+    pub fn settings_chatgpt_sign_in_address(&self) -> ChatGptSignInAddress {
+        ChatGptSignInAddress {
+            address: self
+                .inner
+                .chatgpt_sign_in_address
+                .lock()
+                .ok()
+                .and_then(|slot| slot.clone()),
         }
     }
 

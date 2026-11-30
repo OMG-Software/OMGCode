@@ -169,7 +169,10 @@ one. No hosted provider's chat, stream, or tool-call shapes were verified with
 a real key. An `openai`
 profile with authentication `subscription` signs in with ChatGPT through
 OpenAI's documented browser flow (PKCE, state, nonce, ID-token and plan-scope
-checks) from the trusted CLI or the `settings` window, keeps rotating tokens
+checks) from the trusted CLI or the `settings` window, which shows the sign-in
+address with a **Copy address** button
+([ADR-0127](docs/adr/0127-show-the-chatgpt-sign-in-address-so-it-can-be-pasted-into-a-browser.md)),
+keeps rotating tokens
 in protected OS storage under a per-session lock, and chats through the
 Responses API
 ([ADR-0093](docs/adr/0093-sign-in-with-chatgpt-and-use-the-plan-through-the-responses-api.md)).
@@ -249,6 +252,15 @@ that is never journaled, replayed, or summarized (a recorded model reply can
 repeat its text)
 ([ADR-0057](docs/adr/0057-import-skills-into-a-private-registry-and-load-them-on-explicit-selection.md)).
 No skill script runs, and a skill grants no permission.
+A tool-enabled turn whose workspace has `model_tools` on and an effective `read`
+state of `allow` also reads the workspace root's `AGENTS.md` through the file
+broker and sends up to 32 KiB of it as one labelled, untrusted user-level
+message ahead of the history, with every request of the turn. It is never
+recorded as a message, replayed, or summarized; the request manifest records
+its digest and size only; and the runtime ends the turn when `read` no longer
+allows it
+([ADR-0125](docs/adr/0125-send-the-workspaces-agents-md-as-request-only-project-instructions.md)).
+No nested file or other name is read, and no real model was observed with it.
 A third, isolated desktop `settings` window shows the trusted configuration;
 the `main` window saves chat preferences and selects enabled
 skills for one turn ([ADR-0059](docs/adr/0059-configure-trusted-settings-in-an-isolated-desktop-settings-window.md)).
@@ -265,7 +277,10 @@ need none, and creates an empty settings store on first use
 [ADR-0115](docs/adr/0115-apply-workspace-preference-changes-without-a-confirmation.md)).
 On Windows, a data folder that grants another account access is reported as
 `credential_storage_not_private`. The `settings` window can remove exactly
-those grants after a native confirmation that names each account; nothing
+those grants after a native confirmation that names each account, from a red
+banner that also gives the manual steps
+([ADR-0128](docs/adr/0128-show-a-private-data-folder-failure-in-a-red-banner-with-a-repair-button.md));
+nothing
 repairs them automatically
 ([ADR-0073](docs/adr/0073-remove-extra-data-folder-grants-after-operator-confirmation.md)).
 It also chooses the model connection from a dropdown, after a native
@@ -278,7 +293,9 @@ also saves the chat budgets and global custom instructions beside the model
 connection, and each workspace's own custom instructions, which a turn sends
 after the global ones as untrusted user-level text; the composer keeps
 auto-compact, a 128K to 1M token compaction slider, and the send key
-([ADR-0080](docs/adr/0080-move-chat-budgets-to-settings-and-add-workspace-instructions.md)). The operator chooses
+([ADR-0080](docs/adr/0080-move-chat-budgets-to-settings-and-add-workspace-instructions.md)).
+The context size is at most 2,000,000 tokens
+([ADR-0126](docs/adr/0126-cap-the-context-size-at-2-million-tokens.md)). The operator chooses
 the provider, model, and effort in the new-session dialog or the right-hand
 panel's model box. An explicit provider choice needs native confirmation.
 Each turn re-checks the session's recorded endpoint (ADR-0071,

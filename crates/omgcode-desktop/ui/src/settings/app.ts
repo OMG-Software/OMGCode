@@ -4,12 +4,13 @@ import {
   DATA_FOLDER_CHANGED_CODE,
   DATA_FOLDER_REPAIRED_CODE,
   DATA_FOLDER_UNREADABLE_CODE,
+  isStorageNotPrivate,
   SETTINGS_CHANGE_RUNNING_CODE,
-  STORAGE_NOT_PRIVATE_CODE,
   toIpcError,
 } from "../ipc/errors";
 import { settingsApi } from "../ipc/settings_client";
 import type { SettingsOverview } from "../ipc/types";
+import { copyText, feedbackButton } from "../ui/clipboard";
 import { createSplitter, type SplitAxis } from "../ui/splitter";
 import { renderAdvanced } from "./advanced_section";
 import {
@@ -23,6 +24,7 @@ import {
 } from "./context";
 import { newConnectionDraft, renderModel } from "./model_section";
 import { createNav } from "./nav";
+import { createStorageBanner } from "./storage_banner";
 import { webHostMessage } from "./web_hosts";
 import { renderWorkspaces } from "./workspaces_section";
 
@@ -56,10 +58,15 @@ export const NAV_WIDTH: SplitAxis = {
   neighbourMin: 320,
 };
 
-/** Offered with `credential_storage_not_private`; Rust explains and confirms natively (ADR-0073). */
-export const REPAIR_FOLDER_LABEL = "Remove extra permissions…";
-export const REPAIR_FOLDER_HELP =
-  "OMGCode can remove the other accounts from its data folder. It names each one in a system dialog first.";
+/**
+ * Offered with `credential_storage_not_private` in a red banner; Rust explains and confirms
+ * natively (ADR-0073, ADR-0128).
+ */
+export {
+  MANUAL_REPAIR_LABEL,
+  REPAIR_FOLDER_HELP,
+  REPAIR_FOLDER_LABEL,
+} from "./storage_banner";
 /**
  * Shown after the repair command succeeds. Rust also succeeds, without a dialog, when the folder
  * already granted no other account, so the text states what is true in both cases.
@@ -86,6 +93,16 @@ const REPAIR_RETRY_CODES: ReadonlySet<string> = new Set([
  */
 export const SIGN_IN_WAITING =
   "Confirm the sign-in, then finish it in your browser. It ends after five minutes.";
+
+/**
+ * What the sign-in bar says beside the address of the running sign-in (ADR-0127), and the
+ * address field's accessible name. The address is shown only so it can be pasted into a browser.
+ */
+export const SIGN_IN_ADDRESS_LEAD =
+  "If your browser did not open, copy this address and paste it into one:";
+export const SIGN_IN_ADDRESS_LABEL = "Sign-in address";
+/** How often the window asks Rust for the sign-in address until it has it. */
+export const SIGN_IN_ADDRESS_POLL_MS = 500;
 
 /**
  * Shown while a ChatGPT sign-out runs. Its Cancel ends the wait for the session lock, or, once
@@ -189,6 +206,11 @@ export function startSettings(root: HTMLElement): SettingsApp {
   readProblem.hidden = true;
   const notice = el("p", { class: "notice", attrs: { role: "status" } });
   notice.hidden = true;
+  // The red banner for a data folder that grants another account access (ADR-0128). It leads the
+  // content and stays at its top while the window scrolls. Like the sign-in bar below, it sits
+  // outside the disabled body, so it is never hidden by the body being busy.
+  let storageProblem = "";
+  const storageBanner = createStorageBanner(() => submit(repairDataFolder(storageProblem)));
   // Shown while Rust runs a ChatGPT sign-in or sign-out (ADR-0093). It sits outside the disabled
   // body, so its Cancel button stays usable while the change runs. One Rust command cancels
   // whichever is running.
@@ -196,28 +218,91 @@ export function startSettings(root: HTMLElement): SettingsApp {
   const cancelWait = button("", () => {
     void settingsApi.cancelChatGptSignIn().catch(() => undefined);
   });
+  // The sign-in address, for an operator whose browser did not open (ADR-0127). It appears when
+  // Rust has the address and goes with the bar. The field is read-only and selects its text when
+  // focused, so it can be copied by hand as well as with the button.
+  const addressField = el("input", {
+    class: "sign-in-address-field",
+    attrs: {
+      type: "text",
+      readonly: "readonly",
+      spellcheck: "false",
+      "aria-label": SIGN_IN_ADDRESS_LABEL,
+    },
+  });
+  addressField.addEventListener("focus", () => addressField.select());
+  const copyAddress = feedbackButton("Copy address", "Copied", () => copyText(addressField.value));
+  const addressRow = el(
+    "div",
+    { class: "sign-in-address" },
+    el("span", { class: "sign-in-address-lead", text: SIGN_IN_ADDRESS_LEAD }),
+    addressField,
+    copyAddress,
+  );
+  addressRow.hidden = true;
   const signInBar = el(
     "div",
     { class: "notice sign-in-wait", attrs: { role: "status" } },
     waitText,
     cancelWait,
+    addressRow,
   );
   signInBar.hidden = true;
-  async function whileWaiting<T>(text: string, cancelLabel: string, run: () => Promise<T>) {
+
+  /**
+   * Asks Rust for the running sign-in's address until it has one, then shows it. Rust has none
+   * until the operator has confirmed and its browser step begins, so a `null` answer, or a failed
+   * ask, only means ask again.
+   */
+  async function showAddressWhenKnown(stillWaiting: () => boolean): Promise<void> {
+    while (stillWaiting()) {
+      try {
+        const { address } = await settingsApi.chatGptSignInAddress();
+        if (!stillWaiting()) {
+          return;
+        }
+        if (address !== null) {
+          addressField.value = address;
+          addressRow.hidden = false;
+          return;
+        }
+      } catch {
+        // The sign-in has not reached its browser step yet; ask again.
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, SIGN_IN_ADDRESS_POLL_MS));
+    }
+  }
+
+  async function whileWaiting<T>(
+    text: string,
+    cancelLabel: string,
+    run: () => Promise<T>,
+    withAddress = false,
+  ) {
     replaceChildren(waitText, text);
     replaceChildren(cancelWait, cancelLabel);
     signInBar.hidden = false;
+    let waiting = withAddress;
+    if (withAddress) {
+      void showAddressWhenKnown(() => waiting);
+    }
     try {
       return await run();
     } finally {
+      waiting = false;
+      addressRow.hidden = true;
+      addressField.value = "";
       signInBar.hidden = true;
     }
   }
   const actions: Actions = {
     ...ACTIONS,
     signInChatGpt: (name) => (revision) =>
-      whileWaiting(SIGN_IN_WAITING, "Cancel sign-in", () =>
-        settingsApi.signInChatGpt(revision, name),
+      whileWaiting(
+        SIGN_IN_WAITING,
+        "Cancel sign-in",
+        () => settingsApi.signInChatGpt(revision, name),
+        true,
       ),
     signOutChatGpt: (name) => async (revision) => {
       const result = await whileWaiting(SIGN_OUT_WAITING, "Cancel sign-out", () =>
@@ -240,6 +325,7 @@ export function startSettings(root: HTMLElement): SettingsApp {
   const content = el(
     "div",
     { class: "settings-content" },
+    storageBanner.element,
     scopeBar,
     problem,
     readProblem,
@@ -288,6 +374,7 @@ export function startSettings(root: HTMLElement): SettingsApp {
     body.disabled = value;
     nav.setDisabled(value);
     allSettings.disabled = value;
+    storageBanner.setDisabled(value);
   }
 
   /** Ends the current read or change, then makes the read that was asked for meanwhile. */
@@ -437,7 +524,7 @@ export function startSettings(root: HTMLElement): SettingsApp {
     // Set only while a repair runs, so a failure of any other change never offers it.
     const offered = repairing;
     repairing = null;
-    if (error.code === STORAGE_NOT_PRIVATE_CODE) {
+    if (isStorageNotPrivate(error)) {
       offerRepair(`${error.message} (${error.code})`);
       return;
     }
@@ -474,16 +561,15 @@ export function startSettings(root: HTMLElement): SettingsApp {
   }
 
   /**
-   * Shows the shared-folder problem with its repair button, after `outcome` when a repair left
-   * the folder as it was. The button only asks Rust to look; Rust lists the accounts and asks in
-   * a native dialog.
+   * Shows the shared-folder problem in the red banner, with its repair button and the manual
+   * steps, after `outcome` when a repair left the folder as it was. The button only asks Rust to
+   * look; Rust lists the accounts and asks in a native dialog.
    */
-  function offerRepair(storageProblem: string, outcome?: string): void {
-    const repair = button(REPAIR_FOLDER_LABEL, () => submit(repairDataFolder(storageProblem)));
-    repair.classList.add("repair-folder");
-    const lead = outcome === undefined ? storageProblem : `${outcome} ${storageProblem}`;
-    replaceChildren(problem, `${lead} ${REPAIR_FOLDER_HELP} `, repair);
-    problem.hidden = false;
+  function offerRepair(shown: string, outcome?: string): void {
+    storageProblem = shown;
+    storageBanner.show(shown, outcome);
+    // The banner leads the content; bring it into view even when the operator had scrolled down.
+    content.scrollTop = 0;
   }
 
   /** The repair change. On success it says so, since the overview itself does not change. */
@@ -506,6 +592,7 @@ export function startSettings(root: HTMLElement): SettingsApp {
   }
 
   function clearMessages(): void {
+    storageBanner.hide();
     problem.hidden = true;
     readProblem.hidden = true;
     notice.hidden = true;
