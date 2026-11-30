@@ -122,10 +122,31 @@ const EXIT_POLL: Duration = Duration::from_millis(100);
 /// drawing, so after this the rest of the output is dropped, the exit is
 /// reported, and the terminal gives up its place.
 const EXIT_CREDIT_WAIT: Duration = Duration::from_secs(5);
+/// How long the sender goes on reading output after the shell has ended,
+/// whatever the output does. The output normally ends with the shell, or goes
+/// quiet; a descendant that keeps the pseudoterminal open and keeps writing does
+/// neither, and without this bound the terminal would never report that its
+/// shell ended or give up its place. What is read after the bound is dropped.
+const EXIT_DRAIN_MAX: Duration = Duration::from_secs(10);
 /// How often the waiter asks whether the shell has ended, on Unix, where it must
 /// reap the shell inside the lock that its signallers take.
 #[cfg(unix)]
 const REAP_POLL: Duration = Duration::from_millis(20);
+/// The two bounds on what the sender does after the shell has ended, as a value
+/// so that a test can shorten them.
+struct ExitBounds {
+    /// How long it waits for the screen to acknowledge anything.
+    credit: Duration,
+    /// How long it goes on reading output at all.
+    drain: Duration,
+}
+
+/// The bounds in use.
+const EXIT_BOUNDS: ExitBounds = ExitBounds {
+    credit: EXIT_CREDIT_WAIT,
+    drain: EXIT_DRAIN_MAX,
+};
+
 /// How long a closing terminal waits for each of its threads.
 const JOIN_WAIT: Duration = Duration::from_secs(3);
 /// The poll interval while waiting for a flag.
@@ -526,6 +547,15 @@ impl Shared {
         !self.exited.load(Ordering::Acquire) || self.unconfirmed.load(Ordering::Acquire)
     }
 
+    /// Whether the terminal still holds a place, and still has to be found by a
+    /// close or by shutdown: its sender has not finished, or its shell is not
+    /// known to be gone. The sender can finish while the shell lives, if the
+    /// output ends first and the status never comes, so finishing alone does not
+    /// release a place or let the hub forget a terminal.
+    fn keeps_a_place(&self) -> bool {
+        !self.finished.load(Ordering::Acquire) || self.not_known_gone()
+    }
+
     /// For a start that failed after its shell began: if the shell is not known
     /// to be gone, count it in `unreaped`, until the waiter sees it end, or for
     /// good if its end cannot be confirmed.
@@ -724,7 +754,7 @@ impl HubState {
     fn occupied(&self) -> usize {
         self.live
             .values()
-            .filter(|terminal| !terminal.shared.finished.load(Ordering::Acquire))
+            .filter(|terminal| terminal.shared.keeps_a_place())
             .count()
             .saturating_add(self.starting)
     }
@@ -809,7 +839,7 @@ impl TerminalHub {
         }
         state
             .live
-            .retain(|_, terminal| !terminal.shared.finished.load(Ordering::Acquire));
+            .retain(|_, terminal| terminal.shared.keeps_a_place());
         if state.occupied() >= MAX_TERMINALS {
             return Err(too_many_terminals());
         }
@@ -876,19 +906,36 @@ impl TerminalHub {
     /// [`Self::close_all`] with the grace period given.
     fn close_all_within(&self, grace: Duration) -> usize {
         self.closers_at_gate.fetch_add(1, Ordering::AcqRel);
-        let terminals: Vec<Arc<Terminal>> = {
+        // The terminals stay listed while they are closed, so a close, or a
+        // second shutdown, that comes meanwhile finds them and waits for their
+        // shells too, and none is counted gone while its shell lives.
+        let terminals: Vec<(Uuid, Arc<Terminal>)> = {
             let _no_start_in_progress = self.gate.write().unwrap_or_else(PoisonError::into_inner);
             self.closers_at_gate.fetch_sub(1, Ordering::AcqRel);
             let mut state = lock(&self.state);
             state.closed = true;
-            state.live.drain().map(|(_, one)| one).collect()
+            state
+                .live
+                .iter()
+                .map(|(id, terminal)| (*id, Arc::clone(terminal)))
+                .collect()
         };
-        for terminal in &terminals {
+        for (_, terminal) in &terminals {
             terminal.begin_close();
         }
         let deadline = Instant::now() + grace;
-        for terminal in &terminals {
+        for (_, terminal) in &terminals {
             terminal.finish_close(deadline);
+        }
+        // Forgotten only now, and only those whose shells are known to be gone:
+        // one that is not stays listed, for the next close or shutdown to find.
+        {
+            let mut state = lock(&self.state);
+            for (id, terminal) in &terminals {
+                if !terminal.shared.not_known_gone() {
+                    state.live.remove(id);
+                }
+            }
         }
         // A failed start's shell that its start could not confirm gone is given
         // the rest of the same grace period to be reaped.
@@ -897,7 +944,7 @@ impl TerminalHub {
         }
         let shells_alive = terminals
             .iter()
-            .filter(|terminal| terminal.shared.not_known_gone())
+            .filter(|(_, terminal)| terminal.shared.not_known_gone())
             .count();
         shells_alive.saturating_add(self.unreaped.load(Ordering::Acquire))
     }
@@ -1250,7 +1297,16 @@ fn start_with(
         spawn("write", Box::new(move || write_loop(writer, &input_out))),
         spawn(
             "send",
-            Box::new(move || send_loop(id, &output_out, &status_out, &sink, &sender_shared)),
+            Box::new(move || {
+                send_loop(
+                    id,
+                    &output_out,
+                    &status_out,
+                    &sink,
+                    &sender_shared,
+                    &EXIT_BOUNDS,
+                );
+            }),
         ),
     ];
     let mut handles = Vec::with_capacity(threads.len() + 1);
@@ -1382,6 +1438,26 @@ fn reap(child: &mut (dyn Child + Send + Sync), shared: &Shared) -> Option<u32> {
     waited.ok().map(|result| result.exit_code())
 }
 
+/// Whether the sender has read output for long enough after the shell ended.
+/// The first look that finds the shell ended starts the count; before that there
+/// is no end to it. Output that never goes quiet, from a descendant that keeps
+/// the pseudoterminal open, does not stop it.
+fn drain_over(
+    exited: bool,
+    first_seen: &Cell<Option<Instant>>,
+    now: Instant,
+    bound: Duration,
+) -> bool {
+    if !exited {
+        return false;
+    }
+    let since = first_seen.get().unwrap_or_else(|| {
+        first_seen.set(Some(now));
+        now
+    });
+    now.saturating_duration_since(since) >= bound
+}
+
 /// Whether the sender has waited long enough for the screen's acknowledgement
 /// now that the shell has ended. The count starts at the first look that finds
 /// the shell ended, and starts again whenever the screen has acknowledged
@@ -1415,6 +1491,7 @@ fn send_loop(
     status: &Receiver<Option<u32>>,
     sink: &TerminalEventSink,
     shared: &Shared,
+    bounds: &ExitBounds,
 ) {
     // Whether the subscriber still takes events, for the last one.
     let mut subscribed = true;
@@ -1430,7 +1507,21 @@ fn send_loop(
     // Where the screen stood when it was last looked at after the shell had
     // ended, for the bound on waiting for it.
     let exit_seen = Cell::new(None);
+    // When the shell was first seen to have ended, for the bound on reading
+    // output after that.
+    let drain_started = Cell::new(None);
     loop {
+        // Output that never goes quiet does not keep the terminal open for ever:
+        // a descendant can hold the pseudoterminal and keep writing after its
+        // shell has gone, and what it writes after the bound is dropped.
+        if drain_over(
+            shared.exited.load(Ordering::Acquire),
+            &drain_started,
+            Instant::now(),
+            bounds.drain,
+        ) {
+            break;
+        }
         let first = match output.recv_timeout(EXIT_POLL) {
             Ok(chunk) => {
                 idle = Duration::ZERO;
@@ -1472,7 +1563,7 @@ fn send_loop(
                         shared.credit.progress(),
                         &exit_seen,
                         Instant::now(),
-                        EXIT_CREDIT_WAIT,
+                        bounds.credit,
                     )
             };
             if !shared
@@ -2215,6 +2306,217 @@ mod tests {
             1,
             "and shutdown reports it"
         );
+    }
+
+    /// Output that is never quiet, from a descendant that keeps the
+    /// pseudoterminal open and keeps writing after its shell has ended, and a
+    /// screen that has stopped acknowledging: the sender must still report the
+    /// exit and finish, so that the terminal gives up its place. The sender runs
+    /// against the channels a real one has, with its bounds shortened.
+    #[test]
+    fn output_that_never_goes_quiet_does_not_hold_a_finished_shell_open() {
+        let (output_in, output_out) = mpsc::sync_channel::<Vec<u8>>(OUTPUT_QUEUE);
+        let (status_in, status_out) = mpsc::channel::<Option<u32>>();
+        status_in.send(Some(3)).expect("the status is taken");
+        let events = Arc::new(Mutex::new(Vec::<TerminalEvent>::new()));
+        let sink_events = Arc::clone(&events);
+        let sink: TerminalEventSink = Box::new(move |event| {
+            lock(&sink_events).push(event.clone());
+            true
+        });
+        let (killed, _was_killed) = mpsc::channel();
+        let shared = shared_with(Box::new(RecordingKiller(Mutex::new(killed))));
+        shared.record_end(true);
+        // A screen that has stopped acknowledging: all the credit is used.
+        assert!(
+            shared
+                .credit
+                .reserve(MAX_OUTSTANDING_BYTES, MAX_OUTSTANDING_BYTES, &|| false)
+        );
+        let bounds = ExitBounds {
+            credit: Duration::from_millis(30),
+            drain: Duration::from_millis(200),
+        };
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            // Ends the writing source if a check below fails, so the scope ends.
+            let _stop_feeding = StopFeeding(&stop);
+            scope.spawn(|| {
+                while !stop.load(Ordering::Acquire) {
+                    if output_in.send(vec![b'y'; 64]).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            });
+            // The receivers move into the sender, as they do in a real start;
+            // the rest is borrowed.
+            let (sink, shared, bounds) = (&sink, &shared, &bounds);
+            let sender = scope.spawn(move || {
+                send_loop(Uuid::nil(), &output_out, &status_out, sink, shared, bounds);
+            });
+            wait_until(
+                "the sender to end although the output never stopped",
+                || sender.is_finished(),
+            );
+            sender.join().expect("the sender ends");
+        });
+        let seen = lock(&events);
+        assert!(
+            matches!(
+                seen.last(),
+                Some(TerminalEvent::Exited { code: Some(3), .. })
+            ),
+            "the exit is reported, last"
+        );
+        assert_eq!(
+            seen.iter()
+                .filter(|event| matches!(event, TerminalEvent::Exited { .. }))
+                .count(),
+            1,
+            "and once"
+        );
+        assert!(
+            shared.finished.load(Ordering::Acquire),
+            "the place is given up"
+        );
+    }
+
+    /// Stops a writing source when dropped.
+    struct StopFeeding<'test>(&'test AtomicBool);
+
+    impl Drop for StopFeeding<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    #[test]
+    fn the_drain_after_a_shell_ends_has_an_end_whatever_the_output_does() {
+        let bound = Duration::from_secs(10);
+        let first_seen = Cell::new(None);
+        let start = Instant::now();
+        assert!(!drain_over(false, &first_seen, start + bound * 3, bound));
+        assert_eq!(first_seen.get(), None, "nothing counted while it ran");
+        assert!(!drain_over(true, &first_seen, start, bound));
+        assert!(!drain_over(
+            true,
+            &first_seen,
+            start + bound - Duration::from_millis(1),
+            bound
+        ));
+        assert!(drain_over(true, &first_seen, start + bound, bound));
+        assert_eq!(
+            first_seen.get(),
+            Some(start),
+            "a look does not move the start"
+        );
+    }
+
+    /// The sender can finish while the shell lives, if the output ends first and
+    /// the status never comes. Finishing alone then must not release the place or
+    /// let a later start forget the terminal, or shutdown would miss the shell.
+    #[test]
+    fn a_terminal_whose_sender_finished_but_whose_shell_lives_is_not_forgotten() {
+        let hub = TerminalHub::default();
+        let (killed, _was_killed) = mpsc::channel();
+        let shared = shared_with(Box::new(RecordingKiller(Mutex::new(killed))));
+        shared.finished.store(true, Ordering::Release);
+        let id = Uuid::new_v4();
+        let admission = hub.admit().expect("a place");
+        let terminal = Arc::new(Terminal {
+            shared: Arc::clone(&shared),
+            threads: Mutex::new(Vec::new()),
+        });
+        assert!(admission.insert(id, terminal).is_ok(), "the hub is open");
+        drop(admission);
+        assert_eq!(hub.open_count(), 1, "the shell lives, so the place is held");
+        drop(hub.admit().expect("a place"));
+        assert!(hub.get(id).is_some(), "a later start did not forget it");
+        // Once the shell is known gone, the place is given back and it is forgotten.
+        shared.record_end(true);
+        assert_eq!(hub.open_count(), 0);
+        drop(hub.admit().expect("a place"));
+        assert!(hub.get(id).is_none());
+    }
+
+    #[test]
+    fn shutdown_reports_a_terminal_whose_sender_finished_while_its_shell_lives() {
+        let hub = TerminalHub::default();
+        let (killed, _was_killed) = mpsc::channel();
+        let shared = shared_with(Box::new(RecordingKiller(Mutex::new(killed))));
+        shared.finished.store(true, Ordering::Release);
+        let admission = hub.admit().expect("a place");
+        let terminal = Arc::new(Terminal {
+            shared,
+            threads: Mutex::new(Vec::new()),
+        });
+        assert!(admission.insert(Uuid::new_v4(), terminal).is_ok());
+        drop(admission);
+        assert_eq!(
+            hub.close_all_within(Duration::from_millis(20)),
+            1,
+            "the shell was not ended, and shutdown says so"
+        );
+    }
+
+    /// Ends the shell of a stand-in terminal when dropped, so that a shutdown
+    /// that waits for it returns even if a check in the test fails.
+    struct EndOnDrop(Arc<Shared>);
+
+    impl Drop for EndOnDrop {
+        fn drop(&mut self) {
+            self.0.record_end(true);
+        }
+    }
+
+    /// Shutdown leaves a terminal in the hub while it closes it, so a close, or a
+    /// second shutdown, that comes meanwhile finds it, kills the shell, and waits
+    /// for the end too, and a terminal whose shell has not been seen to end is
+    /// never forgotten. The stand-in's shell does not end until the test says so.
+    #[test]
+    fn shutdown_keeps_a_terminal_listed_until_its_shell_is_gone() {
+        let hub = TerminalHub::default();
+        let (killed, was_killed) = mpsc::channel();
+        let shared = shared_with(Box::new(RecordingKiller(Mutex::new(killed))));
+        let id = Uuid::new_v4();
+        let admission = hub.admit().expect("a place");
+        let terminal = Arc::new(Terminal {
+            shared: Arc::clone(&shared),
+            threads: Mutex::new(Vec::new()),
+        });
+        assert!(admission.insert(id, terminal).is_ok(), "the hub is open");
+        drop(admission);
+        std::thread::scope(|scope| {
+            let _ends_the_shell = EndOnDrop(Arc::clone(&shared));
+            // The first shutdown has a long grace period and waits for a shell
+            // that does not end by itself.
+            let first = scope.spawn(|| hub.close_all_within(Duration::from_secs(120)));
+            wait_until("the first shutdown to begin closing", || {
+                shared.closing.load(Ordering::Acquire)
+            });
+            assert_eq!(hub.open_count(), 1, "it still counts while it is closed");
+            assert!(hub.get(id).is_some(), "and is still found");
+            // A second shutdown finds it, kills the shell, and reports it, since
+            // it does not end.
+            let second = hub.close_all_within(Duration::from_millis(20));
+            assert_eq!(second, 1, "the second shutdown reports the shell");
+            assert!(
+                was_killed.try_recv().is_ok(),
+                "and it was the one that killed it"
+            );
+            // A close of that terminal finds it too, and does not forget it.
+            hub.close(id, Duration::from_millis(20));
+            assert!(
+                hub.get(id).is_some(),
+                "a shell not known to be gone is not forgotten"
+            );
+            // The shell ends: the first shutdown, which waited for it, returns
+            // and reports nothing.
+            shared.record_end(true);
+            assert_eq!(first.join().expect("the first shutdown ends"), 0);
+        });
+        assert!(hub.get(id).is_none(), "forgotten once its shell was gone");
     }
 
     /// Shutdown gives an unreaped shell the rest of its grace period, and

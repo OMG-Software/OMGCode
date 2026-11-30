@@ -596,14 +596,23 @@ fn heartbeat_command() -> String {
 
 /// Whether a process with this identifier exists, asked of the system and not of
 /// the terminal. On Unix a process that has ended but is not yet reaped still
-/// counts, and the terminal reaps its shell.
+/// counts, and the terminal reaps its shell. Only the system saying there is no
+/// such process counts as its absence: a probe that fails for another reason
+/// fails the test, since it would otherwise pass while the shell still runs.
 fn process_exists(pid: u32) -> bool {
     #[cfg(unix)]
     {
-        i32::try_from(pid)
+        let pid = i32::try_from(pid)
             .ok()
             .and_then(rustix::process::Pid::from_raw)
-            .is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok())
+            .expect("a process identifier");
+        match rustix::process::test_kill_process(pid) {
+            Ok(()) => true,
+            Err(rustix::io::Errno::SRCH) => false,
+            // `EPERM` is a process that exists and is not ours to signal.
+            Err(rustix::io::Errno::PERM) => true,
+            Err(other) => panic!("could not tell whether process {pid:?} exists: {other}"),
+        }
     }
     #[cfg(windows)]
     {
@@ -613,6 +622,11 @@ fn process_exists(pid: u32) -> bool {
             .args(["/FI", &format!("PID eq {pid}"), "/NH"])
             .output()
             .expect("tasklist runs");
+        assert!(
+            listing.status.success(),
+            "tasklist failed, so it cannot say whether process {pid} exists: {:?}",
+            listing.status
+        );
         let wanted = pid.to_string();
         String::from_utf8_lossy(&listing.stdout)
             .split_whitespace()

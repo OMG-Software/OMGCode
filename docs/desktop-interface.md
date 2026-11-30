@@ -1318,7 +1318,9 @@ ADR-0072 left.
   starts nothing. A webview that goes away ends
   its shell at once and frees its place, and so does one that has not
   acknowledged anything for five seconds after the shell has ended: the rest of
-  the output is dropped and the exit is reported. Every close, the operator's or
+  the output is dropped and the exit is reported. So does output that is still
+  arriving ten seconds after the shell ended, from a descendant that holds the
+  terminal open: the rest is dropped. Every close, the operator's or
   shutdown's, waits for the shell to be seen to end after the kill, and a
   terminal whose shell the system would not end stays listed, where shutdown
   reports it. A terminal whose shell has ended, by

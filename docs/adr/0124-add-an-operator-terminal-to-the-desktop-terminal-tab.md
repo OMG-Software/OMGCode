@@ -71,8 +71,11 @@ a terminal.
    because a screen that is silent that long is not drawing, and the terminal
    would otherwise hold one of the four places until it was closed. The five
    seconds count from the screen's last acknowledgement, so a screen that is slow
-   but moving is not cut off. The exit event is unchanged, so the screen is not
-   told that output was dropped. The
+   but moving is not cut off. Output is also read for at most ten seconds after
+   the shell has ended, whatever it does, because a descendant that holds the
+   pseudoterminal open and keeps writing never lets it go quiet; what is read
+   after that is dropped, the exit is reported, and the place is given up. The
+   exit event is unchanged, so the screen is not told that output was dropped. The
    acknowledgement is flow control from the same webview that receives the
    output, not a security boundary: one that lies only removes its own bound.
    Output travels as base64 so a UTF-8 sequence split between reads survives.
@@ -135,7 +138,14 @@ a terminal.
    blocking, and the shell's exit is seen that much later. A close removes the
    terminal from the hub only once its shell has ended, so it counts against the
    limit of four while it dies, shutdown still finds it, and a second close
-   waits for the shell too. A webview that goes away
+   waits for the shell too. Shutdown does the same: it leaves the terminals
+   listed while it closes them, so a close or a second shutdown that comes
+   meanwhile finds them, kills the shell and waits for its end as well, and it
+   forgets only those whose shells are known to be gone. A terminal whose sender
+   has finished is not forgotten for that alone: the output can end and the
+   status never come while the shell lives, so a place is released, and a
+   terminal forgotten, only when the shell is also known to be gone. A webview
+   that goes away
    (its sink refuses an event) ends its shell at once and frees its place. A
    shell that ends by itself frees its place. Either way the terminal closes its
    input queue, which is what ends the writer thread: the writer waits on that
@@ -283,7 +293,14 @@ a terminal.
   there when the grace period ends, one that cannot be asked, a reaping thread
   that cannot start, a reaping wait that fails, and a waiter that cannot ask,
   each counted as above, and shutdown waiting for the count and reporting what is
-  left. The close:
+  left. The sender is run against stand-in channels with its bounds shortened,
+  with a source that never stops writing and a screen that never acknowledges,
+  and must still report the exit once and finish. A stand-in terminal whose
+  sender has finished while its shell lives is not forgotten and is reported by
+  shutdown; another, whose shell does not end until the test says so, stays
+  listed through a first shutdown, a second shutdown and a close, and the second
+  shutdown, which has the short grace period, is the one that kills it. Each of
+  these fails with its fix reverted. The close:
   a terminal being closed still counts and is still found (Unix, with a shell that
   ignores the hang-up, ended by the test), and a second close, shutdown's, kills
   that shell and returns only once it has ended. That real-shell test checks the

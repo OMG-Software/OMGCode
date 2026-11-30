@@ -88,8 +88,11 @@ Changes are recorded here before a release version is assigned.
   shutdown looks until its shell has ended; on Unix a shell is signalled only
   while it has not been reaped; a folder that goes away during the confirmation
   starts nothing; every close waits for the shell to be seen to end after the
-  kill; and a screen that has not acknowledged anything for five seconds after the
-  shell has ended no longer holds the terminal's place. A webview that goes away ends its shell, and a terminal whose
+  kill; shutdown leaves terminals listed while it closes them and forgets only
+  those whose shells are known to be gone; a terminal whose output has ended but
+  whose shell lives still holds its place; and a screen that has not acknowledged
+  anything for five seconds after the shell has ended, or output that is still
+  arriving ten seconds after it, no longer holds the terminal's place. A webview that goes away ends its shell, and a terminal whose
   shell has ended, either way, closes its input so its writer thread ends and
   takes no more input. The webview
   draws the screen from `@xterm/headless` (the parser and buffer only) and its
