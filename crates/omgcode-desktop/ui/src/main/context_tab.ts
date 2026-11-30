@@ -213,6 +213,31 @@ function buildTotals(data: ContextBreakdown): HTMLElement {
   );
 }
 
+function recordedTokens(value: string | null): string {
+  return value !== null && /^[0-9]{1,39}$/.test(value)
+    ? NUMBER.format(BigInt(value))
+    : "Unavailable";
+}
+
+function buildUsage(data: ContextBreakdown): HTMLElement {
+  return el(
+    "section",
+    { class: "ctx-usage", attrs: { "aria-label": "Recorded token usage" } },
+    el("p", { class: "ctx-scope" }, el("strong", { text: "Recorded token usage" })),
+    el(
+      "dl",
+      { class: "ctx-totals" },
+      row("Total tokens in", recordedTokens(data.total_input_tokens)),
+      row("Total tokens out", recordedTokens(data.total_output_tokens)),
+      row("Total tokens combined", recordedTokens(data.total_combined_tokens)),
+    ),
+    el("p", {
+      class: "ctx-scope",
+      text: "Totals include the counts that providers reported and the session recorded.",
+    }),
+  );
+}
+
 /** Renders one estimate. The bar's scale is the capacity, or the larger of estimate and trigger. */
 function buildReport(data: ContextBreakdown): HTMLElement {
   const known = data.context_tokens !== null && data.context_tokens > 0;
@@ -238,6 +263,7 @@ function buildReport(data: ContextBreakdown): HTMLElement {
     buildTable(data),
     buildTotals(data),
     el("p", { class: "ctx-scope", text: CONTEXT_SCOPE }),
+    buildUsage(data),
   );
 }
 

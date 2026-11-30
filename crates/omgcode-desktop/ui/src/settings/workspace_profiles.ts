@@ -1,8 +1,9 @@
 import { el } from "../dom";
 import type { ToolchainProfileView, WorkspaceSettingsView } from "../ipc/types";
 import type { SectionContext } from "./context";
+import { facts, settingInfo } from "./parts";
 
-/** Shown above the switches: what turning a profile on or off changes (ADR-0107). */
+/** Help for assigning and removing profiles (ADR-0107). */
 export const PROFILES_HELP =
   "A workspace's commands can use only the toolchain profiles turned on here. Turning one on " +
   "lets them read and run its folders; on Windows a system dialog first names each folder the " +
@@ -29,7 +30,11 @@ function profileSwitch(
   { submit, actions }: SectionContext,
 ): HTMLElement {
   const box = el("input", {
-    attrs: { type: "checkbox", "aria-label": useProfileLabel(profile.name) },
+    attrs: {
+      type: "checkbox",
+      id: `workspace-profile-${profile.name}`,
+      "aria-label": useProfileLabel(profile.name),
+    },
   });
   box.checked = assigned(workspace, profile.name);
   box.addEventListener("change", () => {
@@ -41,14 +46,16 @@ function profileSwitch(
     );
   });
   return el(
-    "label",
+    "div",
     { class: "toggle workspace-profile" },
     box,
-    el(
-      "span",
-      { class: "perm-text" },
-      el("span", { class: "perm-label", text: profile.name }),
-      el("span", { class: "perm-help", text: profile.read_only_roots.join(", ") }),
+    settingInfo(
+      profile.name,
+      facts([
+        ["Read-only roots", profile.read_only_roots.join("\n") || "None"],
+        ["PATH entries", profile.path_entries.join("\n") || "None"],
+      ]),
+      el("label", { class: "perm-label", text: profile.name, attrs: { for: box.id } }),
     ),
   );
 }
@@ -71,8 +78,7 @@ export function workspaceProfilesBlock(
   return el(
     "div",
     { class: "workspace-profiles" },
-    el("span", { class: "perm-label", text: "Toolchain profiles" }),
-    el("p", { class: "perm-help", text: PROFILES_HELP }),
+    settingInfo("Toolchain profiles", PROFILES_HELP),
     profiles.length === 0
       ? el("p", { class: "empty", text: PROFILES_EMPTY })
       : el(

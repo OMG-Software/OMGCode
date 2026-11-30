@@ -4,9 +4,12 @@
 //! with the trusted CLI. The caller names it by identifier; the path comes from
 //! the settings store, never from the caller.
 
+use omgcode_core::session::{SessionError, SessionJournal};
+
 use super::DesktopService;
 use super::error::DesktopError;
 use super::sessions::refreshed_summary;
+use super::settings_changes::ChangeGuard;
 use super::state::folder_of_directory;
 use super::wire::{SessionCreateRequest, SessionSummary, WorkspaceChoice, WorkspaceList};
 use crate::create_session;
@@ -54,7 +57,8 @@ impl DesktopService {
     ///
     /// Core validates the title. The session is created exactly as the trusted
     /// CLI creates one, its journal is released, the index learns about it, and
-    /// its summary is returned.
+    /// its summary is returned. When the dialog supplies a prepared provider,
+    /// the initial model and effort are recorded before the journal is visible.
     ///
     /// # Errors
     ///
@@ -66,30 +70,65 @@ impl DesktopService {
         request: SessionCreateRequest,
     ) -> Result<SessionSummary, DesktopError> {
         let inner = &self.inner;
+        let _guard = request
+            .setup
+            .as_ref()
+            .map(|_| ChangeGuard::take(&inner.settings_change))
+            .transpose()?;
         let directory = {
             let store = inner
                 .open_control()?
                 .ok_or_else(DesktopError::unknown_workspace)?;
-            let found = store
-                .workspaces()
-                .find(|workspace| *workspace.id().as_uuid() == request.workspace_id)
-                .map(|workspace| workspace.directory_path());
+            let found = store.registered_workspace(request.workspace_id);
+            if let Some(workspace) = found.filter(|_| request.setup.is_some()) {
+                store
+                    .validate_registered_workspace(workspace.id())
+                    .map_err(|error| DesktopError::from_control(&error))?;
+            }
+            let found = found.map(|workspace| (workspace.id(), workspace.directory_path()));
             drop(store);
             found
         };
-        let path = match directory {
+        let (workspace_id, path) = match directory {
             None => return Err(DesktopError::unknown_workspace()),
-            Some(None) => {
+            Some((_, None)) => {
                 return Err(DesktopError::invalid_request(
                     "The workspace path is not usable on this system.",
                 ));
             }
-            Some(Some(path)) => path,
+            Some((id, Some(path))) => (id, path),
         };
-        let journal = create_session(&inner.data_root, &path, &request.title)
-            .map_err(|error| DesktopError::from_create(&error))?;
+        let journal = match request.setup {
+            None => create_session(&inner.data_root, &path, &request.title)
+                .map_err(|error| DesktopError::from_create(&error))?,
+            Some(setup) => SessionJournal::create_with_workspace_id_and_prepare(
+                &inner.data_root,
+                &path,
+                &request.title,
+                workspace_id,
+                |session_id| {
+                    let store = inner
+                        .open_control()?
+                        .ok_or_else(DesktopError::unknown_workspace)?;
+                    store
+                        .validate_registered_workspace(workspace_id)
+                        .map_err(|error| DesktopError::from_control(&error))?;
+                    drop(store);
+                    if let Some(record) = inner.take_session_setup(setup)? {
+                        inner.update_session_record(session_id, |_| record)?;
+                    }
+                    Ok::<_, DesktopError>(())
+                },
+            )?,
+        };
         let session_id = journal.snapshot().session_id;
         drop(journal);
         refreshed_summary(inner, session_id)
+    }
+}
+
+impl From<SessionError> for DesktopError {
+    fn from(error: SessionError) -> Self {
+        Self::from_session(&error)
     }
 }

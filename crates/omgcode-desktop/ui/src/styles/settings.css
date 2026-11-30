@@ -19,6 +19,7 @@
 /* Two columns that fill the window: the navigation, its splitter (ADR-0101), then a content area
    that scrolls alone. A scoped window hides the navigation and the splitter. */
 .settings-window {
+  --settings-secondary-size: 13px;
   display: flex;
   height: 100vh;
 }
@@ -111,7 +112,7 @@
 }
 
 .revision {
-  font-size: 12px;
+  font-size: var(--settings-secondary-size);
   color: var(--muted);
   text-align: center;
 }
@@ -121,7 +122,7 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 20px 24px;
+  padding: 20px 24px 28px;
 }
 
 .notice {
@@ -138,31 +139,46 @@
   margin: 0;
   padding: 0;
   min-width: 0;
+  max-width: 840px;
 }
 
 .settings-body h2 {
-  margin: 0 0 2px;
+  margin: 0 0 6px;
+  font-size: 16px;
+}
+
+.settings-body h3 {
+  font-size: 14px;
+}
+
+.settings-body p {
+  margin: 0;
 }
 
 .section-help,
 .access-help {
-  margin: 0 0 12px;
   color: var(--muted);
+  font-size: var(--settings-secondary-size);
 }
 
-.access-help {
-  font-size: 12px;
+.settings-body > .section-help,
+.settings-body > .access-help,
+.settings-body > .notice {
+  margin-bottom: 12px;
 }
 
 .block {
-  margin: 0 0 16px;
+  display: grid;
+  gap: 8px;
+  margin: 0 0 24px;
 }
 
-.block > h3 {
-  margin: 0 0 6px;
+.workspace-block {
+  display: block;
 }
 
 .workspace-title {
+  margin-bottom: 8px;
   overflow-wrap: anywhere;
   font-family: var(--mono);
 }
@@ -177,12 +193,12 @@
 
 .root {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--settings-secondary-size);
   overflow-wrap: anywhere;
 }
 
 .muted {
-  font-size: 12px;
+  font-size: var(--settings-secondary-size);
 }
 
 .empty {
@@ -190,12 +206,13 @@
   color: var(--muted);
 }
 
-/* Bordered rows: one per recorded item. */
+/* Use spacing rather than a rule for every item. */
 .row-list {
+  display: grid;
+  gap: 4px;
   list-style: none;
   margin: 0;
   padding: 0;
-  border-top: 1px solid var(--border);
 }
 
 .row {
@@ -203,8 +220,13 @@
   gap: 12px;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 2px;
-  border-bottom: 1px solid var(--border);
+  padding: 8px;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.row > .row-actions {
+  margin: 0;
 }
 
 .row-body {
@@ -225,7 +247,7 @@
 
 .row-meta {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--settings-secondary-size);
   overflow-wrap: anywhere;
 }
 
@@ -245,7 +267,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--settings-secondary-size);
 }
 
 .facts dd {
@@ -253,20 +275,20 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--settings-secondary-size);
 }
 
-/* The add-connection form. */
 .disclosure {
-  margin: 0 0 12px;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  padding: 8px 2px;
+  padding: 6px 0;
 }
 
 .disclosure > summary {
   cursor: pointer;
   font-weight: 600;
+}
+
+.disclosure[open] > summary {
+  margin-bottom: 8px;
 }
 
 .form {
@@ -282,23 +304,73 @@
 
 .field > label {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--settings-secondary-size);
 }
 
-/* The permission grid: a name and description, then the control. */
+/* Keep the permission control beside its label when help expands. */
 .perm-row,
 .toggle {
   display: flex;
-  gap: 12px;
-  align-items: center;
+  gap: 8px;
+  align-items: flex-start;
   justify-content: space-between;
-  padding: 8px 2px;
-  border-bottom: 1px solid var(--border);
+  padding: 4px 0;
+}
+
+.perm-row > .access {
+  flex: none;
 }
 
 .toggle {
   justify-content: flex-start;
-  border-top: 1px solid var(--border);
+}
+
+.toggle > input {
+  flex: none;
+  margin: 7px 0 0;
+}
+
+.setting-heading,
+.setting-summary {
+  display: flex;
+  gap: 6px;
+}
+
+.setting-heading {
+  align-items: center;
+}
+
+.setting-summary {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.setting-summary > .muted {
+  flex: none;
+  line-height: 28px;
+}
+
+.setting-description {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.setting-info {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  padding: 0;
+}
+
+.setting-info[aria-expanded="true"],
+.setting-info:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-2);
 }
 
 .perm-text {
@@ -313,43 +385,36 @@
 
 .perm-help {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--settings-secondary-size);
+}
+
+.setting-description > .perm-help {
+  margin: 4px 0 0;
 }
 
 .perm-note {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--settings-secondary-size);
   font-style: italic;
 }
 
-.tool-limits {
+.tool-limits-group,
+.workspace-profiles,
+.web-hosts,
+.granted-folders {
+  margin: 0 0 8px;
   padding-left: 12px;
 }
 
-/* Set all sits on the summary line of the tool-limits disclosure, outside the summary itself,
-   so it works while the disclosure is closed. The summary keeps room for it. */
-.tool-limits-group {
-  position: relative;
+.package-cache,
+.workspace-instructions {
+  display: grid;
+  gap: 6px;
 }
 
-.tool-limits-all {
-  position: absolute;
-  top: 4px;
-  right: 2px;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.tool-limits-group > .tool-limits > summary {
-  padding-right: 260px;
-}
-
-.tool-limits > .perm-row:last-child {
-  border-bottom: 0;
-}
-
-.workspace-details {
+.workspace-details,
+.workspace-instructions,
+.workspace-block > .setting-description {
   margin-top: 12px;
 }
 
@@ -365,32 +430,21 @@
   max-width: 560px;
 }
 
-.workspace-instructions {
-  margin-top: 12px;
-}
-
 .chat-defaults textarea,
 .workspace-instructions textarea {
   width: 100%;
   min-height: 96px;
   resize: vertical;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--settings-secondary-size);
 }
 
 .byte-counter.over {
   color: var(--danger);
 }
 
-/* The allowed web hosts of a workspace: one bordered row per pattern, a remove icon, and a field
-   with an Add button. */
-.web-hosts {
-  margin: 4px 0 8px;
-  padding-left: 12px;
-}
-
 .web-host {
-  padding: 4px 2px;
+  padding: 4px 8px;
 }
 
 .web-host .icon-button {
@@ -414,13 +468,6 @@
   flex: 1;
   min-width: 12ch;
   font-family: var(--mono);
-}
-
-/* The folders granted to a workspace from outside it: one bordered row per folder with a tick box
-   per operation and a Remove button, then the add control. */
-.granted-folders {
-  margin: 4px 0 8px;
-  padding-left: 12px;
 }
 
 .folder-flags {

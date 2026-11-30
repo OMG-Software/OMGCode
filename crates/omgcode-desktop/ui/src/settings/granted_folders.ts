@@ -1,6 +1,7 @@
 import { button, el } from "../dom";
 import type { FolderFlags, GrantedFolderView, WorkspaceSettingsView } from "../ipc/types";
 import type { SectionContext } from "./context";
+import { settingInfo } from "./parts";
 
 /** The most folders one workspace may be granted (ADR-0118). Core enforces it; the block shows it. */
 export const MAX_GRANTED_FOLDERS = 16;
@@ -12,7 +13,7 @@ export const FOLDER_FLAGS: ReadonlyArray<[keyof FolderFlags, string]> = [
   ["execute", "Execute"],
 ];
 
-/** Shown above the list: what a granted folder is and what it does not change. */
+/** Help for granting a folder and choosing its operations. */
 export const GRANTED_FOLDERS_HELP =
   "Folders outside the workspace that the model may use. Read lets it read and list files. " +
   "Write lets it create, change, rename, and delete files, and needs Read too, because every " +
@@ -222,14 +223,15 @@ export function grantedFoldersBlock(
     { class: "granted-folders" },
     el(
       "div",
-      { class: "row-actions" },
-      el("span", { class: "perm-label", text: "Granted folders" }),
+      { class: "setting-summary" },
+      settingInfo(
+        "Granted folders",
+        ctx.overview.container_grants_supported
+          ? `${GRANTED_FOLDERS_HELP} ${GRANTED_FOLDERS_SANDBOX_HELP}`
+          : GRANTED_FOLDERS_HELP,
+      ),
       el("span", { class: "muted granted-folder-count", text: folderCount(folders.length) }),
     ),
-    el("p", { class: "perm-help", text: GRANTED_FOLDERS_HELP }),
-    ctx.overview.container_grants_supported
-      ? el("p", { class: "perm-help", text: GRANTED_FOLDERS_SANDBOX_HELP })
-      : null,
     folders.length === 0
       ? el("p", { class: "empty", text: GRANTED_FOLDERS_EMPTY })
       : el(

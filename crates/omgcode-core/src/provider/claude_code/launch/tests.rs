@@ -21,7 +21,7 @@ use super::{
 };
 use crate::control::{ClaudeCodeWatch, ControlError, wait_for_claude_code_turns};
 use crate::provider::claude_code::stream::parse_line;
-use crate::provider::{MAX_STREAM_BYTES, ProviderError};
+use crate::provider::{MAX_STREAM_BYTES, ProviderError, Usage};
 use crate::turn::CancelToken;
 
 const TOOL: &str = "workspace_list_directory";
@@ -101,6 +101,7 @@ fn result(text: &str) -> Event {
     stdout(&json!({
         "type": "result", "subtype": "success", "is_error": false, "result": text,
         "terminal_reason": "completed", "stop_reason": "end_turn",
+        "usage": { "input_tokens": 7, "cache_read_input_tokens": 4, "output_tokens": 1 },
     }))
 }
 
@@ -124,7 +125,7 @@ fn a_call_cancelled_while_queued_never_reaches_the_runtime() {
         .expect("the round ends");
 
     match progress {
-        Progress::Finished(text) => assert_eq!(text, "done"),
+        Progress::Finished(reply) => assert_eq!(reply.content, "done"),
         Progress::Calls(calls) => panic!("a cancelled call reached the runtime: {calls:?}"),
     }
     assert!(session.unreturned.is_empty());
@@ -190,7 +191,17 @@ fn a_cancellation_queued_while_the_runtime_runs_the_call_withholds_its_answer() 
         .run_round(&CancelToken::new(), None)
         .expect("the round ends")
     {
-        Progress::Finished(text) => assert_eq!(text, "done"),
+        Progress::Finished(reply) => {
+            assert_eq!(reply.content, "done");
+            assert_eq!(
+                reply.usage,
+                Some(Usage {
+                    prompt_tokens: Some(11),
+                    completion_tokens: Some(1),
+                    total_tokens: Some(12),
+                })
+            );
+        }
         Progress::Calls(calls) => panic!("unexpected calls: {calls:?}"),
     }
     let server = session.server.as_ref().expect("server");

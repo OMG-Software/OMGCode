@@ -378,6 +378,7 @@ fn text_reply(text: &str) -> Result<ToolModelReply, ModelError> {
         content: text.to_owned(),
         tool_calls: Vec::new(),
         finish_reason: "stop".to_owned(),
+        usage: None,
     })
 }
 
@@ -398,6 +399,7 @@ fn tool_reply(calls: Vec<Value>) -> Result<ToolModelReply, ModelError> {
         content: String::new(),
         tool_calls: calls,
         finish_reason: "tool_calls".to_owned(),
+        usage: None,
     })
 }
 
@@ -874,6 +876,7 @@ fn allowed_read_and_list_produce_durable_source_labelled_results() {
                 call("list-1", "workspace_list_directory", json!({"path": ""})),
             ],
             finish_reason: "tool_calls".to_owned(),
+            usage: None,
         }),
         text_reply("done"),
     ]);
@@ -2743,6 +2746,7 @@ fn a_length_limited_final_reply_reports_its_finish_reason() {
         content: "partial answer".to_owned(),
         tool_calls: Vec::new(),
         finish_reason: "length".to_owned(),
+        usage: None,
     })]);
     let report = fixture
         .run(&mut model, TurnLimits::default())

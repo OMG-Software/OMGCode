@@ -45,6 +45,9 @@ function breakdown(overrides: Partial<ContextBreakdown> = {}): ContextBreakdown 
     context_tokens: 10_000,
     auto_compaction: true,
     estimate_scope: "pre_turn_conservative",
+    total_input_tokens: null,
+    total_output_tokens: null,
+    total_combined_tokens: null,
     ...overrides,
   };
 }
@@ -138,6 +141,35 @@ describe("context tab", () => {
     // No inline style: the colours come from classes.
     expect(tab.element.querySelector("[style]")).toBeNull();
     expect(segments[0]?.classList.contains("ctx-fill-system")).toBe(true);
+  });
+
+  it("shows precise recorded token totals below the estimate and marks missing counts", async () => {
+    let report = breakdown({
+      total_input_tokens: "9007199254740993",
+      total_output_tokens: "128",
+      total_combined_tokens: "9007199254741121",
+    });
+    installFakeIpc({ session_context_breakdown: () => report });
+    const tab = createContextTab();
+    tab.showSession(SESSION);
+    await settle();
+    const last = () => tab.element.querySelector(".ctx-report")?.lastElementChild;
+    const usageRows = () => Array.from(last()?.querySelectorAll(".ctx-total") ?? []).map(textOf);
+    expect(last()?.getAttribute("aria-label")).toBe("Recorded token usage");
+    expect(usageRows()).toEqual([
+      "Total tokens in9,007,199,254,740,993",
+      "Total tokens out128",
+      "Total tokens combined9,007,199,254,741,121",
+    ]);
+
+    report = breakdown({ total_input_tokens: "0" });
+    tab.refresh();
+    await settle();
+    expect(usageRows()).toEqual([
+      "Total tokens in0",
+      "Total tokens outUnavailable",
+      "Total tokens combinedUnavailable",
+    ]);
   });
 
   it("labels every part in text, with tokens, shares, and the reason it is left out", async () => {

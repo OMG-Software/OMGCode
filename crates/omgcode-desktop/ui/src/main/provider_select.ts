@@ -1,11 +1,39 @@
-import { el, neutralise } from "../dom";
-import { connectionLabel, DEFAULT_ENDPOINTS, providerName } from "../providers";
+import { el } from "../dom";
+import type { ConnectionStatus } from "../ipc/types";
+import {
+  connectionLabel,
+  DEFAULT_ENDPOINTS,
+  providerName,
+  providerOptionGroups,
+} from "../providers";
 import type { ConnectionModel } from "./connection_state";
 
 /** The value of the provider entry that chooses the default endpoint. */
 export const DEFAULT_CONNECTION = "";
 /** The value of the entry shown while the session's recorded choice no longer holds. */
 export const STALE_CONNECTION = "?stale";
+
+/** The same recorded connections are available in a new session and in the model box. */
+export function sessionProviderOptions(status: ConnectionStatus): HTMLOptGroupElement[] {
+  return providerOptionGroups([
+    {
+      value: DEFAULT_CONNECTION,
+      label: `LM Studio: default (${DEFAULT_ENDPOINTS.lm_studio})`,
+      kind: null,
+    },
+    ...status.choices.map((choice) => ({
+      value: choice.name,
+      label: connectionLabel(choice.kind, choice.name, choice.endpoint, choice.subscription),
+      kind: choice.kind,
+      subscription: choice.subscription === true,
+    })),
+  ]);
+}
+
+export function launchProviderLabel(status: ConnectionStatus): string {
+  const current = status.connection;
+  return `Set at launch: ${providerName(current.kind, current.subscription)} (${current.endpoint})`;
+}
 
 export interface ProviderSelect {
   element: HTMLSelectElement;
@@ -42,8 +70,7 @@ export function createProviderSelect(connection: ConnectionModel, label: string)
     }
     const current = status.connection;
     if (!current.selectable) {
-      const text = `Set at launch: ${providerName(current.kind)} (${current.endpoint})`;
-      element.append(el("option", { text: neutralise(text), attrs: { value: "" } }));
+      element.append(el("option", { text: launchProviderLabel(status), attrs: { value: "" } }));
       baseDisabled = true;
       apply();
       return;
@@ -52,25 +79,12 @@ export function createProviderSelect(connection: ConnectionModel, label: string)
       const name = current.profile ?? "default";
       element.append(
         el("option", {
-          text: neutralise(`Choose again: ${name} changed (${current.endpoint})`),
+          text: `Choose again: ${name} changed (${current.endpoint})`,
           attrs: { value: STALE_CONNECTION },
         }),
       );
     }
-    element.append(
-      el("option", {
-        text: `LM Studio: default (${DEFAULT_ENDPOINTS.lm_studio})`,
-        attrs: { value: DEFAULT_CONNECTION },
-      }),
-    );
-    for (const choice of status.choices) {
-      element.append(
-        el("option", {
-          text: neutralise(connectionLabel(choice.kind, choice.name, choice.endpoint)),
-          attrs: { value: choice.name },
-        }),
-      );
-    }
+    element.append(...sessionProviderOptions(status));
     element.value = status.stale
       ? STALE_CONNECTION
       : (status.choices.find((choice) => choice.active)?.name ?? DEFAULT_CONNECTION);

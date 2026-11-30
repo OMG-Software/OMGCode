@@ -1,4 +1,31 @@
 import { el } from "../dom";
+import { iconButton } from "../ui/icons";
+
+/** A setting label with help that is hidden until requested. */
+export function settingInfo(
+  label: string,
+  help: string | HTMLElement,
+  heading = el("span", { class: "perm-label", text: label }),
+): HTMLElement {
+  const description = el("div", { class: "perm-help" }, help);
+  description.hidden = true;
+  const toggle = iconButton(
+    "info",
+    `About ${label}`,
+    () => {
+      description.hidden = !description.hidden;
+      toggle.setAttribute("aria-expanded", String(!description.hidden));
+    },
+    "setting-info",
+  );
+  toggle.setAttribute("aria-expanded", "false");
+  return el(
+    "div",
+    { class: "setting-description" },
+    el("div", { class: "setting-heading" }, heading, toggle),
+    description,
+  );
+}
 
 /** A definition list of display-safe values. */
 export function facts(pairs: Array<[string, string]>): HTMLElement {

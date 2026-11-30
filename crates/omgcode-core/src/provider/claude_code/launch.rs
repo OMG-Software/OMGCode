@@ -185,7 +185,7 @@ impl ClaudeCodeClient {
 
     /// One reply with no tools: chat without model tools, and compaction.
     /// Text deltas of the main agent go to `on_text` as they arrive. The
-    /// reply's finish reason is `stop` and it reports no usage.
+    /// reply's finish reason is `stop`. Usage comes from the terminal result.
     ///
     /// # Errors
     ///
@@ -202,13 +202,9 @@ impl ClaudeCodeClient {
         }
         let mut session = self.start(messages, &[])?;
         match session.run(cancel, Some(on_text))? {
-            Progress::Finished(content) => {
+            Progress::Finished(reply) => {
                 session.finish()?;
-                Ok(ModelReply {
-                    content,
-                    finish_reason: "stop".to_owned(),
-                    usage: None,
-                })
+                Ok(reply)
             }
             Progress::Calls(_) => Err(failure(ClaudeCodeFailure::Protocol)),
         }
@@ -511,8 +507,8 @@ pub(super) enum Progress {
     /// Calls the turn runtime must run and answer, with any text the model
     /// wrote before them.
     Calls(Vec<PendingCall>),
-    /// The final reply text.
-    Finished(String),
+    /// The final reply with any whole-run usage.
+    Finished(ModelReply),
 }
 
 enum Event {
@@ -781,7 +777,7 @@ impl Session {
                 Event::McpEnded => Ok(None),
             };
             match result {
-                Ok(Some(text)) => return Ok(Progress::Finished(text)),
+                Ok(Some(reply)) => return Ok(Progress::Finished(reply)),
                 Ok(None) => {}
                 Err(error) => {
                     self.kill();
@@ -970,7 +966,7 @@ impl Session {
         &mut self,
         event: StreamEvent,
         on_text: &mut Option<&mut dyn FnMut(&str)>,
-    ) -> Result<Option<String>, ProviderError> {
+    ) -> Result<Option<ModelReply>, ProviderError> {
         match event {
             StreamEvent::Init(report) => self.init(&report).map(|()| None),
             StreamEvent::ToolUseStart(name) => self.check_tool(&name).map(|()| None),
@@ -1015,15 +1011,18 @@ impl Session {
                     return Err(failure(ClaudeCodeFailure::Protocol));
                 }
                 let text = self.take_text();
-                if !text.is_empty() {
-                    return Ok(Some(text));
-                }
                 // With no streamed text the result must carry the reply; an
                 // explicitly empty one is a valid empty reply.
-                report
-                    .result
-                    .map(Some)
-                    .ok_or(failure(ClaudeCodeFailure::Protocol))
+                let content = if text.is_empty() {
+                    report.result.ok_or(failure(ClaudeCodeFailure::Protocol))?
+                } else {
+                    text
+                };
+                Ok(Some(ModelReply {
+                    content,
+                    finish_reason: "stop".to_owned(),
+                    usage: report.usage,
+                }))
             }
             StreamEvent::Ignored => Ok(None),
         }

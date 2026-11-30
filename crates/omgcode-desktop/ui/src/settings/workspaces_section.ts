@@ -10,7 +10,7 @@ import { segmented } from "../ui/segmented";
 import { workspaceInstructionsBlock } from "./chat_section";
 import { type SectionContext, scopedWorkspace } from "./context";
 import { grantedFoldersBlock } from "./granted_folders";
-import { emptyLine, facts, sectionHead } from "./parts";
+import { emptyLine, facts, sectionHead, settingInfo } from "./parts";
 import { webHostsBlock } from "./web_hosts";
 import { workspaceProfilesBlock } from "./workspace_profiles";
 
@@ -25,18 +25,21 @@ export const PERMISSION_LABELS: ReadonlyArray<[AccessKey, string]> = [
   ["read", "Read"],
   ["write", "Write"],
   ["execute", "Execute"],
-  ["task_network", "Task network"],
   ["host_services", "Host services"],
+  ["task_network", "Task network"],
   ["web_fetch", "Web fetch"],
 ];
 
 const PERMISSION_HELP: Readonly<Record<AccessKey, string>> = {
-  read: "Read and list files in the workspace.",
-  write: "Change files in the workspace.",
-  execute: "Run commands through the trusted runner.",
+  read: "Read and list files in the workspace. File-write tools also need Read set to Ask or Allow.",
+  write:
+    "Create, change, rename, or delete files, and create directories. File-write tools also need Read and follow their individual limits.",
+  execute:
+    "Run commands in the workspace sandbox with an assigned toolchain profile. The model command tool follows the most restrictive of Read, Write, and Execute. A permitted command can change files even when a file-write tool has a stricter limit.",
   task_network:
-    "Network access for a trusted run started with --network or a trusted package fetch. Web fetch is set separately.",
-  host_services: "Host services a trusted run selects. Web fetch is set separately.",
+    "Permit outbound networking for a trusted run with --network and permit trusted package fetches. Ask and Allow both permit these operator actions today. Only trusted operator commands use this setting.",
+  host_services:
+    "Permit a trusted Linux run with --host-services to access host Unix sockets the account can reach. Ask and Allow both permit this today. Only trusted operator commands use this setting.",
   web_fetch:
     "Fetch public HTTPS pages for the model. Under Allow, hosts on the list below skip approval; other hosts still ask.",
 };
@@ -63,15 +66,14 @@ const TOOL_HELP: Readonly<Record<keyof WriteToolAccess, string>> = {
 /** The states in the order a control offers them, with their labels. */
 export const ACCESS_LABELS: ReadonlyArray<[Access, string]> = [
   ["deny", "Deny"],
-  ["prompt", "Prompt"],
+  ["prompt", "Ask"],
   ["allow", "Allow"],
 ];
 
-/** What the three states mean, shown once at the top of the section. */
+/** What the three states mean for model tools, shown once at the top of the section. */
 export const ACCESS_HELP =
-  "Deny stops the action. Prompt asks you to approve each model call, and the turn waits for " +
-  "your decision. Allow lets model calls run without asking. A tool limit can only narrow " +
-  "write. Every model action is recorded in the action journal.";
+  "For model tools, Deny stops the call, Ask waits for your decision, and Allow runs without " +
+  "asking. Web fetch also checks the allowed hosts. Every model action is recorded in the action journal.";
 
 /** The accessible name of the control that sets every file-write tool limit at once. */
 export const ALL_TOOLS_LABEL = "All file-write tools";
@@ -106,7 +108,7 @@ function submitWith(
   submit(actions.setPermissions(workspace.workspace_id, wanted));
 }
 
-/** One labelled row: its name and description, then a Deny, Prompt, or Allow control. */
+/** One labelled row with a Deny, Ask, or Allow control and expandable help. */
 function accessRow(
   label: string,
   help: string,
@@ -120,8 +122,7 @@ function accessRow(
     el(
       "div",
       { class: "perm-text" },
-      el("span", { class: "perm-label", text: label }),
-      el("span", { class: "perm-help", text: help }),
+      settingInfo(label, help),
       note === null ? null : el("span", { class: "perm-note", text: note }),
     ),
     segmented<Access>({
@@ -190,8 +191,11 @@ function sharedToolState(tools: WriteToolAccess): Access | null {
 function allToolLimits(workspace: WorkspaceSettingsView, ctx: SectionContext): HTMLElement {
   return el(
     "div",
-    { class: "tool-limits-all" },
-    el("span", { class: "perm-help", text: "Set all" }),
+    { class: "perm-row" },
+    settingInfo(
+      "Set all file-write tools",
+      "Set the same limit for every file-write tool. A tool limit can only narrow Write.",
+    ),
     segmented<Access>({
       label: ALL_TOOLS_LABEL,
       choices: ACCESS_LABELS,
@@ -214,9 +218,7 @@ function allToolLimits(workspace: WorkspaceSettingsView, ctx: SectionContext): H
 }
 
 /**
- * The disclosure of per-tool limits, with the Set all control on its summary line. The control
- * sits outside the summary so it works while the disclosure is closed and is not nested inside
- * the summary's own button role.
+ * The disclosure of per-tool limits. Set all stays available while the disclosure is closed.
  */
 function toolLimits(workspace: WorkspaceSettingsView, ctx: SectionContext): HTMLElement {
   const details = el(
@@ -234,7 +236,9 @@ function toolLimits(workspace: WorkspaceSettingsView, ctx: SectionContext): HTML
 
 /** The model-tools preference as a checkbox. */
 function modelToolsToggle(workspace: WorkspaceSettingsView, ctx: SectionContext): HTMLElement {
-  const box = el("input", { attrs: { type: "checkbox", "aria-label": "model tools" } });
+  const box = el("input", {
+    attrs: { type: "checkbox", id: "workspace-model-tools", "aria-label": "model tools" },
+  });
   box.checked = workspace.model_tools;
   box.addEventListener("change", () => {
     submitWith(workspace, ctx, (flags) => {
@@ -242,17 +246,13 @@ function modelToolsToggle(workspace: WorkspaceSettingsView, ctx: SectionContext)
     });
   });
   return el(
-    "label",
+    "div",
     { class: "toggle" },
     box,
-    el(
-      "span",
-      { class: "perm-text" },
-      el("span", { class: "perm-label", text: "Model tools" }),
-      el("span", {
-        class: "perm-help",
-        text: "Offer tools to the model in chat. Each tool still follows the permissions below.",
-      }),
+    settingInfo(
+      "Model tools",
+      "Offer tools to the model in chat. Each tool still follows the permissions below.",
+      el("label", { class: "perm-label", text: "Model tools", attrs: { for: box.id } }),
     ),
   );
 }
@@ -271,14 +271,13 @@ function packageCache(workspace: WorkspaceSettingsView, { submit, actions }: Sec
   return el(
     "div",
     { class: "package-cache" },
+    settingInfo("Package cache", PACKAGE_CACHE_HELP),
     el(
       "div",
       { class: "row-actions" },
-      el("span", { class: "muted", text: "Package cache" }),
       el("span", { class: "root", text: workspace.package_cache_root ?? "not set" }),
       ...buttons,
     ),
-    el("p", { class: "perm-help", text: PACKAGE_CACHE_HELP }),
   );
 }
 
@@ -287,14 +286,10 @@ function packageCache(workspace: WorkspaceSettingsView, { submit, actions }: Sec
  * removed in a native confirmation; the window sends the identifier and revision only.
  */
 function removeWorkspace(workspace: WorkspaceSettingsView, { submit, actions }: SectionContext) {
-  return el(
-    "div",
-    { class: "row-actions" },
+  return settingInfo(
+    "Remove workspace",
+    "Remove this registration and its settings. The folder and its files stay on disk.",
     button("Remove workspace…", () => submit(actions.unregisterWorkspace(workspace.workspace_id))),
-    el("span", {
-      class: "muted",
-      text: "Removes this registration and its settings. The folder and its files are not touched.",
-    }),
   );
 }
 
@@ -338,17 +333,17 @@ function developmentRoot(overview: SettingsOverview, { submit, actions }: Sectio
   return el(
     "section",
     { class: "block" },
-    el("h3", { text: "Development root" }),
+    settingInfo(
+      "Development root",
+      "Workspaces must be folders inside the development root.",
+      el("h3", { text: "Development root" }),
+    ),
     el(
       "div",
       { class: "row-actions" },
       el("span", { class: "root", text: overview.development_root ?? "not set" }),
       button(rootSet ? "Change…" : "Choose folder…", () => submit(actions.chooseRoot())),
     ),
-    el("p", {
-      class: "muted",
-      text: "Workspaces must be folders inside the development root.",
-    }),
     el(
       "div",
       { class: "row-actions" },

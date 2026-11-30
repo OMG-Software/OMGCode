@@ -285,11 +285,13 @@ impl ScriptedModel {
                     content: String::new(),
                     tool_calls: calls,
                     finish_reason: "tool_calls".to_owned(),
+                    usage: None,
                 }),
                 Ok(ToolModelReply {
                     content: "reported".to_owned(),
                     tool_calls: Vec::new(),
                     finish_reason: "stop".to_owned(),
+                    usage: None,
                 }),
             ]),
             offered: Vec::new(),
@@ -1052,11 +1054,13 @@ fn the_name_is_resolved_at_dispatch_so_a_grant_removed_after_the_offer_resolves_
                 json!({"folder": "ref", "path": "note.txt"}),
             )],
             finish_reason: "tool_calls".to_owned(),
+            usage: None,
         }),
         Ok(ToolModelReply {
             content: "reported".to_owned(),
             tool_calls: Vec::new(),
             finish_reason: "stop".to_owned(),
+            usage: None,
         }),
     ]);
     let mut wrapper = RemovingModel {

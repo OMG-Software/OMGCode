@@ -790,6 +790,7 @@ impl LocalModelClient {
             content: outcome.content,
             tool_calls: outcome.tool_calls,
             finish_reason: outcome.finish_reason,
+            usage: outcome.usage,
         })
     }
 
@@ -1204,6 +1205,7 @@ fn tool_reply(outcome: responses::ResponsesOutcome) -> ToolModelReply {
         content: outcome.content,
         tool_calls: outcome.tool_calls,
         finish_reason: outcome.finish_reason,
+        usage: outcome.usage,
     }
 }
 
@@ -1613,10 +1615,15 @@ fn parse_tool_response(bytes: &[u8]) -> Result<ToolModelReply, ProviderError> {
     if !accepted {
         return Err(ProviderError::MalformedResponse);
     }
+    let usage = match value.get("usage") {
+        None | Some(Value::Null) => None,
+        Some(usage) => Some(parse_usage(usage)?),
+    };
     Ok(ToolModelReply {
         content,
         tool_calls,
         finish_reason: finish_reason.to_owned(),
+        usage,
     })
 }
 
@@ -2636,6 +2643,14 @@ Connection: close
         assert_eq!(reply.content, "Listing.");
         assert_eq!(reply.finish_reason, "tool_calls");
         assert_eq!(reply.tool_calls.len(), 1);
+        assert_eq!(
+            reply.usage,
+            Some(Usage {
+                prompt_tokens: Some(89),
+                completion_tokens: Some(176),
+                total_tokens: Some(265),
+            }),
+        );
         // The captured call carries `index`; the runtime's strict parser
         // accepts what the adapter hands on.
         let call = crate::turn::ToolCall::parse(&reply.tool_calls[0]).expect("runtime parse");

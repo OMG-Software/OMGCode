@@ -16,7 +16,7 @@ use time::format_description::well_known::Rfc3339;
 use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
-use crate::provider::ReasoningEffort;
+use crate::provider::{ReasoningEffort, Usage};
 use crate::storage::{self, StorageError};
 use crate::turn::ToolName;
 
@@ -59,8 +59,10 @@ const MAX_TOOL_ERROR_CODE_BYTES: usize = 128;
 const MAX_TOOL_OUTPUT_DIGEST_BYTES: usize = 64;
 const MAX_TOOL_NAMES: usize = 10;
 const MAX_TOOL_SCHEMA_VERSION_BYTES: usize = 32;
-// A terminal envelope plus the most-escaped allowed failure code fits in 1 KiB.
+// A terminal envelope, the most-escaped failure code, and usage counts fit in 1 KiB.
 const TERMINAL_RESERVE_BYTES: usize = 1024;
+// A provider reports u64 counts and each turn makes at most this many requests.
+const MAX_TURN_TOKENS: u128 = u64::MAX as u128 * crate::turn::MAX_TOOL_ROUNDS as u128;
 
 /// A failure while creating, reading, or changing a session journal.
 #[derive(Debug, Error)]
@@ -220,6 +222,28 @@ pub struct CompactionRecord {
     pub completion_tokens: Option<u64>,
 }
 
+/// Totals of provider counts available from the session journal.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct RecordedTokenUsage {
+    /// Reported input tokens. An absent count does not contribute a zero.
+    pub input: Option<u128>,
+    /// Reported output tokens. An absent count does not contribute a zero.
+    pub output: Option<u128>,
+}
+
+impl RecordedTokenUsage {
+    /// Add known counts only. The validated per-turn and journal event limits
+    /// keep even the sum of both directions within u128.
+    fn add(&mut self, input: Option<u128>, output: Option<u128>) {
+        if let Some(input) = input {
+            self.input = Some(self.input.unwrap_or_default() + input);
+        }
+        if let Some(output) = output {
+            self.output = Some(self.output.unwrap_or_default() + output);
+        }
+    }
+}
+
 /// The validated state reconstructed from a journal.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -284,6 +308,8 @@ pub struct SessionJournal {
     path: PathBuf,
     file: File,
     snapshot: SessionSnapshot,
+    recorded_usage: RecordedTokenUsage,
+    turn_usage: RecordedTokenUsage,
     schema_version: u32,
     tool_state: ToolState,
     /// Recorded tool requests in append order, bounded by the journal size.
@@ -306,7 +332,7 @@ impl SessionJournal {
     /// access. A fresh per-session workspace ID is generated for legacy callers.
     /// The session event is synced before this function returns.
     pub fn create(data_root: &Path, workspace: &Path, title: &str) -> Result<Self, SessionError> {
-        Self::create_with_id(data_root, workspace, title, Uuid::new_v4())
+        Self::create_with_id(data_root, workspace, title, Uuid::new_v4(), |_| Ok(()))
     }
 
     /// Create a journal with a caller-validated workspace ID in its metadata.
@@ -322,22 +348,47 @@ impl SessionJournal {
         title: &str,
         workspace_id: crate::policy::WorkspaceId,
     ) -> Result<Self, SessionError> {
-        Self::create_with_id(data_root, workspace, title, *workspace_id.as_uuid())
+        Self::create_with_id(data_root, workspace, title, *workspace_id.as_uuid(), |_| {
+            Ok(())
+        })
+    }
+
+    /// Create a journal with a registered workspace ID and prepare its related
+    /// application state before a journal for this ID is visible.
+    ///
+    /// The same trust and workspace requirements as
+    /// [`Self::create_with_workspace_id`] apply. `prepare` receives the new
+    /// session ID after validation. Its error stops journal creation. If an
+    /// I/O error occurs after it returns, the prepared state can remain for
+    /// an ID without a journal.
+    pub fn create_with_workspace_id_and_prepare<E: From<SessionError>>(
+        data_root: &Path,
+        workspace: &Path,
+        title: &str,
+        workspace_id: crate::policy::WorkspaceId,
+        prepare: impl FnOnce(Uuid) -> Result<(), E>,
+    ) -> Result<Self, E> {
+        Self::create_with_id(
+            data_root,
+            workspace,
+            title,
+            *workspace_id.as_uuid(),
+            prepare,
+        )
     }
 
     /// Create a journal after the public constructors select its metadata ID.
-    fn create_with_id(
+    fn create_with_id<E: From<SessionError>>(
         data_root: &Path,
         workspace: &Path,
         title: &str,
         workspace_id: Uuid,
-    ) -> Result<Self, SessionError> {
+        prepare: impl FnOnce(Uuid) -> Result<(), E>,
+    ) -> Result<Self, E> {
         validate_title(title)?;
-        let workspace = fs::canonicalize(workspace)?;
+        let workspace = fs::canonicalize(workspace).map_err(SessionError::from)?;
         if !workspace.is_dir() {
-            return Err(SessionError::InvalidValue(
-                "workspace must resolve to a directory",
-            ));
+            return Err(SessionError::InvalidValue("workspace must resolve to a directory").into());
         }
         let workspace = NativePath::from_path(&workspace)?;
         let now = OffsetDateTime::now_utc();
@@ -348,9 +399,6 @@ impl SessionJournal {
             .join(format!("{:02}", u8::from(now.month())))
             .join(format!("{:02}", now.day()));
         storage::create_private_directories(&dir).map_err(map_storage_error)?;
-        let path = dir.join(filename::journal_file_name(now, session_id));
-        let mut file = storage::open_locked_file(&path, true).map_err(map_storage_error)?;
-
         let started = SessionStarted {
             title: title.to_owned(),
             workspace,
@@ -367,8 +415,11 @@ impl SessionJournal {
             payload: &started,
         };
         let bytes = encode_event(&event)?;
+        prepare(session_id)?;
+        let path = dir.join(filename::journal_file_name(now, session_id));
+        let mut file = storage::open_locked_file(&path, true).map_err(map_storage_error)?;
         if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
-            return Err(SessionError::Io(error));
+            return Err(SessionError::Io(error).into());
         }
         storage::sync_parent_directory(&dir).map_err(map_storage_error)?;
 
@@ -388,6 +439,8 @@ impl SessionJournal {
                 compaction: None,
             },
             schema_version: SCHEMA_VERSION,
+            recorded_usage: RecordedTokenUsage::default(),
+            turn_usage: RecordedTokenUsage::default(),
             tool_state: ToolState::default(),
             tool_requests: Vec::new(),
             web_content_fetched: false,
@@ -420,6 +473,7 @@ impl SessionJournal {
         let contents = read_bounded(&mut file)?;
         let Replayed {
             snapshot,
+            recorded_usage,
             tool_state,
             tool_requests,
             web_content_fetched,
@@ -432,6 +486,8 @@ impl SessionJournal {
             path: path.to_path_buf(),
             file,
             snapshot,
+            recorded_usage,
+            turn_usage: RecordedTokenUsage::default(),
             schema_version,
             tool_state,
             tool_requests,
@@ -537,6 +593,10 @@ impl SessionJournal {
             .map(|record| record.compacted_messages);
         validate_compaction(&record, &self.snapshot.messages, prior)?;
         let bytes = self.append("context.compacted", &record)?;
+        self.recorded_usage.add(
+            record.prompt_tokens.map(u128::from),
+            record.completion_tokens.map(u128::from),
+        );
         self.snapshot.compaction = Some(record);
         self.commit_accounting(bytes)
     }
@@ -840,6 +900,45 @@ impl SessionJournal {
         self.finish_turn(request_id, "turn.completed", None)
     }
 
+    /// Accumulate the counts from one validated reply before ending the
+    /// active turn. The terminal event makes them durable with the outcome.
+    /// Legacy journals cannot store this metadata.
+    ///
+    /// Returns an error if the journal cannot be written, the turn is wrong,
+    /// or the accumulated counts exceed the maximum for one turn.
+    pub fn note_turn_usage(
+        &mut self,
+        request_id: Uuid,
+        usage: Option<&Usage>,
+    ) -> Result<(), SessionError> {
+        self.ensure_mutable()?;
+        if self.snapshot.active_turn != Some(request_id) {
+            return Err(SessionError::WrongTurn);
+        }
+        if self.schema_version >= SCHEMA_VERSION
+            && let Some(usage) = usage
+        {
+            let mut current = self.turn_usage;
+            current.add(
+                usage.prompt_tokens.map(u128::from),
+                usage.completion_tokens.map(u128::from),
+            );
+            if current.input.unwrap_or_default() > MAX_TURN_TOKENS
+                || current.output.unwrap_or_default() > MAX_TURN_TOKENS
+            {
+                return Err(SessionError::InvalidValue("turn usage exceeds the limit"));
+            }
+            self.turn_usage = current;
+        }
+        Ok(())
+    }
+
+    /// Return recorded counts from terminal turns and all durable compactions.
+    #[must_use]
+    pub const fn recorded_token_usage(&self) -> RecordedTokenUsage {
+        self.recorded_usage
+    }
+
     /// Fail the active turn with a bounded, non-secret error code.
     pub fn fail_turn(&mut self, request_id: Uuid, code: &str) -> Result<(), SessionError> {
         if code.is_empty()
@@ -901,8 +1000,13 @@ impl SessionJournal {
         let payload = TurnFinishedPayload {
             request_id,
             code: code.map(str::to_owned),
+            prompt_tokens: self.turn_usage.input.map(|count| count.to_string()),
+            completion_tokens: self.turn_usage.output.map(|count| count.to_string()),
         };
         let bytes = self.append(event_type, &payload)?;
+        self.recorded_usage
+            .add(self.turn_usage.input, self.turn_usage.output);
+        self.turn_usage = RecordedTokenUsage::default();
         self.snapshot.active_turn = None;
         self.tool_state.clear();
         self.commit_accounting(bytes)
@@ -1118,6 +1222,46 @@ struct TurnFinishedPayload {
     request_id: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     code: Option<String>,
+    // Decimal strings preserve full precision in the strict JSON decoder.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_token_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    prompt_tokens: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_token_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    completion_tokens: Option<String>,
+}
+
+/// A missing usage field is valid; a present field must contain a string.
+fn deserialize_token_string<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    String::deserialize(deserializer).map(Some)
+}
+
+fn parse_turn_tokens(
+    count: Option<&str>,
+    schema_version: u32,
+) -> Result<Option<u128>, SessionError> {
+    let Some(count) = count else {
+        return Ok(None);
+    };
+    if schema_version < SCHEMA_VERSION {
+        return Err(SessionError::InvalidJournal(
+            "turn usage requires schema version 3",
+        ));
+    }
+    count
+        .parse::<u128>()
+        .ok()
+        .filter(|value| *value <= MAX_TURN_TOKENS && value.to_string() == count)
+        .map(Some)
+        .ok_or(SessionError::InvalidJournal("turn usage count is invalid"))
 }
 
 /// A bounded snapshot of the visible inputs and model profile for one request.
@@ -1494,6 +1638,7 @@ fn read_bounded(file: &mut File) -> Result<Vec<u8>, SessionError> {
 /// The validated result of replaying a complete journal.
 struct Replayed {
     snapshot: SessionSnapshot,
+    recorded_usage: RecordedTokenUsage,
     tool_state: ToolState,
     tool_requests: Vec<RecordedToolRequest>,
     /// A `web_fetch` call completed as succeeded somewhere in the journal.
@@ -1544,6 +1689,7 @@ fn replay(
     let mut schema_version = None;
     let mut event_ids = HashSet::new();
     let mut snapshot: Option<SessionSnapshot> = None;
+    let mut recorded_usage = RecordedTokenUsage::default();
     let mut tool_state = ToolState::default();
     let mut tool_requests = Vec::new();
     let mut web_content_fetched = false;
@@ -1916,6 +2062,13 @@ fn replay(
                         "completed turn has unresolved or unrecorded tool calls",
                     ));
                 }
+                recorded_usage.add(
+                    parse_turn_tokens(payload.prompt_tokens.as_deref(), envelope.schema_version)?,
+                    parse_turn_tokens(
+                        payload.completion_tokens.as_deref(),
+                        envelope.schema_version,
+                    )?,
+                );
                 note_entry(&mut entries, seq, at, || {
                     if envelope.event_type == "turn.failed" {
                         TranscriptEntryKind::TurnFailed {
@@ -1982,6 +2135,10 @@ fn replay(
                         record: record.clone(),
                     }
                 });
+                recorded_usage.add(
+                    record.prompt_tokens.map(u128::from),
+                    record.completion_tokens.map(u128::from),
+                );
                 target.compaction = Some(record);
             }
             _ => return Err(SessionError::InvalidJournal("unknown event type")),
@@ -2013,6 +2170,7 @@ fn replay(
     };
     Ok(Replayed {
         snapshot,
+        recorded_usage,
         tool_state,
         tool_requests,
         web_content_fetched,

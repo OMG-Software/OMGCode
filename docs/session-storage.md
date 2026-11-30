@@ -322,13 +322,14 @@ recovery interface. Lock-free inspection (below) reads such a journal without
 modifying it; the desktop shell shows the transcript and an incomplete-tail
 notice, and offers no repair.
 
-The request manifest does not include usage, `finish_reason`, or tool-round
-counts. The CLI returns provider usage and finish reason in its JSON output, but
-does not append them to the journal. Schema version 2 records the exact tool
-schema version and tool names advertised by the core turn runtime. The prototype
-has no streaming, artifact, migration, or memory events. Its only compaction
-event is `context.compacted`, and the derived index (below) is not a journal
-event.
+The request manifest records the tool schema version and names. The CLI also
+returns the finish reason and any text-only reply usage in its JSON output. A version-3
+`turn.completed` or `turn.failed` payload can include `prompt_tokens` and
+`completion_tokens` (ADR-0121). Each is an optional, bounded decimal string.
+The fields sum the provider counts that arrived in validated replies for that
+turn. Older readers reject a journal that contains either field. Later readers
+still accept earlier terminal events with neither field. A `context.compacted`
+event carries its own optional provider usage counts.
 Streamed model text (ADR-0049) is provisional and is never written to the
 journal: the recorded reply is the validated whole reply, redacted as a whole,
 and the journal does not say whether a reply was streamed. A turn cancelled

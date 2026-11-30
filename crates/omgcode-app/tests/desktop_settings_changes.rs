@@ -343,7 +343,7 @@ fn registering_starts_at_the_root_and_uses_the_default_preferences() {
     assert_eq!(overview.workspaces.len(), 1);
     let workspace = &overview.workspaces[0];
     assert!(workspace.folder_display.ends_with("project"));
-    let defaults = PermissionSet::default();
+    let defaults = PermissionSet::new_workspace();
     assert_eq!(workspace.model_tools, defaults.model_tools);
     assert_eq!(
         [
@@ -352,6 +352,7 @@ fn registering_starts_at_the_root_and_uses_the_default_preferences() {
             workspace.execute,
             workspace.task_network,
             workspace.host_services,
+            workspace.web_fetch,
         ],
         [
             defaults.read,
@@ -359,6 +360,7 @@ fn registering_starts_at_the_root_and_uses_the_default_preferences() {
             defaults.execute,
             defaults.task_network,
             defaults.host_services,
+            defaults.web_fetch,
         ]
     );
     assert_eq!(workspace.write_tools, defaults.write_tools);
@@ -371,13 +373,21 @@ fn registering_starts_at_the_root_and_uses_the_default_preferences() {
     let Asked::Confirm(confirmation) = &asked[1] else {
         panic!("a confirmation follows: {asked:?}");
     };
-    assert!(
-        confirmation
-            .message
-            .contains("starts with read (allow) and write (prompt) on"),
-        "{}",
-        confirmation.message
-    );
+    for part in [
+        "Read: Allow",
+        "Write: Allow",
+        "Execute: Ask",
+        "Host services: Ask",
+        "Task network: Ask",
+        "Web fetch: Ask",
+        "Model tools: Off",
+    ] {
+        assert!(
+            confirmation.message.contains(part),
+            "{}",
+            confirmation.message
+        );
+    }
     for part in ["AppContainer", "read and write", "access-control list"] {
         assert_eq!(
             confirmation.message.contains(part),

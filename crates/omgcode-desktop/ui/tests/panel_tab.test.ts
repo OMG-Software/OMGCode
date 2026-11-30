@@ -115,6 +115,9 @@ describe("the session tabs in the main window", () => {
         context_tokens: null,
         auto_compaction: true,
         estimate_scope: "pre_turn_conservative",
+        total_input_tokens: null,
+        total_output_tokens: null,
+        total_combined_tokens: null,
       }),
     });
   }

@@ -157,6 +157,100 @@ fn model_list(ids: &[&str]) -> serde_json::Value {
     json!({ "object": "list", "data": data })
 }
 
+#[test]
+fn setup_confirms_before_listing_and_creates_the_session_with_all_three_choices() {
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("project", text_only());
+    let default = NoCallServer::start();
+    let ollama = MockServer::start(vec![
+        Step::reply(json!({"invalid": "model list"})),
+        Step::reply(model_list(&["qwen"])),
+    ]);
+    add_local(&fixture, "ollama", "ollama_local", &ollama.endpoint);
+    let service = active(&fixture, &default.endpoint);
+    let provider = || wire(json!({"kind": "profile", "name": "ollama"}));
+    let no = Answers::with(&[false]);
+    assert_eq!(code(service.session_setup(provider(), &no)), "cancelled");
+    assert!(!record_file(&fixture).exists());
+    assert!(!fixture.data.join("sessions").exists());
+
+    let yes = Answers::with(&[true]);
+    let initial = service
+        .session_setup(provider(), &yes)
+        .expect("confirm provider");
+    assert_eq!(yes.shown().len(), 1);
+    assert!(initial.list_error.is_some());
+    assert!(initial.models.is_empty());
+    assert!(!record_file(&fixture).exists());
+    assert!(!fixture.data.join("sessions").exists());
+
+    let listed = service
+        .session_setup(
+            wire(json!({"kind": "refresh", "setup_id": initial.setup_id})),
+            &Answers::default(),
+        )
+        .expect("refresh without a second confirmation");
+    assert_eq!(
+        listed.models.first().map(|model| model.id.as_str()),
+        Some("qwen")
+    );
+    assert_eq!(listed.list_error, None);
+    assert!(listed.reasoning_efforts.contains(&ReasoningEffort::High));
+    let request = |setup_id| {
+        wire(json!({
+            "workspace_id": workspace.id,
+            "title": "New with a profile",
+            "setup": {"setup_id": setup_id, "model": "qwen", "reasoning_effort": "high"},
+        }))
+    };
+    assert_eq!(
+        code(service.session_create(request(initial.setup_id))),
+        "invalid_request"
+    );
+    let created = service
+        .session_create(request(listed.setup_id))
+        .expect("create");
+    assert_eq!(
+        code(service.session_create(request(listed.setup_id))),
+        "invalid_request"
+    );
+
+    let settings = status(&service, Some(created.session_id));
+    assert_eq!(settings.origin, ConnectionOrigin::Session);
+    assert_eq!(settings.connection.profile.as_deref(), Some("ollama"));
+    assert_eq!(settings.connection.endpoint, ollama.endpoint);
+    assert_eq!(settings.model, "qwen");
+    assert_eq!(settings.reasoning_effort, Some(ReasoningEffort::High));
+    assert_eq!(ollama.finish(), 2);
+    default.assert_untouched();
+}
+
+#[test]
+fn setup_cannot_create_in_a_replaced_registered_directory() {
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("project", text_only());
+    let server = MockServer::start(vec![Step::reply(model_list(&["qwen"]))]);
+    let service = active(&fixture, &server.endpoint);
+    let setup = service
+        .session_setup(wire(json!({"kind": "follow"})), &Answers::default())
+        .expect("prepare current provider");
+    let directory = fixture.development.join("project");
+    fs::rename(&directory, fixture.development.join("original")).expect("rename workspace");
+    fs::create_dir(&directory).expect("create a replacement directory");
+    assert!(
+        service
+            .session_create(wire(json!({
+                "workspace_id": workspace.id,
+                "title": "Bad workspace",
+                "setup": {"setup_id": setup.setup_id, "model": "qwen", "reasoning_effort": null},
+            })))
+            .is_err()
+    );
+    assert!(!record_file(&fixture).exists());
+    assert!(!fixture.data.join("sessions").exists());
+    assert_eq!(server.finish(), 1);
+}
+
 /// The whole path: a choice is confirmed, recorded for one session only, clears
 /// the model, and carries that session's next turn and model list, while
 /// another session keeps following the default.

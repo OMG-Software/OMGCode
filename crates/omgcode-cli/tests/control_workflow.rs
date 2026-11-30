@@ -144,9 +144,7 @@ fn workspace_commands_persist_cas_permissions_policy_and_audit_results() {
         assert!(grants.is_none(), "{second}");
     }
 
-    // When flags are omitted, defaults allow read, prompt for write, and deny
-    // execute, network, and host services, with model tools off. Status
-    // reports every preference and per-tool limit explicitly.
+    // Status reports the defaults for a new registration and each tool limit.
     let second_permissions = second["snapshot"]["workspaces"]
         .as_array()
         .expect("workspace registrations")
@@ -158,12 +156,12 @@ fn workspace_commands_persist_cas_permissions_policy_and_audit_results() {
         default_permissions,
         &json!({
             "read": "allow",
-            "write": "prompt",
-            "execute": "deny",
-            "task_network": "deny",
+            "write": "allow",
+            "execute": "prompt",
+            "task_network": "prompt",
             "model_tools": false,
-            "host_services": "deny",
-            "web_fetch": "deny",
+            "host_services": "prompt",
+            "web_fetch": "prompt",
             "web_fetch_hosts": [],
             "write_tools": {
                 "edit": "allow",
@@ -176,7 +174,7 @@ fn workspace_commands_persist_cas_permissions_policy_and_audit_results() {
         })
     );
 
-    // When a caller supplies an obsolete revision, the CLI rejects the update.
+    // Change the execution and task network preferences from prompt to allow.
     let permissions = run_cli(
         &data_root,
         &[
@@ -186,9 +184,9 @@ fn workspace_commands_persist_cas_permissions_policy_and_audit_results() {
             "--revision",
             &base.to_string(),
             "--execute",
-            "true",
+            "allow",
             "--task-network",
-            "true",
+            "allow",
         ],
     );
     assert_success(&permissions);
@@ -232,13 +230,13 @@ fn workspace_commands_persist_cas_permissions_policy_and_audit_results() {
     );
     assert_control_error(&stale);
 
-    // When policy checks run, default read/write are eligible while execute/network stay disabled.
+    // Both allow and prompt are eligible for a trusted configuration check.
     let default_session = Uuid::new_v4().to_string();
     for (operation, eligible) in [
         ("read", true),
         ("write", true),
-        ("execute", false),
-        ("task-network", false),
+        ("execute", true),
+        ("task-network", true),
     ] {
         let check = run_cli(
             &data_root,
@@ -1400,7 +1398,7 @@ fn web_fetch_preference_and_hosts_are_revisioned_and_validated() {
             .clone()
     };
     assert_eq!(status_of(&set, &first_id)["web_fetch"], "allow");
-    assert_eq!(status_of(&set, &second_id)["web_fetch"], "deny");
+    assert_eq!(status_of(&set, &second_id)["web_fetch"], "prompt");
 
     // And hosts are added, normalised, listed, and refused when invalid.
     let added = run_cli(

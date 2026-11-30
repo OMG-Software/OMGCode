@@ -126,6 +126,9 @@ fn the_parts_add_up_to_the_estimate_and_carry_no_text() {
         assert_eq!(part.reason, Some(reason), "{id:?}");
     }
     assert_eq!(result.estimate_scope, "pre_turn_conservative");
+    assert_eq!(result.total_input_tokens, None);
+    assert_eq!(result.total_output_tokens, None);
+    assert_eq!(result.total_combined_tokens, None);
 
     // Names and numbers only, and the journal is untouched.
     let text = text_of(&result);
@@ -156,6 +159,43 @@ fn a_compaction_summary_is_its_own_part_and_the_history_starts_after_the_boundar
     let content = u64::try_from("second".len() + "reply two".len()).expect("length");
     assert_eq!(history.tokens, content + 2 * MESSAGE_OVERHEAD);
     assert_eq!(sum(&result), result.estimated_input_tokens);
+}
+
+#[test]
+fn recorded_usage_includes_each_compaction_even_after_its_summary_is_replaced() {
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("usage", text_only());
+    let (id, mut journal) = session(&fixture.data, &workspace.path, false);
+    let digest: String = Sha256::digest(SUMMARY.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    for (boundary, input, output) in [(2, u64::MAX, 2), (4, 42, 3)] {
+        journal
+            .record_compaction(CompactionRecord {
+                summary: SUMMARY.to_owned(),
+                compacted_messages: boundary,
+                includes_tool_results: false,
+                summary_sha256: digest.clone(),
+                model: "fixture".to_owned(),
+                prompt_tokens: Some(input),
+                completion_tokens: Some(output),
+            })
+            .expect("compact");
+    }
+    drop(journal);
+
+    let result = breakdown(&fixture.service(NO_ENDPOINT), id);
+
+    assert_eq!(
+        result.total_input_tokens.as_deref(),
+        Some("18446744073709551657")
+    );
+    assert_eq!(result.total_output_tokens.as_deref(), Some("5"));
+    assert_eq!(
+        result.total_combined_tokens.as_deref(),
+        Some("18446744073709551662")
+    );
 }
 
 #[test]

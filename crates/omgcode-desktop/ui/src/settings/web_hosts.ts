@@ -2,11 +2,12 @@ import { button, el } from "../dom";
 import type { WorkspaceSettingsView } from "../ipc/types";
 import { iconButton } from "../ui/icons";
 import type { SectionContext } from "./context";
+import { settingInfo } from "./parts";
 
 /** The most host patterns one workspace may list (ADR-0110). Core enforces it; the form shows it. */
 export const MAX_WEB_HOSTS = 100;
 
-/** Shown above the list: what a listed host changes and what it does not. */
+/** Help for allowing a host and entering a pattern. */
 export const WEB_HOSTS_HELP =
   "A host here skips approval only while Web fetch is Allow. Use an exact name, such as " +
   "docs.example.com, or *.example.com for every subdomain of example.com but not example.com " +
@@ -102,14 +103,13 @@ export function webHostsBlock(workspace: WorkspaceSettingsView, ctx: SectionCont
     { class: "web-hosts" },
     el(
       "div",
-      { class: "row-actions" },
-      el("span", { class: "perm-label", text: "Allowed web hosts" }),
+      { class: "setting-summary" },
+      settingInfo("Allowed web hosts", WEB_HOSTS_HELP),
       el("span", {
         class: "muted web-host-count",
         text: hostCount(workspace.web_fetch_hosts.length),
       }),
     ),
-    el("p", { class: "perm-help", text: WEB_HOSTS_HELP }),
     workspace.web_fetch_hosts.length === 0
       ? el("p", { class: "empty", text: WEB_HOSTS_EMPTY })
       : el(

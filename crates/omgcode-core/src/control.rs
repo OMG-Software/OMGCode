@@ -1262,6 +1262,22 @@ impl ControlStore {
             .find(|workspace| *workspace.id.as_uuid() == recorded)
     }
 
+    /// Recheck a registered workspace's identity and scope without creating a binding.
+    ///
+    /// # Errors
+    ///
+    /// The workspace is gone, changed, or outside the current scope.
+    pub fn validate_registered_workspace(&self, id: WorkspaceId) -> Result<(), ControlError> {
+        self.ensure_healthy()?;
+        self.check_registered_workspace_scope(id)
+    }
+
+    fn check_registered_workspace_scope(&self, id: WorkspaceId) -> Result<(), ControlError> {
+        let workspace = self.workspace(id).ok_or(ControlError::UnknownWorkspace)?;
+        self.check_directory_scope(&workspace.directory)?;
+        self.check_broker_scope_path(&workspace.directory)
+    }
+
     /// Select an existing development root outside application storage.
     /// Root changes invalidate every session binding through the global revision.
     pub fn set_development_root(
@@ -1308,7 +1324,7 @@ impl ControlStore {
         let registration = WorkspaceRegistration {
             id: WorkspaceId::fresh(),
             directory,
-            permissions: PermissionSet::default(),
+            permissions: PermissionSet::new_workspace(),
             web_fetch_hosts: Vec::new(),
             profiles: Vec::new(),
         };
@@ -1416,9 +1432,7 @@ impl ControlStore {
         if !valid_uuid(session_id) {
             return Err(ControlError::Invalid("session ID must be version 4"));
         }
-        let workspace = self.workspace(id).ok_or(ControlError::UnknownWorkspace)?;
-        self.check_directory_scope(&workspace.directory)?;
-        self.check_broker_scope_path(&workspace.directory)?;
+        self.check_registered_workspace_scope(id)?;
         Ok(SessionBinding::new(
             self.snapshot.store_id,
             session_id,
@@ -1738,10 +1752,12 @@ impl ControlStore {
                 state.development_root = Some(directory.clone());
             }
             Action::WorkspaceRegistered { registration } => {
+                // Earlier builds recorded the conservative default here.
                 if state.development_root.is_none()
                     || state.workspaces.len() >= MAX_WORKSPACES
                     || !registration.directory.validate_shape()
-                    || registration.permissions != PermissionSet::default()
+                    || (registration.permissions != PermissionSet::new_workspace()
+                        && registration.permissions != PermissionSet::default())
                     || state.workspaces.iter().any(|existing| {
                         existing.id == registration.id
                             || existing.directory.path == registration.directory.path

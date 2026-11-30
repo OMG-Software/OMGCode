@@ -910,9 +910,23 @@ fn requests_match_the_argument_objects_the_client_sends() {
     let by_session: SessionRequest = wire(json!({"session_id": session}));
     assert_eq!(by_session.session_id, session);
 
-    assert!(client.contains("{ workspace_id: workspaceId, title }"));
+    assert!(client.contains("{ workspace_id: workspaceId, title, setup }"));
+    assert!(client.contains("\"session_setup\", { provider }"));
     let create: SessionCreateRequest = wire(json!({"workspace_id": session, "title": "t"}));
     assert_eq!(create.title, "t");
+    assert_eq!(create.setup, None);
+    let create: SessionCreateRequest = wire(json!({
+        "workspace_id": session,
+        "title": "t",
+        "setup": {"setup_id": session, "model": "qwen", "reasoning_effort": "high"},
+    }));
+    let setup = create.setup.expect("session setup");
+    assert_eq!(setup.setup_id, session);
+    assert_eq!(setup.model, "qwen");
+    assert_eq!(
+        setup.reasoning_effort,
+        Some(omgcode_app::desktop::ReasoningEffort::High)
+    );
 
     assert!(client.contains("{ session_id: sessionId, message, settings, skills }"));
     let send: ChatSendRequest = wire(json!({
@@ -1058,6 +1072,7 @@ fn a_session_create_request_has_no_way_to_carry_a_path() {
     let SessionCreateRequest {
         workspace_id: _,
         title: _,
+        setup: _,
     } = wire(json!({"workspace_id": Uuid::new_v4(), "title": "t"}));
 }
 

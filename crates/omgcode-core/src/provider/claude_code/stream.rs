@@ -6,6 +6,7 @@
 //! Every string and collection kept is bounded; a value beyond a limit is an
 //! error, never a truncation.
 
+use crate::provider::Usage;
 use crate::storage::parse_strict_json;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -219,6 +220,8 @@ pub struct ResultReport {
     pub terminal_reason: Option<String>,
     /// The model's stop reason.
     pub stop_reason: Option<String>,
+    /// Optional usage for the whole run, including earlier tool rounds.
+    pub usage: Option<Usage>,
 }
 
 /// One parsed output line.
@@ -480,6 +483,34 @@ fn parse_result(top: &Map<String, Value>) -> Result<ResultReport, StreamError> {
         result: optional_text(top, "result")?,
         terminal_reason: optional_name(top, "terminal_reason")?,
         stop_reason: optional_name(top, "stop_reason")?,
+        usage: top.get("usage").and_then(result_usage),
+    })
+}
+
+/// The terminal result has cumulative counters. Assistant messages can repeat
+/// the same input figures and carry preliminary output figures, so ignore them.
+fn result_usage(value: &Value) -> Option<Usage> {
+    let usage = value.as_object()?;
+    let cache_count = |name| match usage.get(name) {
+        None | Some(Value::Null) => Some(0),
+        Some(value) => value.as_u64(),
+    };
+    let prompt_tokens = usage
+        .get("input_tokens")
+        .and_then(Value::as_u64)
+        .zip(cache_count("cache_read_input_tokens"))
+        .zip(cache_count("cache_creation_input_tokens"))
+        .and_then(|((input, read), created)| input.checked_add(read)?.checked_add(created));
+    let completion_tokens = usage.get("output_tokens").and_then(Value::as_u64);
+    if prompt_tokens.is_none() && completion_tokens.is_none() {
+        return None;
+    }
+    Some(Usage {
+        prompt_tokens,
+        completion_tokens,
+        total_tokens: prompt_tokens
+            .zip(completion_tokens)
+            .and_then(|(input, output)| input.checked_add(output)),
     })
 }
 

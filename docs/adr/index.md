@@ -133,3 +133,6 @@ meaningful alternative does not need an ADR.
 | [0116: Put each tool call and its output in its own card inside the tool card](0116-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md) | Accepted | 2026-11-29 |
 | [0117: Copy a prompt or a tool call as Markdown, text, or an image](0117-copy-a-prompt-or-a-tool-call-as-markdown-text-or-an-image.md) | Accepted | 2026-11-29 |
 | [0118: Grant a workspace access to folders outside it](0118-grant-a-workspace-access-to-folders-outside-it.md) | Accepted | 2026-11-29 |
+| [0119: Set default permissions for new workspaces](0119-set-default-permissions-for-new-workspaces.md) | Accepted | 2026-11-29 |
+| [0120: Choose the model connection when creating a desktop session](0120-choose-the-model-connection-when-creating-a-desktop-session.md) | Accepted | 2026-11-29 |
+| [0121: Show recorded session token usage](0121-show-recorded-session-token-usage.md) | Accepted | 2026-11-29 |

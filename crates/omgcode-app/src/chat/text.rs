@@ -74,6 +74,11 @@ pub(super) fn run(
         }
         None => client.complete(&messages, cancel),
     };
+    if let Ok(reply) = &result {
+        journal
+            .note_turn_usage(request_id, reply.usage.as_ref())
+            .map_err(AppError::session)?;
+    }
     // As in the runtime, a cancellation seen once the reply has arrived still
     // ends the turn as cancelled, recording no reply.
     if result.is_ok() && cancel.is_cancelled() {

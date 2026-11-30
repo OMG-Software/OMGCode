@@ -506,6 +506,7 @@ mark {
 }
 
 .transcript {
+  --transcript-divider: var(--surface-2);
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -564,7 +565,7 @@ mark {
 .bubble-assistant {
   padding: 8px 12px;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--transcript-divider);
   border-radius: var(--radius-lg);
 }
 
@@ -648,7 +649,7 @@ mark {
 .md hr {
   margin: 10px 0;
   border: 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--transcript-divider);
 }
 
 .md code {
@@ -671,7 +672,7 @@ mark {
 /* A code block is darker than the reply around it, with its language and a copy button. */
 .md .md-code {
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: 1px solid var(--transcript-divider);
   border-radius: var(--radius);
   overflow: hidden;
 }
@@ -682,7 +683,6 @@ mark {
   justify-content: space-between;
   gap: 8px;
   padding: 2px 4px 2px 10px;
-  border-bottom: 1px solid var(--border);
   background: var(--surface-2);
   font-size: 12px;
   color: var(--muted);
@@ -762,7 +762,7 @@ mark {
 
 /* A tool request is one compact row; its full arguments open on demand. */
 .tool-block {
-  border: 1px solid var(--border);
+  border: 1px solid var(--transcript-divider);
   border-radius: var(--radius);
   background: var(--surface);
   font-size: 12px;
@@ -813,7 +813,6 @@ mark {
   max-height: 240px;
   overflow: auto;
   padding: 6px 8px;
-  border-top: 1px solid var(--border);
   background: var(--surface-2);
   border-radius: 0 0 var(--radius) var(--radius);
 }
@@ -843,7 +842,7 @@ mark {
 
 .tool-part-label {
   padding: 4px 8px 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--transcript-divider);
   color: var(--muted);
 }
 
@@ -859,15 +858,18 @@ mark {
 
 .tool-call > .tool-result {
   padding: 4px 8px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--transcript-divider);
 }
 
 /* All the tool calls of one stretch of activity sit in one card, closed until the operator opens
    it, so they do not come between a prompt and the reply. */
-.tool-group {
-  border: 1px solid var(--border);
+.transcript > .tool-group {
+  align-self: center;
+  width: 92%;
+  min-width: 0;
+  border: 1px solid var(--transcript-divider);
   border-radius: var(--radius);
-  background: var(--surface);
+  background: var(--bg);
   font-size: 12px;
 }
 
@@ -885,7 +887,7 @@ mark {
   flex-direction: column;
   gap: 4px;
   padding: 6px 8px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--transcript-divider);
 }
 
 /* Rows inside the card use its width and have no card of their own to centre. */
@@ -917,7 +919,7 @@ mark {
 .note-line::after {
   content: "";
   flex: 1;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--transcript-divider);
 }
 
 .note-line > .note-text {
@@ -1275,7 +1277,7 @@ mark {
   gap: 2px;
   margin-top: 8px;
   padding-top: 6px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--transcript-divider);
 }
 
 /* Icon buttons; each names its action in a tooltip and its accessible name. */
@@ -1474,6 +1476,11 @@ mark {
   gap: 2px;
   margin: 0;
   font-size: 12px;
+}
+
+.ctx-usage {
+  display: grid;
+  gap: 4px;
 }
 
 .ctx-total {

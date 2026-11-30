@@ -49,7 +49,7 @@ use omgcode_core::control::{
     ProviderAuth, ProviderCredentialError, ProviderKind, ProviderProfileDeclaration, Revocations,
     SkippedGrant, delete_unbound_credential, wait_for_claude_code_turns,
 };
-use omgcode_core::policy::{Access, PermissionSet, WorkspaceId, WriteTool};
+use omgcode_core::policy::{Access, PermissionSet, WorkspaceId};
 use omgcode_core::provider::ModelEndpoint;
 use omgcode_core::run::{self, REVOCATION_WAIT};
 use omgcode_core::turn::display_safe_line;
@@ -198,61 +198,6 @@ impl Drop for ChangeGuard<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
-}
-
-/// One preference as the registration confirmation names it: its label and
-/// its state. `model_tools` is shown as `deny` or `allow`.
-struct Preference {
-    name: &'static str,
-    state: Access,
-}
-
-/// Every preference in display order, including the per-tool write limits.
-fn preferences_of(set: &PermissionSet) -> [Preference; 13] {
-    let tool = |name, tool| Preference {
-        name,
-        state: set.write_tools.get(tool),
-    };
-    [
-        Preference {
-            name: "model tools",
-            state: if set.model_tools {
-                Access::Allow
-            } else {
-                Access::Deny
-            },
-        },
-        Preference {
-            name: "read",
-            state: set.read,
-        },
-        Preference {
-            name: "write",
-            state: set.write,
-        },
-        Preference {
-            name: "execute",
-            state: set.execute,
-        },
-        Preference {
-            name: "task network",
-            state: set.task_network,
-        },
-        Preference {
-            name: "host services",
-            state: set.host_services,
-        },
-        Preference {
-            name: "web fetch",
-            state: set.web_fetch,
-        },
-        tool("edit tool", WriteTool::Edit),
-        tool("multi-edit tool", WriteTool::MultiEdit),
-        tool("create tool", WriteTool::Create),
-        tool("rename tool", WriteTool::Rename),
-        tool("delete tool", WriteTool::Delete),
-        tool("create directory tool", WriteTool::CreateDirectory),
-    ]
 }
 
 /// The preference set a window asked for.
@@ -411,7 +356,7 @@ fn selection_confirmation(
 
 /// A connection chosen for one session, as it is recorded after Yes.
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum Choice {
+pub(super) enum Choice {
     /// The launch default endpoint with `OMGCODE_LM_TOKEN`.
     Default,
     /// A recorded profile, the endpoint shown in the confirmation, and for a
@@ -424,7 +369,7 @@ enum Choice {
 }
 
 impl Choice {
-    fn record(&self, default_endpoint: &str) -> ChosenConnection {
+    pub(super) fn record(&self, default_endpoint: &str) -> ChosenConnection {
         match self {
             Self::Default => ChosenConnection::Default {
                 endpoint: default_endpoint.to_owned(),
@@ -444,7 +389,7 @@ impl Choice {
 
 /// The choice naming `name` and the confirmation for it, from an open store.
 /// Core refuses an unknown or unselectable profile, with its own error.
-fn requested_choice(
+pub(super) fn requested_choice(
     store: Option<&ControlStore>,
     name: Option<&str>,
     default_endpoint: &str,
@@ -643,17 +588,7 @@ impl DesktopService {
         let folder = prompt
             .pick_folder(FolderPurpose::Workspace, start.as_deref())
             .ok_or_else(DesktopError::cancelled)?;
-        let defaults = PermissionSet::default();
-        let on: Vec<String> = preferences_of(&defaults)
-            .into_iter()
-            .take(6)
-            .filter(|preference| preference.state.permits())
-            .map(|preference| format!("{} ({})", preference.name, preference.state.as_str()))
-            .collect();
-        confirm(
-            prompt,
-            &register_confirmation(&shown(&folder), &on.join(" and ")),
-        )?;
+        confirm(prompt, &register_confirmation(&shown(&folder)))?;
         self.apply_reporting(|store| {
             let registered = store
                 .register_workspace_with_access(&folder, request.revision)
@@ -1604,7 +1539,13 @@ pub(super) fn rollback_withdrawn(
 
 /// The native confirmation for registering `folder`. On Windows it also asks
 /// for the read-write grant registration applies (ADR-0107).
-fn register_confirmation(folder: &str, on: &str) -> Confirmation {
+fn register_confirmation(folder: &str) -> Confirmation {
+    let defaults = PermissionSet::new_workspace();
+    let label = |access| match access {
+        Access::Deny => "Deny",
+        Access::Prompt => "Ask",
+        Access::Allow => "Allow",
+    };
     let sandbox = if CONTAINER_GRANTS_SUPPORTED {
         "\n\nOMGCode runs the workspace's commands in its own AppContainer, a Windows sandbox that starts with no access to your files. Registering also lets that sandbox read and write this folder and everything beneath it, by adding it to the folder's access-control list on disk, when this account can change that list. The access stays until you revoke it or remove the workspace."
     } else {
@@ -1613,7 +1554,14 @@ fn register_confirmation(folder: &str, on: &str) -> Confirmation {
     Confirmation {
         title: "Register a workspace",
         message: format!(
-            "Register this folder as a workspace?\n\n{folder}\n\nA new workspace starts with {on} on and everything else off.{sandbox}"
+            "Register this folder as a workspace?\n\n{folder}\n\nA new workspace starts with these permissions:\nRead: {}\nWrite: {}\nExecute: {}\nHost services: {}\nTask network: {}\nWeb fetch: {}\nModel tools: {}{sandbox}",
+            label(defaults.read),
+            label(defaults.write),
+            label(defaults.execute),
+            label(defaults.host_services),
+            label(defaults.task_network),
+            label(defaults.web_fetch),
+            if defaults.model_tools { "On" } else { "Off" },
         ),
     }
 }

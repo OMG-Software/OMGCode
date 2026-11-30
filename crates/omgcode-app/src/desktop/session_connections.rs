@@ -484,6 +484,15 @@ impl Inner {
         &self,
         session_id: Uuid,
     ) -> Result<SessionConnection, DesktopError> {
+        let (records, _) = self.session_records();
+        self.resolve_connection_choice(records.get(&session_id).map(|record| &record.connection))
+    }
+
+    /// Resolve a confirmed choice for one model request, including a pending session.
+    pub(super) fn resolve_connection_choice(
+        &self,
+        choice: Option<&ChosenConnection>,
+    ) -> Result<SessionConnection, DesktopError> {
         if self.token.is_fixed() {
             let connection = self
                 .token
@@ -495,8 +504,7 @@ impl Inner {
                 claude_code: None,
             });
         }
-        let (records, _) = self.session_records();
-        match records.get(&session_id).map(|record| &record.connection) {
+        match choice {
             None | Some(ChosenConnection::Follow {}) => self.resolve_global(),
             Some(ChosenConnection::Default { endpoint }) => {
                 if *endpoint != self.endpoint {

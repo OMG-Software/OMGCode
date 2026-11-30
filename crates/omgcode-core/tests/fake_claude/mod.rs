@@ -557,6 +557,8 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
             "type": "result", "subtype": "success", "is_error": is_error, "result": text,
             "terminal_reason": if is_error { "api_error" } else { "completed" },
             "stop_reason": "end_turn",
+            "usage": { "input_tokens": 10, "cache_read_input_tokens": 100,
+                       "cache_creation_input_tokens": 50, "output_tokens": 25 },
         })
     };
     match scenario.as_str() {
@@ -641,7 +643,7 @@ pub fn run(arguments: &[OsString]) -> ExitCode {
                     "message": { "id": "msg_fake", "content": [
                         { "type": "tool_use", "id": "toolu_fake_1", "name": name,
                           "input": { "path": "" } }
-                    ] },
+                    ], "usage": { "input_tokens": 5, "output_tokens": 1 } },
                 }),
             );
             let answer = client.request(

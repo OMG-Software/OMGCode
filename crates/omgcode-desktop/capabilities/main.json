@@ -16,6 +16,7 @@
     "allow-session-interrupt",
     "allow-workspace-list",
     "allow-session-create",
+    "allow-session-setup",
     "allow-chat-defaults",
     "allow-chat-send",
     "allow-chat-status",
