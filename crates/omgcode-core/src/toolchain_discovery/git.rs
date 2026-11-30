@@ -9,16 +9,20 @@
 //! templates, and its `etc\gitconfig` relative to itself, and puts only `cmd`
 //! on `PATH`, as Git's own installer does by default.
 //!
-//! On Linux an installation is the parent of a `bin` holding `git`: `/usr`,
-//! `/usr/local`, and the real folder of a `git` on the operator's `PATH`.
+//! On Linux an installation is the parent of the folder that holds `git`:
+//! `/usr`, `/usr/local`, and the real folder of a `git` on the operator's
+//! `PATH`. The proposal puts the folder where `git` was found on `PATH`, which
+//! need not be called `bin`, and roots its parent.
 //!
 //! The version, on Windows only, is the first `Git for Windows vX.Y.Z`
 //! heading in the installer's `ReleaseNotes.html`, read as a bounded text
 //! file. Nothing is run, so there is no `git --version` probe.
 //!
 //! Each proposal sets `GIT_TERMINAL_PROMPT=0`. A confined run has no terminal,
-//! and Git would otherwise wait for a credential prompt that nothing can
-//! answer until the run's time limit ends it.
+//! so Git's own prompt for a credential on a terminal could only wait for an
+//! answer that nothing can give. The variable turns off that prompt and no more:
+//! a credential helper or an askpass program that Git is configured with still
+//! runs.
 //!
 //! No confined acceptance run has been made with Git, so every proposal says
 //! it is not qualified.
@@ -90,17 +94,20 @@ fn windows_candidate(home: &Path) -> Option<Candidate> {
 fn linux(host: &DiscoveryHost) -> Vec<Candidate> {
     let mut bins = vec![host.under_root("usr/bin"), host.under_root("usr/local/bin")];
     bins.extend(host.search_directories("git"));
-    let mut homes: Vec<PathBuf> = Vec::new();
+    // Each installation is its prefix and the folder that holds `git`, kept
+    // together: the folder is not always `<prefix>/bin`.
+    let mut installs: Vec<(PathBuf, PathBuf)> = Vec::new();
     for bin in bins {
         if is_file(&bin.join("git"))
             && let Some(home) = install_of(&bin)
+            && !installs.iter().any(|(_, known)| known == &bin)
         {
-            push_unique(&mut homes, home);
+            installs.push((home, bin));
         }
     }
-    homes
-        .iter()
-        .map(|home| candidate(None, home, home.join("bin")))
+    installs
+        .into_iter()
+        .map(|(home, bin)| candidate(None, &home, bin))
         .collect()
 }
 

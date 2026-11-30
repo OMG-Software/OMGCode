@@ -5,6 +5,7 @@ import {
   type KeyLike,
   PASTE_CHUNK,
   preparePaste,
+  splitPoint,
 } from "../src/main/terminal/keys";
 
 const ESC = "\x1b";
@@ -135,6 +136,19 @@ describe("terminal paste", () => {
   it("wraps only when the program asked for bracketed paste", () => {
     expect(preparePaste("echo hi", true)).toBe(`${ESC}[200~echo hi${ESC}[201~`);
     expect(preparePaste("echo hi", false)).toBe("echo hi");
+  });
+});
+
+describe("terminal split point", () => {
+  it("ends a piece where it fits, and never inside a surrogate pair", () => {
+    expect(splitPoint("abcdef", 0, 4)).toBe(4);
+    expect(splitPoint("ab", 0, 10)).toBe(2);
+    // Units: a, b, high, low, c. Three would end after the high half, so it stops at two.
+    expect(splitPoint("ab\u{1f600}c", 0, 3)).toBe(2);
+    // Starting after the first piece.
+    expect(splitPoint("abcdef", 4, 4)).toBe(6);
+    // No room to step back: both halves are taken.
+    expect(splitPoint("\u{1f600}", 0, 1)).toBe(2);
   });
 });
 

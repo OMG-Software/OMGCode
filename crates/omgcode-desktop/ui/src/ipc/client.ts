@@ -174,6 +174,12 @@ export const api = {
     invokeCommand<null>("terminal_input", { terminal_id: terminalId, data }),
   terminalResize: (terminalId: string, cols: number, rows: number) =>
     invokeCommand<null>("terminal_resize", { terminal_id: terminalId, cols, rows }),
+  /**
+   * Tells a terminal how many bytes of its output the screen has parsed. It stops sending at 1 MiB
+   * unacknowledged, which stops it reading the shell. An ended terminal is not an error.
+   */
+  terminalAck: (terminalId: string, bytes: number) =>
+    invokeCommand<null>("terminal_ack", { terminal_id: terminalId, bytes }),
   /** Closes a terminal; closing one that is already closed is not an error. */
   terminalClose: (terminalId: string) =>
     invokeCommand<null>("terminal_close", { terminal_id: terminalId }),

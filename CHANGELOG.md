@@ -63,13 +63,17 @@ Changes are recorded here before a release version is assigned.
   Windows, or `$SHELL`, `bash`, or `sh` on Linux, in the open session's
   workspace folder through a pseudoterminal. It runs as the operator, outside
   the sandbox that model commands get; no model tool can type into it, and its
-  output is never journaled or sent to a model. Four new `main` commands,
-  `terminal_open`, `terminal_input`, `terminal_resize`, and `terminal_close`,
-  bring the policy to 78 commands (36 in `main`). At most four terminals are
-  open; each session has one, which keeps running while its tab is hidden.
-  Output is queued in a bounded queue and throttled, input is sent in order, and
-  closing hangs the terminal up and then ends the shell, and its process group
-  on Unix; closing the application does this to every terminal. The webview
+  output is never journaled or sent to a model. Five new `main` commands,
+  `terminal_open`, `terminal_input`, `terminal_resize`, `terminal_ack`, and
+  `terminal_close`, bring the policy to 79 commands (37 in `main`). At most four
+  terminals are open; the tab offers one per session, which keeps running while
+  its tab is hidden. Output is queued in a bounded queue, throttled, and held to
+  1 MiB sent and not acknowledged by the screen, so a screen that falls behind
+  stops the shell instead of growing a queue. Input is sent in order, a paste is
+  accepted whole or refused whole, and closing hangs the terminal up (SIGHUP to
+  the shell's process group on Unix) and then ends the shell and its process
+  group; closing the application does this to every terminal, refuses new ones,
+  and waits for a start under way. A webview that goes away ends its shell. The webview
   draws the screen from `@xterm/headless` (the parser and buffer only) and its
   own inert rows, because the full `@xterm/xterm` needs inline styles that the
   content security policy refuses. Titles, links, clipboard writes, and mouse

@@ -1,7 +1,7 @@
 import { el, replaceChildren } from "../../dom";
 import { copyText } from "../clipboard";
 import { Emulator } from "./emulator";
-import { chunks, encodeKey, PASTE_CHUNK, preparePaste } from "./keys";
+import { encodeKey, preparePaste } from "./keys";
 
 /** The size before the first measurement, and where nothing can be measured. */
 export const DEFAULT_COLS = 80;
@@ -29,8 +29,11 @@ export interface TerminalViewHandlers {
 
 export interface TerminalView {
   element: HTMLElement;
-  /** Gives output bytes from the shell to the screen. */
-  write(bytes: Uint8Array): void;
+  /**
+   * Gives output bytes from the shell to the screen. `parsed` is called once the screen has
+   * taken them in, which is what the shell's flow control waits for.
+   */
+  write(bytes: Uint8Array, parsed?: () => void): void;
   /** Re-measures the surface and resizes the screen to fit. */
   refit(): void;
   /** Whether the view is on screen. A view that is not paints nothing and keeps its screen. */
@@ -89,12 +92,14 @@ export function createTerminalView(
   const surface = el("div", { class: "term-surface" }, rowsElement, probe);
   const element = el("div", { class: "term-view" }, surface, input);
 
+  /**
+   * Hands text to the owner whole. A paste is one unit: the owner accepts all of it or refuses
+   * all of it, so a bracketed paste is never cut before its end marker, and it splits what it
+   * accepts for the interface itself.
+   */
   function send(data: string): void {
-    if (disposed) {
-      return;
-    }
-    for (const piece of chunks(data, PASTE_CHUNK)) {
-      handlers.onData(piece);
+    if (!disposed) {
+      handlers.onData(data);
     }
   }
 
@@ -293,9 +298,9 @@ export function createTerminalView(
 
   return {
     element,
-    write(bytes) {
+    write(bytes, parsed) {
       if (!disposed) {
-        emulator.write(bytes);
+        emulator.write(bytes, parsed);
       }
     },
     refit,

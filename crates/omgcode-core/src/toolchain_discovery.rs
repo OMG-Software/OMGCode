@@ -173,7 +173,7 @@ impl ProposalNote {
                 "No .NET SDK was found: this is a runtime, so dotnet build is unavailable."
             }
             Self::GitRemotes => {
-                "Runs are offline unless the trusted CLI passes --network, and model runs never are. Commands that reach a remote, such as clone, fetch, pull, and push, fail. Credential prompts are turned off."
+                "Runs are offline unless the trusted CLI passes --network, and model runs never are. Commands that reach a remote, such as clone, fetch, pull, and push, fail. Git is told not to ask for a credential on a terminal; a credential helper or askpass program it is configured with can still run."
             }
         }
     }

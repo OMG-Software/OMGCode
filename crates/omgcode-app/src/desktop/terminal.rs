@@ -48,8 +48,8 @@ use std::ffi::OsString;
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -84,6 +84,14 @@ pub const CLOSE_GRACE: Duration = Duration::from_secs(1);
 pub const SEND_BUDGET_BYTES: usize = 256 * 1024;
 /// The window [`SEND_BUDGET_BYTES`] is counted in.
 pub const SEND_WINDOW: Duration = Duration::from_millis(100);
+/// The most output bytes sent to the webview and not yet acknowledged by it.
+/// Tauri holds a large channel payload until the webview fetches it and counts
+/// nothing, so a send that was accepted is not a send that was consumed. At this
+/// bound the terminal stops sending and so stops reading the shell until
+/// `terminal_ack` says the screen has caught up (ADR-0124).
+pub const MAX_OUTSTANDING_BYTES: usize = 1024 * 1024;
+/// How often a sender waiting for an acknowledgement looks again for a close.
+const CREDIT_POLL: Duration = Duration::from_millis(50);
 
 /// Bytes read from the pseudoterminal at once.
 const READ_CHUNK: usize = 16 * 1024;
@@ -99,6 +107,13 @@ const MAX_EVENT_BYTES: usize = 32 * 1024;
 /// ends. The waiter sends it as soon as the shell ends, so this is a bound
 /// for a lost status, not a delay.
 const EXIT_WAIT: Duration = Duration::from_secs(5);
+/// How long the sender keeps waiting for more output after the shell has ended.
+/// The output normally ends at once, because the master side is dropped; a
+/// pseudoconsole host that is stuck does not close its pipe, and without this
+/// bound the terminal would never report that its shell ended.
+const EXIT_DRAIN: Duration = Duration::from_secs(1);
+/// How often the sender looks at whether the shell has ended while it waits.
+const EXIT_POLL: Duration = Duration::from_millis(100);
 /// How long a closing terminal waits for each of its threads.
 const JOIN_WAIT: Duration = Duration::from_secs(3);
 /// The poll interval while waiting for a flag.
@@ -146,6 +161,19 @@ pub struct TerminalCloseRequest {
     /// The terminal `terminal_open` returned. An unknown or already closed
     /// terminal is not an error.
     pub terminal_id: Uuid,
+}
+
+/// `terminal_ack`: output the screen has parsed, so the terminal may send more.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TerminalAckRequest {
+    /// The terminal `terminal_open` returned. An unknown or ended terminal is
+    /// not an error.
+    pub terminal_id: Uuid,
+    /// Raw output bytes (before base64) that the screen has parsed since its
+    /// last acknowledgement. More than were outstanding only restores the
+    /// terminal's own allowance, and the webview is the one to starve.
+    pub bytes: u32,
 }
 
 /// What `terminal_open` returns once the shell has started.
@@ -315,6 +343,58 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Output bytes sent to the webview and not yet acknowledged, bounded by
+/// [`MAX_OUTSTANDING_BYTES`]. The sender reserves before it sends and waits when
+/// the bound is reached; the webview's `terminal_ack` releases.
+struct Credit {
+    outstanding: Mutex<usize>,
+    changed: Condvar,
+}
+
+impl Credit {
+    fn new() -> Self {
+        Self {
+            outstanding: Mutex::new(0),
+            changed: Condvar::new(),
+        }
+    }
+
+    /// Count `len` more outstanding bytes, waiting while they would pass
+    /// `limit`. Returns `false`, counting nothing, as soon as `stop` is true.
+    /// `len` must not exceed `limit`, or the wait would never end.
+    fn reserve(&self, len: usize, limit: usize, stop: &dyn Fn() -> bool) -> bool {
+        let mut outstanding = lock(&self.outstanding);
+        loop {
+            if stop() {
+                return false;
+            }
+            if outstanding.saturating_add(len) <= limit {
+                *outstanding = outstanding.saturating_add(len);
+                return true;
+            }
+            // An acknowledgement wakes this; the interval is for a close.
+            outstanding = self
+                .changed
+                .wait_timeout(outstanding, CREDIT_POLL)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// Release `bytes`, never below zero.
+    fn acknowledge(&self, bytes: usize) {
+        let mut outstanding = lock(&self.outstanding);
+        *outstanding = outstanding.saturating_sub(bytes);
+        drop(outstanding);
+        self.changed.notify_all();
+    }
+
+    /// Wake a sender that waits, so it can look at its stop condition.
+    fn wake(&self) {
+        self.changed.notify_all();
+    }
+}
+
 /// State the terminal's threads and its owner share.
 struct Shared {
     /// The master side. `None` after the hang-up, which ends the reader.
@@ -329,34 +409,72 @@ struct Shared {
     exited: AtomicBool,
     /// The sender has delivered everything it will: the terminal is over.
     finished: AtomicBool,
+    /// A close or an abandon has begun: the sender stops sending output.
+    closing: AtomicBool,
+    /// Output sent and not yet acknowledged.
+    credit: Credit,
 }
 
 impl Shared {
-    /// Drop the master side: SIGHUP to the foreground group on Unix, the
-    /// pseudoconsole closed on Windows. Idempotent.
+    /// Drop our copy of the master side. On Windows that closes the
+    /// pseudoconsole. On Unix it does not by itself hang the shell up, because
+    /// `portable-pty`'s reader and writer each keep a duplicate of the master
+    /// descriptor; [`Self::hang_up_group`] does that. Idempotent.
     fn hang_up(&self) {
         drop(lock(&self.master).take());
+    }
+
+    /// Signal the shell's process group, when the shell is still there. The
+    /// shell is its group's leader, and a group that is already gone is the
+    /// goal, so a refusal carries nothing to act on.
+    #[cfg(unix)]
+    fn signal_group(&self, signal: rustix::process::Signal) {
+        if self.exited.load(Ordering::Acquire) {
+            // Reaped: its identifier may be another group's by now.
+            return;
+        }
+        if let Some(group) = self
+            .process_id
+            .and_then(|id| i32::try_from(id).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            // The result is `Copy`, which `drop` would not consume, so it is
+            // discarded by name.
+            let _ = rustix::process::kill_process_group(group, signal);
+        }
+    }
+
+    /// Send the hang-up a closed terminal window sends: SIGHUP to the shell's
+    /// process group on Unix. Windows has no such signal, and closing the
+    /// pseudoconsole is its hang-up.
+    fn hang_up_group(&self) {
+        #[cfg(unix)]
+        self.signal_group(rustix::process::Signal::HUP);
     }
 
     /// End a shell that outlived the hang-up. On Unix its whole process group
     /// first, since the shell is its group's leader.
     fn kill(&self) {
         #[cfg(unix)]
-        {
-            if let Some(group) = self
-                .process_id
-                .and_then(|id| i32::try_from(id).ok())
-                .and_then(rustix::process::Pid::from_raw)
-            {
-                // A group with no member left is the goal, so a refusal carries
-                // nothing to act on; the direct kill below still follows. The
-                // result is `Copy`, which `drop` would not consume, so it is
-                // discarded by name.
-                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-            }
-        }
-        // Likewise: a shell that already ended is the goal.
+        self.signal_group(rustix::process::Signal::KILL);
+        // A shell that already ended is the goal.
         drop(lock(&self.killer).kill());
+    }
+
+    /// The webview is gone, so nothing is left to show: stop sending output and
+    /// end the shell now. The sender keeps draining what the shell still prints
+    /// until its output ends.
+    ///
+    /// This runs on the sender thread, which is the one that drains the output,
+    /// so it must not drop the master side: closing a Windows pseudoconsole can
+    /// wait for its output to be read and for its client to end, and the sender
+    /// would be waiting on itself. The waiter thread drops the master once the
+    /// shell has ended, which is what ends the reader.
+    fn abandon(&self) {
+        self.closing.store(true, Ordering::Release);
+        self.credit.wake();
+        self.hang_up_group();
+        self.kill();
     }
 }
 
@@ -369,10 +487,16 @@ struct Terminal {
 
 impl Terminal {
     /// Stop accepting input and hang up. The first half of a close; the
-    /// threads then wind down on their own.
+    /// threads then wind down on their own. The sender stops sending output
+    /// at once, so a webview that never acknowledges cannot hold a close, and
+    /// keeps draining the shell's last output so the shell is never blocked on a
+    /// full pipe while it ends.
     fn begin_close(&self) {
+        self.shared.closing.store(true, Ordering::Release);
+        self.shared.credit.wake();
         drop(lock(&self.input).take());
         self.shared.hang_up();
+        self.shared.hang_up_group();
     }
 
     /// The second half: wait for the shell until `deadline`, kill it if it is
@@ -430,51 +554,127 @@ fn join_bounded(handles: Vec<JoinHandle<()>>, limit: Duration) {
     }
 }
 
-/// The terminals of one service.
+/// What the hub keeps under one lock, so a close and an admission cannot pass
+/// each other.
 #[derive(Default)]
-pub(super) struct TerminalHub {
-    live: Mutex<HashMap<Uuid, Arc<Terminal>>>,
+struct HubState {
+    live: HashMap<Uuid, Arc<Terminal>>,
+    /// Set by [`TerminalHub::close_all`], before it drains: nothing more is
+    /// admitted or inserted.
+    closed: bool,
+    /// Starts admitted and not yet inserted or rejected: a shell may be
+    /// starting that `live` does not hold.
+    starting: usize,
 }
 
-impl TerminalHub {
-    /// Remember `terminal`, refusing a fifth. Terminals that have finished are
-    /// forgotten first, so they never count against the limit.
-    fn insert(&self, id: Uuid, terminal: Arc<Terminal>) -> Result<(), Arc<Terminal>> {
-        let mut live = lock(&self.live);
-        live.retain(|_, terminal| !terminal.shared.finished.load(Ordering::Acquire));
-        if live.len() >= MAX_TERMINALS {
-            return Err(terminal);
-        }
-        live.insert(id, terminal);
-        Ok(())
-    }
-
-    /// How many terminals are open now.
-    fn open_count(&self) -> usize {
-        lock(&self.live)
+impl HubState {
+    /// Terminals that count against [`MAX_TERMINALS`]: those still open, and the
+    /// starts in progress.
+    fn occupied(&self) -> usize {
+        self.live
             .values()
             .filter(|terminal| !terminal.shared.finished.load(Ordering::Acquire))
             .count()
+            .saturating_add(self.starting)
+    }
+}
+
+/// The terminals of one service.
+#[derive(Default)]
+pub(super) struct TerminalHub {
+    state: Mutex<HubState>,
+}
+
+/// A place reserved for a terminal that is starting. It counts against
+/// [`MAX_TERMINALS`] and against shutdown until it is used or dropped.
+struct Admission<'hub> {
+    hub: &'hub TerminalHub,
+}
+
+impl Admission<'_> {
+    /// Remember `terminal`. A hub that closed meanwhile refuses it, and the
+    /// caller closes it, so no shell outlives a shutdown that returned.
+    fn insert(self, id: Uuid, terminal: Arc<Terminal>) -> Result<(), Arc<Terminal>> {
+        let mut state = lock(&self.hub.state);
+        if state.closed {
+            return Err(terminal);
+        }
+        state.live.insert(id, terminal);
+        Ok(())
+    }
+}
+
+impl Drop for Admission<'_> {
+    fn drop(&mut self) {
+        let mut state = lock(&self.hub.state);
+        state.starting = state.starting.saturating_sub(1);
+    }
+}
+
+impl TerminalHub {
+    /// Reserve a place for a terminal that is about to start, once the operator
+    /// has confirmed it. Terminals that have finished are forgotten first, so
+    /// they never count.
+    ///
+    /// # Errors
+    ///
+    /// `invalid_request` when the hub has closed or all places are taken.
+    fn admit(&self) -> Result<Admission<'_>, DesktopError> {
+        let mut state = lock(&self.state);
+        if state.closed {
+            return Err(closing());
+        }
+        state
+            .live
+            .retain(|_, terminal| !terminal.shared.finished.load(Ordering::Acquire));
+        if state.occupied() >= MAX_TERMINALS {
+            return Err(too_many_terminals());
+        }
+        state.starting = state.starting.saturating_add(1);
+        Ok(Admission { hub: self })
+    }
+
+    /// Whether the hub has closed, so a request can be refused before it asks
+    /// the operator anything.
+    fn is_closed(&self) -> bool {
+        lock(&self.state).closed
+    }
+
+    /// How many terminals are open now, counting starts in progress.
+    fn open_count(&self) -> usize {
+        lock(&self.state).occupied()
     }
 
     fn get(&self, id: Uuid) -> Option<Arc<Terminal>> {
-        lock(&self.live).get(&id).cloned()
+        lock(&self.state).live.get(&id).cloned()
     }
 
     fn take(&self, id: Uuid) -> Option<Arc<Terminal>> {
-        lock(&self.live).remove(&id)
+        lock(&self.state).live.remove(&id)
     }
 
-    /// Close every terminal together, so the bound is one grace period and not
-    /// one per terminal.
+    /// Refuse anything more, close every terminal together so the bound is one
+    /// grace period and not one per terminal, and wait, within a bound, for the
+    /// starts admitted before the close to be rejected and closed. A start that
+    /// finishes after the close finds the hub closed and closes its own shell.
     pub(super) fn close_all(&self) {
-        let terminals: Vec<Arc<Terminal>> = lock(&self.live).drain().map(|(_, one)| one).collect();
+        let terminals: Vec<Arc<Terminal>> = {
+            let mut state = lock(&self.state);
+            state.closed = true;
+            state.live.drain().map(|(_, one)| one).collect()
+        };
         for terminal in &terminals {
             terminal.begin_close();
         }
         let deadline = Instant::now() + CLOSE_GRACE;
         for terminal in &terminals {
             terminal.finish_close(deadline);
+        }
+        // A rejected start closes its shell for up to a grace period and then
+        // its threads for up to a join wait; wait for that, no longer.
+        let patience = Instant::now() + CLOSE_GRACE + JOIN_WAIT;
+        while lock(&self.state).starting > 0 && Instant::now() < patience {
+            std::thread::sleep(POLL);
         }
     }
 }
@@ -515,19 +715,27 @@ impl DesktopService {
         drop(store);
         let shell = default_shell()
             .ok_or_else(|| DesktopError::invalid_request("No shell was found to start."))?;
+        // Refuse before the dialog what would be refused after it.
+        if self.inner.terminals.is_closed() {
+            return Err(closing());
+        }
         if self.inner.terminals.open_count() >= MAX_TERMINALS {
             return Err(too_many_terminals());
         }
         if !prompt.confirm(&confirmation(&shell.program, &folder)) {
             return Err(DesktopError::cancelled());
         }
+        // The dialog can take as long as the operator likes, so the place is
+        // taken only now. A close that has begun since refuses it here.
+        let admission = self.inner.terminals.admit()?;
         let id = Uuid::new_v4();
         let terminal = start(id, &shell, &folder, size, sink)?;
-        if let Err(terminal) = self.inner.terminals.insert(id, terminal) {
-            // Another terminal took the last place while the dialog was open.
+        if let Err(terminal) = admission.insert(id, terminal) {
+            // The application began to close while the shell started: end it,
+            // so no shell outlives a shutdown that has returned.
             terminal.begin_close();
             terminal.finish_close(Instant::now() + CLOSE_GRACE);
-            return Err(too_many_terminals());
+            return Err(closing());
         }
         Ok(TerminalOpened {
             terminal_id: id,
@@ -571,6 +779,23 @@ impl DesktopService {
             .resize(size)
     }
 
+    /// `main` only. Tell a terminal that the screen has parsed `bytes` of its
+    /// output, so it may send that much more. The terminal never has more than
+    /// [`MAX_OUTSTANDING_BYTES`] sent and unacknowledged: at the bound it stops
+    /// reading the shell until this arrives. An unknown or ended terminal is not
+    /// an error, because acknowledgements follow output that can outlive it.
+    ///
+    /// # Errors
+    ///
+    /// None at present; the signature leaves room for one.
+    pub fn terminal_ack(&self, request: TerminalAckRequest) -> Result<(), DesktopError> {
+        if let Some(terminal) = self.inner.terminals.get(request.terminal_id) {
+            let bytes = usize::try_from(request.bytes).unwrap_or(usize::MAX);
+            terminal.shared.credit.acknowledge(bytes);
+        }
+        Ok(())
+    }
+
     /// `main` only. Close a terminal: hang up, then end the shell if it stays.
     /// An unknown or already closed terminal is not an error, so closing twice
     /// is safe.
@@ -592,6 +817,11 @@ impl Inner {
     pub(super) fn close_terminals(&self) {
         self.terminals.close_all();
     }
+}
+
+/// The refusal for a terminal asked for while the application is closing.
+fn closing() -> DesktopError {
+    DesktopError::invalid_request("The application is closing, so no terminal can be started.")
 }
 
 fn too_many_terminals() -> DesktopError {
@@ -643,6 +873,8 @@ fn start(
         process_id: child.process_id(),
         exited: AtomicBool::new(false),
         finished: AtomicBool::new(false),
+        closing: AtomicBool::new(false),
+        credit: Credit::new(),
     });
     let (output_in, output_out) = mpsc::sync_channel::<Vec<u8>>(OUTPUT_QUEUE);
     let (input_in, input_out) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
@@ -749,10 +981,36 @@ fn send_loop(
     sink: &TerminalEventSink,
     shared: &Shared,
 ) {
+    // Whether the subscriber still takes events, for the last one.
     let mut subscribed = true;
+    // Whether output is still sent. A close that began, or a subscriber that
+    // left, ends it; what the shell still prints is read and dropped so the
+    // program is never left blocked on a full pipe while it ends.
+    let mut delivering = true;
     let mut window = Instant::now();
     let mut window_bytes = 0_usize;
-    while let Ok(first) = output.recv() {
+    // How long the queue has been empty, counted in polls, so a stall in this
+    // thread (waiting for an acknowledgement, say) is never mistaken for quiet.
+    let mut idle = Duration::ZERO;
+    loop {
+        let first = match output.recv_timeout(EXIT_POLL) {
+            Ok(chunk) => {
+                idle = Duration::ZERO;
+                chunk
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                // The output normally ends with the master side, which the
+                // waiter drops once the shell has ended. A pseudoconsole host
+                // that is stuck keeps its pipe open, so after the shell has
+                // ended the output is taken as complete once it stays quiet.
+                idle += EXIT_POLL;
+                if shared.exited.load(Ordering::Acquire) && idle >= EXIT_DRAIN {
+                    break;
+                }
+                continue;
+            }
+        };
         let mut batch = first;
         while batch.len() < MAX_BATCH_BYTES {
             match output.try_recv() {
@@ -760,21 +1018,36 @@ fn send_loop(
                 Err(_) => break,
             }
         }
-        // Without a subscriber the terminal hangs up, and what is left is
-        // read and dropped so the program is never left blocked on a pipe.
-        if !subscribed {
+        if !delivering {
             continue;
         }
         for piece in batch.chunks(MAX_EVENT_BYTES) {
+            // A send that was accepted is not a send that was consumed, so
+            // wait for room under the bound before sending. This is what stops
+            // the shell when the screen stops keeping up.
+            let closing = || shared.closing.load(Ordering::Acquire);
+            if !shared
+                .credit
+                .reserve(piece.len(), MAX_OUTSTANDING_BYTES, &closing)
+            {
+                delivering = false;
+                break;
+            }
             let event = TerminalEvent::Output {
                 terminal_id: id,
                 data: STANDARD.encode(piece),
             };
             if !sink(&event) {
+                // The webview is gone: end the shell now instead of leaving it
+                // and its threads and its place behind.
                 subscribed = false;
-                shared.hang_up();
+                delivering = false;
+                shared.abandon();
                 break;
             }
+        }
+        if !delivering {
+            continue;
         }
         window_bytes = window_bytes.saturating_add(batch.len());
         if window.elapsed() >= SEND_WINDOW {
@@ -925,6 +1198,94 @@ mod tests {
         // A control character in a path cannot start a line of its own.
         let forged = confirmation(Path::new("/bin/sh"), Path::new("/work\nStart evil")).message;
         assert!(!forged.contains("\nStart evil"), "{forged}");
+    }
+
+    #[test]
+    fn credit_lets_output_through_up_to_its_bound_and_no_further() {
+        let credit = Credit::new();
+        let never = || false;
+        assert!(credit.reserve(60, 100, &never));
+        assert!(credit.reserve(40, 100, &never));
+        // At the bound a reservation waits, and gives up when told to stop.
+        let stop = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| credit.reserve(1, 100, &|| stop.load(Ordering::Acquire)));
+            std::thread::sleep(Duration::from_millis(150));
+            assert!(!waiter.is_finished(), "it waits at the bound");
+            stop.store(true, Ordering::Release);
+            credit.wake();
+            assert!(
+                !waiter.join().expect("the waiter ends"),
+                "it counted nothing"
+            );
+        });
+        assert_eq!(*lock(&credit.outstanding), 100);
+    }
+
+    #[test]
+    fn an_acknowledgement_releases_a_waiting_reservation() {
+        let credit = Credit::new();
+        let never = || false;
+        assert!(credit.reserve(100, 100, &never));
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| credit.reserve(30, 100, &|| false));
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!waiter.is_finished());
+            credit.acknowledge(50);
+            assert!(waiter.join().expect("the waiter ends"));
+        });
+        assert_eq!(*lock(&credit.outstanding), 80);
+    }
+
+    #[test]
+    fn acknowledging_more_than_was_sent_never_goes_below_zero() {
+        let credit = Credit::new();
+        assert!(credit.reserve(10, 100, &|| false));
+        credit.acknowledge(usize::MAX);
+        assert_eq!(*lock(&credit.outstanding), 0);
+        credit.acknowledge(5);
+        assert_eq!(*lock(&credit.outstanding), 0);
+    }
+
+    #[test]
+    fn a_closed_hub_admits_nothing_and_counts_starts_in_progress() {
+        let hub = TerminalHub::default();
+        let first = hub.admit().expect("a place");
+        assert_eq!(hub.open_count(), 1, "a start in progress holds its place");
+        let mut places = vec![first];
+        while places.len() < MAX_TERMINALS {
+            places.push(hub.admit().expect("a place within the limit"));
+        }
+        assert_eq!(
+            hub.admit().err().expect("one too many").code(),
+            "invalid_request"
+        );
+        drop(places);
+        assert_eq!(hub.open_count(), 0, "a dropped admission frees its place");
+
+        let held = hub.admit().expect("a place");
+        std::thread::scope(|scope| {
+            let closer = scope.spawn(|| hub.close_all());
+            let started = Instant::now();
+            while !hub.is_closed() && started.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(POLL);
+            }
+            assert!(hub.is_closed());
+            // Closed: no new admission, and shutdown waits for the one admitted.
+            let refused = hub.admit().err().expect("closed");
+            assert!(
+                refused.message().contains("closing"),
+                "{}",
+                refused.message()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(
+                !closer.is_finished(),
+                "shutdown waits for a start in progress"
+            );
+            drop(held);
+            closer.join().expect("shutdown returns once it ended");
+        });
     }
 
     #[test]

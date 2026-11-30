@@ -3,7 +3,7 @@ import { api } from "../ipc/client";
 import { toIpcError } from "../ipc/errors";
 import { isTerminalEvent } from "../ipc/types";
 import type { PanelTab } from "./panel_tab";
-import { PASTE_CHUNK } from "./terminal/keys";
+import { PASTE_CHUNK, splitPoint } from "./terminal/keys";
 import { createTerminalView, type TerminalView } from "./terminal/view";
 
 /** What the tab says while no session is open. */
@@ -35,6 +35,9 @@ interface Instance {
   /** Input not yet sent. Sent one call at a time, so keystrokes arrive in order. */
   pending: string;
   sending: boolean;
+  /** Output bytes the screen has parsed and Rust has not yet been told of. */
+  unacked: number;
+  ackSending: boolean;
   notice: string;
   disposed: boolean;
 }
@@ -74,6 +77,8 @@ export function createTerminalTab(): PanelTab {
   let session: string | null = null;
   let visible = false;
   let disposed = false;
+  /** The terminal now in the page, and its status bar, which can be replaced alone. */
+  let shown: { instance: Instance; bar: HTMLElement } | null = null;
 
   const body = el("div", { class: "terminal-body" });
   const content = el(
@@ -86,23 +91,30 @@ export function createTerminalTab(): PanelTab {
     return session === null ? undefined : instances.get(session);
   }
 
-  /** Sends pending input, one call at a time so the shell sees keystrokes in order. */
+  /**
+   * Sends pending input, one call at a time so the shell sees keystrokes in order. A piece ends
+   * between two characters, never inside a surrogate pair, which Rust could not read.
+   */
   function flush(instance: Instance): void {
     if (
       instance.sending ||
+      instance.disposed ||
       instance.pending === "" ||
       instance.terminalId === null ||
       instance.state === "exited"
     ) {
       return;
     }
-    const data = instance.pending.slice(0, PASTE_CHUNK);
+    const data = instance.pending.slice(0, splitPoint(instance.pending, 0, PASTE_CHUNK));
     instance.pending = instance.pending.slice(data.length);
     instance.sending = true;
     api
       .terminalInput(instance.terminalId, data)
       .catch(() => {
         // The shell may have ended meanwhile; the exit event says so. Otherwise say what happened.
+        // What was queued behind the refused piece is dropped with it, because sending the rest
+        // would give the shell a different command from the one the operator typed or pasted.
+        instance.pending = "";
         if (!instance.disposed && instance.state !== "exited") {
           instance.notice = TERMINAL_INPUT_REFUSED;
           render();
@@ -114,16 +126,47 @@ export function createTerminalTab(): PanelTab {
       });
   }
 
+  /**
+   * Queues input whole, or refuses it whole: a paste cut short would lose the end of a bracketed
+   * paste, and the shell would take what the operator typed next as part of it. A refusal shows at
+   * once.
+   */
   function input(instance: Instance, data: string): void {
     if (instance.state === "exited" || instance.disposed) {
       return;
     }
     if (instance.pending.length + data.length > MAX_PENDING) {
       instance.notice = TERMINAL_INPUT_REFUSED;
+      render();
       return;
     }
     instance.pending += data;
     flush(instance);
+  }
+
+  /**
+   * Tells Rust how much output the screen has parsed, so it may send more: it stops reading the
+   * shell at 1 MiB sent and not acknowledged. One call at a time, joining what accumulates.
+   */
+  function flushAck(instance: Instance): void {
+    if (
+      instance.ackSending ||
+      instance.disposed ||
+      instance.unacked === 0 ||
+      instance.terminalId === null
+    ) {
+      return;
+    }
+    const bytes = instance.unacked;
+    instance.unacked = 0;
+    instance.ackSending = true;
+    api
+      .terminalAck(instance.terminalId, bytes)
+      .catch(() => undefined)
+      .finally(() => {
+        instance.ackSending = false;
+        flushAck(instance);
+      });
   }
 
   function onEvent(instance: Instance, value: unknown): void {
@@ -133,7 +176,12 @@ export function createTerminalTab(): PanelTab {
     if (value.kind === "output") {
       const bytes = decodeOutput(value.data);
       if (bytes !== null) {
-        instance.view.write(bytes);
+        // Acknowledge once the screen has parsed it, not when it arrived: that is what keeps a
+        // screen that falls behind from being sent more.
+        instance.view.write(bytes, () => {
+          instance.unacked += bytes.length;
+          flushAck(instance);
+        });
       }
       return;
     }
@@ -149,6 +197,9 @@ export function createTerminalTab(): PanelTab {
 
   function release(instance: Instance): void {
     instance.disposed = true;
+    // Nothing queued reaches the shell after the operator closed the view, even by a call that
+    // was already in flight and now finishes.
+    instance.pending = "";
     instance.view.dispose();
     instances.delete(instance.sessionId);
   }
@@ -176,6 +227,8 @@ export function createTerminalTab(): PanelTab {
       exitCode: null,
       pending: "",
       sending: false,
+      unacked: 0,
+      ackSending: false,
       notice: "",
       disposed: false,
     };
@@ -199,6 +252,8 @@ export function createTerminalTab(): PanelTab {
       } else {
         instance.state = "running";
         flush(instance);
+        // Output that came before the terminal's identifier was known is already parsed.
+        flushAck(instance);
       }
     } catch (reason) {
       if (!instance.disposed) {
@@ -242,7 +297,7 @@ export function createTerminalTab(): PanelTab {
     );
   }
 
-  function bar(instance: Instance): HTMLElement {
+  function statusBar(instance: Instance): HTMLElement {
     const status =
       instance.state === "exited"
         ? `The shell ended${instance.exitCode === null ? "" : ` with code ${instance.exitCode}`}.`
@@ -273,10 +328,29 @@ export function createTerminalTab(): PanelTab {
     if (disposed) {
       return;
     }
-    for (const instance of instances.values()) {
-      instance.view.setActive(false);
-    }
     const instance = current();
+    // The screen stays where it is when only the status bar changed. Taking it out of the page
+    // and putting it back would drop its keyboard focus, so a terminal that ended, or a notice,
+    // could leave the operator typing into nothing.
+    if (
+      instance !== undefined &&
+      shown !== null &&
+      shown.instance === instance &&
+      shown.bar.parentElement === body &&
+      instance.view.element.parentElement === body
+    ) {
+      const bar = statusBar(instance);
+      shown.bar.replaceWith(bar);
+      shown.bar = bar;
+      if (visible && focus) {
+        instance.view.focus();
+      }
+      return;
+    }
+    shown = null;
+    for (const other of instances.values()) {
+      other.view.setActive(false);
+    }
     if (instance === undefined) {
       replaceChildren(body, startPanel());
       return;
@@ -285,7 +359,9 @@ export function createTerminalTab(): PanelTab {
       replaceChildren(body, el("p", { class: "terminal-empty", text: TERMINAL_WAITING }));
       return;
     }
-    replaceChildren(body, bar(instance), instance.view.element);
+    const bar = statusBar(instance);
+    replaceChildren(body, bar, instance.view.element);
+    shown = { instance, bar };
     if (visible) {
       instance.view.setActive(true);
       if (focus) {

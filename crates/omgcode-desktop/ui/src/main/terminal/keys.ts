@@ -165,6 +165,20 @@ export function preparePaste(text: string, bracketed: boolean): string {
 }
 
 /**
+ * Where a piece of `text` that starts at `start` and holds at most `size` UTF-16 units ends: after
+ * the last unit that fits, but never between the two halves of a surrogate pair, which cannot be
+ * sent as text. With a size of one there is no room to step back, so both halves are taken.
+ */
+export function splitPoint(text: string, start: number, size: number): number {
+  const end = Math.min(start + size, text.length);
+  const last = text.charCodeAt(end - 1);
+  if (end < text.length && last >= 0xd800 && last <= 0xdbff) {
+    return end - 1 > start ? end - 1 : Math.min(start + 2, text.length);
+  }
+  return end;
+}
+
+/**
  * Splits `text` into pieces of at most `size` UTF-16 units, never between the two halves of a
  * surrogate pair. Pieces joined give `text` again.
  */
@@ -172,12 +186,7 @@ export function chunks(text: string, size: number): string[] {
   const pieces: string[] = [];
   let start = 0;
   while (start < text.length) {
-    let end = Math.min(start + size, text.length);
-    const last = text.charCodeAt(end - 1);
-    if (end < text.length && last >= 0xd800 && last <= 0xdbff) {
-      // Keep the pair whole. With a size of one there is no room to step back, so take both halves.
-      end = end - 1 > start ? end - 1 : Math.min(start + 2, text.length);
-    }
+    const end = splitPoint(text, start, size);
     pieces.push(text.slice(start, end));
     start = end;
   }

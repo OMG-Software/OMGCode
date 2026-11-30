@@ -42,6 +42,7 @@
     "allow-terminal-open",
     "allow-terminal-input",
     "allow-terminal-resize",
+    "allow-terminal-ack",
     "allow-terminal-close"
   ]
 }

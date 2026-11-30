@@ -154,9 +154,10 @@ use self::state::IndexState;
 use self::terminal::TerminalHub;
 pub use self::terminal::{
     CLOSE_GRACE as TERMINAL_CLOSE_GRACE, MAX_COLS as TERMINAL_MAX_COLS,
-    MAX_INPUT_BYTES as TERMINAL_MAX_INPUT_BYTES, MAX_ROWS as TERMINAL_MAX_ROWS, MAX_TERMINALS,
-    TerminalCloseRequest, TerminalEvent, TerminalEventSink, TerminalInputRequest,
-    TerminalOpenRequest, TerminalOpened, TerminalResizeRequest,
+    MAX_INPUT_BYTES as TERMINAL_MAX_INPUT_BYTES,
+    MAX_OUTSTANDING_BYTES as TERMINAL_MAX_OUTSTANDING_BYTES, MAX_ROWS as TERMINAL_MAX_ROWS,
+    MAX_TERMINALS, TerminalAckRequest, TerminalCloseRequest, TerminalEvent, TerminalEventSink,
+    TerminalInputRequest, TerminalOpenRequest, TerminalOpened, TerminalResizeRequest,
 };
 pub use self::turns::ShutdownReport;
 use self::turns::TurnTable;

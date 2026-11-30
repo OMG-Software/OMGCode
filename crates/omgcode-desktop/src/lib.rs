@@ -243,6 +243,7 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::terminal::terminal_open,
             commands::terminal::terminal_input,
             commands::terminal::terminal_resize,
+            commands::terminal::terminal_ack,
             commands::terminal::terminal_close,
             commands::settings::settings_revoke_container_grant,
             commands::settings::settings_add_web_fetch_host,

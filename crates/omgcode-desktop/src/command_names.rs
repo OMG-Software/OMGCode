@@ -81,5 +81,6 @@ pub const COMMAND_NAMES: &[&str] = &[
     "terminal_open",
     "terminal_input",
     "terminal_resize",
+    "terminal_ack",
     "terminal_close",
 ];

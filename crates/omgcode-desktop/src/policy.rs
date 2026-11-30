@@ -116,12 +116,13 @@ pub enum Command {
     TerminalOpen,
     TerminalInput,
     TerminalResize,
+    TerminalAck,
     TerminalClose,
 }
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 78] = [
+    pub const ALL: [Self; 79] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -199,6 +200,7 @@ impl Command {
         Self::TerminalOpen,
         Self::TerminalInput,
         Self::TerminalResize,
+        Self::TerminalAck,
         Self::TerminalClose,
     ];
 
@@ -283,6 +285,7 @@ impl Command {
             Self::TerminalOpen => "terminal_open",
             Self::TerminalInput => "terminal_input",
             Self::TerminalResize => "terminal_resize",
+            Self::TerminalAck => "terminal_ack",
             Self::TerminalClose => "terminal_close",
         }
     }
@@ -368,6 +371,7 @@ impl Command {
             | Self::TerminalOpen
             | Self::TerminalInput
             | Self::TerminalResize
+            | Self::TerminalAck
             | Self::TerminalClose => WindowLabel::Main,
         }
     }
@@ -406,8 +410,8 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 78);
-        assert_eq!(with_window(WindowLabel::Main).len(), 36);
+        assert_eq!(Command::ALL.len(), 79);
+        assert_eq!(with_window(WindowLabel::Main).len(), 37);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
         assert_eq!(with_window(WindowLabel::Settings).len(), 39);
     }
@@ -515,6 +519,7 @@ mod tests {
             Command::TerminalOpen,
             Command::TerminalInput,
             Command::TerminalResize,
+            Command::TerminalAck,
             Command::TerminalClose,
         ] {
             assert_eq!(command.window(), WindowLabel::Main);
@@ -554,8 +559,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 78);
-        assert_eq!(shared.len(), 78);
+        assert_eq!(COMMAND_NAMES.len(), 79);
+        assert_eq!(shared.len(), 79);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

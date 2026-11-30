@@ -789,6 +789,31 @@ fn a_linux_path_git_adds_its_own_prefix() {
     assert_eq!(other.path_entries()[0], tree.path("opt/git/bin"));
 }
 
+/// The folder holding `git` on `PATH` need not be called `bin`: the proposal
+/// keeps that folder, so its `PATH` entry exists, and roots its parent.
+#[cfg(unix)]
+#[test]
+fn a_linux_path_git_in_a_folder_not_called_bin_keeps_that_folder() {
+    let tree = Tree::new();
+    tree.file("opt/git/tools/git");
+    let host = tree
+        .linux()
+        .with_search_path(vec![tree.path("opt/git/tools")]);
+    let proposals = discover(&host);
+    assert_eq!(of_family(&proposals, ToolchainFamily::Git), ["git"]);
+    let git = named(&proposals, "git");
+    assert_eq!(
+        git.read_only_roots(),
+        [tree.path("opt/git"), tree.path("usr")]
+    );
+    assert_eq!(git.path_entries()[0], tree.path("opt/git/tools"));
+    assert!(git.path_entries()[0].is_dir(), "a folder that exists");
+    assert!(
+        !git.path_entries().contains(&tree.path("opt/git/bin")),
+        "no entry invented from the prefix"
+    );
+}
+
 #[test]
 fn a_git_without_a_launcher_or_a_bin_is_not_proposed() {
     let tree = Tree::new();

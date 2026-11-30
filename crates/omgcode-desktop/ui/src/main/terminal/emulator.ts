@@ -80,9 +80,15 @@ export class Emulator {
     }
   }
 
-  /** Writes output bytes. A write larger than `MAX_WRITE_BYTES` is cut, never queued whole. */
-  write(bytes: Uint8Array): void {
-    this.term.write(bytes.length > MAX_WRITE_BYTES ? bytes.subarray(0, MAX_WRITE_BYTES) : bytes);
+  /**
+   * Writes output bytes. A write larger than `MAX_WRITE_BYTES` is cut, never queued whole.
+   * `parsed` is called after the parser has taken the bytes in.
+   */
+  write(bytes: Uint8Array, parsed?: () => void): void {
+    this.term.write(
+      bytes.length > MAX_WRITE_BYTES ? bytes.subarray(0, MAX_WRITE_BYTES) : bytes,
+      parsed,
+    );
   }
 
   resize(cols: number, rows: number): void {

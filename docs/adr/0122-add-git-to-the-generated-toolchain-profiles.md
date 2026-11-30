@@ -29,18 +29,23 @@ the generated list.
    templates, and `etc\gitconfig` relative to itself. Only `cmd` goes on
    `PATH`, as Git's installer does by default; the Unix tools in `usr\bin` do
    not, because they would shadow `System32`'s `find` and `sort`.
-3. **Linux.** An installation is the parent of a `bin` that holds `git`:
+3. **Linux.** An installation is the parent of the folder that holds `git`:
    `/usr`, `/usr/local`, and the real folder of a `git` on the operator's
-   `PATH`. Git's helpers and templates live under that prefix, and `/usr` is
-   already part of every profile.
+   `PATH`. The `PATH` entry is the folder where `git` was found, which need not
+   be called `bin`, and its parent is the root. Git's helpers and templates live
+   under that prefix, and `/usr` is already part of every profile.
 4. **Version, Windows only,** is the first `Git for Windows vX.Y.Z` heading in
    the installer's `ReleaseNotes.html`, read as a bounded text file and cut to
    digits and dots. Nothing is run, so there is no `git --version` probe.
 5. **One variable.** Each proposal sets `GIT_TERMINAL_PROMPT=0`. A confined run
-   has no terminal, and Git would otherwise wait for a credential prompt that
-   nothing can answer until the run's time limit ends it.
+   has no terminal, so Git's own prompt for a credential there could only wait
+   for an answer that nothing can give. The variable turns off that prompt and
+   no more. It does not turn off a credential helper or an askpass program that
+   Git is configured with; Git consults an askpass program before it checks this
+   variable.
 6. **A new note, `GitRemotes`,** says that runs are offline unless the trusted
-   CLI passes `--network` and that `clone`, `fetch`, `pull`, and `push` fail.
+   CLI passes `--network`, that `clone`, `fetch`, `pull`, and `push` fail, and
+   that a configured credential helper or askpass program can still run.
 7. **Not qualified.** No confined acceptance run was made with Git, so every
    proposal also carries the existing `NotQualified` note.
 
@@ -72,7 +77,9 @@ the generated list.
   WSL the discovery tests passed, including the Unix-only case of a `git` found
   through `PATH`; discovery was not run against that machine's own folders.
 - Git for Windows' `etc\gitconfig` names a credential helper. A run with no
-  network never reaches it.
+  network usually does not reach it, because Git asks for a credential only after
+  a remote answers, but `git credential fill` run directly can invoke it, and
+  `GIT_TERMINAL_PROMPT=0` does not stop that.
 
 ## References
 

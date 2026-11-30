@@ -433,6 +433,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
   let subscriber: Subscriber | null = null;
   /** The mock's terminals: a fake shell that runs nothing (ADR-0124). */
   const terminals = new Map<string, { sink: Subscriber; line: string }>();
+  /** Counts every terminal ever opened, so an identifier is never reused after a close. */
+  let terminalSerial = 0;
   /** The saved chat defaults, as Rust keeps them in one file; `null` until something is saved. */
   let savedPreferences: MockPreferences | null = null;
   let nextSkillFolder = 0;
@@ -570,7 +572,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     if (terminals.size >= 4) {
       fail("invalid_request", "4 terminals are open. Close one to start another.");
     }
-    const id = `00000000-0000-4000-8000-${String(terminals.size + 1).padStart(12, "0")}`;
+    terminalSerial += 1;
+    const id = `00000000-0000-4000-8000-${String(terminalSerial).padStart(12, "0")}`;
     terminals.set(id, { sink, line: "" });
     // Like Rust, output is pushed after the command has resolved.
     void Promise.resolve().then(() =>
@@ -2062,6 +2065,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       case "terminal_input":
         return terminalInput(args);
       case "terminal_resize":
+      case "terminal_ack":
         str(args, "terminal_id");
         return null;
       case "terminal_close":

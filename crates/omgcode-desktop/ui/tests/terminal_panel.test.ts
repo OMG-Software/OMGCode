@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setInvoker } from "../src/ipc/client";
 import type { TerminalOpened } from "../src/ipc/types";
+import { PASTE_CHUNK } from "../src/main/terminal/keys";
 import {
   createTerminalTab,
   decodeOutput,
@@ -10,6 +11,7 @@ import {
   TERMINAL_NO_SESSION,
   TERMINAL_WAITING,
 } from "../src/main/terminal_panel";
+import { createMockBackend } from "../src/mock/backend";
 import { installFakeIpc, rejection } from "./helpers";
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
@@ -100,6 +102,13 @@ function type(root: Element, key: string, extra: KeyboardEventInit = {}): Keyboa
   return event;
 }
 
+/** A paste event carrying plain text, as the browser delivers one. */
+function pasteOf(text: string): Event {
+  return Object.assign(new Event("paste", { bubbles: true, cancelable: true }), {
+    clipboardData: { getData: () => text },
+  });
+}
+
 /** A fake transport whose terminal_open can be held, and which keeps the channel. */
 function install(options: { open?: () => Promise<TerminalOpened> | TerminalOpened } = {}) {
   let sink: Sink | null = null;
@@ -117,6 +126,7 @@ function install(options: { open?: () => Promise<TerminalOpened> | TerminalOpene
       return gate.promise;
     },
     terminal_resize: () => null,
+    terminal_ack: () => null,
     terminal_close: () => null,
   });
   return {
@@ -439,11 +449,125 @@ describe("terminal tab with a running shell", () => {
     expect(tab.content.querySelector(".term-view")).not.toBeNull();
   });
 
+  it("never ends a piece inside a surrogate pair when it splits a long paste", async () => {
+    const { tab, inputs, gates } = await started();
+    const area = tab.content.querySelector<HTMLTextAreaElement>(".term-input");
+    // The boundary of the first piece falls between the two halves of an emoji.
+    const text = `${"a".repeat(PASTE_CHUNK - 1)}\u{1f600}b`;
+    area?.dispatchEvent(pasteOf(text));
+    await until(() => inputs.length === 1, "the first piece");
+    gates[0]?.resolve();
+    await until(() => inputs.length === 2, "the second piece");
+    for (const piece of inputs) {
+      const first = piece.charCodeAt(0);
+      const last = piece.charCodeAt(piece.length - 1);
+      expect(last >= 0xd800 && last <= 0xdbff, "ends in a high surrogate").toBe(false);
+      expect(first >= 0xdc00 && first <= 0xdfff, "starts with a low surrogate").toBe(false);
+    }
+    expect(inputs.join("")).toBe(text);
+  });
+
+  it("drops what was queued behind a refused piece, and types again afterwards", async () => {
+    const { tab, inputs, gates } = await started();
+    type(tab.content, "a");
+    await until(() => inputs.length === 1, "the first call");
+    type(tab.content, "b");
+    type(tab.content, "c");
+    gates[0]?.reject({ code: "invalid_request", message: "full" });
+    await until(() => text(tab.content).includes(TERMINAL_INPUT_REFUSED), "the notice");
+    await settle();
+    // The shell never receives "bc" as if it were the whole of what was typed.
+    expect(inputs).toEqual(["a"]);
+    type(tab.content, "d");
+    await until(() => inputs.length === 2, "typing again");
+    expect(inputs[1]).toBe("d");
+  });
+
+  it("sends nothing that was queued after the operator closed the terminal", async () => {
+    const { tab, inputs, gates, ipc } = await started();
+    type(tab.content, "a");
+    await until(() => inputs.length === 1, "the call in flight");
+    type(tab.content, "b");
+    buttonNamed(tab.content, "Close").click();
+    await until(() => ipc.callsTo("terminal_close").length === 1, "the close");
+    gates[0]?.resolve();
+    await settle();
+    await settle();
+    expect(inputs).toEqual(["a"]);
+  });
+
+  it("refuses a paste that does not fit whole, at once, and sends none of it", async () => {
+    const { tab, inputs } = await started();
+    const area = tab.content.querySelector<HTMLTextAreaElement>(".term-input");
+    area?.dispatchEvent(pasteOf("x".repeat(300 * 1024)));
+    // The refusal shows without another event, and no piece of the paste was sent.
+    expect(text(tab.content)).toContain(TERMINAL_INPUT_REFUSED);
+    await settle();
+    expect(inputs).toEqual([]);
+    // A paste that fits still goes.
+    area?.dispatchEvent(pasteOf("ok"));
+    await until(() => inputs.length === 1, "the small paste");
+    expect(inputs[0]).toBe("ok");
+  });
+
+  it("keeps the keyboard in the screen when only its status changes", async () => {
+    const { tab, inputs, gates, push } = await started();
+    const area = tab.content.querySelector<HTMLTextAreaElement>(".term-input");
+    area?.focus();
+    expect(document.activeElement).toBe(area);
+    type(tab.content, "a");
+    await until(() => inputs.length === 1, "the call");
+    gates[0]?.reject({ code: "invalid_request", message: "full" });
+    await until(() => text(tab.content).includes(TERMINAL_INPUT_REFUSED), "the notice");
+    // The same element, never taken out of the page, so it still holds the keyboard.
+    expect(tab.content.querySelector(".term-input")).toBe(area);
+    expect(document.activeElement).toBe(area);
+    push({ kind: "exited", terminal_id: TERMINAL, code: 0 });
+    await until(() => text(tab.content).includes("The shell ended"), "the exit");
+    expect(document.activeElement).toBe(area);
+  });
+
+  it("tells Rust how much output the screen has parsed, joining what accumulates", async () => {
+    const { tab, ipc, push } = await started();
+    expect(tab.content.querySelector(".term-view")).not.toBeNull();
+    push(output("hello"));
+    push(output(" world"));
+    const total = () =>
+      ipc.callsTo("terminal_ack").reduce((sum, call) => sum + (call.args.bytes as number), 0);
+    await until(() => total() === 11, "the acknowledgements");
+    for (const call of ipc.callsTo("terminal_ack")) {
+      expect(Object.keys(call.args).sort()).toEqual(["bytes", "terminal_id"]);
+      expect(call.args.terminal_id).toBe(TERMINAL);
+    }
+  });
+
   it("closes every terminal when the window goes", async () => {
     const { tab, ipc } = await started();
     tab.dispose();
     await until(() => ipc.callsTo("terminal_close").length === 1, "the close");
     expect(ipc.callsTo("terminal_close")[0]?.args).toEqual({ terminal_id: TERMINAL });
+  });
+});
+
+describe("the mock terminals", () => {
+  it("never reuse an identifier after one closes, and take acknowledgements", async () => {
+    const { invoke } = createMockBackend();
+    const open = async (): Promise<string> => {
+      const opened = (await invoke("terminal_open", {
+        session_id: "00000000-0000-4000-8000-000000000001",
+        cols: 80,
+        rows: 24,
+        on_event: { onmessage: () => undefined },
+      })) as TerminalOpened;
+      return opened.terminal_id;
+    };
+    const a = await open();
+    const b = await open();
+    await invoke("terminal_close", { terminal_id: a });
+    const c = await open();
+    // Counting the open ones would have given the third the second's identifier.
+    expect(new Set([a, b, c]).size).toBe(3);
+    await invoke("terminal_ack", { terminal_id: b, bytes: 5 });
   });
 });
 

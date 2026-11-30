@@ -8,8 +8,9 @@
 //! long on purpose: a loaded host starts a shell slowly, and a slow start is
 //! not a failure.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -17,8 +18,9 @@ use base64::engine::general_purpose::STANDARD;
 use omgcode_app::create_session;
 use omgcode_app::desktop::{
     Confirmation, DesktopService, FolderPurpose, MAX_TERMINALS, SettingsPrompt, TERMINAL_MAX_COLS,
-    TERMINAL_MAX_INPUT_BYTES, TERMINAL_MAX_ROWS, TerminalCloseRequest, TerminalEvent,
-    TerminalInputRequest, TerminalOpenRequest, TerminalOpened, TerminalResizeRequest,
+    TERMINAL_MAX_INPUT_BYTES, TERMINAL_MAX_OUTSTANDING_BYTES, TERMINAL_MAX_ROWS,
+    TerminalAckRequest, TerminalCloseRequest, TerminalEvent, TerminalInputRequest,
+    TerminalOpenRequest, TerminalOpened, TerminalResizeRequest,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -76,6 +78,9 @@ struct Open {
     events: Receiver<TerminalEvent>,
     seen: Vec<u8>,
     answered_cursor: bool,
+    /// Whether to acknowledge each output event, as the screen does once it has
+    /// parsed it. A test turns it off to see what the terminal does without one.
+    ack: bool,
     exit: Option<Option<u32>>,
 }
 
@@ -84,8 +89,11 @@ impl Open {
     fn take(&mut self, service: &DesktopService, event: TerminalEvent) {
         match event {
             TerminalEvent::Output { data, .. } => {
-                self.seen
-                    .extend(STANDARD.decode(data).expect("the output is base64"));
+                let bytes = STANDARD.decode(data).expect("the output is base64");
+                if self.ack {
+                    self.acknowledge(service, bytes.len());
+                }
+                self.seen.extend(bytes);
                 if !self.answered_cursor
                     && self
                         .seen
@@ -103,6 +111,15 @@ impl Open {
             }
             TerminalEvent::Exited { code, .. } => self.exit = Some(code),
         }
+    }
+
+    fn acknowledge(&self, service: &DesktopService, bytes: usize) {
+        // A terminal that ended or closed needs no acknowledgement, and a
+        // refusal there is not a failure.
+        let _ = service.terminal_ack(TerminalAckRequest {
+            terminal_id: self.opened.terminal_id,
+            bytes: u32::try_from(bytes).expect("a count that fits"),
+        });
     }
 
     fn type_text(&self, service: &DesktopService, data: &str) {
@@ -195,6 +212,7 @@ fn open(setup: &Setup, prompt: &Prompt) -> Result<Open, omgcode_app::desktop::De
         events,
         seen: Vec::new(),
         answered_cursor: false,
+        ack: true,
         exit: None,
     })
 }
@@ -415,6 +433,7 @@ fn a_fifth_terminal_is_refused_and_shutdown_closes_the_others() {
     assert!(error.message().contains("Close one"), "{}", error.message());
 
     // Shutdown hangs every terminal up, so each reports its end.
+    let asked = prompt.asked().len();
     let report = setup.service.shutdown(Duration::from_secs(5));
     assert_eq!(report.still_running, 0);
     for terminal in &mut terminals {
@@ -423,6 +442,13 @@ fn a_fifth_terminal_is_refused_and_shutdown_closes_the_others() {
             "a terminal ended by shutdown reports it"
         );
     }
+    // And a closed service starts nothing more, and does not even ask.
+    let after = open(&setup, &prompt)
+        .err()
+        .expect("no terminal after shutdown");
+    assert_eq!(after.code(), "invalid_request");
+    assert!(after.message().contains("closing"), "{}", after.message());
+    assert_eq!(prompt.asked().len(), asked, "nothing was asked");
 }
 
 /// The requests are strict about their keys, as every command is.
@@ -444,4 +470,152 @@ fn requests_refuse_unknown_fields() {
 
 fn wire_error<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> bool {
     serde_json::from_value::<T>(value).is_err()
+}
+
+/// A command that prints about 2.5 MB, far above what a terminal may leave
+/// unacknowledged, and then a marker its own echo does not contain.
+fn flood_command() -> String {
+    if cfg!(windows) {
+        "Write-Output (('x' * 100) * 25000); Write-Output ('FLOOD_DONE_' + (1+1))\r".to_owned()
+    } else {
+        "head -c 2500000 /dev/zero | tr '\\0' x; echo; echo \"FLOOD_DONE_$((1+1))\"\n".to_owned()
+    }
+}
+
+#[test]
+fn output_the_screen_has_not_acknowledged_is_bounded_and_resumes_when_it_is() {
+    let setup = setup();
+    let prompt = Prompt::new(true);
+    let mut terminal = open(&setup, &prompt).expect("a terminal");
+    terminal.ack = false;
+
+    let started = Instant::now();
+    while terminal.seen.is_empty() {
+        assert!(started.elapsed() < LIMIT, "the shell printed nothing");
+        if let Ok(event) = terminal.events.recv_timeout(Duration::from_millis(200)) {
+            terminal.take(&setup.service, event);
+        }
+    }
+    terminal.type_text(&setup.service, &flood_command());
+
+    // Without an acknowledgement the terminal stops sending at its bound, and so
+    // stops reading the shell, whose pipe then fills. Read until it goes quiet.
+    let mut quiet_since = Instant::now();
+    while quiet_since.elapsed() < Duration::from_secs(4) {
+        assert!(started.elapsed() < LIMIT, "the output never went quiet");
+        if let Ok(event) = terminal.events.recv_timeout(Duration::from_millis(200)) {
+            terminal.take(&setup.service, event);
+            quiet_since = Instant::now();
+        }
+    }
+    let unacknowledged = terminal.seen.len();
+    assert!(
+        unacknowledged <= TERMINAL_MAX_OUTSTANDING_BYTES,
+        "{unacknowledged} bytes arrived with none acknowledged"
+    );
+    assert!(
+        unacknowledged > TERMINAL_MAX_OUTSTANDING_BYTES / 2,
+        "the output did not reach the bound: {unacknowledged}"
+    );
+    assert!(
+        !terminal.transcript().contains("FLOOD_DONE_2"),
+        "the whole flood arrived without a single acknowledgement"
+    );
+
+    // The screen catches up: acknowledge what it parsed, and the rest comes.
+    terminal.ack = true;
+    terminal.acknowledge(&setup.service, unacknowledged);
+    assert!(
+        terminal.wait_for_text(&setup.service, "FLOOD_DONE_2"),
+        "the shell resumed after the acknowledgement"
+    );
+    setup.service.shutdown(Duration::from_secs(5));
+}
+
+#[test]
+fn a_subscriber_that_goes_away_ends_its_shell_and_frees_its_place() {
+    let setup = setup();
+    let prompt = Prompt::new(true);
+    // The first terminal's webview is there at first, answers the shell's startup
+    // query, and then goes away: its subscriber takes nothing more.
+    let alive = Arc::new(AtomicBool::new(true));
+    let (sender, events) = mpsc::channel();
+    let sink_alive = Arc::clone(&alive);
+    let opened = setup
+        .service
+        .terminal_open(
+            TerminalOpenRequest {
+                session_id: setup.session,
+                cols: 80,
+                rows: 24,
+            },
+            &prompt,
+            Box::new(move |event| {
+                sink_alive.load(Ordering::Acquire) && sender.send(event.clone()).is_ok()
+            }),
+        )
+        .expect("a terminal");
+    let mut first = Open {
+        opened,
+        events,
+        seen: Vec::new(),
+        answered_cursor: false,
+        ack: true,
+        exit: None,
+    };
+    let reached_a_prompt = |seen: &[u8]| {
+        let text = String::from_utf8_lossy(seen);
+        text.contains("PS ") || text.contains('$') || text.contains('#')
+    };
+    let started = Instant::now();
+    while !reached_a_prompt(&first.seen) {
+        assert!(
+            started.elapsed() < LIMIT,
+            "the shell never reached a prompt"
+        );
+        if let Ok(event) = first.events.recv_timeout(Duration::from_millis(200)) {
+            first.take(&setup.service, event);
+        }
+    }
+    alive.store(false, Ordering::Release);
+    // Anything the shell prints now finds no subscriber.
+    first.type_text(&setup.service, "echo gone\r");
+    // Three more fill the other places. A fifth is refused only while the first
+    // still holds its place, so its being served shows that the first ended.
+    let _others: Vec<Open> = (0..MAX_TERMINALS - 1)
+        .map(|_| open(&setup, &prompt).expect("a terminal within the limit"))
+        .collect();
+    let started = Instant::now();
+    loop {
+        match open(&setup, &prompt) {
+            Ok(_) => break,
+            Err(error) => {
+                assert_eq!(error.code(), "invalid_request", "{}", error.message());
+                assert!(
+                    started.elapsed() < LIMIT,
+                    "the first terminal never gave up its place"
+                );
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+    }
+    setup.service.shutdown(Duration::from_secs(5));
+}
+
+#[test]
+fn the_acknowledgement_request_is_strict_and_an_unknown_terminal_is_not_an_error() {
+    let setup = setup();
+    assert!(wire_error::<TerminalAckRequest>(json!({
+        "terminal_id": Uuid::nil(), "bytes": 1, "extra": true
+    })));
+    assert!(wire_error::<TerminalAckRequest>(json!({
+        "terminal_id": Uuid::nil(), "bytes": -1
+    })));
+    setup
+        .service
+        .terminal_ack(TerminalAckRequest {
+            terminal_id: Uuid::new_v4(),
+            bytes: 10,
+        })
+        .expect("an unknown terminal is not an error");
 }

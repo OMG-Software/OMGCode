@@ -7,8 +7,8 @@
 //! dialog that no webview can answer.
 
 use omgcode_app::desktop::{
-    TerminalCloseRequest, TerminalEvent, TerminalEventSink, TerminalInputRequest,
-    TerminalOpenRequest, TerminalOpened, TerminalResizeRequest,
+    TerminalAckRequest, TerminalCloseRequest, TerminalEvent, TerminalEventSink,
+    TerminalInputRequest, TerminalOpenRequest, TerminalOpened, TerminalResizeRequest,
 };
 use tauri::Webview;
 use tauri::ipc::Channel;
@@ -92,6 +92,25 @@ pub async fn terminal_resize(
         rows,
     };
     blocking(&state, move |service| service.terminal_resize(request)).await
+}
+
+/// `main` only. Tell a terminal how many bytes of its output the screen has
+/// parsed, so it may send more. At 1 MiB sent and unacknowledged it stops
+/// reading the shell. An unknown or ended terminal is not an error.
+///
+/// # Errors
+///
+/// `forbidden_window`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn terminal_ack(
+    webview: Webview,
+    state: Service<'_>,
+    terminal_id: Uuid,
+    bytes: u32,
+) -> Result<(), CommandError> {
+    authorize(Command::TerminalAck, webview.label())?;
+    let request = TerminalAckRequest { terminal_id, bytes };
+    blocking(&state, move |service| service.terminal_ack(request)).await
 }
 
 /// `main` only. Close a terminal: hang up, then end the shell if it stays. An

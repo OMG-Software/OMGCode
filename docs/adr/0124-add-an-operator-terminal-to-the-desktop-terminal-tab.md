@@ -39,25 +39,43 @@ a terminal.
    operator, outside the sandbox that model commands get, that the model cannot
    type into it, and that nothing it prints is sent to the model. No webview
    can answer it. Declining starts nothing.
-4. **Four commands, `main` only:** `terminal_open`, `terminal_input`,
-   `terminal_resize`, and `terminal_close`, each checked by the window policy
-   and granted in the `main` capability. The policy now has 78 commands, 36 in
-   `main`. Output is pushed through a channel that `terminal_open` takes, one per
-   terminal, the form `chat_subscribe` uses.
+4. **Five commands, `main` only:** `terminal_open`, `terminal_input`,
+   `terminal_resize`, `terminal_ack`, and `terminal_close`, each checked by the
+   window policy and granted in the `main` capability. The policy now has 79
+   commands, 37 in `main`. Output is pushed through a channel that
+   `terminal_open` takes, one per terminal, the form `chat_subscribe` uses.
 5. **No model path.** No tool writes to a terminal, and its output is never
    journaled, put in a model's context, or logged. It is untrusted display text.
-6. **Output flow is bounded.** Per terminal, one thread reads the
-   pseudoterminal into a bounded queue, one sends to the webview at no more
+6. **Output flow is bounded, end to end.** Per terminal, one thread reads
+   the pseudoterminal into a bounded queue, one sends to the webview at no more
    than 256 KiB per 100 ms, one writes input from a bounded queue, and one waits
-   for the shell. A full queue stops the reader, the pseudoterminal fills, and
-   the program blocks, so a program that prints without end cannot exhaust
-   memory or flood the webview. Output travels as base64 so a UTF-8 sequence
-   split between reads survives. Input is at most 64 KiB per call.
-7. **Close hangs up, then ends.** Closing drops the master side, which sends
-   SIGHUP to the foreground group on Unix and closes the pseudoconsole on
-   Windows. A shell still alive after one second is killed, and on Unix its
+   for the shell. A full queue stops the reader and the pseudoterminal fills.
+   That alone does not bound memory, because Tauri accepts a channel send
+   without waiting for the webview and holds a large payload in a queue of its
+   own until the webview fetches it. So each terminal also has a credit of 1 MiB
+   of output sent and not acknowledged. The sender reserves before it sends and
+   waits at the bound; the screen calls `terminal_ack` with the bytes it has
+   parsed. At the bound the terminal stops reading the shell until the screen
+   catches up, and the program blocks on its full pipe. The alternative, ending
+   a terminal whose screen falls behind, was not chosen because a slow screen is
+   not a fault. A close, or a webview that goes away, wakes a waiting sender. The
+   acknowledgement is flow control from the same webview that receives the
+   output, not a security boundary: one that lies only removes its own bound.
+   Output travels as base64 so a UTF-8 sequence split between reads survives.
+   Input is at most 64 KiB per call, and a paste is accepted whole or refused
+   whole, so a bracketed paste is never cut before its end marker.
+7. **Close hangs up, then ends.** Closing drops the master side, which
+   closes the pseudoconsole on Windows. On Unix it does not hang the shell up
+   by itself, because `portable-pty`'s reader and writer each keep a duplicate
+   of the master descriptor, so SIGHUP is sent to the shell's process group
+   explicitly. A shell still alive after one second is killed, and on Unix its
    whole process group with it. Application shutdown closes every terminal the
-   same way, together. A shell that ends by itself frees its place.
+   same way, together, first marking the hub closed under the lock that holds
+   the terminals. A terminal asked for after that is refused before its dialog,
+   and one whose shell was starting is rejected at insertion and closes itself;
+   shutdown waits, within a bound, for such starts. A webview that goes away
+   (its sink refuses an event) ends its shell at once and frees its place. A
+   shell that ends by itself frees its place.
 8. **The webview draws the screen itself.** The VT parser and screen buffer are
    `@xterm/headless` 6.0.0 (MIT), which has no DOM, no network, no clipboard
    and no links, and answers the cursor-position and device-attribute queries

@@ -111,8 +111,9 @@ merged to `main` at the time of writing):
   the column separators, without collapse. No command, IPC shape, or
   permission changed. See [section dividers](#section-dividers).
 - Since version 0.81.0 (ADR-0124), the **Terminal** tab runs the operator's own shell in
-  the open session's workspace folder through four `main` commands,
-  `terminal_open`, `terminal_input`, `terminal_resize`, and `terminal_close`.
+  the open session's workspace folder through five `main` commands,
+  `terminal_open`, `terminal_input`, `terminal_resize`, `terminal_ack`, and
+  `terminal_close`.
   Starting one needs a native confirmation, and the shell runs as the
   operator, outside the sandbox. See [Terminal tab](#terminal-tab).
 - Since version 0.81.0 (ADR-0123), the **Context** tab shows the saved compaction
@@ -323,7 +324,7 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 78 commands (36 in `main`, 3 in `approvals`, and 39 in `settings`). No other command exists.
+The shell has three webview windows and 79 commands (37 in `main`, 3 in `approvals`, and 39 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -351,6 +352,7 @@ their registered identifier, and approvals by identifier.
 | `terminal_open` | main | Start the operator's shell in the session's workspace folder after a native confirmation, and push its output through a channel; takes the session id, columns, and rows, never a program or a folder (ADR-0124) |
 | `terminal_input` | main | Send the operator's keystrokes or paste to a terminal, at most 64 KiB (ADR-0124) |
 | `terminal_resize` | main | Change a terminal's columns and rows within 2 to 500 and 1 to 200 (ADR-0124) |
+| `terminal_ack` | main | Tell a terminal how many bytes of its output the screen has parsed, so it may send more; at 1 MiB sent and unacknowledged it stops reading the shell. An unknown terminal is not an error (ADR-0124) |
 | `terminal_close` | main | Hang up a terminal and end its shell if it stays; closing a closed terminal is not an error (ADR-0124) |
 | `workspace_git_status` | main | Report the Git branch and a bounded list of changed paths for a session's registered workspace, read in process by `gix` with no program run (ADR-0085); takes the session id |
 | `connection_status` | main | Return a session's connection, where it comes from, its model, its reasoning effort and the efforts its connection takes, and the connections that may be chosen; takes the session id or `null` |
@@ -1279,15 +1281,27 @@ ADR-0072 left.
   a terminal only when the operator selects the tab or starts a shell, never
   because a shell ended in the background. Input is at most 64 KiB per call, and the tab sends
   one call at a time and joins what waits, because commands do not run in the
-  order they are sent. Output is throttled to 256 KiB per 100 ms and queued in
-  a bounded queue, so a program that prints without end is slowed by its own
-  full pipe. The screen keeps 1,000 lines of scrollback.
+  order they are sent. A paste is accepted whole or refused whole, with the
+  refusal shown at once, so a bracketed paste is never cut before its end. Output
+  is throttled to 256 KiB per 100 ms and queued in a bounded queue, and Tauri
+  holds a large channel payload until the webview fetches it, so a send that was
+  accepted is not one that was consumed. Each terminal therefore keeps at most
+  1 MiB of output sent and unacknowledged. The tab calls `terminal_ack` with
+  the bytes the screen has parsed; at the bound the terminal stops reading the
+  shell, its pipe fills, and the program blocks, so neither the queue nor the
+  webview's channel grows without bound. The screen keeps 1,000 lines of
+  scrollback.
 - **Ending.** A shell that ends reports its exit code and the tab offers **New
-  terminal**; its place is freed. **Close** hangs the terminal up (SIGHUP to
-  the foreground group on Unix, the pseudoconsole closed on Windows), kills a
-  shell still alive after one second, and on Unix its process group. Closing
-  the application does this to every terminal at once. A program that
-  detaches or ignores the hang-up can outlive the terminal.
+  terminal**; its place is freed. **Close** hangs the terminal up (on Unix,
+  SIGHUP sent to the shell's process group, because `portable-pty` keeps a
+  duplicate of the master descriptor in its reader and writer, so dropping the
+  master does not hang the shell up by itself; on Windows, the pseudoconsole
+  closed), kills a shell still alive after one second, and on Unix its process
+  group. Closing the application does this to every terminal at once, refuses
+  any terminal asked for from then on, and waits, within a bound, for a start
+  already under way, which closes its own shell. A webview that goes away ends
+  its shell at once and frees its place. A program that detaches or ignores the
+  hang-up can outlive the terminal.
 - **The screen.** `@xterm/headless` parses the shell's bytes and keeps the
   buffer; it has no DOM, network, clipboard, or links, and answers the
   terminal queries a Windows pseudoconsole waits for. `ui/src/main/terminal/`
