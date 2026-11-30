@@ -413,6 +413,8 @@ export interface ConnectionView {
   profile: string | null;
   /** That profile's provider kind, as the CLI names it. */
   kind: string | null;
+  /** Whether this profile uses a subscription sign-in. */
+  subscription?: boolean;
   /** Whether this window may choose the active connection (no launch argument fixed it). */
   selectable: boolean;
 }
@@ -423,6 +425,7 @@ export interface ConnectionChoice {
   /** The provider kind's stored spelling, such as `lm_studio` or `deepseek`. */
   kind: string;
   endpoint: string;
+  subscription?: boolean;
   active: boolean;
 }
 
@@ -447,6 +450,27 @@ export interface ConnectionStatus {
   /** The per-session choices file could not be read and is treated as empty. */
   session_choices_unreadable: boolean;
   choices: ConnectionChoice[];
+}
+
+export type SessionSetupProvider =
+  | { kind: "follow" }
+  | { kind: "default" }
+  | { kind: "profile"; name: string }
+  | { kind: "refresh"; setup_id: string };
+
+export interface SessionSetup {
+  setup_id: string;
+  connection: ConnectionView;
+  model: string;
+  models: ModelChoice[];
+  reasoning_efforts: ReasoningEffort[];
+  list_error: string | null;
+}
+
+export interface SessionSetupChoice {
+  setup_id: string;
+  model: string;
+  reasoning_effort: ReasoningEffort | null;
 }
 
 export type BranchState = "branch" | "detached" | "none" | "unavailable";
@@ -503,6 +527,10 @@ export interface ContextBreakdown {
   context_tokens: number | null;
   auto_compaction: boolean;
   estimate_scope: string;
+  /** Exact decimal counts from the session journal. A missing count is null. */
+  total_input_tokens: string | null;
+  total_output_tokens: string | null;
+  total_combined_tokens: string | null;
 }
 
 export type ProcessState = "running" | "finished" | "unfinished" | "refused";

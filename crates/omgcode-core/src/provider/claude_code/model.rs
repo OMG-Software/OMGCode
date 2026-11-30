@@ -71,14 +71,15 @@ impl<'a> ClaudeCodeModel<'a> {
             .as_mut()
             .ok_or(failure(ClaudeCodeFailure::Failed))?;
         match session.run(request.cancel, on_text)? {
-            Progress::Finished(text) => {
+            Progress::Finished(reply) => {
                 let finished = session.finish();
                 self.session = None;
                 finished?;
                 Ok(ToolModelReply {
-                    content: text,
+                    content: reply.content,
                     tool_calls: Vec::new(),
-                    finish_reason: "stop".to_owned(),
+                    finish_reason: reply.finish_reason,
+                    usage: reply.usage,
                 })
             }
             Progress::Calls(calls) => {
@@ -113,6 +114,7 @@ impl<'a> ClaudeCodeModel<'a> {
                     content,
                     tool_calls,
                     finish_reason: "tool_calls".to_owned(),
+                    usage: None,
                 })
             }
         }

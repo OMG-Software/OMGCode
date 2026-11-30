@@ -14,6 +14,9 @@ import type {
   SearchResult,
   SessionContext,
   SessionProcesses,
+  SessionSetup,
+  SessionSetupChoice,
+  SessionSetupProvider,
   SessionSkills,
   SessionSummary,
   SessionTree,
@@ -107,8 +110,11 @@ export const api = {
   sessionInterrupt: (sessionId: string) =>
     invokeCommand<SessionSummary>("session_interrupt", { session_id: sessionId }),
   workspaceList: () => invokeCommand<WorkspaceList>("workspace_list", {}),
-  sessionCreate: (workspaceId: string, title: string) =>
-    invokeCommand<SessionSummary>("session_create", { workspace_id: workspaceId, title }),
+  sessionCreate: (workspaceId: string, title: string, setup: SessionSetupChoice) =>
+    invokeCommand<SessionSummary>("session_create", { workspace_id: workspaceId, title, setup }),
+  /** Confirms a provider, when chosen explicitly, and lists models before creating a session. */
+  sessionSetup: (provider: SessionSetupProvider) =>
+    invokeCommand<SessionSetup>("session_setup", { provider }),
   chatDefaults: () => invokeCommand<ChatDefaults>("chat_defaults", {}),
   /** The models the session's connection reports (ADR-0066, ADR-0071). */
   chatModels: (sessionId: string) =>

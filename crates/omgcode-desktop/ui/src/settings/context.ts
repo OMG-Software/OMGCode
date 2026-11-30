@@ -175,7 +175,7 @@ export interface ChatDraft {
 
 /** The add-connection form's values. It never holds an API key: that stays in its input. */
 export interface ConnectionDraft {
-  kind: ProviderKind;
+  kind: ProviderKind | "chatgpt";
   name: string;
   endpoint: string;
 }

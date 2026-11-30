@@ -946,6 +946,20 @@ describe("approvals segment and new session", () => {
 
   it("creates a session in the chosen workspace and opens it", async () => {
     const created = session({ session_id: "s-new", title: "Fresh" });
+    const ollama = {
+      name: "ollama",
+      kind: "ollama_local",
+      endpoint: "http://127.0.0.1:11434/v1",
+      active: false,
+    };
+    const plan = {
+      name: "plan",
+      kind: "openai",
+      endpoint: "https://api.openai.com/v1",
+      subscription: true,
+      active: false,
+    };
+    const cloud = { ...plan, name: "api", subscription: false };
     await start({
       workspace_list: () => ({
         development_root_set: true,
@@ -960,17 +974,64 @@ describe("approvals segment and new session", () => {
           },
         ],
       }),
+      connection_status: () => connectionStatus({ choices: [cloud, plan, ollama] }),
       session_create: () => created,
       session_transcript: () => page(created, []),
     });
     buttonByText(root, "New session").click();
     await settle();
     const dialog = root.querySelector("dialog") as HTMLDialogElement;
-    expect(dialog.textContent).toContain("Model tools on. Read allow, write prompt, execute deny.");
+    expect(dialog.textContent).toContain("Model tools on. Read Allow, write Ask, execute Deny.");
+    const provider = dialog.querySelector<HTMLSelectElement>('[aria-label="Provider"]');
+    const model = dialog.querySelector<HTMLSelectElement>('[aria-label="Model"]');
+    const effort = dialog.querySelector<HTMLSelectElement>('[aria-label="Effort"]');
+    if (!provider || !model || !effort) {
+      throw new Error("Session provider, model, and effort controls are required");
+    }
+    expect(
+      [...provider.querySelectorAll("optgroup")].map((group) => [
+        group.label,
+        ...[...group.querySelectorAll("option")].map((option) => option.value),
+      ]),
+    ).toEqual([
+      ["Local", "", "ollama"],
+      ["Subscription", "plan"],
+      ["Cloud API", "api"],
+    ]);
+    expect(provider.querySelector('option[value="plan"]')?.textContent).toContain("ChatGPT");
+    ipc.on("session_setup", () => rejection("cancelled", "The operator cancelled."));
+    choose(provider, "plan");
+    await settle();
+    expect(provider.selectedOptions[0]?.textContent).toContain("Follow Settings default");
+    expect(model.value).toBe(SETTINGS.model);
+
+    ipc.on("session_setup", () => ({
+      setup_id: "setup-ollama",
+      connection: {
+        ...connectionStatus().connection,
+        kind: ollama.kind,
+        endpoint: ollama.endpoint,
+      },
+      model: "",
+      models: [{ id: "qwen", cloud_tag: false }],
+      reasoning_efforts: ["low", "high"],
+      list_error: null,
+    }));
+    choose(provider, "ollama");
+    await settle();
+    expect(ipc.callsTo("session_setup").at(-1)?.args).toEqual({
+      provider: { kind: "profile", name: "ollama" },
+    });
+    choose(model, "qwen");
+    choose(effort, "high");
     type(dialog.querySelector('input[type="text"]') as HTMLInputElement, "Fresh");
     buttonByText(dialog, "Create").click();
     await settle();
-    expect(ipc.callsTo("session_create")[0]?.args).toEqual({ workspace_id: "w1", title: "Fresh" });
+    expect(ipc.callsTo("session_create")[0]?.args).toEqual({
+      workspace_id: "w1",
+      title: "Fresh",
+      setup: { setup_id: "setup-ollama", model: "qwen", reasoning_effort: "high" },
+    });
     expect(root.querySelector(".pane-header")?.textContent).toContain("Fresh");
   });
 });

@@ -99,6 +99,7 @@ mod preferences;
 mod processes;
 mod review_tokens;
 mod session_connections;
+mod session_setup;
 mod sessions;
 mod settings;
 mod settings_changes;
@@ -170,11 +171,12 @@ pub use self::wire::{
     NewConnectionKind, PackageProfileView, PermissionFlags, PermissionsChangeRequest,
     PreferencesSource, ProviderProfileView, SearchHit, SearchRequest, SearchResult, SearchRoleDto,
     SessionContext, SessionCreateRequest, SessionEffortSelectRequest, SessionModelSelectRequest,
-    SessionRequest, SessionSkills, SessionStatus, SessionSummary, SessionTree, SettingsOverview,
-    SettingsRevisionRequest, SettingsScope, SkillOverrideView, SkillSettingView, SnippetPart,
-    ToolOutcomeDto, ToolchainProfileView, ToolsMode, TranscriptEntry, TranscriptPage,
-    TranscriptRequest, TreeRequest, TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup,
-    WorkspaceInstructionsRequest, WorkspaceList, WorkspaceRevisionRequest, WorkspaceSettingsView,
+    SessionRequest, SessionSetup, SessionSetupChoice, SessionSetupProvider, SessionSkills,
+    SessionStatus, SessionSummary, SessionTree, SettingsOverview, SettingsRevisionRequest,
+    SettingsScope, SkillOverrideView, SkillSettingView, SnippetPart, ToolOutcomeDto,
+    ToolchainProfileView, ToolsMode, TranscriptEntry, TranscriptPage, TranscriptRequest,
+    TreeRequest, TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup, WorkspaceInstructionsRequest,
+    WorkspaceList, WorkspaceRevisionRequest, WorkspaceSettingsView,
 };
 pub use self::workspace_entries::WorkspaceEntriesRequest;
 use crate::credential_source::resolve_connection_and_kind;
@@ -355,6 +357,8 @@ struct Inner {
     /// Serializes the read-modify-write cycles of the per-session choices file
     /// (ADR-0071). Held for file input and output only.
     session_choices: Mutex<()>,
+    /// The single, short-lived provider setup for the new-session dialog.
+    session_setup: Mutex<Option<session_setup::PreparedSession>>,
     /// Serializes the read-modify-write cycles of the chat preferences file
     /// and the workspace instruction files, which the `main` and `settings`
     /// windows both write (ADR-0080). Held for file input and output only.
@@ -421,6 +425,7 @@ impl DesktopService {
                 settings_change: AtomicBool::new(false),
                 settings_scope: Mutex::new(None),
                 session_choices: Mutex::new(()),
+                session_setup: Mutex::new(None),
                 preferences: Mutex::new(()),
                 chatgpt_sign_in: Mutex::new(None),
                 open_browser: crate::open_system_browser,

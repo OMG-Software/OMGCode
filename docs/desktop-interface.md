@@ -313,7 +313,7 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 73 commands (31 in `main`, 3 in `approvals`, and 39 in `settings`). No other command exists.
+The shell has three webview windows and 74 commands (32 in `main`, 3 in `approvals`, and 39 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -327,12 +327,13 @@ their registered identifier, and approvals by identifier.
 | `session_restore` | main | Restore an archived session |
 | `session_interrupt` | main | Close a session's unfinished turn as `operator_interrupted` |
 | `workspace_list` | main | List the registered workspaces a session can be created in |
-| `session_create` | main | Create a session in a registered workspace |
+| `session_setup` | main | Prepare a recorded provider choice and obtain its models and supported effort values for a new session |
+| `session_create` | main | Create a session in a registered workspace and save its initial model choices |
 | `chat_defaults` | main | Return the endpoint the next turn uses and the saved or built-in chat preferences |
 | `chat_models` | main | List the model ids a session's connection reports, for the composer's model choice; takes the session id |
 | `chat_preferences_save` | main | Save the composer's own chat defaults: compaction threshold, auto-compact, and the send key (ADR-0080) |
 | `session_skills` | main | List the names of the skills enabled for a session's workspace |
-| `session_context_breakdown` | main | Estimate, by part, what a session's next turn would send; takes the session id, sends nothing to a model, records nothing, and returns names and numbers only (ADR-0087) |
+| `session_context_breakdown` | main | Estimate each part of the session's next request and report recorded usage totals; takes the session id and reads the journal without sending or recording anything (ADR-0087, ADR-0121) |
 | `session_context` | main | Report whether a session's workspace is registered and the Git branch it has checked out, for display |
 | `workspace_entries` | main | List the names and kinds in one directory of a session's registered workspace, for the Files tab; takes the session id and relative name components (ADR-0083) |
 | `session_processes` | main | List a session's model command-tool calls, newest first, at most 100, read-only (ADR-0086) |
@@ -812,6 +813,9 @@ Transcript text, tool arguments, and snippets are returned as recorded. The
 frontend renders them as text and marks bidirectional override characters. They
 are not escaped by the service.
 
+Tool-call groups use a narrower, darker card than the prompt and reply cards.
+Subtle rules separate tool details and transcript notes.
+
 Since 0.51.0 (ADR-0072) the transcript follows its end:
 
 - Sending a message scrolls to the end and pins the transcript there. While
@@ -836,6 +840,21 @@ folder was recorded by another operating system cannot be used to create a
 session here. When no workspace is registered, the new-session dialog offers
 **Open settings**, which calls `settings_show_window`. The `main` window
 registers and changes no workspace itself.
+
+The **New session** dialog contains **Workspace**, **Title**, **Provider**,
+**Model**, and **Effort**. **Follow Settings default** uses the active model
+connection. Choose a specific provider to give the session its own connection.
+Provider menus group choices under **Local**, **Subscription**, and **Cloud
+API**, with alphabetical order within each group. A launch argument can fix
+the connection and disable the provider selector.
+
+`session_setup` shows the native confirmation for a specific provider, then
+lists models and the effort values the connection accepts. **Refresh models**
+can retry with the prepared choice. If a server is offline, the operator can
+create the session and select its model later. `session_create` checks the
+registered workspace and the prepared provider again, then saves the selected
+model and effort with the initial connection. It consumes the prepared choice
+once (ADR-0120).
 
 A turn takes the model name, the context size, the output reserve, optional
 user instructions, and the compaction settings. The composer starts from the
@@ -1201,6 +1220,12 @@ changes while it is shown, and again when a turn settles; see
 - **Limits.** The estimate counts one byte as one token, so it overstates a
   real tokenizer's count. It is not provider-reported usage and is not
   recomputed while a turn runs.
+- **Recorded token usage.** At the bottom, the tab shows total tokens in,
+  total tokens out, and their combined total for the session. The totals
+  use the provider counts saved with terminal turn records and compactions.
+  A direction with no recorded count shows **Unavailable**. The combined
+  total needs a count in each direction. Older turns and provider replies
+  that omit usage can leave totals incomplete (ADR-0121).
 
 ## Processes tab
 
@@ -1351,9 +1376,10 @@ waits. The window shows:
   and **Save key**. A `subscription` profile has no key field, and a profile
   recorded without an endpoint has none either; its line says instead that it
   cannot be used and must be removed and added again. Then **Add connection**, a disclosure with
-  labelled provider, name, and endpoint fields. The provider dropdown lists
-  `Ollama`, `LM Studio`, and every hosted kind with "(hosted)" after its name,
-  ending with `OpenAI compatible (hosted)` (ADR-0092). For a local provider
+  labelled provider, name, and endpoint fields. Provider options are grouped
+  under **Local**, **Subscription**, and **Cloud API**, in that order, with
+  names in alphabetical order within each group. **Subscription** contains
+  **ChatGPT** and **Claude Code**. For a local provider
   the endpoint is prefilled with its usual address
   (`http://127.0.0.1:11434/v1` or `http://127.0.0.1:1234/v1`). For a named
   hosted provider the endpoint field is hidden and its fixed endpoint is
@@ -1370,7 +1396,7 @@ waits. The window shows:
   revision, because none of it is a permission. What the operator types is
   kept in window memory until a save succeeds, so a redraw or a section
   change keeps it. A note says when the saved file could not be read.
-- **Workspaces.** The meaning of Deny, Prompt, and Allow, stated once. The
+- **Workspaces.** The meaning of **Deny**, **Ask**, and **Allow**, stated once. The
   development root, with **Choose folder…** or **Change…**, and
   **Register workspace…**, which is disabled until a root is set, and a line
   saying when no workspace is registered. That overview is what the
@@ -1379,9 +1405,10 @@ waits. The window shows:
   sends nothing, and the window shows the first workspace when the chosen one
   is gone, or the overview when none is left. The shown workspace has its folder, a **Model tools** checkbox for
   `model_tools`, and one row each for `read`, `write`, `execute`,
-  `task_network`, `host_services`, and, since 0.64.0 (ADR-0098), `web_fetch`,
-  each with a short description and a Deny, Prompt, or Allow segmented
-  control. Under Web fetch, **Allowed web hosts** lists the workspace's host
+  `host_services`, `task_network`, and `web_fetch`. Each permission has a
+  **Deny**, **Ask**, or **Allow** control. Information buttons expand help
+  beside workspace options, including tool limits and assigned toolchains.
+  Under Web fetch, **Allowed web hosts** lists the workspace's host
   patterns, each with a remove button, and a field and **Add** button add one,
   up to 100 (32 before 0.73.0, ADR-0110). Rust checks the pattern before any dialog, then adds or removes it
   through `settings_add_web_fetch_host` or `settings_remove_web_fetch_host`
@@ -1390,17 +1417,18 @@ waits. The window shows:
   **File-write tool limits** holds a row for each model file-write tool's limit
   (edit, multi-edit, create, rename, and delete since 0.43.0, ADR-0063; create
   directory since 0.55.0, ADR-0079). A tool whose limit is wider than `write`
-  says "Limited by Write:" and the `write` state. On the disclosure's summary
-  line, outside the summary so it works while the disclosure is closed,
-  **Set all** is one more Deny, Prompt, or Allow control named "All file-write
-  tools" (since 0.57.0, ADR-0090). Choosing a state sends the whole
+  says "Limited by Write:" and the `write` state. The **Set all** row is
+  available while the disclosure is closed. It uses a **Deny**, **Ask**, or
+  **Allow** control named "All file-write tools" (ADR-0090). Choosing a state sends the whole
   preference set once with all six limits at that state and `write`
   unchanged, and since 0.77.0 it shows no confirmation (ADR-0115). It marks
   a state only while all six limits share it,
   and none while they differ. Under Execute, **Toolchain profiles**
   (ADR-0107) has one switch per recorded profile of this platform, named
-  "Use NAME in this workspace" and on while the profile is assigned, with
-  the profile's read-only roots beside it; with no profile of this platform
+  "Use NAME in this workspace" and on while the profile is assigned. The
+  profile's information button shows its read-only roots and PATH folders,
+  with one path on each line.
+  With no profile of this platform
   it says to add one under **Advanced**. Turning a switch on calls
   `settings_assign_toolchain_profile` with the revision, the workspace
   identifier, and the profile name. Rust plans the grants and shows a native
@@ -1981,8 +2009,8 @@ revision check and validation (ADR-0064, ADR-0071).
   the connection's running turns are observed ended. Outside Windows the
   grant command is refused with `unsupported_platform` and the row shows no
   grant buttons. Removing the connection is refused while it holds grants.
-- **Signing in with ChatGPT** (ADR-0093). The **Model** section's **Sign in
-  with ChatGPT** disclosure takes a connection name (default `chatgpt`), and a
+- **Signing in with ChatGPT** (ADR-0093). Choose **ChatGPT** in **Model** →
+  **Add connection**. The form takes a connection name (default `chatgpt`). A
   signed-out ChatGPT row offers the same button. `settings_sign_in_chatgpt`
   takes the revision and the name. Rust refuses a stale revision, a profile
   that is not an `openai` subscription profile, one already signed in, and a
@@ -2044,10 +2072,10 @@ revision check and validation (ADR-0064, ADR-0071).
 ## Approvals
 
 A model tool call needs a trusted single-use approval when its effective
-state is Prompt: the file-write tools (edit, multi-edit, create, rename,
-delete, and create directory) and the command tool under the default `write`
-and `execute` state, and, since 0.43.0, the read and list tools when `read` is
-Prompt
+state is `prompt`, labelled **Ask** in workspace settings. New workspaces
+start at **Ask** for execution and **Allow** for reads and writes. This
+applies after the operator enables **Model tools**. Per-tool write limits can
+require approval for individual write tools
 ([agent instructions](agent-instructions.md#approval-records),
 [deny, prompt, or allow](workspace-permissions.md#deny-prompt-or-allow-adr-0063)).
 Since 0.64.0 (ADR-0098) the `web_fetch` tool needs one under Prompt, and under

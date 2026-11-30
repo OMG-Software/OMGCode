@@ -39,6 +39,7 @@ impl DesktopService {
     /// effective trigger, the saved capacity (`null` when none is saved), and
     /// whether auto-compaction is on. They come from the saved chat budgets,
     /// the same source the composer sends with a turn.
+    /// The session usage totals come from provider counts in the journal.
     ///
     /// A session whose workspace is no longer registered is not an error. As in
     /// `chat_send`, its workspace instructions are not sent, even when a saved
@@ -123,6 +124,7 @@ impl DesktopService {
             reasoning_effort,
         )
         .map_err(|error| DesktopError::from_app(&error))?;
+        let usage = journal.recorded_token_usage();
         drop(journal);
 
         let budget = ContextBudget {
@@ -150,6 +152,12 @@ impl DesktopService {
             context_tokens: (settings.context_tokens > 0).then_some(settings.context_tokens),
             auto_compaction: settings.auto_compact,
             estimate_scope: ESTIMATE_SCOPE,
+            total_input_tokens: usage.input.map(|count| count.to_string()),
+            total_output_tokens: usage.output.map(|count| count.to_string()),
+            total_combined_tokens: usage
+                .input
+                .zip(usage.output)
+                .map(|(input, output)| (input + output).to_string()),
         })
     }
 }

@@ -327,7 +327,10 @@ fn hosts_are_recorded_replayed_and_removed() {
         encoded["workspaces"][1]["permissions"]["web_fetch_hosts"],
         serde_json::json!([])
     );
-    assert_eq!(encoded["workspaces"][0]["permissions"]["web_fetch"], "deny");
+    assert_eq!(
+        encoded["workspaces"][0]["permissions"]["web_fetch"],
+        "prompt"
+    );
 
     let data = scene.data.clone();
     drop(scene.store);

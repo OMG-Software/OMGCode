@@ -1,3 +1,4 @@
+import { el } from "./dom";
 import type {
   FixedHostedKind,
   LocalProviderKind,
@@ -30,7 +31,7 @@ export const PROVIDER_NAMES: Readonly<Record<ProviderKind, string>> = {
 };
 
 /**
- * Every provider the settings window can add, in the order its dropdown lists them. A
+ * Every provider kind the settings window can add. A
  * `claude_code` connection is added through its own command, whose native dialogs choose the
  * program and the sign-in folder (ADR-0111).
  */
@@ -55,7 +56,10 @@ export const NEW_CONNECTION_KINDS: readonly ProviderKind[] = [
 ];
 
 /** The provider's display name. `null` is the default connection, an LM Studio server. */
-export function providerName(kind: string | null): string {
+export function providerName(kind: string | null, subscription = false): string {
+  if (kind === "openai" && subscription) {
+    return "ChatGPT";
+  }
   if (kind === null) {
     return "LM Studio";
   }
@@ -127,6 +131,37 @@ export function hostedNotice(endpoint: string | null): string {
 }
 
 /** How a dropdown names one connection: provider, profile, and address. */
-export function connectionLabel(kind: string | null, name: string, endpoint: string): string {
-  return `${providerName(kind)}: ${name} (${endpoint})`;
+export function connectionLabel(
+  kind: string | null,
+  name: string,
+  endpoint: string,
+  subscription = false,
+): string {
+  return `${providerName(kind, subscription)}: ${name} (${endpoint})`;
+}
+
+interface ProviderOption {
+  value: string;
+  label: string;
+  kind: string | null;
+  subscription?: boolean;
+}
+
+/** Builds native dropdown groups and sorts the visible names within each. */
+export function providerOptionGroups(options: ProviderOption[]): HTMLOptGroupElement[] {
+  const groups = {
+    Local: el("optgroup", { attrs: { label: "Local" } }),
+    Subscription: el("optgroup", { attrs: { label: "Subscription" } }),
+    "Cloud API": el("optgroup", { attrs: { label: "Cloud API" } }),
+  };
+  for (const option of [...options].sort((a, b) => a.label.localeCompare(b.label))) {
+    const group =
+      option.subscription === true || isProgramKind(option.kind)
+        ? groups.Subscription
+        : option.kind === null || isLocalKind(option.kind)
+          ? groups.Local
+          : groups["Cloud API"];
+    group.append(el("option", { attrs: { value: option.value }, text: option.label }));
+  }
+  return Object.values(groups).filter((group) => group.childElementCount > 0);
 }

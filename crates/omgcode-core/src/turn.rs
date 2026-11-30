@@ -44,6 +44,7 @@ use crate::prompt::{
     self, AnsweredCall, BASE_PROMPT, BASE_PROMPT_VERSION, ConversationMessage, ConversationRole,
     ModelMessage, PromptError, SkillPrompt,
 };
+use crate::provider::Usage;
 use crate::replacement::{CheckpointError, RecordedArtifact};
 use crate::session::{
     MAX_MESSAGE_BYTES, ManifestSkill, MessageRole, NativePath, RecordedMessage, RequestManifest,
@@ -201,6 +202,8 @@ pub struct ToolModelReply {
     /// The provider finish reason. A final reply is `stop`, or `length` when the
     /// token limit cut its text short.
     pub finish_reason: String,
+    /// Counts from this provider request, when reported.
+    pub usage: Option<Usage>,
 }
 
 /// A bounded model-interface failure. It never claims an execution result.
@@ -1877,6 +1880,12 @@ impl<'a> TurnRuntime<'a> {
                     return Err(self.abort(request_id, "model_error", error.into()));
                 }
             };
+            if let Err(error) = self
+                .journal
+                .note_turn_usage(request_id, reply.usage.as_ref())
+            {
+                return Err(self.abort(request_id, "persistence", error.into()));
+            }
             if let Err(error) = self.check_checkpoints(deadline) {
                 return Err(self.abort_for(request_id, error));
             }

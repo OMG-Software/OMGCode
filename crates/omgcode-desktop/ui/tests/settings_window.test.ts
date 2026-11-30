@@ -35,6 +35,7 @@ import {
   NO_ENDPOINT_NOTE,
 } from "../src/settings/model_section";
 import {
+  buttonByLabel,
   buttonByText,
   chatDefaultsView,
   type FakeIpc,
@@ -201,12 +202,12 @@ function group(label: string): HTMLElement {
   return found;
 }
 
-/** The state a Deny, Prompt, Allow control shows as chosen. */
+/** The state a Deny, Ask, Allow control shows as chosen. */
 function stateOf(label: string): string | null | undefined {
   return group(label).querySelector("[aria-checked=true]")?.getAttribute("data-value");
 }
 
-/** Choose a state in a Deny, Prompt, Allow control as the operator would. */
+/** Choose a state in a Deny, Ask, Allow control as the operator would. */
 function choose(label: string, value: string): void {
   const choice = group(label).querySelector<HTMLButtonElement>(`[data-value="${value}"]`);
   if (choice === null) {
@@ -339,7 +340,6 @@ describe("settings window", () => {
       "New connection name",
       "New connection endpoint",
       "API key",
-      "ChatGPT connection name",
       "new-toolchain-name",
       "new-toolchain-roots",
       "new-toolchain-paths",
@@ -348,7 +348,7 @@ describe("settings window", () => {
       "new-package-origins",
     ]);
     // Two dropdowns choose a provider. Every permission, tool limit, and the Set all control for
-    // the tool limits is a Deny, Prompt, Allow group, and the three labels are the same everywhere.
+    // the tool limits is a Deny, Ask, Allow group, and the three labels are the same everywhere.
     go("Model");
     const providerLabels = ["Model provider", "New connection provider"];
     const selects = Array.from(root.querySelectorAll("select"));
@@ -361,7 +361,7 @@ describe("settings window", () => {
     for (const one of groups) {
       expect(one.classList.contains("access")).toBe(true);
       const buttons = Array.from(one.querySelectorAll("button"));
-      expect(buttons.map((b) => b.textContent)).toEqual(["Deny", "Prompt", "Allow"]);
+      expect(buttons.map((b) => b.textContent)).toEqual(["Deny", "Ask", "Allow"]);
       expect(buttons.map((b) => b.getAttribute("data-value"))).toEqual(["deny", "prompt", "allow"]);
     }
     expect(root.textContent).toContain(ACCESS_HELP);
@@ -660,7 +660,10 @@ describe("settings window", () => {
     await start(() => overview(), {
       settings_unregister_workspace: () => overview({ revision: 8, workspaces: [] }),
     });
-    expect(workspaceCard().textContent).toContain("The folder and its files are not touched.");
+    const help = buttonByLabel(workspaceCard(), "About Remove workspace");
+    help.click();
+    expect(help.getAttribute("aria-expanded")).toBe("true");
+    expect(workspaceCard().textContent).toContain("The folder and its files stay on disk.");
 
     buttonByText(workspaceCard(), "Remove workspace…").click();
     await settle();
@@ -1058,25 +1061,33 @@ describe("settings window", () => {
       });
       go("Model");
       const kind = picker("New connection provider");
-      expect(Array.from(kind.options).map((option) => option.value)).toEqual([
-        "ollama_local",
-        "lm_studio",
-        "ollama_cloud",
-        "anthropic",
-        "openai",
-        "google",
-        "meta",
-        "moonshot",
-        "tencent",
-        "thinking_machines",
-        "minimax",
-        "open_router",
-        "z_ai",
-        "deepseek",
-        "xai",
-        "openai_compatible",
-        "claude_code",
+      expect(
+        [...kind.querySelectorAll("optgroup")].map((group) => [
+          group.label,
+          ...[...group.querySelectorAll("option")].map((option) => option.value),
+        ]),
+      ).toEqual([
+        ["Local", "lm_studio", "ollama_local"],
+        ["Subscription", "chatgpt", "claude_code"],
+        [
+          "Cloud API",
+          "anthropic",
+          "deepseek",
+          "google",
+          "meta",
+          "minimax",
+          "moonshot",
+          "ollama_cloud",
+          "openai",
+          "openai_compatible",
+          "open_router",
+          "tencent",
+          "thinking_machines",
+          "xai",
+          "z_ai",
+        ],
       ]);
+      expect(kind.textContent).not.toContain("(hosted)");
       kind.value = "deepseek";
       kind.dispatchEvent(new Event("change"));
       expect(field("New connection endpoint").closest(".field")?.hasAttribute("hidden")).toBe(true);
@@ -1667,6 +1678,12 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
     return root.querySelector(".sign-in-wait") as HTMLElement;
   }
 
+  function chooseChatGpt(): void {
+    const provider = picker("New connection provider");
+    provider.value = "chatgpt";
+    provider.dispatchEvent(new Event("change"));
+  }
+
   it("signs a new connection in by name and keeps Cancel usable during the wait", async () => {
     let finish: (value: SettingsOverview) => void = () => undefined;
     await start(() => choosable(), {
@@ -1678,7 +1695,8 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
     });
     go("Model");
     expect(signInBar().hidden).toBe(true);
-    field("ChatGPT connection name").value = " plan ";
+    chooseChatGpt();
+    field("New connection name").value = " plan ";
     buttonByText(root, "Sign in with ChatGPT").click();
     await settle();
     expect(ipc.callsTo("settings_sign_in_chatgpt")[0]?.args).toEqual({
@@ -1723,6 +1741,7 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
         ),
     });
     go("Model");
+    chooseChatGpt();
     buttonByText(root, "Sign in with ChatGPT").click();
     await settle();
     expect(signInBar().hidden).toBe(true);

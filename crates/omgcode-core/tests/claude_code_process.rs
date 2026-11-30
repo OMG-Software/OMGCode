@@ -31,7 +31,7 @@ use omgcode_core::provider::claude_code::{
     ClaudeCodeClient, ClaudeCodeConfig, ClaudeCodeFailure, ClaudeCodeModel, RELAY_NONCE_VARIABLE,
     RELAY_SUBCOMMAND, relay,
 };
-use omgcode_core::provider::{ModelReply, ProviderError};
+use omgcode_core::provider::{ModelReply, ProviderError, Usage};
 use omgcode_core::session::{RequestManifest, SessionJournal};
 use omgcode_core::turn::{CancelToken, TurnError, TurnLimits, TurnRuntime};
 use tempfile::TempDir;
@@ -1022,8 +1022,16 @@ fn a_text_reply_streams_and_finishes() {
         )
         .unwrap_or_else(|error| {
             panic!("reply: {error}; {}", fake_claude::diagnosis(&scene.sign_in))
+        });
+    assert_eq!(
+        reply.usage,
+        Some(Usage {
+            prompt_tokens: Some(160),
+            completion_tokens: Some(25),
+            total_tokens: Some(185),
         })
-        .content;
+    );
+    let reply = reply.content;
     assert_eq!(deltas, "hello world");
     assert!(reply.starts_with("hello world"), "{reply}");
     // The test process itself reads the file; the confined process cannot.
@@ -1080,7 +1088,13 @@ fn a_tool_call_runs_through_the_turn_runtime() {
     assert_eq!(report.rounds, 2);
     assert!(report.reply.starts_with("listed:"), "{}", report.reply);
     assert!(report.reply.contains("notes.txt"), "{}", report.reply);
+    let path = journal.path().to_path_buf();
     drop(journal);
+    let usage = SessionJournal::open(&path)
+        .expect("reopen journal")
+        .recorded_token_usage();
+    assert_eq!(usage.input, Some(160));
+    assert_eq!(usage.output, Some(25));
     let actions = actions(&scene.data);
     assert_eq!(actions.len(), 1, "{actions:?}");
     assert_eq!(actions[0].call_id, "toolu_fake_1");

@@ -28,6 +28,9 @@ import type {
   RootGrantNeed,
   SearchHit,
   SessionProcesses,
+  SessionSetup,
+  SessionSetupChoice,
+  SessionSetupProvider,
   SessionSummary,
   SessionWebAudit,
   SettingsOverview,
@@ -64,6 +67,9 @@ const CHAT_DURATION_MS = 2000;
 const MOCK_REPLY_PIECES = ["This ", "is a ", "mock ", "reply."];
 const TOKEN_LIFETIME_MS = 120_000;
 const MOCK_ENDPOINT = "http://127.0.0.1:1234/v1";
+/** Core's `stale_revision` text, which a setup whose provider changed is refused with. */
+const STALE_PROFILE_MESSAGE =
+  "The settings changed since this window read them. Review the current values and try again.";
 /** A mock session's record that follows the global default (a model chosen, no provider). */
 const FOLLOW = Symbol("follow");
 /** The models and efforts Rust offers for a Claude Code connection (ADR-0111). */
@@ -441,16 +447,16 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
    * Each session's own provider (a profile name, `null` for the default), the endpoint confirmed
    * for it, as Rust records it, the identity of the profile it confirmed, and its model.
    */
-  const sessionChoices = new Map<
-    string,
-    {
-      profile: string | null | typeof FOLLOW;
-      endpoint: string | null;
-      profileId: number | null;
-      model: string;
-      effort: ReasoningEffort | null;
-    }
-  >();
+  type SessionChoice = {
+    profile: string | null | typeof FOLLOW;
+    endpoint: string | null;
+    profileId: number | null;
+    model: string;
+    effort: ReasoningEffort | null;
+  };
+  const sessionChoices = new Map<string, SessionChoice>();
+  let sessionSetup: { choices: SessionChoice; result: SessionSetup } | null = null;
+  let setupCount = 0;
   /**
    * Each recorded profile's identity, as core's profile identifier: a profile removed and added
    * again under the same name is another object, so another identity.
@@ -935,8 +941,84 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             execute: w.execute,
           })),
         };
+      case "session_setup": {
+        const target = args.provider as SessionSetupProvider;
+        if (target.kind === "refresh") {
+          if (sessionSetup === null || sessionSetup.result.setup_id !== target.setup_id) {
+            fail("invalid_request", "Provider setup expired. Choose the provider again.");
+          }
+          // Core inspects the provider again before it lists models again.
+          if (!setupProfileCurrent(sessionSetup.choices)) {
+            fail("stale_revision", STALE_PROFILE_MESSAGE);
+          }
+          setupCount += 1;
+          sessionSetup.result.setup_id = `mock-setup-${setupCount}`;
+          return clone(sessionSetup.result);
+        }
+        if (target.kind !== "follow" && !settings.connection.selectable) {
+          fail("connection_fixed", "The connection was set when OMGCode started.");
+        }
+        const profile =
+          target.kind === "profile"
+            ? settings.provider_profiles.find((each) => each.name === target.name)
+            : null;
+        if (profile === undefined || (profile !== null && !sessionSelectable(profile))) {
+          fail("control", "The connection is not selectable.");
+        }
+        const view: ConnectionView =
+          target.kind === "follow"
+            ? settings.connection
+            : {
+                endpoint: profile === null ? MOCK_ENDPOINT : (sessionEndpoint(profile) ?? ""),
+                profile: profile?.name ?? null,
+                kind: profile?.kind ?? null,
+                subscription: profile?.auth === "subscription",
+                source: "active",
+                selectable: true,
+              };
+        const model = target.kind === "follow" ? chatDefaults().settings.model : "";
+        setupCount += 1;
+        const result: SessionSetup = {
+          setup_id: `mock-setup-${setupCount}`,
+          connection: view,
+          model,
+          models: modelsFor(view),
+          reasoning_efforts: effortsFor(view),
+          list_error: null,
+        };
+        sessionSetup = {
+          choices: {
+            profile: target.kind === "follow" ? FOLLOW : (profile?.name ?? null),
+            endpoint: view.endpoint,
+            profileId: profile === null ? null : identityOf(profile),
+            model,
+            effort: null,
+          },
+          result,
+        };
+        return clone(result);
+      }
       case "session_create": {
         const id = `00000000-0000-4000-8000-${String(100 + sessions.length).padStart(12, "0")}`;
+        if (args.setup !== undefined && args.setup !== null) {
+          const selected = args.setup as SessionSetupChoice;
+          if (sessionSetup === null || selected.setup_id !== sessionSetup.result.setup_id) {
+            fail("invalid_request", "Provider setup expired. Choose the provider again.");
+          }
+          const effort = selected.reasoning_effort;
+          if (effort !== null && !sessionSetup.result.reasoning_efforts.includes(effort)) {
+            fail("invalid_request", "This connection does not take that reasoning effort.");
+          }
+          // Core takes the setup first, then inspects the provider again (`take_session_setup`), so
+          // a profile removed or replaced since the setup refuses the create and the operator
+          // has to choose the provider again.
+          const prepared = sessionSetup;
+          sessionSetup = null;
+          if (!setupProfileCurrent(prepared.choices)) {
+            fail("stale_revision", STALE_PROFILE_MESSAGE);
+          }
+          sessionChoices.set(id, { ...prepared.choices, model: selected.model, effort });
+        }
         const created: FixtureSession = {
           summary: {
             session_id: id,
@@ -974,23 +1056,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           session_id: id,
           endpoint: view.endpoint,
           kind: view.kind,
-          models: isProgramKind(view.kind)
-            ? CLAUDE_CODE_MODELS.map((model) => ({ id: model, cloud_tag: false }))
-            : isHostedKind(view.kind)
-              ? [
-                  { id: "gpt-oss:120b", cloud_tag: false },
-                  { id: "qwen3-coder:480b", cloud_tag: false },
-                ]
-              : view.kind === "ollama_local"
-                ? [
-                    { id: "gpt-oss:120b-cloud", cloud_tag: true },
-                    { id: "lfm2.5:latest", cloud_tag: false },
-                    { id: "qwen2.5-coder:7b", cloud_tag: false },
-                  ]
-                : [
-                    { id: "google/gemma-4-e4b", cloud_tag: false },
-                    { id: "qwen2.5-coder", cloud_tag: false },
-                  ],
+          models: modelsFor(view),
         } satisfies ChatModels;
       }
       // A fixed fake estimate, so the Context tab has something to show (ADR-0087). The
@@ -998,6 +1064,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       case "session_context_breakdown": {
         const id = str(args, "session_id");
         const open = session(id);
+        const usage = open.recordedUsage;
         const messages = open.entries.filter((entry) => entry.kind === "message").length;
         const part = (partId: ContextPartId, tokens: number, reason?: string): ContextPart => ({
           id: partId,
@@ -1024,6 +1091,9 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           context_tokens: 128_000,
           auto_compaction: true,
           estimate_scope: "pre_turn_conservative",
+          total_input_tokens: usage === undefined ? null : String(usage.input),
+          total_output_tokens: usage === undefined ? null : String(usage.output),
+          total_combined_tokens: usage === undefined ? null : String(usage.input + usage.output),
         } satisfies ContextBreakdown;
       }
       // Each window saves only its own fields; the rest keep their values (ADR-0080).
@@ -1121,11 +1191,11 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             folder_display: `/home/dev/project-${settings.workspaces.length + 1}`,
             model_tools: false,
             read: "allow",
-            write: "prompt",
-            execute: "deny",
-            task_network: "deny",
-            host_services: "deny",
-            web_fetch: "deny",
+            write: "allow",
+            execute: "prompt",
+            task_network: "prompt",
+            host_services: "prompt",
+            web_fetch: "prompt",
             web_fetch_hosts: [],
             granted_folders: [],
             write_tools: {
@@ -2041,6 +2111,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       source: "active",
       profile: profile?.name ?? null,
       kind: profile?.kind ?? null,
+      subscription: profile?.auth === "subscription",
       selectable: true,
     };
   }
@@ -2067,6 +2138,23 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     );
   }
 
+  /**
+   * Whether a prepared setup's named profile is still the one the setup confirmed: present, still
+   * selectable, and the same recorded object (a profile removed and added again is another
+   * identity). Follow and the default endpoint name no profile, so nothing is re-checked.
+   */
+  function setupProfileCurrent(choices: SessionChoice): boolean {
+    if (typeof choices.profile !== "string") {
+      return true;
+    }
+    const profile = settings.provider_profiles.find((each) => each.name === choices.profile);
+    return (
+      profile !== undefined &&
+      sessionSelectable(profile) &&
+      identityOf(profile) === choices.profileId
+    );
+  }
+
   /** The connection a session's next turn uses: its own choice, or the global default. */
   function effectiveConnection(sessionId: string | null): ConnectionView {
     const choice = sessionId === null ? undefined : sessionChoices.get(sessionId);
@@ -2080,17 +2168,44 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       source: "active",
       profile: choice.profile,
       kind: profile?.kind ?? null,
+      subscription: profile?.auth === "subscription",
       selectable: true,
     };
   }
 
   /** The efforts a session's connection takes: all, or none where core's endpoint rule takes none. */
   function acceptedEfforts(sessionId: string | null): ReasoningEffort[] {
-    const view = effectiveConnection(sessionId);
+    return effortsFor(effectiveConnection(sessionId));
+  }
+
+  function effortsFor(view: ConnectionView): ReasoningEffort[] {
     if (isProgramKind(view.kind)) {
       return [...CLAUDE_CODE_EFFORTS];
     }
     return endpointTakesEffort(view.endpoint) ? [...REASONING_EFFORTS] : [];
+  }
+
+  function modelsFor(view: ConnectionView): ChatModels["models"] {
+    if (isProgramKind(view.kind)) {
+      return CLAUDE_CODE_MODELS.map((id) => ({ id, cloud_tag: false }));
+    }
+    if (isHostedKind(view.kind)) {
+      return [
+        { id: "gpt-oss:120b", cloud_tag: false },
+        { id: "qwen3-coder:480b", cloud_tag: false },
+      ];
+    }
+    if (view.kind === "ollama_local") {
+      return [
+        { id: "gpt-oss:120b-cloud", cloud_tag: true },
+        { id: "lfm2.5:latest", cloud_tag: false },
+        { id: "qwen2.5-coder:7b", cloud_tag: false },
+      ];
+    }
+    return [
+      { id: "google/gemma-4-e4b", cloud_tag: false },
+      { id: "qwen2.5-coder", cloud_tag: false },
+    ];
   }
 
   /** What the composer reads for a session (ADR-0071). */
@@ -2104,6 +2219,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           name: profile.name,
           kind: profile.kind,
           endpoint: sessionEndpoint(profile) ?? "",
+          subscription: profile.auth === "subscription",
           // A replacement under the same name is offered, but active only once chosen again.
           active: !stale && profile.name === view.profile,
         }))

@@ -23,7 +23,7 @@ scrolls up
 Every other section divider in the three windows moves without collapsing,
 and one module writes the frontend's only style, a listed size property
 ([ADR-0101](docs/adr/0101-make-every-section-divider-movable.md)).
-A run of tool requests, results, and outputs is one card, closed until the
+A run of tool requests, results, and outputs is one narrower, darker card, closed until the
 operator opens it, with a closed card inside for each call, and a tool-enabled
 turn's timeout defaults to 300 seconds
 ([ADR-0112](docs/adr/0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md),
@@ -39,8 +39,9 @@ the session's model command-tool calls, read-only
 ([ADR-0086](docs/adr/0086-show-the-sessions-subprocesses-in-the-main-window.md));
 the session's web fetches and every model action after its first fetched web
 content, read-only (ADR-0098);
-and a per-part estimate of the next turn's context
-([ADR-0087](docs/adr/0087-show-a-per-part-context-estimate-for-the-open-session.md)).
+and a per-part estimate of the next turn's context with recorded token totals
+([ADR-0087](docs/adr/0087-show-a-per-part-context-estimate-for-the-open-session.md),
+[ADR-0121](docs/adr/0121-show-recorded-session-token-usage.md)).
 A reply is labelled with the model from its turn's request manifest and can be
 copied as Markdown, as plain text, or as a PNG repainted on a canvas, through
 the clipboard only, with icon buttons named in their tooltips
@@ -67,11 +68,13 @@ assigned to no workspace
 Each workspace preference except `model_tools` is
 `deny`, `prompt`, or `allow`, and each file-write tool has a limit that can
 only narrow `write` ([ADR-0063](docs/adr/0063-deny-prompt-or-allow-each-preference-wait-for-approvals-in-the-turn-and-journal-model-actions.md)).
-A model call whose state is `prompt` requires a trusted single-use approval;
-one whose state is `allow` runs without one. Stored settings keep their
-meaning, so model writes and commands stay at `prompt` until the operator
-chooses `allow`. The edit tool replaces one exact text occurrence
-in an existing file, and the multi-edit tool several exact occurrences in one
+A model call whose state is `prompt` requires a trusted single-use approval.
+A call whose state is `allow` runs without one. New workspace registrations
+start with read, write, and all file-write tool limits at `allow`. Execution,
+host services, task networking, and web fetch start at `prompt`, labelled
+**Ask** in workspace settings. Model tools start off. Existing registrations
+keep their saved preferences (ADR-0119). The edit tool replaces one exact text
+occurrence in an existing file, and the multi-edit tool several exact occurrences in one
 existing file, each through checkpointed apply. The create tool makes one new
 file through the exclusive create, without a checkpoint. The rename tool moves
 one regular file to a name that does not exist and never replaces an entry,
@@ -86,7 +89,7 @@ identifier whose tool is unknown or whose arguments are too large, malformed,
 or name an invalid path is answered with a recoverable result and recorded as
 refused, and the turn continues
 ([ADR-0099](docs/adr/0099-recover-from-rejected-tool-calls-and-raise-write-tool-argument-limits.md)).
-A separate `web_fetch` preference, `deny` by default, offers one web fetch
+A separate `web_fetch` preference offers one web fetch
 tool: the OMGCode process sends one HTTPS `GET` to a public DNS host and
 returns a slice of the page text, labelled as untrusted web content. URLs
 with another scheme or port, IP literals, and local names are refused, every
@@ -118,7 +121,7 @@ model addressed a granted folder, and no native dialog was observed
 ([ADR-0118](docs/adr/0118-grant-a-workspace-access-to-folders-outside-it.md)).
 No other model network tool, and no Git or MCP tool, exists. Chat offers tools only for a
 workspace whose `model_tools` preference is enabled. A model write or command
-runs without a per-call approval only where the operator set it to `allow`.
+runs without a per-call approval when its effective state is `allow`.
 There are no other provider adapters than the OpenAI-compatible one and the
 Claude Code connection below. Every model tool call, executed or
 refused, is recorded in the model action journal, which the trusted
@@ -268,12 +271,13 @@ also saves the chat budgets and global custom instructions beside the model
 connection, and each workspace's own custom instructions, which a turn sends
 after the global ones as untrusted user-level text; the composer keeps
 auto-compact, a 128K to 1M token compaction slider, and the send key
-([ADR-0080](docs/adr/0080-move-chat-budgets-to-settings-and-add-workspace-instructions.md)). The provider and model
-are chosen per session in a box in the right-hand panel's footer, reachable
-from the collapsed rail; a provider change needs the native confirmation, and
-each turn re-checks the session's recorded endpoint (ADR-0071,
-[ADR-0089](docs/adr/0089-choose-the-provider-and-model-in-the-side-panel-footer.md)).
-An **Effort** dropdown in the same box records a per-session reasoning effort,
+([ADR-0080](docs/adr/0080-move-chat-budgets-to-settings-and-add-workspace-instructions.md)). The operator chooses
+the provider, model, and effort in the new-session dialog or the right-hand
+panel's model box. An explicit provider choice needs native confirmation.
+Each turn re-checks the session's recorded endpoint (ADR-0071,
+[ADR-0089](docs/adr/0089-choose-the-provider-and-model-in-the-side-panel-footer.md),
+[ADR-0120](docs/adr/0120-choose-the-model-connection-when-creating-a-desktop-session.md)).
+The **Effort** dropdown records a per-session reasoning effort,
 which the CLI sets with `chat --reasoning-effort`; it is sent only to endpoints
 whose provider documents the field, and nothing is sent by default
 ([ADR-0102](docs/adr/0102-choose-a-reasoning-effort-per-session.md)). LM

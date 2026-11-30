@@ -18,7 +18,8 @@
 //! `HEAD` for display only.
 
 use omgcode_core::control::{
-    ContainerGrantAccess, ContainerGrantState, ControlStore, ProfilePlatform, ProviderKind,
+    ContainerGrantAccess, ContainerGrantState, ControlStore, ProfilePlatform, ProviderAuth,
+    ProviderKind,
 };
 use omgcode_core::git_head::{WorkspaceHead, workspace_head};
 use omgcode_core::git_status::{
@@ -413,6 +414,7 @@ impl DesktopService {
                         source: ConnectionSourceView::Active,
                         profile: None,
                         kind: None,
+                        subscription: false,
                         selectable: true,
                     },
                     ConnectionOrigin::Session,
@@ -426,16 +428,19 @@ impl DesktopService {
                     let holds = store.as_ref().is_some_and(|store| {
                         recorded_choice_holds(store, name, endpoint, *profile_id)
                     });
-                    let kind = store
+                    let profile = store
                         .as_ref()
                         .and_then(|store| store.provider_profile(name))
-                        .map(|status| status.profile().kind().as_str());
+                        .map(|status| status.profile());
                     (
                         ConnectionView {
                             endpoint: display_safe_line(endpoint),
                             source: ConnectionSourceView::Active,
                             profile: Some(display_safe_line(name)),
-                            kind,
+                            kind: profile.map(|profile| profile.kind().as_str()),
+                            subscription: profile.is_some_and(|profile| {
+                                profile.auth() == ProviderAuth::Subscription
+                            }),
                             selectable: true,
                         },
                         ConnectionOrigin::Session,
@@ -462,6 +467,7 @@ impl DesktopService {
                         name: display_safe_line(profile.name()),
                         kind: profile.kind().as_str(),
                         endpoint: display_safe_line(&endpoint),
+                        subscription: profile.auth() == ProviderAuth::Subscription,
                         active: !stale
                             && connection.profile.as_deref()
                                 == Some(display_safe_line(profile.name()).as_str()),
@@ -609,15 +615,20 @@ fn claude_code_view(store: &ControlStore, name: &str) -> Option<ClaudeCodeView> 
 
 /// The connection the next turn uses. The active connection is read from
 /// `store`, the store the caller holds; with no store, none is active.
-fn connection_view(inner: &Inner, store: Option<&ControlStore>) -> ConnectionView {
-    let launch = |source, profile: Option<&String>| ConnectionView {
-        endpoint: display_safe_line(&inner.endpoint),
-        source,
-        profile: profile.map(|name| display_safe_line(name)),
-        kind: profile
+pub(super) fn connection_view(inner: &Inner, store: Option<&ControlStore>) -> ConnectionView {
+    let launch = |source, name: Option<&String>| {
+        let profile = name
             .and_then(|name| store?.provider_profile(name))
-            .map(|status| status.profile().kind().as_str()),
-        selectable: false,
+            .map(|status| status.profile());
+        ConnectionView {
+            endpoint: display_safe_line(&inner.endpoint),
+            source,
+            profile: name.map(|name| display_safe_line(name)),
+            kind: profile.map(|profile| profile.kind().as_str()),
+            subscription: profile
+                .is_some_and(|profile| profile.auth() == ProviderAuth::Subscription),
+            selectable: false,
+        }
     };
     match &inner.token {
         TokenResolver::Source(TokenSource::Environment) => {
@@ -640,6 +651,8 @@ fn connection_view(inner: &Inner, store: Option<&ControlStore>) -> ConnectionVie
                 source: ConnectionSourceView::Active,
                 profile: active.map(|profile| display_safe_line(profile.name())),
                 kind: active.map(|profile| profile.kind().as_str()),
+                subscription: active
+                    .is_some_and(|profile| profile.auth() == ProviderAuth::Subscription),
                 selectable: true,
             }
         }

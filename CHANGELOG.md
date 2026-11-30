@@ -6,6 +6,22 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- New workspace registrations allow reads, writes, and all file-write tool
+  limits. Execution, host services, task networking, and web fetch start at
+  **Ask**. Model tools start off. Existing workspaces retain their saved
+  preferences (ADR-0119).
+- Workspace settings use consistent rows and expandable help, with one
+  toolchain root per line. **Host services** precedes **Task network**. The
+  permissions controls label `prompt` as **Ask**.
+- Tool-call groups use narrower, darker cards. Chat dividers are subtler.
+- The development mock backend re-checks a named provider profile when a
+  session is created or a setup is refreshed, as core's `take_session_setup`
+  does. A profile removed, added again under the same name, or no longer
+  selectable since the setup is refused with `stale_revision`, and creating
+  consumes the setup. Mock-only; no shipped behaviour changes. New tests cover
+  the mock's session setup and creation, the **New session** dialog's refresh,
+  failure, and cancel paths, and the Context tab's totals.
+
 - Version 0.77.0 applies a workspace's preference changes in the `settings`
   window without a native confirmation (ADR-0115, amending ADR-0060 and
   ADR-0090). Raising a preference or a file-write tool limit used to show an
@@ -24,6 +40,12 @@ Changes are recorded here before a release version is assigned.
   now raise a workspace's preferences without a box; no injection test was run.
 
 ### Added
+
+- The **New session** dialog accepts a provider, model, and reasoning effort
+  with the title. Provider dropdowns use **Local**, **Subscription**, and
+  **Cloud API** groups, sorted by name within each group (ADR-0120).
+- The **Context** tab shows recorded session totals for input tokens, output
+  tokens, and both combined (ADR-0121).
 
 - Version 0.80.0 lets an operator grant a workspace folders outside it
   (ADR-0118, amending ADR-0063, ADR-0070, and ADR-0107). A granted folder

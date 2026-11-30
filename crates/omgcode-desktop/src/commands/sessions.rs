@@ -3,13 +3,15 @@
 
 use omgcode_app::desktop::{
     SearchRequest, SearchResult, SessionCreateRequest, SessionProcesses, SessionRequest,
-    SessionSummary, SessionTree, SessionWebAudit, TranscriptPage, TranscriptRequest, TreeRequest,
-    TreeSort, TreeView, WorkspaceEntriesRequest, WorkspaceList, WorkspaceListing,
+    SessionSetup, SessionSetupChoice, SessionSetupProvider, SessionSummary, SessionTree,
+    SessionWebAudit, TranscriptPage, TranscriptRequest, TreeRequest, TreeSort, TreeView,
+    WorkspaceEntriesRequest, WorkspaceList, WorkspaceListing,
 };
 use tauri::Webview;
 use uuid::Uuid;
 
 use super::{Service, blocking};
+use crate::dialogs::NativePrompt;
 use crate::error::CommandError;
 use crate::policy::{Command, authorize};
 
@@ -149,13 +151,35 @@ pub async fn session_create(
     state: Service<'_>,
     workspace_id: Uuid,
     title: String,
+    setup: Option<SessionSetupChoice>,
 ) -> Result<SessionSummary, CommandError> {
     authorize(Command::SessionCreate, webview.label())?;
     let request = SessionCreateRequest {
         workspace_id,
         title,
+        setup,
     };
     blocking(&state, move |service| service.session_create(request)).await
+}
+
+/// `main` only. Confirm a chosen provider and read its models for a new
+/// session. No session is created.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's settings or confirmation error.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn session_setup(
+    webview: Webview,
+    state: Service<'_>,
+    provider: SessionSetupProvider,
+) -> Result<SessionSetup, CommandError> {
+    authorize(Command::SessionSetup, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    blocking(&state, move |service| {
+        service.session_setup(provider, &prompt)
+    })
+    .await
 }
 
 /// `main` only. Lists one directory of the open session's registered workspace:

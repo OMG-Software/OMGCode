@@ -51,10 +51,12 @@ authorization. See
   webview is still web content, not a trusted computing base.
 - Resolve the provider endpoint and read the provider token outside the
   webview. A `main` webview request cannot supply either. The `settings`
-  window, and the `main` window's model box (ADR-0089), may request the active
-  connection by profile name only, among recorded local profiles with an
-  endpoint; Rust records it only after a native confirmation that names the
-  provider and endpoint, and a launch argument fixes it instead. The `settings` window may
+  window and the `main` window's model box and new-session dialog may request
+  an eligible recorded connection by profile name. Rust resolves the choice
+  and confirms the provider and endpoint in a native dialog. The new-session
+  command holds one prepared choice for up to ten minutes. Creation rechecks
+  and consumes it (ADR-0120). A launch argument can fix the connection and
+  disable provider selection. The `settings` window may
   supply a loopback endpoint for a new local profile without a credential,
   or an HTTPS endpoint for an `openai_compatible` profile with a write-only
   API key (ADR-0092), and core validates it. Refuse a `main` request whose endpoint differs from

@@ -107,11 +107,13 @@ impl Fixture {
                     content: String::new(),
                     tool_calls: calls,
                     finish_reason: "tool_calls".to_owned(),
+                    usage: None,
                 }),
                 Ok(ToolModelReply {
                     content: "reported".to_owned(),
                     tool_calls: Vec::new(),
                     finish_reason: "stop".to_owned(),
+                    usage: None,
                 }),
             ]),
         };

@@ -45,6 +45,7 @@ export interface FixtureSession {
   summary: SessionSummary;
   entries: TranscriptEntry[];
   incomplete_tail: boolean;
+  recordedUsage?: { input: number; output: number };
 }
 
 function sid(n: number): string {
@@ -262,7 +263,10 @@ export function buildFixtures(base: number): {
   const small = (text: string, open = false): TranscriptEntry[] =>
     shortTranscript(base, text, open);
   const sessions: FixtureSession[] = [
-    make(1, "Refactor the session index", 3, {}, full),
+    {
+      ...make(1, "Refactor the session index", 3, {}, full),
+      recordedUsage: { input: 18_642, output: 2_386 },
+    },
     make(2, "Fix a flaky CI test", 1, { status: "running" }, small("Why does the test flake?")),
     make(
       3,

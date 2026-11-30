@@ -417,7 +417,7 @@ fn too_many_blocks_are_refused() {
 
 #[test]
 fn a_success_result_is_parsed() {
-    let line = r#"{"type":"result","subtype":"success","is_error":false,"result":"final text","num_turns":2,"terminal_reason":"completed","stop_reason":"end_turn","permission_denials":[]}"#;
+    let line = r#"{"type":"result","subtype":"success","is_error":false,"result":"final text","num_turns":2,"terminal_reason":"completed","stop_reason":"end_turn","permission_denials":[],"usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":50,"output_tokens":25}}"#;
     assert_eq!(
         event(line),
         StreamEvent::Result(ResultReport {
@@ -426,6 +426,11 @@ fn a_success_result_is_parsed() {
             result: Some("final text".into()),
             terminal_reason: Some("completed".into()),
             stop_reason: Some("end_turn".into()),
+            usage: Some(Usage {
+                prompt_tokens: Some(160),
+                completion_tokens: Some(25),
+                total_tokens: Some(185),
+            }),
         })
     );
 }
@@ -440,6 +445,7 @@ fn a_failed_sign_in_result_is_an_error_despite_its_success_subtype() {
     assert!(report.is_error);
     assert_eq!(report.terminal_reason.as_deref(), Some("api_error"));
     assert_eq!(report.stop_reason, None);
+    assert_eq!(report.usage, None);
 }
 
 #[test]

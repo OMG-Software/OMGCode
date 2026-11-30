@@ -2,6 +2,7 @@ import { button, el, replaceChildren } from "../dom";
 import { utf8Length } from "../format";
 import type { ChatBudgets, ChatDefaultsView, WorkspaceSettingsView } from "../ipc/types";
 import type { ChatDraft, SectionContext } from "./context";
+import { settingInfo } from "./parts";
 
 /** What the chat defaults block says about where its values apply (ADR-0080). */
 export const CHAT_DEFAULTS_HELP =
@@ -229,14 +230,18 @@ export function workspaceInstructionsBlock(
   return el(
     "div",
     { class: "workspace-instructions" },
-    labelled("Custom instructions", box.id, box),
-    saved === null ? el("p", { class: "notice", text: INSTRUCTIONS_UNREADABLE }) : null,
-    el(
-      "div",
-      { class: "row-actions" },
-      counter.element,
-      el("span", { class: "muted", text: WORKSPACE_INSTRUCTIONS_HELP }),
+    settingInfo(
+      "Custom instructions",
+      WORKSPACE_INSTRUCTIONS_HELP,
+      el("label", {
+        class: "perm-label",
+        text: "Custom instructions",
+        attrs: { for: box.id },
+      }),
     ),
+    box,
+    saved === null ? el("p", { class: "notice", text: INSTRUCTIONS_UNREADABLE }) : null,
+    counter.element,
     problem,
     el("div", { class: "row-actions" }, save),
   );

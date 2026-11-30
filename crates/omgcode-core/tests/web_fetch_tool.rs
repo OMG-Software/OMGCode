@@ -446,6 +446,7 @@ fn tool_reply(calls: Vec<Value>) -> Result<ToolModelReply, ModelError> {
         content: String::new(),
         tool_calls: calls,
         finish_reason: "tool_calls".to_owned(),
+        usage: None,
     })
 }
 
@@ -454,6 +455,7 @@ fn text_reply(text: &str) -> Result<ToolModelReply, ModelError> {
         content: text.to_owned(),
         tool_calls: Vec::new(),
         finish_reason: "stop".to_owned(),
+        usage: None,
     })
 }
 

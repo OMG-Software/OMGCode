@@ -172,9 +172,7 @@ const fn deny() -> Access {
 }
 
 impl Default for PermissionSet {
-    /// Allow reads and prompt for writes, as before three-state preferences.
-    /// Process execution, task networking, model tools, and host services stay
-    /// off until configured.
+    /// Use the conservative policy also recorded in older workspace registrations.
     fn default() -> Self {
         Self {
             read: Access::Allow,
@@ -190,6 +188,21 @@ impl Default for PermissionSet {
 }
 
 impl PermissionSet {
+    /// Initial preferences for a newly registered workspace.
+    /// Model tools still require the operator to enable them separately.
+    pub fn new_workspace() -> Self {
+        Self {
+            read: Access::Allow,
+            write: Access::Allow,
+            execute: Access::Prompt,
+            task_network: Access::Prompt,
+            model_tools: false,
+            host_services: Access::Prompt,
+            web_fetch: Access::Prompt,
+            write_tools: WriteToolAccess::default(),
+        }
+    }
+
     /// Return the configured state for `operation`.
     pub const fn access(self, operation: Operation) -> Access {
         match operation {

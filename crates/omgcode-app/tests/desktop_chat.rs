@@ -7,7 +7,7 @@ use omgcode_app::desktop::{
     ChatEvent, ChatState, ChatStatus, DesktopError, DesktopService, PreferencesSource,
     SessionStatus, ToolsMode,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod common;
@@ -42,6 +42,25 @@ fn status(service: &DesktopService, session: Uuid) -> ChatStatus {
     service
         .chat_status(wire(session_request(session)))
         .expect("status")
+}
+
+fn with_usage(mut reply: Value, input: u64, output: u64) -> Value {
+    reply["usage"] = json!({"prompt_tokens": input, "completion_tokens": output});
+    reply
+}
+
+fn assert_usage(service: &DesktopService, session: Uuid, expected: [&str; 3]) {
+    let report = service
+        .session_context_breakdown(wire(session_request(session)))
+        .expect("context report");
+    assert_eq!(
+        [
+            report.total_input_tokens.as_deref(),
+            report.total_output_tokens.as_deref(),
+            report.total_combined_tokens.as_deref(),
+        ],
+        expected.map(Some)
+    );
 }
 
 fn texts(service: &DesktopService, session: Uuid) -> Vec<(String, String)> {
@@ -88,7 +107,10 @@ struct Started {
 
 #[test]
 fn a_text_only_turn_runs_in_the_background_and_completes_with_its_outcome() {
-    let started = started(text_only(), vec![Step::reply(text("pong"))]);
+    let started = started(
+        text_only(),
+        vec![Step::reply(with_usage(text("pong"), 8, 2))],
+    );
     let service = &started.service;
     let session = new_session(service, &started.workspace, "Chat");
 
@@ -112,6 +134,7 @@ fn a_text_only_turn_runs_in_the_background_and_completes_with_its_outcome() {
     assert!(done.error.is_none());
     // Reading the result again returns the same one until the next send.
     assert_eq!(status(service, session).state, ChatState::Completed);
+    assert_usage(service, session, ["8", "2", "10"]);
 
     assert_eq!(
         texts(service, session),
@@ -136,12 +159,12 @@ fn a_tool_turn_reports_rounds_and_tool_calls() {
     let started = started(
         read_tools(),
         vec![
-            Step::reply(tool_call(
-                "call-1",
-                "workspace_list_directory",
-                &json!({"path": ""}),
+            Step::reply(with_usage(
+                tool_call("call-1", "workspace_list_directory", &json!({"path": ""})),
+                10,
+                2,
             )),
-            Step::reply(text("listed")),
+            Step::reply(with_usage(text("listed"), 24, 3)),
         ],
     );
     let service = &started.service;
@@ -161,6 +184,7 @@ fn a_tool_turn_reports_rounds_and_tool_calls() {
     assert_eq!(outcome.tools_mode, ToolsMode::Enabled);
     assert_eq!(outcome.tools_disabled_reason, None);
     assert_eq!((outcome.rounds, outcome.tool_calls), (2, 1));
+    assert_usage(service, session, ["34", "5", "39"]);
     assert_eq!(started.server.finish(), 2);
 }
 

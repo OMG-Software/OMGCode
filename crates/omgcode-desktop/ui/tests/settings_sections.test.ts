@@ -30,6 +30,7 @@ import {
   ALL_TOOLS_LABEL,
   PACKAGE_CACHE_HELP,
   PERMISSION_LABELS,
+  WRITE_TOOL_LABELS,
 } from "../src/settings/workspaces_section";
 import {
   buttonByLabel,
@@ -436,9 +437,12 @@ describe("workspaces in the navigation", () => {
     expect(root.querySelector(".empty")?.textContent).toBe("No workspace is registered.");
   });
 
-  it("explains the package cache in one line under its row", async () => {
+  it("explains the package cache when requested", async () => {
     await start(() => overview());
-    const help = root.querySelector(".package-cache .perm-help");
+    const help = root.querySelector<HTMLElement>(".package-cache .perm-help");
+    expect(help?.hidden).toBe(true);
+    buttonByLabel(root, "About Package cache").click();
+    expect(help?.hidden).toBe(false);
     expect(help?.textContent).toBe(PACKAGE_CACHE_HELP);
     expect(help?.textContent).toContain("omgcode packages fetch");
     expect(help?.textContent).toContain("read-only");
@@ -504,19 +508,55 @@ describe("permission controls", () => {
     expect(ipc.callsTo("settings_set_permissions")).toHaveLength(0);
   });
 
-  it("name the permission and mark Deny, Prompt, Allow by data-value", async () => {
+  it("shows the workspace permission groups in order", async () => {
     await start(() => overview());
-    for (const label of ["Read", "Write", "Execute", "Task network", "Host services"]) {
-      const group = root.querySelector(`[role=radiogroup][aria-label="${label}"]`);
-      expect(group, label).not.toBeNull();
-      expect(group?.classList.contains("access")).toBe(true);
+    const groups = Array.from(root.querySelectorAll(".workspace-block > .perm-row > .access"));
+    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
+      "Read",
+      "Write",
+      "Execute",
+      "Host services",
+      "Task network",
+      "Web fetch",
+    ]);
+  });
+
+  it("expands and closes a setting's own help without changing settings", async () => {
+    await start(() => overview());
+    const details = root.querySelector<HTMLDetailsElement>("details.tool-limits");
+    if (details) details.open = true;
+    const before = ipc.calls.length;
+    const labels = [
+      "Model tools",
+      ...PERMISSION_LABELS.map(([, label]) => label),
+      ...WRITE_TOOL_LABELS.map(([, label]) => label),
+      "Set all file-write tools",
+      "Toolchain profiles",
+      "Allowed web hosts",
+      "Granted folders",
+      "Package cache",
+      "Custom instructions",
+      "Remove workspace",
+    ];
+    for (const label of labels) {
+      const toggle = buttonByLabel(root, `About ${label}`);
+      const help = toggle.closest(".setting-description")?.querySelector<HTMLElement>(".perm-help");
+      expect(help?.hidden, label).toBe(true);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      toggle.click();
+      expect(help?.hidden, label).toBe(false);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      toggle.click();
+      expect(help?.hidden, label).toBe(true);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
     }
+    expect(ipc.calls).toHaveLength(before);
   });
 
   it("show a muted note beside a tool wider than Write", async () => {
     await start(() => overview());
     const notes = Array.from(root.querySelectorAll(".perm-note")).map((n) => n.textContent);
-    expect(notes).toEqual(Array(6).fill("Limited by Write: Prompt"));
+    expect(notes).toEqual(Array(6).fill("Limited by Write: Ask"));
 
     await start(() =>
       overview({
@@ -1433,7 +1473,7 @@ describe("toolchain profiles on the workspace page (ADR-0107)", () => {
   }
 
   const RECORDED = [
-    toolchain("rust", "linux"),
+    { ...toolchain("rust", "linux"), read_only_roots: ["/opt/rust", "/usr/lib/llvm"] },
     toolchain("go", "linux"),
     toolchain("msvc", "windows"),
   ];
@@ -1464,7 +1504,32 @@ describe("toolchain profiles on the workspace page (ADR-0107)", () => {
     expect(profileSwitch("go")?.checked).toBe(false);
     // A Windows profile cannot run here, so it is not offered.
     expect(profileSwitch("msvc")).toBeNull();
-    expect(root.querySelector(".workspace-profile")?.textContent).toContain("/opt/rust");
+    const toggle = buttonByLabel(root, "About rust");
+    const help = toggle.closest(".workspace-profile")?.querySelector<HTMLElement>(".perm-help");
+    expect(help?.hidden).toBe(true);
+    toggle.click();
+    expect(help?.hidden).toBe(false);
+    expect(
+      Array.from(help?.querySelectorAll("dt, dd") ?? [], (entry) => entry.textContent),
+    ).toEqual(["Read-only roots", "/opt/rust\n/usr/lib/llvm", "PATH entries", "/opt/rust/bin"]);
+    expect(profileSwitch("rust")?.checked).toBe(true);
+    expect(ipc.callsTo("settings_assign_toolchain_profile")).toHaveLength(0);
+    expect(ipc.callsTo("settings_unassign_toolchain_profile")).toHaveLength(0);
+  });
+
+  it("says None for a profile that records no read-only root and no PATH entry", async () => {
+    await start(() =>
+      overview({
+        toolchain_profiles: [
+          { ...toolchain("bare", "linux"), read_only_roots: [], path_entries: [] },
+        ],
+      }),
+    );
+    buttonByLabel(root, "About bare").click();
+    const help = root.querySelector<HTMLElement>(".workspace-profile .perm-help");
+    expect(
+      Array.from(help?.querySelectorAll("dt, dd") ?? [], (entry) => entry.textContent),
+    ).toEqual(["Read-only roots", "None", "PATH entries", "None"]);
   });
 
   it("asks Rust to assign or unassign with the revision, the workspace, and the name only", async () => {

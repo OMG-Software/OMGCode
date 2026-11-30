@@ -354,6 +354,9 @@ fn refused_runs_record_nothing() {
     let scene = Scene::build(false, true);
     assert_success(&scene.add_profile("system", &[]));
     let echo = shell("echo refused");
+    scene.set_permission("--execute", "deny");
+    scene.set_permission("--task-network", "deny");
+    scene.set_permission("--host-services", "deny");
 
     let output = scene.run("system", &[], &echo);
     assert_error_code(&output, "run");

@@ -13,6 +13,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "session_interrupt",
     "workspace_list",
     "session_create",
+    "session_setup",
     "chat_defaults",
     "chat_send",
     "chat_status",

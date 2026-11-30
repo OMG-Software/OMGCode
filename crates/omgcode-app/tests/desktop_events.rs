@@ -150,6 +150,17 @@ fn status(service: &DesktopService, session: Uuid) -> ChatStatus {
         .expect("status")
 }
 
+fn with_sse_usage(body: String, input: u64, output: u64) -> String {
+    let event = json!({
+        "choices": [],
+        "usage": {"prompt_tokens": input, "completion_tokens": output}
+    });
+    body.replace(
+        "data: [DONE]\n\n",
+        &format!("data: {event}\n\ndata: [DONE]\n\n"),
+    )
+}
+
 #[test]
 fn a_streamed_turn_pushes_started_deltas_and_finished_and_status_is_settled() {
     // Given a subscriber and a model that streams three pieces.
@@ -203,12 +214,12 @@ fn a_streamed_tool_turn_announces_each_model_request() {
     let started = started(
         read_tools(),
         vec![
-            Step::stream(sse_tool_call(
-                "call-1",
-                "workspace_list_directory",
-                &json!({"path": ""}),
+            Step::stream(with_sse_usage(
+                sse_tool_call("call-1", "workspace_list_directory", &json!({"path": ""})),
+                10,
+                2,
             )),
-            Step::stream(sse_text(&["listed"])),
+            Step::stream(with_sse_usage(sse_text(&["listed"]), 24, 3)),
         ],
         no_token,
         true,
@@ -238,6 +249,13 @@ fn a_streamed_tool_turn_announces_each_model_request() {
         done.outcome.expect("outcome").tools_mode,
         ToolsMode::Enabled
     );
+    let context = started
+        .service
+        .session_context_breakdown(wire(session_request(session)))
+        .expect("context report");
+    assert_eq!(context.total_input_tokens.as_deref(), Some("34"));
+    assert_eq!(context.total_output_tokens.as_deref(), Some("5"));
+    assert_eq!(context.total_combined_tokens.as_deref(), Some("39"));
     assert_eq!(started.server.finish(), 2);
 }
 

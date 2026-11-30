@@ -707,6 +707,14 @@ fn a_non_streaming_call_reads_the_stream_and_returns_tool_calls() {
         .expect("reply");
     assert_eq!(reply.finish_reason, "tool_calls");
     assert_eq!(reply.tool_calls.len(), 1);
+    assert_eq!(
+        reply.usage,
+        Some(Usage {
+            prompt_tokens: Some(21),
+            completion_tokens: Some(5),
+            total_tokens: Some(26),
+        }),
+    );
     let request = server.join().expect("server");
     assert!(request.contains("\"type\":\"namespace\""), "{request}");
 }

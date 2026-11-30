@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::Path;
 
+use omgcode_core::provider::Usage;
 use omgcode_core::session::{MessageRole, RequestManifest, SessionError, SessionJournal};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -31,6 +33,67 @@ fn manifest() -> RequestManifest {
         tools: None,
         skills: Vec::new(),
         reasoning_effort: None,
+    }
+}
+
+#[test]
+fn usage_survives_a_failed_turn_and_replay_requires_bounded_v3_decimal_counts() {
+    let (_temp, root, workspace) = setup();
+    let mut journal = create(&root, &workspace);
+    let path = journal.path().to_path_buf();
+    let turn = journal.start_turn().expect("start");
+    for _ in 0..2 {
+        journal
+            .note_turn_usage(
+                turn,
+                Some(&Usage {
+                    prompt_tokens: Some(u64::MAX),
+                    completion_tokens: Some(0),
+                    total_tokens: None,
+                }),
+            )
+            .expect("usage");
+    }
+    assert_eq!(journal.recorded_token_usage().input, None);
+    journal
+        .fail_turn(turn, &"\\".repeat(128))
+        .expect("terminal event fits the reserve");
+    drop(journal);
+
+    let reopened = SessionJournal::open(&path).expect("replay");
+    assert_eq!(
+        reopened.recorded_token_usage().input,
+        Some(2 * u128::from(u64::MAX))
+    );
+    assert_eq!(reopened.recorded_token_usage().output, Some(0));
+    drop(reopened);
+    let content = fs::read_to_string(&path).expect("journal");
+    let original: Vec<Value> = content
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("event JSON"))
+        .collect();
+
+    for (version, value) in [
+        (2, json!("1")),
+        (2, Value::Null),
+        (3, json!("01")),
+        (3, json!(1)),
+        (3, json!(u128::MAX.to_string())),
+    ] {
+        let mut events = original.clone();
+        for event in &mut events {
+            event["schema_version"] = json!(version);
+        }
+        events.last_mut().expect("terminal event")["payload"]["prompt_tokens"] = value;
+        let lines = events
+            .into_iter()
+            .map(|event| format!("{event}\n"))
+            .collect::<String>();
+        fs::write(&path, lines).expect("update private fixture");
+        assert!(matches!(
+            SessionJournal::open(&path),
+            Err(SessionError::InvalidJournal(_))
+        ));
     }
 }
 

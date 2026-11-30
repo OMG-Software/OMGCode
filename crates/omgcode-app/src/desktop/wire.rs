@@ -98,6 +98,58 @@ pub struct SessionCreateRequest {
     pub workspace_id: Uuid,
     /// The new session's title; core validates it.
     pub title: String,
+    /// Initial provider, model, and effort from the new-session dialog.
+    pub setup: Option<SessionSetupChoice>,
+}
+
+/// The provider the new-session dialog is asking to use.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SessionSetupProvider {
+    /// Follow the global choice, or use the provider fixed at launch.
+    Follow,
+    /// Select and pin the built-in default endpoint.
+    Default,
+    /// Select and pin a registered profile.
+    Profile {
+        /// The recorded profile name.
+        name: String,
+    },
+    /// Read models again for a provider this dialog already confirmed.
+    Refresh {
+        /// The current prepared provider's identifier.
+        setup_id: Uuid,
+    },
+}
+
+/// A new session's settings. The token is valid only for the provider setup
+/// Rust prepared for this dialog.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SessionSetupChoice {
+    /// Opaque, single-use identifier from the provider setup.
+    pub setup_id: Uuid,
+    /// The exact model the dialog selected, or an empty string.
+    pub model: String,
+    /// The choice to send to the provider, if any.
+    pub reasoning_effort: Option<ReasoningEffort>,
+}
+
+/// A provider that has passed native setup, and its model and effort options.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SessionSetup {
+    /// The setup identifier to submit with session creation.
+    pub setup_id: Uuid,
+    /// The resolved provider's display information.
+    pub connection: ConnectionView,
+    /// The model preference when the session follows the current provider.
+    pub model: String,
+    /// The models the connection reported, or an empty list on failure.
+    pub models: Vec<ModelChoice>,
+    /// The effort choices supported by this provider.
+    pub reasoning_efforts: Vec<ReasoningEffort>,
+    /// The model list error, when one occurred. Session creation remains possible.
+    pub list_error: Option<String>,
 }
 
 /// Chat settings as the interface sends and receives them.
@@ -1088,6 +1140,8 @@ pub struct ConnectionView {
     pub profile: Option<String>,
     /// That profile's provider kind, as the CLI names it, or `null`.
     pub kind: Option<&'static str>,
+    /// Whether the profile uses subscription sign-in.
+    pub subscription: bool,
     /// Whether the connection can be chosen: only when no launch argument
     /// fixed it.
     pub selectable: bool,
@@ -1288,6 +1342,8 @@ pub struct ConnectionChoice {
     pub kind: &'static str,
     /// The recorded endpoint.
     pub endpoint: String,
+    /// Whether the profile uses subscription sign-in.
+    pub subscription: bool,
     /// Whether it is the session's current connection.
     pub active: bool,
 }
@@ -1400,6 +1456,13 @@ pub struct ContextBreakdown {
     pub auto_compaction: bool,
     /// A fixed label of what the estimate covers.
     pub estimate_scope: &'static str,
+    /// Provider-reported tokens recorded in the session, as decimal strings to
+    /// preserve precision at the webview boundary. Missing counts are null.
+    pub total_input_tokens: Option<String>,
+    /// Provider-reported output tokens recorded in the session.
+    pub total_output_tokens: Option<String>,
+    /// The sum of the recorded input and output when both are available.
+    pub total_combined_tokens: Option<String>,
 }
 
 /// A workspace's Git branch, read from `HEAD` for display only.

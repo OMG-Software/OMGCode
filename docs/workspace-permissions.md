@@ -30,14 +30,14 @@ cannot set a development root, change permissions, or recreate a binding.
 
 Select an existing development root explicitly. Register an existing workspace
 beneath it, including the root itself. Each workspace gets a random UUIDv4.
-Since 0.43.0 each preference except `model_tools` is `deny`, `prompt`, or
-`allow`; see [deny, prompt, or allow](#deny-prompt-or-allow-adr-0063). A new
-workspace starts with `read` allow and `write` prompt; process execution, task
-network access, and host services are `deny`, and model tools are off. Provider
-connections remain separate from task networking. No operation class executes
-a tool by itself. The separate `model_tools` and `host_services` preferences
-are described under [model tools](#model-readlist-and-command-tools) and
-[host services](#host-services).
+Each preference except `model_tools` is `deny`, `prompt`, or `allow`. A new
+registration starts with file reads, writes, and all file-write tool limits at
+`allow`. Execution, host services, task networking, and web fetch start at
+`prompt`, labelled **Ask** in desktop workspace settings. Model tools start
+off. Existing workspace registrations keep their recorded preferences.
+Provider connections remain separate from task networking. See
+[permission states](#deny-prompt-or-allow-adr-0063) and
+[ADR-0119](adr/0119-set-default-permissions-for-new-workspaces.md).
 
 Registration stores the canonical native path, volume/filesystem ID, 128-bit
 file ID, and directory creation timestamp. Canonicalization resolves a trusted
@@ -473,9 +473,9 @@ and [ADR-0040](adr/0040-gate-the-model-command-tool-with-approvals-and-the-trust
 
 `workspace permissions <id> --revision <n> --task-network true` lets a
 trusted `run` of that workspace select outbound IP networking when the run
-also passes `--network`. Both are required; the preference alone changes
-nothing. It is off by default. Turning it off stops networked runs of the
-workspace. Model connections never use it. A networked Linux run can reach
+also passes `--network`. New workspaces start at `prompt`, which permits this
+explicit flag. Setting the preference to `deny` stops networked runs of the
+workspace. Model connections use their own settings. A networked Linux run can reach
 every destination, including loopback and the local network; see
 [network access](execution.md#network-access).
 
@@ -483,10 +483,10 @@ every destination, including loopback and the local network; see
 
 `workspace permissions <id> --revision <n> --host-services true` lets a
 trusted Linux `run` of that workspace select host-service Unix-socket access
-when the run also passes `--host-services`. Both are required. The preference
-is off by default and appends `permissions_changed` like the other flags. It is
-not an operation class, so `workspace check` does not mention it. Windows
-refuses host services at run time whatever the preference says.
+when the run also passes `--host-services`. New workspaces start at `prompt`,
+which permits this explicit flag. Changing the preference appends
+`permissions_changed`. Windows refuses host services at run time whatever the
+preference says. `workspace check` covers read, write, execute, and task networking.
 
 `workspace status` always reports `host_services`. Persisted settings omit the
 field while it is `false`, so settings that never enable it keep their exact
@@ -500,9 +500,9 @@ including the Docker daemon; see
 `workspace permissions <id> --revision <n> --web-fetch deny|prompt|allow`
 sets whether chat offers the model `web_fetch` tool, which sends one HTTPS
 `GET` to a public host from the OMGCode process and returns a slice of the
-page text. It is separate from `task_network`, which no model tool uses. It
-defaults to `deny`, needs `model_tools`, and does not depend on `read`,
-`write`, or `execute`. Stored settings omit it while it is `deny`, so they
+page text. It has its own preference and needs `model_tools`. New workspaces
+start at `prompt` and the tool asks for approval on every fetch. Stored
+settings omit the preference while it is `deny`, so older records
 keep their bytes; a build before 0.64.0 refuses a settings log that holds
 another state.
 
@@ -564,8 +564,9 @@ each hold one of three states. `model_tools` stays on or off.
 `--execute`, `--task-network`, and `--host-services` with `deny`, `prompt`, or
 `allow`. The earlier `true` and `false` are still accepted: `false` is `deny`,
 and `true` is `allow` for `--read` and `prompt` for the others, which is what
-`true` meant before. The desktop `settings` window shows a selector for each
-preference and confirms any change towards `allow` (ADR-0060).
+`true` meant before. The desktop `settings` window labels `prompt` as **Ask**.
+It applies workspace preference changes when the operator selects a state
+(ADR-0115).
 
 **Per-tool write limits.** `--edit-tool`, `--multi-edit-tool`, `--create-tool`,
 `--rename-tool`, `--delete-tool`, and `--create-directory-tool` set a limit for

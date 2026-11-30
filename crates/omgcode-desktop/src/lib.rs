@@ -186,6 +186,7 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::sessions::session_interrupt,
             commands::sessions::workspace_list,
             commands::sessions::session_create,
+            commands::sessions::session_setup,
             commands::chat::chat_defaults,
             commands::chat::chat_send,
             commands::chat::chat_status,

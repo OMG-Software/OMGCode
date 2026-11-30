@@ -183,7 +183,7 @@ fn unregistering_drops_every_setting_that_names_the_workspace_and_replays() {
         .register_workspace(&first_path, revision)
         .expect("registered again");
     assert_ne!(again.id(), first);
-    assert_eq!(again.permissions(), PermissionSet::default());
+    assert_eq!(again.permissions(), PermissionSet::new_workspace());
     assert!(reopened.workspace(first).is_none());
 }
 

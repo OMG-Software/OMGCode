@@ -105,33 +105,12 @@ impl DesktopService {
     pub fn chat_models(&self, request: SessionRequest) -> Result<ChatModels, DesktopError> {
         let inner = &self.inner;
         inner.resolve_path(request.session_id)?;
-        let SessionConnection {
-            connection,
-            kind,
-            claude_code,
-        } = inner.resolve_session(request.session_id)?;
-        let models = if claude_code.is_some() {
-            CLAUDE_CODE_MODELS
-                .iter()
-                .map(|alias| ModelChoice {
-                    id: (*alias).to_owned(),
-                    cloud_tag: false,
-                })
-                .collect()
-        } else {
-            list_connection_models(&connection)
-                .map_err(|error| DesktopError::from_app(&error))?
-                .into_iter()
-                .map(|model| ModelChoice {
-                    id: model.id,
-                    cloud_tag: model.cloud_tag,
-                })
-                .collect()
-        };
+        let resolved = inner.resolve_session(request.session_id)?;
+        let models = models_for_connection(&resolved)?;
         Ok(ChatModels {
             session_id: request.session_id,
-            endpoint: connection.endpoint,
-            kind: kind.map(ProviderKind::as_str),
+            endpoint: resolved.connection.endpoint,
+            kind: resolved.kind.map(ProviderKind::as_str),
             models,
         })
     }
@@ -459,6 +438,29 @@ impl DesktopService {
             turns.slot(session_id).map(|slot| &slot.state),
         ))
     }
+}
+
+/// Read a provider's model list, or offer the fixed aliases for Claude Code.
+pub(super) fn models_for_connection(
+    resolved: &SessionConnection,
+) -> Result<Vec<ModelChoice>, DesktopError> {
+    if resolved.claude_code.is_some() {
+        return Ok(CLAUDE_CODE_MODELS
+            .iter()
+            .map(|alias| ModelChoice {
+                id: (*alias).to_owned(),
+                cloud_tag: false,
+            })
+            .collect());
+    }
+    Ok(list_connection_models(&resolved.connection)
+        .map_err(|error| DesktopError::from_app(&error))?
+        .into_iter()
+        .map(|model| ModelChoice {
+            id: model.id,
+            cloud_tag: model.cloud_tag,
+        })
+        .collect())
 }
 
 /// Refuse early when a turn for the session runs or the running limit is hit.

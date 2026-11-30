@@ -2,7 +2,6 @@ import { button, el } from "../dom";
 import type {
   ClaudeCodeView,
   ConnectionView,
-  ProviderKind,
   ProviderProfileView,
   SettingsOverview,
 } from "../ipc/types";
@@ -17,6 +16,7 @@ import {
   NEW_CONNECTION_KINDS,
   PROVIDER_NAMES,
   providerName,
+  providerOptionGroups,
 } from "../providers";
 import { chatDefaultsBlock } from "./chat_section";
 import type { ConnectionDraft, SectionContext } from "./context";
@@ -45,7 +45,7 @@ function connectionSource(connection: ConnectionView): string {
 
 /** The dropdown label of one selectable profile: its provider, name, and endpoint. */
 export function choiceLabel(profile: ProviderProfileView): string {
-  return `${providerName(profile.kind)}: ${profile.name} (${profile.endpoint ?? "no endpoint"})`;
+  return `${providerName(profile.kind, profile.auth === "subscription")}: ${profile.name} (${profile.endpoint ?? "no endpoint"})`;
 }
 
 /**
@@ -60,12 +60,31 @@ function connectionPicker(
   const { connection } = overview;
   const picker = el("select", { attrs: { id: "provider-picker", "aria-label": "Model provider" } });
   const fixedAtLaunch = !connection.selectable;
-  const defaultLabel = fixedAtLaunch
-    ? `Set at launch (${connection.endpoint})`
-    : `LM Studio: default (${DEFAULT_ENDPOINTS.lm_studio})`;
-  picker.append(el("option", { text: defaultLabel, attrs: { value: DEFAULT_CHOICE } }));
-  for (const profile of overview.provider_profiles.filter((p) => p.selectable)) {
-    picker.append(el("option", { text: choiceLabel(profile), attrs: { value: profile.name } }));
+  if (fixedAtLaunch) {
+    picker.append(
+      el("option", {
+        text: `Set at launch (${connection.endpoint})`,
+        attrs: { value: DEFAULT_CHOICE },
+      }),
+    );
+  } else {
+    picker.append(
+      ...providerOptionGroups([
+        {
+          value: DEFAULT_CHOICE,
+          label: `LM Studio: default (${DEFAULT_ENDPOINTS.lm_studio})`,
+          kind: null,
+        },
+        ...overview.provider_profiles
+          .filter((profile) => profile.selectable)
+          .map((profile) => ({
+            value: profile.name,
+            label: choiceLabel(profile),
+            kind: profile.kind,
+            subscription: profile.auth === "subscription",
+          })),
+      ]),
+    );
   }
   const chosen = fixedAtLaunch ? null : connection.profile;
   picker.value = chosen ?? DEFAULT_CHOICE;
@@ -96,7 +115,7 @@ function activeConnection(ctx: SectionContext): HTMLElement {
     el("h3", { text: "Active connection" }),
     connectionPicker(overview, ctx),
     facts([
-      ["Provider", providerName(overview.connection.kind)],
+      ["Provider", providerName(overview.connection.kind, overview.connection.subscription)],
       ["Endpoint", overview.connection.endpoint],
       ["Source", connectionSource(overview.connection)],
     ]),
@@ -339,41 +358,6 @@ function profileRow(profile: ProviderProfileView, ctx: SectionContext): HTMLElem
 export const CHATGPT_NOTICE =
   "Chat turns go to OpenAI under your ChatGPT plan. A sign-in does not show that the plan will accept OMGCode's requests.";
 
-/**
- * Signs a new ChatGPT connection in (ADR-0093). Rust records an `openai` subscription profile
- * with the name, asks a system confirmation, and opens OpenAI's sign-in page in the browser; this
- * window never sees the address or a token.
- */
-function chatGptSignIn({ submit, actions }: SectionContext): HTMLElement {
-  const name = el("input", {
-    attrs: {
-      id: "chatgpt-connection-name",
-      type: "text",
-      "aria-label": "ChatGPT connection name",
-      value: "chatgpt",
-    },
-  });
-  const signIn = button("Sign in with ChatGPT", () =>
-    submit(actions.signInChatGpt(name.value.trim())),
-  );
-  return el(
-    "details",
-    { class: "disclosure" },
-    el("summary", { text: "Sign in with ChatGPT" }),
-    el("p", {
-      class: "muted",
-      text: "Uses your ChatGPT plan instead of an API key. OMGCode asks you to confirm, then opens OpenAI's sign-in page in your browser. The tokens stay in this computer's protected credential store.",
-    }),
-    el("p", { class: "muted", text: CHATGPT_NOTICE }),
-    el(
-      "div",
-      { class: "form" },
-      labelled("Name", "chatgpt-connection-name", name),
-      el("div", { class: "row-actions" }, signIn),
-    ),
-  );
-}
-
 function connectionList(ctx: SectionContext): HTMLElement {
   const { provider_profiles: profiles } = ctx.overview;
   return el(
@@ -391,7 +375,7 @@ function labelled(label: string, id: string, control: HTMLElement): HTMLElement 
 }
 
 /** The name the form suggests for each provider, replaced only while the operator kept it. */
-const DEFAULT_NAMES: Readonly<Record<ProviderKind, string>> = {
+const DEFAULT_NAMES: Readonly<Record<ConnectionDraft["kind"], string>> = {
   ollama_local: "ollama",
   lm_studio: "lmstudio",
   ollama_cloud: "ollama-cloud",
@@ -409,16 +393,12 @@ const DEFAULT_NAMES: Readonly<Record<ProviderKind, string>> = {
   xai: "grok",
   openai_compatible: "custom",
   claude_code: "claude-code",
+  chatgpt: "chatgpt",
 };
 
 /** The add-connection form's starting values: Ollama at its usual address. */
 export function newConnectionDraft(): ConnectionDraft {
   return { kind: "ollama_local", name: "ollama", endpoint: DEFAULT_ENDPOINTS.ollama_local };
-}
-
-/** How the provider dropdown names one kind; hosted ones say so. */
-function kindOption(kind: ProviderKind): string {
-  return isHostedKind(kind) ? `${PROVIDER_NAMES[kind]} (hosted)` : PROVIDER_NAMES[kind];
 }
 
 /**
@@ -437,9 +417,14 @@ function addConnectionForm({ submit, actions, view }: SectionContext): HTMLEleme
     attrs: { id: "new-connection-provider", "aria-label": "New connection provider" },
   });
   kind.append(
-    ...NEW_CONNECTION_KINDS.map((value) =>
-      el("option", { text: kindOption(value), attrs: { value } }),
-    ),
+    ...providerOptionGroups([
+      ...NEW_CONNECTION_KINDS.map((value) => ({
+        value,
+        label: PROVIDER_NAMES[value],
+        kind: value,
+      })),
+      { value: "chatgpt", label: "ChatGPT", kind: "openai", subscription: true },
+    ]),
   );
   const name = el("input", {
     attrs: {
@@ -470,27 +455,34 @@ function addConnectionForm({ submit, actions, view }: SectionContext): HTMLEleme
   );
   const hostedText = el("p", { class: "muted" });
   const programText = el("p", { class: "muted", text: CLAUDE_CODE_ADD_NOTE });
+  const chatGptText = el("p", {
+    class: "muted",
+    text: "OMGCode asks you to confirm, then opens OpenAI’s sign-in page in your browser. Chat turns use your ChatGPT plan.",
+  });
   // Shows the fields the chosen provider takes. The endpoint field is hidden, not rebuilt, so
   // what was typed in it stays. The key field is cleared on a provider change instead: a key
   // belongs to one provider and must not be sent to another.
   const arrange = (): void => {
-    const chosen = kind.value as ProviderKind;
+    const chosen = kind.value as ConnectionDraft["kind"];
     const fixed = isFixedHostedKind(chosen) ? FIXED_ENDPOINTS[chosen] : null;
-    const hosted = isHostedKind(chosen);
+    const chatGpt = chosen === "chatgpt";
+    const hosted = !chatGpt && isHostedKind(chosen);
     // A Claude Code connection takes a name only; Rust's dialogs choose the rest (ADR-0111).
     const program = isProgramKind(chosen);
     programText.hidden = !program;
-    endpointField.hidden = fixed !== null || program;
+    endpointField.hidden = fixed !== null || program || chatGpt;
     endpoint.placeholder = chosen === "openai_compatible" ? CUSTOM_ENDPOINT_HINT : "";
     fixedEndpoint.hidden = fixed === null;
     fixedText.textContent = fixed === null ? "" : `Endpoint: ${fixed} (fixed)`;
     key.field.hidden = !hosted;
     hostedText.hidden = !hosted;
     hostedText.textContent = hosted ? hostedNotice(fixed) : "";
+    chatGptText.hidden = !chatGpt;
+    add.textContent = chatGpt ? "Sign in with ChatGPT" : "Add connection";
   };
   const remember = (): void => {
     view.connectionDraft = {
-      kind: kind.value as ProviderKind,
+      kind: kind.value as ConnectionDraft["kind"],
       name: name.value,
       endpoint: endpoint.value,
     };
@@ -498,7 +490,7 @@ function addConnectionForm({ submit, actions, view }: SectionContext): HTMLEleme
   name.addEventListener("input", remember);
   endpoint.addEventListener("input", remember);
   kind.addEventListener("change", () => {
-    const chosen = kind.value as ProviderKind;
+    const chosen = kind.value as ConnectionDraft["kind"];
     key.input.value = "";
     // Only replace values the operator has not edited.
     const untouched =
@@ -512,14 +504,15 @@ function addConnectionForm({ submit, actions, view }: SectionContext): HTMLEleme
     arrange();
     remember();
   });
-  arrange();
   const add = button("Add connection", () => {
-    const chosen = kind.value as ProviderKind;
+    const chosen = kind.value as ConnectionDraft["kind"];
     // Take the key out of the field before anything else can fail, then send it once.
     const typed = key.input.value;
     key.input.value = "";
     let change: ReturnType<typeof actions.addConnection>;
-    if (isProgramKind(chosen)) {
+    if (chosen === "chatgpt") {
+      change = actions.signInChatGpt(name.value.trim());
+    } else if (isProgramKind(chosen)) {
       change = actions.addClaudeCode(name.value.trim());
     } else if (isLocalKind(chosen)) {
       change = actions.addConnection(name.value.trim(), chosen, endpoint.value.trim(), null);
@@ -535,6 +528,7 @@ function addConnectionForm({ submit, actions, view }: SectionContext): HTMLEleme
       return recorded;
     });
   });
+  arrange();
   return el(
     "div",
     { class: "form" },
@@ -545,6 +539,7 @@ function addConnectionForm({ submit, actions, view }: SectionContext): HTMLEleme
     key.field,
     hostedText,
     programText,
+    chatGptText,
     el("div", { class: "row-actions" }, add),
   );
 }
@@ -556,7 +551,7 @@ function addConnection(ctx: SectionContext): HTMLElement {
     el("summary", { text: "Add connection" }),
     el("p", {
       class: "muted",
-      text: "Records a local server without a credential, or a hosted provider with its API key. A new connection is not used until you choose it above.",
+      text: "Add a local server, a subscription account, or a cloud API connection.",
     }),
     addConnectionForm(ctx),
   );
@@ -574,6 +569,5 @@ export function renderModel(ctx: SectionContext): HTMLElement[] {
     chatDefaultsBlock(ctx),
     connectionList(ctx),
     addConnection(ctx),
-    chatGptSignIn(ctx),
   ];
 }
