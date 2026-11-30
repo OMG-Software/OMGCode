@@ -85,8 +85,8 @@ suite(
     });
 
     it("reads every settings-window command from the settings client", () => {
-      // 39 in `settings`, as `policy.rs` and the guide count them.
-      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(39);
+      // 40 in `settings`, as `policy.rs` and the guide count them.
+      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(40);
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_overview");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_discover_toolchains");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_add_discovered_profiles");
@@ -101,6 +101,7 @@ suite(
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_revoke_container_grant");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_sign_in_chatgpt");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_cancel_chatgpt_sign_in");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_chatgpt_sign_in_address");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_sign_out_chatgpt");
     });
 

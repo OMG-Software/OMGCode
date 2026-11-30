@@ -56,6 +56,23 @@ from the fetched host rather than workspace data
 ([ADR-0098](adr/0098-add-a-model-web-fetch-tool-behind-a-host-allowlist.md)).
 Otherwise chat sends no tool definitions and rejects any provider tool call.
 
+The workspace's `AGENTS.md` is project context, not an instruction layer
+([ADR-0125](adr/0125-send-the-workspaces-agents-md-as-request-only-project-instructions.md)).
+A tool-enabled turn whose workspace has `model_tools` on and an effective `read`
+state of `allow` reads `AGENTS.md` from the workspace root through the file
+broker, with the model's own read authority, and sends up to 32 KiB of it as one
+user-level message after the saved preferences and before any skill and the
+history, labelled as untrusted workspace text that cannot grant permissions,
+approve actions, or override the application's instructions. It is request-only:
+never recorded as a message, replayed, or summarized, and read again by the next
+turn. The request manifest records its digest, size, and whether it was cut,
+never its text, and only in a version 3 session: a turn in an older one sends
+none. The runtime rechecks the `read` state before every model request, the
+first included,
+and ends the turn as `project_instructions_withdrawn` when it no longer allows
+the read. A missing, empty, non-UTF-8, or unauthorized file loads nothing.
+Nested `AGENTS.md` files and other file names are not read.
+
 Prompt assembly limits custom instruction text and each history message to 16
 KiB, history to 640 messages, and the assembled UTF-8 text to 4 MiB. The
 adapter applies a caller-supplied context budget using a byte-based estimate and

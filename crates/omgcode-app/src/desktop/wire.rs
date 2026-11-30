@@ -927,6 +927,9 @@ pub struct ChatDefaultsView {
     pub defaults: ChatBudgetsDto,
     /// Where `defaults` came from.
     pub source: PreferencesSource,
+    /// Largest context size a save accepts (ADR-0126), so the window can
+    /// refuse a larger one before sending it.
+    pub context_tokens_max: u64,
     /// Largest output reserve the request type holds, so the window can
     /// refuse a larger one before sending it.
     pub max_output_tokens_max: u32,
@@ -1231,6 +1234,19 @@ pub struct ChatGptRequest {
     /// The connection's name. Sign-in records an `openai` subscription
     /// profile with this name when none exists.
     pub name: String,
+}
+
+/// The result of `settings_chatgpt_sign_in_address` (ADR-0127): the address of
+/// the running ChatGPT sign-in, for the operator to paste into a browser when
+/// the system browser did not open. `None` before the sign-in's browser step
+/// begins, after it ends, and when none runs.
+///
+/// The address holds the sign-in's `state` and `nonce` and the PKCE challenge,
+/// never the PKCE verifier, a token, or a callback. It is shown, never stored.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ChatGptSignInAddress {
+    /// The address, or `None`.
+    pub address: Option<String>,
 }
 
 /// The result of `settings_sign_out_chatgpt`.

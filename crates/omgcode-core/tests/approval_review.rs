@@ -240,6 +240,7 @@ impl ToolModel for ScriptedModel {
 
 fn manifest() -> RequestManifest {
     RequestManifest {
+        project_instructions: None,
         base_prompt: BASE_PROMPT.to_owned(),
         prompt_version: BASE_PROMPT_VERSION.to_owned(),
         prompt_sha256: prompt::base_prompt_sha256(),

@@ -12,6 +12,7 @@ pub mod git_head;
 pub mod git_status;
 pub mod packages;
 pub mod policy;
+pub mod project_instructions;
 pub mod prompt;
 pub mod provider;
 pub mod replacement;

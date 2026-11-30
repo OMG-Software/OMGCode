@@ -57,6 +57,8 @@ const PAIRS: Array<[string, string]> = [
   ["accent-fg", "accent-soft"],
   ["text", "accent-soft"],
   ["danger", "danger-bg"],
+  ["alert-text", "alert"],
+  ["alert", "alert-text"],
   ["warn", "warn-bg"],
   ["text", "mark"],
   ["bg", "text"],

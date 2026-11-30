@@ -15,6 +15,7 @@ import {
   DEFAULT_CHOICE,
   DEFAULT_ENDPOINTS,
   FOLDER_REPAIRED,
+  MANUAL_REPAIR_LABEL,
   MODEL_HELP,
   NAV_WIDTH,
   NOTHING_CHANGED,
@@ -22,6 +23,9 @@ import {
   REPAIR_FOLDER_LABEL,
   RETRY_AFTER_REPAIR,
   type SettingsApp,
+  SIGN_IN_ADDRESS_LABEL,
+  SIGN_IN_ADDRESS_LEAD,
+  SIGN_IN_ADDRESS_POLL_MS,
   SIGN_IN_WAITING,
   SIGN_OUT_UNCONFIRMED,
   SIGN_OUT_WAITING,
@@ -34,6 +38,11 @@ import {
   CLAUDE_CODE_ADD_NOTE,
   NO_ENDPOINT_NOTE,
 } from "../src/settings/model_section";
+import {
+  MANUAL_EXPLORER_STEPS,
+  MANUAL_POWERSHELL_COMMANDS,
+  STORAGE_BANNER_TITLE,
+} from "../src/settings/storage_banner";
 import {
   buttonByLabel,
   buttonByText,
@@ -320,7 +329,8 @@ describe("settings window", () => {
         openWorkspace();
       }
       for (const input of Array.from(root.querySelectorAll("input, textarea"))) {
-        if (input instanceof HTMLInputElement && input.type === "checkbox") {
+        // A read-only field, such as the sign-in address (ADR-0127), takes no typed value.
+        if (input instanceof HTMLInputElement && (input.type === "checkbox" || input.readOnly)) {
           continue;
         }
         typed.push(input.getAttribute("aria-label") ?? input.id);
@@ -582,7 +592,8 @@ describe("settings window", () => {
     buttonByText(root, "Change").click();
     await settle();
 
-    const alert = root.querySelector("[role=alert]") as HTMLElement;
+    // The data-folder banner is also an alert, and is hidden here; this is the change's own line.
+    const alert = root.querySelector(".change-error[role=alert]") as HTMLElement;
     expect(alert.hidden).toBe(false);
     expect(alert.textContent).toBe(
       "The settings changed since this window read them. (stale_revision)",
@@ -1342,9 +1353,10 @@ describe("settings window", () => {
       return notice?.hidden === false && (notice.textContent ?? "").includes(FOLDER_REPAIRED);
     }
 
+    /** The red banner is shown, with its repair button. It is always in the page, so test `hidden`. */
     function repairOffered(): boolean {
-      const problem = root.querySelector<HTMLElement>(".change-error");
-      return problem?.hidden === false && (problem.textContent ?? "").includes(REPAIR_FOLDER_LABEL);
+      const banner = root.querySelector<HTMLElement>(".storage-banner");
+      return banner?.hidden === false && (banner.textContent ?? "").includes(REPAIR_FOLDER_LABEL);
     }
 
     it("keeps offering the folder repair after the operator declines it", async () => {
@@ -1420,7 +1432,7 @@ describe("settings window", () => {
       // The error says to reopen the window, so the notice gives no other next step.
       expect(root.textContent).not.toContain(RETRY_AFTER_REPAIR);
       // The folder is fixed, so there is nothing left to repair.
-      expect(root.textContent).not.toContain(REPAIR_FOLDER_LABEL);
+      expect(repairOffered()).toBe(false);
     });
 
     it("stops offering the folder repair when OMGCode cannot make it", async () => {
@@ -1434,7 +1446,7 @@ describe("settings window", () => {
       buttonByText(root, REPAIR_FOLDER_LABEL).click();
       await settle();
       expect(root.textContent).toContain("data_folder_not_repairable");
-      expect(root.textContent).not.toContain(REPAIR_FOLDER_LABEL);
+      expect(repairOffered()).toBe(false);
     });
 
     it("offers no folder repair for other credential failures", async () => {
@@ -1449,7 +1461,102 @@ describe("settings window", () => {
       buttonByText(root, "Add connection").click();
       await settle();
       expect(root.textContent).toContain("credential_unavailable");
-      expect(root.textContent).not.toContain(REPAIR_FOLDER_LABEL);
+      expect(repairOffered()).toBe(false);
+    });
+
+    const SIGN_IN_PRIVATE_MESSAGE =
+      "credential_storage_not_private: application storage is not private: private root grants an untrusted principal";
+
+    /** The error a ChatGPT sign-in reports: the generic `credential` code, the stable code first. */
+    async function failSignInWithPrivateFolder(
+      repair: () => unknown = () => choosable({ provider_profiles: [] }),
+    ): Promise<void> {
+      await start(() => choosable({ provider_profiles: [] }), {
+        settings_sign_in_chatgpt: () => rejection("credential", SIGN_IN_PRIVATE_MESSAGE),
+        settings_repair_data_folder: repair,
+      });
+      go("Model");
+      const provider = picker("New connection provider");
+      provider.value = "chatgpt";
+      provider.dispatchEvent(new Event("change"));
+      buttonByText(root, "Sign in with ChatGPT").click();
+      await settle();
+    }
+
+    it("shows a red banner, not a line of text, when a ChatGPT sign-in meets a shared data folder", async () => {
+      await failSignInWithPrivateFolder();
+      const banner = root.querySelector<HTMLElement>(".storage-banner");
+      expect(banner?.hidden).toBe(false);
+      expect(banner?.getAttribute("role")).toBe("alert");
+      // It leads the window's content, so it cannot be missed or scrolled past by the other lines.
+      expect(root.querySelector(".settings-content")?.firstElementChild).toBe(banner);
+      expect(banner?.textContent).toContain(STORAGE_BANNER_TITLE);
+      expect(banner?.textContent).toContain(SIGN_IN_PRIVATE_MESSAGE);
+      expect(banner?.textContent).toContain(REPAIR_FOLDER_LABEL);
+      // The plain error line stays empty: the banner is the one place the problem is shown.
+      expect(root.querySelector<HTMLElement>(".change-error")?.hidden).toBe(true);
+    });
+
+    it("corrects the permissions from the banner button, sending nothing with it", async () => {
+      await failSignInWithPrivateFolder();
+      expect(ipc.callsTo("settings_repair_data_folder")).toHaveLength(0);
+      buttonByText(root, REPAIR_FOLDER_LABEL).click();
+      await settle();
+      expect(ipc.callsTo("settings_repair_data_folder")).toEqual([
+        { command: "settings_repair_data_folder", args: {} },
+      ]);
+      expect(repairedNoticeShown()).toBe(true);
+      expect(repairOffered()).toBe(false);
+    });
+
+    it("explains the manual correction behind an info button that starts closed", async () => {
+      await failSignInWithPrivateFolder();
+      const banner = root.querySelector<HTMLElement>(".storage-banner") as HTMLElement;
+      const info = banner.querySelector<HTMLButtonElement>(".setting-info") as HTMLButtonElement;
+      expect(info.getAttribute("aria-label")).toBe(`About ${MANUAL_REPAIR_LABEL}`);
+      expect(info.getAttribute("aria-expanded")).toBe("false");
+      const help = banner.querySelector<HTMLElement>(".perm-help") as HTMLElement;
+      expect(help.hidden).toBe(true);
+      info.click();
+      expect(help.hidden).toBe(false);
+      expect(info.getAttribute("aria-expanded")).toBe("true");
+      for (const step of MANUAL_EXPLORER_STEPS) {
+        expect(help.textContent).toContain(step);
+      }
+      expect(help.querySelector(".manual-commands")?.textContent).toBe(MANUAL_POWERSHELL_COMMANDS);
+      // A data folder of the operator's own, whatever its name, is covered in both routes.
+      expect(help.textContent).toContain("whatever its name");
+      expect(help.textContent).toContain("replace the quoted path in all three");
+      expect(MANUAL_POWERSHELL_COMMANDS).toContain("/inheritance:d");
+      expect(MANUAL_POWERSHELL_COMMANDS).toContain('/remove "ACCOUNT"');
+      info.click();
+      expect(help.hidden).toBe(true);
+    });
+
+    it("keeps the banner when the operator declines the correction", async () => {
+      await failSignInWithPrivateFolder(() => rejection("cancelled", "No change was made."));
+      buttonByText(root, REPAIR_FOLDER_LABEL).click();
+      await settle();
+      expect(root.textContent).toContain(NOTHING_CHANGED);
+      expect(repairOffered()).toBe(true);
+      expect(root.querySelector<HTMLElement>(".storage-banner")?.textContent).toContain(
+        SIGN_IN_PRIVATE_MESSAGE,
+      );
+    });
+
+    it("shows no banner for an ordinary credential failure of a sign-in", async () => {
+      await start(() => choosable({ provider_profiles: [] }), {
+        settings_sign_in_chatgpt: () =>
+          rejection("credential", "credential_locked: the credential store is locked"),
+      });
+      go("Model");
+      const provider = picker("New connection provider");
+      provider.value = "chatgpt";
+      provider.dispatchEvent(new Event("change"));
+      buttonByText(root, "Sign in with ChatGPT").click();
+      await settle();
+      expect(repairOffered()).toBe(false);
+      expect(root.querySelector(".change-error")?.textContent).toContain("credential_locked");
     });
 
     it("keeps an unsent key when focus returns and the configuration has not changed", async () => {
@@ -1842,5 +1949,141 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
     await settle();
     expect(signInBar().hidden).toBe(true);
     expect(body().disabled).toBe(false);
+  });
+
+  describe("the sign-in address (ADR-0127)", () => {
+    const ADDRESS =
+      "https://auth.openai.com/api/accounts/authorize?response_type=code&client_id=app&state=abc";
+
+    function addressRow(): HTMLElement {
+      return root.querySelector(".sign-in-address") as HTMLElement;
+    }
+
+    function addressField(): HTMLInputElement {
+      return root.querySelector(".sign-in-address-field") as HTMLInputElement;
+    }
+
+    /** Starts a sign-in that stays open until `finish` is called. */
+    async function startWaitingSignIn(
+      ask: () => unknown,
+    ): Promise<(value: SettingsOverview) => void> {
+      let finish: (value: SettingsOverview) => void = () => undefined;
+      await start(() => choosable(), {
+        settings_sign_in_chatgpt: () =>
+          new Promise<SettingsOverview>((resolve) => {
+            finish = resolve;
+          }),
+        settings_chatgpt_sign_in_address: ask,
+        settings_cancel_chatgpt_sign_in: () => null,
+      });
+      go("Model");
+      chooseChatGpt();
+      field("New connection name").value = "plan";
+      buttonByText(root, "Sign in with ChatGPT").click();
+      await settle();
+      return (value) => finish(value);
+    }
+
+    afterEach(() => {
+      Reflect.deleteProperty(navigator, "clipboard");
+    });
+
+    it("shows the address, selectable and copyable, while the sign-in waits", async () => {
+      const writeText = vi.fn(() => Promise.resolve());
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const finish = await startWaitingSignIn(() => ({ address: ADDRESS }));
+
+      expect(addressRow().hidden).toBe(false);
+      expect(addressRow().closest(".sign-in-wait")).toBe(signInBar());
+      expect(addressRow().textContent).toContain(SIGN_IN_ADDRESS_LEAD);
+      // The address is text in a read-only field, which the operator can select by hand.
+      expect(addressField().value).toBe(ADDRESS);
+      expect(addressField().readOnly).toBe(true);
+      expect(addressField().getAttribute("aria-label")).toBe(SIGN_IN_ADDRESS_LABEL);
+      expect(ipc.callsTo("settings_chatgpt_sign_in_address")[0]?.args).toEqual({});
+      // It stays usable while the body is disabled, as Cancel does.
+      const copy = buttonByText(addressRow(), "Copy address");
+      expect(copy.disabled).toBe(false);
+      expect(copy.closest("fieldset")).toBeNull();
+
+      copy.click();
+      await settle();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(ADDRESS);
+      expect(copy.textContent).toBe("Copied");
+
+      finish(choosable({ revision: 9, provider_profiles: [lms(), chatgpt({ name: "plan" })] }));
+      await settle();
+      // The address goes with the bar and is not kept.
+      expect(signInBar().hidden).toBe(true);
+      expect(addressRow().hidden).toBe(true);
+      expect(addressField().value).toBe("");
+    });
+
+    it("shows nothing until Rust has the address, and then asks no more", async () => {
+      let answers = 0;
+      const finish = await startWaitingSignIn(() => {
+        answers += 1;
+        return { address: answers < 2 ? null : ADDRESS };
+      });
+      expect(addressRow().hidden).toBe(true);
+      expect(addressField().value).toBe("");
+
+      await settle(SIGN_IN_ADDRESS_POLL_MS + 100);
+      expect(addressRow().hidden).toBe(false);
+      expect(addressField().value).toBe(ADDRESS);
+      expect(ipc.callsTo("settings_chatgpt_sign_in_address")).toHaveLength(2);
+
+      await settle(SIGN_IN_ADDRESS_POLL_MS + 100);
+      expect(ipc.callsTo("settings_chatgpt_sign_in_address")).toHaveLength(2);
+      finish(choosable());
+      await settle();
+    });
+
+    it("keeps asking when the address cannot be read, and stops with the sign-in", async () => {
+      // The first ask is refused and the second answers, so polling that stopped after a
+      // rejection would never show the address.
+      let asks = 0;
+      const finish = await startWaitingSignIn(() => {
+        asks += 1;
+        return asks === 1
+          ? rejection("internal", "The service state is unavailable.")
+          : { address: ADDRESS };
+      });
+      expect(addressRow().hidden).toBe(true);
+      expect(signInBar().hidden).toBe(false);
+      expect(ipc.callsTo("settings_chatgpt_sign_in_address")).toHaveLength(1);
+
+      await settle(SIGN_IN_ADDRESS_POLL_MS + 100);
+      expect(ipc.callsTo("settings_chatgpt_sign_in_address")).toHaveLength(2);
+      expect(addressRow().hidden).toBe(false);
+      expect(addressField().value).toBe(ADDRESS);
+
+      finish(choosable());
+      await settle();
+      const asked = ipc.callsTo("settings_chatgpt_sign_in_address").length;
+      await settle(SIGN_IN_ADDRESS_POLL_MS + 100);
+      expect(ipc.callsTo("settings_chatgpt_sign_in_address")).toHaveLength(asked);
+      expect(addressRow().hidden).toBe(true);
+    });
+
+    it("asks for no address during a sign-out", async () => {
+      let finish: (value: { overview: SettingsOverview; revoked: boolean }) => void = () =>
+        undefined;
+      await start(() => choosable({ provider_profiles: [lms(), chatgpt()] }), {
+        settings_sign_out_chatgpt: () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+        settings_chatgpt_sign_in_address: () => ({ address: ADDRESS }),
+      });
+      go("Model");
+      buttonByText(rowOf("chatgpt"), "Sign out").click();
+      await settle();
+      expect(signInBar().hidden).toBe(false);
+      expect(addressRow().hidden).toBe(true);
+      expect(ipc.callsTo("settings_chatgpt_sign_in_address")).toHaveLength(0);
+      finish({ overview: choosable({ revision: 8 }), revoked: true });
+      await settle();
+    });
   });
 });

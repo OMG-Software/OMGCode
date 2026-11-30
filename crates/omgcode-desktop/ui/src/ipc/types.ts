@@ -727,6 +727,14 @@ export interface ClaudeCodeGrantView {
   state: "pending" | "active" | "revoking";
 }
 
+/**
+ * The answer to `settings_chatgpt_sign_in_address` (ADR-0127): the address of the running ChatGPT
+ * sign-in, or `null` before its browser step begins or when none runs.
+ */
+export interface ChatGptSignInAddress {
+  address: string | null;
+}
+
 /** The answer to `settings_sign_out_chatgpt` (ADR-0093). */
 export interface ChatGptSignOutResult {
   overview: SettingsOverview;
@@ -859,6 +867,8 @@ export interface SkillSettingView {
 export interface ChatDefaultsView {
   defaults: ChatBudgets;
   source: PreferencesSource;
+  /** Largest context size a save accepts: 2,000,000 tokens (ADR-0126). */
+  context_tokens_max: number;
   /** Largest output reserve Rust's request type holds (a 32-bit count). */
   max_output_tokens_max: number;
   tool_call_limit_max: number;

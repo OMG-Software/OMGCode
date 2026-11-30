@@ -16,6 +16,7 @@
     "allow-settings-add-web-fetch-host",
     "allow-settings-assign-toolchain-profile",
     "allow-settings-cancel-chatgpt-sign-in",
+    "allow-settings-chatgpt-sign-in-address",
     "allow-settings-choose-package-cache",
     "allow-settings-choose-root",
     "allow-settings-clear-package-cache",

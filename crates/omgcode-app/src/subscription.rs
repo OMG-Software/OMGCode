@@ -470,6 +470,15 @@ pub fn list_connection_models(connection: &LocalConnection) -> Result<Vec<Listed
     .map_err(AppError::provider)
 }
 
+/// Whether `address` is an OpenAI sign-in address: the one origin and path the
+/// sign-in uses, with a query. It is the test for what the system browser is
+/// asked to open and for what the settings window is shown (ADR-0127), so
+/// neither can carry any other address.
+#[must_use]
+pub fn is_sign_in_address(address: &str) -> bool {
+    address.starts_with("https://auth.openai.com/api/accounts/authorize?")
+}
+
 /// Open the sign-in address in the system browser without a shell. Only an
 /// OpenAI sign-in address is opened. Windows uses the shell's URL association
 /// (`ShellExecuteExW`), not `explorer.exe`, which opened a File Explorer
@@ -488,7 +497,7 @@ pub fn list_connection_models(connection: &LocalConnection) -> Result<Vec<Listed
 /// could be started.
 pub fn open_system_browser(address: &str, cancel: &CancelToken) -> Result<(), SignInError> {
     use omgcode_platform::browser::{Handoff, open_https_address};
-    if !address.starts_with("https://auth.openai.com/api/accounts/authorize?") {
+    if !is_sign_in_address(address) {
         return Err(SignInError::Browser);
     }
     match open_https_address(address, &|| cancel.is_cancelled())

@@ -42,13 +42,13 @@ use crate::policy::{
 };
 use crate::prompt::{
     self, AnsweredCall, BASE_PROMPT, BASE_PROMPT_VERSION, ConversationMessage, ConversationRole,
-    ModelMessage, PromptError, SkillPrompt,
+    ModelMessage, ProjectInstructionsPrompt, PromptError, SkillPrompt,
 };
 use crate::provider::Usage;
 use crate::replacement::{CheckpointError, RecordedArtifact};
 use crate::session::{
-    MAX_MESSAGE_BYTES, ManifestSkill, MessageRole, NativePath, RecordedMessage, RequestManifest,
-    SessionError, SessionJournal, ToolOutcome, sha256_hex,
+    MAX_MESSAGE_BYTES, ManifestProjectInstructions, ManifestSkill, MessageRole, NativePath,
+    RecordedMessage, RequestManifest, SessionError, SessionJournal, ToolOutcome, sha256_hex,
 };
 use crate::web_fetch::{
     DEFAULT_RESULT_BYTES, FetchError, FetchUrl, HttpsFetcher, MAX_RESULT_BYTES, MAX_TEXT_BYTES,
@@ -1439,6 +1439,11 @@ pub enum TurnError {
     /// or its recorded digest changed. Nothing further was dispatched.
     #[error("a selected skill was withdrawn")]
     SkillWithdrawn,
+    /// The workspace no longer lets the application read its project
+    /// instructions, which an earlier request of this turn carried
+    /// (ADR-0125).
+    #[error("the project instructions were withdrawn")]
+    ProjectInstructionsWithdrawn,
     /// A folder that supplied results in this turn is no longer authorized.
     #[error("access to a folder needed for the next model request was withdrawn")]
     FolderAccessWithdrawn,
@@ -1589,6 +1594,7 @@ pub struct TurnRuntime<'a> {
     tool_text_filter: Option<&'a dyn Fn(&str) -> String>,
     file_text_guard: Option<&'a dyn Fn(&str) -> bool>,
     skills: Vec<SkillPrompt>,
+    project_instructions: Option<ProjectInstructionsPrompt>,
     approval_wait: Option<ApprovalWaitSlot>,
     /// The network boundary of `web_fetch`. The runtime holds one shared
     /// handle for its lifetime and drops it with itself. The default is a
@@ -1626,6 +1632,7 @@ impl<'a> TurnRuntime<'a> {
             tool_text_filter: None,
             file_text_guard: None,
             skills: Vec::new(),
+            project_instructions: None,
             approval_wait: None,
             web_fetcher: Arc::new(HttpsFetcher::new()),
         })
@@ -1676,6 +1683,27 @@ impl<'a> TurnRuntime<'a> {
     #[must_use]
     pub fn with_skills(mut self, skills: Vec<SkillPrompt>) -> Self {
         self.skills = skills;
+        self
+    }
+
+    /// Send the workspace's project instructions (`AGENTS.md`) with every model
+    /// request of the turn (ADR-0125).
+    ///
+    /// The caller loads them with
+    /// [`project_instructions::load`](crate::project_instructions::load), which
+    /// reads the file through the file broker under the workspace's `read`
+    /// state. The text is untrusted, request-only, and never recorded: the
+    /// manifest records its digest and size. The runtime rechecks live settings
+    /// before every model request and ends the turn as
+    /// `project_instructions_withdrawn` when the workspace no longer lets the
+    /// application read the file, so a narrowed `read` preference stops the
+    /// text from reaching the next request.
+    #[must_use]
+    pub fn with_project_instructions(
+        mut self,
+        project_instructions: Option<ProjectInstructionsPrompt>,
+    ) -> Self {
+        self.project_instructions = project_instructions;
         self
     }
 
@@ -1774,6 +1802,20 @@ impl<'a> TurnRuntime<'a> {
         }
         // The runtime owns the exact instruction and tool metadata it sends.
         manifest.custom_instructions = custom_instructions.to_owned();
+        // A journal older than version 3 cannot record the field (ADR-0125), so
+        // a turn in one sends no project instructions. Clearing them here gates
+        // the manifest, every assembled request, and each recheck together.
+        if !self.journal.supports_project_instructions() {
+            self.project_instructions = None;
+        }
+        manifest.project_instructions =
+            self.project_instructions
+                .as_ref()
+                .map(|project| ManifestProjectInstructions {
+                    sha256: project.file_sha256.clone(),
+                    bytes: project.file_bytes,
+                    truncated: project.truncated,
+                });
         manifest.skills = self
             .skills
             .iter()
@@ -1808,12 +1850,22 @@ impl<'a> TurnRuntime<'a> {
         });
 
         // Catch deterministic prompt-size failures before creating a turn.
-        prompt::assemble_with_skills(custom_instructions, &self.skills, &history)?;
+        prompt::assemble_with_context(
+            custom_instructions,
+            self.project_instructions.as_ref(),
+            &self.skills,
+            &history,
+        )?;
         prompt::check_tool_turn_history_capacity(history.len(), self.limits.max_tool_calls)?;
         // A skill withdrawn since the caller loaded it ends the turn before
         // anything is recorded.
         if !self.skills_current() {
             return Err(TurnError::SkillWithdrawn);
+        }
+        // So does project instructions the workspace no longer lets the
+        // application read.
+        if !self.project_instructions_current() {
+            return Err(TurnError::ProjectInstructionsWithdrawn);
         }
         self.journal.preflight_request(user_text, &manifest)?;
         let max_result_bytes =
@@ -1850,18 +1902,26 @@ impl<'a> TurnRuntime<'a> {
                 None => return Err(self.abort_for(request_id, TurnError::InvalidLimits)),
             };
 
-            // The first request follows the check above; every later request
-            // rechecks live settings before it is built.
-            if rounds > 1 && !self.skills_current() {
+            // Every request, the first included, rechecks live settings before
+            // it is built. The check before the turn was recorded can be stale
+            // once the journal writes between it and this point have finished.
+            if !self.skills_current() {
                 return Err(self.abort_for(request_id, TurnError::SkillWithdrawn));
             }
-            let messages =
-                match prompt::assemble_with_skills(custom_instructions, &self.skills, &history) {
-                    Ok(messages) => messages,
-                    Err(error) => {
-                        return Err(self.abort(request_id, "prompt_limit", error.into()));
-                    }
-                };
+            if !self.project_instructions_current() {
+                return Err(self.abort_for(request_id, TurnError::ProjectInstructionsWithdrawn));
+            }
+            let messages = match prompt::assemble_with_context(
+                custom_instructions,
+                self.project_instructions.as_ref(),
+                &self.skills,
+                &history,
+            ) {
+                Ok(messages) => messages,
+                Err(error) => {
+                    return Err(self.abort(request_id, "prompt_limit", error.into()));
+                }
+            };
             if !self.folder_results_current(&replayed_folders, &current_folders) {
                 return Err(self.abort_for(request_id, TurnError::FolderAccessWithdrawn));
             }
@@ -2001,8 +2061,12 @@ impl<'a> TurnRuntime<'a> {
                     role: ConversationRole::User,
                     content: "x".repeat(self.limits.max_result_bytes),
                 });
-                let prompt_check =
-                    prompt::assemble_with_skills(custom_instructions, &self.skills, &history);
+                let prompt_check = prompt::assemble_with_context(
+                    custom_instructions,
+                    self.project_instructions.as_ref(),
+                    &self.skills,
+                    &history,
+                );
                 history.pop();
                 if let Err(error) = prompt_check {
                     return Err(self.abort_for(request_id, TurnError::Prompt(error)));
@@ -2229,6 +2293,15 @@ impl<'a> TurnRuntime<'a> {
         control.skill_selection_current(self.workspace_id, &self.skills)
     }
 
+    /// Report whether the workspace still lets the application read its project
+    /// instructions (ADR-0125). A turn that carries none is always current.
+    /// Settings are read live and the lock is released before returning; any
+    /// settings failure counts as withdrawn.
+    fn project_instructions_current(&self) -> bool {
+        self.project_instructions.is_none()
+            || crate::project_instructions::is_authorized(self.data_directory, self.workspace_id)
+    }
+
     /// Check cooperative cancellation and the turn deadline.
     fn check_checkpoints(&self, deadline: Instant) -> Result<(), TurnError> {
         if self.cancel.is_cancelled() {
@@ -2261,6 +2334,7 @@ impl<'a> TurnRuntime<'a> {
             TurnError::Model(_) => "model_error",
             TurnError::Prompt(_) => "prompt_limit",
             TurnError::SkillWithdrawn => "skill_withdrawn",
+            TurnError::ProjectInstructionsWithdrawn => "project_instructions_withdrawn",
             TurnError::FolderAccessWithdrawn => "folder_access_withdrawn",
             TurnError::ToolDenied(_) => "tool_denied",
             TurnError::ToolFailed(_) => "tool_failed",

@@ -319,6 +319,8 @@ fn the_settings_window_and_the_composer_each_save_their_own_chat_defaults() {
     let overview = service.settings_overview().expect("overview");
     assert_eq!(json_of(&overview.chat)["source"], "defaults");
     assert_eq!(overview.chat.defaults.context_tokens, 0);
+    assert_eq!(overview.chat.context_tokens_max, 2_000_000);
+    assert_eq!(json_of(&overview.chat)["context_tokens_max"], 2_000_000);
     assert_eq!(overview.chat.instructions_max_bytes, Some(16 * 1024));
 
     // The settings window saves the budgets and the global instructions.
@@ -432,6 +434,7 @@ fn settings_chat_defaults_are_checked_and_nothing_is_written_when_refused() {
     });
     for (field, value) in [
         ("context_tokens", json!(0)),
+        ("context_tokens", json!(2_000_001)),
         ("max_output_tokens", json!(0)),
         ("max_tool_calls", json!(0)),
         (
@@ -459,6 +462,85 @@ fn settings_chat_defaults_are_checked_and_nothing_is_written_when_refused() {
         }}),
     );
     assert!(parsed.is_err(), "a composer field is refused");
+}
+
+#[test]
+fn the_context_size_may_reach_two_million_tokens_and_no_more() {
+    let fixture = Fixture::bare();
+    let service = fixture.service("http://127.0.0.1:1234/v1");
+    let save = |context_tokens: u64| {
+        service.settings_save_chat_defaults(wire(json!({"defaults": {
+            "context_tokens": context_tokens,
+            "max_output_tokens": 512,
+            "max_tool_calls": 16,
+            "turn_timeout_seconds": 120,
+            "instructions": ""
+        }})))
+    };
+    // The ceiling leaves room for the largest compaction threshold, the
+    // composer's slider end, with an output reserve beside it (ADR-0126); a
+    // compile-time assertion in `preferences.rs` holds that.
+    let overview = save(2_000_000).expect("the ceiling itself");
+    assert_eq!(overview.chat.defaults.context_tokens, 2_000_000);
+    assert_eq!(overview.chat.context_tokens_max, 2_000_000);
+    assert_eq!(
+        service.chat_defaults().settings.context_tokens,
+        2_000_000,
+        "a turn uses the saved ceiling"
+    );
+
+    let refused = save(2_000_001).expect_err("one over the ceiling");
+    assert_eq!(refused.code(), "invalid_request");
+    assert!(
+        refused.message().contains("2000000"),
+        "the refusal names the range: {}",
+        refused.message()
+    );
+    assert_eq!(
+        service.chat_defaults().settings.context_tokens,
+        2_000_000,
+        "a refused save writes nothing"
+    );
+}
+
+#[test]
+fn a_saved_context_size_over_the_ceiling_makes_the_file_unreadable() {
+    let fixture = Fixture::bare();
+    let service = fixture.service("http://127.0.0.1:1234/v1");
+    let directory = fixture.data.join("desktop-v1");
+    fs::create_dir_all(&directory).expect("directory");
+    let file = |context_tokens: u64| {
+        format!(
+            r#"{{"version":1,"preferences":{{"model":"m","context_tokens":{context_tokens},"max_output_tokens":1,"instructions":"","compact_threshold":200000,"auto_compact":false}}}}"#
+        )
+    };
+
+    fs::write(directory.join("chat-preferences.json"), file(2_000_000)).expect("at the ceiling");
+    let reply = service.chat_defaults();
+    assert_eq!(reply.preferences, PreferencesSource::Saved);
+    assert_eq!(reply.settings.context_tokens, 2_000_000);
+
+    // A file written before the ceiling existed may hold more. It is refused as
+    // every other value over its bound is, and a save replaces it.
+    fs::write(directory.join("chat-preferences.json"), file(2_000_001)).expect("over the ceiling");
+    let reply = service.chat_defaults();
+    assert_eq!(reply.preferences, PreferencesSource::Unreadable);
+    assert_eq!(reply.settings.context_tokens, 0);
+    let overview = service.settings_overview().expect("overview");
+    assert_eq!(json_of(&overview.chat)["source"], "unreadable");
+    service
+        .settings_save_chat_defaults(wire(json!({"defaults": {
+            "context_tokens": 2_000_000,
+            "max_output_tokens": 512,
+            "max_tool_calls": 16,
+            "turn_timeout_seconds": 120,
+            "instructions": ""
+        }})))
+        .expect("a save replaces the unreadable file");
+    assert_eq!(
+        service.chat_defaults().preferences,
+        PreferencesSource::Saved
+    );
 }
 
 #[test]

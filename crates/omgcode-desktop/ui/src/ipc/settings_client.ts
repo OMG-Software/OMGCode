@@ -1,6 +1,7 @@
 import { invokeCommand } from "./client";
 import type {
   ChatBudgets,
+  ChatGptSignInAddress,
   ChatGptSignOutResult,
   FolderFlags,
   NewConnectionKind,
@@ -108,6 +109,13 @@ export const settingsApi = {
     invokeCommand<SettingsOverview>("settings_sign_in_chatgpt", { revision, name }),
   /** Ends the running ChatGPT sign-in's wait, if any. */
   cancelChatGptSignIn: () => invokeCommand<null>("settings_cancel_chatgpt_sign_in", {}),
+  /**
+   * The address of the running ChatGPT sign-in, or `null` before its browser step begins or when
+   * none runs (ADR-0127). It is shown only so the operator can paste it into a browser; the
+   * window never sends it anywhere.
+   */
+  chatGptSignInAddress: () =>
+    invokeCommand<ChatGptSignInAddress>("settings_chatgpt_sign_in_address", {}),
   /** Revokes and forgets a ChatGPT sign-in after a native confirmation. */
   signOutChatGpt: (revision: number, name: string) =>
     invokeCommand<ChatGptSignOutResult>("settings_sign_out_chatgpt", { revision, name }),

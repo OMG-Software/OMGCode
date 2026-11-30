@@ -48,6 +48,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "settings_remove_connection",
     "settings_sign_in_chatgpt",
     "settings_cancel_chatgpt_sign_in",
+    "settings_chatgpt_sign_in_address",
     "settings_sign_out_chatgpt",
     "settings_set_api_key",
     "settings_clear_scope",

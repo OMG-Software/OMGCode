@@ -513,7 +513,15 @@ documented route for local and open-source apps
   association since 0.61.0, [ADR-0094](adr/0094-open-the-sign-in-page-through-the-shell-url-association.md);
   on Linux through `/usr/bin/xdg-open`) with PKCE S256, a random `state` and `nonce`, and a per-host
   `urn:uuid:` identifier, and waits at most five minutes for
-  `/auth/callback`. The first sign-in uses OpenAI's dynamic client and records
+  `/auth/callback`. The CLI prints the authorization address before it opens
+  it. The desktop window shows the same address, with a **Copy address**
+  button, once the browser step has begun, so an operator whose browser did not
+  open can paste it into one
+  ([ADR-0127](adr/0127-show-the-chatgpt-sign-in-address-so-it-can-be-pasted-into-a-browser.md)).
+  The address holds `state`, `nonce`, and the PKCE challenge, never the
+  verifier. Claude's own sign-in runs in a console window of its own, outside
+  OMGCode's sandbox, and OMGCode reads nothing from it, so it shows no Claude
+  address. The first sign-in uses OpenAI's dynamic client and records
   the issued `client_id`; a later one reuses it and must return the same
   account. The callback's `state`, client, and parameters are checked; the ID
   token's RS256 signature, issuer, audience, expiry, nonce, and subject are

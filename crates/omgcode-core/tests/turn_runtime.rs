@@ -316,6 +316,7 @@ impl ToolModel for ScriptedModel {
 
 fn manifest() -> RequestManifest {
     RequestManifest {
+        project_instructions: None,
         base_prompt: BASE_PROMPT.to_owned(),
         prompt_version: BASE_PROMPT_VERSION.to_owned(),
         prompt_sha256: prompt::base_prompt_sha256(),
@@ -3315,6 +3316,7 @@ fn an_older_schema_session_replays_and_accepts_a_new_turn(version: &str, tools: 
             .record_manifest(
                 request_id,
                 RequestManifest {
+                    project_instructions: None,
                     tool_schema_version: Some(version.into()),
                     tools: Some(tools.iter().map(|name| (*name).to_owned()).collect()),
                     skills: Vec::new(),

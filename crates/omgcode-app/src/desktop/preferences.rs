@@ -84,6 +84,14 @@ pub(super) const COMPACT_THRESHOLD_MAX: u64 = 1_000_000;
 /// The composer slider's step from [`COMPACT_THRESHOLD_MIN`], reported in
 /// `chat_defaults` (ADR-0091). The composer rounds a value onto it.
 pub(super) const COMPACT_THRESHOLD_STEP: u64 = 8_000;
+/// Largest context size a save or a saved file may hold (ADR-0126). It is twice
+/// the compaction slider's largest threshold, so a 1,000,000-token threshold
+/// plus the output reserve and the 512-token template headroom fits in the
+/// window. Zero stays valid in a file: the built-in preferences hold it for
+/// "not saved", and the `settings` window requires a positive value when it
+/// saves.
+pub(super) const CONTEXT_TOKENS_MAX: u64 = 2_000_000;
+const _: () = assert!(CONTEXT_TOKENS_MAX > COMPACT_THRESHOLD_MAX + 512);
 /// Largest file read or written. JSON escaping can grow the instructions up to
 /// six times (`\u0000` for one byte), so this leaves room for that.
 const MAX_FILE_BYTES: u64 = 512 * 1024;
@@ -123,6 +131,11 @@ fn check(preferences: &ChatPreferencesDto) -> Result<(), String> {
     }
     if preferences.instructions.len() > MAX_INSTRUCTIONS_BYTES {
         return Err("The custom instructions are too long.".to_owned());
+    }
+    if preferences.context_tokens > CONTEXT_TOKENS_MAX {
+        return Err(format!(
+            "The context size is over {CONTEXT_TOKENS_MAX} tokens."
+        ));
     }
     validate_turn_budgets(preferences.max_tool_calls, preferences.turn_timeout_seconds)
 }

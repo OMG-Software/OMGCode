@@ -222,6 +222,7 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::settings::settings_remove_connection,
             commands::settings::settings_sign_in_chatgpt,
             commands::settings::settings_cancel_chatgpt_sign_in,
+            commands::settings::settings_chatgpt_sign_in_address,
             commands::settings::settings_sign_out_chatgpt,
             commands::settings::settings_set_api_key,
             commands::settings::settings_clear_scope,

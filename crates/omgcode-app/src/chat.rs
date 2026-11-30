@@ -8,6 +8,7 @@
 
 mod output;
 mod preflight;
+mod project;
 mod skills;
 mod stream;
 mod text;
@@ -18,7 +19,9 @@ use std::time::Duration;
 
 use omgcode_core::context::DEFAULT_COMPACT_THRESHOLD;
 use omgcode_core::control::ClaudeCodePaths;
-use omgcode_core::prompt::{self, BASE_PROMPT, BASE_PROMPT_VERSION, SkillPrompt};
+use omgcode_core::prompt::{
+    self, BASE_PROMPT, BASE_PROMPT_VERSION, ProjectInstructionsPrompt, SkillPrompt,
+};
 use omgcode_core::provider::claude_code::{ClaudeCodeClient, ClaudeCodeConfig};
 use omgcode_core::provider::{LocalModelClient, LocalModelConfig, ReasoningEffort};
 use omgcode_core::session::{ManifestSkill, RequestManifest, SessionJournal};
@@ -321,6 +324,9 @@ struct Turn<'a> {
     cancel: &'a CancelToken,
     /// The verified skills sent with this turn's requests only.
     skills: &'a [SkillPrompt],
+    /// The workspace's `AGENTS.md`, sent with this turn's requests only
+    /// (ADR-0125). Only a tool-enabled turn has one.
+    project_instructions: Option<&'a ProjectInstructionsPrompt>,
 }
 
 /// Run one chat turn, building the clients from the settings first.
@@ -378,6 +384,7 @@ pub fn run_chat_turn_with_clients(
         data_root,
         cancel: &cancel,
         skills: &[],
+        project_instructions: None,
     };
     if journal.snapshot().archived {
         return Err(AppError::new(
@@ -412,9 +419,21 @@ pub fn run_chat_turn_with_clients(
     let tools_enabled = matches!(mode, ToolMode::Enabled { .. });
     let tool_schema_bytes = mode.schema_bytes().unwrap_or(0);
     let skill_extra = skills::context_bytes(&loaded_skills);
+    // A tool-enabled turn reads the workspace's AGENTS.md before the trigger,
+    // so the estimate counts it (ADR-0125). It is read at most once per turn,
+    // and a turn without tools reads nothing.
+    let loaded_project = match &mode {
+        ToolMode::Enabled { workspace_id, .. } => {
+            project::load(data_root, journal, *workspace_id, input.token)
+        }
+        ToolMode::Disabled { .. } => None,
+    };
+    turn.project_instructions = loaded_project.as_ref();
+    let project_extra = project::context_bytes(turn.project_instructions);
     // The effort field is sent with every request of the turn, so the trigger
     // counts it as the client's own checks do (ADR-0102).
     let fixed_extra = skill_extra
+        .saturating_add(project_extra)
         .saturating_add(tool_schema_bytes)
         .saturating_add(preflight::effort_extra_bytes(
             clients.chat.reasoning_effort(),
@@ -425,6 +444,7 @@ pub fn run_chat_turn_with_clients(
     // stops the turn before its first request.
     skills::recheck(data_root, journal, &loaded_skills)?;
     let manifest = RequestManifest {
+        project_instructions: None,
         base_prompt: BASE_PROMPT.to_owned(),
         prompt_version: BASE_PROMPT_VERSION.to_owned(),
         prompt_sha256: prompt::base_prompt_sha256(),

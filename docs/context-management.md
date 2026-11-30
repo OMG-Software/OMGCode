@@ -60,6 +60,16 @@ messages after the saved preferences. The context estimate counts them, but
 they are not history: compaction never summarizes them and later turns never
 replay them.
 
+The workspace's `AGENTS.md` is request-only in the same way (ADR-0125). A
+tool-enabled turn reads it through the file broker when the workspace's
+effective `read` state is `allow`, and sends up to 32 KiB of it as one labelled,
+untrusted user-level message after the saved preferences and before any skill.
+The pre-turn trigger counts the message and its overhead, so a turn that starts
+just under the trigger leaves room for it. It is never history: compaction does
+not summarize it, and the next turn reads the file again. The desktop's Context
+tab, like its handling of skills, does not count it, because the tab reads no
+file.
+
 Not implemented: mid-turn compaction after tool results, persisted workspace
 settings, provider-native opaque compaction, caches, and memories. The desktop
 shell shows the context meter line after each turn (estimated tokens, context

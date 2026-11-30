@@ -45,6 +45,15 @@ view and returns names and kinds only. It hides the reserved store name and
 grants nothing; see
 [ADR-0083](adr/0083-show-a-names-only-workspace-file-tree-in-the-right-panel.md).
 
+A tool-enabled chat turn also reads the workspace root's `AGENTS.md` itself, at
+most once per turn, when the workspace's effective `read` state is `allow`
+([ADR-0125](adr/0125-send-the-workspaces-agents-md-as-request-only-project-instructions.md)).
+It checks the root with the same unaudited listing first, so a workspace
+without the file adds nothing to the file-operation journal. The read itself is
+an ordinary audited broker read with a fresh session binding, and the file
+must be one regular, single-link file. A file over the broker's size bound, or
+one that is not UTF-8, is not sent.
+
 ## Authorization
 
 Each operation requires a process-local session binding and explicit request

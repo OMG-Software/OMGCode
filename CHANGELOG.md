@@ -6,6 +6,25 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- Version 0.82.0 caps the **Context tokens** chat default at 2,000,000
+  (ADR-0126). It had no ceiling. The `settings` window's save refuses a value
+  outside 1 to 2,000,000, the preferences file check refuses a larger saved
+  value on load, and the overview reports the ceiling as `context_tokens_max` so
+  the field's `max` and its message use it. A preferences file saved with a
+  larger size is shown as unreadable, with the built-in values, until the
+  operator saves again; the built-in size of 0 is refused by a connection, so a
+  send fails until then. The compaction slider still runs from 128,000 to
+  1,000,000, so a 1,000,000-token threshold fits with its reserve and headroom.
+- Version 0.82.0 shows a private data folder failure in a red banner (ADR-0128).
+  A data folder that grants another account access, reported as
+  `credential_storage_not_private` (or, from a ChatGPT sign-in, as a
+  `credential` error whose message begins with that code), now leads the
+  `settings` window with a solid red, sticky alert banner that names the problem,
+  shows the error text, and offers **Correct permissions…** (the existing repair,
+  which asks natively) and an information button, "Correcting the permissions by
+  hand", with the File Explorer steps and `icacls` commands. Before, a ChatGPT
+  sign-in showed the error as one line of small text with no repair offered. The
+  steps name the default data folder; no path reaches the window.
 - Version 0.81.0 changes a provider's refusal of a request that outgrew the
   context size, "local model request exceeds the configured context budget", so
   that it keeps its `provider` code and
@@ -52,6 +71,41 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.82.0 sends the workspace's `AGENTS.md` to the model as project
+  instructions (ADR-0125). A tool-enabled turn whose workspace has `model_tools`
+  on and an effective `read` state of `allow` reads `AGENTS.md` from the
+  workspace root through the file broker, after an unaudited check that it
+  exists, and sends up to 32 KiB of it as one labelled, untrusted user-level
+  message after the saved preferences and before any skill and the history,
+  with every request of the turn. Before, the model had to read it as a tool
+  call: in the operator's session `cd2030e3` it read the first 23,552 of 29,993
+  bytes in two slices and never saw `## Required reading`, the working
+  practices, the delegation rules, or the pull request format. The text is not
+  history: it is never recorded, replayed, or summarized, and the next turn reads
+  the file again. The request manifest records its SHA-256, size, and whether it
+  was cut, never the text, and shows what the request was prepared with, not that
+  a provider received it (a version-3 journal only; a turn in an older session
+  sends none, and 0.81.0 and earlier refuse a journal that has the field). The
+  pre-turn trigger counts the message. The runtime rechecks `read` before every
+  request, the first included, and ends the turn as
+  `project_instructions_withdrawn` when it no longer allows the read. A missing,
+  empty, non-UTF-8, unauthorized, or nested file loads nothing. The Context tab
+  does not count it, as it does not count skills. The text is repository-controlled
+  and sits at user level ahead of the task; setting `read` to `prompt` stops it
+  being sent. Tested with a scripted provider only; no real model, ChatGPT plan,
+  or Claude Code turn, and no prompt-injection test.
+- Version 0.82.0 shows the ChatGPT sign-in address in the `settings` window
+  (ADR-0127), amending the part of ADR-0093 that kept it from the window. A new
+  `settings`-only command, `settings_chatgpt_sign_in_address`, returns the
+  running sign-in's address, or `null`, which brings the policy to 80 commands
+  (40 in `settings`). While a sign-in waits, the window asks every half second
+  until Rust has it, then shows it in the wait bar in a read-only field with a
+  **Copy address** button, so an operator whose browser did not open can paste it
+  into one. Rust keeps the address only while the browser step runs, and only an
+  OpenAI sign-in address. It holds `state`, `nonce`, and the PKCE challenge,
+  never the verifier. Claude's sign-in runs in its own console window and is not
+  covered. The clipboard helpers moved to `ui/clipboard`, which the settings
+  window may import; the main window's import path still works.
 - The **New session** dialog accepts a provider, model, and reasoning effort
   with the title. Provider dropdowns use **Local**, **Subscription**, and
   **Cloud API** groups, sorted by name within each group (ADR-0120).
