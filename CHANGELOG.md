@@ -83,7 +83,8 @@ Changes are recorded here before a release version is assigned.
   second, until that shell is confirmed gone, and so does one that cannot get a
   thread to wait for the shell; a shell that is still unconfirmed then is reaped
   by a thread and counted, and shutdown waits for the count and reports what
-  remains as `shells_still_running`. A closing terminal keeps counting and stays where
+  remains, including a shell whose end could not be confirmed, as
+  `shells_still_running`. A closing terminal keeps counting and stays where
   shutdown looks until its shell has ended; on Unix a shell is signalled only
   while it has not been reaped; a folder that goes away during the confirmation
   starts nothing; every close waits for the shell to be seen to end after the

@@ -484,6 +484,15 @@ struct Shared {
     reap: Mutex<()>,
     /// The shell has ended (set by the waiter).
     exited: AtomicBool,
+    /// The shell's end could not be confirmed: asking about it failed. `exited`
+    /// is set all the same, so that nothing signals an identifier that may be
+    /// another process's by now, and this says that the shell is still not known
+    /// to be gone. The two are separate on purpose: one is permission to signal,
+    /// the other is what shutdown reports.
+    unconfirmed: AtomicBool,
+    /// Set by a failed start that could not see this shell end: the count that
+    /// the waiter gives the shell back to once it has.
+    straggler: Mutex<Option<Arc<AtomicUsize>>>,
     /// The sender has delivered everything it will: the terminal is over.
     finished: AtomicBool,
     /// A close or an abandon has begun: the sender stops sending output.
@@ -493,6 +502,43 @@ struct Shared {
 }
 
 impl Shared {
+    /// Record that the shell has ended, which the waiter does, on Unix inside the
+    /// `reap` lock. `confirmed` is false when asking about the shell failed: it is
+    /// then recorded as ended, so that nothing signals its identifier, but stays
+    /// not known to be gone. A failed start that counted this shell stops counting
+    /// it once its end is confirmed, and never if it is not.
+    fn record_end(&self, confirmed: bool) {
+        if !confirmed {
+            self.unconfirmed.store(true, Ordering::Release);
+        }
+        self.exited.store(true, Ordering::Release);
+        let counter = lock(&self.straggler).take();
+        if let Some(counter) = counter
+            && confirmed
+        {
+            counter.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    /// Whether the shell is not known to be gone: it has not ended, or its end
+    /// could not be confirmed.
+    fn not_known_gone(&self) -> bool {
+        !self.exited.load(Ordering::Acquire) || self.unconfirmed.load(Ordering::Acquire)
+    }
+
+    /// For a start that failed after its shell began: if the shell is not known
+    /// to be gone, count it in `unreaped`, until the waiter sees it end, or for
+    /// good if its end cannot be confirmed.
+    fn count_if_not_known_gone(&self, unreaped: &Arc<AtomicUsize>) {
+        let mut straggler = lock(&self.straggler);
+        if !self.exited.load(Ordering::Acquire) {
+            unreaped.fetch_add(1, Ordering::AcqRel);
+            *straggler = Some(Arc::clone(unreaped));
+        } else if self.unconfirmed.load(Ordering::Acquire) {
+            unreaped.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
     /// Drop our copy of the master side. On Windows that closes the
     /// pseudoconsole. On Unix it does not by itself hang the shell up, because
     /// `portable-pty`'s reader and writer each keep a duplicate of the master
@@ -810,7 +856,7 @@ impl TerminalHub {
         // Forgotten only once its shell has ended: a terminal that is not
         // finished still counts. One the system would not end stays, where
         // shutdown finds it and reports it.
-        if terminal.shared.exited.load(Ordering::Acquire) {
+        if !terminal.shared.not_known_gone() {
             self.take(id);
         }
     }
@@ -851,7 +897,7 @@ impl TerminalHub {
         }
         let shells_alive = terminals
             .iter()
-            .filter(|terminal| !terminal.shared.exited.load(Ordering::Acquire))
+            .filter(|terminal| terminal.shared.not_known_gone())
             .count();
         shells_alive.saturating_add(self.unreaped.load(Ordering::Acquire))
     }
@@ -918,8 +964,7 @@ impl DesktopService {
             // Not expected while the admission holds the shutdown gate. If it
             // happens, end the shell here, before the admission is dropped, so
             // no shell outlives a shutdown that has returned.
-            terminal.begin_close();
-            terminal.finish_close(Instant::now() + CLOSE_GRACE);
+            abort_started(&terminal, CLOSE_GRACE, &self.inner.terminals.unreaped);
             return Err(closing());
         }
         Ok(TerminalOpened {
@@ -1026,6 +1071,15 @@ fn too_many_terminals() -> DesktopError {
     ))
 }
 
+/// End a terminal whose start failed after its shell began, within `grace`, and
+/// count the shell in `unreaped` if its end was not seen, so that shutdown
+/// reports it.
+fn abort_started(terminal: &Terminal, grace: Duration, unreaped: &Arc<AtomicUsize>) {
+    terminal.begin_close();
+    terminal.finish_close(Instant::now() + grace);
+    terminal.shared.count_if_not_known_gone(unreaped);
+}
+
 /// What a terminal's reader and writer are, once the master side gives them.
 type Streams = (Box<dyn Read + Send>, Box<dyn Write + Send>);
 
@@ -1081,8 +1135,10 @@ fn end_unstarted_within(
     // A `spawn` that fails drops the closure and the child with it, which does
     // not wait for the process; the count then stays, as it should.
     let _ = spawn(Box::new(move || {
-        let _ = child.wait();
-        counted.fetch_sub(1, Ordering::AcqRel);
+        // A wait that fails has not confirmed the end, so the shell stays counted.
+        if child.wait().is_ok() {
+            counted.fetch_sub(1, Ordering::AcqRel);
+        }
     }));
     false
 }
@@ -1158,6 +1214,8 @@ fn start_with(
         #[cfg(unix)]
         reap: Mutex::new(()),
         exited: AtomicBool::new(false),
+        unconfirmed: AtomicBool::new(false),
+        straggler: Mutex::new(None),
         finished: AtomicBool::new(false),
         closing: AtomicBool::new(false),
         credit: Credit::new(),
@@ -1209,9 +1267,9 @@ fn start_with(
         threads: Mutex::new(handles),
     });
     if failed {
-        // A thread could not start, so the terminal would not work: end it.
-        terminal.begin_close();
-        terminal.finish_close(Instant::now() + CLOSE_GRACE);
+        // A thread could not start, so the terminal would not work: end it, and
+        // count its shell if the end could not be seen.
+        abort_started(&terminal, CLOSE_GRACE, unreaped);
         return Err(start_failed());
     }
     Ok(terminal)
@@ -1304,9 +1362,10 @@ fn reap(child: &mut (dyn Child + Send + Sync), shared: &Shared) -> Option<u32> {
             let _signallers_wait = lock(&shared.reap);
             let status = child.try_wait();
             // `Ok(None)` is a shell that is still running. An error means it
-            // cannot be asked about, which is as ended as it will get.
+            // cannot be asked about: it is recorded as ended, so that nothing
+            // signals an identifier that may be reused, but not as confirmed.
             if !matches!(status, Ok(None)) {
-                shared.exited.store(true, Ordering::Release);
+                shared.record_end(status.is_ok());
                 return status.ok().flatten().map(|result| result.exit_code());
             }
         }
@@ -1318,9 +1377,9 @@ fn reap(child: &mut (dyn Child + Send + Sync), shared: &Shared) -> Option<u32> {
 /// and nothing signals by bare identifier, so a blocking wait is enough.
 #[cfg(not(unix))]
 fn reap(child: &mut (dyn Child + Send + Sync), shared: &Shared) -> Option<u32> {
-    let code = child.wait().ok().map(|result| result.exit_code());
-    shared.exited.store(true, Ordering::Release);
-    code
+    let waited = child.wait();
+    shared.record_end(waited.is_ok());
+    waited.ok().map(|result| result.exit_code())
 }
 
 /// Whether the sender has waited long enough for the screen's acknowledgement
@@ -1865,6 +1924,8 @@ mod tests {
         answers: Mutex<std::collections::VecDeque<Answer>>,
         waited: Mutex<mpsc::Sender<()>>,
         release: Mutex<mpsc::Receiver<()>>,
+        /// Whether `wait` succeeds once it is let go.
+        wait_succeeds: bool,
     }
 
     #[derive(Debug)]
@@ -1908,7 +1969,11 @@ mod tests {
         fn wait(&mut self) -> std::io::Result<portable_pty::ExitStatus> {
             let _ = lock(&self.waited).send(());
             let _ = lock(&self.release).recv();
-            Ok(portable_pty::ExitStatus::with_exit_code(0))
+            if self.wait_succeeds {
+                Ok(portable_pty::ExitStatus::with_exit_code(0))
+            } else {
+                Err(std::io::Error::other("it cannot be waited for"))
+            }
         }
 
         fn process_id(&self) -> Option<u32> {
@@ -1930,12 +1995,25 @@ mod tests {
         mpsc::Receiver<()>,
         mpsc::Sender<()>,
     ) {
+        fake_child_waiting(answers, true)
+    }
+
+    /// A [`FakeChild`] whose `wait` succeeds or fails, as given.
+    fn fake_child_waiting(
+        answers: &[Answer],
+        wait_succeeds: bool,
+    ) -> (
+        Box<dyn Child + Send + Sync>,
+        mpsc::Receiver<()>,
+        mpsc::Sender<()>,
+    ) {
         let (waited, was_waited) = mpsc::channel();
         let (release_it, release) = mpsc::channel();
         let child = FakeChild {
             answers: Mutex::new(answers.iter().copied().collect()),
             waited: Mutex::new(waited),
             release: Mutex::new(release),
+            wait_succeeds,
         };
         (Box::new(child), was_waited, release_it)
     }
@@ -2006,6 +2084,137 @@ mod tests {
         );
         assert!(!confirmed);
         assert_eq!(unreaped.load(Ordering::Acquire), 1);
+    }
+
+    /// A reaping thread whose wait fails has not confirmed the shell gone, so the
+    /// shell stays counted, which is what shutdown then reports.
+    #[test]
+    fn a_reaper_whose_wait_fails_leaves_the_shell_counted() {
+        let (child, waited, release) = fake_child_waiting(&[Answer::Running], false);
+        let unreaped = Arc::new(AtomicUsize::new(0));
+        let confirmed =
+            end_unstarted_within(child, Duration::from_millis(30), &unreaped, real_thread);
+        assert!(!confirmed);
+        waited
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the reaper waited on the child");
+        release.send(()).expect("the reaper is still there");
+        // The wait has failed once the reaper has gone: look until it has.
+        wait_until("the reaper to end", || release.send(()).is_err());
+        assert_eq!(
+            unreaped.load(Ordering::Acquire),
+            1,
+            "a wait that failed confirmed nothing"
+        );
+    }
+
+    /// A terminal whose start failed because a thread would not start is ended
+    /// the same way as any other, and a shell that its end cannot be seen of is
+    /// counted until the waiter sees it, and for good if the waiter cannot
+    /// confirm it. A stand-in terminal whose killer does nothing is such a shell.
+    #[test]
+    fn a_failed_start_counts_a_shell_whose_end_it_could_not_see() {
+        let (killed, _was_killed) = mpsc::channel();
+        let shared = shared_with(Box::new(RecordingKiller(Mutex::new(killed))));
+        let terminal = Terminal {
+            shared: Arc::clone(&shared),
+            threads: Mutex::new(Vec::new()),
+        };
+        let unreaped = Arc::new(AtomicUsize::new(0));
+        abort_started(&terminal, Duration::from_millis(20), &unreaped);
+        assert_eq!(unreaped.load(Ordering::Acquire), 1, "its end was not seen");
+        // The waiter sees it end, and the shell is given back.
+        shared.record_end(true);
+        assert_eq!(unreaped.load(Ordering::Acquire), 0);
+
+        // Another whose end the waiter cannot confirm stays counted.
+        let (killed, _was_killed) = mpsc::channel();
+        let shared = shared_with(Box::new(RecordingKiller(Mutex::new(killed))));
+        let terminal = Terminal {
+            shared: Arc::clone(&shared),
+            threads: Mutex::new(Vec::new()),
+        };
+        abort_started(&terminal, Duration::from_millis(20), &unreaped);
+        assert_eq!(unreaped.load(Ordering::Acquire), 1);
+        shared.record_end(false);
+        assert_eq!(
+            unreaped.load(Ordering::Acquire),
+            1,
+            "an end that could not be confirmed is not given back"
+        );
+
+        // And one that had already ended, but unconfirmed, is counted at once.
+        let (killed, _was_killed) = mpsc::channel();
+        let shared = shared_with(Box::new(RecordingKiller(Mutex::new(killed))));
+        shared.record_end(false);
+        let terminal = Terminal {
+            shared,
+            threads: Mutex::new(Vec::new()),
+        };
+        abort_started(&terminal, Duration::from_millis(20), &unreaped);
+        assert_eq!(unreaped.load(Ordering::Acquire), 2);
+    }
+
+    /// The waiter is the one that records an end, and a shell it cannot ask
+    /// about, or wait for, is recorded as ended, so that nothing signals its
+    /// identifier, but not as confirmed. Unix asks without blocking and Windows
+    /// waits, and each fails here in its own way, with the child let go in
+    /// advance so that the wait returns at once.
+    #[test]
+    fn a_wait_that_fails_records_the_shell_as_ended_but_not_confirmed() {
+        let (mut child, _waited, release) = fake_child_waiting(&[Answer::Failed], false);
+        release.send(()).expect("the child is there");
+        let (killed, _was_killed) = mpsc::channel();
+        let shared = shared_with(Box::new(RecordingKiller(Mutex::new(killed))));
+        let code = reap(child.as_mut(), &shared);
+        assert_eq!(code, None, "there is no exit code to report");
+        assert!(
+            shared.exited.load(Ordering::Acquire),
+            "nothing may signal it"
+        );
+        assert!(shared.not_known_gone(), "but it is not known to be gone");
+        // A shell whose end was seen is the other case.
+        let (mut child, _waited, release) = fake_child_waiting(&[Answer::Ended], true);
+        release.send(()).expect("the child is there");
+        let (killed, _was_killed) = mpsc::channel();
+        let shared = shared_with(Box::new(RecordingKiller(Mutex::new(killed))));
+        assert_eq!(reap(child.as_mut(), &shared), Some(0));
+        assert!(shared.exited.load(Ordering::Acquire));
+        assert!(!shared.not_known_gone(), "an end that was seen is known");
+    }
+
+    /// A shell whose waiter could not ask about it is recorded as ended, so that
+    /// nothing signals its identifier, but it is not known to be gone: the hub
+    /// keeps the terminal listed, and shutdown reports it.
+    #[test]
+    fn a_shell_whose_end_could_not_be_confirmed_stays_listed_and_is_reported() {
+        let (killed, _was_killed) = mpsc::channel();
+        let shared = shared_with(Box::new(RecordingKiller(Mutex::new(killed))));
+        shared.record_end(false);
+        assert!(
+            shared.exited.load(Ordering::Acquire),
+            "no signal may follow"
+        );
+        assert!(shared.not_known_gone(), "but it is not known to be gone");
+        let hub = TerminalHub::default();
+        let id = Uuid::new_v4();
+        let admission = hub.admit().expect("a place");
+        let terminal = Arc::new(Terminal {
+            shared,
+            threads: Mutex::new(Vec::new()),
+        });
+        assert!(admission.insert(id, terminal).is_ok(), "the hub is open");
+        drop(admission);
+        hub.close(id, Duration::from_millis(20));
+        assert!(
+            hub.get(id).is_some(),
+            "a shell not known to be gone is not forgotten"
+        );
+        assert_eq!(
+            hub.close_all_within(Duration::from_millis(20)),
+            1,
+            "and shutdown reports it"
+        );
     }
 
     /// Shutdown gives an unreaped shell the rest of its grace period, and
@@ -2272,6 +2481,8 @@ mod tests {
             #[cfg(unix)]
             reap: Mutex::new(()),
             exited: AtomicBool::new(false),
+            unconfirmed: AtomicBool::new(false),
+            straggler: Mutex::new(None),
             finished: AtomicBool::new(false),
             closing: AtomicBool::new(false),
             credit: Credit::new(),

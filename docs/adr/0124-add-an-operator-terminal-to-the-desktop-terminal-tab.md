@@ -117,8 +117,13 @@ a terminal.
    what is left, together with any terminal whose shell outlived its kill, as
    `shells_still_running` in the shutdown report, so an unconfirmed cleanup is
    never reported as a finished one. Only the operating system declining to end
-   a process leaves one. If no thread can be had for the reaping, the shell stays
-   counted for good, since nothing will confirm it.
+   a process leaves one. If no thread can be had for the reaping, or the reaping
+   wait fails, the shell stays counted for good, since nothing will confirm it.
+   The same holds for a start that fails because a thread would not start, if
+   its shell cannot be seen to end. A waiter that cannot ask about a shell
+   records it as ended, so that nothing signals an identifier that may have been
+   reused, and as not confirmed, which is a separate fact: the terminal stays
+   listed and shutdown reports it.
    The same holds when no thread can be had for the waiter: the child is kept in
    a slot the waiter empties as it starts, so a failed spawn gives it back, to
    be ended and reaped by the start that failed. On Unix a shell is signalled
@@ -275,9 +280,10 @@ a terminal.
   test fails against the earlier kill-and-return. That Unix check needs no
   `unsafe`; on Windows only the helper's own confirmation is tested. The paths a
   real shell does not take are reached with a stand-in child: one that is still
-  there when the grace period ends, one that cannot be asked, and a reaping
-  thread that cannot start, each counted as above, and shutdown waiting for the
-  count and reporting what is left. The close:
+  there when the grace period ends, one that cannot be asked, a reaping thread
+  that cannot start, a reaping wait that fails, and a waiter that cannot ask,
+  each counted as above, and shutdown waiting for the count and reporting what is
+  left. The close:
   a terminal being closed still counts and is still found (Unix, with a shell that
   ignores the hang-up, ended by the test), and a second close, shutdown's, kills
   that shell and returns only once it has ended. That real-shell test checks the
