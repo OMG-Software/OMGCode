@@ -358,19 +358,24 @@ fn an_enabled_preference_lets_the_model_read_the_workspace_through_the_runtime()
             .iter()
             .map(|tool| tool["function"]["name"].as_str().expect("name"))
             .collect();
-        assert_eq!(
-            names,
-            [
-                "workspace_read_file",
-                "workspace_list_directory",
-                "workspace_edit_file",
-                "workspace_multi_edit_file",
-                "workspace_create_file",
-                "workspace_rename_file",
-                "workspace_delete_file",
-                "workspace_create_directory"
-            ]
-        );
+        let mut expected = vec![
+            "workspace_read_file",
+            "workspace_list_directory",
+            "workspace_edit_file",
+            "workspace_multi_edit_file",
+            "workspace_create_file",
+            "workspace_rename_file",
+            "workspace_delete_file",
+            "workspace_create_directory",
+        ];
+        // The Git read tool runs in the CLI's own executable as a confined
+        // worker. On Windows the workspace container also needs a recorded
+        // read-execute grant on that executable's folder, which this fixture
+        // does not make, so only Linux offers it here (ADR-0133).
+        if cfg!(target_os = "linux") {
+            expected.push("workspace_git_read");
+        }
+        assert_eq!(names, expected);
         // The compiled base prompt remains the only system message.
         let systems = request["messages"]
             .as_array()

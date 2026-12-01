@@ -6,9 +6,9 @@
 //! offers the tool with its own executable as the worker program, so on
 //! Windows the scene runs a copy of `omgcode` from a top-level folder that the
 //! workspace's AppContainer is granted read-execute, and later revokes it. On
-//! Linux the worker needs a delegated cgroup v2, so the case re-runs itself
-//! under `systemd-run --user --scope -p Delegate=yes` (`in_scope`), as the
-//! worker's own tests do.
+//! Linux the worker needs a delegated cgroup v2, so the chat starts the CLI
+//! alone in a scope of its own under `systemd-run --user --scope -p
+//! Delegate=yes` (`cli_command`), as the `run` tests do.
 #![cfg(any(target_os = "linux", windows))]
 
 mod support;
@@ -38,18 +38,43 @@ const MAX_HTTP_BYTES: usize = 1024 * 1024;
 /// The cases share one process; each holds this for its whole body.
 static SERIAL: Mutex<()> = Mutex::new(());
 
-/// Marks a test process that already runs in its own delegated cgroup scope.
-#[cfg(target_os = "linux")]
-const DELEGATED_ENV: &str = "OMGCODE_DELEGATED_TEST";
-
-/// Run `body` where the worker's tree limits can apply. See the worker's own
-/// tests: on Linux the case re-runs itself in a delegated scope, and a missing
-/// `systemd-run` fails the test on CI and skips it with a printed reason
-/// elsewhere.
-fn in_scope(test: &str, body: impl FnOnce()) {
+/// Whether this host can start the CLI in a delegated cgroup scope (see
+/// [`cli_command`]). Elsewhere than Linux nothing is needed. On Linux a
+/// missing `systemd-run` fails the test on CI and skips it with a printed
+/// reason elsewhere.
+fn scope_available(test: &str) -> bool {
     #[cfg(target_os = "linux")]
-    if std::env::var_os(DELEGATED_ENV).is_none() {
-        let started = Command::new("systemd-run")
+    match Command::new("systemd-run").arg("--version").output() {
+        Ok(output) if output.status.success() => {}
+        Ok(output) if std::env::var_os("CI").is_none() => {
+            eprintln!("skipped {test}: systemd-run failed ({})", output.status);
+            return false;
+        }
+        Err(error) if std::env::var_os("CI").is_none() => {
+            eprintln!("skipped {test}: systemd-run is unavailable ({error})");
+            return false;
+        }
+        Ok(output) => panic!("{test} needs systemd-run: it failed ({})", output.status),
+        Err(error) => panic!("{test} needs systemd-run for a delegated cgroup: {error}"),
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = test;
+    true
+}
+
+/// `program` as a CLI command. On Linux the worker's tree limits need a
+/// delegated cgroup v2, so the CLI starts as the only process of a scope of
+/// its own, as the `run` tests start it (`support::run_scene::run_command`).
+/// The test process must stay outside that scope: cgroup v2 lets no process
+/// sit in a cgroup whose controllers are delegated to child groups, so a CLI
+/// that shares the scope with the test cannot create its run groups. In scope
+/// mode `systemd-run` replaces itself with the CLI, so the streams and the
+/// exit status are the CLI's own.
+fn cli_command(program: &Path) -> Command {
+    #[cfg(target_os = "linux")]
+    {
+        let mut command = Command::new("systemd-run");
+        command
             .args([
                 "--user",
                 "--scope",
@@ -59,21 +84,11 @@ fn in_scope(test: &str, body: impl FnOnce()) {
                 "Delegate=yes",
                 "--",
             ])
-            .arg(std::env::current_exe().expect("test executable"))
-            .args(["--exact", test, "--nocapture", "--test-threads=1", "-q"])
-            .env(DELEGATED_ENV, "1")
-            .status();
-        match started {
-            Ok(status) => assert!(status.success(), "{test} failed in its delegated scope"),
-            Err(error) if std::env::var_os("CI").is_none() => {
-                eprintln!("skipped {test}: systemd-run is unavailable ({error})");
-            }
-            Err(error) => panic!("{test} needs systemd-run for a delegated cgroup: {error}"),
-        }
-        return;
+            .arg(program);
+        command
     }
-    let _ = test;
-    body();
+    #[cfg(not(target_os = "linux"))]
+    Command::new(program)
 }
 
 /// A repository at `directory` with one commit.
@@ -129,7 +144,7 @@ fn program(scene: &mut Scene, folder: Option<&tempfile::TempDir>) -> PathBuf {
 
 /// Run `program` as the CLI, with the same isolation as the shared helper.
 fn run(program: &Path, data: &Path, args: &[&str]) -> Output {
-    let mut command = Command::new(program);
+    let mut command = cli_command(program);
     command
         .env_remove("OMGCODE_LM_TOKEN")
         .arg("--data-dir")
@@ -356,10 +371,11 @@ fn chat(program: &Path, scene: &Scene, endpoint: &str, message: &str) -> Output 
 
 #[test]
 fn the_model_reads_the_log_through_the_confined_worker_and_the_journal_records_it() {
-    in_scope(
+    if scope_available(
         "the_model_reads_the_log_through_the_confined_worker_and_the_journal_records_it",
-        body_of_the_model_reads_the_log,
-    );
+    ) {
+        body_of_the_model_reads_the_log();
+    }
 }
 
 fn body_of_the_model_reads_the_log() {
@@ -426,10 +442,9 @@ fn body_of_the_model_reads_the_log() {
 
 #[test]
 fn a_workspace_that_denies_read_does_not_offer_the_tool() {
-    in_scope(
-        "a_workspace_that_denies_read_does_not_offer_the_tool",
-        body_of_a_workspace_that_denies_read,
-    );
+    if scope_available("a_workspace_that_denies_read_does_not_offer_the_tool") {
+        body_of_a_workspace_that_denies_read();
+    }
 }
 
 fn body_of_a_workspace_that_denies_read() {
