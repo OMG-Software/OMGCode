@@ -82,7 +82,10 @@ The [context management guide](../context-management.md) owns the behaviour.
   labelled reply as JSON-escaped text plus message overhead, so it can fail
   when the raw reply is below the chunk limit: under a small context, or for a
   reply far over the summary limit or full of characters that expand when
-  escaped.
+  escaped. The trusted CLI's `session compact` accepts any `--summary-tokens`
+  below `--context-tokens`, so a large reserve both allows a long reply and
+  shrinks the chunk; for example, 40,000 of 60,000 tokens leaves a chunk of
+  about 16 KiB.
 - A failed compaction records nothing, so the calls and tokens of its
   summarizer requests are missing from session usage, which the
   [context management guide](../context-management.md) requires to count
