@@ -78,8 +78,11 @@ The [context management guide](../context-management.md) owns the behaviour.
   by a few dozen bytes.
 - The shortening request does not pass through the input-chunking rules for
   history. It is checked as one chunk, and a reply too large for a chunk fails
-  with `TooLarge` without the shortening request. That can happen only when
-  the chunk limit is smaller than the reply, which needs a very small context.
+  with `TooLarge` without the shortening request. The check counts the
+  labelled reply as JSON-escaped text plus message overhead, so it can fail
+  when the raw reply is below the chunk limit: under a small context, or for a
+  reply far over the summary limit or full of characters that expand when
+  escaped.
 - A failed compaction records nothing, so the calls and tokens of its
   summarizer requests are missing from session usage, which the
   [context management guide](../context-management.md) requires to count

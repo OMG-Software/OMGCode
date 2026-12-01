@@ -1198,6 +1198,34 @@ mod tests {
         assert!(journal.snapshot().compaction.is_none());
     }
 
+    /// A reply with NUL is refused as invalid, before its size is checked, so
+    /// even an over-long one gets no shortening request.
+    #[test]
+    fn a_summary_with_nul_is_refused_without_a_shortening_request() {
+        let (_temporary, mut journal) = session_with_long_history();
+        let mut calls = 0_usize;
+        let result = compact(
+            &mut journal,
+            limits(),
+            "fixture".into(),
+            || false,
+            |_| {
+                calls += 1;
+                Ok(SummaryReply {
+                    text: format!("{}\0", "s".repeat(MAX_SUMMARY_BYTES + 1)),
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                })
+            },
+        );
+        assert_eq!(calls, 1, "no shortening request");
+        assert!(
+            matches!(result, Err(ContextError::InvalidSummary)),
+            "{result:?}"
+        );
+        assert!(journal.snapshot().compaction.is_none());
+    }
+
     /// An empty reply is not retried and says what was wrong.
     #[test]
     fn an_empty_summary_is_refused_as_empty() {
