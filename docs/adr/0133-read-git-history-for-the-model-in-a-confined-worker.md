@@ -103,11 +103,16 @@ require Git workers to run in confinement with controlled configuration.
    ADR-0085's isolated options and section filter, now shared by
    `git_status` and the worker through one `git_open` module, so no filter,
    diff driver, `core.fsmonitor`, or hook is known to it. The options also
-   enforce reduced trust, so no ownership or `safe.directory` check runs.
-   On the Windows CI runner, whose elevated process makes folders owned by
-   the Administrators group, a confined read failed with `git_unreadable`;
-   the presumed cause is that check's token membership query inside the
-   container. It accepts only a
+   enforce reduced trust, so no ownership or `safe.directory` check runs; the
+   filter already drops the configuration that trust would decide. The
+   worker resolves paths with the platform's own resolution, not
+   `fs::canonicalize`: on Windows it reads the opened handle's normalized
+   name below its volume root, adds the path's drive letter, and checks that
+   the result opens the same file. `fs::canonicalize` asks for a drive-letter
+   path, which queries the mount manager, and on the Windows Server 2025 CI
+   runner it failed inside the container for the granted workspace folder
+   while the same read in the unconfined test process succeeded. It accepts
+   only a
    plain `.git` folder or a linked worktree whose Git folder and common folder
    both lie inside the workspace. It refuses any repository that has an
    `objects/info/alternates` file, because `gix` 0.91 cannot turn alternates
@@ -202,8 +207,11 @@ symbolic link at `.git/objects/<xx>` and at `.git/refs/heads/<dir>` that led
 to another repository. An in-process read returned the other repository's
 commit. The confined worker did not. An end-to-end CLI `chat` turn against a
 fake model server called `workspace_git_read` and received the commit text on
-Windows. No real model has used the tool, and the cancel, deadline, and
-resource-limit kill paths are untested.
+Windows. On the Windows Server 2025 CI runner that turn failed with
+`git_unreadable`, from `fs::canonicalize` inside the container, before the
+worker used the platform resolution; the mount manager is the presumed cause
+and was not confirmed. No real model has used the tool, and the cancel,
+deadline, and resource-limit kill paths are untested.
 
 ## References
 

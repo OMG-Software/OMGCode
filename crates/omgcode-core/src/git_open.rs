@@ -10,12 +10,9 @@
 //!
 //! The trust level is enforced as reduced, so no ownership or
 //! `safe.directory` check runs. Trust decides only which configuration a
-//! read honours, and the filter already drops all of the repository's own.
-//! For a folder owned by the Administrators group, as one made by an elevated
-//! process is, the ownership check queries the token's group membership, and
-//! an error there fails the open; a confined read on the Windows CI runner
-//! failed with `git_unreadable`, which this is the presumed cause of
-//! (ADR-0133).
+//! read honours, and the filter already drops all of the repository's own, so
+//! the check would decide nothing; skipping it also keeps a confined open
+//! free of the ownership and token queries it makes (ADR-0133).
 
 /// Options that read nothing but the repository itself.
 pub(crate) fn open_options() -> gix::open::Options {

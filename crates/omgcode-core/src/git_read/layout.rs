@@ -11,6 +11,8 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
+use omgcode_platform::resolve::resolve_path;
+
 use crate::git_open::open_options;
 
 use super::GitReadError;
@@ -76,8 +78,11 @@ pub(super) fn open_contained(worktree: &Path, boundary: &Path) -> Result<Contain
     })
 }
 
+/// Resolve a path with every link followed. `fs::canonicalize` fails inside
+/// the Windows container on Windows Server 2025, so the platform's
+/// resolution is used (ADR-0133).
 fn canonical(path: &Path) -> Result<PathBuf, GitReadError> {
-    fs::canonicalize(path).map_err(|_| GitReadError::Unreadable("a path cannot be resolved"))
+    resolve_path(path).map_err(|_| GitReadError::Unreadable("a path cannot be resolved"))
 }
 
 /// Read a pointer file of at most [`POINTER_LIMIT`] bytes.

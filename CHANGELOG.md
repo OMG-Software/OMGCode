@@ -28,6 +28,10 @@ Changes are recorded here before a release version is assigned.
   alternates are refused, links at key Git entries are refused, a CRLF
   checkout of an LF blob is not a change, the index's stat data skips
   unchanged files, and control and bidirectional characters are replaced.
+  The worker resolves paths through the new platform `resolve_path`, which
+  on Windows builds the drive-letter path from the handle's normalized name
+  and checks its file identity, because `fs::canonicalize` failed inside the
+  container on the Windows Server 2025 CI runner.
   A diff lists an unmerged path as `* Unmerged path <name>`, shows a staged or
   committed submodule pointer as `Subproject commit <id>` without opening the
   submodule, reports a worktree file it cannot read as not read with a

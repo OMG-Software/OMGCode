@@ -12,6 +12,7 @@ pub mod ipc;
 pub mod journal;
 pub mod private_store;
 pub mod process;
+pub mod resolve;
 
 use std::fs::{File, OpenOptions};
 use std::io;

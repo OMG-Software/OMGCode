@@ -33,6 +33,8 @@ use gix::diff::blob::unified_diff::{ConsumeHunk, ContextSize, DiffLineKind, Hunk
 use gix::diff::blob::{Algorithm, Diff, InternedInput, UnifiedDiff};
 use gix::object::tree::EntryKind;
 
+use omgcode_platform::resolve::resolve_path;
+
 use super::layout::{is_safe_relative, open_unfollowed};
 use super::output::{Output, clean, clean_line};
 use super::{Context, GitReadError, GitReadRequest};
@@ -577,7 +579,7 @@ fn worktree_side(
         };
         (EntryKind::Link, bytes)
     } else if metadata.is_file() {
-        let Ok(real) = fs::canonicalize(&full) else {
+        let Ok(real) = resolve_path(&full) else {
             return not_read("it cannot be read");
         };
         if !real.starts_with(context.worktree) {
