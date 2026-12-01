@@ -26,6 +26,10 @@ back. The parts' texts joined in order are the reply. Both chat paths use it,
 the tool-enabled turn and the text-only turn. A reply of at most 16 KiB is one
 message, recorded as before.
 
+- Text that a model sends with tool calls is recorded the same way, and the
+  turn's request history holds the same parts, because the prompt refuses a
+  history message over 16 KiB. Before this record that text failed the turn at
+  16 KiB, as a final reply did.
 - The most a reply may hold is 2 MiB, which is 128 parts. A longer reply fails
   the turn with `response_too_large` and none of it is recorded. Only a streamed
   reply can reach it, because a non-streamed provider response is bounded at
@@ -69,6 +73,11 @@ message, recorded as before.
   limit of 2,384 messages and the 128-message compaction chunk count messages as
   before, so a session with long replies reaches the history limit and compacts
   sooner.
+- Text sent with tool calls adds history messages beyond the two for each call
+  that a turn reserves when it starts. A turn whose rounds send very long text
+  can therefore reach the history limit part-way. The prompt's history check
+  then refuses the next request and the turn ends with an error; the journal
+  stays consistent. This path was read from the code and not exercised.
 - A reply of 2 MiB takes a quarter of the journal's 8 MiB. A session with several
   long replies fills its journal and needs a new session, as a full journal
   always has.

@@ -1756,7 +1756,7 @@ fn format_timestamp(timestamp: OffsetDateTime) -> Result<String, SessionError> {
 /// Include JSON escape expansion and the final LF in the event byte quota.
 /// Split `text` into the fewest parts of at most [`MAX_MESSAGE_BYTES`], each
 /// ending on a character boundary. Concatenating the parts gives `text`.
-fn reply_parts(text: &str) -> Vec<&str> {
+pub(crate) fn reply_parts(text: &str) -> Vec<&str> {
     let mut parts = Vec::with_capacity(text.len() / MAX_MESSAGE_BYTES + 1);
     let mut rest = text;
     while rest.len() > MAX_MESSAGE_BYTES {

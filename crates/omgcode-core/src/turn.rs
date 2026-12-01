@@ -49,7 +49,7 @@ use crate::replacement::{CheckpointError, RecordedArtifact};
 use crate::session::{
     MAX_MESSAGE_BYTES, MAX_REPLY_BYTES, ManifestProjectInstructions, ManifestSkill, MessageRole,
     NativePath, RecordedMessage, RequestManifest, SessionError, SessionJournal, ToolOutcome,
-    sha256_hex,
+    reply_parts, sha256_hex,
 };
 use crate::web_fetch::{
     DEFAULT_RESULT_BYTES, FetchError, FetchUrl, HttpsFetcher, MAX_RESULT_BYTES, MAX_TEXT_BYTES,
@@ -1998,16 +1998,18 @@ impl<'a> TurnRuntime<'a> {
             total_calls = next_total;
 
             if !reply.content.is_empty() {
-                if let Err(error) = self
-                    .journal
-                    .record_message(MessageRole::Assistant, &reply.content)
-                {
+                // Text sent with tool calls is recorded like a final reply, as consecutive
+                // parts when it is long (ADR-0131). The request history holds the same
+                // parts, because a history message over one stored message is refused.
+                if let Err(error) = self.journal.record_assistant_reply(&reply.content) {
                     return Err(self.abort(request_id, "persistence", error.into()));
                 }
-                history.push(ConversationMessage {
-                    role: ConversationRole::Assistant,
-                    content: reply.content.clone(),
-                });
+                history.extend(reply_parts(&reply.content).into_iter().map(|part| {
+                    ConversationMessage {
+                        role: ConversationRole::Assistant,
+                        content: part.to_owned(),
+                    }
+                }));
             }
 
             let mut calls = Vec::with_capacity(reply.tool_calls.len());

@@ -1087,6 +1087,54 @@ fn a_final_reply_over_one_message_is_recorded_whole_as_consecutive_parts() {
 }
 
 #[test]
+fn long_text_sent_with_a_tool_call_is_recorded_and_resent_as_consecutive_parts() {
+    let mut fixture = Fixture::new();
+    let interim = "\u{20ac}note\n".repeat(7_000);
+    assert!(interim.len() > 16 * 1024 * 2);
+    let mut model = ScriptedModel::new(vec![
+        Ok(ToolModelReply {
+            content: interim.clone(),
+            tool_calls: vec![call(
+                "list-1",
+                "workspace_list_directory",
+                json!({"path": ""}),
+            )],
+            finish_reason: "tool_calls".to_owned(),
+            usage: None,
+        }),
+        text_reply("done"),
+    ]);
+
+    let report = fixture
+        .run(&mut model, TurnLimits::default())
+        .expect("long text with a tool call does not fail the turn");
+
+    assert_eq!(report.reply, "done");
+    // The journal holds the text as parts, then the final reply.
+    let recorded: Vec<String> = fixture
+        .snapshot()
+        .messages
+        .iter()
+        .filter(|message| message.role == MessageRole::Assistant)
+        .map(|message| message.text.clone())
+        .collect();
+    assert!(recorded.len() > 2, "the text was not split");
+    assert_eq!(recorded.last().map(String::as_str), Some("done"));
+    assert!(recorded.iter().all(|part| part.len() <= 16 * 1024));
+    assert_eq!(recorded[..recorded.len() - 1].concat(), interim);
+    // The second request carries the same parts, each within the prompt's per-message bound.
+    let resent: Vec<&str> = model.requests[1]
+        .messages
+        .iter()
+        .filter(|message| message.role == ModelRole::Assistant)
+        .map(|message| message.content.as_str())
+        .collect();
+    assert!(resent.len() > 1, "the history held the text in one message");
+    assert!(resent.iter().all(|part| part.len() <= 16 * 1024));
+    assert_eq!(resent.concat(), interim);
+}
+
+#[test]
 fn a_final_reply_over_the_stored_reply_limit_fails_the_turn_and_records_none_of_it() {
     let mut fixture = Fixture::new();
     let mut model = ScriptedModel::new(vec![text_reply(&"x".repeat(MAX_REPLY_BYTES + 1))]);
