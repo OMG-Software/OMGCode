@@ -1,0 +1,411 @@
+//! Model Git reads that settings changes stop and wait for (ADR-0133).
+//!
+//! A Git read runs in a confined worker after the turn releases the settings
+//! lock. Before it releases the lock, the read takes a lease: a locked file in
+//! the run journal folder whose name records the settings revision that
+//! admitted it. While the worker runs, a watcher stops it as soon as the saved
+//! revision is no longer that one, so any configuration change, a narrowed
+//! `read` or a disable followed by a restore included, stops the read. A
+//! settings command that can withdraw access waits, through
+//! [`super::stop_withdrawn_runs`], for every lease admitted before its change
+//! to be released, and reports a read still live at its deadline as
+//! unconfirmed, as it does a run.
+
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Instant;
+
+use uuid::Uuid;
+
+use super::{CONTROL_POLL, CONTROL_WAIT, RunError, WATCH_POLL, stamp};
+use crate::control::{ControlError, ControlStore};
+use crate::storage::{self, StorageError};
+
+/// The folder below the run journal root that holds the leases.
+const LEASE_DIRECTORY: &str = "git-reads";
+/// The most lease files a settings command examines. Each live read holds
+/// one, a turn runs its calls one at a time, and ended leases are removed, so
+/// far fewer exist. More is refused rather than examined in part.
+const MAX_LEASES: usize = 4096;
+
+/// The lease a model Git read holds from before it releases the settings lock
+/// until its worker has ended. Dropping it releases the lock and removes the
+/// file.
+pub(crate) struct GitReadLease {
+    file: Option<File>,
+    path: PathBuf,
+}
+
+impl GitReadLease {
+    /// Take a lease for a read admitted under the settings in `control`. Call
+    /// it while that lock is held, so no settings change can be recorded
+    /// between the admission and the lease.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the run journal folder or the lease file cannot be made.
+    pub(crate) fn acquire(control: &ControlStore) -> Result<Self, RunError> {
+        let (journal_root, _) = control.file_audit_context()?;
+        let folder = journal_root.join(LEASE_DIRECTORY);
+        storage::create_private_directories(&folder)?;
+        let path = folder.join(lease_name(control.revision(), Uuid::new_v4()));
+        let file = storage::open_locked_file(&path, true)?;
+        Ok(Self {
+            file: Some(file),
+            path,
+        })
+    }
+
+    /// Keep the lock held until this process exits, for a worker whose
+    /// processes were not confirmed stopped. Settings commands then report
+    /// the read as not observed to stop instead of treating it as ended.
+    pub(crate) fn keep_until_exit(mut self) {
+        if let Some(file) = self.file.take() {
+            // The handle is leaked on purpose: closing it would release the
+            // lock while the worker's processes may still run.
+            std::mem::forget(file);
+        }
+    }
+}
+
+impl Drop for GitReadLease {
+    fn drop(&mut self) {
+        // Closing the handle releases the lock. A file left behind is
+        // unlocked, so it never marks a read as live; removal is best effort.
+        if self.file.take().is_some() {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// `<revision>-<id>.lock`.
+fn lease_name(revision: u64, id: Uuid) -> String {
+    format!("{revision}-{}.lock", id.simple())
+}
+
+/// The revision and id a lease file's name records, or `None` for a name
+/// this module did not write.
+fn parse_lease_name(name: &str) -> Option<(u64, Uuid)> {
+    let (revision, rest) = name.strip_suffix(".lock")?.split_once('-')?;
+    Some((revision.parse().ok()?, Uuid::try_parse(rest).ok()?))
+}
+
+/// Run `read` and stop it when `caller` is set or when the saved settings
+/// revision is no longer `admitted`. `read` receives the flag the worker
+/// watches. Returns its result and whether a settings change stopped it.
+///
+/// The first check reads the revision itself, because the settings lock was
+/// released before this starts; later checks reread the settings only when
+/// the control journal changed. Settings that cannot be read stop the read;
+/// another command's lock is retried on the next poll.
+pub(crate) fn watch_git_read<T>(
+    data_root: &Path,
+    admitted: u64,
+    caller: &AtomicBool,
+    read: impl FnOnce(&AtomicBool) -> T,
+) -> (T, bool) {
+    let control_path = ControlStore::journal_path(data_root);
+    let stop = AtomicBool::new(false);
+    let done = AtomicBool::new(false);
+    let revoked = AtomicBool::new(false);
+    let output = thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut seen = None;
+            while !done.load(Ordering::SeqCst) {
+                if caller.load(Ordering::Acquire) {
+                    stop.store(true, Ordering::SeqCst);
+                }
+                match stamp(&control_path) {
+                    Ok(current) if seen == Some(current) => {}
+                    Ok(current) => match ControlStore::open_existing(data_root) {
+                        Ok(Some(control)) if control.revision() == admitted => {
+                            seen = Some(current);
+                        }
+                        Err(ControlError::Busy) => {}
+                        Ok(_) | Err(_) => {
+                            revoked.store(true, Ordering::SeqCst);
+                            stop.store(true, Ordering::SeqCst);
+                            return;
+                        }
+                    },
+                    Err(_) => {
+                        revoked.store(true, Ordering::SeqCst);
+                        stop.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                }
+                thread::sleep(WATCH_POLL);
+            }
+        });
+        let output = read(&stop);
+        done.store(true, Ordering::SeqCst);
+        output
+    });
+    (output, revoked.load(Ordering::SeqCst))
+}
+
+/// Wait until `until` for every lease admitted before `revision` to be
+/// released. Returns the ids of the reads still live at the deadline.
+pub(super) fn wait_for_git_reads(
+    journal_root: &Path,
+    revision: u64,
+    until: Instant,
+) -> Result<Vec<Uuid>, RunError> {
+    let folder = journal_root.join(LEASE_DIRECTORY);
+    let entries = match fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(StorageError::Io(error).into()),
+    };
+    let mut leases = Vec::new();
+    for (count, entry) in entries.enumerate() {
+        if count >= MAX_LEASES {
+            return Err(RunError::Refused("too many Git read leases to check"));
+        }
+        let entry = entry.map_err(StorageError::Io)?;
+        let name = entry.file_name();
+        let Some((admitted, id)) = name.to_str().and_then(parse_lease_name) else {
+            continue;
+        };
+        if admitted < revision {
+            leases.push((id, entry.path()));
+        }
+    }
+    let mut live = Vec::new();
+    for (id, path) in leases {
+        while lease_live(&path)? && Instant::now() < until {
+            thread::sleep(CONTROL_POLL);
+        }
+        if lease_live(&path)? {
+            live.push(id);
+        }
+    }
+    Ok(live)
+}
+
+/// Whether a lease's lock is still held. A missing file or a lock taken here
+/// means the read ended; a file whose lock is taken here is then removed,
+/// since on Windows the holder's own removal fails while a probe has it open.
+/// A removal in progress makes the open fail with a sharing violation, which
+/// is retried for up to [`CONTROL_WAIT`].
+fn lease_live(path: &Path) -> Result<bool, RunError> {
+    let until = Instant::now() + CONTROL_WAIT;
+    loop {
+        match storage::open_locked_file(path, false) {
+            Ok(file) => {
+                drop(file);
+                // Best effort: an unlocked file left behind never counts as
+                // live.
+                let _ = fs::remove_file(path);
+                return Ok(false);
+            }
+            Err(StorageError::Busy) => return Ok(true),
+            Err(StorageError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(false);
+            }
+            Err(StorageError::Io(error))
+                if storage::is_sharing_violation(&error) && Instant::now() < until =>
+            {
+                thread::sleep(CONTROL_POLL);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::policy::{Access, PermissionSet, WorkspaceId};
+
+    /// A store with one registered workspace whose model may read.
+    fn store(directory: &Path) -> (PathBuf, WorkspaceId) {
+        let data = directory.join("data");
+        let root = directory.join("dev");
+        let workspace = root.join("work");
+        fs::create_dir_all(&workspace).expect("workspace");
+        let mut control = ControlStore::open(&data).expect("control store");
+        control.set_development_root(&root, 0).expect("root");
+        let id = control
+            .register_workspace(&workspace, control.revision())
+            .expect("register")
+            .id();
+        (data, id)
+    }
+
+    fn narrow_read(data: &Path, id: WorkspaceId) {
+        let mut control = ControlStore::open(data).expect("control store");
+        let permissions = PermissionSet {
+            read: Access::Deny,
+            ..PermissionSet::default()
+        };
+        control
+            .set_permissions(id, permissions, control.revision())
+            .expect("narrow");
+    }
+
+    #[test]
+    fn lease_names_round_trip_and_foreign_names_are_ignored() {
+        let id = Uuid::new_v4();
+        assert_eq!(parse_lease_name(&lease_name(7, id)), Some((7, id)));
+        for name in ["7.lock", "x-y.lock", "7-notauuid.lock", "7-00.txt", ""] {
+            assert_eq!(parse_lease_name(name), None, "{name}");
+        }
+    }
+
+    /// The watcher stops a running read when the settings change, and the
+    /// settings side then sees its lease released.
+    #[test]
+    fn a_settings_change_stops_a_running_read_and_its_lease_is_released() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let (data, id) = store(directory.path());
+        let control = ControlStore::open(&data).expect("control store");
+        let lease = GitReadLease::acquire(&control).expect("lease");
+        let admitted = control.revision();
+        let (journal_root, _) = control.file_audit_context().expect("context");
+        drop(control);
+
+        let started = Instant::now();
+        let (stopped, revoked) = thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(200));
+                narrow_read(&data, id);
+            });
+            watch_git_read(&data, admitted, &AtomicBool::new(false), |stop| {
+                // A worker that runs until it is told to stop, bounded so a
+                // broken watcher fails the test instead of hanging it.
+                let until = Instant::now() + Duration::from_secs(20);
+                while !stop.load(Ordering::SeqCst) && Instant::now() < until {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                stop.load(Ordering::SeqCst)
+            })
+        });
+        assert!(stopped, "the read was not stopped");
+        assert!(revoked, "the stop was not attributed to the settings");
+        assert!(started.elapsed() < Duration::from_secs(10));
+
+        let revision = ControlStore::open(&data).expect("control").revision();
+        drop(lease);
+        let live = wait_for_git_reads(&journal_root, revision, Instant::now()).expect("wait");
+        assert!(live.is_empty(), "{live:?}");
+    }
+
+    /// A cancelled turn stops the read without counting as a settings change.
+    #[test]
+    fn a_caller_cancellation_stops_the_read_without_a_revocation() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let (data, _) = store(directory.path());
+        let admitted = ControlStore::open(&data).expect("control").revision();
+        let cancelled = AtomicBool::new(true);
+        let (stopped, revoked) = watch_git_read(&data, admitted, &cancelled, |stop| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while !stop.load(Ordering::SeqCst) && Instant::now() < until {
+                thread::sleep(Duration::from_millis(10));
+            }
+            stop.load(Ordering::SeqCst)
+        });
+        assert!(stopped);
+        assert!(!revoked);
+    }
+
+    /// A read that ends on its own under unchanged settings is not revoked.
+    #[test]
+    fn an_unchanged_revision_lets_the_read_finish() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let (data, _) = store(directory.path());
+        let admitted = ControlStore::open(&data).expect("control").revision();
+        let (value, revoked) = watch_git_read(&data, admitted, &AtomicBool::new(false), |_| {
+            thread::sleep(Duration::from_millis(150));
+            42
+        });
+        assert_eq!(value, 42);
+        assert!(!revoked);
+    }
+
+    /// The settings side waits only for reads admitted before its change, and
+    /// reports a read still live at the deadline.
+    #[test]
+    fn only_reads_admitted_before_the_change_are_waited_for() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let (data, id) = store(directory.path());
+        let control = ControlStore::open(&data).expect("control store");
+        let (journal_root, _) = control.file_audit_context().expect("context");
+        let before = GitReadLease::acquire(&control).expect("lease");
+        drop(control);
+        narrow_read(&data, id);
+        let control = ControlStore::open(&data).expect("control store");
+        let revision = control.revision();
+        let _after = GitReadLease::acquire(&control).expect("lease after");
+        drop(control);
+
+        let live = wait_for_git_reads(
+            &journal_root,
+            revision,
+            Instant::now() + Duration::from_millis(100),
+        )
+        .expect("wait");
+        assert_eq!(live.len(), 1, "only the earlier read is waited for");
+
+        // Released while the settings side waits: no read is left live.
+        let waiter = thread::spawn({
+            let journal_root = journal_root.clone();
+            move || {
+                wait_for_git_reads(
+                    &journal_root,
+                    revision,
+                    Instant::now() + Duration::from_secs(20),
+                )
+            }
+        });
+        thread::sleep(Duration::from_millis(100));
+        drop(before);
+        let live = waiter.join().expect("waiter").expect("wait");
+        assert!(live.is_empty(), "{live:?}");
+    }
+
+    /// A settings command reports a read still live at its deadline even when
+    /// no run was ever recorded.
+    #[test]
+    fn stop_withdrawn_runs_reports_a_live_read_as_unconfirmed() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let (data, id) = store(directory.path());
+        let control = ControlStore::open(&data).expect("control store");
+        let lease = GitReadLease::acquire(&control).expect("lease");
+        drop(control);
+        narrow_read(&data, id);
+        let withdrawn = super::super::stop_withdrawn_runs(&data, Duration::from_millis(50), &[])
+            .expect("stop withdrawn runs");
+        assert!(withdrawn.stopped.is_empty());
+        assert_eq!(withdrawn.unconfirmed.len(), 1);
+        drop(lease);
+        let withdrawn = super::super::stop_withdrawn_runs(&data, Duration::from_millis(50), &[])
+            .expect("stop withdrawn runs");
+        assert!(withdrawn.unconfirmed.is_empty(), "{withdrawn:?}");
+    }
+
+    /// A lease kept for an unconfirmed cleanup stays live.
+    #[test]
+    fn a_kept_lease_stays_live() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let (data, id) = store(directory.path());
+        let control = ControlStore::open(&data).expect("control store");
+        let (journal_root, _) = control.file_audit_context().expect("context");
+        let lease = GitReadLease::acquire(&control).expect("lease");
+        drop(control);
+        lease.keep_until_exit();
+        narrow_read(&data, id);
+        let revision = ControlStore::open(&data).expect("control").revision();
+        let live = wait_for_git_reads(
+            &journal_root,
+            revision,
+            Instant::now() + Duration::from_millis(50),
+        )
+        .expect("wait");
+        assert_eq!(live.len(), 1);
+    }
+}

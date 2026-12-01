@@ -973,9 +973,15 @@ its text again. A worker that exits badly, times out, or is cancelled is
 stopped. Either its tree is observed empty before the call returns, or cleanup
 is unconfirmed and the call fails with `git_worker_unavailable`, in which case
 processes may remain until the tree's drop fallback stops them. If the saved
-settings revision changes while the worker runs, the output is withheld and
-the call is answered with `settings_changed`; a narrowing does not stop the
-running worker or wait for it. Inside the
+settings revision changes while the worker runs, a watcher that polls every
+50 ms stops the worker through the cancel path and the call is answered with
+`settings_changed`; a change recorded after the worker ended still withholds
+its output. Each read holds a lease, a locked file in `git-reads` under the
+run journal folder named by the revision that admitted it, and every settings
+command that waits for withdrawn runs also waits, until the same deadline, for
+leases admitted under an earlier revision, and fails as not stopped while one
+is held. A worker whose cleanup was unconfirmed holds its lease until the
+process exits. Inside the
 worker, the isolated `gix` open of ADR-0085 applies, only a plain `.git`
 folder or a linked worktree whose folders lie in the workspace is read,
 alternates and links at key Git entries are refused, and output text is

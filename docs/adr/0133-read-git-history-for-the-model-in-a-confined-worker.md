@@ -84,12 +84,20 @@ require Git workers to run in confinement with controlled configuration.
    Cancelling the turn stops the worker's tree. Either the tree is observed
    empty before the call returns, or cleanup is unconfirmed and the call fails
    with `git_worker_unavailable`; processes may then remain until the tree's
-   own drop fallback stops them. If the saved settings change while the worker
-   runs (a narrowed `read` or a disable followed by a restore included), the
-   output is withheld and the call is answered with `settings_changed`. A
-   narrowing does not stop a running worker: it runs until it finishes or its
-   deadline, and the revocation path does not wait for it. The host parses the reply strictly and cleans its text
-   again before the model sees it.
+   own drop fallback stops them. Before the turn releases the settings lock,
+   the read takes a lease: a locked file under the run journal folder named
+   by the settings revision that admitted it. A watcher checks the saved
+   revision every 50 ms while the worker runs; any configuration change (a
+   narrowed `read` or `model_tools`, an unregistration, or a disable followed
+   by a restore) stops the worker's tree through the cancel path, and the call
+   is answered with `settings_changed`. A change recorded after the worker
+   ended still withholds its output. Every settings command that waits for
+   withdrawn runs also waits, until the same 60-second deadline, for each
+   lease admitted under an earlier revision to be released, and fails as
+   not stopped while one is still held. A worker whose cleanup was unconfirmed
+   keeps its lease until the process exits, so those commands keep reporting
+   it. The host parses the reply strictly and cleans its text again before the
+   model sees it.
 
 5. **Same isolation inside the worker.** The worker opens the repository with
    ADR-0085's isolated options and section filter, now shared by
@@ -151,6 +159,11 @@ require Git workers to run in confinement with controlled configuration.
 - **A tool per operation.** Five read tools and five write tools would exceed
   the provider and journal limits and cost schema bytes on every request.
   Rejected for one tool with an `operation` argument.
+- **Let a running read finish after a narrowing.** Claude Code checks a
+  tool's permission when the call starts and lets it finish. OMGCode already
+  stops a model command when its access is withdrawn and waits for it, so a
+  read that outlived the change it was admitted under would be the one
+  exception. Rejected.
 - **Gate reads on a new `git` preference.** Reading Git data is reading
   workspace files, which `read` already governs; the model can read `.git`
   with the file tools today. Rejected for reads.
@@ -168,7 +181,11 @@ require Git workers to run in confinement with controlled configuration.
 - The worker adds the `gix` `revision` feature.
 - No real model has used the tool at the time of writing.
 - The mid-run cancel, the deadline, and the resource-limit kill paths of the
-  worker are untested.
+  worker are untested. A settings change stops the worker through the same
+  cancel path; the watcher and the lease wait are tested with a stand-in for
+  the worker only.
+- Every settings command that can withdraw access lists one more folder,
+  `git-reads` under the run journal folder, and waits for its live leases.
 
 ## Evidence
 

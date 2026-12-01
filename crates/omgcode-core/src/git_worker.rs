@@ -83,6 +83,10 @@ pub enum GitWorkerError {
     /// The worker or its protocol failed.
     #[error("the Git worker failed: {0}")]
     Failed(&'static str),
+    /// The worker's processes were not confirmed stopped, so they may still
+    /// run. The caller keeps the read's lease until it exits (ADR-0133).
+    #[error("the Git worker could not be confirmed stopped")]
+    CleanupUnconfirmed,
     /// The worker ran and the read failed.
     #[error("the Git read failed: {message}")]
     Read {

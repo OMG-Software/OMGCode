@@ -37,7 +37,10 @@ use crate::session::{NativePath, SessionError};
 use crate::storage::{self, StorageError};
 use crate::workspace::DirectoryRecord;
 
+mod git_reads;
 mod refusal;
+
+pub(crate) use git_reads::{GitReadLease, watch_git_read};
 
 use refusal::ListedPaths;
 pub use refusal::{RefusedPathRole, UngrantedRunPath};
@@ -153,14 +156,16 @@ pub struct RunReport {
     pub revoked_because: Option<&'static str>,
 }
 
-/// Runs that a settings change no longer allowed.
+/// Runs and model Git reads that a settings change no longer allowed.
 #[derive(Debug, Default, Serialize)]
 pub struct WithdrawnRuns {
     /// Runs that stopped and whose outcome was recorded.
     pub stopped: Vec<Uuid>,
     /// Runs not observed to stop: their supervisor is still live, cleanup
     /// was unconfirmed, or the supervisor ended without an outcome, including
-    /// a run acknowledged without one.
+    /// a run acknowledged without one. Also model Git reads admitted before
+    /// the change that were still live at the deadline, or whose worker was
+    /// not confirmed stopped, named by their lease id (ADR-0133).
     pub unconfirmed: Vec<Uuid>,
 }
 
@@ -804,41 +809,53 @@ pub fn withdrawn_runs(control: &ControlStore) -> Result<Vec<Uuid>, RunError> {
 /// A run whose cleanup was unconfirmed, or which was acknowledged without an
 /// outcome, may still have processes, so it is reported as unconfirmed, as is
 /// a run still live when `wait` ends. The caller must not report the change
-/// as complete while any run is unconfirmed.
+/// as complete while any run is unconfirmed. Model Git reads admitted under
+/// earlier settings are waited for until the same deadline, and those still
+/// live are added to `unconfirmed`.
 pub fn stop_withdrawn_runs(
     data_root: &Path,
     wait: Duration,
     also_withdrawn: &[Uuid],
 ) -> Result<WithdrawnRuns, RunError> {
-    let (journal_root, store_id, affected) = {
+    let (journal_root, store_id, revision, affected) = {
         let control = open_control(data_root)?;
         let (journal_root, store_id) = control.file_audit_context()?;
-        let Some(journal) = RunJournal::open_existing(&journal_root, store_id)? else {
-            return Ok(WithdrawnRuns::default());
+        let affected: Vec<Uuid> = match RunJournal::open_existing(&journal_root, store_id)? {
+            Some(journal) => journal
+                .pending_starts()
+                .into_iter()
+                .filter(|start| {
+                    also_withdrawn.contains(&start.run_id) || withdrawn(&control, start).is_some()
+                })
+                .map(|start| start.run_id)
+                .collect(),
+            None => Vec::new(),
         };
-        let affected: Vec<Uuid> = journal
-            .pending_starts()
-            .into_iter()
-            .filter(|start| {
-                also_withdrawn.contains(&start.run_id) || withdrawn(&control, start).is_some()
-            })
-            .map(|start| start.run_id)
-            .collect();
-        (journal_root, store_id, affected)
+        (journal_root, store_id, control.revision(), affected)
     };
-    if affected.is_empty() {
-        return Ok(WithdrawnRuns::default());
-    }
     let until = Instant::now() + wait;
-    for run_id in &affected {
-        // A run still live at the deadline stays pending and is reported below.
-        while matches!(probe_owner(&journal_root, *run_id)?, Owner::Live) && Instant::now() < until
-        {
-            thread::sleep(CONTROL_POLL);
+    let mut runs = if affected.is_empty() {
+        WithdrawnRuns::default()
+    } else {
+        for run_id in &affected {
+            // A run still live at the deadline stays pending and is reported below.
+            while matches!(probe_owner(&journal_root, *run_id)?, Owner::Live)
+                && Instant::now() < until
+            {
+                thread::sleep(CONTROL_POLL);
+            }
         }
-    }
-    let journal = RunJournal::open(&journal_root, store_id)?;
-    confirm_stopped(&journal_root, &journal, affected)
+        let journal = RunJournal::open(&journal_root, store_id)?;
+        confirm_stopped(&journal_root, &journal, affected)?
+    };
+    // Every model Git read admitted under earlier settings is stopped by its
+    // own watcher; one still live at the deadline is reported the same way.
+    runs.unconfirmed.extend(git_reads::wait_for_git_reads(
+        &journal_root,
+        revision,
+        until,
+    )?);
+    Ok(runs)
 }
 
 /// Split withdrawn runs into those observed to stop and the rest. The owner

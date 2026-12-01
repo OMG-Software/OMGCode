@@ -132,7 +132,8 @@ No other model network tool and no MCP tool exists. A read-only
 the hidden `omgcode git-worker`, never in the desktop process, in the
 workspace sandbox: no network, tree limits, a 30-second deadline, and the
 workspace read-only on Linux (writable through its grant on Windows, though
-the worker never writes). It returns bounded text labelled untrusted. It is offered when
+the worker never writes). A settings change stops it, and the settings command
+waits for it. It returns bounded text labelled untrusted. It is offered when
 `model_tools` is on, `read` permits it, and a worker program is available; on
 Windows the container also needs a read-execute grant on the program's folder.
 No `git` preference, Git write, worktree, or network Git operation exists, and

@@ -252,7 +252,7 @@ impl DesktopError {
         Self::new(
             "runs_not_stopped",
             format!(
-                "The settings change was recorded, but {count} run(s) that lost access were not observed to stop. Inspect them with the trusted CLI `runs audit`."
+                "The settings change was recorded, but {count} run(s) or model Git read(s) that lost access were not observed to stop. Inspect runs with the trusted CLI `runs audit`."
             ),
         )
     }

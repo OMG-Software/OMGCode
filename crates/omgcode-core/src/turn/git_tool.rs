@@ -171,7 +171,8 @@ pub(super) fn failure(
         GitWorkerError::NoProgram
         | GitWorkerError::NotGranted
         | GitWorkerError::Unavailable(_)
-        | GitWorkerError::Failed(_) => "git_worker_unavailable",
+        | GitWorkerError::Failed(_)
+        | GitWorkerError::CleanupUnconfirmed => "git_worker_unavailable",
         GitWorkerError::TimedOut => "git_worker_timed_out",
         GitWorkerError::Cancelled => "cancelled",
         GitWorkerError::Read { kind, .. } => match kind {
@@ -399,6 +400,7 @@ mod tests {
                 GitWorkerError::Failed("bad reply"),
                 "git_worker_unavailable",
             ),
+            (GitWorkerError::CleanupUnconfirmed, "git_worker_unavailable"),
             (GitWorkerError::TimedOut, "git_worker_timed_out"),
             (
                 read(GitWorkerErrorKind::NotRepository),

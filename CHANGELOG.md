@@ -33,8 +33,10 @@ Changes are recorded here before a release version is assigned.
   submodule, reports a worktree file it cannot read as not read with a
   reason, hashes a same-size file over 16 MiB instead of assuming it
   unchanged, and fails rather than skipping a tree past its depth limit. If
-  the saved settings change while the worker runs, the output is withheld and
-  the call is answered with `settings_changed`. The result is at most 15 KiB, labelled untrusted repository content, and
+  the saved settings change while the worker runs, the worker is stopped and
+  the call is answered with `settings_changed`, and a settings command that
+  withdraws access waits for running reads and fails as not stopped while
+  one is still live. The result is at most 15 KiB, labelled untrusted repository content, and
   marked when cut. A failed read is a recoverable result with a stable code
   (`git_worker_unavailable`, `git_worker_timed_out`, `git_not_repository`,
   `git_refused`, `git_invalid_argument`, `git_unknown_revision`, or

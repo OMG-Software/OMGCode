@@ -1687,7 +1687,7 @@ fn stop_withdrawn_runs(data_root: &Path, also_withdrawn: &[Uuid]) -> Result<(), 
     Err(CliError::new(
         "run",
         format!(
-            "The settings change was recorded, but these runs were not observed to stop: {}. Inspect them with `runs audit`.",
+            "The settings change was recorded, but these runs or model Git reads were not observed to stop: {}. Inspect runs with `runs audit`.",
             runs.join(", ")
         ),
     ))

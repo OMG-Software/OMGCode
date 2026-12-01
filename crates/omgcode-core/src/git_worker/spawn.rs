@@ -164,7 +164,7 @@ pub(super) fn run(
     };
     let outcome = child.finish(grace).map_err(|_| {
         // Threads are left detached: their pipes close when the tree ends.
-        GitWorkerError::Failed("the worker could not be confirmed stopped")
+        GitWorkerError::CleanupUnconfirmed
     })?;
     // The tree is empty, so both pipes are closed and the threads end.
     let _ = writer.join();
@@ -212,9 +212,7 @@ fn start_error(error: ProcessError) -> GitWorkerError {
         | ProcessError::DiskMeasurement(_) => {
             GitWorkerError::Unavailable("the confined runner cannot start the worker")
         }
-        ProcessError::CleanupUnconfirmed(_) => {
-            GitWorkerError::Failed("the worker could not be confirmed stopped")
-        }
+        ProcessError::CleanupUnconfirmed(_) => GitWorkerError::CleanupUnconfirmed,
         ProcessError::InvalidSpec(_) | ProcessError::Spawn(_) | ProcessError::Supervision(_) => {
             GitWorkerError::Failed("the worker could not be started")
         }

@@ -50,6 +50,7 @@ use crate::prompt::{
 };
 use crate::provider::Usage;
 use crate::replacement::{CheckpointError, RecordedArtifact};
+use crate::run::{GitReadLease, watch_git_read};
 use crate::session::{
     MAX_MESSAGE_BYTES, MAX_REPLY_BYTES, ManifestProjectInstructions, ManifestSkill, MessageRole,
     NativePath, RecordedMessage, RequestManifest, SessionError, SessionJournal, ToolOutcome,
@@ -4318,27 +4319,50 @@ impl WorkspaceToolDispatcher<'_> {
             Ok(action) => action,
             Err(refused) => return *refused,
         };
-        // The scope is taken under the lock that admitted the call, which is
-        // then released before the worker runs. Approvals do not change the
-        // settings revision, so it still names the settings that admitted
-        // the call.
+        // The scope and the lease are taken under the lock that admitted the
+        // call, which is then released before the worker runs. Approvals do
+        // not change the settings revision, so it still names the settings
+        // that admitted the call. The lease lets a settings command wait for
+        // this read to stop (ADR-0133).
         let scope = match self.git_worker {
             Some(program) => GitWorkerScope::capture(&control, self.workspace_id, program),
             None => Err(GitWorkerError::NoProgram),
         };
+        let lease = match scope {
+            Ok(scope) => GitReadLease::acquire(&control)
+                .map(|lease| (scope, lease))
+                .map_err(|_| GitWorkerError::Unavailable("the read cannot be registered")),
+            Err(error) => Err(error),
+        };
         let admitted = control.revision();
         drop(control);
-        let execution = match scope {
-            Ok(scope) => match read_in_worker(&scope, request, budget, &self.cancel.cancelled) {
-                Ok(output) if self.settings_unchanged_since(admitted) => {
-                    git_tool::success(call, request.operation, output)
+        let execution = match lease {
+            Ok((scope, lease)) => {
+                let (result, revoked) = watch_git_read(
+                    self.data_directory,
+                    admitted,
+                    &self.cancel.cancelled,
+                    |stop| read_in_worker(&scope, request, budget, stop),
+                );
+                if matches!(result, Err(GitWorkerError::CleanupUnconfirmed)) {
+                    // The worker may still run, so settings commands keep
+                    // reporting this read as not stopped.
+                    lease.keep_until_exit();
+                } else {
+                    drop(lease);
                 }
-                // A settings change while the worker ran, a narrowed `read`
-                // or a disable followed by a restore included, withholds the
-                // output.
-                Ok(_) => ToolExecution::recoverable("settings_changed", call),
-                Err(error) => git_tool::failure(call, &error, self.cancel.is_cancelled()),
-            },
+                match result {
+                    // A settings change while the worker ran, a narrowed
+                    // `read` or a disable followed by a restore included,
+                    // stops the worker or withholds its output.
+                    _ if revoked => ToolExecution::recoverable("settings_changed", call),
+                    Ok(_) if !self.settings_unchanged_since(admitted) => {
+                        ToolExecution::recoverable("settings_changed", call)
+                    }
+                    Ok(output) => git_tool::success(call, request.operation, output),
+                    Err(error) => git_tool::failure(call, &error, self.cancel.is_cancelled()),
+                }
+            }
             Err(error) => git_tool::failure(call, &error, self.cancel.is_cancelled()),
         };
         self.audit_fetch_finish(action, execution)
