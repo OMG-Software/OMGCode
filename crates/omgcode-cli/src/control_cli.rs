@@ -1680,17 +1680,32 @@ fn withdrawn_runs(store: &ControlStore) -> Result<Vec<Uuid>, CliError> {
 fn stop_withdrawn_runs(data_root: &Path, also_withdrawn: &[Uuid]) -> Result<(), CliError> {
     let withdrawn = run::stop_withdrawn_runs(data_root, run::REVOCATION_WAIT, also_withdrawn)
         .map_err(|error| CliError::new("run", error.to_string()))?;
-    if withdrawn.unconfirmed.is_empty() {
+    if withdrawn.unconfirmed.is_empty() && withdrawn.unconfirmed_git_reads.is_empty() {
         return Ok(());
     }
-    let runs: Vec<String> = withdrawn.unconfirmed.iter().map(Uuid::to_string).collect();
-    Err(CliError::new(
-        "run",
-        format!(
-            "The settings change was recorded, but these runs or model Git reads were not observed to stop: {}. Inspect runs with `runs audit`.",
-            runs.join(", ")
-        ),
-    ))
+    let list = |ids: &[Uuid]| {
+        ids.iter()
+            .map(Uuid::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut message = String::from("The settings change was recorded, but");
+    if !withdrawn.unconfirmed.is_empty() {
+        message.push_str(&format!(
+            " these runs were not observed to stop: {}. Inspect them with `runs audit`.",
+            list(&withdrawn.unconfirmed)
+        ));
+    }
+    if !withdrawn.unconfirmed_git_reads.is_empty() {
+        if !withdrawn.unconfirmed.is_empty() {
+            message.push_str(" Also,");
+        }
+        message.push_str(&format!(
+            " these model Git reads were not observed to stop: {}. Each holds the lease `<revision>-<id>.lock` in the `git-reads` folder below the run journal folder until the OMGCode process that started it exits.",
+            list(&withdrawn.unconfirmed_git_reads)
+        ));
+    }
+    Err(CliError::new("run", message))
 }
 
 fn check(args: CheckArgs, data_root: &Path) -> Result<(), CliError> {

@@ -26,9 +26,9 @@ use crate::storage::{self, StorageError};
 
 /// The folder below the run journal root that holds the leases.
 const LEASE_DIRECTORY: &str = "git-reads";
-/// The most lease files a settings command examines. Each live read holds
-/// one, a turn runs its calls one at a time, and ended leases are removed, so
-/// far fewer exist. More is refused rather than examined in part.
+/// The most entries the lease folder may keep after ended leases are removed.
+/// Each live read holds one and a turn runs its calls one at a time, so far
+/// fewer exist.
 const MAX_LEASES: usize = 4096;
 
 /// Lease handles kept open until the process exits, for workers whose
@@ -114,6 +114,18 @@ pub(crate) fn watch_git_read<T>(
     caller: &AtomicBool,
     read: impl FnOnce(&AtomicBool) -> T,
 ) -> (T, bool) {
+    watch(data_root, admitted, caller, &AtomicBool::new(false), read)
+}
+
+/// [`watch_git_read`], setting `checked` once the watcher has read the
+/// admitted revision itself, so a test can change the settings after that.
+fn watch<T>(
+    data_root: &Path,
+    admitted: u64,
+    caller: &AtomicBool,
+    checked: &AtomicBool,
+    read: impl FnOnce(&AtomicBool) -> T,
+) -> (T, bool) {
     let control_path = ControlStore::journal_path(data_root);
     let stop = AtomicBool::new(false);
     let done = AtomicBool::new(false);
@@ -130,6 +142,7 @@ pub(crate) fn watch_git_read<T>(
                     Ok(current) => match ControlStore::open_existing(data_root) {
                         Ok(Some(control)) if control.revision() == admitted => {
                             seen = Some(current);
+                            checked.store(true, Ordering::SeqCst);
                         }
                         Err(ControlError::Busy) => {}
                         Ok(_) | Err(_) => {
@@ -161,29 +174,54 @@ pub(super) fn wait_for_git_reads(
     revision: u64,
     until: Instant,
 ) -> Result<Vec<Uuid>, RunError> {
+    wait(journal_root, revision, until, || {})
+}
+
+/// [`wait_for_git_reads`], calling `on_live` each time it finds a lease
+/// still held and is about to wait, so a test can release it after that.
+///
+/// The scan probes each lease admitted before `revision` as it passes it, and
+/// an ended one is removed then, so files left by a crash or a failed removal
+/// do not accumulate. Only the entries that remain count toward
+/// [`MAX_LEASES`]; more than that is refused rather than examined in part.
+fn wait(
+    journal_root: &Path,
+    revision: u64,
+    until: Instant,
+    mut on_live: impl FnMut(),
+) -> Result<Vec<Uuid>, RunError> {
     let folder = journal_root.join(LEASE_DIRECTORY);
     let entries = match fs::read_dir(&folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(StorageError::Io(error).into()),
     };
+    let mut remaining = 0_usize;
     let mut leases = Vec::new();
-    for (count, entry) in entries.enumerate() {
-        if count >= MAX_LEASES {
-            return Err(RunError::Refused("too many Git read leases to check"));
-        }
+    for entry in entries {
         let entry = entry.map_err(StorageError::Io)?;
         let name = entry.file_name();
-        let Some((admitted, id)) = name.to_str().and_then(parse_lease_name) else {
-            continue;
-        };
-        if admitted < revision {
-            leases.push((id, entry.path()));
+        let earlier = name
+            .to_str()
+            .and_then(parse_lease_name)
+            .filter(|(admitted, _)| *admitted < revision);
+        if let Some((_, id)) = earlier {
+            let path = entry.path();
+            if lease_live(&path)? {
+                leases.push((id, path));
+            } else {
+                continue;
+            }
+        }
+        remaining += 1;
+        if remaining > MAX_LEASES {
+            return Err(RunError::Refused("too many Git read leases to check"));
         }
     }
     let mut live = Vec::new();
     for (id, path) in leases {
         while lease_live(&path)? && Instant::now() < until {
+            on_live();
             thread::sleep(CONTROL_POLL);
         }
         if lease_live(&path)? {
@@ -246,7 +284,9 @@ mod tests {
     }
 
     fn narrow_read(data: &Path, id: WorkspaceId) {
-        let mut control = ControlStore::open(data).expect("control store");
+        let mut control = ControlStore::open_existing_waiting(data)
+            .expect("control store")
+            .expect("existing control store");
         let permissions = PermissionSet {
             read: Access::Deny,
             ..PermissionSet::default()
@@ -254,6 +294,15 @@ mod tests {
         control
             .set_permissions(id, permissions, control.revision())
             .expect("narrow");
+    }
+
+    /// Wait, bounded, until `flag` is set by another thread.
+    fn await_flag(flag: &AtomicBool) {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !flag.load(Ordering::SeqCst) {
+            assert!(Instant::now() < until, "the flag was never set");
+            thread::yield_now();
+        }
     }
 
     #[test]
@@ -278,12 +327,15 @@ mod tests {
         drop(control);
 
         let started = Instant::now();
+        let checked = AtomicBool::new(false);
         let (stopped, revoked) = thread::scope(|scope| {
             scope.spawn(|| {
-                thread::sleep(Duration::from_millis(200));
+                // Change the settings only once the watcher has confirmed
+                // the admitted revision, so the stop is a later change.
+                await_flag(&checked);
                 narrow_read(&data, id);
             });
-            watch_git_read(&data, admitted, &AtomicBool::new(false), |stop| {
+            watch(&data, admitted, &AtomicBool::new(false), &checked, |stop| {
                 // A worker that runs until it is told to stop, bounded so a
                 // broken watcher fails the test instead of hanging it.
                 let until = Instant::now() + Duration::from_secs(20);
@@ -359,18 +411,25 @@ mod tests {
         .expect("wait");
         assert_eq!(live.len(), 1, "only the earlier read is waited for");
 
-        // Released while the settings side waits: no read is left live.
+        // Released once the settings side is waiting on it: no read is left
+        // live.
+        let (waiting, waited) = std::sync::mpsc::channel();
         let waiter = thread::spawn({
             let journal_root = journal_root.clone();
             move || {
-                wait_for_git_reads(
+                wait(
                     &journal_root,
                     revision,
                     Instant::now() + Duration::from_secs(20),
+                    move || {
+                        let _ = waiting.send(());
+                    },
                 )
             }
         });
-        thread::sleep(Duration::from_millis(100));
+        waited
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the settings side never waited");
         drop(before);
         let live = waiter.join().expect("waiter").expect("wait");
         assert!(live.is_empty(), "{live:?}");
@@ -389,11 +448,46 @@ mod tests {
         let withdrawn = super::super::stop_withdrawn_runs(&data, Duration::from_millis(50), &[])
             .expect("stop withdrawn runs");
         assert!(withdrawn.stopped.is_empty());
-        assert_eq!(withdrawn.unconfirmed.len(), 1);
+        assert!(withdrawn.unconfirmed.is_empty(), "no run was recorded");
+        assert_eq!(withdrawn.unconfirmed_git_reads.len(), 1);
         drop(lease);
         let withdrawn = super::super::stop_withdrawn_runs(&data, Duration::from_millis(50), &[])
             .expect("stop withdrawn runs");
-        assert!(withdrawn.unconfirmed.is_empty(), "{withdrawn:?}");
+        assert!(withdrawn.unconfirmed_git_reads.is_empty(), "{withdrawn:?}");
+    }
+
+    /// Unlocked lease files left by a crash or a failed removal are removed
+    /// by the scan and do not count toward the bound; other entries do.
+    #[test]
+    fn stale_leases_are_removed_and_only_remaining_entries_are_bounded() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let journal_root = directory.path().to_path_buf();
+        let folder = journal_root.join(LEASE_DIRECTORY);
+        fs::create_dir_all(&folder).expect("lease folder");
+        for _ in 0..=MAX_LEASES {
+            fs::write(folder.join(lease_name(1, Uuid::new_v4())), b"").expect("stale lease");
+        }
+        let newer = folder.join(lease_name(9, Uuid::new_v4()));
+        fs::write(&newer, b"").expect("newer lease");
+        let live = wait_for_git_reads(&journal_root, 5, Instant::now()).expect("wait");
+        assert!(live.is_empty(), "{live:?}");
+        let left: Vec<_> = fs::read_dir(&folder)
+            .expect("lease folder")
+            .map(|entry| entry.expect("entry").path())
+            .collect();
+        assert_eq!(
+            left,
+            vec![newer],
+            "only the lease at a later revision stays"
+        );
+
+        for index in 0..MAX_LEASES {
+            fs::write(folder.join(format!("other-{index}")), b"").expect("other entry");
+        }
+        assert!(matches!(
+            wait_for_git_reads(&journal_root, 5, Instant::now()),
+            Err(RunError::Refused(_))
+        ));
     }
 
     /// A lease kept for an unconfirmed cleanup stays live.

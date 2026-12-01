@@ -17,8 +17,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use omgcode_platform::process::{
-    Confinement, NetworkAccess, ProcessError, ProcessLimits, ProcessSpec, Termination, TreeLimits,
-    UnixSocketAccess, check_tree_limits, spawn_confined_streaming,
+    Confinement, NetworkAccess, ProcessError, ProcessLimits, ProcessSpec, StreamingChild,
+    Termination, TreeLimits, UnixSocketAccess, check_tree_limits, spawn_confined_streaming,
 };
 
 use super::GitWorkerError;
@@ -99,8 +99,10 @@ pub(super) fn run(
     };
     let mut child = spawn_confined_streaming(&spec, &confinement, &limits).map_err(start_error)?;
     let (Some(mut stdin), Some(stdout)) = (child.take_stdin(), child.take_stdout()) else {
-        // Dropping the child ends and reaps the tree.
-        return Err(GitWorkerError::Failed("the worker's pipes are missing"));
+        return Err(abandon(
+            child,
+            GitWorkerError::Failed("the worker's pipes are missing"),
+        ));
     };
 
     let writer = thread::Builder::new()
@@ -120,9 +122,12 @@ pub(super) fn run(
             let _ = sender.send(result);
         });
     let (Ok(writer), Ok(reader)) = (writer, reader) else {
-        // The pipes drop with the threads that did not start; the child's drop
-        // ends the tree.
-        return Err(GitWorkerError::Failed("a worker thread could not start"));
+        // The pipes drop with the threads that did not start, and a thread
+        // that did start ends when the tree's pipes close.
+        return Err(abandon(
+            child,
+            GitWorkerError::Failed("a worker thread could not start"),
+        ));
     };
 
     let started = Instant::now();
@@ -203,6 +208,17 @@ pub(super) fn run(
 }
 
 /// What a start that the runner refused means here.
+/// Stop a worker that cannot be used and wait for its tree to end, as the
+/// stop path does. Returns `error`, or [`GitWorkerError::CleanupUnconfirmed`]
+/// when the tree was not confirmed empty, so the caller keeps its lease.
+fn abandon(child: StreamingChild, error: GitWorkerError) -> GitWorkerError {
+    child.cancel_signal().cancel();
+    match child.finish(Duration::ZERO) {
+        Ok(_) => error,
+        Err(_) => GitWorkerError::CleanupUnconfirmed,
+    }
+}
+
 fn start_error(error: ProcessError) -> GitWorkerError {
     match error {
         ProcessError::Ungranted(_) => GitWorkerError::NotGranted,

@@ -246,15 +246,24 @@ impl DesktopError {
         )
     }
 
-    /// The change was recorded, but runs that lost access were not observed
-    /// to stop, so the revocation is not complete.
-    pub(crate) fn runs_not_stopped(count: usize) -> Self {
-        Self::new(
-            "runs_not_stopped",
-            format!(
-                "The settings change was recorded, but {count} run(s) or model Git read(s) that lost access were not observed to stop. Inspect runs with the trusted CLI `runs audit`."
-            ),
-        )
+    /// The change was recorded, but runs or model Git reads that lost access
+    /// were not observed to stop, so the revocation is not complete.
+    pub(crate) fn runs_not_stopped(runs: usize, git_reads: usize) -> Self {
+        let mut message = String::from("The settings change was recorded, but");
+        if runs > 0 {
+            message.push_str(&format!(
+                " {runs} run(s) that lost access were not observed to stop. Inspect them with the trusted CLI `runs audit`."
+            ));
+        }
+        if git_reads > 0 {
+            if runs > 0 {
+                message.push_str(" Also,");
+            }
+            message.push_str(&format!(
+                " {git_reads} model Git read(s) that lost access were not observed to stop. Each holds a lease in the `git-reads` folder below the run journal folder until the OMGCode process that started it exits."
+            ));
+        }
+        Self::new("runs_not_stopped", message)
     }
 
     /// The change was recorded, but the run journal could not be checked for

@@ -1464,8 +1464,11 @@ impl DesktopService {
         named.extend(also.runs);
         let withdrawn = run::stop_withdrawn_runs(&self.inner.data_root, REVOCATION_WAIT, &named)
             .map_err(|_| DesktopError::runs_unchecked())?;
-        if !withdrawn.unconfirmed.is_empty() {
-            return Err(DesktopError::runs_not_stopped(withdrawn.unconfirmed.len()));
+        if !withdrawn.unconfirmed.is_empty() || !withdrawn.unconfirmed_git_reads.is_empty() {
+            return Err(DesktopError::runs_not_stopped(
+                withdrawn.unconfirmed.len(),
+                withdrawn.unconfirmed_git_reads.len(),
+            ));
         }
         if listed.is_err() || also.unchecked {
             return Err(DesktopError::runs_unchecked());

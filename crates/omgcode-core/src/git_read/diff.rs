@@ -33,7 +33,7 @@ use gix::diff::blob::unified_diff::{ConsumeHunk, ContextSize, DiffLineKind, Hunk
 use gix::diff::blob::{Algorithm, Diff, InternedInput, UnifiedDiff};
 use gix::object::tree::EntryKind;
 
-use super::layout::is_safe_relative;
+use super::layout::{is_safe_relative, open_unfollowed};
 use super::output::{Output, clean, clean_line};
 use super::{Context, GitReadError, GitReadRequest};
 
@@ -494,12 +494,9 @@ fn regular_file_kind(stored: EntryKind, metadata: &fs::Metadata) -> EntryKind {
 /// is the reason the file was not read.
 fn hash_large_file(
     context: &Context<'_>,
-    full: &Path,
+    file: fs::File,
     length: u64,
 ) -> Result<Result<ObjectId, &'static str>, GitReadError> {
-    let Ok(file) = fs::File::open(full) else {
-        return Ok(Err("it cannot be read"));
-    };
     let mut hasher = gix::hash::hasher(context.repository.object_hash());
     hasher.update(&gix::objs::encode::loose_header(
         gix::object::Kind::Blob,
@@ -535,7 +532,8 @@ fn hash_large_file(
 ///
 /// A link is never followed: a symbolic link is compared by its target text.
 /// A regular file is read only when its resolved path stays inside the
-/// worktree. A file that cannot be read is [`Worktree::NotRead`], never a
+/// worktree, through one handle opened without following a link at the path
+/// and checked to be a regular file. A file that cannot be read is [`Worktree::NotRead`], never a
 /// change.
 ///
 /// An entry whose stat data matches the file, and is not racily clean, is
@@ -585,6 +583,18 @@ fn worktree_side(
         if kind == stored.kind && stat_matches(&full, stored) {
             return Ok(None);
         }
+        // The file is opened once, without following a link swapped in
+        // since the checks above, and the opened handle must still be a
+        // regular file; its own size is used from here on.
+        let Ok(file) = open_unfollowed(&full) else {
+            return not_read("it cannot be read");
+        };
+        let Ok(metadata) = file.metadata() else {
+            return not_read("it cannot be read");
+        };
+        if !metadata.is_file() {
+            return not_read("it changed while it was read");
+        }
         if metadata.len() > READ_LIMIT {
             let same_size = context
                 .repository
@@ -593,7 +603,7 @@ fn worktree_side(
             if !same_size {
                 return other(kind);
             }
-            let id = match hash_large_file(context, &full, metadata.len())? {
+            let id = match hash_large_file(context, file, metadata.len())? {
                 Ok(id) => id,
                 Err(reason) => return not_read(reason),
             };
@@ -603,9 +613,6 @@ fn worktree_side(
                 other(kind)
             };
         }
-        let Ok(file) = fs::File::open(&full) else {
-            return not_read("it cannot be read");
-        };
         let mut bytes = Vec::new();
         if file
             .take(READ_LIMIT.saturating_add(1))

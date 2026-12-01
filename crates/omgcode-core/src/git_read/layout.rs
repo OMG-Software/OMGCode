@@ -89,21 +89,7 @@ fn canonical(path: &Path) -> Result<PathBuf, GitReadError> {
 /// the open. The opened handle must be a regular file before any byte is
 /// read. The folders above the file were resolved and checked by the caller.
 pub(super) fn read_pointer(path: &Path) -> Result<String, GitReadError> {
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        /// `FILE_FLAG_OPEN_REPARSE_POINT`: open a link itself, not its target.
-        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(OPEN_REPARSE_POINT);
-    }
-    let file = match options.open(path) {
+    let file = match open_unfollowed(path) {
         Ok(file) => file,
         Err(_) if fs::symlink_metadata(path).is_ok_and(|entry| entry.file_type().is_symlink()) => {
             return Err(GitReadError::Refused("a Git pointer file is a link"));
@@ -134,6 +120,30 @@ pub(super) fn read_pointer(path: &Path) -> Result<String, GitReadError> {
         return Err(GitReadError::Refused("a Git pointer file is too large"));
     }
     String::from_utf8(bytes).map_err(|_| GitReadError::Refused("a Git pointer file is not text"))
+}
+
+/// Open `path` for reading without following a link at the path itself: on
+/// Unix with `O_NOFOLLOW`, which fails on a link, and on Windows by opening a
+/// reparse point itself, which the caller's handle check then refuses. On
+/// Unix the open is also non-blocking, so a FIFO or device planted at the
+/// path cannot hold it. The caller must check that the handle is a regular
+/// file before reading.
+pub(super) fn open_unfollowed(path: &Path) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        /// `FILE_FLAG_OPEN_REPARSE_POINT`: open a link itself, not its target.
+        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(OPEN_REPARSE_POINT);
+    }
+    options.open(path)
 }
 
 /// Resolve a path that a pointer file names, relative to `base`.

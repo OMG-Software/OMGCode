@@ -163,10 +163,12 @@ pub struct WithdrawnRuns {
     pub stopped: Vec<Uuid>,
     /// Runs not observed to stop: their supervisor is still live, cleanup
     /// was unconfirmed, or the supervisor ended without an outcome, including
-    /// a run acknowledged without one. Also model Git reads admitted before
-    /// the change that were still live at the deadline, or whose worker was
-    /// not confirmed stopped, named by their lease id (ADR-0133).
+    /// a run acknowledged without one.
     pub unconfirmed: Vec<Uuid>,
+    /// Model Git reads admitted before the change that were still live at
+    /// the deadline, or whose worker was not confirmed stopped, named by
+    /// their lease id (ADR-0133).
+    pub unconfirmed_git_reads: Vec<Uuid>,
 }
 
 /// Recent run records for trusted inspection.
@@ -811,7 +813,7 @@ pub fn withdrawn_runs(control: &ControlStore) -> Result<Vec<Uuid>, RunError> {
 /// a run still live when `wait` ends. The caller must not report the change
 /// as complete while any run is unconfirmed. Model Git reads admitted under
 /// earlier settings are waited for until the same deadline, and those still
-/// live are added to `unconfirmed`.
+/// live are listed in `unconfirmed_git_reads`.
 pub fn stop_withdrawn_runs(
     data_root: &Path,
     wait: Duration,
@@ -849,12 +851,8 @@ pub fn stop_withdrawn_runs(
         confirm_stopped(&journal_root, &journal, affected)?
     };
     // Every model Git read admitted under earlier settings is stopped by its
-    // own watcher; one still live at the deadline is reported the same way.
-    runs.unconfirmed.extend(git_reads::wait_for_git_reads(
-        &journal_root,
-        revision,
-        until,
-    )?);
+    // own watcher; one still live at the deadline is reported separately.
+    runs.unconfirmed_git_reads = git_reads::wait_for_git_reads(&journal_root, revision, until)?;
     Ok(runs)
 }
 
