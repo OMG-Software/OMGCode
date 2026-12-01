@@ -13,6 +13,7 @@
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Instant;
@@ -29,6 +30,10 @@ const LEASE_DIRECTORY: &str = "git-reads";
 /// one, a turn runs its calls one at a time, and ended leases are removed, so
 /// far fewer exist. More is refused rather than examined in part.
 const MAX_LEASES: usize = 4096;
+
+/// Lease handles kept open until the process exits, for workers whose
+/// cleanup was unconfirmed.
+static KEPT: Mutex<Vec<File>> = Mutex::new(Vec::new());
 
 /// The lease a model Git read holds from before it releases the settings lock
 /// until its worker has ended. Dropping it releases the lock and removes the
@@ -63,9 +68,12 @@ impl GitReadLease {
     /// the read as not observed to stop instead of treating it as ended.
     pub(crate) fn keep_until_exit(mut self) {
         if let Some(file) = self.file.take() {
-            // The handle is leaked on purpose: closing it would release the
-            // lock while the worker's processes may still run.
-            std::mem::forget(file);
+            // Closing the handle would release the lock while the worker's
+            // processes may still run, so it is held for the process's life.
+            // Such workers are rare: each one already failed its cleanup.
+            KEPT.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(file);
         }
     }
 }
