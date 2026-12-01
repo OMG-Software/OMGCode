@@ -12,7 +12,17 @@
 //!   known, and `gix` is built without `fsmonitor` or any network or
 //!   credential feature.
 //! - Content is compared as stored: a diff applies no attribute, filter,
-//!   textconv, or external driver, so line-ending conversion is not applied.
+//!   textconv, or external driver. The one exception is the unstaged diff: it
+//!   compares a worktree file whose blob holds no CR after converting CRLF to
+//!   LF, so an empty diff does not prove that the stored bytes equal the file.
+//!   An index entry whose recorded stat data matches its file, and is not
+//!   racily clean, is trusted as unchanged without reading the file, as Git
+//!   does.
+//! - An unmerged path is listed as `* Unmerged path <name>` and not compared.
+//!   A gitlink (submodule pointer) is compared by its id in the staged and the
+//!   commit diff and skipped in the unstaged diff; no submodule is opened. A
+//!   worktree file that cannot be read is listed as not read, with a reason,
+//!   never as changed.
 //! - Exactly the `worktree` folder is opened, with no search of parent
 //!   folders, and only two layouts are accepted (see the [`layout`] module).
 //!   The Git folder, the common folder, and the object folder must lie inside
@@ -280,5 +290,7 @@ fn check(interrupt: &AtomicBool) -> Result<(), GitReadError> {
     }
 }
 
+#[cfg(test)]
+mod diff_tests;
 #[cfg(test)]
 mod tests;

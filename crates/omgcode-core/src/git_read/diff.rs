@@ -3,11 +3,30 @@
 //! Content is compared as stored: no attribute, filter, textconv, or external
 //! driver is applied. A side larger than [`LARGE_BYTES`] or with a NUL byte in
 //! its first [`BINARY_PROBE`] bytes is reported as differing, never shown.
+//!
+//! Limits of the comparison:
+//!
+//! - The unstaged diff compares a worktree file whose blob holds no CR after
+//!   converting CRLF to LF, so an empty diff does not prove that the stored
+//!   bytes equal the file. The conversion does not apply to a file larger
+//!   than [`READ_LIMIT`].
+//! - An index entry whose recorded stat data matches its file and is not
+//!   racily clean is trusted as unchanged without reading the file, as Git
+//!   does.
+//! - An unmerged path is listed as `* Unmerged path <name>` in both diffs and
+//!   is not compared. A gitlink (submodule pointer) is compared by its id as
+//!   `Subproject commit <id>` in the staged diff and in a commit diff; the
+//!   unstaged diff skips it, because it would have to open the submodule. No
+//!   submodule is opened and no gitlink id is looked up as an object.
+//! - A worktree file that cannot be read is listed as not read, with a reason,
+//!   never as changed.
+//! - A path with a non-UTF-8 byte is read on Unix when its bytes are safe, and
+//!   refused on Windows.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gix::ObjectId;
 use gix::diff::blob::unified_diff::{ConsumeHunk, ContextSize, DiffLineKind, HunkHeader};
@@ -23,15 +42,15 @@ const LARGE_BYTES: u64 = 1024 * 1024;
 /// A NUL byte in this many leading bytes marks content as binary.
 const BINARY_PROBE: usize = 8000;
 /// The largest worktree file read to find out whether it changed.
-const READ_LIMIT: u64 = 16 * 1024 * 1024;
+pub(super) const READ_LIMIT: u64 = 16 * 1024 * 1024;
 /// The most files one diff lists.
 const MAX_FILES: usize = 1000;
 /// The most entries one tree or the index contributes.
 const MAX_ENTRIES: usize = 200_000;
 /// The most trees one flattening reads.
-const MAX_TREES: usize = 100_000;
+pub(super) const MAX_TREES: usize = 100_000;
 /// The deepest tree nesting followed.
-const MAX_DEPTH: usize = 256;
+pub(super) const MAX_DEPTH: usize = 256;
 
 /// A tree or index entry that names a blob.
 #[derive(Clone, Copy, Debug)]
@@ -52,6 +71,14 @@ impl PartialEq for Stored {
 impl Eq for Stored {}
 
 type Entries = BTreeMap<Vec<u8>, Stored>;
+
+/// The index entries a diff compares, and the paths the index holds unmerged.
+struct IndexView {
+    /// The stage 0 entries that match the filter.
+    entries: Entries,
+    /// The paths that match the filter and have an entry at a stage above 0.
+    unmerged: BTreeSet<Vec<u8>>,
+}
 
 /// One side of a changed file.
 enum Side {
@@ -92,23 +119,42 @@ fn is_below(path: &[u8], folder: &[u8]) -> bool {
 }
 
 /// `diff` for a request: worktree against index, or index against `HEAD`.
+///
+/// The staged diff compares every stage 0 entry, including a gitlink and a
+/// sparse-checkout (`SKIP_WORKTREE`) entry. The unstaged diff skips both: a
+/// sparse path has no worktree file, and a gitlink would need the submodule
+/// opened, which this reader never does. An unmerged path is listed in both
+/// and excluded from the comparison.
 pub(super) fn working_or_staged(
     context: &Context<'_>,
     request: &GitReadRequest,
     out: &mut Output,
 ) -> Result<(), GitReadError> {
     let filter = PathFilter::new(request.path.as_deref());
-    let index = index_entries(context, &filter, !request.staged)?;
+    let view = index_entries(context, &filter, !request.staged)?;
     if request.staged {
-        let head = match head_tree(context)? {
+        let mut head = match head_tree(context)? {
             Some(tree) => flatten_tree(context, tree, &filter)?,
             None => Entries::new(),
         };
-        return diff_entries(context, &head, &index, out);
+        for path in &view.unmerged {
+            head.remove(path);
+        }
+        return diff_entries(context, &head, &view.entries, &view.unmerged, out);
     }
+    let keys: BTreeSet<&Vec<u8>> = view.entries.keys().chain(view.unmerged.iter()).collect();
     let mut files = 0usize;
-    for (path, stored) in &index {
+    for path in keys {
         context.check()?;
+        if view.unmerged.contains(path) {
+            if !begin_file(&mut files, out) || !out.push(&unmerged_line(path)) {
+                break;
+            }
+            continue;
+        }
+        let Some(stored) = view.entries.get(path) else {
+            continue;
+        };
         let Some(side) = worktree_side(context, path, *stored)? else {
             continue;
         };
@@ -118,12 +164,27 @@ pub(super) fn working_or_staged(
         let new = match side {
             Worktree::Missing => None,
             Worktree::Present(side) => Some(side),
+            Worktree::NotRead(reason) => {
+                let name = clean_line(path);
+                let text = format!(
+                    "diff --git a/{name} b/{name}\nWorktree file {name} was not read: {reason}\n"
+                );
+                if !out.push(&text) {
+                    break;
+                }
+                continue;
+            }
         };
         if !render(context, out, path, Some(Side::Stored(*stored)), new)? {
             break;
         }
     }
     Ok(())
+}
+
+/// The line that stands for an unmerged path.
+fn unmerged_line(path: &[u8]) -> String {
+    format!("* Unmerged path {}\n", clean_line(path))
 }
 
 /// The diff of a commit's tree against its first parent's tree, which is
@@ -154,7 +215,7 @@ pub(super) fn commit_diff(
         }
         None => Entries::new(),
     };
-    diff_entries(context, &old, &new, out)
+    diff_entries(context, &old, &new, &BTreeSet::new(), out)
 }
 
 /// Count one more listed file. Returns `false` when the file limit is hit.
@@ -180,23 +241,38 @@ fn head_tree(context: &Context<'_>) -> Result<Option<ObjectId>, GitReadError> {
     }
 }
 
-/// The blob, executable, and link entries of the index at stage 0 that match
-/// `filter`. With `safe_only`, a path that could leave the worktree is
-/// refused, because the caller will read it.
+/// The index entries that match `filter`: the blob, executable, and link
+/// entries at stage 0, and the paths with an entry at a higher stage.
+///
+/// With `for_worktree` the caller will read the worktree files, so a path that
+/// could leave the worktree is refused, and a `SKIP_WORKTREE` entry and a
+/// gitlink are left out. Without it a gitlink is kept and so is a
+/// `SKIP_WORKTREE` entry, because the index still records it.
 fn index_entries(
     context: &Context<'_>,
     filter: &PathFilter,
-    safe_only: bool,
-) -> Result<Entries, GitReadError> {
+    for_worktree: bool,
+) -> Result<IndexView, GitReadError> {
     let index = context
         .repository
         .index_or_empty()
         .map_err(|_| GitReadError::Unreadable("the index cannot be read"))?;
     let mut entries = Entries::new();
+    let mut unmerged = BTreeSet::new();
     for entry in index.entries() {
         context.check()?;
-        if entry.flags.stage_raw() != 0
-            || entry
+        let path: &[u8] = entry.path(&index);
+        if entry.flags.stage_raw() != 0 {
+            if filter.matches(path) {
+                if entries.len().saturating_add(unmerged.len()) >= MAX_ENTRIES {
+                    return Err(GitReadError::Unreadable("the index is too large"));
+                }
+                unmerged.insert(path.to_vec());
+            }
+            continue;
+        }
+        if for_worktree
+            && entry
                 .flags
                 .contains(gix::index::entry::Flags::SKIP_WORKTREE)
         {
@@ -205,17 +281,15 @@ fn index_entries(
         let Some(kind) = entry.mode.to_tree_entry_mode().map(|mode| mode.kind()) else {
             continue;
         };
-        if !matches!(
-            kind,
-            EntryKind::Blob | EntryKind::BlobExecutable | EntryKind::Link
-        ) {
+        let wanted = match kind {
+            EntryKind::Blob | EntryKind::BlobExecutable | EntryKind::Link => true,
+            EntryKind::Commit => !for_worktree,
+            EntryKind::Tree => false,
+        };
+        if !wanted || !filter.matches(path) {
             continue;
         }
-        let path: &[u8] = entry.path(&index);
-        if !filter.matches(path) {
-            continue;
-        }
-        if safe_only && !std::str::from_utf8(path).is_ok_and(is_safe_relative) {
+        if for_worktree && !is_safe_path(path) {
             return Err(GitReadError::Refused("the index names an unsafe path"));
         }
         if entries.len() >= MAX_ENTRIES {
@@ -232,11 +306,57 @@ fn index_entries(
             },
         );
     }
-    Ok(entries)
+    Ok(IndexView { entries, unmerged })
 }
 
-/// The blob, executable, and link entries below `tree` that match `filter`,
-/// reading only the trees that can hold one.
+/// Whether a repository path is safe to join onto the worktree folder: the
+/// same rules as [`is_safe_relative`], applied to bytes when the path is not
+/// UTF-8. On Windows a path that is not UTF-8 is not safe.
+fn is_safe_path(path: &[u8]) -> bool {
+    if let Ok(text) = std::str::from_utf8(path) {
+        return is_safe_relative(text);
+    }
+    #[cfg(unix)]
+    {
+        !path.is_empty()
+            && !path.starts_with(b"/")
+            && !path.iter().any(|byte| matches!(byte, 0 | b'\\'))
+            && path
+                .split(|byte| *byte == b'/')
+                .all(|part| !matches!(part, b"" | b"." | b".."))
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// The native path of a repository path that passed [`is_safe_path`], or
+/// `None` when this system cannot represent it.
+fn native_path(path: &[u8]) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(PathBuf::from(std::ffi::OsStr::from_bytes(path)))
+    }
+    #[cfg(not(unix))]
+    {
+        std::str::from_utf8(path).ok().map(PathBuf::from)
+    }
+}
+
+/// Count one more tree scheduled for reading. The root counts as the first.
+pub(super) fn count_tree(trees: &mut usize) -> Result<(), GitReadError> {
+    if *trees >= MAX_TREES {
+        return Err(GitReadError::Unreadable("the tree is too large"));
+    }
+    *trees = trees.saturating_add(1);
+    Ok(())
+}
+
+/// The blob, executable, link, and gitlink entries below `tree` that match
+/// `filter`, reading only the trees that can hold one. A gitlink is kept as
+/// its recorded id and is never looked up.
 fn flatten_tree(
     context: &Context<'_>,
     tree: ObjectId,
@@ -245,13 +365,9 @@ fn flatten_tree(
     let unreadable = GitReadError::Unreadable("a tree cannot be read");
     let mut entries = Entries::new();
     let mut stack = vec![(tree, Vec::<u8>::new(), 0usize)];
-    let mut trees = 0usize;
+    let mut trees = 1usize;
     while let Some((id, prefix, depth)) = stack.pop() {
         context.check()?;
-        trees = trees.saturating_add(1);
-        if trees > MAX_TREES {
-            return Err(GitReadError::Unreadable("the tree is too large"));
-        }
         let object = context
             .repository
             .find_object(id)
@@ -267,11 +383,14 @@ fn flatten_tree(
             let kind = entry.mode().kind();
             match kind {
                 EntryKind::Tree => {
-                    if depth < MAX_DEPTH && filter.may_contain(&path) {
+                    if filter.may_contain(&path) {
+                        if depth >= MAX_DEPTH {
+                            return Err(GitReadError::Unreadable("the tree is too deep"));
+                        }
+                        count_tree(&mut trees)?;
                         stack.push((entry.oid().to_owned(), path, depth.saturating_add(1)));
                     }
                 }
-                EntryKind::Commit => {}
                 _ => {
                     if filter.matches(&path) {
                         if entries.len() >= MAX_ENTRIES {
@@ -293,17 +412,29 @@ fn flatten_tree(
     Ok(entries)
 }
 
-/// Render the differences between two sorted entry sets.
+/// Render the differences between two sorted entry sets, and list each path
+/// in `unmerged` as unmerged. The caller removes those paths from both sets.
 fn diff_entries(
     context: &Context<'_>,
     old: &Entries,
     new: &Entries,
+    unmerged: &BTreeSet<Vec<u8>>,
     out: &mut Output,
 ) -> Result<(), GitReadError> {
-    let keys: BTreeSet<&Vec<u8>> = old.keys().chain(new.keys()).collect();
+    let keys: BTreeSet<&Vec<u8>> = old
+        .keys()
+        .chain(new.keys())
+        .chain(unmerged.iter())
+        .collect();
     let mut files = 0usize;
     for key in keys {
         context.check()?;
+        if unmerged.contains(key) {
+            if !begin_file(&mut files, out) || !out.push(&unmerged_line(key)) {
+                break;
+            }
+            continue;
+        }
         let (before, after) = (old.get(key), new.get(key));
         if before == after {
             continue;
@@ -328,13 +459,89 @@ fn diff_entries(
 enum Worktree {
     Missing,
     Present(Side),
+    /// The file could not be read, for the reason given. It is not a change.
+    NotRead(&'static str),
+}
+
+/// The bytes hashed per step of a file too large to read.
+const HASH_CHUNK: usize = 64 * 1024;
+
+/// The kind a regular worktree file has. A file whose index entry is a link
+/// is a plain blob. On Unix the owner execute bit decides between a blob and
+/// an executable; elsewhere the stored kind stands, because the file system
+/// records no such bit.
+fn regular_file_kind(stored: EntryKind, metadata: &fs::Metadata) -> EntryKind {
+    match stored {
+        EntryKind::Link => EntryKind::Blob,
+        #[cfg(unix)]
+        EntryKind::Blob | EntryKind::BlobExecutable => {
+            use std::os::unix::fs::PermissionsExt;
+            if metadata.permissions().mode() & 0o100 != 0 {
+                EntryKind::BlobExecutable
+            } else {
+                EntryKind::Blob
+            }
+        }
+        other => {
+            let _ = metadata;
+            other
+        }
+    }
+}
+
+/// The Git blob id of a file of `length` bytes, hashed in chunks of
+/// [`HASH_CHUNK`] with a check for an interrupt between them. The inner error
+/// is the reason the file was not read.
+fn hash_large_file(
+    context: &Context<'_>,
+    full: &Path,
+    length: u64,
+) -> Result<Result<ObjectId, &'static str>, GitReadError> {
+    let Ok(file) = fs::File::open(full) else {
+        return Ok(Err("it cannot be read"));
+    };
+    let mut hasher = gix::hash::hasher(context.repository.object_hash());
+    hasher.update(&gix::objs::encode::loose_header(
+        gix::object::Kind::Blob,
+        length,
+    ));
+    let mut reader = file.take(length);
+    let mut buffer = vec![0u8; HASH_CHUNK];
+    let mut total = 0u64;
+    loop {
+        context.check()?;
+        let count = match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Ok(Err("it cannot be read")),
+        };
+        let Some(chunk) = buffer.get(..count) else {
+            return Ok(Err("it cannot be read"));
+        };
+        hasher.update(chunk);
+        total = total.saturating_add(u64::try_from(count).unwrap_or(u64::MAX));
+    }
+    if total != length {
+        return Ok(Err("it changed while it was read"));
+    }
+    hasher
+        .try_finalize()
+        .map(Ok)
+        .map_err(|_| GitReadError::Unreadable("a file cannot be hashed"))
 }
 
 /// Compare an index entry with its worktree file. `None` means unchanged.
 ///
 /// A link is never followed: a symbolic link is compared by its target text.
 /// A regular file is read only when its resolved path stays inside the
-/// worktree.
+/// worktree. A file that cannot be read is [`Worktree::NotRead`], never a
+/// change.
+///
+/// An entry whose stat data matches the file, and is not racily clean, is
+/// unchanged without a read. A file larger than [`READ_LIMIT`] is unchanged
+/// when it has the blob's size and its hash is the blob's id; it is hashed in
+/// chunks, and no line-ending conversion applies to it.
 fn worktree_side(
     context: &Context<'_>,
     path: &[u8],
@@ -346,8 +553,9 @@ fn worktree_side(
             bytes: None,
         })))
     };
-    let Some(relative) = std::str::from_utf8(path).ok().map(Path::new) else {
-        return other(stored.kind);
+    let not_read = |reason| Ok(Some(Worktree::NotRead(reason)));
+    let Some(relative) = native_path(path) else {
+        return not_read("its path is not valid on this system");
     };
     let full = context.worktree.join(relative);
     let metadata = match fs::symlink_metadata(&full) {
@@ -355,40 +563,48 @@ fn worktree_side(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Some(Worktree::Missing));
         }
-        Err(_) => return other(stored.kind),
+        Err(_) => return not_read("it cannot be read"),
     };
     let hash_kind = context.repository.object_hash();
     let (kind, mut data) = if metadata.file_type().is_symlink() {
         let Ok(target) = fs::read_link(&full) else {
-            return other(EntryKind::Link);
+            return not_read("it cannot be read");
         };
         let Ok(bytes) = gix::path::into_bstr(target).map(|text| text.as_ref().to_vec()) else {
-            return other(EntryKind::Link);
+            return not_read("its link target is not valid on this system");
         };
         (EntryKind::Link, bytes)
     } else if metadata.is_file() {
-        let inside = fs::canonicalize(&full).is_ok_and(|real| real.starts_with(context.worktree));
-        if !inside {
-            return other(stored.kind);
-        }
-        let kind = if stored.kind == EntryKind::Link {
-            EntryKind::Blob
-        } else {
-            stored.kind
+        let Ok(real) = fs::canonicalize(&full) else {
+            return not_read("it cannot be read");
         };
-        if stat_matches(&full, stored) {
+        if !real.starts_with(context.worktree) {
+            return not_read("it resolves outside the worktree");
+        }
+        let kind = regular_file_kind(stored.kind, &metadata);
+        if kind == stored.kind && stat_matches(&full, stored) {
             return Ok(None);
         }
         if metadata.len() > READ_LIMIT {
-            // Too large to hash: it differs only if its size differs.
             let same_size = context
                 .repository
                 .find_header(stored.id)
                 .is_ok_and(|header| header.size() == metadata.len());
-            return if same_size { Ok(None) } else { other(kind) };
+            if !same_size {
+                return other(kind);
+            }
+            let id = match hash_large_file(context, &full, metadata.len())? {
+                Ok(id) => id,
+                Err(reason) => return not_read(reason),
+            };
+            return if id == stored.id && kind == stored.kind {
+                Ok(None)
+            } else {
+                other(kind)
+            };
         }
         let Ok(file) = fs::File::open(&full) else {
-            return other(kind);
+            return not_read("it cannot be read");
         };
         let mut bytes = Vec::new();
         if file
@@ -396,11 +612,11 @@ fn worktree_side(
             .read_to_end(&mut bytes)
             .is_err()
         {
-            return other(kind);
+            return not_read("it cannot be read");
         }
         (kind, bytes)
     } else {
-        return other(stored.kind);
+        return not_read("it is not a file or link");
     };
     let id = gix::objs::compute_hash(hash_kind, gix::object::Kind::Blob, &data)
         .map_err(|_| GitReadError::Unreadable("a file cannot be hashed"))?;
@@ -476,6 +692,12 @@ fn blob_has_cr(context: &Context<'_>, id: ObjectId) -> bool {
 fn load(context: &Context<'_>, side: &Side) -> Result<(EntryKind, Option<Vec<u8>>), GitReadError> {
     match side {
         Side::Worktree { kind, bytes } => Ok((*kind, bytes.clone())),
+        Side::Stored(stored) if stored.kind == EntryKind::Commit => {
+            // A gitlink names a commit of another repository. It is shown as
+            // its id and never looked up.
+            let text = format!("Subproject commit {}\n", stored.id);
+            Ok((stored.kind, Some(text.into_bytes())))
+        }
         Side::Stored(stored) => {
             let unreadable = GitReadError::Unreadable("an object cannot be read");
             let header = context
