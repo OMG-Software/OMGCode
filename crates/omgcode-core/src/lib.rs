@@ -9,6 +9,8 @@ pub mod edit;
 mod file_audit;
 pub mod files;
 pub mod git_head;
+mod git_open;
+pub mod git_read;
 pub mod git_status;
 pub mod packages;
 pub mod policy;

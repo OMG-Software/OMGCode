@@ -48,7 +48,7 @@ portable-pty = "=0.9.0"
 
 # Pure-Rust Git reader for the Git status tab (ADR-0085). No network, credential,
 # transport, or fsmonitor feature, no C compression backend, and Git is never run.
-gix = { version = "=0.91.0", default-features = false, features = ["status", "sha1"] }
+gix = { version = "=0.91.0", default-features = false, features = ["status", "sha1", "revision"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -40,13 +40,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gix::bstr::ByteSlice;
 use gix::status::index_worktree::Item as WorktreeItem;
 
 use crate::control::{ControlError, ControlStore, FileScope};
 use crate::git_head::{MAX_HEAD_BYTES, OpenedScope, open_scope};
+use crate::git_open::open_options;
 use crate::policy::WorkspaceId;
 use omgcode_platform::broker::{self, RelativePath, Workspace, is_missing_entry};
 
@@ -56,6 +57,8 @@ pub const MAX_CHANGED_PATHS: usize = 1000;
 pub const STATUS_DEADLINE: Duration = Duration::from_secs(10);
 /// The most renames the index-to-`HEAD` comparison considers.
 const RENAME_LIMIT: usize = 100;
+/// How often the watchdog checks a caller's interrupt flag.
+const INTERRUPT_POLL: Duration = Duration::from_millis(50);
 
 /// How a path differs between `HEAD` and the index.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -199,24 +202,13 @@ pub(crate) fn status_of_directory(directory: &Path) -> WorkspaceStatus {
     if !is_exactly(&repository, directory) {
         return WorkspaceStatus::Unavailable("the repository is not the workspace's own");
     }
-    match collect(&repository) {
+    match collect(&repository, None) {
         Ok((paths, truncated)) => WorkspaceStatus::Changes { paths, truncated },
-        Err(reason) => WorkspaceStatus::Unavailable(reason),
+        Err(CollectFailure::Unavailable(reason)) => WorkspaceStatus::Unavailable(reason),
+        Err(CollectFailure::Interrupted) => {
+            WorkspaceStatus::Unavailable("the status run was interrupted")
+        }
     }
-}
-
-/// Options that read nothing but the repository itself.
-fn open_options() -> gix::open::Options {
-    gix::open::Options::isolated().filter_config_section(reject_repository_config)
-}
-
-/// Accept no section from the repository's `.git/config` or worktree
-/// configuration. Isolated permissions already remove every other file.
-fn reject_repository_config(meta: &gix::config::file::Metadata) -> bool {
-    !matches!(
-        meta.source,
-        gix::config::Source::Local | gix::config::Source::Worktree
-    )
 }
 
 /// Whether `repository` is the plain `<directory>/.git` repository: not bare,
@@ -241,29 +233,65 @@ fn is_exactly(repository: &gix::Repository, directory: &Path) -> bool {
     expected == actual && expected_git == actual_git
 }
 
+/// Why [`collect`] produced no list.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CollectFailure {
+    /// The caller's interrupt flag was set.
+    Interrupted,
+    /// The run failed or took longer than [`STATUS_DEADLINE`]. The text is
+    /// fixed, never file content.
+    Unavailable(&'static str),
+}
+
 /// Run the comparisons and merge them by path.
-fn collect(repository: &gix::Repository) -> Result<(Vec<ChangedPath>, bool), &'static str> {
+///
+/// A watchdog thread sets the run's interrupt flag when [`STATUS_DEADLINE`]
+/// passes or when `external` is set, which it polls every
+/// [`INTERRUPT_POLL`].
+pub(crate) fn collect(
+    repository: &gix::Repository,
+    external: Option<&AtomicBool>,
+) -> Result<(Vec<ChangedPath>, bool), CollectFailure> {
     let interrupt = Arc::new(AtomicBool::new(false));
     let (finished, waiting) = mpsc::channel::<()>();
-    let watchdog = {
-        let interrupt = Arc::clone(&interrupt);
-        std::thread::Builder::new()
+    let timed_out = AtomicBool::new(false);
+    let (timed_out_flag, interrupt_flag) = (&timed_out, &*interrupt);
+    let outcome = std::thread::scope(|scope| {
+        let watchdog = std::thread::Builder::new()
             .name("omgcode-git-status-deadline".to_owned())
-            .spawn(move || {
-                if waiting.recv_timeout(STATUS_DEADLINE) == Err(mpsc::RecvTimeoutError::Timeout) {
-                    interrupt.store(true, Ordering::Release);
+            .spawn_scoped(scope, move || {
+                let started = Instant::now();
+                loop {
+                    match waiting.recv_timeout(INTERRUPT_POLL) {
+                        Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                    if started.elapsed() >= STATUS_DEADLINE {
+                        timed_out_flag.store(true, Ordering::Release);
+                        interrupt_flag.store(true, Ordering::Release);
+                        return;
+                    }
+                    if external.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                        interrupt_flag.store(true, Ordering::Release);
+                        return;
+                    }
                 }
             })
-            .map_err(|_| "the status run cannot start")?
-    };
-    let outcome = run(repository, &interrupt);
-    let timed_out = interrupt.load(Ordering::Acquire);
-    drop(finished);
-    let _ = watchdog.join();
-    if timed_out {
-        return Err("reading the status took too long");
+            .map_err(|_| CollectFailure::Unavailable("the status run cannot start"))?;
+        let outcome = run(repository, &interrupt);
+        drop(finished);
+        let _ = watchdog.join();
+        outcome.map_err(CollectFailure::Unavailable)
+    })?;
+    if timed_out.load(Ordering::Acquire) {
+        return Err(CollectFailure::Unavailable(
+            "reading the status took too long",
+        ));
     }
-    outcome
+    if external.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        return Err(CollectFailure::Interrupted);
+    }
+    Ok(outcome)
 }
 
 fn run(
