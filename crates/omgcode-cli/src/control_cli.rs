@@ -1708,7 +1708,7 @@ fn stop_withdrawn_runs(data_root: &Path, also_withdrawn: &[Uuid]) -> Result<(), 
             message.push_str(" Also,");
         }
         message.push_str(&format!(
-            " these model Git reads were not observed to stop: {}. Each holds the lease `<revision>-<id>.lock` in the `git-reads` folder below the run journal folder until the OMGCode process that started it exits.",
+            " these model Git reads were not observed to stop: {}. Each holds the lease `<revision>-<id>.lock` in the `git-reads` folder below the run journal folder while it runs, and until the OMGCode process that started it exits if its worker could not be confirmed stopped.",
             list(&withdrawn.unconfirmed_git_reads)
         ));
     }
