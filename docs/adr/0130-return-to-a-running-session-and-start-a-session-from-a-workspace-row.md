@@ -49,12 +49,26 @@ Two problems in the desktop `main` window:
 - **Publish the running turn's entries from the turn thread.** It would show
   the prompt and tool calls as they happen. It changes the journal writer's
   contract and needs its own design and tests. Not done; a follow-up.
-- **Match a group to a workspace by its identifier.** A group is keyed by a
-  hash of the path a journal recorded; the dialog's choices carry workspace
-  identifiers. Matching by identifier needs the wire group to carry the
-  workspace identifier. Display text was used instead because it needs no
-  Rust or wire change; it fails closed (no session is created) if the text
-  differs, for example after a workspace folder moves.
+- **Match a group to a workspace by the identifier its journals recorded.** A
+  group is keyed by a hash of the path a journal recorded, and the index holds
+  each session's recorded workspace identifier, so the wire group could carry
+  one. It is not a reliable link. A journal header always holds an identifier,
+  and a session made without a registered workspace gets a random one. A
+  workspace that is unregistered and registered again at the same folder gets a
+  new identifier, so the rows of its older sessions would stop matching a
+  workspace that is registered at that folder. Matching by identifier alone
+  would refuse those rows, and matching by identifier with a fallback to text
+  adds the wire change without removing the text case. Display text is used
+  instead, and it needs no Rust or wire change. It counts only when exactly one
+  registered workspace shows it, and it fails closed (no session is created) if
+  the text differs, for example after a workspace folder moves.
+- **Resolve a row whose workspace was unregistered.** If an unregistered
+  workspace's folder text equals that of a different registered workspace, a
+  row selects the registered one. Text is the folder path, so this needs two
+  different paths with identical lossy text, such as names that differ only in
+  invalid UTF-8 bytes. The dialog shows the selected workspace and its
+  permissions, and the operator confirms with **Create**, so the residual case
+  is accepted and recorded here.
 - **Keep reading one page on open.** A session of more than 200 entries
   would open at its 200th entry, not its newest. Rejected.
 
