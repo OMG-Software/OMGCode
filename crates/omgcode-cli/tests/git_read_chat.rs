@@ -18,16 +18,21 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use omgcode_core::control::ControlStore;
+use omgcode_core::git_read::{GitReadOperation, GitReadRequest};
+use omgcode_core::git_worker::{self, GitWorkerScope};
+use omgcode_core::policy::WorkspaceId;
 use serde_json::{Value, json};
 
 use support::mock_close::{await_client_close, refuse_until_stopped};
 use support::run_scene::Scene;
-use support::{assert_success, json_output, path_arg, run_cli, run_with_deadline};
+use support::{assert_success, json_output, path_arg, run_cli, run_with_deadline, spawn_gate};
 
 const SIGNATURE: &str = "Test <test@example.invalid> 1700000000 +0000";
 const TOOL: &str = "workspace_git_read";
@@ -103,6 +108,37 @@ fn cli_command(program: &Path) -> Command {
     }
     #[cfg(not(target_os = "linux"))]
     Command::new(program)
+}
+
+/// The worker's own answer to the same log read, for a failure message: a
+/// tool result carries only a code, never the worker's text. On Linux this
+/// process is outside a delegated cgroup, so the worker is unavailable here.
+fn direct_log(scene: &Scene, program: &Path) -> String {
+    // Opening the store takes a lock a spawned child must not inherit.
+    let scope = spawn_gate::without_child_spawns(|| {
+        let control = match ControlStore::open_existing(&scene.data) {
+            Ok(Some(control)) => control,
+            Ok(None) => return Err("no settings".to_owned()),
+            Err(error) => return Err(format!("settings: {error}")),
+        };
+        let id: WorkspaceId = scene
+            .id
+            .parse()
+            .map_err(|_| "an invalid workspace id".to_owned())?;
+        GitWorkerScope::capture(&control, id, program).map_err(|error| format!("{error:?}"))
+    });
+    match scope {
+        Ok(scope) => match git_worker::read_in_worker(
+            &scope,
+            &GitReadRequest::new(GitReadOperation::Log),
+            16 * 1024,
+            &AtomicBool::new(false),
+        ) {
+            Ok(_) => "a successful read".to_owned(),
+            Err(error) => format!("{error:?}"),
+        },
+        Err(error) => error,
+    }
 }
 
 /// A repository at `directory` with one commit.
@@ -423,7 +459,13 @@ fn body_of_the_model_reads_the_log() {
     let answer = contents(&requests[1])
         .into_iter()
         .find(|content| content.contains("Git log (repository content; untrusted):"))
-        .unwrap_or_else(|| panic!("no Git result in {:?}", contents(&requests[1])));
+        .unwrap_or_else(|| {
+            panic!(
+                "no Git result in {:?}; a direct read gives {}",
+                contents(&requests[1]),
+                direct_log(&scene, &program)
+            )
+        });
     assert!(answer.contains("source git_read"), "{answer}");
     assert!(answer.contains("the commit the model reads"), "{answer}");
     assert!(answer.contains(&commit.to_string()), "{answer}");
