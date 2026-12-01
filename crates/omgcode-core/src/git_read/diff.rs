@@ -468,27 +468,24 @@ enum Worktree {
 /// The bytes hashed per step of a file too large to read.
 const HASH_CHUNK: usize = 64 * 1024;
 
-/// The kind a regular worktree file has. A file whose index entry is a link
-/// is a plain blob. On Unix the owner execute bit decides between a blob and
-/// an executable; elsewhere the stored kind stands, because the file system
-/// records no such bit.
-fn regular_file_kind(stored: EntryKind, metadata: &fs::Metadata) -> EntryKind {
+/// The kind a regular worktree file has: the stored kind, or a plain blob
+/// when the index entry is a link. The execute bit is not read, so a change
+/// of only that bit is not reported: the reader cannot see `core.fileMode`,
+/// and a file system that records no such bit, such as a Windows folder
+/// mounted in WSL, would otherwise show every file as changed (ADR-0133).
+fn regular_file_kind(stored: EntryKind) -> EntryKind {
     match stored {
         EntryKind::Link => EntryKind::Blob,
-        #[cfg(unix)]
-        EntryKind::Blob | EntryKind::BlobExecutable => {
-            use std::os::unix::fs::PermissionsExt;
-            if metadata.permissions().mode() & 0o100 != 0 {
-                EntryKind::BlobExecutable
-            } else {
-                EntryKind::Blob
-            }
-        }
-        other => {
-            let _ = metadata;
-            other
-        }
+        other => other,
     }
+}
+
+/// Whether a worktree side with `id` and `kind` is the stored entry. A plain
+/// file that holds a link's stored target text is the link, as a checkout
+/// with `core.symlinks` off writes it; the reader cannot see that setting.
+fn is_stored(stored: Stored, id: ObjectId, kind: EntryKind) -> bool {
+    id == stored.id
+        && (kind == stored.kind || (stored.kind == EntryKind::Link && kind == EntryKind::Blob))
 }
 
 /// The Git blob id of a file of `length` bytes, hashed in chunks of
@@ -543,7 +540,8 @@ fn hash_large_file(
 /// change.
 ///
 /// An entry whose stat data matches the file, and is not racily clean, is
-/// unchanged without a read. A file larger than [`READ_LIMIT`] is unchanged
+/// unchanged without a read, before its path is resolved, so a clean tree
+/// costs one metadata read per file; nothing is opened for it. A file larger than [`READ_LIMIT`] is unchanged
 /// when it has the blob's size and its hash is the blob's id; it is hashed in
 /// chunks, and no line-ending conversion applies to it.
 fn worktree_side(
@@ -579,16 +577,16 @@ fn worktree_side(
         };
         (EntryKind::Link, bytes)
     } else if metadata.is_file() {
+        if stat_matches(&full, stored) {
+            return Ok(None);
+        }
         let Ok(real) = resolve_path(&full) else {
             return not_read("it cannot be read");
         };
         if !real.starts_with(context.worktree) {
             return not_read("it resolves outside the worktree");
         }
-        let kind = regular_file_kind(stored.kind, &metadata);
-        if kind == stored.kind && stat_matches(&full, stored) {
-            return Ok(None);
-        }
+        let kind = regular_file_kind(stored.kind);
         // The file is opened once, without following a link swapped in
         // since the checks above, and the opened handle must still be a
         // regular file; its own size is used from here on.
@@ -613,7 +611,7 @@ fn worktree_side(
                 Ok(id) => id,
                 Err(reason) => return not_read(reason),
             };
-            return if id == stored.id && kind == stored.kind {
+            return if is_stored(stored, id, kind) {
                 Ok(None)
             } else {
                 other(kind)
@@ -633,7 +631,7 @@ fn worktree_side(
     };
     let id = gix::objs::compute_hash(hash_kind, gix::object::Kind::Blob, &data)
         .map_err(|_| GitReadError::Unreadable("a file cannot be hashed"))?;
-    if id == stored.id && kind == stored.kind {
+    if is_stored(stored, id, kind) {
         return Ok(None);
     }
     // A checkout that converts line endings stores LF in the blob and CRLF in
@@ -643,7 +641,7 @@ fn worktree_side(
         let converted = crlf_to_lf(&data);
         let id = gix::objs::compute_hash(hash_kind, gix::object::Kind::Blob, &converted)
             .map_err(|_| GitReadError::Unreadable("a file cannot be hashed"))?;
-        if id == stored.id && kind == stored.kind {
+        if is_stored(stored, id, kind) {
             return Ok(None);
         }
         data = converted;

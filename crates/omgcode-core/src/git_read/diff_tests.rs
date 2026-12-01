@@ -307,22 +307,49 @@ fn a_wide_tree_is_refused_before_its_children_are_read() {
     );
 }
 
+/// The execute bit is not read, as a checkout with `core.fileMode` off
+/// behaves: a change of only that bit is not reported, and a content change
+/// shows no mode lines.
 #[cfg(unix)]
 #[test]
-fn a_mode_only_change_prints_only_the_mode_lines() {
+fn the_execute_bit_alone_is_not_a_change() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().expect("temp");
     let repo = init(temp.path());
     commit_files(&repo, &[("a.txt", b"one\n")]);
-    fs::set_permissions(temp.path().join("a.txt"), fs::Permissions::from_mode(0o755))
-        .expect("chmod");
-    assert_eq!(
-        unified(temp.path(), false, None),
-        "diff --git a/a.txt b/a.txt\nold mode 100644\nnew mode 100755\n"
-    );
-    fs::set_permissions(temp.path().join("a.txt"), fs::Permissions::from_mode(0o644))
-        .expect("chmod");
+    let file = temp.path().join("a.txt");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).expect("chmod");
     assert_eq!(unified(temp.path(), false, None), "");
+    fs::write(&file, b"two\n").expect("edit");
+    let diff = unified(temp.path(), false, None);
+    assert!(diff.contains("-one\n+two\n"), "{diff}");
+    assert!(!diff.contains("mode"), "{diff}");
+}
+
+/// A link checked out as a plain file that holds its target text, as a
+/// checkout with `core.symlinks` off writes it, is unchanged; other content
+/// is a change from the link.
+#[test]
+fn a_link_checked_out_as_a_plain_file_is_unchanged() {
+    let temp = tempfile::tempdir().expect("temp");
+    let repo = init(temp.path());
+    let target = repo.write_blob(b"a.txt").expect("blob").detach();
+    let tree = tree_with(
+        &repo,
+        &[("a.txt", b"one\n")],
+        &[("link", EntryKind::Link, target)],
+    );
+    commit_tree(&repo, tree, "first", &[]);
+    write_index_with(&repo, tree, |_| {});
+    fs::write(temp.path().join("a.txt"), b"one\n").expect("file");
+    fs::write(temp.path().join("link"), b"a.txt").expect("link as file");
+    assert_eq!(unified(temp.path(), false, None), "");
+    fs::write(temp.path().join("link"), b"other").expect("edit");
+    let diff = unified(temp.path(), false, None);
+    assert!(
+        diff.contains("old mode 120000\nnew mode 100644\n"),
+        "{diff}"
+    );
 }
 
 /// `READ_LIMIT` plus a few bytes of content that is not one repeated byte.

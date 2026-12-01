@@ -27,7 +27,11 @@ Changes are recorded here before a release version is assigned.
   linked worktree whose Git and common folders lie in the workspace is read,
   alternates are refused, links at key Git entries are refused, a CRLF
   checkout of an LF blob is not a change, the index's stat data skips
-  unchanged files, and control and bidirectional characters are replaced.
+  unchanged files before their paths are resolved, and control and
+  bidirectional characters are replaced. The unstaged diff reads no
+  `core.fileMode` or `core.symlinks`, so it reports no change of only the
+  execute bit and treats a link checked out as a file holding its target
+  text as unchanged.
   The worker resolves paths through the new platform `resolve_path`, which
   on Windows builds the drive-letter path from the handle's normalized name
   and checks its file identity, because `fs::canonicalize` failed inside the

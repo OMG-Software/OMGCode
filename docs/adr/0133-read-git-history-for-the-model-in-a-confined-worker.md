@@ -117,7 +117,12 @@ require Git workers to run in confinement with controlled configuration.
    both lie inside the workspace. It refuses any repository that has an
    `objects/info/alternates` file, because `gix` 0.91 cannot turn alternates
    off, and any link at a key Git entry. It skips files whose index stat data
-   is unchanged and does not report a CRLF checkout of an LF blob as a change.
+   is unchanged, before it resolves their paths, and does not report a CRLF
+   checkout of an LF blob as a change. Because it reads no `core.fileMode` or
+   `core.symlinks`, the unstaged diff behaves as if both were off: a change of
+   only the execute bit is not reported, and a link checked out as a plain
+   file that holds its target text is unchanged. The staged diff still shows
+   modes.
    These checks are defence in depth; the sandbox is the boundary.
 
 6. **Bounded, sanitised output.** The reply is at most the read tool's
@@ -174,6 +179,11 @@ require Git workers to run in confinement with controlled configuration.
   stops a model command when its access is withdrawn and waits for it, so a
   read that outlived the change it was admitted under would be the one
   exception. Rejected.
+- **Read `core.fileMode` and `core.symlinks` from the repository.** It
+  would report execute-bit changes where Git does, but it opens the
+  repository's own configuration to the reader, which the section filter
+  closes, and a model that can run commands can set both. Rejected; the
+  unstaged diff loses `chmod`-only changes instead.
 - **Gate reads on a new `git` preference.** Reading Git data is reading
   workspace files, which `read` already governs; the model can read `.git`
   with the file tools today. Rejected for reads.
