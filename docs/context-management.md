@@ -47,9 +47,16 @@ omgcode session compact <journal> --endpoint URL --model MODEL \
   the summary request's own output reserve, after deducting the compiled base
   prompt, the compaction instructions, and their message overhead. A chunk,
   including one in a combination round, holds at most 128 history messages.
-  Many short messages are split into several bounded chunks. Empty,
-  oversized, or failed summaries fail closed, and a summary that would not
-  shrink the active context is refused with nothing recorded.
+  Many short messages are split into several bounded chunks. The instructions
+  ask for a summary under 900 words. A summary over 8 KiB is sent back once,
+  alone and labelled as untrusted, for a shorter version, so a chunk costs at
+  most two requests
+  ([ADR-0132](adr/0132-shorten-an-over-long-compaction-summary-once-and-name-each-compaction-failure.md)).
+  A reply too large to send back as one chunk fails with `TooLarge` and is
+  not retried. Empty summaries, summaries still oversized after that request,
+  and failed summaries fail closed, and a summary that would not shrink the active
+  context is refused with nothing recorded. Each refusal's message names its
+  cause and, where they apply, the sizes.
 - When the summarizer input carries tool-derived content, live `model_tools`
   and `read` are rechecked before each summarizer request. A withdrawal stops
   compaction with a `permission` error before the next request, and nothing is

@@ -6,6 +6,18 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- Compaction no longer fails with "compaction made no useful progress" when a
+  summary goes over its 8 KiB limit (ADR-0132). A summary request reserves
+  2048 output tokens, which can be more than 8 KiB of text, and one long reply
+  failed the whole run. This was seen in a long Claude Code session. The
+  instructions now ask for a summary under 900 words, and a reply over the
+  limit is sent back once for a shorter version. A second over-long reply,
+  or a reply too large to send back as one summarizer chunk (`TooLarge`),
+  still fails and records nothing, and the usage of a failed compaction's
+  requests is still not recorded. Each refusal now says why: an empty
+  summary, a NUL character, the size of a summary still too long, too many
+  combining rounds, or the summary and history sizes when it would not shrink
+  the context. Tested with fake summarizers only.
 - An assistant reply longer than 16 KiB is recorded whole, as consecutive
   assistant messages of at most 16 KiB, instead of failing the turn with
   `response_too_large` and losing the reply (ADR-0131). It matters now that the
