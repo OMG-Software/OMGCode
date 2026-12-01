@@ -146,6 +146,15 @@ export function joinReplyParts(entries: readonly TranscriptEntry[]): TranscriptE
 }
 
 /**
+ * Whether the last entry is a stored reply part. When more entries follow, the next one may be the
+ * reply's next part, so a load that stops here would show one reply as two cards (ADR-0131).
+ */
+export function endsInReplyPart(entries: readonly TranscriptEntry[]): boolean {
+  const last = entries[entries.length - 1];
+  return last !== undefined && isReplyPart(last);
+}
+
+/**
  * The context of each entry, in order. A request manifest sets the model for the replies after
  * it, and a turn start clears it, so a reply is never labelled with an earlier turn's model.
  * Transcripts load from the oldest entry, so every earlier manifest of a turn is present.

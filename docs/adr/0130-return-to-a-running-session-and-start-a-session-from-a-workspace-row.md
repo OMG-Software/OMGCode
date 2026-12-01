@@ -37,8 +37,9 @@ Two problems in the desktop `main` window:
    workspace whose display text equals the group's folder text selected, when
    exactly one does. When no registered workspace has that text, the dialog says
    so and offers Settings. When more than one has it, which display text allows
-   because it is lossy, the dialog says so and shows no form. It never shows a
-   form that could create a session in another workspace. The button handles
+   because it is lossy, the dialog says so and shows no form. Apart from the
+   residual case under the alternatives below, it shows no form that could
+   create a session in a workspace other than the row's. The button handles
    its own click and Enter or Space, so it does not toggle the row.
 
 ## Alternatives considered
@@ -78,6 +79,10 @@ Two problems in the desktop `main` window:
   the live preview. It does not show the operator's prompt, tool calls, or
   tool results of the running turn. They appear when the turn ends, as they
   do for an operator who stays on the session.
+- A load never stops inside a stored reply (ADR-0131): when the last entry it
+  has read is a reply part and more entries follow, it reads on, up to four
+  extra pages, so a reply that straddles the 50-page cap or a **Load more**
+  page is one card and not two.
 - Opening a long session reads up to 50 pages (10,000 entries) before it
   renders, as the reload after each turn already does.
 - Only workspaces that already have sessions have a row, so only they have the

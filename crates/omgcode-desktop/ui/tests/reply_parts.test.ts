@@ -116,3 +116,71 @@ describe("a long reply in the conversation", () => {
     expect(replies[0]?.textContent).toContain("alpha beta gamma");
   });
 });
+
+describe("a stored reply at a page boundary", () => {
+  const stored = session({ session_id: "s-paged", title: "Paged" });
+  let app: MainApp | null = null;
+  let root: HTMLElement;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    app?.dispose();
+    app = null;
+    setInvoker(null);
+    vi.useRealTimers();
+  });
+
+  /** One entry a page: a user message, or a reply part at each seq in `replySeqs`. */
+  async function open(replySeqs: number[], last: number): Promise<void> {
+    installFakeIpc(
+      mainHandlers({
+        session_tree: () => tree([{ id: "g1", folder: "C:\\work", sessions: [stored] }]),
+        session_transcript: (args) => {
+          const seq = Number(args.after_seq ?? 0) + 1;
+          const entry = replySeqs.includes(seq)
+            ? assistantPart(seq, `part${seq} `)
+            : userMessage(seq, `q${seq}`);
+          return page(stored, [entry], { next_after_seq: seq < last ? seq : null });
+        },
+      }),
+    );
+    root = mountRoot();
+    app = startMain(root);
+    await settle();
+    (root.querySelector("[data-session-id]") as HTMLElement).click();
+    await settle(20);
+  }
+
+  function replyCards(): string[] {
+    return Array.from(root.querySelectorAll(".transcript .bubble-assistant")).map(
+      (node) => node.textContent ?? "",
+    );
+  }
+
+  it("reads past the 50-page open to the end of a reply that the cap would cut", async () => {
+    // Page 50 holds the first part and page 51 the second.
+    await open([50, 51], 51);
+
+    const cards = replyCards();
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toContain("part50 part51");
+    expect(root.querySelector(".load-more")).toBeNull();
+  });
+
+  it("reads on past a Load more page to the end of the reply it ends in", async () => {
+    // The open stops at page 50, all user messages. Load more reads page 51, a reply part, and
+    // then pages 52 (its next part) and 53 (a user message).
+    await open([51, 52], 53);
+    expect(replyCards()).toHaveLength(0);
+    (root.querySelector(".load-more") as HTMLButtonElement).click();
+    await settle(20);
+
+    const cards = replyCards();
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toContain("part51 part52");
+    expect(root.querySelector(".load-more")).toBeNull();
+  });
+});

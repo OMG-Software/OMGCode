@@ -30,6 +30,7 @@ import {
 import type { ModelBox } from "./model_box";
 import {
   createLiveEntry,
+  endsInReplyPart,
   entryContexts,
   joinReplyParts,
   type LiveEntry,
@@ -37,6 +38,11 @@ import {
 } from "./transcript";
 
 const MAX_PAGES_PER_LOAD = 50;
+/**
+ * Extra pages a load may read to finish a stored reply it would otherwise cut in two. A reply is at
+ * most 129 parts of 16 KiB, which a few pages hold even at the service's per-page text bound.
+ */
+const REPLY_TAIL_PAGES = 4;
 const SCROLL_END_SLACK_PX = 8;
 /** Sessions whose last shown transcript is kept for a return while their turn runs. */
 const MAX_HELD_TRANSCRIPTS = 4;
@@ -429,8 +435,10 @@ export function createConversation(deps: ConversationDeps): Conversation {
         pages += 1;
       } while (
         after !== null &&
-        (toEnd || collected.length < minEntries) &&
-        pages < MAX_PAGES_PER_LOAD
+        (((toEnd || collected.length < minEntries) && pages < MAX_PAGES_PER_LOAD) ||
+          // A load that stops inside a stored reply would show it as two cards, so it reads on to
+          // the end of the reply, within a few extra pages.
+          (pages < MAX_PAGES_PER_LOAD + REPLY_TAIL_PAGES && endsInReplyPart(collected)))
       );
     } catch (reason) {
       if (token !== loadToken) {
@@ -524,11 +532,27 @@ export function createConversation(deps: ConversationDeps): Conversation {
     // decided now, not when the page arrives, so a send made meanwhile keeps following the end.
     pinned = false;
     try {
-      const page = await api.sessionTranscript(session.session_id, nextAfter, TRANSCRIPT_PAGE_SIZE);
+      let page = await api.sessionTranscript(session.session_id, nextAfter, TRANSCRIPT_PAGE_SIZE);
       if (token !== loadToken) {
         return;
       }
       entries = entries.concat(page.entries);
+      // Do not stop inside a stored reply: read on to its end, within a few extra pages.
+      for (
+        let extra = 0;
+        extra < REPLY_TAIL_PAGES && page.next_after_seq !== null && endsInReplyPart(entries);
+        extra += 1
+      ) {
+        page = await api.sessionTranscript(
+          page.session.session_id,
+          page.next_after_seq,
+          TRANSCRIPT_PAGE_SIZE,
+        );
+        if (token !== loadToken) {
+          return;
+        }
+        entries = entries.concat(page.entries);
+      }
       nextAfter = page.next_after_seq;
       incompleteTail = page.incomplete_tail;
       session = page.session;
