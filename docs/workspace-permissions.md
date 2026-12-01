@@ -819,7 +819,7 @@ current-directory, and parent paths before dispatch. The broker refuses links,
 junctions, hard links, and names outside the workspace. Results are
 source-labelled, untrusted user content; the compiled base prompt stays the
 only system message. Limits are eight calls per response, 1000 calls per turn
-by default (configurable from 1 to 1000, ADR-0129), and 256 KiB of tool output
+by default (configurable from 1 to 1000; 128 and 1 to 256 before ADR-0129), and 256 KiB of tool output
 per turn. The tool-output limit did not change, so a turn whose results carry
 much text reaches it long before its call limit.
 

@@ -82,7 +82,9 @@ Two problems in the desktop `main` window:
 - A load never stops inside a stored reply (ADR-0131): when the last entry it
   has read is a reply part and more entries follow, it reads on, up to four
   extra pages, so a reply that straddles the 50-page cap or a **Load more**
-  page is one card and not two.
+  page is one card and not two. A page holds up to 200 entries and 1 MiB of
+  text, which is at least 64 parts of 16 KiB, so four extra pages cover the 129
+  parts of the longest reply.
 - Opening a long session reads up to 50 pages (10,000 entries) before it
   renders, as the reload after each turn already does.
 - Only workspaces that already have sessions have a row, so only they have the
