@@ -211,12 +211,19 @@ impl PermissionSet {
     ///
     /// Replay accepts a registration with them, because a journal written by
     /// that build holds them. No new registration uses them.
+    ///
+    /// Every field is written out, so a later change to the defaults of
+    /// [`Self::new_workspace`] cannot change what replay accepts.
     pub fn new_workspace_0119() -> Self {
         Self {
+            read: Access::Allow,
+            write: Access::Allow,
             execute: Access::Prompt,
+            task_network: Access::Prompt,
             model_tools: false,
+            host_services: Access::Prompt,
             web_fetch: Access::Prompt,
-            ..Self::new_workspace()
+            write_tools: WriteToolAccess::default(),
         }
     }
 

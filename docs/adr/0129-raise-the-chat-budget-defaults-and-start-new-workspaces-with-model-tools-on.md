@@ -24,8 +24,9 @@ built-in values when no preferences are saved:
 - Tool-enabled turn timeout: 1800 seconds (it was 300). The maximum stays 3600.
 
 The tool-call and timeout defaults are shared constants, so the trusted CLI's
-`chat --max-tool-calls` and `--turn-timeout-seconds` change with them and
-accept up to 1000. The CLI's `--max-output-tokens` stays 1,024, and
+`chat --max-tool-calls` and `--turn-timeout-seconds` change with them.
+`--max-tool-calls` accepts 1 to 1000, and `--turn-timeout-seconds` still accepts
+1 to 3600. The CLI's `--max-output-tokens` stays 1,024, and
 `--context-tokens` stays required. A saved preferences file keeps its values.
 A file saved without the tool-call or timeout field reads the new defaults, as
 it read the earlier ones.
@@ -88,6 +89,16 @@ at least the built-in compaction threshold plus the output reserve and the
   loaded with a smaller window, or a hosted model with a smaller output limit,
   refuses or overflows the request. The operator sets both for that model. The
   built-in context is a number to adjust, not a measurement of the loaded model.
+- The output reserve does not raise the stored reply limit. A recorded
+  assistant message holds at most 16 KiB (`MAX_REPLY_BYTES` in the app, and
+  `MAX_MESSAGE_BYTES` in core). A reply that exceeds it fails the turn with
+  `response_too_large` and is not recorded, even when the provider returned it
+  whole. At 1,024 output tokens this was out of reach; at 256,000 a long answer
+  can reach it. Raising the stored limit changes the journal, history, and
+  compaction bounds and needs its own decision, so this record does not. Until
+  then lowering **Max output tokens** makes the limit less likely to be reached
+  but does not guarantee it, because a token is not a fixed number of bytes.
+  This is an open limitation.
 - A turn of 1000 calls makes up to 1001 model requests. Its events are
   bounded by the session journal's 8 MiB and 10,000-event limits, and the turn
   ends with a limit failure when one is reached. The call maximum also raises

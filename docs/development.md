@@ -268,9 +268,12 @@ container grant refuses it until it is revoked
 per-tool flags (`--edit-tool`, `--multi-edit-tool`, `--create-tool`,
 `--rename-tool`, `--delete-tool`, `--create-directory-tool`) take only those
 three words and can only narrow `--write`. `--model-tools` takes `true` or
-`false`. A workspace registered before 0.83.0 (ADR-0129) allows `read`, prompts
-for `write`, and denies `execute`, `task-network`, `host-services`, `web-fetch`,
-and `model-tools`, unless its preferences were changed. New workspaces allow
+`false`. A workspace keeps the preferences recorded for it. One registered
+under ADR-0119 started with `read` and `write` at `allow`, `execute`,
+`task-network`, `host-services`, and `web-fetch` at `prompt`, and `model-tools`
+off; one registered before that started with `read` at `allow`, `write` at
+`prompt`, and `execute`, `task-network`, `host-services`, and `web-fetch`
+denied and `model-tools` off. From 0.83.0 (ADR-0129), new workspaces allow
 `read`, `write`, `execute`, and `web-fetch`, prompt for `task-network` and
 `host-services`, and turn `model-tools` on. All decisions
 still report `execution_allowed: false`; only the trusted `run` command starts
@@ -1127,8 +1130,8 @@ can archive, restore, and interrupt a session; see the
 | Resource | Prototype limit |
 | --- | --- |
 | Custom instructions | 16 KiB of UTF-8 text |
-| Each user/assistant message | 16 KiB of UTF-8 text |
-| History in one request | 640 messages |
+| Each user/assistant message | 16 KiB of UTF-8 text; a longer assistant reply fails the turn with `response_too_large` and is not recorded, whatever the output budget (ADR-0129) |
+| History in one request | 2,384 messages (ADR-0129) |
 | Assembled text / encoded request | 4 MiB each, checked separately (ADR-0099); the configured context budget normally binds first |
 | Encoded provider response | 1 MiB |
 | Streamed provider response (Chat Completions and Responses) | 8 MiB |
@@ -1146,7 +1149,7 @@ can archive, restore, and interrupt a session; see the
 | Edit preview lines | 65,536 per side when changed |
 | Edit preview diff | 64 KiB |
 | Source-labelled tool message | 16 KiB |
-| Model requests per tool-enabled turn, including the final reply | 129 default, 257 maximum |
+| Model requests per tool-enabled turn, including the final reply | 1,001 default and maximum |
 | Tool calls per response / per turn | 8 / 1000 default, configurable from 1 to 1000 |
 | Aggregate tool text per turn | 256 KiB |
 | Cooperative turn deadline | 30 seconds in the core by default. Chat defaults to 1800 seconds and accepts 1 to 3600 seconds. |
