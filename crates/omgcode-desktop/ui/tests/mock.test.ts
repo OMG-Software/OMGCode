@@ -1168,13 +1168,13 @@ describe("mock backend", () => {
       })) as SettingsOverview;
       const added = registered.workspaces.at(-1);
       expect(added).toMatchObject({
-        model_tools: false,
+        model_tools: true,
         read: "allow",
         write: "allow",
-        execute: "prompt",
+        execute: "allow",
         host_services: "prompt",
         task_network: "prompt",
-        web_fetch: "prompt",
+        web_fetch: "allow",
       });
       const list = (await invoke("workspace_list", {})) as WorkspaceList;
       expect(list.development_root_set).toBe(true);
@@ -1184,10 +1184,10 @@ describe("mock backend", () => {
       expect(list.workspaces.at(-1)).toEqual({
         workspace_id: added?.workspace_id,
         folder_display: added?.folder_display,
-        model_tools: false,
+        model_tools: true,
         read: "allow",
         write: "allow",
-        execute: "prompt",
+        execute: "allow",
       });
     });
   });

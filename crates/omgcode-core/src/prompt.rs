@@ -14,9 +14,13 @@ pub const BASE_PROMPT_VERSION: &str = "0.1.5";
 
 const MAX_CUSTOM_INSTRUCTIONS_BYTES: usize = 16 * 1024;
 const MAX_HISTORY_MESSAGE_BYTES: usize = 16 * 1024;
-/// Allow 128 messages up to the user request and a full turn of tool results
+/// Allow 384 messages up to the user request and a full turn of tool results
 /// and interim assistant replies. The assembled byte limit applies separately.
-const MAX_HISTORY_MESSAGES: usize = 128 + 2 * crate::turn::MAX_TOOL_CALLS;
+///
+/// The slack was 128 while a default turn held half the call maximum, which left
+/// a default turn 384 messages of history. The default is now the maximum
+/// (ADR-0129), so the slack is 384 to leave the same room.
+pub(crate) const MAX_HISTORY_MESSAGES: usize = 384 + 2 * crate::turn::MAX_TOOL_CALLS;
 /// Largest assembled prompt text. 4 MiB leaves a 1M-token window (ADR-0099).
 const MAX_ASSEMBLED_BYTES: usize = 4 * 1024 * 1024;
 const CUSTOM_INSTRUCTIONS_LABEL: &str = "Saved user preferences:\n";
@@ -544,14 +548,22 @@ mod tests {
 
     #[test]
     fn a_tool_turn_can_start_only_with_room_for_its_full_message_budget() {
-        assert_eq!(check_tool_turn_history_capacity(384, 128), Ok(()));
+        let room = MAX_HISTORY_MESSAGES - 2 * 128;
+        assert_eq!(check_tool_turn_history_capacity(room, 128), Ok(()));
         assert_eq!(
-            check_tool_turn_history_capacity(385, 128),
+            check_tool_turn_history_capacity(room + 1, 128),
             Err(PromptError::ToolHistoryCapacity {
                 max_tool_calls: 128
             })
         );
-        assert_eq!(check_tool_turn_history_capacity(385, 127), Ok(()));
+        assert_eq!(check_tool_turn_history_capacity(room + 1, 127), Ok(()));
+        // A turn at the default budget keeps the 384 messages it kept at 128.
+        let default_room = MAX_HISTORY_MESSAGES - 2 * crate::turn::DEFAULT_MAX_TOOL_CALLS;
+        assert_eq!(default_room, 384);
+        assert_eq!(
+            check_tool_turn_history_capacity(default_room, crate::turn::DEFAULT_MAX_TOOL_CALLS),
+            Ok(())
+        );
     }
 
     #[test]

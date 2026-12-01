@@ -327,21 +327,23 @@ fn the_totals_are_those_of_the_composer_meter() {
     drop(journal);
     let service = fixture.service(NO_ENDPOINT);
 
-    // No saved budgets: the capacity is unknown, the threshold alone triggers,
+    // No saved budgets: the built-in capacity (ADR-0129) holds the threshold,
+    // the output reserve, and the headroom, so the threshold alone triggers,
     // and auto-compaction is on by default (ADR-0091).
-    let unknown = breakdown(&service, id);
-    assert_eq!(unknown.context_tokens, None);
-    assert!(unknown.auto_compaction);
+    let built_in = breakdown(&service, id);
+    assert_eq!(built_in.context_tokens, Some(1_100_000));
+    assert_eq!(built_in.max_output_tokens, 256_000);
+    assert!(built_in.auto_compaction);
     assert_eq!(
-        unknown.effective_trigger,
+        built_in.effective_trigger,
         service.chat_defaults().settings.compact_threshold
     );
-    // No capacity is saved, so nothing limits the threshold.
+    // The built-in capacity leaves room for the threshold, so it limits nothing.
     assert_eq!(
-        unknown.compact_threshold,
+        built_in.compact_threshold,
         service.chat_defaults().settings.compact_threshold
     );
-    assert_eq!(unknown.context_needed_for_threshold, None);
+    assert_eq!(built_in.context_needed_for_threshold, None);
 
     service
         .settings_save_chat_defaults(wire(json!({"defaults": {

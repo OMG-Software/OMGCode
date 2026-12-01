@@ -25,8 +25,9 @@ and one module writes the frontend's only style, a listed size property
 ([ADR-0101](docs/adr/0101-make-every-section-divider-movable.md)).
 A run of tool requests, results, and outputs is one narrower, darker card, closed until the
 operator opens it, with a closed card inside for each call, and a tool-enabled
-turn's timeout defaults to 300 seconds
-([ADR-0112](docs/adr/0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md),
+turn's timeout defaults to 1800 seconds and its calls to 1000
+([ADR-0129](docs/adr/0129-raise-the-chat-budget-defaults-and-start-new-workspaces-with-model-tools-on.md),
+[ADR-0112](docs/adr/0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md),
 [ADR-0116](docs/adr/0116-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md)).
 Session rows are one line with the time since the last update. The right-hand
 panel's tabs: a Terminal that runs the operator's own shell in the session's
@@ -77,10 +78,10 @@ Each workspace preference except `model_tools` is
 only narrow `write` ([ADR-0063](docs/adr/0063-deny-prompt-or-allow-each-preference-wait-for-approvals-in-the-turn-and-journal-model-actions.md)).
 A model call whose state is `prompt` requires a trusted single-use approval.
 A call whose state is `allow` runs without one. New workspace registrations
-start with read, write, and all file-write tool limits at `allow`. Execution,
-host services, task networking, and web fetch start at `prompt`, labelled
-**Ask** in workspace settings. Model tools start off. Existing registrations
-keep their saved preferences (ADR-0119). The edit tool replaces one exact text
+start with read, write, execution, web fetch, and all file-write tool limits at
+`allow` and model tools on. Host services and task networking start at
+`prompt`, labelled **Ask** in workspace settings. Existing registrations
+keep their saved preferences (ADR-0119, ADR-0129). The edit tool replaces one exact text
 occurrence in an existing file, and the multi-edit tool several exact occurrences in one
 existing file, each through checkpointed apply. The create tool makes one new
 file through the exclusive create, without a checkpoint. The rename tool moves

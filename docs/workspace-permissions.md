@@ -31,13 +31,16 @@ cannot set a development root, change permissions, or recreate a binding.
 Select an existing development root explicitly. Register an existing workspace
 beneath it, including the root itself. Each workspace gets a random UUIDv4.
 Each preference except `model_tools` is `deny`, `prompt`, or `allow`. A new
-registration starts with file reads, writes, and all file-write tool limits at
-`allow`. Execution, host services, task networking, and web fetch start at
-`prompt`, labelled **Ask** in desktop workspace settings. Model tools start
-off. Existing workspace registrations keep their recorded preferences.
-Provider connections remain separate from task networking. See
-[permission states](#deny-prompt-or-allow-adr-0063) and
-[ADR-0119](adr/0119-set-default-permissions-for-new-workspaces.md).
+registration starts with file reads, writes, execution, web fetch, and all
+file-write tool limits at `allow`, and model tools on. Host services and task
+networking start at `prompt`, labelled **Ask** in desktop workspace settings.
+Existing workspace registrations keep their recorded preferences. Provider
+connections remain separate from task networking. See
+[permission states](#deny-prompt-or-allow-adr-0063),
+[ADR-0119](adr/0119-set-default-permissions-for-new-workspaces.md), and
+[ADR-0129](adr/0129-raise-the-chat-budget-defaults-and-start-new-workspaces-with-model-tools-on.md).
+Before ADR-0129, execution and web fetch started at `prompt` and model tools
+off.
 
 Registration stores the canonical native path, volume/filesystem ID, 128-bit
 file ID, and directory creation timestamp. Canonicalization resolves a trusted
@@ -501,7 +504,8 @@ including the Docker daemon; see
 sets whether chat offers the model `web_fetch` tool, which sends one HTTPS
 `GET` to a public host from the OMGCode process and returns a slice of the
 page text. It has its own preference and needs `model_tools`. New workspaces
-start at `prompt` and the tool asks for approval on every fetch. Stored
+start at `allow` (ADR-0129; `prompt` before), and with an empty allowlist the
+tool still asks for approval on every fetch. Stored
 settings omit the preference while it is `deny`, so older records
 keep their bytes; a build before 0.64.0 refuses a settings log that holds
 another state.

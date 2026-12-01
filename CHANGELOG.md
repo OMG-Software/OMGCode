@@ -6,6 +6,24 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- Version 0.83.0 raises the chat budget defaults and starts new workspaces with
+  model tools on (ADR-0129). With no saved preferences the context size is
+  1,100,000 tokens (it was 0, which a connection refuses), the output reserve
+  256,000 (it was 1,024), the tool calls per turn 1000 (it was 128, and the most
+  a turn may be given rises from 256 to 1000), and the tool-enabled turn timeout
+  1800 seconds (it was 300; the maximum stays 3600). The trusted CLI's
+  `--max-tool-calls` and `--turn-timeout-seconds` share the last two; its
+  `--max-output-tokens` and required `--context-tokens` are unchanged. A newly
+  registered workspace starts with model tools on and execution and web fetch at
+  `allow` (they were off and `prompt`); host services and task networking stay at
+  `prompt`. The active history limit becomes 2,384 messages (384 plus two per
+  call the maximum allows; it was 640) and a compaction round may send 24
+  summarizer chunks (it was 16), so a full history still compacts. A model
+  command still needs an assigned toolchain profile, and a
+  fetch to a host off the allowlist still asks. Saved preferences and existing
+  workspaces keep their values, and replay accepts the registrations of this
+  build, ADR-0119, and the conservative default. An earlier build refuses a
+  journal with a new registration. No 1000-call turn ran against a real model.
 - Version 0.82.0 caps the **Context tokens** chat default at 2,000,000
   (ADR-0126). It had no ceiling. The `settings` window's save refuses a value
   outside 1 to 2,000,000, the preferences file check refuses a larger saved

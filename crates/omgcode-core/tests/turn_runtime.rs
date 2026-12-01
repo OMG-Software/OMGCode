@@ -1448,11 +1448,11 @@ fn both_edit_tools_tell_the_model_to_read_before_retrying_a_missed_edit() {
 
 #[test]
 fn the_tool_history_reserve_counts_the_pending_request() {
-    // A 256-call budget reserves 512 of the 640 history messages, so the
-    // replayed history plus the pending request may hold at most 128.
+    // A 1000-call budget reserves 2000 of the 2384 history messages, so the
+    // replayed history plus the pending request may hold at most 384.
     let limits = TurnLimits {
-        max_tool_calls: 256,
-        max_rounds: 257,
+        max_tool_calls: 1000,
+        max_rounds: 1001,
         ..TurnLimits::default()
     };
     let seeded = |count: usize| {
@@ -1471,23 +1471,23 @@ fn the_tool_history_reserve_counts_the_pending_request() {
         fixture
     };
 
-    let mut fixture = seeded(127);
+    let mut fixture = seeded(383);
     let mut model = ScriptedModel::new(vec![text_reply("done")]);
     let report = fixture
         .run(&mut model, limits)
-        .expect("127 messages plus the pending request fit");
+        .expect("383 messages plus the pending request fit");
     assert_eq!(report.reply, "done");
 
-    let mut fixture = seeded(128);
+    let mut fixture = seeded(384);
     let mut model = ScriptedModel::new(vec![text_reply("unused")]);
     let error = fixture
         .run(&mut model, limits)
-        .expect_err("128 messages plus the pending request exceed the reserve");
+        .expect_err("384 messages plus the pending request exceed the reserve");
     assert!(
         matches!(
             error,
             TurnError::Prompt(PromptError::ToolHistoryCapacity {
-                max_tool_calls: 256
+                max_tool_calls: 1000
             })
         ),
         "unexpected error: {error:?}"

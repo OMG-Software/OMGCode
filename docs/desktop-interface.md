@@ -877,20 +877,26 @@ once (ADR-0120).
 A turn takes the model name, the context size, the output reserve, optional
 user instructions, and the compaction settings. The composer starts from the
 saved chat preferences, or from built-in values when none are saved, and
-each can be changed before a turn. The model is chosen from a list, not
+each can be changed before a turn. Since 0.83.0 (ADR-0129) the built-in values
+are a context size of 1,100,000 tokens (it was 0, which a connection refuses),
+an output reserve of 256,000 tokens (it was 1,024), 1000 tool calls per turn
+(it was 128), and a 1800-second turn timeout (it was 300). A value already
+saved is kept. The built-in context is a number to adjust, not a measurement:
+set it to what the loaded model holds. The model is chosen from a list, not
 typed (see **Model choice**). The server must be able to load it, and the
 context size must match what the server loaded. A context of
 8,192 tokens was too small for a tool-enabled turn in testing, because the
 estimate reached the compaction trigger. A context of 32,768 tokens worked.
 
 **Tool calls per turn**, under **Chat defaults** in the settings window's
-**Model** section (ADR-0080), accepts a whole number from 1 to 256 and
-defaults to 128. **Save chat defaults** keeps the value.
+**Model** section (ADR-0080), accepts a whole number from 1 to 1000 and
+defaults to 1000 (ADR-0129; it was 1 to 256 and 128). **Save chat defaults** keeps the value.
 If the next batch would exceed the cap, the turn stops and reports the cap,
 calls used, and calls requested. Calls from that batch are skipped.
 
-**Tool-enabled turn timeout (seconds)**, beside it, defaults to 300 since
-version 0.75.0 (ADR-0112; it was 120) and accepts whole numbers from 1 to
+**Tool-enabled turn timeout (seconds)**, beside it, defaults to 1800 since
+version 0.83.0 (ADR-0129; it was 300 from 0.75.0, ADR-0112, and 120 before) and
+accepts whole numbers from 1 to
 3600. A value already saved, even 120, is kept: the default applies only where
 nothing is saved, so change it here to use a longer deadline.
 The runtime checks the deadline between operations and excludes approval waits.
@@ -2229,9 +2235,13 @@ revision check and validation (ADR-0064, ADR-0071).
 ## Approvals
 
 A model tool call needs a trusted single-use approval when its effective
-state is `prompt`, labelled **Ask** in workspace settings. New workspaces
-start at **Ask** for execution and **Allow** for reads and writes. This
-applies after the operator enables **Model tools**. Per-tool write limits can
+state is `prompt`, labelled **Ask** in workspace settings. Since 0.83.0
+(ADR-0129) new workspaces start with **Model tools** on and at **Allow** for
+reads, writes, execution, and web fetch, and at **Ask** for host services and
+task networking; before, execution and web fetch started at **Ask** and model
+tools off. A model command then runs without an approval once a toolchain
+profile is assigned to the workspace, and a fetch still asks until its host is
+on the allowlist. Per-tool write limits can
 require approval for individual write tools
 ([agent instructions](agent-instructions.md#approval-records),
 [deny, prompt, or allow](workspace-permissions.md#deny-prompt-or-allow-adr-0063)).

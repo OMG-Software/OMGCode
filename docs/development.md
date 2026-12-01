@@ -268,8 +268,11 @@ container grant refuses it until it is revoked
 per-tool flags (`--edit-tool`, `--multi-edit-tool`, `--create-tool`,
 `--rename-tool`, `--delete-tool`, `--create-directory-tool`) take only those
 three words and can only narrow `--write`. `--model-tools` takes `true` or
-`false`. New workspaces allow `read`, prompt for `write`, and deny `execute`,
-`task-network`, `host-services`, `web-fetch`, and `model-tools`. All decisions
+`false`. A workspace registered before 0.83.0 (ADR-0129) allows `read`, prompts
+for `write`, and denies `execute`, `task-network`, `host-services`, `web-fetch`,
+and `model-tools`, unless its preferences were changed. New workspaces allow
+`read`, `write`, `execute`, and `web-fetch`, prompt for `task-network` and
+`host-services`, and turn `model-tools` on. All decisions
 still report `execution_allowed: false`; only the trusted `run` command starts
 a process, and the model command tool reaches it after a consumed approval
 under `prompt`, or without one under `allow`; the model write tools follow the
@@ -726,11 +729,12 @@ trusted application-data directory, and the workspace ID. The runtime:
   and releases the settings lock before the next model request;
 - reserves assembled-prompt capacity and enforces the selected per-message limit
   before recording any tool intent, result, or message;
-- enforces a configurable per-turn limit of 1 to 256 tool calls, defaulting
-  to 128. It budgets a model request per allowed call plus the final reply.
+- enforces a configurable per-turn limit of 1 to 1000 tool calls, defaulting
+  to 1000 (ADR-0129; it was 1 to 256 and 128). It budgets a model request per
+  allowed call plus the final reply.
   Other maxima include eight calls per response, 16 KiB per source-labelled tool
   message, and 256 KiB of aggregate tool text. The core deadline defaults to
-  30 seconds. Chat defaults to 300 seconds and accepts 1 to 3600 seconds.
+  30 seconds. Chat defaults to 1800 seconds and accepts 1 to 3600 seconds.
 - records `tool.requested`, `tool.completed`, and schema-version-2 tool messages,
   and records the exact tool schema version and names in the request manifest;
 - treats every tool result as source-labelled untrusted user-level content and
@@ -861,7 +865,7 @@ before any approval is requested (ADR-0100). The write tools and the command
 tool need an approval under `prompt` and none under `allow`. When the
 workspace's `web_fetch` preference is `prompt` or `allow`, it offers
 `web_fetch` (ADR-0098). Set
-`--max-tool-calls <1–256>` to override the default of 128 for this turn. A batch
+`--max-tool-calls <1–1000>` to override the default of 1000 for this turn. A batch
 that would exceed the cap is refused before any of its calls run. The `tool_limit`
 error reports the configured cap, calls used, and calls requested. Start a new
 turn or raise the limit to continue. Each read/list call is
@@ -941,8 +945,8 @@ this for `max`. See [reasoning effort](provider-authentication.md).
 Each text-only invocation sends one request, which is not streamed unless
 `--stream` is given. A tool-enabled turn sends at most one request more than
 its tool-call budget. When `--auto-compact`
-compacts before the turn, the summarizer requests come first, with at most 16
-requests per round and at most four combination rounds after the first.
+compacts before the turn, the summarizer requests come first, with at most 24
+requests per round (16 before ADR-0129) and at most four combination rounds after the first.
 `session compact` sends only summarizer
 requests under the same bound. There is a five-second connect timeout and a thirty-second
 timeout per request, with no automatic retry or provider fallback. Set
@@ -1143,9 +1147,9 @@ can archive, restore, and interrupt a session; see the
 | Edit preview diff | 64 KiB |
 | Source-labelled tool message | 16 KiB |
 | Model requests per tool-enabled turn, including the final reply | 129 default, 257 maximum |
-| Tool calls per response / per turn | 8 / 128 default, configurable from 1 to 256 |
+| Tool calls per response / per turn | 8 / 1000 default, configurable from 1 to 1000 |
 | Aggregate tool text per turn | 256 KiB |
-| Cooperative turn deadline | 30 seconds in the core by default. Chat defaults to 300 seconds and accepts 1 to 3600 seconds. |
+| Cooperative turn deadline | 30 seconds in the core by default. Chat defaults to 1800 seconds and accepts 1 to 3600 seconds. |
 | Raw tool calls accepted from one response | 64 before runtime validation |
 
 These are ordinary quotas. Active turns reserve one terminal event and 1 KiB

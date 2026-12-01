@@ -42,8 +42,12 @@ use super::error::DesktopError;
 use super::wire::{ChatPreferencesDto, enter_to_send_default};
 use crate::chat::{DEFAULT_TURN_TIMEOUT_SECONDS, validate_turn_budgets};
 
-/// Output reserve of the built-in preferences.
-const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 1024;
+/// Output reserve of the built-in preferences (ADR-0129).
+const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 256_000;
+/// Context size of the built-in preferences (ADR-0129). A connection refuses a
+/// context size of 0, so the earlier built-in size made the first send fail
+/// until the operator set one.
+const DEFAULT_CONTEXT_TOKENS: u64 = 1_100_000;
 /// Compaction threshold of the built-in preferences: inside the slider's
 /// range and on its step, and larger than the CLI's
 /// `DEFAULT_COMPACT_THRESHOLD` (ADR-0091).
@@ -87,11 +91,20 @@ pub(super) const COMPACT_THRESHOLD_STEP: u64 = 8_000;
 /// Largest context size a save or a saved file may hold (ADR-0126). It is twice
 /// the compaction slider's largest threshold, so a 1,000,000-token threshold
 /// plus the output reserve and the 512-token template headroom fits in the
-/// window. Zero stays valid in a file: the built-in preferences hold it for
-/// "not saved", and the `settings` window requires a positive value when it
+/// window. Zero stays valid in a file, as a file saved before ADR-0129 holds it
+/// for "not saved", and the `settings` window requires a positive value when it
 /// saves.
 pub(super) const CONTEXT_TOKENS_MAX: u64 = 2_000_000;
 const _: () = assert!(CONTEXT_TOKENS_MAX > COMPACT_THRESHOLD_MAX + 512);
+// The built-in context must hold the built-in compaction threshold, the
+// output reserve, and the template headroom, so the context size does not
+// lower the compaction trigger (ADR-0123, ADR-0129).
+const _: () = assert!(
+    DEFAULT_CONTEXT_TOKENS >= 1
+        && DEFAULT_CONTEXT_TOKENS <= CONTEXT_TOKENS_MAX
+        && DEFAULT_CONTEXT_TOKENS
+            >= DEFAULT_DESKTOP_COMPACT_THRESHOLD + DEFAULT_MAX_OUTPUT_TOKENS as u64 + 512
+);
 /// Largest file read or written. JSON escaping can grow the instructions up to
 /// six times (`\u0000` for one byte), so this leaves room for that.
 const MAX_FILE_BYTES: u64 = 512 * 1024;
@@ -197,7 +210,7 @@ pub(super) fn read_bounded(path: &Path, max: u64) -> Result<Option<Vec<u8>>, Loa
 pub(super) fn built_in() -> ChatPreferencesDto {
     ChatPreferencesDto {
         model: String::new(),
-        context_tokens: 0,
+        context_tokens: DEFAULT_CONTEXT_TOKENS,
         max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
         max_tool_calls: DEFAULT_MAX_TOOL_CALLS,
         turn_timeout_seconds: DEFAULT_TURN_TIMEOUT_SECONDS,
@@ -406,8 +419,8 @@ mod tests {
         .expect("write an older file");
         let loaded = load(&root).expect("load").expect("present");
         assert!(loaded.enter_to_send);
-        assert_eq!(loaded.max_tool_calls, 128);
-        assert_eq!(loaded.turn_timeout_seconds, 300);
+        assert_eq!(loaded.max_tool_calls, 1000);
+        assert_eq!(loaded.turn_timeout_seconds, 1800);
         assert_eq!(loaded.model, "m");
         fs::remove_dir_all(root).expect("cleanup");
     }
@@ -454,7 +467,7 @@ mod tests {
         let mut long_instructions = sample();
         long_instructions.instructions = "i".repeat(MAX_INSTRUCTIONS_BYTES + 1);
         let mut tool_calls = sample();
-        tool_calls.max_tool_calls = 257;
+        tool_calls.max_tool_calls = 1001;
         let mut timeout = sample();
         timeout.turn_timeout_seconds = 3601;
         for preferences in [long_model, control, long_instructions, tool_calls, timeout] {

@@ -46,9 +46,10 @@ use crate::tool_mode::{ToolMode, select};
 /// reads, writes, and checks several files makes several requests in
 /// sequence. Two minutes (ADR-0077) proved too short for a multi-step turn,
 /// and a ChatGPT plan request alone may take up to 120 seconds (ADR-0093),
-/// so the default is five minutes (ADR-0112). It applies only where nothing is
-/// saved: a value the operator saved is never raised for them.
-pub const DEFAULT_TURN_TIMEOUT_SECONDS: u64 = 300;
+/// so the default was five minutes (ADR-0112). A tool-enabled turn may now make
+/// up to 1000 calls, so it is thirty minutes (ADR-0129). It applies only where
+/// nothing is saved: a value the operator saved is never raised for them.
+pub const DEFAULT_TURN_TIMEOUT_SECONDS: u64 = 1800;
 
 /// Selected model, budgets, and user-level preferences for chat turns.
 ///

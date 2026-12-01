@@ -14,9 +14,18 @@ use thiserror::Error;
 /// Default auto-compaction trigger, in requested tokens.
 pub const DEFAULT_COMPACT_THRESHOLD: u64 = 200_000;
 /// Most summarizer chunks in one round.
-pub const MAX_SUMMARY_CHUNKS: usize = 16;
+///
+/// It was 16 while a full history held 640 messages, which needed five chunks.
+/// A turn of up to 1000 tool calls (ADR-0129) can leave a full history of
+/// 2,384 messages, so the bound covers one chunk of 128 messages for each of
+/// them. The assertion below keeps the two in step.
+pub const MAX_SUMMARY_CHUNKS: usize = 24;
 /// Most source messages in one summarizer chunk.
 const MAX_CHUNK_MESSAGES: usize = 128;
+const _: () = assert!(
+    crate::prompt::MAX_HISTORY_MESSAGES.div_ceil(MAX_CHUNK_MESSAGES) <= MAX_SUMMARY_CHUNKS,
+    "a full history must compact in one round of chunks"
+);
 /// Most recursive combination rounds.
 pub const MAX_SUMMARY_DEPTH: usize = 4;
 /// A readable summary is bounded below the 16 KiB session message limit.

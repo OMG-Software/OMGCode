@@ -618,8 +618,11 @@ fn chat_defaults_are_the_cli_budgets_with_desktop_compaction_and_the_fixed_endpo
     let defaults = reply.settings;
     assert_eq!(defaults.endpoint, endpoint);
     assert_eq!(defaults.model, "");
-    assert_eq!(defaults.context_tokens, 0);
-    assert_eq!(defaults.max_output_tokens, 1024);
+    // The built-in budgets are sized for a million-token model (ADR-0129).
+    assert_eq!(defaults.context_tokens, 1_100_000);
+    assert_eq!(defaults.max_output_tokens, 256_000);
+    assert_eq!(defaults.max_tool_calls, 1000);
+    assert_eq!(defaults.turn_timeout_seconds, 1800);
     assert_eq!(defaults.instructions, "");
     // The desktop compacts by default at 400K; the CLI keeps 200K and an
     // opt-in --auto-compact (ADR-0091).

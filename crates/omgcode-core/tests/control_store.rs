@@ -117,10 +117,11 @@ fn workspace_ids_and_default_flags_survive_reopen_and_reregistration_is_idempote
     let id = registration.id();
     let defaults = PermissionSet {
         write: Access::Allow,
-        execute: Access::Prompt,
+        execute: Access::Allow,
         task_network: Access::Prompt,
         host_services: Access::Prompt,
-        web_fetch: Access::Prompt,
+        web_fetch: Access::Allow,
+        model_tools: true,
         ..PermissionSet::default()
     };
     assert_eq!(registration.permissions(), defaults);
@@ -200,6 +201,61 @@ fn legacy_workspace_preferences_survive_replay_and_new_registration() {
         fs::read_to_string(path)
             .expect("read journal")
             .starts_with(&legacy)
+    );
+}
+
+/// A journal written under ADR-0119 holds a registration with that build's
+/// initial preferences. This build replays it, keeps its values, and records its
+/// own registration beside it (ADR-0129).
+#[test]
+fn the_adr_0119_initial_preferences_survive_replay_beside_a_new_registration() {
+    let adr_0119 = PermissionSet::new_workspace_0119();
+    assert_ne!(adr_0119, PermissionSet::new_workspace());
+    assert_eq!(adr_0119.execute, Access::Prompt);
+    assert_eq!(adr_0119.web_fetch, Access::Prompt);
+    assert!(!adr_0119.model_tools);
+
+    let fixture = fixture();
+    let mut store = open_store(&fixture);
+    let old_id = register(&mut store, &fixture.workspace).id();
+    drop(store);
+
+    let path = control_path(&fixture.data);
+    let journal = fs::read_to_string(&path).expect("read fixture journal");
+    let mut entries: Vec<serde_json::Value> = journal
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("control event"))
+        .collect();
+    let registration = &mut entries.last_mut().expect("registration event")["action"];
+    assert_eq!(registration["type"], "workspace_registered");
+    registration["payload"]["registration"]["permissions"] =
+        serde_json::to_value(adr_0119).expect("encode the ADR-0119 preferences");
+    let earlier = entries
+        .iter()
+        .map(|event| serde_json::to_string(event).expect("encode control event") + "\n")
+        .collect::<String>();
+    fs::write(&path, &earlier).expect("write the ADR-0119 registration fixture");
+
+    let mut store = ControlStore::open_existing(&fixture.data)
+        .expect("open the ADR-0119 journal")
+        .expect("journal exists");
+    let old_workspace = register(&mut store, &fixture.workspace);
+    assert_eq!(old_workspace.id(), old_id);
+    assert_eq!(old_workspace.permissions(), adr_0119);
+    let new_workspace = register(&mut store, &fixture.second_workspace);
+    assert_eq!(new_workspace.permissions(), PermissionSet::new_workspace());
+    drop(store);
+
+    let reopened = ControlStore::open_existing(&fixture.data)
+        .expect("replay the mixed journal")
+        .expect("journal exists");
+    assert_eq!(reopened.workspace(old_id), Some(&old_workspace));
+    assert_eq!(reopened.workspace(new_workspace.id()), Some(&new_workspace));
+    drop(reopened);
+    assert!(
+        fs::read_to_string(path)
+            .expect("read journal")
+            .starts_with(&earlier)
     );
 }
 

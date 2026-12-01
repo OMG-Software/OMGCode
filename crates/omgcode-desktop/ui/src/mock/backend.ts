@@ -1263,13 +1263,13 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           settings.workspaces.push({
             workspace_id: `99999999-9999-4999-8999-${String(settings.workspaces.length).padStart(12, "0")}`,
             folder_display: `/home/dev/project-${settings.workspaces.length + 1}`,
-            model_tools: false,
+            model_tools: true,
             read: "allow",
             write: "allow",
-            execute: "prompt",
+            execute: "allow",
             task_network: "prompt",
             host_services: "prompt",
-            web_fetch: "prompt",
+            web_fetch: "allow",
             web_fetch_hosts: [],
             granted_folders: [],
             write_tools: {

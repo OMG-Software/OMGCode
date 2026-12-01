@@ -143,3 +143,4 @@ meaningful alternative does not need an ADR.
 | [0126: Cap the context size at 2,000,000 tokens](0126-cap-the-context-size-at-2-million-tokens.md) | Accepted | 2026-11-30 |
 | [0127: Show the ChatGPT sign-in address so it can be pasted into a browser](0127-show-the-chatgpt-sign-in-address-so-it-can-be-pasted-into-a-browser.md) | Accepted | 2026-11-30 |
 | [0128: Show a private data folder failure in a red banner with a repair button](0128-show-a-private-data-folder-failure-in-a-red-banner-with-a-repair-button.md) | Accepted | 2026-11-30 |
+| [0129: Raise the chat budget defaults and start new workspaces with model tools on](0129-raise-the-chat-budget-defaults-and-start-new-workspaces-with-model-tools-on.md) | Accepted | 2026-12-01 |
