@@ -82,25 +82,46 @@ fn canonical(path: &Path) -> Result<PathBuf, GitReadError> {
 
 /// Read a pointer file of at most [`POINTER_LIMIT`] bytes.
 ///
-/// On Unix the file is opened non-blocking, so a FIFO or device planted at
-/// the path cannot hold the open, and the opened handle must be a regular
-/// file before any byte is read.
+/// A link at the path itself is never followed: on Unix the open uses
+/// `O_NOFOLLOW` and fails on a link, and on Windows it opens a reparse point
+/// itself, which the handle check then refuses. On Unix the file is also
+/// opened non-blocking, so a FIFO or device planted at the path cannot hold
+/// the open. The opened handle must be a regular file before any byte is
+/// read. The folders above the file were resolved and checked by the caller.
 pub(super) fn read_pointer(path: &Path) -> Result<String, GitReadError> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
     }
-    let file = options
-        .open(path)
-        .map_err(|_| GitReadError::Unreadable("a Git pointer file cannot be read"))?;
-    let is_file = file
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        /// `FILE_FLAG_OPEN_REPARSE_POINT`: open a link itself, not its target.
+        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(OPEN_REPARSE_POINT);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(_) if fs::symlink_metadata(path).is_ok_and(|entry| entry.file_type().is_symlink()) => {
+            return Err(GitReadError::Refused("a Git pointer file is a link"));
+        }
+        Err(_) => {
+            return Err(GitReadError::Unreadable(
+                "a Git pointer file cannot be read",
+            ));
+        }
+    };
+    let kind = file
         .metadata()
         .map_err(|_| GitReadError::Unreadable("a Git pointer file cannot be read"))?
-        .is_file();
-    if !is_file {
+        .file_type();
+    if kind.is_symlink() {
+        return Err(GitReadError::Refused("a Git pointer file is a link"));
+    }
+    if !kind.is_file() {
         return Err(GitReadError::Refused(
             "a Git pointer file is not a regular file",
         ));

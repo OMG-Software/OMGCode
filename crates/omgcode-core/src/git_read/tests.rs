@@ -1122,6 +1122,41 @@ fn a_fifo_pointer_file_is_refused_without_blocking() {
     );
 }
 
+/// A pointer file is never read through a link, even one whose target holds
+/// a valid pointer inside the boundary. Ordinary pointer files still work.
+#[cfg(unix)]
+#[test]
+fn a_linked_pointer_file_is_refused_and_an_ordinary_one_is_read() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (main, linked, admin) = linked(temp.path(), true);
+    // The control: the ordinary layout reads.
+    run_in(&linked, temp.path(), &request(GitReadOperation::Log)).expect("ordinary pointers");
+
+    // A second worktree whose HEAD is a link to a valid HEAD file.
+    let second = main.join(".git/worktrees/wt2");
+    fs::create_dir_all(&second).expect("wt2");
+    let real_head = temp.path().join("real-head");
+    fs::write(&real_head, "ref: refs/heads/side\n").expect("real head");
+    std::os::unix::fs::symlink(&real_head, second.join("HEAD")).expect("head link");
+    let branches = run_in(&linked, temp.path(), &request(GitReadOperation::Branches))
+        .expect("branches")
+        .text;
+    assert!(
+        branches.ends_with("  wt1 side\n  wt2 (HEAD unreadable)\n"),
+        "{branches}"
+    );
+
+    // The commondir pointer as a link to a file with the same, valid text.
+    let real_commondir = temp.path().join("real-commondir");
+    fs::copy(admin.join("commondir"), &real_commondir).expect("copy");
+    fs::remove_file(admin.join("commondir")).expect("remove");
+    std::os::unix::fs::symlink(&real_commondir, admin.join("commondir")).expect("link");
+    assert!(matches!(
+        run_in(&linked, temp.path(), &request(GitReadOperation::Log)),
+        Err(GitReadError::Refused("a Git pointer file is a link"))
+    ));
+}
+
 /// `gix` reads the configuration while it opens. A configuration link to a
 /// FIFO would hold that open, so the link must be refused before it.
 #[cfg(unix)]
