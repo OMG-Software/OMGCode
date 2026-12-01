@@ -30,6 +30,33 @@ const LEASE_DIRECTORY: &str = "git-reads";
 /// Each live read holds one and a turn runs its calls one at a time, so far
 /// fewer exist.
 const MAX_LEASES: usize = 4096;
+/// The most entries one scan examines, removed ones included, so a backlog
+/// of stale leases is cleared over several settings commands rather than
+/// holding one of them up.
+const MAX_SCANNED: usize = 2 * MAX_LEASES;
+
+/// How many entries a scan may examine and keep.
+#[derive(Clone, Copy)]
+struct ScanBounds {
+    scanned: usize,
+    remaining: usize,
+}
+
+const SCAN_BOUNDS: ScanBounds = ScanBounds {
+    scanned: MAX_SCANNED,
+    remaining: MAX_LEASES,
+};
+
+/// What a probe found at a lease.
+#[derive(Debug, Eq, PartialEq)]
+enum Probe {
+    /// Its lock is still held.
+    Live,
+    /// The read ended and no file is left.
+    Gone,
+    /// The read ended, but its file could not be removed.
+    Left,
+}
 
 /// Lease handles kept open until the process exits, for workers whose
 /// cleanup was unconfirmed.
@@ -174,7 +201,7 @@ pub(super) fn wait_for_git_reads(
     revision: u64,
     until: Instant,
 ) -> Result<Vec<Uuid>, RunError> {
-    wait(journal_root, revision, until, || {})
+    wait(journal_root, revision, until, SCAN_BOUNDS, || {})
 }
 
 /// [`wait_for_git_reads`], calling `on_live` each time it finds a lease
@@ -182,23 +209,33 @@ pub(super) fn wait_for_git_reads(
 ///
 /// The scan probes each lease admitted before `revision` as it passes it, and
 /// an ended one is removed then, so files left by a crash or a failed removal
-/// do not accumulate. Only the entries that remain count toward
-/// [`MAX_LEASES`]; more than that is refused rather than examined in part.
+/// do not accumulate. Entries that remain, a file whose removal failed
+/// included, count toward `bounds.remaining`; a scan that would examine more
+/// than `bounds.scanned` entries is refused rather than examined in part, and
+/// the removals it made stand. Once `until` has passed, a lease is no longer
+/// probed during the scan; it is kept and checked once below.
 fn wait(
     journal_root: &Path,
     revision: u64,
     until: Instant,
+    bounds: ScanBounds,
     mut on_live: impl FnMut(),
 ) -> Result<Vec<Uuid>, RunError> {
+    const TOO_MANY: &str = "too many Git read leases to check";
     let folder = journal_root.join(LEASE_DIRECTORY);
     let entries = match fs::read_dir(&folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(StorageError::Io(error).into()),
     };
+    let mut scanned = 0_usize;
     let mut remaining = 0_usize;
     let mut leases = Vec::new();
     for entry in entries {
+        scanned += 1;
+        if scanned > bounds.scanned {
+            return Err(RunError::Refused(TOO_MANY));
+        }
         let entry = entry.map_err(StorageError::Io)?;
         let name = entry.file_name();
         let earlier = name
@@ -207,49 +244,55 @@ fn wait(
             .filter(|(admitted, _)| *admitted < revision);
         if let Some((_, id)) = earlier {
             let path = entry.path();
-            if lease_live(&path)? {
+            if Instant::now() >= until {
                 leases.push((id, path));
             } else {
-                continue;
+                match probe(&path)? {
+                    Probe::Live => leases.push((id, path)),
+                    Probe::Gone => continue,
+                    Probe::Left => {}
+                }
             }
         }
         remaining += 1;
-        if remaining > MAX_LEASES {
-            return Err(RunError::Refused("too many Git read leases to check"));
+        if remaining > bounds.remaining {
+            return Err(RunError::Refused(TOO_MANY));
         }
     }
     let mut live = Vec::new();
     for (id, path) in leases {
-        while lease_live(&path)? && Instant::now() < until {
+        while probe(&path)? == Probe::Live && Instant::now() < until {
             on_live();
             thread::sleep(CONTROL_POLL);
         }
-        if lease_live(&path)? {
+        if probe(&path)? == Probe::Live {
             live.push(id);
         }
     }
     Ok(live)
 }
 
-/// Whether a lease's lock is still held. A missing file or a lock taken here
-/// means the read ended; a file whose lock is taken here is then removed,
-/// since on Windows the holder's own removal fails while a probe has it open.
-/// A removal in progress makes the open fail with a sharing violation, which
-/// is retried for up to [`CONTROL_WAIT`].
-fn lease_live(path: &Path) -> Result<bool, RunError> {
+/// Probe a lease's lock. A missing file or a lock taken here means the read
+/// ended; a file whose lock is taken here is then removed, since on Windows
+/// the holder's own removal fails while a probe has it open. A file whose
+/// removal fails is reported as left, never as live. A removal in progress
+/// makes the open fail with a sharing violation, which is retried for up to
+/// [`CONTROL_WAIT`].
+fn probe(path: &Path) -> Result<Probe, RunError> {
     let until = Instant::now() + CONTROL_WAIT;
     loop {
         match storage::open_locked_file(path, false) {
             Ok(file) => {
                 drop(file);
-                // Best effort: an unlocked file left behind never counts as
-                // live.
-                let _ = fs::remove_file(path);
-                return Ok(false);
+                return Ok(match fs::remove_file(path) {
+                    Ok(()) => Probe::Gone,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Probe::Gone,
+                    Err(_) => Probe::Left,
+                });
             }
-            Err(StorageError::Busy) => return Ok(true),
+            Err(StorageError::Busy) => return Ok(Probe::Live),
             Err(StorageError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(false);
+                return Ok(Probe::Gone);
             }
             Err(StorageError::Io(error))
                 if storage::is_sharing_violation(&error) && Instant::now() < until =>
@@ -421,6 +464,7 @@ mod tests {
                     &journal_root,
                     revision,
                     Instant::now() + Duration::from_secs(20),
+                    SCAN_BOUNDS,
                     move || {
                         let _ = waiting.send(());
                     },
@@ -456,38 +500,149 @@ mod tests {
         assert!(withdrawn.unconfirmed_git_reads.is_empty(), "{withdrawn:?}");
     }
 
+    /// Small bounds, so the tests need few files.
+    const SMALL: ScanBounds = ScanBounds {
+        scanned: 8,
+        remaining: 3,
+    };
+
+    /// Write an unlocked lease file, as a crash or a failed removal leaves.
+    fn stale(folder: &Path, revision: u64) -> PathBuf {
+        let path = folder.join(lease_name(revision, Uuid::new_v4()));
+        fs::write(&path, b"").expect("stale lease");
+        path
+    }
+
+    fn lease_folder(directory: &Path) -> PathBuf {
+        let folder = directory.join(LEASE_DIRECTORY);
+        fs::create_dir_all(&folder).expect("lease folder");
+        folder
+    }
+
+    fn entries(folder: &Path) -> Vec<PathBuf> {
+        fs::read_dir(folder)
+            .expect("lease folder")
+            .map(|entry| entry.expect("entry").path())
+            .collect()
+    }
+
+    fn later() -> Instant {
+        Instant::now() + Duration::from_secs(20)
+    }
+
     /// Unlocked lease files left by a crash or a failed removal are removed
     /// by the scan and do not count toward the bound; other entries do.
     #[test]
     fn stale_leases_are_removed_and_only_remaining_entries_are_bounded() {
         let directory = tempfile::tempdir().expect("temporary directory");
-        let journal_root = directory.path().to_path_buf();
-        let folder = journal_root.join(LEASE_DIRECTORY);
-        fs::create_dir_all(&folder).expect("lease folder");
-        for _ in 0..=MAX_LEASES {
-            fs::write(folder.join(lease_name(1, Uuid::new_v4())), b"").expect("stale lease");
+        let folder = lease_folder(directory.path());
+        for _ in 0..5 {
+            stale(&folder, 1);
         }
-        let newer = folder.join(lease_name(9, Uuid::new_v4()));
-        fs::write(&newer, b"").expect("newer lease");
-        let live = wait_for_git_reads(&journal_root, 5, Instant::now()).expect("wait");
+        let newer = stale(&folder, 9);
+        let live = wait(directory.path(), 5, later(), SMALL, || {}).expect("wait");
         assert!(live.is_empty(), "{live:?}");
-        let left: Vec<_> = fs::read_dir(&folder)
-            .expect("lease folder")
-            .map(|entry| entry.expect("entry").path())
-            .collect();
-        assert_eq!(
-            left,
-            vec![newer],
-            "only the lease at a later revision stays"
-        );
+        assert_eq!(entries(&folder), vec![newer], "only the later lease stays");
 
-        for index in 0..MAX_LEASES {
+        for index in 0..SMALL.remaining {
             fs::write(folder.join(format!("other-{index}")), b"").expect("other entry");
         }
         assert!(matches!(
-            wait_for_git_reads(&journal_root, 5, Instant::now()),
+            wait(directory.path(), 5, later(), SMALL, || {}),
             Err(RunError::Refused(_))
         ));
+    }
+
+    /// A scan examines a bounded number of entries; the removals it made
+    /// stand, so later scans clear the rest of a backlog.
+    #[test]
+    fn a_backlog_is_cleared_over_several_bounded_scans() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let folder = lease_folder(directory.path());
+        for _ in 0..(SMALL.scanned + 4) {
+            stale(&folder, 1);
+        }
+        assert!(matches!(
+            wait(directory.path(), 5, later(), SMALL, || {}),
+            Err(RunError::Refused(_))
+        ));
+        assert_eq!(
+            entries(&folder).len(),
+            4,
+            "the first scan removed what it examined"
+        );
+        let live = wait(directory.path(), 5, later(), SMALL, || {}).expect("second scan");
+        assert!(live.is_empty());
+        assert!(entries(&folder).is_empty());
+    }
+
+    /// A stale lease that cannot be removed counts toward the bound, and is
+    /// never reported as a live read.
+    #[test]
+    fn a_lease_that_cannot_be_removed_counts_toward_the_bound() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let folder = lease_folder(directory.path());
+        let paths: Vec<_> = (0..=SMALL.remaining).map(|_| stale(&folder, 1)).collect();
+        let Some(blocked) = block_removal(&folder, &paths) else {
+            return;
+        };
+        assert!(matches!(
+            wait(directory.path(), 5, later(), SMALL, || {}),
+            Err(RunError::Refused(_))
+        ));
+        let bounds = ScanBounds {
+            remaining: paths.len(),
+            ..SMALL
+        };
+        let live = wait(directory.path(), 5, later(), bounds, || {}).expect("wait");
+        assert!(live.is_empty(), "a left file is not a live read: {live:?}");
+        assert_eq!(entries(&folder).len(), paths.len(), "no file was removed");
+        drop(blocked);
+    }
+
+    /// Make removal fail: on Windows, handles that do not share deletion; on
+    /// Unix, a folder without write permission. `None` when the process can
+    /// remove regardless, as root can.
+    #[cfg(windows)]
+    fn block_removal(_folder: &Path, paths: &[PathBuf]) -> Option<Vec<File>> {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ_AND_WRITE: u32 = 0x0000_0003;
+        Some(
+            paths
+                .iter()
+                .map(|path| {
+                    fs::OpenOptions::new()
+                        .read(true)
+                        .share_mode(FILE_SHARE_READ_AND_WRITE)
+                        .open(path)
+                        .expect("holder")
+                })
+                .collect(),
+        )
+    }
+
+    #[cfg(unix)]
+    fn block_removal(folder: &Path, _paths: &[PathBuf]) -> Option<ReadOnly> {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        if unsafe { libc::geteuid() } == 0 {
+            return None;
+        }
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).expect("read-only");
+        Some(ReadOnly(folder.to_path_buf()))
+    }
+
+    /// Restores a folder's write permission so the temporary folder can be
+    /// removed.
+    #[cfg(unix)]
+    struct ReadOnly(PathBuf);
+
+    #[cfg(unix)]
+    impl Drop for ReadOnly {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+        }
     }
 
     /// A lease kept for an unconfirmed cleanup stays live.
