@@ -85,7 +85,8 @@ The [context management guide](../context-management.md) owns the behaviour.
   escaped. The trusted CLI's `session compact` accepts any `--summary-tokens`
   below `--context-tokens`, so a large reserve both allows a long reply and
   shrinks the chunk; for example, 40,000 of 60,000 tokens leaves a chunk of
-  about 16 KiB.
+  about 12.5 KiB (19,488 tokens of safe input less about 6,700 for the base
+  prompt, the compaction instructions, and their framing).
 - A failed compaction records nothing, so the calls and tokens of its
   summarizer requests are missing from session usage, which the
   [context management guide](../context-management.md) requires to count
