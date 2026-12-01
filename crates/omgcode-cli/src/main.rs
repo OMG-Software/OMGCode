@@ -212,7 +212,7 @@ struct ChatArgs {
     /// accepts; a connection that takes no effort refuses the flag.
     #[arg(long, value_parser = reasoning_effort)]
     reasoning_effort: Option<ReasoningEffort>,
-    /// Maximum tool calls per turn (1–256).
+    /// Maximum tool calls per turn (1–1000).
     #[arg(long, default_value_t = DEFAULT_MAX_TOOL_CALLS)]
     max_tool_calls: usize,
     /// Cooperative timeout in seconds for a tool-enabled turn (1–3600).

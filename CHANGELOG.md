@@ -6,6 +6,40 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- An assistant reply longer than 16 KiB is recorded whole, as consecutive
+  assistant messages of at most 16 KiB, instead of failing the turn with
+  `response_too_large` and losing the reply (ADR-0131). It matters now that the
+  default output reserve is 256,000 tokens. A reply may hold 2 MiB in all (up to
+  129 messages, because a part of three-byte characters ends before 16 KiB) and
+  needs room in the journal for every part. A longer reply, or one that does not
+  fit the journal, still fails the turn and records none of it. The journal format, the
+  prompt, and compaction are unchanged, and an earlier build opens such a journal.
+  The `main` window shows the parts as one reply. No real model produced a long
+  reply.
+- Returning to a session whose turn is running shows the transcript from
+  before the turn and the live preview, with a notice, instead of the
+  "Another process is writing this session" panel. Opening a session now
+  reads its pages to the end, up to 50, and joins it at its most recent
+  message, following the end until the operator scrolls up. The running turn's
+  own prompt and tool calls still appear only when it ends (ADR-0130).
+- Version 0.83.0 raises the chat budget defaults and starts new workspaces with
+  model tools on (ADR-0129). With no saved preferences the context size is
+  1,100,000 tokens (it was 0, which a connection refuses), the output reserve
+  256,000 (it was 1,024), the tool calls per turn 1000 (it was 128, and the most
+  a turn may be given rises from 256 to 1000), and the tool-enabled turn timeout
+  1800 seconds (it was 300; the maximum stays 3600). The trusted CLI's
+  `--max-tool-calls` and `--turn-timeout-seconds` share the last two; its
+  `--max-output-tokens` and required `--context-tokens` are unchanged. A newly
+  registered workspace starts with model tools on and execution and web fetch at
+  `allow` (they were off and `prompt`); host services and task networking stay at
+  `prompt`. The active history limit becomes 2,384 messages (384 plus two per
+  call the maximum allows; it was 640) and a compaction round may send 24
+  summarizer chunks (it was 16), so a full history still compacts. A model
+  command still needs an assigned toolchain profile, and a
+  fetch to a host off the allowlist still asks. Saved preferences and existing
+  workspaces keep their values, and replay accepts the registrations of this
+  build, ADR-0119, and the conservative default. An earlier build refuses a
+  journal with a new registration. No 1000-call turn ran against a real model.
 - Version 0.82.0 caps the **Context tokens** chat default at 2,000,000
   (ADR-0126). It had no ceiling. The `settings` window's save refuses a value
   outside 1 to 2,000,000, the preferences file check refuses a larger saved
@@ -71,6 +105,9 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Each workspace row in the sessions panel has a **New session** icon button
+  before its session count. It opens the dialog with that workspace selected,
+  or says that the folder is not a registered workspace (ADR-0130).
 - Version 0.82.0 sends the workspace's `AGENTS.md` to the model as project
   instructions (ADR-0125). A tool-enabled turn whose workspace has `model_tools`
   on and an effective `read` state of `allow` reads `AGENTS.md` from the

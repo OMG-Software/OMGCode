@@ -504,8 +504,11 @@ The `main` window is laid out as follows.
   a missing or unreadable time reads "unknown"). The ages are drawn again in
   place every 30 seconds, and the timer stops when the panel is disposed. A
   row's tooltip holds the full title and the full update time. A group label
-  is also one line. An unreadable session adds its reason as a second line.
-  Search hits keep their own layout. **Approvals**, with the pending-count badge, and **Settings**
+  is also one line, with a **New session in <folder>** icon button before its
+  session count that opens the new-session dialog with the workspace showing
+  that folder selected, or says that the folder is not a registered workspace
+  or that more than one workspace shows its text (ADR-0130). An unreadable session adds its reason as a second
+  line. Search hits keep their own layout. **Approvals**, with the pending-count badge, and **Settings**
   are rows at the bottom.
 - **Status bar.** The workspace, the branch, and an approvals segment.
   It has no model or provider control and shows no connection message
@@ -824,7 +827,12 @@ Reading a transcript uses the lock-free inspection path:
 - A journal with bytes after its last line feed is shown with an incomplete
   tail notice. The file is not changed. The writer open still rejects such a
   file, so the shell offers no repair for it.
-- While a turn runs here for the session, the request reports `busy`.
+- While a turn runs here for the session, the request reports `busy`. The
+  `main` window then shows the transcript it last showed for that session, the
+  live preview after it, and a notice that the saved messages appear when the
+  turn ends; a session it never loaded shows the failure. Opening a session
+  without a search hit reads pages to the end, up to 50, and follows its end
+  (ADR-0130).
 - A journal that fails validation reports `invalid_journal` with a stable code.
 
 Transcript text, tool arguments, and snippets are returned as recorded. The
@@ -842,8 +850,9 @@ Since 0.51.0 (ADR-0072) the transcript follows its end:
 - A scroll that moves up and leaves the end unpins it; the place is kept
   while content arrives. Scrolling back to the end pins it again. Content
   growth alone fires no scroll event, so it never unpins.
-- Opening another session, or a search hit, starts unpinned; the transcript
-  pins once it is at its end. **Load more** unpins it when pressed, so the
+- Opening another session joins it at its most recent message and follows its
+  end (ADR-0130); a search hit starts unpinned, and the transcript pins once it
+  is at its end. **Load more** unpins it when pressed, so the
   next page is read from where the operator is, and a send made while the
   page loads still follows the end.
 
@@ -877,20 +886,26 @@ once (ADR-0120).
 A turn takes the model name, the context size, the output reserve, optional
 user instructions, and the compaction settings. The composer starts from the
 saved chat preferences, or from built-in values when none are saved, and
-each can be changed before a turn. The model is chosen from a list, not
+each can be changed before a turn. Since 0.83.0 (ADR-0129) the built-in values
+are a context size of 1,100,000 tokens (it was 0, which a connection refuses),
+an output reserve of 256,000 tokens (it was 1,024), 1000 tool calls per turn
+(it was 128), and a 1800-second turn timeout (it was 300). A value already
+saved is kept. The built-in context is a number to adjust, not a measurement:
+set it to what the loaded model holds. The model is chosen from a list, not
 typed (see **Model choice**). The server must be able to load it, and the
 context size must match what the server loaded. A context of
 8,192 tokens was too small for a tool-enabled turn in testing, because the
 estimate reached the compaction trigger. A context of 32,768 tokens worked.
 
 **Tool calls per turn**, under **Chat defaults** in the settings window's
-**Model** section (ADR-0080), accepts a whole number from 1 to 256 and
-defaults to 128. **Save chat defaults** keeps the value.
+**Model** section (ADR-0080), accepts a whole number from 1 to 1000 and
+defaults to 1000 (ADR-0129; it was 1 to 256 and 128). **Save chat defaults** keeps the value.
 If the next batch would exceed the cap, the turn stops and reports the cap,
 calls used, and calls requested. Calls from that batch are skipped.
 
-**Tool-enabled turn timeout (seconds)**, beside it, defaults to 300 since
-version 0.75.0 (ADR-0112; it was 120) and accepts whole numbers from 1 to
+**Tool-enabled turn timeout (seconds)**, beside it, defaults to 1800 since
+version 0.83.0 (ADR-0129; it was 300 from 0.75.0, ADR-0112, and 120 before) and
+accepts whole numbers from 1 to
 3600. A value already saved, even 120, is kept: the default applies only where
 nothing is saved, so change it here to use a longer deadline.
 The runtime checks the deadline between operations and excludes approval waits.
@@ -1138,8 +1153,10 @@ untouched controls take the returned values.
   preview was cut off. It keeps
   previews for up to 4 sessions it is not tracking, each bounded at 64 KiB of
   UTF-16 code units. The preview is provisional: a later failure discards it,
-  and a reply over the 16 KiB session message limit is shown in part and then
-  fails as before. The journal never holds preview text. `finished` is sent by
+  and a reply over 16 KiB is shown in part, then recorded whole as consecutive
+  assistant messages that the transcript joins into one reply card, up to 2 MiB;
+  a longer reply fails the turn and records none of it (ADR-0131). The journal
+  never holds preview text. `finished` is sent by
   a guard after the result is recorded, and a panicked turn is recorded as
   failed first, so `chat_status` read after `finished` never reports
   `running`. With `--stream off` no preview exists, and `finished` is still
@@ -2229,9 +2246,13 @@ revision check and validation (ADR-0064, ADR-0071).
 ## Approvals
 
 A model tool call needs a trusted single-use approval when its effective
-state is `prompt`, labelled **Ask** in workspace settings. New workspaces
-start at **Ask** for execution and **Allow** for reads and writes. This
-applies after the operator enables **Model tools**. Per-tool write limits can
+state is `prompt`, labelled **Ask** in workspace settings. Since 0.83.0
+(ADR-0129) new workspaces start with **Model tools** on and at **Allow** for
+reads, writes, execution, and web fetch, and at **Ask** for host services and
+task networking; before, execution and web fetch started at **Ask** and model
+tools off. A model command then runs without an approval once a toolchain
+profile is assigned to the workspace, and a fetch still asks until its host is
+on the allowlist. Per-tool write limits can
 require approval for individual write tools
 ([agent instructions](agent-instructions.md#approval-records),
 [deny, prompt, or allow](workspace-permissions.md#deny-prompt-or-allow-adr-0063)).

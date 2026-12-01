@@ -38,7 +38,7 @@ export const SETTINGS: ChatSettings = {
 };
 
 export const CHAT_BUDGET_BOUNDS = {
-  tool_call_limit_max: 256,
+  tool_call_limit_max: 1000,
   turn_timeout_seconds_max: 3600,
   compact_threshold_min: 128_000,
   compact_threshold_max: 1_000_000,
@@ -58,7 +58,7 @@ export function chatDefaultsView(overrides: Partial<ChatDefaultsView> = {}): Cha
     source: "saved",
     context_tokens_max: 2_000_000,
     max_output_tokens_max: 4_294_967_295,
-    tool_call_limit_max: 256,
+    tool_call_limit_max: 1000,
     turn_timeout_seconds_max: 3600,
     instructions_max_bytes: 16 * 1024,
     ...overrides,

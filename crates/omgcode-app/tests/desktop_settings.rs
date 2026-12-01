@@ -299,7 +299,7 @@ fn the_settings_window_and_the_composer_each_save_their_own_chat_defaults() {
         PreferencesSource::Defaults
     );
     let defaults = service.chat_defaults();
-    assert_eq!(defaults.settings.turn_timeout_seconds, 300);
+    assert_eq!(defaults.settings.turn_timeout_seconds, 1800);
     assert_eq!(
         defaults.tool_call_limit_max,
         omgcode_core::turn::MAX_TOOL_CALLS
@@ -318,7 +318,7 @@ fn the_settings_window_and_the_composer_each_save_their_own_chat_defaults() {
     );
     let overview = service.settings_overview().expect("overview");
     assert_eq!(json_of(&overview.chat)["source"], "defaults");
-    assert_eq!(overview.chat.defaults.context_tokens, 0);
+    assert_eq!(overview.chat.defaults.context_tokens, 1_100_000);
     assert_eq!(overview.chat.context_tokens_max, 2_000_000);
     assert_eq!(json_of(&overview.chat)["context_tokens_max"], 2_000_000);
     assert_eq!(overview.chat.instructions_max_bytes, Some(16 * 1024));
@@ -525,7 +525,7 @@ fn a_saved_context_size_over_the_ceiling_makes_the_file_unreadable() {
     fs::write(directory.join("chat-preferences.json"), file(2_000_001)).expect("over the ceiling");
     let reply = service.chat_defaults();
     assert_eq!(reply.preferences, PreferencesSource::Unreadable);
-    assert_eq!(reply.settings.context_tokens, 0);
+    assert_eq!(reply.settings.context_tokens, 1_100_000);
     let overview = service.settings_overview().expect("overview");
     assert_eq!(json_of(&overview.chat)["source"], "unreadable");
     service
@@ -566,7 +566,7 @@ fn a_damaged_preferences_file_is_reported_and_replaced_by_a_save() {
         .expect("save replaces the damaged file");
     assert_eq!(saved.preferences, PreferencesSource::Saved);
     // The damaged file's other fields are not recovered; the built-in ones apply.
-    assert_eq!(saved.settings.context_tokens, 0);
+    assert_eq!(saved.settings.context_tokens, 1_100_000);
     assert!(saved.enter_to_send);
 }
 

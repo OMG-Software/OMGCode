@@ -308,10 +308,11 @@ type MockPreferences = ChatBudgets & ComposerPreferences & { model: string };
 
 const BUILT_IN_PREFERENCES: MockPreferences = {
   model: "qwen2.5-coder",
-  context_tokens: 8192,
-  max_output_tokens: 1024,
-  max_tool_calls: 128,
-  turn_timeout_seconds: 300,
+  // The built-in chat budgets of the real backend (ADR-0129).
+  context_tokens: 1_100_000,
+  max_output_tokens: 256_000,
+  max_tool_calls: 1000,
+  turn_timeout_seconds: 1800,
   instructions: "",
   compact_threshold: 400_000,
   auto_compact: true,
@@ -1263,13 +1264,13 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           settings.workspaces.push({
             workspace_id: `99999999-9999-4999-8999-${String(settings.workspaces.length).padStart(12, "0")}`,
             folder_display: `/home/dev/project-${settings.workspaces.length + 1}`,
-            model_tools: false,
+            model_tools: true,
             read: "allow",
             write: "allow",
-            execute: "prompt",
+            execute: "allow",
             task_network: "prompt",
             host_services: "prompt",
-            web_fetch: "prompt",
+            web_fetch: "allow",
             web_fetch_hosts: [],
             granted_folders: [],
             write_tools: {
@@ -2108,7 +2109,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     const { enter_to_send, ...turnSettings } = preferences();
     return {
       settings: { endpoint: currentEndpoint(), ...turnSettings } satisfies ChatSettings,
-      tool_call_limit_max: 256,
+      tool_call_limit_max: 1000,
       turn_timeout_seconds_max: 3600,
       preferences: savedPreferences === null ? "defaults" : "saved",
       enter_to_send,
@@ -2152,7 +2153,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       source: savedPreferences === null ? "defaults" : "saved",
       context_tokens_max: CONTEXT_TOKENS_MAX,
       max_output_tokens_max: U32_MAX,
-      tool_call_limit_max: 256,
+      tool_call_limit_max: 1000,
       turn_timeout_seconds_max: 3600,
       instructions_max_bytes: INSTRUCTIONS_MAX_BYTES,
     };

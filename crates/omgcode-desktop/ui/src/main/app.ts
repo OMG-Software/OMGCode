@@ -90,6 +90,7 @@ export function startMain(root: HTMLElement): MainApp {
       void conversation.open(session, folder, seq);
     },
     onNewSession: () => void newSession.show(),
+    onNewSessionIn: (folder) => void newSession.show(folder),
     onShowApprovals: () => void showApprovals(),
     onShowSettings: () => void showSettings(),
     onCollapse: () => layout.left.setCollapsed(true),

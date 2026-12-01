@@ -1084,7 +1084,7 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
     const blocks = Array.from(root.querySelectorAll(".block > h3")).map((h) => h.textContent);
     expect(blocks.slice(0, 3)).toEqual(["Active connection", "Chat defaults", "Connections"]);
     expect(field<HTMLInputElement>("chat-context-tokens").value).toBe("8192");
-    expect(field<HTMLInputElement>("chat-max-tool-calls").max).toBe("256");
+    expect(field<HTMLInputElement>("chat-max-tool-calls").max).toBe("1000");
     expect(field<HTMLInputElement>("chat-turn-timeout-seconds").max).toBe("3600");
 
     type(field("chat-context-tokens"), "65536");
@@ -1156,13 +1156,13 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
   it("refuses a value outside its range without sending, and keeps the draft across a redraw", async () => {
     await start(() => overview());
     go("Model");
-    type(field("chat-max-tool-calls"), "257");
+    type(field("chat-max-tool-calls"), "1001");
     type(field("global-instructions"), "Draft text");
     buttonByText(root, "Save chat defaults").click();
     await settle();
     expect(ipc.callsTo("settings_save_chat_defaults")).toHaveLength(0);
     expect(root.querySelector(".chat-defaults .error")?.textContent).toBe(
-      "Set Tool calls per turn to a whole number from 1 to 256.",
+      "Set Tool calls per turn to a whole number from 1 to 1000.",
     );
     type(field("chat-max-tool-calls"), "");
     buttonByText(root, "Save chat defaults").click();

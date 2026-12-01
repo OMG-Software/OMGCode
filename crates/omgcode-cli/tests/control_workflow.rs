@@ -157,11 +157,11 @@ fn workspace_commands_persist_cas_permissions_policy_and_audit_results() {
         &json!({
             "read": "allow",
             "write": "allow",
-            "execute": "prompt",
+            "execute": "allow",
             "task_network": "prompt",
-            "model_tools": false,
+            "model_tools": true,
             "host_services": "prompt",
-            "web_fetch": "prompt",
+            "web_fetch": "allow",
             "web_fetch_hosts": [],
             "write_tools": {
                 "edit": "allow",
@@ -174,7 +174,8 @@ fn workspace_commands_persist_cas_permissions_policy_and_audit_results() {
         })
     );
 
-    // Change the execution and task network preferences from prompt to allow.
+    // Change the task network preference from prompt to allow. Execution
+    // already starts at allow (ADR-0129), so setting it again changes nothing.
     let permissions = run_cli(
         &data_root,
         &[
@@ -1382,7 +1383,7 @@ fn web_fetch_preference_and_hosts_are_revisioned_and_validated() {
             "--revision",
             "3",
             "--web-fetch",
-            "allow",
+            "prompt",
         ],
     );
     assert_success(&set);
@@ -1397,8 +1398,8 @@ fn web_fetch_preference_and_hosts_are_revisioned_and_validated() {
             .expect("workspace registration")["permissions"]
             .clone()
     };
-    assert_eq!(status_of(&set, &first_id)["web_fetch"], "allow");
-    assert_eq!(status_of(&set, &second_id)["web_fetch"], "prompt");
+    assert_eq!(status_of(&set, &first_id)["web_fetch"], "prompt");
+    assert_eq!(status_of(&set, &second_id)["web_fetch"], "allow");
 
     // And hosts are added, normalised, listed, and refused when invalid.
     let added = run_cli(
@@ -1463,7 +1464,7 @@ fn web_fetch_preference_and_hosts_are_revisioned_and_validated() {
     let listed = run_cli(&data_root, &["workspace", "web-host-list", &first_id]);
     assert_success(&listed);
     let listed = json_output(&listed);
-    assert_eq!(listed["web_fetch"], "allow");
+    assert_eq!(listed["web_fetch"], "prompt");
     assert_eq!(
         listed["web_fetch_hosts"],
         json!(["docs.example.com", "*.rust-lang.org"])
@@ -1488,13 +1489,13 @@ fn web_fetch_preference_and_hosts_are_revisioned_and_validated() {
             "--revision",
             "6",
             "--model-tools",
-            "true",
+            "false",
         ],
     );
     assert_success(&model_tools);
     assert_eq!(
         status_of(&json_output(&model_tools), &first_id)["web_fetch"],
-        "allow"
+        "prompt"
     );
 
     // And removal is exact: an absent pattern is refused, a listed one leaves.

@@ -26,8 +26,11 @@ const FOLLOW_CONNECTION = "?follow";
 
 export interface NewSessionDialog {
   element: HTMLDialogElement;
-  /** Loads the workspace list and opens the dialog. */
-  show(): Promise<void>;
+  /**
+   * Loads the workspace list and opens the dialog. With `folder`, the workspace that shows that
+   * folder is selected; when none does, the dialog says so and offers Settings instead of a form.
+   */
+  show(folder?: string): Promise<void>;
 }
 
 /** The workspace's preferences, using the same labels as Settings. */
@@ -91,7 +94,11 @@ export function createNewSessionDialog(
     });
   }
 
-  function showForm(workspaces: WorkspaceChoice[], status: ConnectionStatus): void {
+  function showForm(
+    workspaces: WorkspaceChoice[],
+    status: ConnectionStatus,
+    folder?: string,
+  ): void {
     const opened = opening;
     const isCurrent = (): boolean => opened === opening && dialog.open;
     const select = el("select", { attrs: { "aria-label": "Workspace" } });
@@ -276,6 +283,13 @@ export function createNewSessionDialog(
       const choice = workspaces.find((w) => w.workspace_id === select.value);
       replaceChildren(detail, choice === undefined ? "" : permissionText(choice));
     }
+    // The setup load below (`load`) lists the connection's providers, models, and efforts and
+    // takes no workspace, so a preselected workspace needs no reload: it reaches the new session
+    // only through this select, which `syncDetail` and `create` both read.
+    const preselected = workspaces.find((w) => w.folder_display === folder);
+    if (preselected !== undefined) {
+      select.value = preselected.workspace_id;
+    }
     select.addEventListener("change", syncDetail);
     syncDetail();
 
@@ -345,7 +359,7 @@ export function createNewSessionDialog(
 
   return {
     element: dialog,
-    async show() {
+    async show(folder?: string) {
       if (dialog.open) {
         return;
       }
@@ -365,9 +379,26 @@ export function createNewSessionDialog(
           );
           return;
         }
+        // A row names its folder by display text, which is lossy and not an identifier, so it
+        // selects a workspace only when exactly one registered workspace shows that text.
+        const matching =
+          folder === undefined ? [] : list.workspaces.filter((w) => w.folder_display === folder);
+        if (folder !== undefined && matching.length === 0) {
+          showMessage(
+            `${folder} is not a registered workspace, so a session cannot start there. Register it in Settings.`,
+            button("Open settings", openSettings),
+          );
+          return;
+        }
+        if (matching.length > 1) {
+          showMessage(
+            `${matching.length} registered workspaces show the folder text ${folder}, so this row cannot tell which one to use. Start the session with New session at the top, and choose the workspace there.`,
+          );
+          return;
+        }
         const status = await api.connectionStatus(null);
         if (opened === opening && dialog.open) {
-          showForm(list.workspaces, status);
+          showForm(list.workspaces, status, folder);
         }
       } catch (reason) {
         if (opened === opening && dialog.open) {

@@ -1,6 +1,6 @@
 # 0119: Set default permissions for new workspaces
 
-- Status: Accepted
+- Status: Accepted, amended by [ADR-0129](0129-raise-the-chat-budget-defaults-and-start-new-workspaces-with-model-tools-on.md), which changes the defaults of new workspaces
 - Date: 2026-11-29
 - Amends [ADR-0063](0063-deny-prompt-or-allow-each-preference-wait-for-approvals-in-the-turn-and-journal-model-actions.md) and [ADR-0098](0098-add-a-model-web-fetch-tool-behind-a-host-allowlist.md)
 

@@ -372,6 +372,13 @@ button.files-row:hover {
   font-weight: 400;
 }
 
+/* A group row's New session button: smaller than a panel icon, so the row keeps its height. */
+.group-new {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
 .tree-title {
   flex: 1 1 auto;
   min-width: 0;

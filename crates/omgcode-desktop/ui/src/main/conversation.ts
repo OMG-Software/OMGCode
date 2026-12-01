@@ -28,10 +28,27 @@ import {
   TRANSCRIPT_PAGE_SIZE,
 } from "./model";
 import type { ModelBox } from "./model_box";
-import { createLiveEntry, entryContexts, type LiveEntry, renderEntries } from "./transcript";
+import {
+  createLiveEntry,
+  endsInReplyPart,
+  entryContexts,
+  joinReplyParts,
+  type LiveEntry,
+  renderEntries,
+} from "./transcript";
 
 const MAX_PAGES_PER_LOAD = 50;
+/**
+ * Extra pages a load may read to finish a stored reply it would otherwise cut in two. A reply is at
+ * most 129 parts of 16 KiB, which a few pages hold even at the service's per-page text bound.
+ */
+const REPLY_TAIL_PAGES = 4;
 const SCROLL_END_SLACK_PX = 8;
+/** Sessions whose last shown transcript is kept for a return while their turn runs. */
+const MAX_HELD_TRANSCRIPTS = 4;
+/** Shown when a running session is opened and its transcript is the one from before the turn. */
+export const RUNNING_TRANSCRIPT_NOTICE =
+  "A turn is running. This is the transcript from before it began; the saved messages appear when it ends.";
 
 /**
  * The message box's height (ADR-0101). It starts at its three rows; the splitter on the composer's
@@ -88,6 +105,11 @@ export function createConversation(deps: ConversationDeps): Conversation {
   // asked for, by session. The live entry is labelled with the send's model when known.
   let lastTurnModel: string | null = null;
   const sentModels = new Map<string, string>();
+  // The transcript each session last showed in this window. A running turn keeps its journal
+  // locked (the lock is mandatory on Windows) and core answers `busy` until the turn ends, so
+  // returning to a running session shows this, followed by the live preview. Never a source of
+  // truth: it is used only for that answer, and a read that succeeds replaces it.
+  const held = new Map<string, TranscriptPage>();
   let frame: number | null = null;
   // Whether the transcript follows its end. Sending sets it; scrolling up clears it; scrolling
   // back to the end sets it again. Content that grows while it is set keeps the end in view.
@@ -277,8 +299,10 @@ export function createConversation(deps: ConversationDeps): Conversation {
       if (entries.length === 0) {
         nodes.push(el("p", { class: "muted", text: "This session has no entries yet." }));
       }
-      const contexts = entryContexts(entries);
-      nodes.push(...renderEntries(entries, contexts));
+      // A long reply is stored as several consecutive messages; show it as one (ADR-0131).
+      const shown = joinReplyParts(entries);
+      const contexts = entryContexts(shown);
+      nodes.push(...renderEntries(shown, contexts));
       lastTurnModel = contexts[contexts.length - 1]?.model ?? null;
       if (nextAfter !== null) {
         nodes.push(button("Load more", () => void loadMore(), { class: "load-more" }));
@@ -362,9 +386,16 @@ export function createConversation(deps: ConversationDeps): Conversation {
   }
 
   function scrollToSeq(seq: number): void {
-    const target = Array.from(transcript.querySelectorAll<HTMLElement>("[data-seq]")).find(
-      (node) => node.dataset.seq === String(seq),
-    );
+    const marked = Array.from(transcript.querySelectorAll<HTMLElement>("[data-seq]"));
+    // A hit on a later part of a long reply has no card of its own: the joined reply carries its
+    // first part's `seq`, so the nearest earlier assistant card is the one that holds it.
+    const target =
+      marked.find((node) => node.dataset.seq === String(seq)) ??
+      marked
+        .filter(
+          (node) => node.classList.contains("bubble-assistant") && Number(node.dataset.seq) < seq,
+        )
+        .pop();
     if (target !== undefined) {
       // A hit inside a collapsed tool card would scroll to nothing, so open the cards around it,
       // and the hit itself when it is a call's card.
@@ -393,7 +424,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
     let after: number | null = null;
     let page: TranscriptPage;
     let pages = 0;
+    let tailPages = 0;
     try {
+      let more: boolean;
       do {
         page = await api.sessionTranscript(id, after, TRANSCRIPT_PAGE_SIZE);
         if (token !== loadToken) {
@@ -402,16 +435,40 @@ export function createConversation(deps: ConversationDeps): Conversation {
         collected.push(...page.entries);
         after = page.next_after_seq;
         pages += 1;
-      } while (
-        after !== null &&
-        (toEnd || collected.length < minEntries) &&
-        pages < MAX_PAGES_PER_LOAD
-      );
+        if (after === null) {
+          more = false;
+        } else if ((toEnd || collected.length < minEntries) && pages < MAX_PAGES_PER_LOAD) {
+          more = true;
+        } else if (tailPages < REPLY_TAIL_PAGES && endsInReplyPart(collected)) {
+          // The load reached its normal stopping point inside a stored reply, which would show it
+          // as two cards, so it reads on to the end of the reply. The extra pages are counted from
+          // here, whatever stopped the load, and never exceed `REPLY_TAIL_PAGES`.
+          tailPages += 1;
+          more = true;
+        } else {
+          more = false;
+        }
+      } while (more);
     } catch (reason) {
-      if (token === loadToken) {
-        applyFailure(reason);
+      if (token !== loadToken) {
+        return null;
       }
-      return null;
+      const earlier = heldWhileRunning(id, reason);
+      if (earlier === null) {
+        applyFailure(reason);
+        return null;
+      }
+      failure = null;
+      failureMessage = "";
+      if (session !== null) {
+        session = { ...session, status: "running" };
+      }
+      folder = earlier.folder_display;
+      entries = earlier.entries;
+      nextAfter = earlier.next_after_seq;
+      incompleteTail = earlier.incomplete_tail;
+      setNotice({ text: RUNNING_TRANSCRIPT_NOTICE, error: false });
+      return earlier;
     }
     failure = null;
     failureMessage = "";
@@ -420,7 +477,39 @@ export function createConversation(deps: ConversationDeps): Conversation {
     entries = collected;
     nextAfter = after;
     incompleteTail = page.incomplete_tail;
+    remember();
     return page;
+  }
+
+  /** Keeps what the pane shows, for a return to the session while its turn runs. */
+  function remember(): void {
+    if (session === null) {
+      return;
+    }
+    held.delete(session.session_id);
+    held.set(session.session_id, {
+      session,
+      folder_display: folder,
+      entries,
+      next_after_seq: nextAfter,
+      incomplete_tail: incompleteTail,
+    });
+    const surplus = Math.max(0, held.size - MAX_HELD_TRANSCRIPTS);
+    for (const oldest of Array.from(held.keys()).slice(0, surplus)) {
+      held.delete(oldest);
+    }
+  }
+
+  /**
+   * The transcript this window last showed for `id`, when core refused the read as `busy` and
+   * this window tracks the session's running turn. Any other failure, or a session this window
+   * never loaded, is not covered and shows the failure.
+   */
+  function heldWhileRunning(id: string, reason: unknown): TranscriptPage | null {
+    if (toIpcError(reason).code !== "busy" || !runner.isActive(id)) {
+      return null;
+    }
+    return held.get(id) ?? null;
   }
 
   function applyFailure(reason: unknown): void {
@@ -452,14 +541,34 @@ export function createConversation(deps: ConversationDeps): Conversation {
     // decided now, not when the page arrives, so a send made meanwhile keeps following the end.
     pinned = false;
     try {
-      const page = await api.sessionTranscript(session.session_id, nextAfter, TRANSCRIPT_PAGE_SIZE);
+      let page = await api.sessionTranscript(session.session_id, nextAfter, TRANSCRIPT_PAGE_SIZE);
       if (token !== loadToken) {
         return;
       }
-      entries = entries.concat(page.entries);
+      // The pages are gathered apart and committed with the paging state in one step, so a fetch
+      // that fails part-way changes nothing and the next Load more reads from the same place.
+      let gathered = entries.concat(page.entries);
+      // Do not stop inside a stored reply: read on to its end, within a few extra pages.
+      for (
+        let extra = 0;
+        extra < REPLY_TAIL_PAGES && page.next_after_seq !== null && endsInReplyPart(gathered);
+        extra += 1
+      ) {
+        page = await api.sessionTranscript(
+          page.session.session_id,
+          page.next_after_seq,
+          TRANSCRIPT_PAGE_SIZE,
+        );
+        if (token !== loadToken) {
+          return;
+        }
+        gathered = gathered.concat(page.entries);
+      }
+      entries = gathered;
       nextAfter = page.next_after_seq;
       incompleteTail = page.incomplete_tail;
       session = page.session;
+      remember();
       renderHeader();
       renderBody();
     } catch (reason) {
@@ -547,6 +656,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
       setNotice({ text: `${status.error.message} (${status.error.code})`, error: true });
     } else if (status.outcome !== null) {
       setNotice({ text: outcomeLine(status.outcome), error: false });
+    } else {
+      // The turn ended with nothing to report; the running-turn notice must not stay.
+      setNotice(null);
     }
     deps.onTreeChanged();
     void reload(true);
@@ -570,9 +682,13 @@ export function createConversation(deps: ConversationDeps): Conversation {
     folder = nextFolder;
     confirmInterrupt = false;
     highlightSeq = seq;
-    if (!same || seq !== null) {
-      // Another session, or a search hit to show, starts unpinned; it pins once at its end.
+    if (seq !== null) {
+      // A search hit is shown where it is, so the view does not follow the end.
       pinned = false;
+    } else if (!same) {
+      // Another session is joined at its most recent message and follows its end until the
+      // operator scrolls up.
+      pinned = true;
     }
     if (!same) {
       opening += 1;
@@ -587,7 +703,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
     renderHeader();
     // The Workspace settings button follows the header at once, not after the transcript loads.
     composer.setSession(next.session_id);
-    const page = await fetchPages(1, false);
+    // Without a hit to show, read to the end (bounded by `MAX_PAGES_PER_LOAD`) so the view can
+    // join the session at its most recent message.
+    const page = await fetchPages(1, seq === null);
     if (page !== null) {
       renderHeader();
       renderBody();

@@ -31,13 +31,16 @@ cannot set a development root, change permissions, or recreate a binding.
 Select an existing development root explicitly. Register an existing workspace
 beneath it, including the root itself. Each workspace gets a random UUIDv4.
 Each preference except `model_tools` is `deny`, `prompt`, or `allow`. A new
-registration starts with file reads, writes, and all file-write tool limits at
-`allow`. Execution, host services, task networking, and web fetch start at
-`prompt`, labelled **Ask** in desktop workspace settings. Model tools start
-off. Existing workspace registrations keep their recorded preferences.
-Provider connections remain separate from task networking. See
-[permission states](#deny-prompt-or-allow-adr-0063) and
-[ADR-0119](adr/0119-set-default-permissions-for-new-workspaces.md).
+registration starts with file reads, writes, execution, web fetch, and all
+file-write tool limits at `allow`, and model tools on. Host services and task
+networking start at `prompt`, labelled **Ask** in desktop workspace settings.
+Existing workspace registrations keep their recorded preferences. Provider
+connections remain separate from task networking. See
+[permission states](#deny-prompt-or-allow-adr-0063),
+[ADR-0119](adr/0119-set-default-permissions-for-new-workspaces.md), and
+[ADR-0129](adr/0129-raise-the-chat-budget-defaults-and-start-new-workspaces-with-model-tools-on.md).
+Before ADR-0129, execution and web fetch started at `prompt` and model tools
+off.
 
 Registration stores the canonical native path, volume/filesystem ID, 128-bit
 file ID, and directory creation timestamp. Canonicalization resolves a trusted
@@ -501,7 +504,8 @@ including the Docker daemon; see
 sets whether chat offers the model `web_fetch` tool, which sends one HTTPS
 `GET` to a public host from the OMGCode process and returns a slice of the
 page text. It has its own preference and needs `model_tools`. New workspaces
-start at `prompt` and the tool asks for approval on every fetch. Stored
+start at `allow` (ADR-0129; `prompt` before), and with an empty allowlist the
+tool still asks for approval on every fetch. Stored
 settings omit the preference while it is `deny`, so older records
 keep their bytes; a build before 0.64.0 refuses a settings log that holds
 another state.
@@ -690,8 +694,8 @@ and the call runs at once; under `deny` the tool is not offered. See
 
 `workspace permissions <id> --revision <n> --model-tools true` lets `chat` offer
 the local model two tools for that workspace: `workspace_read_file` and
-`workspace_list_directory`. The preference is off by default, and there is no
-per-run flag or per-call confirmation. It is a trusted settings change like the
+`workspace_list_directory`. A newly registered workspace starts with the
+preference on (ADR-0129; off before), and there is no per-run flag or per-call confirmation. It is a trusted settings change like the
 other flags. It needs the expected revision, appends `permissions_changed`, and
 increments the revision. It is not an operation class, so `workspace check` and
 policy audit records do not mention it.
@@ -814,8 +818,10 @@ beneath the development root. Parsing rejects absolute, drive-qualified, root,
 current-directory, and parent paths before dispatch. The broker refuses links,
 junctions, hard links, and names outside the workspace. Results are
 source-labelled, untrusted user content; the compiled base prompt stays the
-only system message. Limits are eight calls per response, 128 calls per turn
-by default (configurable from 1 to 256), and 256 KiB of tool output per turn.
+only system message. Limits are eight calls per response, 1000 calls per turn
+by default (configurable from 1 to 1000; 128 and 1 to 256 before ADR-0129), and 256 KiB of tool output
+per turn. The tool-output limit did not change, so a turn whose results carry
+much text reaches it long before its call limit.
 
 The journal selects the workspace. A crafted journal can therefore select
 another registered workspace that has `model_tools` enabled. Calls remain inside

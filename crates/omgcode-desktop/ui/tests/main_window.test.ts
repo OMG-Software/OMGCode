@@ -121,7 +121,8 @@ describe("session tree", () => {
     expect(root.textContent).toContain("2 entries in session storage were skipped.");
     // Only session rows carry a tooltip (title and full update time); group rows and the rest of
     // the tree have none, and the window's icon buttons carry fixed tooltips of their own.
-    const tipped = root.querySelectorAll(".sidebar-body [title]");
+    // The New session button on each group row has its own tooltip (ADR-0130).
+    const tipped = root.querySelectorAll(".sidebar-body [title]:not(.group-new)");
     expect(tipped).toHaveLength(5);
     for (const node of tipped) {
       expect(node.classList.contains("tree-session")).toBe(true);
@@ -442,31 +443,32 @@ describe("hostile content", () => {
 describe("conversation", () => {
   const s = session({ session_id: "s-one", title: "Conversation one" });
 
-  it("loads the first page of 200 entries and pages on demand", async () => {
-    const pages = [
-      page(s, [userMessage(1, "first")], { next_after_seq: 1 }),
-      page(s, [userMessage(2, "second")]),
-    ];
+  it("reads pages of 200 entries to the end on opening, up to 50, then pages on demand", async () => {
     await start({
       session_tree: treeOf(s),
-      session_transcript: (args) => (args.after_seq === null ? pages[0] : pages[1]),
+      // A transcript that goes on past the 50-page bound (ADR-0130).
+      session_transcript: (args) => {
+        const after = (args.after_seq as number | null) ?? 0;
+        return page(s, [userMessage(after + 1, `entry ${after + 1}`)], {
+          next_after_seq: after + 1,
+        });
+      },
     });
     itemFor("s-one").click();
     await settle();
-    expect(ipc.callsTo("session_transcript")[0]?.args).toEqual({
-      session_id: "s-one",
-      after_seq: null,
-      limit: 200,
-    });
+    const calls = ipc.callsTo("session_transcript");
+    expect(calls).toHaveLength(50);
+    expect(calls[0]?.args).toEqual({ session_id: "s-one", after_seq: null, limit: 200 });
+    expect(calls[49]?.args).toMatchObject({ after_seq: 49 });
     expect(root.querySelector(".pane-header")?.textContent).toContain("Conversation one");
     const transcript = root.querySelector(".transcript");
-    expect(transcript?.textContent).toContain("first");
-    expect(transcript?.textContent).not.toContain("second");
+    expect(transcript?.textContent).toContain("entry 50");
+    expect(transcript?.textContent).not.toContain("entry 51");
     buttonByText(root, "Load more").click();
     await settle();
-    expect(ipc.callsTo("session_transcript")[1]?.args).toMatchObject({ after_seq: 1 });
-    expect(transcript?.textContent).toContain("second");
-    expect(hasButton(root, "Load more")).toBe(false);
+    expect(ipc.callsTo("session_transcript")[50]?.args).toMatchObject({ after_seq: 50 });
+    expect(transcript?.textContent).toContain("entry 51");
+    expect(hasButton(root, "Load more")).toBe(true);
   });
 
   it("shows a banner for an incomplete tail", async () => {

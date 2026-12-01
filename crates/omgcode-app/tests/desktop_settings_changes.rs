@@ -376,11 +376,11 @@ fn registering_starts_at_the_root_and_uses_the_default_preferences() {
     for part in [
         "Read: Allow",
         "Write: Allow",
-        "Execute: Ask",
+        "Execute: Allow",
         "Host services: Ask",
         "Task network: Ask",
-        "Web fetch: Ask",
-        "Model tools: Off",
+        "Web fetch: Allow",
+        "Model tools: On",
     ] {
         assert!(
             confirmation.message.contains(part),

@@ -288,15 +288,15 @@ mod tests {
     #[test]
     fn chat_reserves_a_final_request_for_each_valid_tool_call_budget() {
         let mut settings = ChatSettings::new("http://127.0.0.1:1234/v1", "model", 8192);
-        assert_eq!(settings.max_tool_calls, 128);
-        for limit in [1, 128, 256] {
+        assert_eq!(settings.max_tool_calls, 1000);
+        for limit in [1, 128, 1000] {
             settings.max_tool_calls = limit;
             assert!(ChatClients::new(&settings, None).is_ok());
             let limits = chat_limits(&settings);
             assert_eq!(limits.max_tool_calls, limit);
             assert_eq!(limits.max_rounds, limit + 1);
         }
-        for limit in [0, 257] {
+        for limit in [0, 1001] {
             settings.max_tool_calls = limit;
             let error = ChatClients::new(&settings, None)
                 .err()
@@ -305,7 +305,7 @@ mod tests {
                 pair(error),
                 (
                     "configuration",
-                    "Tool calls per turn must be between 1 and 256.".to_owned()
+                    "Tool calls per turn must be between 1 and 1000.".to_owned()
                 )
             );
         }
@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn chat_applies_the_configured_deadline_and_rejects_invalid_timeouts() {
         let mut settings = ChatSettings::new("http://127.0.0.1:1234/v1", "model", 8192);
-        assert_eq!(chat_limits(&settings).deadline, Duration::from_secs(300));
+        assert_eq!(chat_limits(&settings).deadline, Duration::from_secs(1800));
         for timeout in [1, 900, 3600] {
             settings.turn_timeout_seconds = timeout;
             assert!(ChatClients::new(&settings, None).is_ok());

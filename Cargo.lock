@@ -3663,7 +3663,7 @@ dependencies = [
 
 [[package]]
 name = "omgcode-app"
-version = "0.82.0"
+version = "0.83.0"
 dependencies = [
  "base64 0.23.1",
  "directories",
@@ -3682,7 +3682,7 @@ dependencies = [
 
 [[package]]
 name = "omgcode-cli"
-version = "0.82.0"
+version = "0.83.0"
 dependencies = [
  "clap",
  "omgcode-app",
@@ -3695,7 +3695,7 @@ dependencies = [
 
 [[package]]
 name = "omgcode-core"
-version = "0.82.0"
+version = "0.83.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3719,7 +3719,7 @@ dependencies = [
 
 [[package]]
 name = "omgcode-desktop"
-version = "0.82.0"
+version = "0.83.0"
 dependencies = [
  "omgcode-app",
  "omgcode-platform",
@@ -3733,7 +3733,7 @@ dependencies = [
 
 [[package]]
 name = "omgcode-platform"
-version = "0.82.0"
+version = "0.83.0"
 dependencies = [
  "libc",
  "rustix",

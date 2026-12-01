@@ -187,7 +187,7 @@ Parent directories must already exist. New Unix files request mode 0600 and
 new directories mode 0700. Windows inherits the workspace ACL.
 
 Tool-runtime limits are separate from the broker limits. The tool-call budget
-defaults to 128 and accepts 1 to 256, with one model request per allowed call
+defaults to 1000 and accepts 1 to 1000 (128 and 1 to 256 before ADR-0129), with one model request per allowed call
 plus the final reply. Other bounds are eight calls per response, 16 KiB per
 source-labelled tool message, 256 KiB aggregate tool text, and a 30-second
 cooperative deadline by default. See the [session contract](session-storage.md) and

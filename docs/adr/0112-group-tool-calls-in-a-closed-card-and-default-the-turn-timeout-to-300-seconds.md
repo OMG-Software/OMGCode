@@ -1,7 +1,9 @@
 # 0112: Group tool calls in a closed card and default the turn timeout to 300 seconds
 
 - Status: Accepted, amended by [ADR-0116](0116-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md)
-  decisions 1 and 2, which add the tool output and a card for each call
+  decisions 1 and 2, which add the tool output and a card for each call, and by
+  [ADR-0129](0129-raise-the-chat-budget-defaults-and-start-new-workspaces-with-model-tools-on.md),
+  which raises the default timeout to 1800 seconds
 - Date: 2026-11-29
 - Implemented: version 0.75.0
 - Amends: [ADR-0077](0077-configure-the-tool-enabled-turn-timeout.md) for the

@@ -1752,11 +1752,13 @@ impl ControlStore {
                 state.development_root = Some(directory.clone());
             }
             Action::WorkspaceRegistered { registration } => {
-                // Earlier builds recorded the conservative default here.
+                // Earlier builds recorded either the conservative default
+                // (before ADR-0119) or ADR-0119's initial set here.
                 if state.development_root.is_none()
                     || state.workspaces.len() >= MAX_WORKSPACES
                     || !registration.directory.validate_shape()
                     || (registration.permissions != PermissionSet::new_workspace()
+                        && registration.permissions != PermissionSet::new_workspace_0119()
                         && registration.permissions != PermissionSet::default())
                     || state.workspaces.iter().any(|existing| {
                         existing.id == registration.id

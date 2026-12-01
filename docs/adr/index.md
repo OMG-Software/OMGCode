@@ -126,14 +126,14 @@ meaningful alternative does not need an ADR.
 | [0109: Drive the signed-in Claude Code CLI as a model connection](0109-drive-the-signed-in-claude-code-cli-as-a-model-connection.md) | Accepted | 2026-11-28 |
 | [0110: Allow a web host from a fetch approval and list 100 hosts](0110-allow-a-web-host-from-a-fetch-approval-and-list-100-hosts.md) | Accepted | 2026-11-28 |
 | [0111: Choose and chat through a Claude Code connection in the desktop](0111-choose-and-chat-through-a-claude-code-connection-in-the-desktop.md) | Accepted | 2026-11-28 |
-| [0112: Group tool calls in a closed card and default the turn timeout to 300 seconds](0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md) | Accepted, amended by ADR-0116 | 2026-11-29 |
+| [0112: Group tool calls in a closed card and default the turn timeout to 300 seconds](0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md) | Accepted, amended by ADR-0116 and ADR-0129 | 2026-11-29 |
 | [0113: Add critical review, code, and reporting rules to the base prompt](0113-add-critical-review-code-and-reporting-rules-to-the-base-prompt.md) | Accepted | 2026-11-29 |
 | [0114: Read large files in slices](0114-read-large-files-in-slices.md) | Accepted | 2026-11-29 |
 | [0115: Apply workspace preference changes without a confirmation](0115-apply-workspace-preference-changes-without-a-confirmation.md) | Accepted | 2026-11-29 |
 | [0116: Put each tool call and its output in its own card inside the tool card](0116-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md) | Accepted | 2026-11-29 |
 | [0117: Copy a prompt or a tool call as Markdown, text, or an image](0117-copy-a-prompt-or-a-tool-call-as-markdown-text-or-an-image.md) | Accepted | 2026-11-29 |
 | [0118: Grant a workspace access to folders outside it](0118-grant-a-workspace-access-to-folders-outside-it.md) | Accepted | 2026-11-29 |
-| [0119: Set default permissions for new workspaces](0119-set-default-permissions-for-new-workspaces.md) | Accepted | 2026-11-29 |
+| [0119: Set default permissions for new workspaces](0119-set-default-permissions-for-new-workspaces.md) | Accepted, amended by ADR-0129 | 2026-11-29 |
 | [0120: Choose the model connection when creating a desktop session](0120-choose-the-model-connection-when-creating-a-desktop-session.md) | Accepted | 2026-11-29 |
 | [0121: Show recorded session token usage](0121-show-recorded-session-token-usage.md) | Accepted | 2026-11-29 |
 | [0122: Add Git to the generated toolchain profiles](0122-add-git-to-the-generated-toolchain-profiles.md) | Accepted | 2026-11-30 |
@@ -143,3 +143,6 @@ meaningful alternative does not need an ADR.
 | [0126: Cap the context size at 2,000,000 tokens](0126-cap-the-context-size-at-2-million-tokens.md) | Accepted | 2026-11-30 |
 | [0127: Show the ChatGPT sign-in address so it can be pasted into a browser](0127-show-the-chatgpt-sign-in-address-so-it-can-be-pasted-into-a-browser.md) | Accepted | 2026-11-30 |
 | [0128: Show a private data folder failure in a red banner with a repair button](0128-show-a-private-data-folder-failure-in-a-red-banner-with-a-repair-button.md) | Accepted | 2026-11-30 |
+| [0129: Raise the chat budget defaults and start new workspaces with model tools on](0129-raise-the-chat-budget-defaults-and-start-new-workspaces-with-model-tools-on.md) | Accepted | 2026-12-01 |
+| [0130: Return to a running session and start a session from a workspace row](0130-return-to-a-running-session-and-start-a-session-from-a-workspace-row.md) | Accepted | 2026-12-01 |
+| [0131: Record a long assistant reply as consecutive messages](0131-record-a-long-assistant-reply-as-consecutive-messages.md) | Accepted | 2026-12-01 |

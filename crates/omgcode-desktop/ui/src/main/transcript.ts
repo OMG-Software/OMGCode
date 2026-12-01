@@ -122,6 +122,38 @@ export function replyLabel(model: string | null): string {
   return model === null || model.trim() === "" ? ROLE_LABELS.assistant : model;
 }
 
+function isReplyPart(entry: TranscriptEntry): entry is MessageEntry {
+  return entry.kind === "message" && entry.role === "assistant" && entry.source === "provider";
+}
+
+/**
+ * Joins the parts of one stored reply into one entry (ADR-0131). A reply over one stored message
+ * is recorded as consecutive assistant messages, with no other entry between them, so their texts
+ * in order are the reply. The joined entry keeps the first part's position and time, and a search
+ * hit on a later part is found through `scrollToSeq`'s fallback. Every other entry is unchanged.
+ */
+export function joinReplyParts(entries: readonly TranscriptEntry[]): TranscriptEntry[] {
+  const joined: TranscriptEntry[] = [];
+  for (const entry of entries) {
+    const previous = joined[joined.length - 1];
+    if (previous !== undefined && isReplyPart(previous) && isReplyPart(entry)) {
+      joined[joined.length - 1] = { ...previous, text: previous.text + entry.text };
+    } else {
+      joined.push(entry);
+    }
+  }
+  return joined;
+}
+
+/**
+ * Whether the last entry is a stored reply part. When more entries follow, the next one may be the
+ * reply's next part, so a load that stops here would show one reply as two cards (ADR-0131).
+ */
+export function endsInReplyPart(entries: readonly TranscriptEntry[]): boolean {
+  const last = entries[entries.length - 1];
+  return last !== undefined && isReplyPart(last);
+}
+
 /**
  * The context of each entry, in order. A request manifest sets the model for the replies after
  * it, and a turn start clears it, so a reply is never labelled with an earlier turn's model.

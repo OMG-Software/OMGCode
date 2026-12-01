@@ -678,42 +678,6 @@ fn active_turn_refuses_chat_then_interrupt_is_idempotent_and_allows_archive() {
 }
 
 #[test]
-fn oversized_provider_reply_fails_turn_without_recording_assistant_message() {
-    let temporary = TempDir::new().expect("create private test directory");
-    let data_dir = temporary.path().join("application-data");
-    let workspace = temporary.path().join("workspace");
-    std::fs::create_dir(&workspace).expect("create private workspace");
-    let journal_path = create_journal(&data_dir, &workspace, "oversized reply fixture");
-
-    let oversized_content = "x".repeat(16 * 1024 + 1);
-    let server = MockServer::start(completion_response(&oversized_content));
-    let output = run_resumed_chat(
-        &journal_path,
-        &server.endpoint,
-        "request with oversized response",
-    );
-    let request = server.finish();
-
-    assert!(!output.status.success());
-    assert_eq!(request["messages"][0]["content"], BASE_PROMPT);
-    let error: Value = serde_json::from_slice(&output.stderr).expect("CLI error is JSON");
-    assert_eq!(error["error"]["code"], "provider");
-
-    let reopened = read_snapshot(&journal_path);
-    assert_eq!(reopened.active_turn, None);
-    assert_eq!(reopened.messages.len(), 1);
-    assert_eq!(reopened.messages[0].role, MessageRole::User);
-    assert_eq!(reopened.messages[0].text, "request with oversized response");
-    let events = read_events(&journal_path);
-    let failure = events.last().expect("oversized reply records failed turn");
-    assert_eq!(failure["type"], "turn.failed");
-    assert_eq!(failure["payload"]["code"], "response_too_large");
-    assert!(!events.iter().any(|event| {
-        event["type"] == "message.recorded" && event["payload"]["role"] == "assistant"
-    }));
-}
-
-#[test]
 fn turn_marker_precedes_the_saved_user_request() {
     let temporary = TempDir::new().expect("private test directory");
     let workspace = temporary.path().join("workspace");
@@ -788,6 +752,40 @@ fn oversized_encoded_manifest_is_rejected_before_starting_a_turn() {
         before
     );
     assert_eq!(read_snapshot(&path).active_turn, None);
+}
+
+#[test]
+fn a_reply_over_one_message_is_recorded_whole_as_consecutive_assistant_messages() {
+    let temporary = TempDir::new().expect("private test directory");
+    let workspace = temporary.path().join("workspace");
+    std::fs::create_dir(&workspace).expect("workspace");
+    let path = create_journal(&temporary.path().join("data"), &workspace, "long reply");
+    let reply = "0123456789abcdef\n".repeat(3_000);
+    assert!(reply.len() > 16 * 1024 && reply.len() < 64 * 1024);
+    let server = MockServer::start(completion_response(&reply));
+    let output = run_resumed_chat(&path, &server.endpoint, "request");
+    server.finish();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let reopened = read_snapshot(&path);
+    assert_eq!(reopened.active_turn, None);
+    let replies: Vec<&str> = reopened
+        .messages
+        .iter()
+        .filter(|message| message.role == MessageRole::Assistant)
+        .map(|message| message.text.as_str())
+        .collect();
+    assert!(replies.len() > 1, "the reply was recorded in one piece");
+    assert!(replies.iter().all(|part| part.len() <= 16 * 1024));
+    assert_eq!(replies.concat(), reply);
+    assert_eq!(
+        read_events(&path).last().expect("terminal event")["type"],
+        "turn.completed"
+    );
 }
 
 #[test]

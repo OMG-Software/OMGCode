@@ -188,9 +188,33 @@ impl Default for PermissionSet {
 }
 
 impl PermissionSet {
-    /// Initial preferences for a newly registered workspace.
-    /// Model tools still require the operator to enable them separately.
+    /// Initial preferences for a newly registered workspace (ADR-0129).
+    ///
+    /// Model tools start on, and execution and web fetch start at `Allow`.
+    /// Host services and task networking stay at `Prompt`. A model command
+    /// still needs a toolchain profile assigned to the workspace, and a fetch
+    /// to a host off the workspace allowlist still needs an approval.
     pub fn new_workspace() -> Self {
+        Self {
+            read: Access::Allow,
+            write: Access::Allow,
+            execute: Access::Allow,
+            task_network: Access::Prompt,
+            model_tools: true,
+            host_services: Access::Prompt,
+            web_fetch: Access::Allow,
+            write_tools: WriteToolAccess::default(),
+        }
+    }
+
+    /// The initial preferences that ADR-0119 recorded for a new workspace.
+    ///
+    /// Replay accepts a registration with them, because a journal written by
+    /// that build holds them. No new registration uses them.
+    ///
+    /// Every field is written out, so a later change to the defaults of
+    /// [`Self::new_workspace`] cannot change what replay accepts.
+    pub fn new_workspace_0119() -> Self {
         Self {
             read: Access::Allow,
             write: Access::Allow,

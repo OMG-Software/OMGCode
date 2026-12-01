@@ -329,7 +329,7 @@ fn hosts_are_recorded_replayed_and_removed() {
     );
     assert_eq!(
         encoded["workspaces"][0]["permissions"]["web_fetch"],
-        "prompt"
+        "allow"
     );
 
     let data = scene.data.clone();
@@ -618,8 +618,14 @@ fn allow_host_needs_allow_an_unlisted_host_and_room() {
     let host = pattern("docs.example.com");
     assert_eq!(
         scene.store.allow_host_refusal(id, &host),
+        None,
+        "a new workspace starts with model tools on and web fetch at allow (ADR-0129)"
+    );
+    scene.permit(id, fetch_permissions(Access::Deny));
+    assert_eq!(
+        scene.store.allow_host_refusal(id, &host),
         Some(WebHostRefusal::FetchNotAllow),
-        "the default is deny"
+        "deny refuses the offer"
     );
     scene.permit(id, fetch_permissions(Access::Prompt));
     assert_eq!(

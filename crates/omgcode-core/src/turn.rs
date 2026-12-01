@@ -47,8 +47,9 @@ use crate::prompt::{
 use crate::provider::Usage;
 use crate::replacement::{CheckpointError, RecordedArtifact};
 use crate::session::{
-    MAX_MESSAGE_BYTES, ManifestProjectInstructions, ManifestSkill, MessageRole, NativePath,
-    RecordedMessage, RequestManifest, SessionError, SessionJournal, ToolOutcome, sha256_hex,
+    MAX_MESSAGE_BYTES, MAX_REPLY_BYTES, ManifestProjectInstructions, ManifestSkill, MessageRole,
+    NativePath, RecordedMessage, RequestManifest, SessionError, SessionJournal, ToolOutcome,
+    reply_parts, sha256_hex,
 };
 use crate::web_fetch::{
     DEFAULT_RESULT_BYTES, FetchError, FetchUrl, HttpsFetcher, MAX_RESULT_BYTES, MAX_TEXT_BYTES,
@@ -91,9 +92,9 @@ pub const TOOL_SCHEMA_VERSION: &str = "0.10.0";
 /// Maximum tool calls accepted from one model response.
 pub const MAX_TOOL_CALLS_PER_ROUND: usize = 8;
 /// Maximum tool calls dispatched across one turn.
-pub const MAX_TOOL_CALLS: usize = 256;
-/// Default tool-call budget for a turn.
-pub const DEFAULT_MAX_TOOL_CALLS: usize = 128;
+pub const MAX_TOOL_CALLS: usize = 1000;
+/// Default tool-call budget for a turn (ADR-0129).
+pub const DEFAULT_MAX_TOOL_CALLS: usize = 1000;
 /// One model request per allowed tool call, plus a request for the final reply.
 pub const MAX_TOOL_ROUNDS: usize = MAX_TOOL_CALLS + 1;
 /// Maximum bytes in one source-labelled tool message.
@@ -1949,18 +1950,15 @@ impl<'a> TurnRuntime<'a> {
             if let Err(error) = self.check_checkpoints(deadline) {
                 return Err(self.abort_for(request_id, error));
             }
-            if reply.content.len() > MAX_MESSAGE_BYTES {
-                let error = TurnError::Session(SessionError::InvalidValue(
-                    "assistant reply exceeds 16 KiB",
-                ));
+            if reply.content.len() > MAX_REPLY_BYTES {
+                let error =
+                    TurnError::Session(SessionError::InvalidValue("assistant reply exceeds 2 MiB"));
                 return Err(self.abort(request_id, "response_too_large", error));
             }
 
             if reply.tool_calls.is_empty() {
-                if let Err(error) = self
-                    .journal
-                    .record_message(MessageRole::Assistant, &reply.content)
-                {
+                // A reply over one message is recorded as consecutive parts (ADR-0131).
+                if let Err(error) = self.journal.record_assistant_reply(&reply.content) {
                     return Err(self.abort(request_id, "persistence", error.into()));
                 }
                 if let Err(error) = self.journal.complete_turn(request_id) {
@@ -2000,16 +1998,18 @@ impl<'a> TurnRuntime<'a> {
             total_calls = next_total;
 
             if !reply.content.is_empty() {
-                if let Err(error) = self
-                    .journal
-                    .record_message(MessageRole::Assistant, &reply.content)
-                {
+                // Text sent with tool calls is recorded like a final reply, as consecutive
+                // parts when it is long (ADR-0131). The request history holds the same
+                // parts, because a history message over one stored message is refused.
+                if let Err(error) = self.journal.record_assistant_reply(&reply.content) {
                     return Err(self.abort(request_id, "persistence", error.into()));
                 }
-                history.push(ConversationMessage {
-                    role: ConversationRole::Assistant,
-                    content: reply.content.clone(),
-                });
+                history.extend(reply_parts(&reply.content).into_iter().map(|part| {
+                    ConversationMessage {
+                        role: ConversationRole::Assistant,
+                        content: part.to_owned(),
+                    }
+                }));
             }
 
             let mut calls = Vec::with_capacity(reply.tool_calls.len());

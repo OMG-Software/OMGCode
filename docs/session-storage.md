@@ -211,11 +211,11 @@ segment is answered with a recoverable result and the turn continues
 duplicate call identifier, end the turn before dispatch. For each operation it
 opens the control store, obtains a fresh session binding, releases the settings
 lock before the next model request, and never reconstructs authority from the
-journal. The runtime allows eight calls per response and 1 to 256 calls per
-turn, defaulting to 128. It reserves one model request per allowed call and
+journal. The runtime allows eight calls per response and 1 to 1000 calls per
+turn, defaulting to 1000 (ADR-0129). It reserves one model request per allowed call and
 one for the final reply. Tool messages are bounded to 16 KiB each and 256 KiB
 in aggregate.
-The core defaults to a 30-second cooperative deadline. Chat defaults to 300
+The core defaults to a 30-second cooperative deadline. Chat defaults to 1800
 seconds and can use up to the core maximum of 3600 seconds. Approval waits
 are excluded. A read call returns at most
 15 KiB of file text (8 KiB by default) and never more than fits one tool
@@ -308,7 +308,9 @@ in this prototype. `chat --journal` does not resume an active turn; it requires
 an explicit interrupt first.
 
 Ordinary journals are limited to 8 MiB and 10,000 events. Each event is at most
-80 KiB, a message or tool message is at most 16 KiB, tool arguments are at most
+80 KiB, a message or tool message is at most 16 KiB (an assistant reply longer
+than that is recorded as consecutive assistant messages, 2 MiB in all, ADR-0131),
+tool arguments are at most
 32 KiB, and a title is 1 to 256 UTF-8 bytes. Both decoded and encoded limits
 apply. Active turns reserve one terminal event and
 1 KiB for it. CLI chat preflights the encoded user message and manifest, plus

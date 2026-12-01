@@ -286,6 +286,8 @@ fn user_texts(request: &Value) -> Vec<String> {
 fn a_disabled_preference_keeps_chat_text_only_and_settings_bytes_compatible() {
     let fixture = Fixture::new(NOTE);
     let journal = fixture.session();
+    // A new workspace starts with model tools on (ADR-0129), so turn them off.
+    fixture.set("--model-tools", false);
     let status = run_cli(&fixture.data, &["workspace", "status"]);
     assert_success(&status);
     assert_eq!(
@@ -293,9 +295,16 @@ fn a_disabled_preference_keeps_chat_text_only_and_settings_bytes_compatible() {
         false,
         "status must report the disabled preference explicitly"
     );
+    // The registration event records the starting `true`; the change that
+    // disables the preference leaves the field out.
     let settings = fs::read_to_string(fixture.data.join("control-v1.jsonl")).expect("settings");
+    let change = settings.lines().last().expect("the permissions change");
     assert!(
-        !settings.contains("model_tools"),
+        change.contains("permissions_changed"),
+        "the last event is the change: {change}"
+    );
+    assert!(
+        !change.contains("model_tools"),
         "a disabled preference must not change persisted settings bytes"
     );
 
@@ -1313,9 +1322,10 @@ fn seed_short_exchanges(journal: &Path, count: usize) {
 fn the_history_message_limit_triggers_compaction_before_prompt_assembly_fails() {
     let fixture = Fixture::new(NOTE);
     let journal = fixture.session();
-    // 320 short exchanges fill the 640-message history limit. Choose a model
-    // context large enough for the separate token estimate to stay below its trigger.
-    seed_short_exchanges(&journal, 320);
+    // 1,192 short exchanges fill the 2,384-message history limit. Choose a model
+    // context and compaction threshold large enough for the separate token
+    // estimate to stay below its trigger.
+    seed_short_exchanges(&journal, 1192);
     let chat = |endpoint: &str, extra: &[&str]| {
         let mut args = vec![
             "chat",
@@ -1326,7 +1336,9 @@ fn the_history_message_limit_triggers_compaction_before_prompt_assembly_fails() 
             "--model",
             "fixture",
             "--context-tokens",
-            "262144",
+            "2000000",
+            "--compact-threshold",
+            "1000000",
             "--max-output-tokens",
             "64",
         ];
@@ -1344,7 +1356,9 @@ fn the_history_message_limit_triggers_compaction_before_prompt_assembly_fails() 
         message.starts_with("Active history exceeds the prompt assembly limits")
     }));
 
-    let mut replies = vec![text("Earlier exchanges in this chunk."); 5];
+    // 2,382 older messages make 19 chunks of at most 128; that is more than the
+    // 16 a round allowed before ADR-0129.
+    let mut replies = vec![text("Earlier exchanges in this chunk."); 19];
     replies.extend([text("Earlier conversation."), text("next reply")]);
     let server = SequenceServer::start(replies);
     let output = chat(&server.endpoint, &["--auto-compact"]);
@@ -1354,10 +1368,10 @@ fn the_history_message_limit_triggers_compaction_before_prompt_assembly_fails() 
     assert_eq!(result["reply"]["content"], "next reply");
     assert_eq!(
         requests.len(),
-        7,
-        "five chunks, one combination, and one chat"
+        21,
+        "nineteen chunks, one combination, and one chat"
     );
-    assert_eq!(result["context"]["compaction"]["compacted_messages"], 638);
+    assert_eq!(result["context"]["compaction"]["compacted_messages"], 2382);
 }
 
 #[test]
@@ -1366,7 +1380,7 @@ fn tool_chat_reserves_room_for_its_budget_before_starting_the_turn() {
     fixture.set("--model-tools", true);
     let journal = fixture.session();
     // 384 saved messages fit the first prompt, but the pending request and
-    // 256 possible tool/interim messages would exceed 640 together.
+    // 2,000 possible tool/interim messages would exceed 2,384 together.
     seed_short_exchanges(&journal, 192);
     let before = fs::read(&journal).expect("fixture journal");
     let server = SequenceServer::start(Vec::new());
@@ -1378,7 +1392,7 @@ fn tool_chat_reserves_room_for_its_budget_before_starting_the_turn() {
         error["error"]["message"]
             .as_str()
             .is_some_and(|message| message.starts_with(
-                "Active history leaves insufficient room for a turn with 128 tool calls"
+                "Active history leaves insufficient room for a turn with 1000 tool calls"
             ))
     );
     assert_eq!(fs::read(&journal).expect("untouched journal"), before);
