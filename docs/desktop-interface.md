@@ -504,8 +504,11 @@ The `main` window is laid out as follows.
   a missing or unreadable time reads "unknown"). The ages are drawn again in
   place every 30 seconds, and the timer stops when the panel is disposed. A
   row's tooltip holds the full title and the full update time. A group label
-  is also one line. An unreadable session adds its reason as a second line.
-  Search hits keep their own layout. **Approvals**, with the pending-count badge, and **Settings**
+  is also one line, with a **New session in <folder>** icon button before its
+  session count that opens the new-session dialog with the workspace showing
+  that folder selected, or says that the folder is not a registered
+  workspace (ADR-0130). An unreadable session adds its reason as a second
+  line. Search hits keep their own layout. **Approvals**, with the pending-count badge, and **Settings**
   are rows at the bottom.
 - **Status bar.** The workspace, the branch, and an approvals segment.
   It has no model or provider control and shows no connection message
@@ -824,7 +827,12 @@ Reading a transcript uses the lock-free inspection path:
 - A journal with bytes after its last line feed is shown with an incomplete
   tail notice. The file is not changed. The writer open still rejects such a
   file, so the shell offers no repair for it.
-- While a turn runs here for the session, the request reports `busy`.
+- While a turn runs here for the session, the request reports `busy`. The
+  `main` window then shows the transcript it last showed for that session, the
+  live preview after it, and a notice that the saved messages appear when the
+  turn ends; a session it never loaded shows the failure. Opening a session
+  without a search hit reads pages to the end, up to 50, and follows its end
+  (ADR-0130).
 - A journal that fails validation reports `invalid_journal` with a stable code.
 
 Transcript text, tool arguments, and snippets are returned as recorded. The

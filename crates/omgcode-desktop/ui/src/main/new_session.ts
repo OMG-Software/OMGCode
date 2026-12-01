@@ -26,8 +26,11 @@ const FOLLOW_CONNECTION = "?follow";
 
 export interface NewSessionDialog {
   element: HTMLDialogElement;
-  /** Loads the workspace list and opens the dialog. */
-  show(): Promise<void>;
+  /**
+   * Loads the workspace list and opens the dialog. With `folder`, the workspace that shows that
+   * folder is selected; when none does, the dialog says so and offers Settings instead of a form.
+   */
+  show(folder?: string): Promise<void>;
 }
 
 /** The workspace's preferences, using the same labels as Settings. */
@@ -91,7 +94,11 @@ export function createNewSessionDialog(
     });
   }
 
-  function showForm(workspaces: WorkspaceChoice[], status: ConnectionStatus): void {
+  function showForm(
+    workspaces: WorkspaceChoice[],
+    status: ConnectionStatus,
+    folder?: string,
+  ): void {
     const opened = opening;
     const isCurrent = (): boolean => opened === opening && dialog.open;
     const select = el("select", { attrs: { "aria-label": "Workspace" } });
@@ -276,6 +283,10 @@ export function createNewSessionDialog(
       const choice = workspaces.find((w) => w.workspace_id === select.value);
       replaceChildren(detail, choice === undefined ? "" : permissionText(choice));
     }
+    const preselected = workspaces.find((w) => w.folder_display === folder);
+    if (preselected !== undefined) {
+      select.value = preselected.workspace_id;
+    }
     select.addEventListener("change", syncDetail);
     syncDetail();
 
@@ -345,7 +356,7 @@ export function createNewSessionDialog(
 
   return {
     element: dialog,
-    async show() {
+    async show(folder?: string) {
       if (dialog.open) {
         return;
       }
@@ -365,9 +376,16 @@ export function createNewSessionDialog(
           );
           return;
         }
+        if (folder !== undefined && !list.workspaces.some((w) => w.folder_display === folder)) {
+          showMessage(
+            `${folder} is not a registered workspace, so a session cannot start there. Register it in Settings.`,
+            button("Open settings", openSettings),
+          );
+          return;
+        }
         const status = await api.connectionStatus(null);
         if (opened === opening && dialog.open) {
-          showForm(list.workspaces, status);
+          showForm(list.workspaces, status, folder);
         }
       } catch (reason) {
         if (opened === opening && dialog.open) {

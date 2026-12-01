@@ -330,12 +330,15 @@ describe("following the end of the transcript", () => {
   it("keeps following a send made while Load more is still loading", async () => {
     let release: (() => void) | null = null;
     await start({
-      session_transcript: (args) =>
-        args.after_seq === 1
+      // Opening reads up to 50 pages (ADR-0125); a transcript that goes on longer offers Load more.
+      session_transcript: (args) => {
+        const after = (args.after_seq as number | null) ?? 0;
+        return after === 50
           ? new Promise((resolve) => {
-              release = () => resolve(page(s, [userMessage(2, "older")]));
+              release = () => resolve(page(s, [userMessage(51, "older")]));
             })
-          : page(s, [userMessage(1, "hi")], { next_after_seq: 1 }),
+          : page(s, [userMessage(after + 1, "hi")], { next_after_seq: after + 1 });
+      },
     });
     const state = fakeScroll(1000);
     buttonByText(root, "Load more").click();
@@ -352,10 +355,11 @@ describe("following the end of the transcript", () => {
 
   it("keeps the place when Load more adds a page", async () => {
     await start({
-      session_transcript: (args) =>
-        args.after_seq === 1
-          ? page(s, [userMessage(2, "older")])
-          : page(s, [userMessage(1, "hi")], { next_after_seq: 1 }),
+      // Opening reads up to 50 pages (ADR-0125); a transcript that goes on longer offers Load more.
+      session_transcript: (args) => {
+        const after = (args.after_seq as number | null) ?? 0;
+        return page(s, [userMessage(after + 1, "hi")], { next_after_seq: after + 1 });
+      },
     });
     const state = fakeScroll(1000);
     scrollToBottom(state);

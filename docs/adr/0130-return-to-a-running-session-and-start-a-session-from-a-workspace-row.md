@@ -1,0 +1,80 @@
+# 0130: Return to a running session and start a session from a workspace row
+
+- Status: Accepted
+- Date: 2026-12-01
+
+## Context
+
+Two problems in the desktop `main` window:
+
+1. An operator who left a session while its turn ran and came back saw the
+   "Another process is writing this session" panel. `session_transcript`
+   answers `busy` for any session whose turn runs in this service. On Windows
+   the turn also holds a mandatory lock on the journal, so no other handle can
+   read it (ADR-0044). The same return opened the transcript at its top, not
+   at its newest message, because opening read one page and did not follow
+   the end.
+2. Starting a session in a known workspace needed the **New session** button
+   and a pick in the dialog's Workspace list.
+
+## Decision
+
+1. The conversation pane keeps the transcript it last showed for each of the
+   four most recently shown sessions, in memory only. When core answers
+   `busy` for a session whose turn this window tracks (`ChatRunner.isActive`),
+   the pane shows that transcript, the live preview after it, and a notice
+   that the saved messages appear when the turn ends. Any other `busy`, any
+   other failure, and a session never loaded in this window still show the
+   failure panel. A read that succeeds replaces the kept transcript. The
+   kept transcript is display state only: it is not an authority and is not
+   written anywhere.
+2. Opening a session without a search hit reads pages to the end, up to the
+   existing 50-page bound, and follows the end until the operator scrolls
+   up. A search hit still opens where the hit is. A longer transcript still
+   offers **Load more**, after the 50th page.
+3. Each workspace group row has a **New session in <folder>** icon button
+   between its title and its session count. It opens the dialog with the
+   workspace whose display text equals the group's folder text selected. When
+   no registered workspace has that text, the dialog says so and offers
+   Settings. It does not show a form that could create a session in another
+   workspace. The button handles its own click and Enter or Space, so it does
+   not toggle the row.
+
+## Alternatives considered
+
+- **Read the running journal.** Not possible on Windows while the turn holds
+  its lock. Reading it on Linux would also show a record that is being
+  written (`incomplete_tail`). Rejected.
+- **Publish the running turn's entries from the turn thread.** It would show
+  the prompt and tool calls as they happen. It changes the journal writer's
+  contract and needs its own design and tests. Not done; a follow-up.
+- **Match a group to a workspace by its identifier.** A group is keyed by a
+  hash of the path a journal recorded; the dialog's choices carry workspace
+  identifiers. Matching by identifier needs the wire group to carry the
+  workspace identifier. Display text was used instead because it needs no
+  Rust or wire change; it fails closed (no session is created) if the text
+  differs, for example after a workspace folder moves.
+- **Keep reading one page on open.** A session of more than 200 entries
+  would open at its 200th entry, not its newest. Rejected.
+
+## Consequences
+
+- While a turn runs, a return shows the transcript from before the turn plus
+  the live preview. It does not show the operator's prompt, tool calls, or
+  tool results of the running turn. They appear when the turn ends, as they
+  do for an operator who stays on the session.
+- Opening a long session reads up to 50 pages (10,000 entries) before it
+  renders, as the reload after each turn already does.
+- Only workspaces that already have sessions have a row, so only they have the
+  button. The top **New session** button remains for the others.
+- Tests cover the new behaviour, and three existing test files changed for the
+  read-to-end open. The type check, Biome, and the Vitest suite passed. The
+  running desktop was not observed, so how the button and the notice look and
+  feel is unchecked.
+
+## References
+
+- [ADR-0044](0044-observe-journals-without-the-writer-lock-and-index-them-in-sqlite.md)
+- [ADR-0072](0072-resize-and-collapse-the-main-window-panels-and-follow-the-transcript-end.md)
+- [ADR-0120](0120-choose-the-model-connection-when-creating-a-desktop-session.md)
+- [Desktop interface](../desktop-interface.md)

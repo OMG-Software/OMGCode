@@ -11,6 +11,8 @@ import { enableTreeKeys, refreshTimes, renderHits, renderTree, visibleItems } fr
 export interface SidebarHandlers {
   onOpen(session: SessionSummary, folder: string, seq: number | null): void;
   onNewSession(): void;
+  /** Opens the new-session dialog with the workspace that shows this folder selected. */
+  onNewSessionIn?: (folder: string) => void;
   onShowApprovals(): void;
   onShowSettings(): void;
   /** Asks the layout to collapse the panel to its rail of icons. */
@@ -236,6 +238,7 @@ export function createSidebar(handlers: SidebarHandlers): Sidebar {
         view === "archived"
           ? "No archived sessions."
           : "No sessions yet. Create one here, or with the OMGCode CLI.",
+      onNewSession: handlers.onNewSessionIn,
     });
     enableTreeKeys(treeElement, {
       activate(item) {

@@ -6,6 +6,12 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- Returning to a session whose turn is running shows the transcript from
+  before the turn and the live preview, with a notice, instead of the
+  "Another process is writing this session" panel. Opening a session now
+  reads its pages to the end, up to 50, and joins it at its most recent
+  message, following the end until the operator scrolls up. The running turn's
+  own prompt and tool calls still appear only when it ends (ADR-0130).
 - Version 0.83.0 raises the chat budget defaults and starts new workspaces with
   model tools on (ADR-0129). With no saved preferences the context size is
   1,100,000 tokens (it was 0, which a connection refuses), the output reserve
@@ -89,6 +95,9 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Each workspace row in the sessions panel has a **New session** icon button
+  before its session count. It opens the dialog with that workspace selected,
+  or says that the folder is not a registered workspace (ADR-0130).
 - Version 0.82.0 sends the workspace's `AGENTS.md` to the model as project
   instructions (ADR-0125). A tool-enabled turn whose workspace has `model_tools`
   on and an effective `read` state of `allow` reads `AGENTS.md` from the

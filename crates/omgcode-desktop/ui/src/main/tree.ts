@@ -1,12 +1,31 @@
 import { append, el, neutralise, replaceChildren, text } from "../dom";
 import { formatAbsolute, formatTimeAgo } from "../format";
 import type { SearchHit, SessionSummary, SessionTree, SnippetPart } from "../ipc/types";
+import { iconButton } from "../ui/icons";
 import { statusLabel } from "./model";
 
 export interface TreeOptions {
   selectedId: string | null;
   collapsed: ReadonlySet<string>;
   emptyMessage: string;
+  /**
+   * Opens the new-session dialog for the workspace folder a group shows. Without it a group row
+   * has no New session button.
+   */
+  onNewSession?: ((folder: string) => void) | undefined;
+}
+
+/** The group row's icon button: it starts a session in that group's workspace. */
+function newSessionButton(
+  folder: string,
+  onNewSession: (folder: string) => void,
+): HTMLButtonElement {
+  return iconButton(
+    "plus",
+    `New session in ${folder}`,
+    () => onNewSession(folder),
+    "icon-button group-new",
+  );
 }
 
 function statusChip(session: SessionSummary): HTMLElement | null {
@@ -77,6 +96,9 @@ export function renderTree(
       { class: "row group-row" },
       el("span", { class: "caret", text: collapsed ? "+" : "-" }),
       el("span", { class: "tree-title clamp-1", text: group.folder_display }),
+      options.onNewSession === undefined
+        ? null
+        : newSessionButton(group.folder_display, options.onNewSession),
       el("span", { class: "count", text: String(group.sessions.length) }),
     );
     const children = el("ul", { class: "tree-children", attrs: { role: "group" } });
@@ -151,6 +173,13 @@ export function enableTreeKeys(
     if (target === null) {
       return;
     }
+    // Enter or Space on a button inside a row presses that button; it does not open the row.
+    if (
+      (event.key === "Enter" || event.key === " ") &&
+      (event.target as HTMLElement).closest("button") !== null
+    ) {
+      return;
+    }
     const list = visibleItems(root);
     const index = list.indexOf(target);
     const isGroup = target.dataset.kind === "group";
@@ -194,7 +223,8 @@ export function enableTreeKeys(
   });
   root.addEventListener("click", (event) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>('[role="treeitem"]');
-    if (target !== null) {
+    // A click on a button inside a row is that button's own action, not a row activation.
+    if (target !== null && (event.target as HTMLElement).closest("button") === null) {
       handlers.activate(target);
     }
   });

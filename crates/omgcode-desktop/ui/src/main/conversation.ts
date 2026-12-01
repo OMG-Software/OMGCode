@@ -32,6 +32,11 @@ import { createLiveEntry, entryContexts, type LiveEntry, renderEntries } from ".
 
 const MAX_PAGES_PER_LOAD = 50;
 const SCROLL_END_SLACK_PX = 8;
+/** Sessions whose last shown transcript is kept for a return while their turn runs. */
+const MAX_HELD_TRANSCRIPTS = 4;
+/** Shown when a running session is opened and its transcript is the one from before the turn. */
+export const RUNNING_TRANSCRIPT_NOTICE =
+  "A turn is running. This is the transcript from before it began; the saved messages appear when it ends.";
 
 /**
  * The message box's height (ADR-0101). It starts at its three rows; the splitter on the composer's
@@ -88,6 +93,11 @@ export function createConversation(deps: ConversationDeps): Conversation {
   // asked for, by session. The live entry is labelled with the send's model when known.
   let lastTurnModel: string | null = null;
   const sentModels = new Map<string, string>();
+  // The transcript each session last showed in this window. A running turn keeps its journal
+  // locked (the lock is mandatory on Windows) and core answers `busy` until the turn ends, so
+  // returning to a running session shows this, followed by the live preview. Never a source of
+  // truth: it is used only for that answer, and a read that succeeds replaces it.
+  const held = new Map<string, TranscriptPage>();
   let frame: number | null = null;
   // Whether the transcript follows its end. Sending sets it; scrolling up clears it; scrolling
   // back to the end sets it again. Content that grows while it is set keeps the end in view.
@@ -408,10 +418,25 @@ export function createConversation(deps: ConversationDeps): Conversation {
         pages < MAX_PAGES_PER_LOAD
       );
     } catch (reason) {
-      if (token === loadToken) {
-        applyFailure(reason);
+      if (token !== loadToken) {
+        return null;
       }
-      return null;
+      const earlier = heldWhileRunning(id, reason);
+      if (earlier === null) {
+        applyFailure(reason);
+        return null;
+      }
+      failure = null;
+      failureMessage = "";
+      if (session !== null) {
+        session = { ...session, status: "running" };
+      }
+      folder = earlier.folder_display;
+      entries = earlier.entries;
+      nextAfter = earlier.next_after_seq;
+      incompleteTail = earlier.incomplete_tail;
+      setNotice({ text: RUNNING_TRANSCRIPT_NOTICE, error: false });
+      return earlier;
     }
     failure = null;
     failureMessage = "";
@@ -420,7 +445,39 @@ export function createConversation(deps: ConversationDeps): Conversation {
     entries = collected;
     nextAfter = after;
     incompleteTail = page.incomplete_tail;
+    remember();
     return page;
+  }
+
+  /** Keeps what the pane shows, for a return to the session while its turn runs. */
+  function remember(): void {
+    if (session === null) {
+      return;
+    }
+    held.delete(session.session_id);
+    held.set(session.session_id, {
+      session,
+      folder_display: folder,
+      entries,
+      next_after_seq: nextAfter,
+      incomplete_tail: incompleteTail,
+    });
+    const surplus = Math.max(0, held.size - MAX_HELD_TRANSCRIPTS);
+    for (const oldest of Array.from(held.keys()).slice(0, surplus)) {
+      held.delete(oldest);
+    }
+  }
+
+  /**
+   * The transcript this window last showed for `id`, when core refused the read as `busy` and
+   * this window tracks the session's running turn. Any other failure, or a session this window
+   * never loaded, is not covered and shows the failure.
+   */
+  function heldWhileRunning(id: string, reason: unknown): TranscriptPage | null {
+    if (toIpcError(reason).code !== "busy" || !runner.isActive(id)) {
+      return null;
+    }
+    return held.get(id) ?? null;
   }
 
   function applyFailure(reason: unknown): void {
@@ -460,6 +517,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       nextAfter = page.next_after_seq;
       incompleteTail = page.incomplete_tail;
       session = page.session;
+      remember();
       renderHeader();
       renderBody();
     } catch (reason) {
@@ -547,6 +605,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
       setNotice({ text: `${status.error.message} (${status.error.code})`, error: true });
     } else if (status.outcome !== null) {
       setNotice({ text: outcomeLine(status.outcome), error: false });
+    } else {
+      // The turn ended with nothing to report; the running-turn notice must not stay.
+      setNotice(null);
     }
     deps.onTreeChanged();
     void reload(true);
@@ -570,9 +631,13 @@ export function createConversation(deps: ConversationDeps): Conversation {
     folder = nextFolder;
     confirmInterrupt = false;
     highlightSeq = seq;
-    if (!same || seq !== null) {
-      // Another session, or a search hit to show, starts unpinned; it pins once at its end.
+    if (seq !== null) {
+      // A search hit is shown where it is, so the view does not follow the end.
       pinned = false;
+    } else if (!same) {
+      // Another session is joined at its most recent message and follows its end until the
+      // operator scrolls up.
+      pinned = true;
     }
     if (!same) {
       opening += 1;
@@ -587,7 +652,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
     renderHeader();
     // The Workspace settings button follows the header at once, not after the transcript loads.
     composer.setSession(next.session_id);
-    const page = await fetchPages(1, false);
+    // Without a hit to show, read to the end (bounded by `MAX_PAGES_PER_LOAD`) so the view can
+    // join the session at its most recent message.
+    const page = await fetchPages(1, seq === null);
     if (page !== null) {
       renderHeader();
       renderBody();
