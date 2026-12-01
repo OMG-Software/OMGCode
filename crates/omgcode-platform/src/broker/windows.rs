@@ -43,7 +43,7 @@ use crate::{DirectoryIdentity, directory_identity};
 use super::{CreateError, DirectoryEntry, EntryKind, Listing, RelativePath};
 
 pub(super) mod rename;
-pub(super) mod replacement;
+pub(crate) mod replacement;
 
 const WINDOWS_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
 const DIRECTORY_BUFFER_BYTES: usize = 64 * 1024;

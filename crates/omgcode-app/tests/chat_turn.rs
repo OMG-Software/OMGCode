@@ -303,6 +303,7 @@ fn turn(
             settings,
             token,
             skills: &[],
+            git_worker: None,
         },
         hooks,
     )

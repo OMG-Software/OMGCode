@@ -246,24 +246,33 @@ impl DesktopError {
         )
     }
 
-    /// The change was recorded, but runs that lost access were not observed
-    /// to stop, so the revocation is not complete.
-    pub(crate) fn runs_not_stopped(count: usize) -> Self {
-        Self::new(
-            "runs_not_stopped",
-            format!(
-                "The settings change was recorded, but {count} run(s) that lost access were not observed to stop. Inspect them with the trusted CLI `runs audit`."
-            ),
-        )
+    /// The change was recorded, but runs or model Git reads that lost access
+    /// were not observed to stop, so the revocation is not complete.
+    pub(crate) fn runs_not_stopped(runs: usize, git_reads: usize) -> Self {
+        let mut message = String::from("The settings change was recorded, but");
+        if runs > 0 {
+            message.push_str(&format!(
+                " {runs} run(s) that lost access were not observed to stop. Inspect them with the trusted CLI `runs audit`."
+            ));
+        }
+        if git_reads > 0 {
+            if runs > 0 {
+                message.push_str(" Also,");
+            }
+            message.push_str(&format!(
+                " {git_reads} model Git read(s) that lost access were not observed to stop. Each holds a lease in the `git-reads` folder below the run journal folder while it runs, and until the OMGCode process that started it exits if its worker could not be confirmed stopped."
+            ));
+        }
+        Self::new("runs_not_stopped", message)
     }
 
-    /// The change was recorded, but the run journal could not be checked for
-    /// runs that lost access. The cause is not shown because it can name a
-    /// path.
+    /// The change was recorded, but the runs or model Git reads that lost
+    /// access could not be checked. The cause is not shown because it can name
+    /// a path.
     pub(crate) fn runs_unchecked() -> Self {
         Self::new(
             "runs_not_stopped",
-            "The settings change was recorded, but runs that may have lost access could not be checked. Inspect them with the trusted CLI `runs audit`.",
+            "The settings change was recorded, but the runs and model Git reads that may have lost access could not be checked. Their watchers still stop them. Inspect runs with the trusted CLI `runs audit`; each Git read holds a lease in the `git-reads` folder below the run journal folder while it runs, and until the OMGCode process that started it exits if its worker could not be confirmed stopped.",
         )
     }
 

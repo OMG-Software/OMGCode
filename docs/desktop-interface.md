@@ -1383,7 +1383,16 @@ The **Processes** tab of the right-hand panel shows `createProcessesTab()`
 ([ADR-0086](adr/0086-show-the-sessions-subprocesses-in-the-main-window.md)).
 It reads only while it is visible; see [right-hand panel](#right-hand-panel).
 
-The only subprocess a session starts is a model `workspace_run_command` call.
+The only subprocess a session starts for the **Processes** tab is a model
+`workspace_run_command` call. A model `workspace_git_read` call
+(ADR-0133) also starts one, the confined `omgcode git-worker`, from the
+`omgcode` executable beside the desktop application. The desktop offers that
+tool under the conditions in
+[model Git read tool](workspace-permissions.md#model-git-read-tool-adr-0133)
+and lists nothing about it in this tab; the Git tab and the status bar still
+read in process (ADR-0085), unchanged. The model action journal records the
+call as `git_read`, so the **Web** tab's `after_web_content` list shows it
+when it follows a fetch.
 `session_processes { session_id }` lists those calls for one session, newest
 first, at most 100, with `truncated` set when older calls may exist: more
 than 100 matched, or the 1,000-record window was full. It is

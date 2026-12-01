@@ -47,7 +47,9 @@ directory grants.
 > deletions are applied through a checkpoint, and creation, directory creation,
 > and renaming are not checkpointed. A `web_fetch` tool, off by default, reads
 > one public HTTPS page per call behind its own preference and a per-workspace
-> host allowlist. It has no other model network tool and no Git or MCP tools.
+> host allowlist. A read-only `workspace_git_read` tool reads repository
+> history in a confined worker process (ADR-0133). It has no other model
+> network tool, no Git tool that writes, and no MCP tools.
 > The trusted
 > CLI can replace or restore one existing file through a checkpoint on Linux
 > ext4, btrfs, XFS, tmpfs, or ZFS, or on Windows NTFS or ReFS, and can permanently delete one resolved checkpoint.
@@ -152,7 +154,9 @@ additionally requires a consumed approval; a write also needs the operator's
 writers-stopped acknowledgement, and an edit writes only through checkpointed
 apply. `chat` runs it with the selected provider adapter for a workspace that
 enables `model_tools`.
-It has no Git or MCP tool; its only network tool is the gated `web_fetch`.
+It has no MCP tool and no Git tool that writes; its only network tool is the
+gated `web_fetch`, and its read-only `workspace_git_read` runs in a confined
+worker (ADR-0133).
 New sessions use schema version 3; version 1 and 2 journals remain readable
 and writable with their original subsets.
 
@@ -201,7 +205,8 @@ checkpointed removal; and the rename tool uses a no-replace rename without a
 checkpoint. None detects a concurrent writer, and none is power-loss
 qualified. A deleted file is restored with trusted `file restore --removed`,
 which does not restore its mode or access list.
-Git, MCP, and memories remain planned. See the
+Git writes, session worktrees, network Git operations, MCP, and memories
+remain planned; only the read-only Git tool exists. See the
 [workspace settings contract](docs/workspace-permissions.md), the
 [workspace file-access guide](docs/file-access.md), and the [development
 guide](docs/development.md) for limits and command details.

@@ -128,6 +128,10 @@ pub enum ActionTool {
     /// a workspace path; a target that does not re-parse as a fetch URL is
     /// withheld like any other invalid target.
     Network,
+    /// One `workspace_git_read` call (ADR-0133). Its target names the
+    /// operation, and `:` and the repository-relative path filter when one
+    /// is given.
+    GitRead,
     /// The model named a tool this runtime does not have (ADR-0099). The
     /// name is hostile text and is not stored; the record holds no target.
     Unrecognized,
@@ -1390,6 +1394,9 @@ fn validate_target(tool: ActionTool, target: &str) -> Result<(), ActionJournalEr
             invalid("a network target must be a URL the fetch policy accepts")
         };
     }
+    if tool == ActionTool::GitRead {
+        return validate_git_target(target);
+    }
     if target.is_empty() {
         return if tool == ActionTool::ListDirectory {
             Ok(())
@@ -1404,6 +1411,30 @@ fn validate_target(tool: ActionTool, target: &str) -> Result<(), ActionJournalEr
     }
     if target.split(['/', '\\']).any(|part| part == "..") {
         return invalid("target must not contain a parent component");
+    }
+    Ok(())
+}
+
+/// A Git read target is one operation name, then, for a path filter, `:` and
+/// a relative path with no parent segment (ADR-0133).
+fn validate_git_target(target: &str) -> Result<(), ActionJournalError> {
+    let (operation, path) = match target.split_once(':') {
+        Some((operation, path)) => (operation, Some(path)),
+        None => (target, None),
+    };
+    if !matches!(operation, "status" | "diff" | "log" | "show" | "branches") {
+        return invalid("a Git read target must start with a Git read operation");
+    }
+    if let Some(path) = path {
+        let bytes = path.as_bytes();
+        let drive_prefix = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+        if path.is_empty()
+            || path.starts_with(['/', '\\'])
+            || drive_prefix
+            || path.split(['/', '\\']).any(|part| part == "..")
+        {
+            return invalid("a Git read path must be relative with no parent component");
+        }
     }
     Ok(())
 }

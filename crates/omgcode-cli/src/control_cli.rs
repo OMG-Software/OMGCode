@@ -1679,18 +1679,40 @@ fn withdrawn_runs(store: &ControlStore) -> Result<Vec<Uuid>, CliError> {
 /// the command fail so the revocation is not reported as complete.
 fn stop_withdrawn_runs(data_root: &Path, also_withdrawn: &[Uuid]) -> Result<(), CliError> {
     let withdrawn = run::stop_withdrawn_runs(data_root, run::REVOCATION_WAIT, also_withdrawn)
-        .map_err(|error| CliError::new("run", error.to_string()))?;
-    if withdrawn.unconfirmed.is_empty() {
+        .map_err(|error| {
+            CliError::new(
+                "run",
+                format!(
+                    "The settings change was recorded, but the runs and model Git reads it withdrew could not be checked: {error}. Their watchers still stop them; inspect runs with `runs audit`."
+                ),
+            )
+        })?;
+    if withdrawn.unconfirmed.is_empty() && withdrawn.unconfirmed_git_reads.is_empty() {
         return Ok(());
     }
-    let runs: Vec<String> = withdrawn.unconfirmed.iter().map(Uuid::to_string).collect();
-    Err(CliError::new(
-        "run",
-        format!(
-            "The settings change was recorded, but these runs were not observed to stop: {}. Inspect them with `runs audit`.",
-            runs.join(", ")
-        ),
-    ))
+    let list = |ids: &[Uuid]| {
+        ids.iter()
+            .map(Uuid::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut message = String::from("The settings change was recorded, but");
+    if !withdrawn.unconfirmed.is_empty() {
+        message.push_str(&format!(
+            " these runs were not observed to stop: {}. Inspect them with `runs audit`.",
+            list(&withdrawn.unconfirmed)
+        ));
+    }
+    if !withdrawn.unconfirmed_git_reads.is_empty() {
+        if !withdrawn.unconfirmed.is_empty() {
+            message.push_str(" Also,");
+        }
+        message.push_str(&format!(
+            " these model Git reads were not observed to stop: {}. Each holds the lease `<revision>-<id>.lock` in the `git-reads` folder below the run journal folder while it runs, and until the OMGCode process that started it exits if its worker could not be confirmed stopped.",
+            list(&withdrawn.unconfirmed_git_reads)
+        ));
+    }
+    Err(CliError::new("run", message))
 }
 
 fn check(args: CheckArgs, data_root: &Path) -> Result<(), CliError> {

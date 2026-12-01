@@ -6,6 +6,69 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- Version 0.84.0: chat offers a read-only `workspace_git_read` tool
+  (ADR-0133), and the tool schema version is `0.11.0`. Its `operation` is `status`, `diff`, `log`,
+  `show`, or `branches`, with an optional `revision` (at most 256 bytes, not
+  starting with `-`), a repository-relative `path` filter that is never
+  opened, `staged`, and a log `limit` of 1 to 100 (default 20). The work runs
+  in the hidden `omgcode git-worker` subcommand, started through
+  `spawn_confined_streaming` in the workspace's own sandbox: no network, the
+  workspace read-only on Linux (on Windows the container's read-write
+  workspace grant applies, and the worker never writes), tree limits of
+  512 MiB, 16 processes, and 20 seconds of CPU, no disk limit (the spawn names
+  no writable root), a 30-second wall
+  deadline, and on Linux the system library folders and the program's folder
+  read-only and a delegated cgroup v2, with no unconfined fallback. It does
+  not run in the desktop process because a command can plant a junction or
+  symbolic link at `.git/objects/<xx>` or `.git/refs/heads/<dir>`, or an
+  `alternates` file, that an unconfined `gix` read would follow into another
+  repository. Inside the worker the isolated `gix` open of ADR-0085 is shared
+  with the Git status tab (now `git_open`), only a plain `.git` folder or a
+  linked worktree whose Git and common folders lie in the workspace is read,
+  alternates are refused, links at key Git entries are refused, a CRLF
+  checkout of an LF blob is not a change, the index's stat data skips
+  unchanged files before their paths are resolved, and control and
+  bidirectional characters are replaced. The unstaged diff reads no
+  `core.fileMode` or `core.symlinks`, so it reports no change of only the
+  execute bit and treats a link checked out as a file holding its target
+  text as unchanged.
+  The worker resolves paths through the new platform `resolve_path`, which
+  on Windows builds the drive-letter path from the handle's normalized name
+  and checks its file identity, because `fs::canonicalize` failed inside the
+  container on the Windows Server 2025 CI runner.
+  A diff lists an unmerged path as `* Unmerged path <name>`, shows a staged or
+  committed submodule pointer as `Subproject commit <id>` without opening the
+  submodule, reports a worktree file it cannot read as not read with a
+  reason, hashes a same-size file over 16 MiB instead of assuming it
+  unchanged, and fails rather than skipping a tree past its depth limit. If
+  the saved settings change while the worker runs, the worker is stopped and
+  the call is answered with `settings_changed`, and a settings command that
+  withdraws access waits for running reads and fails as not stopped while
+  one is still live. The result is at most 15 KiB, labelled untrusted repository content, and
+  marked when cut. A failed read is a recoverable result with a stable code
+  (`git_worker_unavailable`, `git_worker_timed_out`, `git_not_repository`,
+  `git_refused`, `git_invalid_argument`, `git_unknown_revision`, or
+  `git_unreadable`) and no worker text. The tool is offered only while
+  `model_tools` is on, `read` permits the file read tool, and a worker
+  program is available: the `omgcode` executable beside the desktop
+  application, or the CLI's own. On Windows the workspace container also needs
+  an active read-execute grant that covers the program's folder, recorded
+  with `workspace container-grant <id> <folder> --access read-execute`, as
+  well as its read-write workspace grant. Under `prompt` a call needs one
+  single-use `file_read` approval (digest domain `omgcode-git-read-v1`).
+  The model action journal records the call as `git_read` with the target
+  `<operation>` or `<operation>:<path>`. The provider and session-manifest
+  tool limits rise from 10 to 12 and the schema allowance from 11 KiB to
+  12 KiB. An older build cannot read an action journal that holds a `git_read`
+  record or a session manifest of more than 10 tools. No `git` preference
+  exists yet, and no write, worktree, or network Git operation exists.
+  Observed: on Windows and on Linux (WSL, Ubuntu 24.04), with a junction or
+  symbolic link planted at `.git/objects/<xx>` and `.git/refs/heads/<dir>`
+  that led to another repository, an in-process read returned the other
+  repository's commit and the confined worker did not; a CLI `chat` turn
+  against a fake model server called the tool and received the commit text on
+  Windows. No real model has used the tool, and the worker's mid-run cancel,
+  deadline, and resource-limit kill paths are untested.
 - Compaction no longer fails with "compaction made no useful progress" when a
   summary goes over its 8 KiB limit (ADR-0132). A summary request reserves
   2048 output tokens, which can be more than 8 KiB of text, and one long reply

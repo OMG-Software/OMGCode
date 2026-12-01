@@ -643,8 +643,16 @@ fn has_exact_name(file: &File, expected: &OsStr) -> io::Result<bool> {
 
 /// The last component of the open object's normalized name: its long name,
 /// in its stored letter case, whatever alias opened it.
-#[allow(unsafe_code)]
 pub(in crate::broker) fn normalized_final_name(file: &File) -> io::Result<Vec<u16>> {
+    Ok(last_component(&normalized_name(file)?))
+}
+
+/// The open object's normalized name below its volume root, starting with a
+/// backslash: long names in their stored letter case, with no link left in
+/// it, whatever alias opened it. The query needs neither the volume's drive
+/// letter nor the mount manager.
+#[allow(unsafe_code)]
+pub(crate) fn normalized_name(file: &File) -> io::Result<Vec<u16>> {
     let mut storage = vec![0u64; NAME_BUFFER_BYTES / size_of::<u64>()];
     let length =
         u32::try_from(NAME_BUFFER_BYTES).map_err(|_| invalid_data("name buffer is too large"))?;
@@ -663,11 +671,26 @@ pub(in crate::broker) fn normalized_final_name(file: &File) -> io::Result<Vec<u1
     // SAFETY: the buffer is fully initialized and this view does not outlive it.
     let bytes =
         unsafe { std::slice::from_raw_parts(storage.as_ptr().cast::<u8>(), NAME_BUFFER_BYTES) };
-    final_component(bytes)
+    name_units(bytes)
 }
 
 /// Parse a `FILE_NAME_INFO` record and return its last path component.
+#[cfg(test)]
 fn final_component(bytes: &[u8]) -> io::Result<Vec<u16>> {
+    Ok(last_component(&name_units(bytes)?))
+}
+
+/// The units after the last backslash of a name.
+fn last_component(units: &[u16]) -> Vec<u16> {
+    units
+        .rsplit(|unit| *unit == 92)
+        .next()
+        .unwrap_or(&[])
+        .to_vec()
+}
+
+/// Parse a `FILE_NAME_INFO` record and return its name.
+fn name_units(bytes: &[u8]) -> io::Result<Vec<u16>> {
     let field = bytes
         .get(..size_of::<u32>())
         .and_then(|field| <[u8; 4]>::try_from(field).ok())
@@ -684,11 +707,7 @@ fn final_component(bytes: &[u8]) -> io::Result<Vec<u16>> {
         .iter()
         .map(|pair| u16::from_le_bytes(*pair))
         .collect();
-    Ok(units
-        .rsplit(|unit| *unit == 92)
-        .next()
-        .unwrap_or(&[])
-        .to_vec())
+    Ok(units)
 }
 
 fn validate_same_volume(expected: u64, target: u64, storage: u64) -> io::Result<()> {

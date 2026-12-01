@@ -363,6 +363,7 @@ mod tests {
             cancel: &cancel,
             skills: &[],
             project_instructions: None,
+            git_worker: None,
         };
         let tools = if tools_enabled {
             TOOL_SCHEMA_ESTIMATE_BYTES

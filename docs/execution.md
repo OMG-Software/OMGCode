@@ -939,6 +939,60 @@ its target, and every later action in the same session carries
 `after_web_content` (see the
 [model action journal](workspace-permissions.md#model-action-journal)).
 
+### Git worker
+
+The model's `workspace_git_read` tool
+([ADR-0133](adr/0133-read-git-history-for-the-model-in-a-confined-worker.md);
+[tool contract](workspace-permissions.md#model-git-read-tool-adr-0133)) reads
+repository history in a separate process, not in the desktop or CLI process.
+The reason is that a confined command can plant a junction or symbolic link at
+`.git/objects/<xx>` or `.git/refs/heads/<dir>`, or an `alternates` file, and an
+unconfined `gix` read would follow it with the operator's authority into
+another repository. The host starts the hidden `omgcode git-worker` subcommand
+through `spawn_confined_streaming` with:
+
+- no network, and on Linux the workspace folder read-only;
+- tree limits of 512 MiB of memory, 16 processes (Linux counts threads), and
+  20 seconds of CPU time, and a 30-second wall deadline, after which the tree
+  is stopped;
+- no disk limit: the spawn names no writable root for the disk monitor to
+  measure, although on Windows the read-write workspace grant still applies;
+- on Linux, the system library folders (`/usr`, `/lib`, `/lib64`, `/bin`) and
+  the program's folder read-only, and a delegated cgroup v2; without one the
+  call fails with `git_worker_unavailable` and nothing runs unconfined;
+- on Windows, the workspace's AppContainer with its read-write workspace grant
+  and an active grant that covers the program's folder, recorded with
+  `omgcode workspace container-grant <id> <folder> --access read-execute
+  --revision <n>`. The workspace grant is read-write, so the sandbox does not
+  make the workspace read-only there; the worker's code never writes.
+
+The host writes one JSON request of at most 8 KiB to the worker's standard
+input and reads one bounded JSON reply from its standard output. Both reject
+unknown fields. The reply is untrusted: the host parses it strictly and cleans
+its text again. A worker that exits badly, times out, or is cancelled is
+stopped. Either its tree is observed empty before the call returns, or cleanup
+is unconfirmed and the call fails with `git_worker_unavailable`, in which case
+processes may remain until the tree's drop fallback stops them. If the saved
+settings revision changes while the worker runs, a watcher that polls every
+50 ms stops the worker through the cancel path and the call is answered with
+`settings_changed`; a change recorded after the worker ended still withholds
+its output. Each read holds a lease, a locked file in `git-reads` under the
+run journal folder named by the revision that admitted it, and every settings
+command that waits for withdrawn runs also waits, until the same deadline, for
+leases admitted under an earlier revision, and fails as not stopped while one
+is held. A worker whose cleanup was unconfirmed holds its lease until the
+process exits. Inside the
+worker, the isolated `gix` open of ADR-0085 applies, only a plain `.git`
+folder or a linked worktree whose folders lie in the workspace is read,
+alternates and links at key Git entries are refused, and output text is
+sanitised. These checks are defence in depth; the sandbox is the boundary.
+
+Observed on Windows and on Linux (WSL, Ubuntu 24.04): with a junction or
+symbolic link planted at `.git/objects/<xx>` and `.git/refs/heads/<dir>` that
+led to another repository, an in-process read leaked that repository's commit
+and the confined worker did not. Untested: the worker's mid-run cancel,
+deadline, and resource-limit kill paths.
+
 ### Claude Code connection process
 
 Version 0.72.0 starts the operator's signed-in `claude` program as a model

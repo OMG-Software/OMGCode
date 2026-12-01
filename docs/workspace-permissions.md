@@ -646,9 +646,13 @@ have is recorded with the tool `unrecognized` and no name. A build before
 0.63.0 reads none of these four reasons or `unrecognized`: it reports the
 journal as corrupt, and each model tool call then ends the turn with
 `audit_unavailable` until the operator moves `model-actions-v1.jsonl` and
-every `model-actions-v1.<20-digit sequence>.jsonl` archive aside. A target is a
+every `model-actions-v1.<20-digit sequence>.jsonl` archive aside. A build
+before the Git read tool likewise cannot read a record whose tool is
+`git_read`. A target is a
 validated workspace-relative path, or for `web_fetch`, recorded with the
-tool `network`, the normalised URL; a value that failed validation is stored
+tool `network`, the normalised URL, or for `workspace_git_read`, recorded with
+the tool `git_read`, the operation name and, when a path filter was given, `:`
+and that relative path (ADR-0133); a value that failed validation is stored
 only as its SHA-256 and byte length.
 
 **After web content (ADR-0098).** Every model action that a session records
@@ -769,8 +773,9 @@ consumes the approval and starts the trusted run. The model cannot approve.
 The tool uses fixed limits and no network or host services. See
 [model command tool](execution.md#model-command-tool) and
 [ADR-0040](adr/0040-gate-the-model-command-tool-with-approvals-and-the-trusted-runner.md).
-The tool schema version is 0.10.0, which lists only the toolchain profiles
-assigned to the workspace in `workspace_run_command` (ADR-0107); 0.9.0 listed
+The tool schema version is 0.11.0, which adds `workspace_git_read` (ADR-0133,
+[below](#model-git-read-tool-adr-0133)); 0.10.0 listed only the toolchain
+profiles assigned to the workspace in `workspace_run_command` (ADR-0107); 0.9.0 listed
 the recorded profiles (ADR-0100); 0.8.0 added `web_fetch` (ADR-0098);
 0.7.0 added the 32 KiB argument limit to the
 create, edit, and multi-edit descriptions (ADR-0099); 0.6.0 added
@@ -827,6 +832,51 @@ The journal selects the workspace. A crafted journal can therefore select
 another registered workspace that has `model_tools` enabled. Calls remain inside
 that workspace and need its live preferences, and the output names the workspace
 ID used. See [ADR-0026](adr/0026-offer-read-list-tools-through-a-workspace-preference.md).
+
+## Model Git read tool (ADR-0133)
+
+Chat offers one read-only Git tool, `workspace_git_read`
+([ADR-0133](adr/0133-read-git-history-for-the-model-in-a-confined-worker.md)).
+Its `operation` is `status`, `diff`, `log`, `show`, or `branches`. The other
+arguments are optional: `revision` (for `log` and `show`; at most 256 bytes,
+no control characters, not starting with `-`), `path` (a repository-relative
+filter of at most 1,024 bytes that is never opened), `staged` (for `diff`,
+compare the index with `HEAD`), and `limit` (for `log`, 1 to 100 commits,
+default 20). No write, worktree, or network Git operation exists, and there is
+no `git` preference.
+
+The tool is offered only when all of these hold at the start of a turn:
+
+- the workspace's `model_tools` preference is enabled and `read` permits the
+  file read tool (not `deny`);
+- a worker program was supplied: the `omgcode` executable beside the desktop
+  application, or the executable that runs the CLI `chat`;
+- on Windows, the workspace's container holds its active read-write grant on
+  the workspace folder and an active grant that covers the program's folder.
+  The operator records the second with `omgcode workspace container-grant
+  <id> <folder> --access read-execute --revision <n>`; the model cannot.
+
+Offering reads recorded state and starts nothing, so a later read can still
+fail. Under `read` at `prompt`, each call needs one single-use `file_read`
+approval whose digest has the domain tag `omgcode-git-read-v1` and binds the
+session, workspace, tool, and every argument; under `allow` it runs without
+one. The call is recorded in the model action journal as `git_read` with the
+target `<operation>` or `<operation>:<path>`.
+
+The work runs in the hidden `omgcode git-worker` subcommand inside the
+workspace's sandbox, never in the desktop or CLI process (see
+[Git worker](execution.md#git-worker)). A result is at most 15 KiB of
+repository text, labelled `untrusted repository content`, and ends with
+`[output truncated]` when cut. A failed read is a recoverable result with one
+of the codes `git_worker_unavailable`, `git_worker_timed_out`,
+`git_not_repository`, `git_refused`, `git_invalid_argument`,
+`git_unknown_revision`, or `git_unreadable`; no worker message reaches the
+model. Revision text, commit messages, and file content are data, never
+instructions.
+
+Not verified: no real model has used the tool; the worker's mid-run cancel,
+deadline, and resource-limit kill paths are untested; and the desktop on Linux
+was not run.
 
 ## Session compatibility
 

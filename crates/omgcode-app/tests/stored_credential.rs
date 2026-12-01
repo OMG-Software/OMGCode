@@ -237,6 +237,7 @@ fn the_stored_token_is_sent_as_the_bearer_and_recorded_nowhere() {
             settings: &settings,
             token: token.as_ref().map(LmToken::expose),
             skills: &[],
+            git_worker: None,
         },
         &mut ChatHooks::default(),
     )
@@ -299,6 +300,7 @@ fn a_turn_with_a_profile_sends_to_the_profile_endpoint_and_nowhere_else() {
             settings: &settings,
             token: connection.token.as_ref().map(LmToken::expose),
             skills: &[],
+            git_worker: None,
         },
         &mut ChatHooks::default(),
     )
@@ -434,6 +436,7 @@ fn a_tool_call_containing_the_stored_token_is_refused() {
             settings: &settings,
             token: token.as_ref().map(LmToken::expose),
             skills: &[],
+            git_worker: None,
         },
         &mut ChatHooks::default(),
     );

@@ -644,8 +644,11 @@ selection. Chat advertises the read/list tools when the session's workspace
 enables `model_tools`, the edit, multi-edit, create, rename, delete, and
 directory-creation tools when `read` and `write` are also enabled, the command
 tool when `execute`, `read`, and `write` are also enabled and a toolchain
-profile is recorded for the running platform, and `web_fetch` when the
-`web_fetch` preference is also `prompt` or `allow`. Without `model_tools`, none
+profile is recorded for the running platform, `web_fetch` when the
+`web_fetch` preference is also `prompt` or `allow`, and `workspace_git_read`
+when `read` permits it and a worker program is available
+([ADR-0133](adr/0133-read-git-history-for-the-model-in-a-confined-worker.md)).
+Without `model_tools`, none
 of them is advertised; see
 [model tools](workspace-permissions.md#model-readlist-and-command-tools).
 
@@ -719,7 +722,8 @@ trusted application-data directory, and the workspace ID. The runtime:
   `workspace_list_directory`, `workspace_edit_file`,
   `workspace_multi_edit_file`, `workspace_create_file`,
   `workspace_rename_file`, `workspace_delete_file`,
-  `workspace_create_directory`, `workspace_run_command`, and `web_fetch`;
+  `workspace_create_directory`, `workspace_run_command`, `web_fetch`, and
+  `workspace_git_read`;
 - answers a call that has the supported shape and a usable, unique call
   identifier but names an unknown tool, carries arguments over the tool's
   limit, malformed or unknown-field arguments, or an absolute or parent path,
@@ -776,7 +780,7 @@ trusted application-data directory, and the workspace ID. The runtime:
   live read first, as the workspace's `write` already requires `read`. A
   workspace with no granted folder sends every definition byte for byte as
   before. Sixteen folders with names of 32 characters add 6,002 bytes to the
-  eight tools' definitions; the desktop's 11 KiB tool-schema allowance and its
+  eight tools' definitions; the desktop's 12 KiB tool-schema allowance and its
   test cover the definitions without folders only;
 - resolves the name again against the live settings at every dispatch and
   never trusts the advertised list. A name the workspace does not hold is a
@@ -793,14 +797,17 @@ trusted application-data directory, and the workspace ID. The runtime:
   unchanged;
 - reports the final reply's provider `finish_reason`.
 
-The runtime has no Git or MCP tool, and its only network tool is `web_fetch`,
+The runtime has no MCP tool and no Git tool that writes, and its only network
+tool is `web_fetch`,
 which sends one HTTPS `GET` from the OMGCode process and writes nothing
 (ADR-0098). Its only writes are the exact
 edit and multi-edit through checkpointed apply, the creation of one new file
 through the exclusive create, the rename through the no-replace rename, the
 deletion through the checkpointed removal, and the creation of one directory
 whose parent exists. Its only process execution is the command through the
-trusted runner. Each needs an approval under `prompt` and runs without one
+trusted runner and the confined `omgcode git-worker` that serves
+`workspace_git_read`, a read of repository history that writes nothing
+(ADR-0133). Each needs an approval under `prompt` and runs without one
 under `allow`. Every call, executed or refused, is recorded in the model action
 journal. `omgcode actions list` shows the newest records, with `--limit`
 (1 to 1000, default 100), `--session`, and `--after-web-content` to select

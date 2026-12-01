@@ -127,7 +127,18 @@ storage, and the workspace itself are refused. On Windows an edit or delete in
 a folder whose permissions name an untrusted principal is refused. No real
 model addressed a granted folder, and no native dialog was observed
 ([ADR-0118](docs/adr/0118-grant-a-workspace-access-to-folders-outside-it.md)).
-No other model network tool, and no Git or MCP tool, exists. Chat offers tools only for a
+No other model network tool and no MCP tool exists. A read-only
+`workspace_git_read` tool (`status`, `diff`, `log`, `show`, `branches`) runs in
+the hidden `omgcode git-worker`, never in the desktop process, in the
+workspace sandbox: no network, tree limits, a 30-second deadline, and the
+workspace read-only on Linux (writable through its grant on Windows, though
+the worker never writes). A settings change stops it, and the settings command
+waits for it. It returns bounded text labelled untrusted. It is offered when
+`model_tools` is on, `read` permits it, and a worker program is available; on
+Windows the container also needs a read-execute grant on the program's folder.
+No `git` preference, Git write, worktree, or network Git operation exists, and
+no real model used it
+([ADR-0133](docs/adr/0133-read-git-history-for-the-model-in-a-confined-worker.md)). Chat offers tools only for a
 workspace whose `model_tools` preference is enabled. A model write or command
 runs without a per-call approval when its effective state is `allow`.
 There are no other provider adapters than the OpenAI-compatible one and the

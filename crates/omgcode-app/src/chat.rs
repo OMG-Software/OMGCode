@@ -135,6 +135,12 @@ pub struct ChatTurnInput<'a> {
     /// untrusted text: it grants no permission and is never recorded in the
     /// session history, replayed, or compacted. Pass `&[]` for none.
     pub skills: &'a [SkillName],
+    /// The `omgcode` executable that serves the hidden `git-worker`
+    /// subcommand, which a tool-enabled turn runs `workspace_git_read` in
+    /// (ADR-0133). `None` leaves the tool out of the turn. Core still checks
+    /// the program and, on Windows, the recorded container grants before it
+    /// offers the tool; naming a program grants nothing.
+    pub git_worker: Option<&'a Path>,
 }
 
 /// One provisional event of a streamed model request (ADR-0049).
@@ -328,6 +334,8 @@ struct Turn<'a> {
     /// The workspace's `AGENTS.md`, sent with this turn's requests only
     /// (ADR-0125). Only a tool-enabled turn has one.
     project_instructions: Option<&'a ProjectInstructionsPrompt>,
+    /// The Git worker program of a tool-enabled turn (ADR-0133).
+    git_worker: Option<&'a Path>,
 }
 
 /// Run one chat turn, building the clients from the settings first.
@@ -386,6 +394,7 @@ pub fn run_chat_turn_with_clients(
         cancel: &cancel,
         skills: &[],
         project_instructions: None,
+        git_worker: input.git_worker,
     };
     if journal.snapshot().archived {
         return Err(AppError::new(

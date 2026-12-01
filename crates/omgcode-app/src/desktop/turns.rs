@@ -496,6 +496,7 @@ fn execute(inner: &Inner, job: &TurnJob) -> Result<ChatOutcome, DesktopError> {
             settings: &job.settings,
             token,
             skills: &job.skills,
+            git_worker: inner.claude_code.relay.as_deref(),
         },
         &job.clients,
         &mut hooks,

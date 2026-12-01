@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::json;
 use thiserror::Error;
 
+use super::git_tool;
 use super::granted_folder;
 use super::{
     PreparedEdit, ReadRequest, TextEdit, ToolArguments, ToolCall, ToolName, artifact,
@@ -27,6 +28,7 @@ use crate::control::{
 };
 use crate::file_audit::FileAuditError;
 use crate::files::FileError;
+use crate::git_read::GitReadRequest;
 use crate::replacement::CheckpointError;
 use crate::web_fetch::FetchUrl;
 
@@ -189,7 +191,11 @@ pub fn review_approval(
     let tools: &[ToolName] = match approval.operation {
         ApprovalOperation::Command => &[ToolName::Command],
         ApprovalOperation::FileWrite => &FILE_WRITE_TOOLS,
-        ApprovalOperation::FileRead => &[ToolName::ReadFile, ToolName::ListDirectory],
+        ApprovalOperation::FileRead => &[
+            ToolName::ReadFile,
+            ToolName::ListDirectory,
+            ToolName::GitRead,
+        ],
         ApprovalOperation::Network => &[ToolName::WebFetch],
         ApprovalOperation::GitPush => {
             return Ok(ApprovalReview::NotFound);
@@ -289,17 +295,34 @@ fn review_command<'a>(
     None
 }
 
-/// Find the newest read or list candidate that reproduces the approval's
-/// digest. The digest binds only the session, scope, tool, normalized path,
-/// limit, and offset, so no file is read during review. A candidate that names
-/// a granted folder is reviewed in that folder's scope, which the workspace
-/// must hold now (ADR-0118).
+/// Find the newest read, list, or Git read candidate that reproduces the
+/// approval's digest. The digest binds only the session, scope, tool,
+/// normalized path, limit, and offset, so no file is read during review. A
+/// candidate that names a granted folder is reviewed in that folder's scope,
+/// which the workspace must hold now (ADR-0118). A Git read binds the session,
+/// workspace, and every argument, and nothing is read or started
+/// (ADR-0133).
 fn review_file_read<'a>(
     control: &ControlStore,
     approval: &ApprovalStatus,
     candidates: impl Iterator<Item = &'a ReviewCandidate<'a>>,
 ) -> Option<ReviewedRequest> {
     for candidate in candidates {
+        if let Some(call) = parse_candidate(candidate, ToolName::GitRead) {
+            let ToolArguments::GitRead { request } = &call.arguments else {
+                continue;
+            };
+            if git_tool::digest(approval.session_id, approval.workspace_id, request)
+                == approval.request_sha256
+            {
+                return Some(ReviewedRequest {
+                    tool: ToolName::GitRead.as_str().to_owned(),
+                    fields: git_read_fields(request),
+                    allow_host: None,
+                });
+            }
+            continue;
+        }
         let Some(call) = parse_candidate(candidate, ToolName::ReadFile)
             .or_else(|| parse_candidate(candidate, ToolName::ListDirectory))
         else {
@@ -801,6 +824,27 @@ fn delete_fields(path: &str, current: &crate::replacement::RecordedArtifact) -> 
         single("Size", format!("{} bytes", current.bytes)),
         single("SHA-256", current.sha256.clone()),
     ]
+}
+
+/// The labelled fields of a Git read: only the arguments the call gave.
+fn git_read_fields(request: &GitReadRequest) -> Vec<ReviewField> {
+    let mut fields = vec![single(
+        "Operation",
+        git_tool::operation_name(request.operation).to_owned(),
+    )];
+    if let Some(revision) = &request.revision {
+        fields.push(single("Revision", display_safe_line(revision)));
+    }
+    if let Some(path) = &request.path {
+        fields.push(single("Path", display_safe_line(path)));
+    }
+    if request.staged {
+        fields.push(single("Staged", yes_no(true)));
+    }
+    if let Some(limit) = request.limit {
+        fields.push(single("Limit", limit.to_string()));
+    }
+    fields
 }
 
 fn read_fields(read: &ReadRequest) -> Vec<ReviewField> {

@@ -103,6 +103,7 @@ fn turn(
             settings,
             token: None,
             skills,
+            git_worker: None,
         },
         &mut ChatHooks::default(),
     )

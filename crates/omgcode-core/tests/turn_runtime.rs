@@ -3453,7 +3453,7 @@ fn an_older_schema_session_replays_and_accepts_a_new_turn(version: &str, tools: 
         .map(|event| event["payload"]["manifest"]["tool_schema_version"].clone())
         .collect();
     assert_eq!(versions, [json!(version), json!(TOOL_SCHEMA_VERSION)]);
-    assert_eq!(TOOL_SCHEMA_VERSION, "0.10.0");
+    assert_eq!(TOOL_SCHEMA_VERSION, "0.11.0");
 }
 
 /// A session whose earlier turn advertised tool schema 0.2.0 still replays and

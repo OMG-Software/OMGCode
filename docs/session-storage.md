@@ -124,7 +124,9 @@ manifest may list ten tool names, with tool schema `0.8.0`; a build before
 0.64.0 refuses a journal whose manifest lists ten. Since 0.65.0 the schema is
 `0.9.0`, whose command tool lists the recorded toolchain profiles
 (ADR-0100); the manifest still records only tool names, and earlier versions
-replay unchanged.
+replay unchanged. Since the Git read tool (ADR-0133) the schema is `0.11.0` and
+a manifest may list twelve tool names; an older build refuses a manifest that
+lists more than ten.
 
 The version-2 `request.manifest` payload adds optional `tool_schema_version` and
 `tools` fields. They are present together only when the request advertised
