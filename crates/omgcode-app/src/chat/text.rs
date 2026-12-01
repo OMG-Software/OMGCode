@@ -6,7 +6,9 @@
 
 use omgcode_core::prompt::{self, ConversationMessage, ConversationRole};
 use omgcode_core::provider::ProviderError;
-use omgcode_core::session::{MessageRole, RequestManifest, SessionError, SessionJournal};
+use omgcode_core::session::{
+    MAX_REPLY_BYTES, MessageRole, RequestManifest, SessionError, SessionJournal,
+};
 use omgcode_core::turn::replay_active;
 
 use super::output::TextTurnOutput;
@@ -18,9 +20,6 @@ use crate::context::{ContextMeter, explain_context_limit};
 use crate::error::{AppError, ErrorKind};
 use crate::model_client::ModelClient;
 use crate::secrets::redact_known_secret;
-
-/// Largest assistant text kept resumable within the journal and prompt limits.
-const MAX_REPLY_BYTES: usize = 16 * 1024;
 
 /// Run one text-only turn. Deterministic failures return before the turn starts;
 /// uncertain storage state after a failed write is preserved, not overwritten.
@@ -115,17 +114,18 @@ pub(super) fn run(
     };
     reply.content = redact_known_secret(&reply.content, token);
     // Keep every accepted reply resumable within the journal and prompt limits.
-    // The wire response limit also covers protocol metadata, so it is larger.
+    // A reply over one message is recorded as consecutive parts (ADR-0131); the
+    // wire response limit also covers protocol metadata, so it is larger.
     if reply.content.len() > MAX_REPLY_BYTES {
         journal
             .fail_turn(request_id, "response_too_large")
             .map_err(AppError::session)?;
         return Err(AppError::new(
             ErrorKind::Provider,
-            "Assistant text exceeds the 16 KiB session message limit",
+            "Assistant text exceeds the 2 MiB stored reply limit",
         ));
     }
-    if let Err(error) = journal.record_message(MessageRole::Assistant, &reply.content) {
+    if let Err(error) = journal.record_assistant_reply(&reply.content) {
         if matches!(
             error,
             SessionError::LimitReached | SessionError::InvalidValue(_)

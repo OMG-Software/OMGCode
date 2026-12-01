@@ -6,6 +6,14 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- An assistant reply longer than 16 KiB is recorded whole, as consecutive
+  assistant messages of at most 16 KiB, instead of failing the turn with
+  `response_too_large` and losing the reply (ADR-0131). It matters now that the
+  default output reserve is 256,000 tokens. A reply may hold 2 MiB in all; a
+  longer one still fails the turn and records none of it. The journal format, the
+  prompt, and compaction are unchanged, and an earlier build opens such a journal.
+  The `main` window shows the parts as one reply. No real model produced a long
+  reply.
 - Returning to a session whose turn is running shows the transcript from
   before the turn and the live preview, with a notice, instead of the
   "Another process is writing this session" panel. Opening a session now

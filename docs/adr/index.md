@@ -145,3 +145,4 @@ meaningful alternative does not need an ADR.
 | [0128: Show a private data folder failure in a red banner with a repair button](0128-show-a-private-data-folder-failure-in-a-red-banner-with-a-repair-button.md) | Accepted | 2026-11-30 |
 | [0129: Raise the chat budget defaults and start new workspaces with model tools on](0129-raise-the-chat-budget-defaults-and-start-new-workspaces-with-model-tools-on.md) | Accepted | 2026-12-01 |
 | [0130: Return to a running session and start a session from a workspace row](0130-return-to-a-running-session-and-start-a-session-from-a-workspace-row.md) | Accepted | 2026-12-01 |
+| [0131: Record a long assistant reply as consecutive messages](0131-record-a-long-assistant-reply-as-consecutive-messages.md) | Accepted | 2026-12-01 |

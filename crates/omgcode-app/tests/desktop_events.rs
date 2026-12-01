@@ -295,7 +295,7 @@ fn a_token_split_across_pieces_never_reaches_a_subscriber() {
 }
 
 #[test]
-fn a_reply_over_the_preview_bound_is_cut_once_and_the_turn_ends_by_the_message_rule() {
+fn a_reply_over_the_preview_bound_is_cut_once_and_is_still_recorded_whole_as_parts() {
     // Given a reply of 20,000 bytes, streamed in 1,000-byte pieces.
     let pieces: Vec<String> = (0..20).map(|_| "a".repeat(1000)).collect();
     let borrowed: Vec<&str> = pieces.iter().map(String::as_str).collect();
@@ -328,11 +328,66 @@ fn a_reply_over_the_preview_bound_is_cut_once_and_the_turn_ends_by_the_message_r
         &seen[cut + 1..]
     );
 
-    // And the turn ends as the 16 KiB session message rule says.
+    // And the turn completes: the preview is provisional, and the journal holds the whole
+    // reply as two consecutive assistant messages that join to it (ADR-0131).
+    let done = status(&started.service, session);
+    assert_eq!(done.state, ChatState::Completed, "{:?}", done.error);
+    let page = started
+        .service
+        .session_transcript(wire(
+            json!({"session_id": session, "after_seq": null, "limit": 200}),
+        ))
+        .expect("transcript");
+    let replies: Vec<String> = page
+        .entries
+        .iter()
+        .map(|entry| serde_json::to_value(entry).expect("entry"))
+        .filter(|value| value["kind"] == "message" && value["role"] == "assistant")
+        .map(|value| value["text"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    assert_eq!(replies[0].len(), 16 * 1024);
+    assert_eq!(replies.concat(), "a".repeat(20_000));
+    assert_eq!(started.server.finish(), 1);
+}
+
+#[test]
+fn a_streamed_reply_over_the_stored_reply_limit_fails_the_turn_and_records_none_of_it() {
+    // Given a streamed reply of 2 MiB and a kilobyte, which the 8 MiB stream bound still allows.
+    let pieces: Vec<String> = (0..2049).map(|_| "b".repeat(1024)).collect();
+    let borrowed: Vec<&str> = pieces.iter().map(String::as_str).collect();
+    let started = started(
+        text_only(),
+        vec![Step::stream(sse_text(&borrowed))],
+        no_token,
+        true,
+    );
+    let session = new_session(&started);
+    let log = subscribe(&started.service);
+
+    // When the turn runs.
+    send(&started, session, "huge");
+    wait_events(&log, has_finished);
+
+    // Then the turn fails with the stored-reply limit and no part of the reply is recorded.
     let done = status(&started.service, session);
     assert_eq!(done.state, ChatState::Failed);
     let error = done.error.expect("an error");
-    assert!(error.message().contains("16 KiB"), "{}", error.message());
+    assert!(error.message().contains("2 MiB"), "{}", error.message());
+    let page = started
+        .service
+        .session_transcript(wire(
+            json!({"session_id": session, "after_seq": null, "limit": 200}),
+        ))
+        .expect("transcript");
+    assert!(
+        !page
+            .entries
+            .iter()
+            .map(|entry| serde_json::to_value(entry).expect("entry"))
+            .any(|value| value["kind"] == "message" && value["role"] == "assistant"),
+        "no assistant message is recorded"
+    );
     assert_eq!(started.server.finish(), 1);
 }
 

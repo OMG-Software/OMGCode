@@ -1152,8 +1152,10 @@ untouched controls take the returned values.
   preview was cut off. It keeps
   previews for up to 4 sessions it is not tracking, each bounded at 64 KiB of
   UTF-16 code units. The preview is provisional: a later failure discards it,
-  and a reply over the 16 KiB session message limit is shown in part and then
-  fails as before. The journal never holds preview text. `finished` is sent by
+  and a reply over 16 KiB is shown in part, then recorded whole as consecutive
+  assistant messages that the transcript joins into one reply card, up to 2 MiB;
+  a longer reply fails the turn and records none of it (ADR-0131). The journal
+  never holds preview text. `finished` is sent by
   a guard after the result is recorded, and a panicked turn is recorded as
   failed first, so `chat_status` read after `finished` never reports
   `running`. With `--stream off` no preview exists, and `finished` is still

@@ -47,8 +47,9 @@ use crate::prompt::{
 use crate::provider::Usage;
 use crate::replacement::{CheckpointError, RecordedArtifact};
 use crate::session::{
-    MAX_MESSAGE_BYTES, ManifestProjectInstructions, ManifestSkill, MessageRole, NativePath,
-    RecordedMessage, RequestManifest, SessionError, SessionJournal, ToolOutcome, sha256_hex,
+    MAX_MESSAGE_BYTES, MAX_REPLY_BYTES, ManifestProjectInstructions, ManifestSkill, MessageRole,
+    NativePath, RecordedMessage, RequestManifest, SessionError, SessionJournal, ToolOutcome,
+    sha256_hex,
 };
 use crate::web_fetch::{
     DEFAULT_RESULT_BYTES, FetchError, FetchUrl, HttpsFetcher, MAX_RESULT_BYTES, MAX_TEXT_BYTES,
@@ -1949,18 +1950,15 @@ impl<'a> TurnRuntime<'a> {
             if let Err(error) = self.check_checkpoints(deadline) {
                 return Err(self.abort_for(request_id, error));
             }
-            if reply.content.len() > MAX_MESSAGE_BYTES {
-                let error = TurnError::Session(SessionError::InvalidValue(
-                    "assistant reply exceeds 16 KiB",
-                ));
+            if reply.content.len() > MAX_REPLY_BYTES {
+                let error =
+                    TurnError::Session(SessionError::InvalidValue("assistant reply exceeds 2 MiB"));
                 return Err(self.abort(request_id, "response_too_large", error));
             }
 
             if reply.tool_calls.is_empty() {
-                if let Err(error) = self
-                    .journal
-                    .record_message(MessageRole::Assistant, &reply.content)
-                {
+                // A reply over one message is recorded as consecutive parts (ADR-0131).
+                if let Err(error) = self.journal.record_assistant_reply(&reply.content) {
                     return Err(self.abort(request_id, "persistence", error.into()));
                 }
                 if let Err(error) = self.journal.complete_turn(request_id) {

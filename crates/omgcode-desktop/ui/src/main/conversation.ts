@@ -28,7 +28,13 @@ import {
   TRANSCRIPT_PAGE_SIZE,
 } from "./model";
 import type { ModelBox } from "./model_box";
-import { createLiveEntry, entryContexts, type LiveEntry, renderEntries } from "./transcript";
+import {
+  createLiveEntry,
+  entryContexts,
+  joinReplyParts,
+  type LiveEntry,
+  renderEntries,
+} from "./transcript";
 
 const MAX_PAGES_PER_LOAD = 50;
 const SCROLL_END_SLACK_PX = 8;
@@ -287,8 +293,10 @@ export function createConversation(deps: ConversationDeps): Conversation {
       if (entries.length === 0) {
         nodes.push(el("p", { class: "muted", text: "This session has no entries yet." }));
       }
-      const contexts = entryContexts(entries);
-      nodes.push(...renderEntries(entries, contexts));
+      // A long reply is stored as several consecutive messages; show it as one (ADR-0131).
+      const shown = joinReplyParts(entries);
+      const contexts = entryContexts(shown);
+      nodes.push(...renderEntries(shown, contexts));
       lastTurnModel = contexts[contexts.length - 1]?.model ?? null;
       if (nextAfter !== null) {
         nodes.push(button("Load more", () => void loadMore(), { class: "load-more" }));
@@ -372,9 +380,16 @@ export function createConversation(deps: ConversationDeps): Conversation {
   }
 
   function scrollToSeq(seq: number): void {
-    const target = Array.from(transcript.querySelectorAll<HTMLElement>("[data-seq]")).find(
-      (node) => node.dataset.seq === String(seq),
-    );
+    const marked = Array.from(transcript.querySelectorAll<HTMLElement>("[data-seq]"));
+    // A hit on a later part of a long reply has no card of its own: the joined reply carries its
+    // first part's `seq`, so the nearest earlier assistant card is the one that holds it.
+    const target =
+      marked.find((node) => node.dataset.seq === String(seq)) ??
+      marked
+        .filter(
+          (node) => node.classList.contains("bubble-assistant") && Number(node.dataset.seq) < seq,
+        )
+        .pop();
     if (target !== undefined) {
       // A hit inside a collapsed tool card would scroll to nothing, so open the cards around it,
       // and the hit itself when it is a call's card.

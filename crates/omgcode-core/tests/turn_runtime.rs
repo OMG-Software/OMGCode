@@ -11,7 +11,7 @@ use omgcode_core::policy::{Access, PermissionSet, WorkspaceId, WriteTool};
 use omgcode_core::prompt::{
     self, BASE_PROMPT, BASE_PROMPT_VERSION, ModelMessage, ModelRole, PromptError, SkillPrompt,
 };
-use omgcode_core::session::{MessageRole, RequestManifest, SessionJournal};
+use omgcode_core::session::{MAX_REPLY_BYTES, MessageRole, RequestManifest, SessionJournal};
 use omgcode_core::skills::SkillName;
 use omgcode_core::turn::{
     ApprovalWaitSlot, AwaitedCall, CancelToken, MAX_EDIT_FILE_BYTES, MIN_TOOL_RESULT_BYTES,
@@ -1047,6 +1047,65 @@ fn allowed_read_and_list_produce_durable_source_labelled_results() {
             "workspace_create_directory"
         ])
     );
+}
+
+#[test]
+fn a_final_reply_over_one_message_is_recorded_whole_as_consecutive_parts() {
+    let mut fixture = Fixture::new();
+    let reply = "\u{20ac}0123456789\n".repeat(8_000);
+    assert!(reply.len() > 16 * 1024 * 5);
+    let mut model = ScriptedModel::new(vec![
+        tool_reply(vec![call(
+            "list-1",
+            "workspace_list_directory",
+            json!({"path": ""}),
+        )]),
+        text_reply(&reply),
+    ]);
+
+    let report = fixture
+        .run(&mut model, TurnLimits::default())
+        .expect("a long reply completes the turn");
+
+    assert_eq!(report.reply, reply);
+    let parts: Vec<String> = fixture
+        .snapshot()
+        .messages
+        .iter()
+        .filter(|message| message.role == MessageRole::Assistant)
+        .map(|message| message.text.clone())
+        .collect();
+    assert!(parts.len() > 5, "the reply was not split: {}", parts.len());
+    assert!(parts.iter().all(|part| part.len() <= 16 * 1024));
+    assert_eq!(parts.concat(), reply);
+    // The open journal holds a mandatory lock on Windows, so close it before reading the file.
+    fixture.close_journal();
+    assert_eq!(
+        fixture.session_events().last().expect("terminal event")["type"],
+        "turn.completed"
+    );
+}
+
+#[test]
+fn a_final_reply_over_the_stored_reply_limit_fails_the_turn_and_records_none_of_it() {
+    let mut fixture = Fixture::new();
+    let mut model = ScriptedModel::new(vec![text_reply(&"x".repeat(MAX_REPLY_BYTES + 1))]);
+
+    let result = fixture.run(&mut model, TurnLimits::default());
+
+    assert!(result.is_err(), "an oversized reply must not complete");
+    assert!(
+        !fixture
+            .snapshot()
+            .messages
+            .iter()
+            .any(|message| message.role == MessageRole::Assistant)
+    );
+    fixture.close_journal();
+    let events = fixture.session_events();
+    let failure = events.last().expect("terminal event");
+    assert_eq!(failure["type"], "turn.failed");
+    assert_eq!(failure["payload"]["code"], "response_too_large");
 }
 
 #[test]
