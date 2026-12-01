@@ -110,10 +110,30 @@ fn cli_command(program: &Path) -> Command {
     Command::new(program)
 }
 
-/// The worker's own answer to the same log read, for a failure message: a
-/// tool result carries only a code, never the worker's text. On Linux this
-/// process is outside a delegated cgroup, so the worker is unavailable here.
+/// The worker's own answer to the same log read, and an unconfined read in
+/// this process, for a failure message: a tool result carries only a code,
+/// never the worker's text. On Linux this process is outside a delegated
+/// cgroup, so the worker is unavailable here.
 fn direct_log(scene: &Scene, program: &Path) -> String {
+    let request = GitReadRequest::new(GitReadOperation::Log);
+    let here = omgcode_core::git_read::read_repository(
+        &scene.workspace,
+        &scene.workspace,
+        &request,
+        DIRECT_BYTES,
+        &AtomicBool::new(false),
+    )
+    .map(|_| "a successful read");
+    format!(
+        "{} (unconfined in this process: {here:?})",
+        confined_log(scene, program, &request)
+    )
+}
+
+/// The byte limit of a direct read, inside the worker protocol's range.
+const DIRECT_BYTES: usize = 15 * 1024;
+
+fn confined_log(scene: &Scene, program: &Path, request: &GitReadRequest) -> String {
     // Opening the store takes a lock a spawned child must not inherit.
     let scope = spawn_gate::without_child_spawns(|| {
         let control = match ControlStore::open_existing(&scene.data) {
@@ -128,15 +148,13 @@ fn direct_log(scene: &Scene, program: &Path) -> String {
         GitWorkerScope::capture(&control, id, program).map_err(|error| format!("{error:?}"))
     });
     match scope {
-        Ok(scope) => match git_worker::read_in_worker(
-            &scope,
-            &GitReadRequest::new(GitReadOperation::Log),
-            16 * 1024,
-            &AtomicBool::new(false),
-        ) {
-            Ok(_) => "a successful read".to_owned(),
-            Err(error) => format!("{error:?}"),
-        },
+        Ok(scope) => {
+            match git_worker::read_in_worker(&scope, request, DIRECT_BYTES, &AtomicBool::new(false))
+            {
+                Ok(_) => "a successful read".to_owned(),
+                Err(error) => format!("{error:?}"),
+            }
+        }
         Err(error) => error,
     }
 }
