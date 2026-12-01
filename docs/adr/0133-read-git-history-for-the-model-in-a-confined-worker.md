@@ -102,7 +102,12 @@ require Git workers to run in confinement with controlled configuration.
 5. **Same isolation inside the worker.** The worker opens the repository with
    ADR-0085's isolated options and section filter, now shared by
    `git_status` and the worker through one `git_open` module, so no filter,
-   diff driver, `core.fsmonitor`, or hook is known to it. It accepts only a
+   diff driver, `core.fsmonitor`, or hook is known to it. The options also
+   enforce reduced trust, so no ownership or `safe.directory` check runs.
+   On the Windows CI runner, whose elevated process makes folders owned by
+   the Administrators group, a confined read failed with `git_unreadable`;
+   the presumed cause is that check's token membership query inside the
+   container. It accepts only a
    plain `.git` folder or a linked worktree whose Git folder and common folder
    both lie inside the workspace. It refuses any repository that has an
    `objects/info/alternates` file, because `gix` 0.91 cannot turn alternates
