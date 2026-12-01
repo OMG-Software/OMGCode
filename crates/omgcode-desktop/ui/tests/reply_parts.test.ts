@@ -8,6 +8,7 @@ import {
   mainHandlers,
   mountRoot,
   page,
+  rejection,
   session,
   settle,
   tree,
@@ -134,12 +135,17 @@ describe("a stored reply at a page boundary", () => {
   });
 
   /** One entry a page: a user message, or a reply part at each seq in `replySeqs`. */
-  async function open(replySeqs: number[], last: number): Promise<void> {
+  async function open(replySeqs: number[], last: number, failOnceAt?: number): Promise<void> {
+    let failed = false;
     installFakeIpc(
       mainHandlers({
         session_tree: () => tree([{ id: "g1", folder: "C:\\work", sessions: [stored] }]),
         session_transcript: (args) => {
           const seq = Number(args.after_seq ?? 0) + 1;
+          if (seq === failOnceAt && !failed) {
+            failed = true;
+            return rejection("busy", "The session is in use.");
+          }
           const entry = replySeqs.includes(seq)
             ? assistantPart(seq, `part${seq} `)
             : userMessage(seq, `q${seq}`);
@@ -180,6 +186,25 @@ describe("a stored reply at a page boundary", () => {
 
     const cards = replyCards();
     expect(cards).toHaveLength(1);
+    expect(cards[0]).toContain("part51 part52");
+    expect(root.querySelector(".load-more")).toBeNull();
+  });
+
+  it("changes nothing when a follow-up page fails, so Load more does not repeat entries", async () => {
+    // Page 51 reads, then page 52 fails once; the second Load more must start again at page 51.
+    await open([51, 52], 53, 52);
+    (root.querySelector(".load-more") as HTMLButtonElement).click();
+    await settle(20);
+
+    expect(replyCards()).toHaveLength(0);
+    expect(root.querySelector(".load-more")).not.toBeNull();
+
+    (root.querySelector(".load-more") as HTMLButtonElement).click();
+    await settle(20);
+
+    const cards = replyCards();
+    expect(cards).toHaveLength(1);
+    expect((cards[0] ?? "").split("part51").length - 1).toBe(1);
     expect(cards[0]).toContain("part51 part52");
     expect(root.querySelector(".load-more")).toBeNull();
   });

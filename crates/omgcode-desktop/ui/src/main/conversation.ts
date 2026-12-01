@@ -536,11 +536,13 @@ export function createConversation(deps: ConversationDeps): Conversation {
       if (token !== loadToken) {
         return;
       }
-      entries = entries.concat(page.entries);
+      // The pages are gathered apart and committed with the paging state in one step, so a fetch
+      // that fails part-way changes nothing and the next Load more reads from the same place.
+      let gathered = entries.concat(page.entries);
       // Do not stop inside a stored reply: read on to its end, within a few extra pages.
       for (
         let extra = 0;
-        extra < REPLY_TAIL_PAGES && page.next_after_seq !== null && endsInReplyPart(entries);
+        extra < REPLY_TAIL_PAGES && page.next_after_seq !== null && endsInReplyPart(gathered);
         extra += 1
       ) {
         page = await api.sessionTranscript(
@@ -551,8 +553,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
         if (token !== loadToken) {
           return;
         }
-        entries = entries.concat(page.entries);
+        gathered = gathered.concat(page.entries);
       }
+      entries = gathered;
       nextAfter = page.next_after_seq;
       incompleteTail = page.incomplete_tail;
       session = page.session;
