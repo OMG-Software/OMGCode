@@ -4,9 +4,16 @@ use time::OffsetDateTime;
 
 /// A text buffer that stops accepting text at a byte limit, always on a
 /// character boundary.
+///
+/// Two states are kept apart: `full`, set when the byte limit cut the text,
+/// after which nothing more is appended; and `truncated`, set by either a
+/// full buffer or an entry limit the reader applied, which only marks the
+/// result incomplete. An entry limit in one section does not stop the next
+/// section.
 pub(super) struct Output {
     text: String,
     limit: usize,
+    full: bool,
     truncated: bool,
 }
 
@@ -15,14 +22,16 @@ impl Output {
         Self {
             text: String::new(),
             limit,
+            full: false,
             truncated: false,
         }
     }
 
-    /// Append `text`. Returns `false`, with the output marked truncated, when
-    /// the limit is reached, so a caller can stop producing more.
+    /// Append `text`. Returns `false`, with the output marked full and
+    /// truncated, when the byte limit is reached, so a caller can stop
+    /// producing more.
     pub(super) fn push(&mut self, text: &str) -> bool {
-        if self.truncated {
+        if self.full {
             return false;
         }
         let room = self.limit.saturating_sub(self.text.len());
@@ -37,12 +46,14 @@ impl Output {
         if let Some(head) = text.get(..cut) {
             self.text.push_str(head);
         }
+        self.full = true;
         self.truncated = true;
         false
     }
 
     /// Mark the output as incomplete without adding text, for a bound the
-    /// reader applied itself.
+    /// reader applied itself. Later text is still appended while there is
+    /// room.
     pub(super) fn mark_truncated(&mut self) {
         self.truncated = true;
     }

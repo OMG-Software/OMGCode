@@ -20,9 +20,13 @@ use omgcode_core::git_worker::{self, GitWorkerError, GitWorkerScope};
 use omgcode_core::policy::WorkspaceId;
 
 use support::run_scene::Scene;
-use support::spawn_gate;
+use support::{run_with_deadline, spawn_gate};
 
 const SIGNATURE: &str = "Test <test@example.invalid> 1700000000 +0000";
+/// The longest a helper process or a delegated inner run may take. The
+/// worker's own deadline is 30 seconds, so this leaves room for a scope to
+/// start and the case to set up.
+const SUBPROCESS_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
 const MAX_BYTES: usize = 15 * 1024;
 
 /// The cases share one process, so each holds this for its whole body: a
@@ -66,14 +70,14 @@ fn link_directory(link: &Path, target: &Path) {
     std::os::unix::fs::symlink(target, link).expect("symbolic link");
     #[cfg(windows)]
     {
-        let status = std::process::Command::new("cmd")
+        let mut command = std::process::Command::new("cmd");
+        command
             .args(["/d", "/c", "mklink", "/J"])
             .arg(link)
-            .arg(target)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .expect("mklink");
-        assert!(status.success(), "mklink /J failed");
+            .arg(target);
+        let result = run_with_deadline(command, SUBPROCESS_DEADLINE).expect("mklink");
+        assert!(!result.timed_out, "mklink /J did not finish");
+        assert!(result.output.status.success(), "mklink /J failed");
     }
 }
 
@@ -134,7 +138,8 @@ const DELEGATED_ENV: &str = "OMGCODE_DELEGATED_TEST";
 fn in_scope(test: &str, body: impl FnOnce()) {
     #[cfg(target_os = "linux")]
     if std::env::var_os(DELEGATED_ENV).is_none() {
-        let started = std::process::Command::new("systemd-run")
+        let mut command = std::process::Command::new("systemd-run");
+        command
             .args([
                 "--user",
                 "--scope",
@@ -146,10 +151,23 @@ fn in_scope(test: &str, body: impl FnOnce()) {
             ])
             .arg(std::env::current_exe().expect("test executable"))
             .args(["--exact", test, "--nocapture", "--test-threads=1", "-q"])
-            .env(DELEGATED_ENV, "1")
-            .status();
-        match started {
-            Ok(status) => assert!(status.success(), "{test} failed in its delegated scope"),
+            .env(DELEGATED_ENV, "1");
+        // The inner run is bounded as a whole: a stalled scope start or a
+        // case that stalls before the worker's own deadline applies is
+        // terminated and fails the test.
+        match run_with_deadline(command, SUBPROCESS_DEADLINE) {
+            Ok(result) => {
+                let stdout = String::from_utf8_lossy(&result.output.stdout);
+                let stderr = String::from_utf8_lossy(&result.output.stderr);
+                assert!(
+                    !result.timed_out,
+                    "{test} did not finish in its delegated scope\n{stdout}\n{stderr}"
+                );
+                assert!(
+                    result.output.status.success(),
+                    "{test} failed in its delegated scope\n{stdout}\n{stderr}"
+                );
+            }
             Err(error) if std::env::var_os("CI").is_none() => {
                 eprintln!("skipped {test}: systemd-run is unavailable ({error})");
             }

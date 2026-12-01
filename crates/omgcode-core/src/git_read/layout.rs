@@ -81,9 +81,30 @@ fn canonical(path: &Path) -> Result<PathBuf, GitReadError> {
 }
 
 /// Read a pointer file of at most [`POINTER_LIMIT`] bytes.
+///
+/// On Unix the file is opened non-blocking, so a FIFO or device planted at
+/// the path cannot hold the open, and the opened handle must be a regular
+/// file before any byte is read.
 pub(super) fn read_pointer(path: &Path) -> Result<String, GitReadError> {
-    let file = fs::File::open(path)
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(path)
         .map_err(|_| GitReadError::Unreadable("a Git pointer file cannot be read"))?;
+    let is_file = file
+        .metadata()
+        .map_err(|_| GitReadError::Unreadable("a Git pointer file cannot be read"))?
+        .is_file();
+    if !is_file {
+        return Err(GitReadError::Refused(
+            "a Git pointer file is not a regular file",
+        ));
+    }
     let mut bytes = Vec::new();
     file.take(POINTER_LIMIT.saturating_add(1))
         .read_to_end(&mut bytes)
@@ -134,6 +155,10 @@ fn classify(root: &Path, boundary: &Path) -> Result<Layout, GitReadError> {
                 "the .git folder names a common folder",
             ));
         }
+        // `gix` reads HEAD and the configuration while it opens, so the
+        // links are refused before the open as well as after it.
+        refuse_links(&dot_git, &PLAIN_ENTRIES)?;
+        refuse_links(&dot_git, &COMMON_ENTRIES)?;
         return Ok(Layout::Plain);
     }
     if !metadata.is_file() {
@@ -152,6 +177,8 @@ fn classify(root: &Path, boundary: &Path) -> Result<Layout, GitReadError> {
     inside(&git_dir, boundary)?;
     let common = resolve(&git_dir, &read_pointer(&git_dir.join("commondir"))?)?;
     inside(&common, boundary)?;
+    refuse_links(&git_dir, &PLAIN_ENTRIES)?;
+    refuse_links(&common, &COMMON_ENTRIES)?;
     Ok(Layout::Linked)
 }
 

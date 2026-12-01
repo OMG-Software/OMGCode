@@ -14,11 +14,11 @@ use super::output::{Output, clean, clean_line, date, timestamp};
 use super::{Context, DEFAULT_LOG_LIMIT, GitReadError, GitReadRequest};
 
 /// The most local branches listed.
-const MAX_BRANCHES: usize = 200;
+pub(super) const MAX_BRANCHES: usize = 200;
 /// The most branch references read before the list is cut.
 const MAX_BRANCH_REFERENCES: usize = 10_000;
 /// The most linked worktrees listed.
-const MAX_WORKTREES: usize = 200;
+pub(super) const MAX_WORKTREES: usize = 200;
 /// The hexadecimal length of an abbreviated object id.
 const SHORT_ID: usize = 12;
 
@@ -225,8 +225,12 @@ fn linked_worktrees(context: &Context<'_>, out: &mut Output) -> Result<(), GitRe
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(_) => return Err(GitReadError::Unreadable("the worktrees cannot be listed")),
     };
+    // At most this many entries of any kind are read, so the listing is cut
+    // when the limit is reached whether or not the entries were folders.
     let mut ids: Vec<std::ffi::OsString> = Vec::new();
+    let mut scanned = 0usize;
     for entry in entries.take(MAX_WORKTREES.saturating_add(1)) {
+        scanned = scanned.saturating_add(1);
         let entry =
             entry.map_err(|_| GitReadError::Unreadable("the worktrees cannot be listed"))?;
         // A link is never followed, and only a folder is a worktree.
@@ -235,34 +239,46 @@ fn linked_worktrees(context: &Context<'_>, out: &mut Output) -> Result<(), GitRe
             ids.push(entry.file_name());
         }
     }
+    let cut = scanned > MAX_WORKTREES;
     ids.sort();
-    if ids.len() > MAX_WORKTREES {
-        ids.truncate(MAX_WORKTREES);
-        out.mark_truncated();
-    }
+    ids.truncate(MAX_WORKTREES);
     for id in ids {
         context.check()?;
-        let head = read_pointer(&folder.join(&id).join("HEAD")).unwrap_or_default();
-        let state = match head
-            .lines()
-            .next()
-            .and_then(|line| line.strip_prefix("ref: "))
-        {
-            Some(name) => clean_line(
-                name.trim()
-                    .strip_prefix("refs/heads/")
-                    .unwrap_or(name.trim())
-                    .as_bytes(),
-            ),
-            None => "detached".to_owned(),
-        };
+        let state = worktree_state(read_pointer(&folder.join(&id).join("HEAD")));
         let line = format!(
             "  {} {state}\n",
             clean_line(id.to_string_lossy().as_bytes())
         );
         if !out.push(&line) {
-            break;
+            return Ok(());
         }
     }
+    if cut {
+        out.mark_truncated();
+    }
     Ok(())
+}
+
+/// A linked worktree's state from its `HEAD` file: the branch it is on,
+/// `detached` for an object id, and an explicit state when the file cannot
+/// be read or holds neither.
+fn worktree_state(head: Result<String, GitReadError>) -> String {
+    let Ok(head) = head else {
+        return "(HEAD unreadable)".to_owned();
+    };
+    let line = head.lines().next().unwrap_or_default().trim();
+    if let Some(name) = line.strip_prefix("ref: ") {
+        let name = name.trim();
+        if name.is_empty() {
+            return "(HEAD invalid)".to_owned();
+        }
+        return clean_line(name.strip_prefix("refs/heads/").unwrap_or(name).as_bytes());
+    }
+    let is_object_id =
+        matches!(line.len(), 40 | 64) && line.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if is_object_id {
+        "detached".to_owned()
+    } else {
+        "(HEAD invalid)".to_owned()
+    }
 }

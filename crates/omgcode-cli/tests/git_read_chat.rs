@@ -44,18 +44,32 @@ static SERIAL: Mutex<()> = Mutex::new(());
 /// reason elsewhere.
 fn scope_available(test: &str) -> bool {
     #[cfg(target_os = "linux")]
-    match Command::new("systemd-run").arg("--version").output() {
-        Ok(output) if output.status.success() => {}
-        Ok(output) if std::env::var_os("CI").is_none() => {
-            eprintln!("skipped {test}: systemd-run failed ({})", output.status);
-            return false;
+    {
+        let mut probe = Command::new("systemd-run");
+        probe.arg("--version");
+        // A probe that does not finish is a failure, never a skip.
+        match run_with_deadline(probe, Duration::from_secs(10)) {
+            Ok(result) if result.timed_out => {
+                panic!("{test}: `systemd-run --version` did not finish in 10 seconds")
+            }
+            Ok(result) if result.output.status.success() => {}
+            Ok(result) if std::env::var_os("CI").is_none() => {
+                eprintln!(
+                    "skipped {test}: systemd-run failed ({})",
+                    result.output.status
+                );
+                return false;
+            }
+            Err(error) if std::env::var_os("CI").is_none() => {
+                eprintln!("skipped {test}: systemd-run is unavailable ({error})");
+                return false;
+            }
+            Ok(result) => panic!(
+                "{test} needs systemd-run: it failed ({})",
+                result.output.status
+            ),
+            Err(error) => panic!("{test} needs systemd-run for a delegated cgroup: {error}"),
         }
-        Err(error) if std::env::var_os("CI").is_none() => {
-            eprintln!("skipped {test}: systemd-run is unavailable ({error})");
-            return false;
-        }
-        Ok(output) => panic!("{test} needs systemd-run: it failed ({})", output.status),
-        Err(error) => panic!("{test} needs systemd-run for a delegated cgroup: {error}"),
     }
     #[cfg(not(target_os = "linux"))]
     let _ = test;

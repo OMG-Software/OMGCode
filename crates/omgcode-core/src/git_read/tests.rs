@@ -152,6 +152,29 @@ fn configured_commands_never_run_for_any_operation() {
     let command = marker_command(&marker);
     let hooks = temp.path().join("hooks");
     fs::create_dir(&hooks).expect("hooks");
+    // Executable hooks that would create the marker, in the configured hooks
+    // folder and in the default one, for every hook a reading Git command or
+    // an index or reference update could start.
+    for folder in [hooks.clone(), work.join(".git/hooks")] {
+        fs::create_dir_all(&folder).expect("hook folder");
+        for name in [
+            "post-checkout",
+            "post-index-change",
+            "reference-transaction",
+            "fsmonitor-watchman",
+            "pre-commit",
+            "post-commit",
+            "pre-auto-gc",
+        ] {
+            let hook = folder.join(name);
+            fs::write(&hook, format!("#!/bin/sh\n{command}\n")).expect("hook");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("mode");
+            }
+        }
+    }
 
     let config = work.join(".git/config");
     let mut config_text = fs::read_to_string(&config).expect("config");
@@ -990,4 +1013,135 @@ fn a_file_whose_stat_matches_the_index_is_not_read() {
         write_index(&repo, tree);
         assert!(unified(temp.path(), false, None).contains("+wxyz\n"));
     }
+}
+
+/// Run `read` on another thread and fail the test if it has not returned
+/// within 20 seconds, so a read that blocks is a failure, not a hang.
+#[cfg(unix)]
+fn bounded<T: Send + 'static>(read: impl FnOnce() -> T + Send + 'static) -> T {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(read());
+    });
+    receiver
+        .recv_timeout(std::time::Duration::from_secs(20))
+        .expect("the read did not return within 20 seconds")
+}
+
+#[test]
+fn more_branches_than_listed_still_lists_the_worktrees() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (main, linked, _) = linked(temp.path(), true);
+    let tip = fs::read_to_string(main.join(".git/refs/heads/side")).expect("side");
+    let heads = main.join(".git/refs/heads");
+    for number in 0..=history::MAX_BRANCHES {
+        fs::write(heads.join(format!("b{number:04}")), &tip).expect("branch");
+    }
+
+    let output = run_in(&linked, temp.path(), &request(GitReadOperation::Branches)).expect("b");
+    assert!(output.truncated, "the branch list was cut");
+    assert!(
+        output.text.ends_with("worktrees:\n  wt1 side\n"),
+        "{}",
+        output.text
+    );
+}
+
+#[test]
+fn entries_that_fill_the_worktree_listing_mark_it_truncated() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (main, linked, _) = linked(temp.path(), true);
+    // Plain files are not worktrees, but they use up the listing's limit.
+    let folder = main.join(".git/worktrees");
+    for number in 0..=history::MAX_WORKTREES {
+        fs::write(folder.join(format!("f{number:04}")), "").expect("file");
+    }
+
+    let output = run_in(&linked, temp.path(), &request(GitReadOperation::Branches)).expect("b");
+    assert!(output.truncated, "{}", output.text);
+    assert!(output.text.contains("worktrees:\n"), "{}", output.text);
+}
+
+#[test]
+fn an_unreadable_or_invalid_worktree_head_is_named_not_detached() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (main, linked, _) = linked(temp.path(), true);
+    let unreadable = main.join(".git/worktrees/wt2");
+    // A folder where the HEAD file belongs cannot be read as one.
+    fs::create_dir_all(unreadable.join("HEAD")).expect("wt2");
+    let invalid = main.join(".git/worktrees/wt3");
+    fs::create_dir_all(&invalid).expect("wt3");
+    fs::write(invalid.join("HEAD"), "not a ref\n").expect("head");
+
+    let output = run_in(&linked, temp.path(), &request(GitReadOperation::Branches))
+        .expect("branches")
+        .text;
+    assert!(
+        output.ends_with("worktrees:\n  wt1 side\n  wt2 (HEAD unreadable)\n  wt3 (HEAD invalid)\n"),
+        "{output}"
+    );
+}
+
+#[test]
+fn an_entry_limit_marks_the_output_without_stopping_later_text() {
+    let mut out = output::Output::new(64);
+    out.mark_truncated();
+    assert!(out.push("after the limit\n"));
+    assert!(!out.push(&"x".repeat(100)));
+    assert!(!out.push("y"));
+    let (text, truncated) = out.finish();
+    assert!(truncated);
+    assert_eq!(text.len(), 64);
+    assert!(text.starts_with("after the limit\n"));
+}
+
+/// A FIFO at `path`, made with the `mkfifo` program.
+#[cfg(unix)]
+fn make_fifo(path: &Path) {
+    let status = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .expect("mkfifo");
+    assert!(status.success(), "mkfifo failed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_pointer_file_is_refused_without_blocking() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (_, linked, admin) = linked(temp.path(), true);
+    fs::remove_file(admin.join("commondir")).expect("remove");
+    make_fifo(&admin.join("commondir"));
+
+    let boundary = temp.path().to_path_buf();
+    let result =
+        bounded(move || run_in(&linked, &boundary, &request(GitReadOperation::Log)).map(|_| ()));
+    assert!(
+        matches!(result, Err(GitReadError::Refused(_))),
+        "{result:?}"
+    );
+}
+
+/// `gix` reads the configuration while it opens. A configuration link to a
+/// FIFO would hold that open, so the link must be refused before it.
+#[cfg(unix)]
+#[test]
+fn a_linked_configuration_is_refused_before_the_repository_is_opened() {
+    let temp = tempfile::tempdir().expect("temp");
+    let work = temp.path().join("work");
+    fs::create_dir(&work).expect("work");
+    two_commits(&work);
+    let fifo = temp.path().join("config-fifo");
+    make_fifo(&fifo);
+    let config = work.join(".git/config");
+    fs::remove_file(&config).expect("remove");
+    std::os::unix::fs::symlink(&fifo, &config).expect("link");
+
+    let boundary = temp.path().to_path_buf();
+    let result =
+        bounded(move || run_in(&work, &boundary, &request(GitReadOperation::Log)).map(|_| ()));
+    assert!(
+        matches!(result, Err(GitReadError::Refused(_))),
+        "{result:?}"
+    );
 }

@@ -205,7 +205,8 @@ checkpointed removal; and the rename tool uses a no-replace rename without a
 checkpoint. None detects a concurrent writer, and none is power-loss
 qualified. A deleted file is restored with trusted `file restore --removed`,
 which does not restore its mode or access list.
-Git, MCP, and memories remain planned. See the
+Git writes, session worktrees, network Git operations, MCP, and memories
+remain planned; only the read-only Git tool exists. See the
 [workspace settings contract](docs/workspace-permissions.md), the
 [workspace file-access guide](docs/file-access.md), and the [development
 guide](docs/development.md) for limits and command details.
