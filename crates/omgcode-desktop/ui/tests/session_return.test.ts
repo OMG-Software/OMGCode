@@ -192,7 +192,10 @@ describe("New session from a workspace row", () => {
     },
   ];
 
-  async function startGroups(registered: WorkspaceChoice[] = workspaces): Promise<void> {
+  async function startGroups(
+    registered: WorkspaceChoice[] = workspaces,
+    extra: Record<string, Handler> = {},
+  ): Promise<void> {
     const group = (id: string, folder: string, sessions: SessionSummary[]) => ({
       id,
       folder,
@@ -202,6 +205,7 @@ describe("New session from a workspace row", () => {
       session_tree: () =>
         tree([group("g1", "C:\\work\\one", [live]), group("g2", "/home/dev/two", [other])]),
       workspace_list: () => ({ development_root_set: true, workspaces: registered }),
+      ...extra,
     });
   }
 
@@ -228,6 +232,28 @@ describe("New session from a workspace row", () => {
     expect(select?.value).toBe("w-two");
     const group = root.querySelectorAll('[data-kind="group"]')[1];
     expect(group?.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("creates the session in the workspace of the row that was clicked", async () => {
+    // The provider, model, and effort lists belong to the connection, so they are not reloaded
+    // when a workspace is preselected; the workspace reaches the session only through the select.
+    const created: Array<Record<string, unknown>> = [];
+    await startGroups(workspaces, {
+      session_create: (args) => {
+        created.push(args);
+        return session({ session_id: "s-new", title: "Fresh" });
+      },
+    });
+    (newSessionButtons()[1] as HTMLButtonElement).click();
+    await settle();
+    const dialog = root.querySelector("dialog") as HTMLDialogElement;
+    const title = dialog.querySelector('input[type="text"]') as HTMLInputElement;
+    title.value = "Fresh";
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+    buttonByText(dialog, "Create").click();
+    await settle();
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({ workspace_id: "w-two", title: "Fresh" });
   });
 
   it("does not toggle the row when Enter is pressed on the button", async () => {

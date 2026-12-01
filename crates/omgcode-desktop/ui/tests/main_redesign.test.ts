@@ -567,7 +567,7 @@ describe("transcript in the window", () => {
     });
     (root.querySelector('[data-session-id="s-rows"]') as HTMLElement).click();
     await settle();
-    // Opening reads both pages (ADR-0125), so the page boundary falls inside the call.
+    // Opening reads both pages (ADR-0130), so the page boundary falls inside the call.
     // The call's request, its output, and its result, in the order its card shows them.
     const rows = Array.from(root.querySelectorAll<HTMLElement>(".transcript [data-seq]"));
     expect(rows.map((row) => row.dataset.seq)).toEqual(["1", "2", "4", "3"]);

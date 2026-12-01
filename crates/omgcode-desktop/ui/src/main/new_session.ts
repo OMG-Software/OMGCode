@@ -283,6 +283,9 @@ export function createNewSessionDialog(
       const choice = workspaces.find((w) => w.workspace_id === select.value);
       replaceChildren(detail, choice === undefined ? "" : permissionText(choice));
     }
+    // The setup load below (`load`) lists the connection's providers, models, and efforts and
+    // takes no workspace, so a preselected workspace needs no reload: it reaches the new session
+    // only through this select, which `syncDetail` and `create` both read.
     const preselected = workspaces.find((w) => w.folder_display === folder);
     if (preselected !== undefined) {
       select.value = preselected.workspace_id;

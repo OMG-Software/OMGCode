@@ -121,7 +121,7 @@ describe("session tree", () => {
     expect(root.textContent).toContain("2 entries in session storage were skipped.");
     // Only session rows carry a tooltip (title and full update time); group rows and the rest of
     // the tree have none, and the window's icon buttons carry fixed tooltips of their own.
-    // The New session button on each group row has its own tooltip (ADR-0125).
+    // The New session button on each group row has its own tooltip (ADR-0130).
     const tipped = root.querySelectorAll(".sidebar-body [title]:not(.group-new)");
     expect(tipped).toHaveLength(5);
     for (const node of tipped) {
@@ -446,7 +446,7 @@ describe("conversation", () => {
   it("reads pages of 200 entries to the end on opening, up to 50, then pages on demand", async () => {
     await start({
       session_tree: treeOf(s),
-      // A transcript that goes on past the 50-page bound (ADR-0125).
+      // A transcript that goes on past the 50-page bound (ADR-0130).
       session_transcript: (args) => {
         const after = (args.after_seq as number | null) ?? 0;
         return page(s, [userMessage(after + 1, `entry ${after + 1}`)], {

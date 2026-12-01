@@ -330,7 +330,7 @@ describe("following the end of the transcript", () => {
   it("keeps following a send made while Load more is still loading", async () => {
     let release: (() => void) | null = null;
     await start({
-      // Opening reads up to 50 pages (ADR-0125); a transcript that goes on longer offers Load more.
+      // Opening reads up to 50 pages (ADR-0130); a transcript that goes on longer offers Load more.
       session_transcript: (args) => {
         const after = (args.after_seq as number | null) ?? 0;
         return after === 50
@@ -355,7 +355,7 @@ describe("following the end of the transcript", () => {
 
   it("keeps the place when Load more adds a page", async () => {
     await start({
-      // Opening reads up to 50 pages (ADR-0125); a transcript that goes on longer offers Load more.
+      // Opening reads up to 50 pages (ADR-0130); a transcript that goes on longer offers Load more.
       session_transcript: (args) => {
         const after = (args.after_seq as number | null) ?? 0;
         return page(s, [userMessage(after + 1, "hi")], { next_after_seq: after + 1 });
