@@ -146,3 +146,4 @@ meaningful alternative does not need an ADR.
 | [0129: Raise the chat budget defaults and start new workspaces with model tools on](0129-raise-the-chat-budget-defaults-and-start-new-workspaces-with-model-tools-on.md) | Accepted | 2026-12-01 |
 | [0130: Return to a running session and start a session from a workspace row](0130-return-to-a-running-session-and-start-a-session-from-a-workspace-row.md) | Accepted | 2026-12-01 |
 | [0131: Record a long assistant reply as consecutive messages](0131-record-a-long-assistant-reply-as-consecutive-messages.md) | Accepted | 2026-12-01 |
+| [0132: Shorten an over-long compaction summary once and name each compaction failure](0132-shorten-an-over-long-compaction-summary-once-and-name-each-compaction-failure.md) | Accepted | 2026-12-01 |
