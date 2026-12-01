@@ -6,23 +6,51 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
-- Chat offers a `workspace_git_read` tool (ADR-0133), and the tool schema
-  version is `0.11.0`. It reads the workspace repository (`status`, `diff`,
-  `log`, `show`, or `branches`) in the confined `omgcode git-worker` process
-  and returns bounded repository text labelled untrusted. It is offered only
-  while `model_tools` is on, the `read` preference permits the file read
-  tool, a worker program was supplied (the `omgcode` executable beside the
-  desktop application, or the CLI's own), and, on Windows, the workspace
-  container holds the recorded grants the worker needs. `prompt` asks for a
-  single-use approval of the exact request, as the file read tool does. A
-  failed read is a recoverable result with a stable `git_*` code and no
-  worker text. The model action journal records the call as `git_read` with
-  the operation (and path filter) as its target. The provider and
-  session-manifest tool limits rise from 10 to 12, and the schema allowance
-  from 11 KiB to 12 KiB. An older build cannot read an action journal that
-  holds a `git_read` record or a session manifest of more than 10 tools. It
-  passed a real CLI turn on Windows with a fake model server; Linux and the
-  desktop were not run, and no real model has used the tool.
+- Version 0.84.0: chat offers a read-only `workspace_git_read` tool
+  (ADR-0133), and the tool schema version is `0.11.0`. Its `operation` is `status`, `diff`, `log`,
+  `show`, or `branches`, with an optional `revision` (at most 256 bytes, not
+  starting with `-`), a repository-relative `path` filter that is never
+  opened, `staged`, and a log `limit` of 1 to 100 (default 20). The work runs
+  in the hidden `omgcode git-worker` subcommand, started through
+  `spawn_confined_streaming` in the workspace's own sandbox: the workspace
+  read-only, no network, tree limits of 512 MiB, 16 processes, and 20 seconds
+  of CPU, no disk limit (the worker has no writable path), a 30-second wall
+  deadline, and on Linux the system library folders and the program's folder
+  read-only and a delegated cgroup v2, with no unconfined fallback. It does
+  not run in the desktop process because a command can plant a junction or
+  symbolic link at `.git/objects/<xx>` or `.git/refs/heads/<dir>`, or an
+  `alternates` file, that an unconfined `gix` read would follow into another
+  repository. Inside the worker the isolated `gix` open of ADR-0085 is shared
+  with the Git status tab (now `git_open`), only a plain `.git` folder or a
+  linked worktree whose Git and common folders lie in the workspace is read,
+  alternates are refused, links at key Git entries are refused, a CRLF
+  checkout of an LF blob is not a change, the index's stat data skips
+  unchanged files, and control and bidirectional characters are replaced.
+  The result is at most 15 KiB, labelled untrusted repository content, and
+  marked when cut. A failed read is a recoverable result with a stable code
+  (`git_worker_unavailable`, `git_worker_timed_out`, `git_not_repository`,
+  `git_refused`, `git_invalid_argument`, `git_unknown_revision`, or
+  `git_unreadable`) and no worker text. The tool is offered only while
+  `model_tools` is on, `read` permits the file read tool, and a worker
+  program is available: the `omgcode` executable beside the desktop
+  application, or the CLI's own. On Windows the workspace container also needs
+  an active read-execute grant that covers the program's folder, recorded
+  with `workspace container-grant <id> <folder> --access read-execute`, as
+  well as its read-write workspace grant. Under `prompt` a call needs one
+  single-use `file_read` approval (digest domain `omgcode-git-read-v1`).
+  The model action journal records the call as `git_read` with the target
+  `<operation>` or `<operation>:<path>`. The provider and session-manifest
+  tool limits rise from 10 to 12 and the schema allowance from 11 KiB to
+  12 KiB. An older build cannot read an action journal that holds a `git_read`
+  record or a session manifest of more than 10 tools. No `git` preference
+  exists yet, and no write, worktree, or network Git operation exists.
+  Observed: on Windows and on Linux (WSL, Ubuntu 24.04), with a junction or
+  symbolic link planted at `.git/objects/<xx>` and `.git/refs/heads/<dir>`
+  that led to another repository, an in-process read returned the other
+  repository's commit and the confined worker did not; a CLI `chat` turn
+  against a fake model server called the tool and received the commit text on
+  Windows. No real model has used the tool, and the worker's mid-run cancel,
+  deadline, and resource-limit kill paths are untested.
 - Compaction no longer fails with "compaction made no useful progress" when a
   summary goes over its 8 KiB limit (ADR-0132). A summary request reserves
   2048 output tokens, which can be more than 8 KiB of text, and one long reply

@@ -1,6 +1,6 @@
 # 0133: Read Git history for the model in a confined worker
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-01
 - Builds on: [ADR-0085](0085-read-git-status-with-gix-without-running-programs.md)
   (isolated `gix` open, no repository-configured program)
@@ -37,10 +37,13 @@ require Git workers to run in confinement with controlled configuration.
 
 1. **One read tool.** Chat offers `workspace_git_read` with an `operation` of
    `status`, `diff`, `log`, `show`, or `branches`, and the optional arguments
-   `revision`, `path`, `staged`, and `limit`. It follows the workspace's
-   `read` preference exactly as the file read tool does, and is offered only
-   when `model_tools` is on. It reads the repository at the workspace folder.
-   No new preference is added; a `git` preference arrives with the write tool.
+   `revision`, `path`, `staged`, and `limit` (a log's commit count, 1 to 100,
+   default 20). It reads the repository at the workspace folder. It follows
+   the workspace's `read` preference exactly as the file read tool does: it is
+   not offered when `read` is `deny` or `model_tools` is off, `prompt` needs
+   an approval, and `allow` runs without one. No new preference is added; a
+   `git` preference arrives with a write tool. No write, worktree, or network
+   Git operation exists.
 
 2. **Confined worker.** The tool's work runs in a separate process: the
    `omgcode` executable's hidden `git-worker` subcommand, started with
@@ -48,54 +51,84 @@ require Git workers to run in confinement with controlled configuration.
    per-workspace AppContainer on Windows, Landlock and the seccomp socket
    filter on Linux). The workspace folder is exposed read-only. The network is
    denied. On Linux the system library folders `/usr`, `/lib`, `/lib64`, and
-   `/bin` and the worker program's folder are read-only; on Windows the
-   workspace container must hold a recorded read-execute grant on the worker
-   program's folder. A planted link or alternate that leads outside these
-   roots is denied by the operating system, not by a check in OMGCode.
+   `/bin` and the worker program's folder are read-only. On Windows the
+   container reads what it was granted: the workspace folder through its
+   read-write grant, which the sandbox cannot make read-only there, and the
+   program's folder through a recorded read-execute grant. No folder is
+   writable. A planted link or alternate that leads outside these roots is
+   denied by the operating system, not by a check in OMGCode.
 
 3. **Program and grant.** The desktop uses the `omgcode` executable beside
    the desktop application, as the Claude Code relay does (ADR-0111); the
-   trusted CLI uses its own executable. When there is no worker program, or on
-   Windows the workspace container has no read-execute grant covering its
-   folder, the tool is not offered. The operator records that grant with the
-   existing container-grant commands; this decision adds no grant path of its
-   own.
+   trusted CLI `chat` uses its own executable. When there is no worker
+   program, or on Windows the workspace container lacks either its active
+   read-write grant on the workspace folder (every workspace holds one,
+   ADR-0107) or an active grant that covers the program's folder, the tool is
+   not offered. Offering the tool reads recorded state and starts nothing, so
+   a later read can still fail with `git_worker_unavailable`. The operator
+   records the second grant with the existing command `omgcode workspace
+   container-grant <id> <program folder> --access read-execute --revision
+   <n>`; this decision adds no grant path of its own.
 
 4. **Protocol and limits.** The host writes one JSON request of at most
    8 KiB to the worker's standard input and reads one JSON reply of bounded
    size from its standard output. Both use `deny_unknown_fields`. The worker
    runs under tree limits (512 MiB of memory, 16 processes, 20 seconds of CPU
    time) and a 30-second wall deadline, after which it is stopped and the call
-   fails with a recoverable result. On Linux the tree limits need the
-   delegated cgroup v2 that the command tool already requires.
+   fails with `git_worker_timed_out`. There is no disk limit, because the disk
+   monitor measures writable roots and the worker has none. On Linux the tree
+   limits need the delegated cgroup v2 that the command tool already
+   requires, and with none nothing starts; there is no unconfined fallback.
+   Cancelling the turn stops the worker's tree, which is observed empty before
+   the call returns. The host parses the reply strictly and cleans its text
+   again before the model sees it.
 
 5. **Same isolation inside the worker.** The worker opens the repository with
    ADR-0085's isolated options and section filter, now shared by
    `git_status` and the worker through one `git_open` module, so no filter,
    diff driver, `core.fsmonitor`, or hook is known to it. It accepts only a
    plain `.git` folder or a linked worktree whose Git folder and common folder
-   both lie inside the workspace, and refuses any repository that has an
-   `objects/info/alternates` file. These checks are defence in depth; the
-   sandbox is the boundary.
+   both lie inside the workspace. It refuses any repository that has an
+   `objects/info/alternates` file, because `gix` 0.91 cannot turn alternates
+   off, and any link at a key Git entry. It skips files whose index stat data
+   is unchanged and does not report a CRLF checkout of an LF blob as a change.
+   These checks are defence in depth; the sandbox is the boundary.
 
 6. **Bounded, sanitised output.** The reply is at most the read tool's
    15 KiB, cut on a character boundary and marked truncated. A log returns at
-   most 100 commits, a branch list at most 200 branches, and status at most
-   1,000 paths. A file side larger than 1 MiB or containing a NUL byte is
+   most 100 commits, a branch list at most 200 branches, and status or a
+   diff at most 1,000 paths. A file side larger than 1 MiB or containing a NUL byte is
    reported as a binary or large file. Repository text is converted lossily
-   to UTF-8 and every control character other than newline and tab is
-   replaced, so a crafted commit message cannot carry terminal escapes.
-   Revisions are at most 256 bytes, have no control characters, and may not
-   start with `-`. Paths are repository-relative filters and are never opened.
+   to UTF-8 and every control character other than newline and tab, and every
+   bidirectional override, is replaced, so a crafted commit message cannot
+   carry terminal escapes. Revisions are at most 256 bytes, have no control
+   characters, and may not start with `-`. Paths are at most 1,024 bytes,
+   repository-relative filters, and are never opened.
+   A successful result starts with `Tool result [call <id>; source git_read;
+   untrusted repository content]:` and a header naming the operation, and a
+   cut result ends with `[output truncated]`. A failed read is a recoverable
+   result with one stable code and no worker text: `git_worker_unavailable`,
+   `git_worker_timed_out`, `git_not_repository`, `git_refused`,
+   `git_invalid_argument`, `git_unknown_revision`, or `git_unreadable`. A
+   result limit too small for the output is `output_too_large`, and a read
+   cancelled with its turn ends the turn as cancelled.
 
-7. **Journal.** Every call, run or refused, is recorded in the model action
-   journal as a read action that names the operation, as other model tools
-   are.
+7. **Approval and journal.** Under `read` at `prompt`, a call needs one
+   single-use `file_read` approval. Its digest has its own domain tag,
+   `omgcode-git-read-v1`, and binds the session, workspace, tool, and every
+   argument but no repository state. The approvals window reproduces it as for
+   other model calls, and the operator-facing summary names the operation and
+   its arguments, never repository text. The call's scope is captured under
+   the control lock, which is released before the worker starts. Every call,
+   run or refused, is recorded in the model action journal as the tool
+   `git_read`, with the target `<operation>` or `<operation>:<path>`. An older
+   build cannot read a journal that holds a `git_read` record.
 
 8. **Tool limit.** The provider request and session-manifest limits on
-   offered tools rise from 10 to 12, to hold this tool and the planned write
-   tool, and the schema-size estimate rises to match. An older build refuses
-   a session manifest that lists more than 10 tools.
+   offered tools rise from 10 to 12, to hold this tool and a planned write
+   tool, the tool schema version becomes `0.11.0`, and the schema-size
+   estimate rises from 11 KiB to 12 KiB. An older build refuses a session
+   manifest that lists more than 10 tools.
 
 ## Alternatives considered
 
@@ -126,6 +159,18 @@ require Git workers to run in confinement with controlled configuration.
   inside the workspace. The Git status tab is unchanged.
 - The worker adds the `gix` `revision` feature.
 - No real model has used the tool at the time of writing.
+- The mid-run cancel, the deadline, and the resource-limit kill paths of the
+  worker are untested.
+
+## Evidence
+
+On Windows and on Linux (WSL, Ubuntu 24.04), a test planted a junction or
+symbolic link at `.git/objects/<xx>` and at `.git/refs/heads/<dir>` that led
+to another repository. An in-process read returned the other repository's
+commit. The confined worker did not. An end-to-end CLI `chat` turn against a
+fake model server called `workspace_git_read` and received the commit text on
+Windows. No real model has used the tool, and the cancel, deadline, and
+resource-limit kill paths are untested.
 
 ## References
 
