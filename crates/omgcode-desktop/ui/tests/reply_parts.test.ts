@@ -190,6 +190,49 @@ describe("a stored reply at a page boundary", () => {
     expect(root.querySelector(".load-more")).toBeNull();
   });
 
+  it("counts the extra pages from where a search-hit open would normally stop", async () => {
+    // Every page is a reply part. The open wants one entry, so it stops after page 1 and may read
+    // at most four extra pages, not run on towards the 50-page cap.
+    installFakeIpc(
+      mainHandlers({
+        session_tree: () => tree([{ id: "g1", folder: "C:\\work", sessions: [stored] }]),
+        session_search: () => ({
+          truncated: false,
+          hits: [
+            {
+              session: stored,
+              folder_display: "C:\\work",
+              seq: 1,
+              role: "assistant",
+              snippet: [],
+            },
+          ],
+        }),
+        session_transcript: (args) => {
+          const seq = Number(args.after_seq ?? 0) + 1;
+          return page(stored, [assistantPart(seq, `part${seq} `)], {
+            next_after_seq: seq < 60 ? seq : null,
+          });
+        },
+      }),
+    );
+    root = mountRoot();
+    app = startMain(root);
+    await settle();
+    const input = root.querySelector('input[type="search"]') as HTMLInputElement;
+    input.value = "part";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle(250);
+    (root.querySelector(".hit") as HTMLButtonElement).click();
+    await settle(20);
+
+    const cards = replyCards();
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toContain("part5 ");
+    expect(cards[0]).not.toContain("part6 ");
+    expect(root.querySelector(".load-more")).not.toBeNull();
+  });
+
   it("changes nothing when a follow-up page fails, so Load more does not repeat entries", async () => {
     // Page 51 reads, then page 52 fails once; the second Load more must start again at page 51.
     await open([51, 52], 53, 52);

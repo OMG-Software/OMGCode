@@ -424,7 +424,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
     let after: number | null = null;
     let page: TranscriptPage;
     let pages = 0;
+    let tailPages = 0;
     try {
+      let more: boolean;
       do {
         page = await api.sessionTranscript(id, after, TRANSCRIPT_PAGE_SIZE);
         if (token !== loadToken) {
@@ -433,13 +435,20 @@ export function createConversation(deps: ConversationDeps): Conversation {
         collected.push(...page.entries);
         after = page.next_after_seq;
         pages += 1;
-      } while (
-        after !== null &&
-        (((toEnd || collected.length < minEntries) && pages < MAX_PAGES_PER_LOAD) ||
-          // A load that stops inside a stored reply would show it as two cards, so it reads on to
-          // the end of the reply, within a few extra pages.
-          (pages < MAX_PAGES_PER_LOAD + REPLY_TAIL_PAGES && endsInReplyPart(collected)))
-      );
+        if (after === null) {
+          more = false;
+        } else if ((toEnd || collected.length < minEntries) && pages < MAX_PAGES_PER_LOAD) {
+          more = true;
+        } else if (tailPages < REPLY_TAIL_PAGES && endsInReplyPart(collected)) {
+          // The load reached its normal stopping point inside a stored reply, which would show it
+          // as two cards, so it reads on to the end of the reply. The extra pages are counted from
+          // here, whatever stopped the load, and never exceed `REPLY_TAIL_PAGES`.
+          tailPages += 1;
+          more = true;
+        } else {
+          more = false;
+        }
+      } while (more);
     } catch (reason) {
       if (token !== loadToken) {
         return null;
