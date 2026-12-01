@@ -266,13 +266,13 @@ impl DesktopError {
         Self::new("runs_not_stopped", message)
     }
 
-    /// The change was recorded, but the run journal could not be checked for
-    /// runs that lost access. The cause is not shown because it can name a
-    /// path.
+    /// The change was recorded, but the runs or model Git reads that lost
+    /// access could not be checked. The cause is not shown because it can name
+    /// a path.
     pub(crate) fn runs_unchecked() -> Self {
         Self::new(
             "runs_not_stopped",
-            "The settings change was recorded, but runs that may have lost access could not be checked. Inspect them with the trusted CLI `runs audit`.",
+            "The settings change was recorded, but the runs and model Git reads that may have lost access could not be checked. Their watchers still stop them. Inspect runs with the trusted CLI `runs audit`; each Git read holds a lease in the `git-reads` folder below the run journal folder until the OMGCode process that started it exits.",
         )
     }
 
