@@ -58,7 +58,7 @@ impl Need {
 }
 
 /// What a tool needs of a granted folder, or `None` for a tool that has no
-/// `folder` argument (the command and web-fetch tools).
+/// `folder` argument (the command, web-fetch, and Git read tools).
 pub(super) const fn need_of(name: ToolName) -> Option<Need> {
     match name {
         ToolName::ReadFile | ToolName::ListDirectory => Some(Need::Read),
@@ -68,7 +68,7 @@ pub(super) const fn need_of(name: ToolName) -> Option<Need> {
         | ToolName::CreateDirectory
         | ToolName::RenameFile
         | ToolName::DeleteFile => Some(Need::Write),
-        ToolName::Command | ToolName::WebFetch => None,
+        ToolName::Command | ToolName::WebFetch | ToolName::GitRead => None,
     }
 }
 

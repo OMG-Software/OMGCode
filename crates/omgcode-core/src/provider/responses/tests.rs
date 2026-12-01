@@ -1023,9 +1023,11 @@ fn a_plan_route_request_echoing_ten_large_calls_is_sent_when_the_context_budget_
     );
 }
 
-/// The ten tools the runtime can advertise: the two read tools, the six
-/// file-write tools, the command tool, and `web_fetch` (ADR-0098).
-fn ten_tool_definitions() -> Vec<crate::turn::ToolDefinition> {
+/// The twelve tools the provider accepts: the ten the runtime could advertise
+/// before ADR-0133 (the two read tools, the six file-write tools, the command
+/// tool, and `web_fetch`), `workspace_git_read`, and a stand-in for the
+/// planned Git write tool.
+fn twelve_tool_definitions() -> Vec<crate::turn::ToolDefinition> {
     let mut definitions = tool_definitions();
     definitions.push(crate::turn::edit_tool_definition());
     definitions.push(crate::turn::multi_edit_tool_definition());
@@ -1037,18 +1039,25 @@ fn ten_tool_definitions() -> Vec<crate::turn::ToolDefinition> {
         &crate::turn::longest_profile_names(),
     ));
     definitions.push(crate::turn::web_fetch_tool_definition());
+    definitions.push(crate::turn::git_read_tool_definition());
+    definitions.push(crate::turn::ToolDefinition {
+        name: "workspace_git_write",
+        ..crate::turn::git_read_tool_definition()
+    });
     definitions
 }
 
 #[test]
-fn ten_tool_definitions_build_one_namespace_and_an_eleventh_is_refused_before_a_token_is_read() {
-    let tools = ten_tool_definitions();
-    assert_eq!(tools.len(), 10);
+fn twelve_tool_definitions_build_one_namespace_and_a_thirteenth_is_refused_before_a_token_is_read()
+{
+    let tools = twelve_tool_definitions();
+    assert_eq!(tools.len(), 12);
     let body = request_body("gpt-test", None, &messages(), Some(&tools)).expect("body");
     let value: Value = serde_json::from_slice(&body).expect("json");
     let functions = value["tools"][0]["tools"].as_array().expect("functions");
-    assert_eq!(functions.len(), 10);
+    assert_eq!(functions.len(), 12);
     assert_eq!(functions[9]["name"], "web_fetch");
+    assert_eq!(functions[10]["name"], "workspace_git_read");
 
     // No server listens here. The token source fails, so a request that passes
     // the tool-count check ends with the token's own error and never connects.
@@ -1062,12 +1071,12 @@ fn ten_tool_definitions_build_one_namespace_and_an_eleventh_is_refused_before_a_
     assert_eq!(accepted.err(), Some(ProviderError::SignInRequired));
     assert_eq!(tokens.calls.load(Ordering::SeqCst), 1);
 
-    let mut eleven = tools;
-    eleven.push(crate::turn::web_fetch_tool_definition());
+    let mut thirteen = tools;
+    thirteen.push(crate::turn::web_fetch_tool_definition());
     let tokens = token(Err(ProviderError::SignInRequired));
     let refused = client(base, Arc::clone(&tokens)).complete_with_tools(
         &messages(),
-        &eleven,
+        &thirteen,
         &CancelToken::new(),
     );
     assert_eq!(refused.err(), Some(ProviderError::InvalidConfiguration));

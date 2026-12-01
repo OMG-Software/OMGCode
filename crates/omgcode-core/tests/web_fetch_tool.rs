@@ -535,7 +535,7 @@ fn the_web_fetch_definition_has_the_documented_strict_schema() {
         parameters["properties"]["max_bytes"]["maximum"],
         MAX_RESULT_BYTES
     );
-    assert_eq!(TOOL_SCHEMA_VERSION, "0.10.0");
+    assert_eq!(TOOL_SCHEMA_VERSION, "0.11.0");
 }
 
 #[test]
@@ -587,7 +587,7 @@ fn web_fetch_is_offered_exactly_while_its_preference_and_model_tools_permit_it()
         );
         assert_eq!(
             report.manifest.tool_schema_version.as_deref(),
-            Some("0.10.0")
+            Some("0.11.0")
         );
     }
 }

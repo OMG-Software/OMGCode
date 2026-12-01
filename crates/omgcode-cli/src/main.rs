@@ -617,11 +617,15 @@ fn chat(data_dir: Option<PathBuf>, mut args: ChatArgs) -> Result<(), CliError> {
         }
     };
     let locator = journal_locator(&journal)?;
+    // This executable serves the `git-worker` subcommand of the Git read tool
+    // (ADR-0133). Without it the tool is simply not offered.
+    let git_worker = relay_program().ok();
     let input = ChatTurnInput {
         message: &args.message,
         settings: &settings,
         token: token_text,
         skills: &args.skills,
+        git_worker: git_worker.as_deref(),
     };
     // From here an interrupt cancels the turn instead of ending the process,
     // so the journal records the cancellation and keeps no open turn.

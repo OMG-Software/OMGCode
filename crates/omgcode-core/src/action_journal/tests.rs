@@ -1251,6 +1251,89 @@ fn a_network_target_is_stored_as_a_url_only_when_the_fetch_policy_accepts_it() {
 }
 
 #[test]
+fn a_git_read_target_is_stored_only_as_an_operation_and_a_relative_path_filter() {
+    let directory = tempfile::tempdir().expect("directory");
+    let mut journal = ActionJournal::open(directory.path()).expect("open");
+    let accepted = [
+        "status",
+        "branches",
+        "log",
+        "diff:src/lib.rs",
+        "show:docs/",
+        "diff:ab:c",
+    ];
+    for (index, target) in accepted.iter().enumerate() {
+        journal
+            .record_started(&started(
+                &format!("git-ok-{index}"),
+                ActionTool::GitRead,
+                &[*target],
+            ))
+            .expect("a valid Git read target");
+    }
+    let hostile = [
+        "",
+        "stash",
+        "diff:",
+        "diff:../outside",
+        "show:a/../../b",
+        "diff:/etc/passwd",
+        "diff:C:/Windows",
+        "diff:\\server\\share",
+        "src/lib.rs",
+        "Status",
+    ];
+    for target in hostile {
+        journal
+            .record_refused(&RefusedAction {
+                tool: ActionTool::GitRead,
+                targets: &[target],
+                ..refused("git-bad", RefusalReason::InvalidRequest)
+            })
+            .expect("a refused target is recorded by digest");
+    }
+    // A started Git read names one target at most.
+    assert!(
+        journal
+            .record_started(&started(
+                "git-two",
+                ActionTool::GitRead,
+                &["diff:a", "diff:b"]
+            ))
+            .is_err()
+    );
+    drop(journal);
+
+    let records = ActionJournal::recent(directory.path(), 100).expect("recent");
+    for (index, target) in accepted.iter().enumerate() {
+        let record = records
+            .iter()
+            .find(|record| record.call_id == format!("git-ok-{index}"))
+            .expect("the accepted call");
+        assert_eq!(record.tool, ActionTool::GitRead);
+        assert_eq!(record.targets, [StoredTarget::Path((*target).to_owned())]);
+    }
+    let withheld = records
+        .iter()
+        .filter(|record| record.call_id == "git-bad")
+        .collect::<Vec<_>>();
+    assert_eq!(withheld.len(), hostile.len());
+    for record in withheld {
+        assert!(
+            matches!(record.targets.as_slice(), [StoredTarget::Withheld(_)]),
+            "{:?}",
+            record.targets
+        );
+    }
+    let line = active_lines(directory.path())
+        .into_iter()
+        .map(|line| line.to_string())
+        .find(|line| line.contains("git-ok-3"))
+        .expect("the diff record");
+    assert!(line.contains("\"tool\":\"git_read\""), "{line}");
+}
+
+#[test]
 fn after_web_content_is_omitted_while_false_and_listed_when_true() {
     let directory = tempfile::tempdir().expect("directory");
     let mut journal = ActionJournal::open(directory.path()).expect("open");

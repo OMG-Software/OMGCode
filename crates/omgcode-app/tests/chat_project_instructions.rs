@@ -47,6 +47,7 @@ fn turn(
             settings,
             token: None,
             skills: &[],
+            git_worker: None,
         },
         &mut ChatHooks::default(),
     )
@@ -290,6 +291,7 @@ fn a_known_server_token_in_the_file_never_reaches_the_request() {
             settings: &chat,
             token: Some("sk-live-123"),
             skills: &[],
+            git_worker: None,
         },
         &mut ChatHooks::default(),
     )

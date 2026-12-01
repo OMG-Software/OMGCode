@@ -66,7 +66,7 @@ const MAX_TOOL_NAME_BYTES: usize = 64;
 const MAX_TOOL_ARGUMENTS_BYTES: usize = crate::turn::MAX_WRITE_TOOL_ARGUMENT_BYTES;
 const MAX_TOOL_ERROR_CODE_BYTES: usize = 128;
 const MAX_TOOL_OUTPUT_DIGEST_BYTES: usize = 64;
-const MAX_TOOL_NAMES: usize = 10;
+const MAX_TOOL_NAMES: usize = 12;
 const MAX_TOOL_SCHEMA_VERSION_BYTES: usize = 32;
 // A terminal envelope, the most-escaped failure code, and usage counts fit in 1 KiB.
 const TERMINAL_RESERVE_BYTES: usize = 1024;

@@ -6,6 +6,23 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- Chat offers a `workspace_git_read` tool (ADR-0133), and the tool schema
+  version is `0.11.0`. It reads the workspace repository (`status`, `diff`,
+  `log`, `show`, or `branches`) in the confined `omgcode git-worker` process
+  and returns bounded repository text labelled untrusted. It is offered only
+  while `model_tools` is on, the `read` preference permits the file read
+  tool, a worker program was supplied (the `omgcode` executable beside the
+  desktop application, or the CLI's own), and, on Windows, the workspace
+  container holds the recorded grants the worker needs. `prompt` asks for a
+  single-use approval of the exact request, as the file read tool does. A
+  failed read is a recoverable result with a stable `git_*` code and no
+  worker text. The model action journal records the call as `git_read` with
+  the operation (and path filter) as its target. The provider and
+  session-manifest tool limits rise from 10 to 12, and the schema allowance
+  from 11 KiB to 12 KiB. An older build cannot read an action journal that
+  holds a `git_read` record or a session manifest of more than 10 tools. It
+  passed a real CLI turn on Windows with a fake model server; Linux and the
+  desktop were not run, and no real model has used the tool.
 - Compaction no longer fails with "compaction made no useful progress" when a
   summary goes over its 8 KiB limit (ADR-0132). A summary request reserves
   2048 output tokens, which can be more than 8 KiB of text, and one long reply

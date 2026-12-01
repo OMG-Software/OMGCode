@@ -625,6 +625,40 @@ fn a_schema_v2_journal_keeps_recording_and_replaying_tool_manifests() {
     assert!(events.iter().all(|event| event["schema_version"] == 2));
 }
 
+/// ADR-0133: a manifest lists up to twelve tools, to hold the Git read tool
+/// and the planned Git write tool, and refuses a thirteenth.
+#[test]
+fn a_manifest_lists_twelve_tool_names_and_refuses_thirteen() {
+    let (_temporary, path, _session_id) = setup();
+    let manifest = |count: usize| RequestManifest {
+        project_instructions: None,
+        base_prompt: "base instructions".into(),
+        prompt_version: "1".into(),
+        prompt_sha256: "a".repeat(64),
+        custom_instructions: String::new(),
+        model: "local-model".into(),
+        base_url: "http://127.0.0.1:1234/v1".into(),
+        context_tokens: 32_000,
+        max_output_tokens: 2_000,
+        tool_schema_version: Some("0.11.0".into()),
+        tools: Some((0..count).map(|index| format!("tool_{index}")).collect()),
+        skills: Vec::new(),
+        reasoning_effort: None,
+    };
+    let mut journal = SessionJournal::open(&path).expect("open journal");
+    let request_id = journal.start_turn().expect("start turn");
+    journal
+        .record_message(MessageRole::User, "read notes")
+        .expect("user message");
+    assert!(matches!(
+        journal.record_manifest(request_id, manifest(13)),
+        Err(SessionError::InvalidValue("tool name list is invalid"))
+    ));
+    journal
+        .record_manifest(request_id, manifest(12))
+        .expect("twelve tool names are accepted");
+}
+
 #[test]
 fn given_a_version_2_journal_when_a_skill_manifest_is_recorded_or_replayed_then_it_is_refused() {
     let skills = vec![ManifestSkill {

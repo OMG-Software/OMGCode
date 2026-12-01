@@ -776,7 +776,7 @@ trusted application-data directory, and the workspace ID. The runtime:
   live read first, as the workspace's `write` already requires `read`. A
   workspace with no granted folder sends every definition byte for byte as
   before. Sixteen folders with names of 32 characters add 6,002 bytes to the
-  eight tools' definitions; the desktop's 11 KiB tool-schema allowance and its
+  eight tools' definitions; the desktop's 12 KiB tool-schema allowance and its
   test cover the definitions without folders only;
 - resolves the name again against the live settings at every dispatch and
   never trusts the advertised list. A name the workspace does not hold is a

@@ -90,7 +90,8 @@ pub(super) fn run(
                 .with_tool_text_filter(&redact_tool_text)
                 .with_file_text_guard(&file_text_allowed)
                 .with_skills(turn.skills.to_vec())
-                .with_project_instructions(turn.project_instructions.cloned());
+                .with_project_instructions(turn.project_instructions.cloned())
+                .with_git_worker(turn.git_worker);
             let mut runtime = match approval_wait {
                 Some(slot) => runtime.with_approval_wait(slot),
                 None => runtime,
