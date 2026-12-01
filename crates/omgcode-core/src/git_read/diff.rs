@@ -533,7 +533,11 @@ fn hash_large_file(
 /// A link is never followed: a symbolic link is compared by its target text.
 /// A regular file is read only when its resolved path stays inside the
 /// worktree, through one handle opened without following a link at the path
-/// and checked to be a regular file. A file that cannot be read is [`Worktree::NotRead`], never a
+/// and checked to be a regular file.
+/// A folder above the file that is swapped for a link between the canonical
+/// check and the open is not detected: closing that would need opens relative
+/// to each checked folder. The worker's sandbox bounds what such a swap can
+/// reach (ADR-0133). A file that cannot be read is [`Worktree::NotRead`], never a
 /// change.
 ///
 /// An entry whose stat data matches the file, and is not racily clean, is
