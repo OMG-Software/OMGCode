@@ -20,7 +20,7 @@ use std::time::Instant;
 
 use uuid::Uuid;
 
-use super::{CONTROL_POLL, CONTROL_WAIT, RunError, WATCH_POLL, stamp};
+use super::{CONTROL_POLL, RunError, WATCH_POLL, stamp};
 use crate::control::{ControlError, ControlStore};
 use crate::storage::{self, StorageError};
 
@@ -56,6 +56,17 @@ enum Probe {
     Gone,
     /// The read ended, but its file could not be removed.
     Left,
+    /// The file could not be opened before the deadline because of a sharing
+    /// violation, so whether the read ended is unknown. It is reported as
+    /// not observed to stop.
+    Unchecked,
+}
+
+impl Probe {
+    /// Whether the read must still be treated as running.
+    fn held(&self) -> bool {
+        matches!(self, Self::Live | Self::Unchecked)
+    }
 }
 
 /// Lease handles kept open until the process exits, for workers whose
@@ -247,8 +258,8 @@ fn wait(
             if Instant::now() >= until {
                 leases.push((id, path));
             } else {
-                match probe(&path)? {
-                    Probe::Live => leases.push((id, path)),
+                match probe(&path, until)? {
+                    Probe::Live | Probe::Unchecked => leases.push((id, path)),
                     Probe::Gone => continue,
                     Probe::Left => {}
                 }
@@ -261,11 +272,11 @@ fn wait(
     }
     let mut live = Vec::new();
     for (id, path) in leases {
-        while probe(&path)? == Probe::Live && Instant::now() < until {
+        while probe(&path, until)?.held() && Instant::now() < until {
             on_live();
             thread::sleep(CONTROL_POLL);
         }
-        if probe(&path)? == Probe::Live {
+        if probe(&path, until)?.held() {
             live.push(id);
         }
     }
@@ -276,10 +287,10 @@ fn wait(
 /// ended; a file whose lock is taken here is then removed, since on Windows
 /// the holder's own removal fails while a probe has it open. A file whose
 /// removal fails is reported as left, never as live. A removal in progress
-/// makes the open fail with a sharing violation, which is retried for up to
-/// [`CONTROL_WAIT`].
-fn probe(path: &Path) -> Result<Probe, RunError> {
-    let until = Instant::now() + CONTROL_WAIT;
+/// makes the open fail with a sharing violation, which is retried only until
+/// the caller's `until`; past it the open is tried once, and a sharing
+/// violation then is [`Probe::Unchecked`].
+fn probe(path: &Path, until: Instant) -> Result<Probe, RunError> {
     loop {
         match storage::open_locked_file(path, false) {
             Ok(file) => {
@@ -294,9 +305,10 @@ fn probe(path: &Path) -> Result<Probe, RunError> {
             Err(StorageError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Probe::Gone);
             }
-            Err(StorageError::Io(error))
-                if storage::is_sharing_violation(&error) && Instant::now() < until =>
-            {
+            Err(StorageError::Io(error)) if storage::is_sharing_violation(&error) => {
+                if Instant::now() >= until {
+                    return Ok(Probe::Unchecked);
+                }
                 thread::sleep(CONTROL_POLL);
             }
             Err(error) => return Err(error.into()),
@@ -598,6 +610,37 @@ mod tests {
         assert!(live.is_empty(), "a left file is not a live read: {live:?}");
         assert_eq!(entries(&folder).len(), paths.len(), "no file was removed");
         drop(blocked);
+    }
+
+    /// A lease that cannot be opened because of a sharing violation is not
+    /// retried past the deadline: the wait returns at once and reports it as
+    /// not observed to stop.
+    #[cfg(windows)]
+    #[test]
+    fn a_sharing_violation_past_the_deadline_is_reported_without_waiting() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let folder = lease_folder(directory.path());
+        let path = stale(&folder, 1);
+        // A handle that shares nothing makes every other open fail with a
+        // sharing violation.
+        let _holder = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("holder");
+        let started = Instant::now();
+        let live = wait(directory.path(), 5, Instant::now(), SMALL, || {}).expect("wait");
+        assert_eq!(live.len(), 1, "an unchecked lease is reported");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the probe waited past the deadline: {:?}",
+            started.elapsed()
+        );
+        let with_time = Instant::now() + Duration::from_millis(200);
+        let live = wait(directory.path(), 5, with_time, SMALL, || {}).expect("wait");
+        assert_eq!(live.len(), 1);
+        assert!(Instant::now() < with_time + Duration::from_secs(2));
     }
 
     /// Make removal fail: on Windows, handles that do not share deletion; on
