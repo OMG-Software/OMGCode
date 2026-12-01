@@ -28,7 +28,13 @@ Changes are recorded here before a release version is assigned.
   alternates are refused, links at key Git entries are refused, a CRLF
   checkout of an LF blob is not a change, the index's stat data skips
   unchanged files, and control and bidirectional characters are replaced.
-  The result is at most 15 KiB, labelled untrusted repository content, and
+  A diff lists an unmerged path as `* Unmerged path <name>`, shows a staged or
+  committed submodule pointer as `Subproject commit <id>` without opening the
+  submodule, reports a worktree file it cannot read as not read with a
+  reason, hashes a same-size file over 16 MiB instead of assuming it
+  unchanged, and fails rather than skipping a tree past its depth limit. If
+  the saved settings change while the worker runs, the output is withheld and
+  the call is answered with `settings_changed`. The result is at most 15 KiB, labelled untrusted repository content, and
   marked when cut. A failed read is a recoverable result with a stable code
   (`git_worker_unavailable`, `git_worker_timed_out`, `git_not_repository`,
   `git_refused`, `git_invalid_argument`, `git_unknown_revision`, or
