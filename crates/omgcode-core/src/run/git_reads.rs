@@ -624,12 +624,16 @@ mod tests {
     #[cfg(unix)]
     fn block_removal(folder: &Path, _paths: &[PathBuf]) -> Option<ReadOnly> {
         use std::os::unix::fs::PermissionsExt;
-        // SAFETY: `geteuid` has no preconditions and cannot fail.
-        if unsafe { libc::geteuid() } == 0 {
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).expect("read-only");
+        let blocked = ReadOnly(folder.to_path_buf());
+        // A process that can still create an entry, such as root, can also
+        // remove one, so the test cannot block removal for it.
+        let probe = folder.join("write-probe");
+        if fs::write(&probe, b"").is_ok() {
+            let _ = fs::remove_file(&probe);
             return None;
         }
-        fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).expect("read-only");
-        Some(ReadOnly(folder.to_path_buf()))
+        Some(blocked)
     }
 
     /// Restores a folder's write permission so the temporary folder can be
