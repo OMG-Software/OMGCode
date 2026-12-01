@@ -1679,7 +1679,14 @@ fn withdrawn_runs(store: &ControlStore) -> Result<Vec<Uuid>, CliError> {
 /// the command fail so the revocation is not reported as complete.
 fn stop_withdrawn_runs(data_root: &Path, also_withdrawn: &[Uuid]) -> Result<(), CliError> {
     let withdrawn = run::stop_withdrawn_runs(data_root, run::REVOCATION_WAIT, also_withdrawn)
-        .map_err(|error| CliError::new("run", error.to_string()))?;
+        .map_err(|error| {
+            CliError::new(
+                "run",
+                format!(
+                    "The settings change was recorded, but the runs and model Git reads it withdrew could not be checked: {error}. Their watchers still stop them; inspect runs with `runs audit`."
+                ),
+            )
+        })?;
     if withdrawn.unconfirmed.is_empty() && withdrawn.unconfirmed_git_reads.is_empty() {
         return Ok(());
     }
