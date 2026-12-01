@@ -78,7 +78,15 @@ The [context management guide](../context-management.md) owns the behaviour.
   by a few dozen bytes.
 - The shortening request does not pass through the input-chunking rules for
   history. It is checked as one chunk, and a reply too large for a chunk fails
-  with `TooLarge`.
+  with `TooLarge` without the shortening request. That can happen only when
+  the chunk limit is smaller than the reply, which needs a very small context.
+- A failed compaction records nothing, so the calls and tokens of its
+  summarizer requests are missing from session usage, which the
+  [context management guide](../context-management.md) requires to count
+  compaction calls and tokens. This gap predates this decision; a failure after
+  a shortening request now leaves two unrecorded requests for that chunk
+  instead of one. Recording them needs a journal event for a failed
+  compaction and is not part of this change.
 - Not verified with a real model: that Claude Code or any other connection
   keeps under the word target or shortens on request. The tests use fake
   summarizers.
