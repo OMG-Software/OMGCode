@@ -4319,20 +4319,38 @@ impl WorkspaceToolDispatcher<'_> {
             Err(refused) => return *refused,
         };
         // The scope is taken under the lock that admitted the call, which is
-        // then released before the worker runs.
+        // then released before the worker runs. Approvals do not change the
+        // settings revision, so it still names the settings that admitted
+        // the call.
         let scope = match self.git_worker {
             Some(program) => GitWorkerScope::capture(&control, self.workspace_id, program),
             None => Err(GitWorkerError::NoProgram),
         };
+        let admitted = control.revision();
         drop(control);
         let execution = match scope {
             Ok(scope) => match read_in_worker(&scope, request, budget, &self.cancel.cancelled) {
-                Ok(output) => git_tool::success(call, request.operation, output),
+                Ok(output) if self.settings_unchanged_since(admitted) => {
+                    git_tool::success(call, request.operation, output)
+                }
+                // A settings change while the worker ran, a narrowed `read`
+                // or a disable followed by a restore included, withholds the
+                // output.
+                Ok(_) => ToolExecution::recoverable("settings_changed", call),
                 Err(error) => git_tool::failure(call, &error, self.cancel.is_cancelled()),
             },
             Err(error) => git_tool::failure(call, &error, self.cancel.is_cancelled()),
         };
         self.audit_fetch_finish(action, execution)
+    }
+
+    /// Whether the saved settings are still at `revision`. A store that cannot
+    /// be opened or read counts as changed.
+    fn settings_unchanged_since(&self, revision: u64) -> bool {
+        matches!(
+            open_control(self.data_directory),
+            Ok(Some(control)) if control.revision() == revision
+        )
     }
 
     /// The approval flow shared by every model file-write tool.

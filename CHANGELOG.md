@@ -12,9 +12,11 @@ Changes are recorded here before a release version is assigned.
   starting with `-`), a repository-relative `path` filter that is never
   opened, `staged`, and a log `limit` of 1 to 100 (default 20). The work runs
   in the hidden `omgcode git-worker` subcommand, started through
-  `spawn_confined_streaming` in the workspace's own sandbox: the workspace
-  read-only, no network, tree limits of 512 MiB, 16 processes, and 20 seconds
-  of CPU, no disk limit (the worker has no writable path), a 30-second wall
+  `spawn_confined_streaming` in the workspace's own sandbox: no network, the
+  workspace read-only on Linux (on Windows the container's read-write
+  workspace grant applies, and the worker never writes), tree limits of
+  512 MiB, 16 processes, and 20 seconds of CPU, no disk limit (the spawn names
+  no writable root), a 30-second wall
   deadline, and on Linux the system library folders and the program's folder
   read-only and a delegated cgroup v2, with no unconfined fallback. It does
   not run in the desktop process because a command can plant a junction or

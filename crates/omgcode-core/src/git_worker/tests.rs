@@ -223,6 +223,23 @@ fn a_reply_the_host_cannot_trust_is_bounded_and_cleaned() {
     };
     assert!(error.message.len() <= 256);
     assert!(!error.message.contains('\n'));
+    // Cleaning turns each one-byte control character into a three-byte
+    // replacement, so the bounds hold for the cleaned strings.
+    let controls =
+        reply(serde_json::json!({"ok": {"text": "\u{1}".repeat(100), "truncated": false}}));
+    assert!(WireReply::decode(&controls, 100).is_err());
+    let controls =
+        reply(serde_json::json!({"error": {"kind": "refused", "message": "\u{1}".repeat(256)}}));
+    let Ok(WireReply::Error(error)) = WireReply::decode(&controls, 100) else {
+        panic!("expected an error reply");
+    };
+    assert!(error.message.len() <= 256, "{}", error.message.len());
+    assert!(
+        error
+            .message
+            .chars()
+            .all(|character| character == '\u{FFFD}')
+    );
 }
 
 #[test]

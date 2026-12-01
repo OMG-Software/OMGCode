@@ -280,9 +280,20 @@ pub(crate) fn collect(
             .map_err(|_| CollectFailure::Unavailable("the status run cannot start"))?;
         let outcome = run(repository, &interrupt);
         drop(finished);
-        let _ = watchdog.join();
-        outcome.map_err(CollectFailure::Unavailable)
+        // A watchdog that panicked enforced no deadline, so its result is
+        // not trusted.
+        let watched = watchdog.join().is_ok();
+        Ok((outcome, watched))
     })?;
+    let (outcome, watched) = outcome;
+    if !watched {
+        return Err(CollectFailure::Unavailable(
+            "the status deadline watchdog failed",
+        ));
+    }
+    // The flags are checked before the run's own result, because an
+    // interrupted run can also fail: the timeout or cancellation is the
+    // cause to report.
     if timed_out.load(Ordering::Acquire) {
         return Err(CollectFailure::Unavailable(
             "reading the status took too long",
@@ -291,7 +302,7 @@ pub(crate) fn collect(
     if external.is_some_and(|flag| flag.load(Ordering::Acquire)) {
         return Err(CollectFailure::Interrupted);
     }
-    Ok(outcome)
+    outcome.map_err(CollectFailure::Unavailable)
 }
 
 fn run(

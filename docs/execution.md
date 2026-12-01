@@ -951,12 +951,12 @@ unconfined `gix` read would follow it with the operator's authority into
 another repository. The host starts the hidden `omgcode git-worker` subcommand
 through `spawn_confined_streaming` with:
 
-- the workspace folder read-only and no network;
+- no network, and on Linux the workspace folder read-only;
 - tree limits of 512 MiB of memory, 16 processes (Linux counts threads), and
   20 seconds of CPU time, and a 30-second wall deadline, after which the tree
   is stopped;
-- no disk limit, because the disk monitor measures writable roots and the
-  worker has none;
+- no disk limit: the spawn names no writable root for the disk monitor to
+  measure, although on Windows the read-write workspace grant still applies;
 - on Linux, the system library folders (`/usr`, `/lib`, `/lib64`, `/bin`) and
   the program's folder read-only, and a delegated cgroup v2; without one the
   call fails with `git_worker_unavailable` and nothing runs unconfined;
@@ -970,7 +970,12 @@ The host writes one JSON request of at most 8 KiB to the worker's standard
 input and reads one bounded JSON reply from its standard output. Both reject
 unknown fields. The reply is untrusted: the host parses it strictly and cleans
 its text again. A worker that exits badly, times out, or is cancelled is
-stopped, and its tree is observed empty before the call returns. Inside the
+stopped. Either its tree is observed empty before the call returns, or cleanup
+is unconfirmed and the call fails with `git_worker_unavailable`, in which case
+processes may remain until the tree's drop fallback stops them. If the saved
+settings revision changes while the worker runs, the output is withheld and
+the call is answered with `settings_changed`; a narrowing does not stop the
+running worker or wait for it. Inside the
 worker, the isolated `gix` open of ADR-0085 applies, only a plain `.git`
 folder or a linked worktree whose folders lie in the workspace is read,
 alternates and links at key Git entries are refused, and output text is

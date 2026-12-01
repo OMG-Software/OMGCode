@@ -259,10 +259,11 @@ impl WireReply {
 
     /// Parse the host's copy of a reply and bound what it carries.
     ///
-    /// Text longer than `max_bytes` is refused. Control and bidirectional
-    /// characters other than newline and tab are replaced, so a worker that
-    /// misbehaves cannot hand the model a terminal escape. An error message is
-    /// cut to a short bound and cleaned the same way.
+    /// Control and bidirectional characters other than newline and tab are
+    /// replaced, so a worker that misbehaves cannot hand the model a terminal
+    /// escape. Each replacement can grow the text, so the bounds apply to the
+    /// cleaned strings: text longer than `max_bytes` once cleaned is refused,
+    /// and an error message is cleaned and then cut to a short bound.
     pub(super) fn decode(bytes: &[u8], max_bytes: usize) -> Result<Self, GitWorkerError> {
         if reply_cap(max_bytes).is_none_or(|cap| bytes.len() > cap) {
             return Err(GitWorkerError::Failed("the worker's reply is too large"));
@@ -275,10 +276,16 @@ impl WireReply {
                     return Err(GitWorkerError::Failed("the worker's reply is too long"));
                 }
                 ok.text = clean(&ok.text, true);
+                if ok.text.len() > max_bytes {
+                    return Err(GitWorkerError::Failed("the worker's reply is too long"));
+                }
                 Self::Ok(ok)
             }
             Self::Error(mut error) => {
-                error.message = clean(&cut(&error.message, MAX_MESSAGE_BYTES), false);
+                // Cut before cleaning to bound the work, and after it, since a
+                // replacement is three bytes where a control character is one.
+                let cleaned = clean(&cut(&error.message, MAX_MESSAGE_BYTES), false);
+                error.message = cut(&cleaned, MAX_MESSAGE_BYTES);
                 Self::Error(error)
             }
         })

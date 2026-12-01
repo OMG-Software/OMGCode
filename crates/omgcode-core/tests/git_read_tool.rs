@@ -383,7 +383,13 @@ fn the_tool_is_not_offered_without_a_worker_program() {
 #[test]
 fn the_tool_is_not_offered_for_a_program_that_is_not_a_file() {
     let mut fixture = Fixture::new(reading(Access::Allow));
-    let missing = std::env::temp_dir().join("omgcode-no-such-git-worker-program");
+    // A path inside the fixture's own folder, so no host file can stand in
+    // for the missing program.
+    let missing = fixture
+        ._temporary
+        .path()
+        .join("omgcode-no-such-git-worker-program");
+    assert!(!missing.exists());
     let mut model = ScriptedModel::new(vec![text_reply("ok")]);
     fixture
         .run(Some(&missing), &mut model)

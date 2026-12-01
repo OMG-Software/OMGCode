@@ -49,13 +49,14 @@ require Git workers to run in confinement with controlled configuration.
    `omgcode` executable's hidden `git-worker` subcommand, started with
    `spawn_confined_streaming` inside the workspace's own sandbox (the
    per-workspace AppContainer on Windows, Landlock and the seccomp socket
-   filter on Linux). The workspace folder is exposed read-only. The network is
-   denied. On Linux the system library folders `/usr`, `/lib`, `/lib64`, and
+   filter on Linux). On Linux the workspace folder is exposed read-only. The
+   network is denied. On Linux the system library folders `/usr`, `/lib`, `/lib64`, and
    `/bin` and the worker program's folder are read-only. On Windows the
    container reads what it was granted: the workspace folder through its
    read-write grant, which the sandbox cannot make read-only there, and the
-   program's folder through a recorded read-execute grant. No folder is
-   writable. A planted link or alternate that leads outside these roots is
+   program's folder through a recorded read-execute grant. The workspace is
+   therefore writable to the worker process on Windows; the worker's code
+   never writes. A planted link or alternate that leads outside these roots is
    denied by the operating system, not by a check in OMGCode.
 
 3. **Program and grant.** The desktop uses the `omgcode` executable beside
@@ -75,12 +76,19 @@ require Git workers to run in confinement with controlled configuration.
    size from its standard output. Both use `deny_unknown_fields`. The worker
    runs under tree limits (512 MiB of memory, 16 processes, 20 seconds of CPU
    time) and a 30-second wall deadline, after which it is stopped and the call
-   fails with `git_worker_timed_out`. There is no disk limit, because the disk
-   monitor measures writable roots and the worker has none. On Linux the tree
+   fails with `git_worker_timed_out`. There is no disk limit: the spawn names
+   no writable root for the disk monitor to measure, although on Windows the
+   container's read-write workspace grant still applies. On Linux the tree
    limits need the delegated cgroup v2 that the command tool already
    requires, and with none nothing starts; there is no unconfined fallback.
-   Cancelling the turn stops the worker's tree, which is observed empty before
-   the call returns. The host parses the reply strictly and cleans its text
+   Cancelling the turn stops the worker's tree. Either the tree is observed
+   empty before the call returns, or cleanup is unconfirmed and the call fails
+   with `git_worker_unavailable`; processes may then remain until the tree's
+   own drop fallback stops them. If the saved settings change while the worker
+   runs (a narrowed `read` or a disable followed by a restore included), the
+   output is withheld and the call is answered with `settings_changed`. A
+   narrowing does not stop a running worker: it runs until it finishes or its
+   deadline, and the revocation path does not wait for it. The host parses the reply strictly and cleans its text
    again before the model sees it.
 
 5. **Same isolation inside the worker.** The worker opens the repository with
