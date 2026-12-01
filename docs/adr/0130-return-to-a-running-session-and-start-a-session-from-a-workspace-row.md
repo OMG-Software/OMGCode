@@ -34,11 +34,12 @@ Two problems in the desktop `main` window:
    offers **Load more**, after the 50th page.
 3. Each workspace group row has a **New session in <folder>** icon button
    between its title and its session count. It opens the dialog with the
-   workspace whose display text equals the group's folder text selected. When
-   no registered workspace has that text, the dialog says so and offers
-   Settings. It does not show a form that could create a session in another
-   workspace. The button handles its own click and Enter or Space, so it does
-   not toggle the row.
+   workspace whose display text equals the group's folder text selected, when
+   exactly one does. When no registered workspace has that text, the dialog says
+   so and offers Settings. When more than one has it, which display text allows
+   because it is lossy, the dialog says so and shows no form. It never shows a
+   form that could create a session in another workspace. The button handles
+   its own click and Enter or Space, so it does not toggle the row.
 
 ## Alternatives considered
 

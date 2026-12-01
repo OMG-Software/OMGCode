@@ -694,8 +694,8 @@ and the call runs at once; under `deny` the tool is not offered. See
 
 `workspace permissions <id> --revision <n> --model-tools true` lets `chat` offer
 the local model two tools for that workspace: `workspace_read_file` and
-`workspace_list_directory`. The preference is off by default, and there is no
-per-run flag or per-call confirmation. It is a trusted settings change like the
+`workspace_list_directory`. A newly registered workspace starts with the
+preference on (ADR-0129; off before), and there is no per-run flag or per-call confirmation. It is a trusted settings change like the
 other flags. It needs the expected revision, appends `permissions_changed`, and
 increments the revision. It is not an operation class, so `workspace check` and
 policy audit records do not mention it.

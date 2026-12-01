@@ -379,10 +379,20 @@ export function createNewSessionDialog(
           );
           return;
         }
-        if (folder !== undefined && !list.workspaces.some((w) => w.folder_display === folder)) {
+        // A row names its folder by display text, which is lossy and not an identifier, so it
+        // selects a workspace only when exactly one registered workspace shows that text.
+        const matching =
+          folder === undefined ? [] : list.workspaces.filter((w) => w.folder_display === folder);
+        if (folder !== undefined && matching.length === 0) {
           showMessage(
             `${folder} is not a registered workspace, so a session cannot start there. Register it in Settings.`,
             button("Open settings", openSettings),
+          );
+          return;
+        }
+        if (matching.length > 1) {
+          showMessage(
+            `${matching.length} registered workspaces show the folder text ${folder}, so this row cannot tell which one to use. Start the session with New session at the top, and choose the workspace there.`,
           );
           return;
         }

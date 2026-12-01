@@ -506,8 +506,8 @@ The `main` window is laid out as follows.
   row's tooltip holds the full title and the full update time. A group label
   is also one line, with a **New session in <folder>** icon button before its
   session count that opens the new-session dialog with the workspace showing
-  that folder selected, or says that the folder is not a registered
-  workspace (ADR-0130). An unreadable session adds its reason as a second
+  that folder selected, or says that the folder is not a registered workspace
+  or that more than one workspace shows its text (ADR-0130). An unreadable session adds its reason as a second
   line. Search hits keep their own layout. **Approvals**, with the pending-count badge, and **Settings**
   are rows at the bottom.
 - **Status bar.** The workspace, the branch, and an approvals segment.
@@ -850,8 +850,9 @@ Since 0.51.0 (ADR-0072) the transcript follows its end:
 - A scroll that moves up and leaves the end unpins it; the place is kept
   while content arrives. Scrolling back to the end pins it again. Content
   growth alone fires no scroll event, so it never unpins.
-- Opening another session, or a search hit, starts unpinned; the transcript
-  pins once it is at its end. **Load more** unpins it when pressed, so the
+- Opening another session joins it at its most recent message and follows its
+  end (ADR-0130); a search hit starts unpinned, and the transcript pins once it
+  is at its end. **Load more** unpins it when pressed, so the
   next page is read from where the operator is, and a send made while the
   page loads still follows the end.
 

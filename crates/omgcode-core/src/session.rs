@@ -42,7 +42,8 @@ pub(crate) const MAX_MESSAGE_BYTES: usize = 16 * 1024;
 /// Longest assistant reply the journal stores whole. A reply longer than
 /// [`MAX_MESSAGE_BYTES`] is recorded as consecutive assistant messages of at
 /// most that size, so no stored message, event, prompt, or compaction chunk
-/// grows (ADR-0131). At 2 MiB a reply is at most 128 messages.
+/// grows (ADR-0131). A reply of 2 MiB is 128 messages of ASCII text and at most
+/// 129 of three-byte characters, whose parts end on a boundary before 16 KiB.
 pub const MAX_REPLY_BYTES: usize = 2 * 1024 * 1024;
 /// A timestamp at least as long as any the writer formats, for sizing an event
 /// before it is written.
@@ -2573,6 +2574,12 @@ mod tests {
                 .all(|part| part.len() == super::MAX_MESSAGE_BYTES)
         );
         assert_eq!(super::reply_parts("short"), vec!["short"]);
+
+        // A 2 MiB reply of three-byte characters needs 129 parts, not 128, because each part
+        // ends on a boundary at 16,383 bytes.
+        let wide = "\u{20ac}".repeat(super::MAX_REPLY_BYTES / 3);
+        assert!(wide.len() <= super::MAX_REPLY_BYTES);
+        assert_eq!(super::reply_parts(&wide).len(), 129);
     }
 
     #[test]

@@ -1134,7 +1134,7 @@ can archive, restore, and interrupt a session; see the
 | Custom instructions | 16 KiB of UTF-8 text |
 | Each user message | 16 KiB of UTF-8 text |
 | Each recorded assistant message | 16 KiB of UTF-8 text; a longer reply is recorded as consecutive messages |
-| Assistant reply, all parts | 2 MiB (128 messages); a longer reply fails the turn with `response_too_large` and none of it is recorded (ADR-0131) |
+| Assistant reply, all parts | 2 MiB (128 messages, at most 129 for three-byte characters), and room in the journal for every part; a longer reply fails the turn with `response_too_large`, and one that does not fit the journal with a limit error, and none of it is recorded (ADR-0131) |
 | History in one request | 2,384 messages (ADR-0129) |
 | Assembled text / encoded request | 4 MiB each, checked separately (ADR-0099); the configured context budget normally binds first |
 | Encoded provider response | 1 MiB |

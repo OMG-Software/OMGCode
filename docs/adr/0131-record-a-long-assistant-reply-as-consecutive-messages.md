@@ -30,7 +30,9 @@ message, recorded as before.
   turn's request history holds the same parts, because the prompt refuses a
   history message over 16 KiB. Before this record that text failed the turn at
   16 KiB, as a final reply did.
-- The most a reply may hold is 2 MiB, which is 128 parts. A longer reply fails
+- The most a reply may hold is 2 MiB, which is 128 parts of ASCII text. A part
+  ends on a character boundary, so three-byte characters give parts of 16,383
+  bytes and a reply of 2 MiB can take 129. A longer reply fails
   the turn with `response_too_large` and none of it is recorded. Only a streamed
   reply can reach it, because a non-streamed provider response is bounded at
   1 MiB and a streamed one at 8 MiB.
@@ -69,7 +71,7 @@ message, recorded as before.
 
 ## Consequences
 
-- A long reply uses one history message for each 16 KiB, up to 128. The history
+- A long reply uses one history message for each 16 KiB, up to 129. The history
   limit of 2,384 messages and the 128-message compaction chunk count messages as
   before, so a session with long replies reaches the history limit and compacts
   sooner.

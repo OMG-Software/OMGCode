@@ -234,6 +234,18 @@ describe("New session from a workspace row", () => {
     expect(group?.getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("shows no form when more than one workspace shows the row's folder text", async () => {
+    // Display text is lossy, so two workspaces can share it; the row cannot pick between them.
+    const twin: WorkspaceChoice = { ...(workspaces[1] as WorkspaceChoice), workspace_id: "w-twin" };
+    await startGroups([...workspaces, twin]);
+    (newSessionButtons()[1] as HTMLButtonElement).click();
+    await settle();
+    const dialog = root.querySelector("dialog") as HTMLDialogElement;
+    expect(dialog.querySelector('select[aria-label="Workspace"]')).toBeNull();
+    expect(dialog.textContent).toContain("2 registered workspaces show the folder text");
+    expect(dialog.textContent).toContain("/home/dev/two");
+  });
+
   it("creates the session in the workspace of the row that was clicked", async () => {
     // The provider, model, and effort lists belong to the connection, so they are not reloaded
     // when a workspace is preselected; the workspace reaches the session only through the select.

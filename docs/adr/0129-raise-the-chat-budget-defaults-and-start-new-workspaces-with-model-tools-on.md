@@ -92,7 +92,8 @@ at least the built-in compaction threshold plus the output reserve and the
 - A recorded assistant message holds at most 16 KiB, which a reply can exceed
   at 256,000 output tokens. [ADR-0131](0131-record-a-long-assistant-reply-as-consecutive-messages.md)
   records a longer reply, up to 2 MiB, as consecutive assistant messages, so the
-  larger output reserve does not lose a reply.
+  larger output reserve does not lose a reply, provided the journal has room for
+  every part.
 - The aggregate tool text of a turn stays at 256 KiB, so it, not the call count,
   ends a turn whose tools return much text. It allows about 2 KiB for each of
   128 calls and about 262 bytes for each of 1000. A turn of many small results
