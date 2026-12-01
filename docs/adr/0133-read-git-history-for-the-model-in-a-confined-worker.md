@@ -183,7 +183,10 @@ require Git workers to run in confinement with controlled configuration.
 - The mid-run cancel, the deadline, and the resource-limit kill paths of the
   worker are untested. A settings change stops the worker through the same
   cancel path; the watcher and the lease wait are tested with a stand-in for
-  the worker only.
+  the worker only. The cleanup after a start failure (missing pipes, or an
+  I/O thread that cannot start) is untested, because neither failure can be
+  produced without injection in the platform process layer, which does not
+  exist.
 - Every settings command that can withdraw access lists one more folder,
   `git-reads` under the run journal folder, and waits for its live leases.
 

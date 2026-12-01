@@ -211,6 +211,10 @@ pub(super) fn run(
 /// Stop a worker that cannot be used and wait for its tree to end, as the
 /// stop path does. Returns `error`, or [`GitWorkerError::CleanupUnconfirmed`]
 /// when the tree was not confirmed empty, so the caller keeps its lease.
+///
+/// No test reaches this: a spawned child always has both pipes, and a thread
+/// that cannot start needs the process to run out of threads, so neither
+/// failure can be produced without injection in the platform process layer.
 fn abandon(child: StreamingChild, error: GitWorkerError) -> GitWorkerError {
     child.cancel_signal().cancel();
     match child.finish(Duration::ZERO) {
