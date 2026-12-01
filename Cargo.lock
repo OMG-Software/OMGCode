@@ -3688,6 +3688,7 @@ name = "omgcode-cli"
 version = "0.83.0"
 dependencies = [
  "clap",
+ "gix",
  "omgcode-app",
  "omgcode-core",
  "serde",

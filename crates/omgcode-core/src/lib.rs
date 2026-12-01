@@ -12,6 +12,7 @@ pub mod git_head;
 mod git_open;
 pub mod git_read;
 pub mod git_status;
+pub mod git_worker;
 pub mod packages;
 pub mod policy;
 pub mod project_instructions;

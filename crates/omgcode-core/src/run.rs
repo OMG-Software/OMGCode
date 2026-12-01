@@ -677,7 +677,7 @@ fn permitted(
 /// no grant of the workspace may be pending or being revoked. During a run,
 /// a pending grant only adds access, so only a revocation withdraws it.
 #[cfg(windows)]
-fn workspace_access(
+pub(crate) fn workspace_access(
     control: &ControlStore,
     workspace_id: WorkspaceId,
     workspace: &DirectoryRecord,
@@ -717,7 +717,7 @@ fn workspace_access(
 
 #[cfg(not(windows))]
 #[allow(clippy::unnecessary_wraps)]
-fn workspace_access(
+pub(crate) fn workspace_access(
     _control: &ControlStore,
     _workspace_id: WorkspaceId,
     _workspace: &DirectoryRecord,

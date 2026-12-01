@@ -1,0 +1,308 @@
+use std::fs;
+use std::path::Path;
+
+use super::wire::{WIRE_VERSION, WireOk, WireReply, WireRequest, reply_cap};
+use super::*;
+use crate::git_read::GitReadOperation;
+
+const SIGNATURE: &str = "Test <test@example.invalid> 1700000000 +0000";
+
+/// A repository with one commit whose message is `message`.
+fn repository(directory: &Path, message: &str) -> gix::ObjectId {
+    let repo = gix::ThreadSafeRepository::init_opts(
+        directory,
+        gix::create::Kind::WithWorktree,
+        gix::create::Options::default(),
+        gix::open::Options::isolated(),
+    )
+    .expect("init")
+    .to_thread_local();
+    fs::write(directory.join("a.txt"), b"one\n").expect("file");
+    let blob = repo.write_blob(b"one\n").expect("blob").detach();
+    let mut editor = repo.empty_tree().edit().expect("editor");
+    editor
+        .upsert("a.txt", gix::object::tree::EntryKind::Blob, blob)
+        .expect("upsert");
+    let tree = editor.write().expect("tree").detach();
+    let signature = gix::actor::SignatureRef::from_bytes(SIGNATURE.as_bytes()).expect("signature");
+    repo.commit_as(
+        signature,
+        signature,
+        "HEAD",
+        message,
+        tree,
+        Vec::<gix::ObjectId>::new(),
+    )
+    .expect("commit")
+    .detach()
+}
+
+fn request_for(directory: &Path, operation: GitReadOperation, max_bytes: usize) -> WireRequest {
+    let canonical = fs::canonicalize(directory).expect("canonical");
+    WireRequest::new(
+        &canonical,
+        &canonical,
+        &GitReadRequest::new(operation),
+        max_bytes,
+    )
+    .expect("request")
+}
+
+fn serve_bytes(input: &[u8]) -> (Result<(), GitWorkerError>, Vec<u8>) {
+    let mut output = Vec::new();
+    let result = serve(input, &mut output);
+    (result, output)
+}
+
+#[test]
+fn a_request_survives_encoding_and_reading() {
+    let temp = tempfile::tempdir().expect("temp");
+    let mut read = GitReadRequest::new(GitReadOperation::Log);
+    read.revision = Some("HEAD".to_owned());
+    read.limit = Some(5);
+    let canonical = fs::canonicalize(temp.path()).expect("canonical");
+    let request = WireRequest::new(&canonical, &canonical, &read, 1000).expect("request");
+    let bytes = request.encode().expect("encode");
+    let text = String::from_utf8(bytes.clone()).expect("utf-8");
+    assert!(text.contains(&format!("\"version\":{WIRE_VERSION}")));
+    let back = WireRequest::read(bytes.as_slice()).expect("read");
+    assert_eq!(back, request);
+    assert_eq!(back.read_request(), read);
+    back.check().expect("valid");
+}
+
+#[test]
+fn a_request_with_an_unknown_field_or_version_is_refused() {
+    let temp = tempfile::tempdir().expect("temp");
+    let request = request_for(temp.path(), GitReadOperation::Status, 100);
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&request.encode().expect("encode")).expect("json");
+    value["extra"] = serde_json::json!(true);
+    let bytes = serde_json::to_vec(&value).expect("bytes");
+    assert!(WireRequest::read(bytes.as_slice()).is_err());
+    let (result, output) = serve_bytes(&bytes);
+    assert!(matches!(result, Err(GitWorkerError::Failed(_))));
+    assert!(matches!(
+        WireReply::decode(&output, 100),
+        Ok(WireReply::Error(_))
+    ));
+
+    let mut future = request;
+    future.version = WIRE_VERSION + 1;
+    assert!(future.check().is_err());
+}
+
+#[test]
+fn a_request_over_eight_kib_is_refused() {
+    let temp = tempfile::tempdir().expect("temp");
+    let request = request_for(temp.path(), GitReadOperation::Status, 100);
+    let mut big = request.encode().expect("encode");
+    big.resize(MAX_REQUEST_BYTES + 1, b' ');
+    assert!(WireRequest::read(big.as_slice()).is_err());
+    let (result, _) = serve_bytes(&big);
+    assert!(matches!(result, Err(GitWorkerError::Failed(_))));
+
+    // The host refuses to send one as well.
+    let mut long = request;
+    long.worktree = format!("/{}", "a".repeat(MAX_REQUEST_BYTES));
+    assert!(matches!(long.encode(), Err(GitWorkerError::Failed(_))));
+}
+
+#[test]
+fn a_byte_limit_over_the_read_tool_limit_is_refused() {
+    let temp = tempfile::tempdir().expect("temp");
+    for bad in [0, MAX_READ_BYTES + 1, usize::MAX] {
+        let mut request = request_for(temp.path(), GitReadOperation::Status, 100);
+        request.max_bytes = bad;
+        assert!(request.check().is_err(), "{bad}");
+        let bytes = serde_json::to_vec(&request).expect("bytes");
+        assert!(matches!(
+            serve_bytes(&bytes).0,
+            Err(GitWorkerError::Failed(_))
+        ));
+    }
+    let mut ok = request_for(temp.path(), GitReadOperation::Status, MAX_READ_BYTES);
+    assert!(ok.check().is_ok());
+    ok.worktree = "relative".to_owned();
+    assert!(ok.check().is_err());
+}
+
+#[test]
+fn serve_returns_the_log_of_a_repository() {
+    let temp = tempfile::tempdir().expect("temp");
+    let commit = repository(temp.path(), "first commit");
+    let request = request_for(temp.path(), GitReadOperation::Log, 4096);
+    let (result, output) = serve_bytes(&request.encode().expect("encode"));
+    result.expect("served");
+    assert!(output.len() <= reply_cap(4096).expect("cap"));
+    let WireReply::Ok(WireOk { text, truncated }) =
+        WireReply::decode(&output, 4096).expect("reply")
+    else {
+        panic!("expected an ok reply");
+    };
+    assert!(!truncated);
+    assert!(text.contains(&commit.to_string()), "{text}");
+    assert!(text.contains("first commit"), "{text}");
+}
+
+#[test]
+fn a_failed_read_is_a_served_error_reply() {
+    let temp = tempfile::tempdir().expect("temp");
+    let request = request_for(temp.path(), GitReadOperation::Status, 4096);
+    let (result, output) = serve_bytes(&request.encode().expect("encode"));
+    result.expect("a read error is still served");
+    let WireReply::Error(error) = WireReply::decode(&output, 4096).expect("reply") else {
+        panic!("expected an error reply");
+    };
+    assert_eq!(error.kind, GitWorkerErrorKind::NotRepository);
+
+    let mut bad = GitReadRequest::new(GitReadOperation::Status);
+    bad.limit = Some(3);
+    let canonical = fs::canonicalize(temp.path()).expect("canonical");
+    let request = WireRequest::new(&canonical, &canonical, &bad, 100).expect("request");
+    let (result, output) = serve_bytes(&request.encode().expect("encode"));
+    result.expect("served");
+    assert!(matches!(
+        WireReply::decode(&output, 100),
+        Ok(WireReply::Error(error)) if error.kind == GitWorkerErrorKind::InvalidArgument
+    ));
+}
+
+#[test]
+fn garbage_input_is_an_error_without_a_panic() {
+    let inputs: [&[u8]; 6] = [
+        b"",
+        b"not json",
+        b"{}",
+        b"[1,2,3]",
+        b"\xff\xfe\x00",
+        b"{\"version\":1,\"operation\":\"nope\"}",
+    ];
+    for input in inputs {
+        let (result, output) = serve_bytes(input);
+        assert!(
+            matches!(result, Err(GitWorkerError::Failed(_))),
+            "{input:?}"
+        );
+        assert!(matches!(
+            WireReply::decode(&output, 100),
+            Ok(WireReply::Error(_))
+        ));
+    }
+}
+
+#[test]
+fn a_reply_the_host_cannot_trust_is_bounded_and_cleaned() {
+    let reply = |value: serde_json::Value| serde_json::to_vec(&value).expect("bytes");
+    // Too long for the byte limit.
+    let long = reply(serde_json::json!({"ok": {"text": "x".repeat(101), "truncated": false}}));
+    assert!(WireReply::decode(&long, 100).is_err());
+    // An unknown field, a missing field, and an unknown kind.
+    for bad in [
+        serde_json::json!({"ok": {"text": "x", "truncated": false, "more": 1}}),
+        serde_json::json!({"ok": {"text": "x"}}),
+        serde_json::json!({"error": {"kind": "other", "message": "m"}}),
+        serde_json::json!({"ok": {"text": "x", "truncated": false}, "error": {"kind": "refused", "message": "m"}}),
+        serde_json::json!("ok"),
+    ] {
+        assert!(WireReply::decode(&reply(bad), 100).is_err());
+    }
+    // Control characters become U+FFFD, except newline and tab.
+    let dirty =
+        reply(serde_json::json!({"ok": {"text": "a\u{1b}[31m\nb\tc\u{202e}", "truncated": true}}));
+    let Ok(WireReply::Ok(ok)) = WireReply::decode(&dirty, 100) else {
+        panic!("expected an ok reply");
+    };
+    assert_eq!(ok.text, "a\u{FFFD}[31m\nb\tc\u{FFFD}");
+    assert!(ok.truncated);
+    // An error message is short and single-line.
+    let message = format!("{}\n\u{1b}", "m".repeat(1000));
+    let error = reply(serde_json::json!({"error": {"kind": "refused", "message": message}}));
+    let Ok(WireReply::Error(error)) = WireReply::decode(&error, 100) else {
+        panic!("expected an error reply");
+    };
+    assert!(error.message.len() <= 256);
+    assert!(!error.message.contains('\n'));
+}
+
+#[test]
+fn every_reader_error_has_a_kind() {
+    use crate::git_read::GitReadError;
+    let errors = [
+        GitReadError::NotRepository,
+        GitReadError::Refused("r"),
+        GitReadError::InvalidArgument("i"),
+        GitReadError::UnknownRevision,
+        GitReadError::Interrupted,
+        GitReadError::Unreadable("u"),
+    ];
+    let kinds: Vec<GitWorkerErrorKind> = errors
+        .into_iter()
+        .map(|error| GitWorkerErrorKind::of(error).0)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            GitWorkerErrorKind::NotRepository,
+            GitWorkerErrorKind::Refused,
+            GitWorkerErrorKind::InvalidArgument,
+            GitWorkerErrorKind::UnknownRevision,
+            GitWorkerErrorKind::Interrupted,
+            GitWorkerErrorKind::Unreadable,
+        ]
+    );
+}
+
+#[test]
+fn a_missing_program_is_refused() {
+    let temp = tempfile::tempdir().expect("temp");
+    assert_eq!(
+        checked_program(&temp.path().join("absent")),
+        Err(GitWorkerError::NoProgram)
+    );
+    // A folder is not a program, and a relative path is not accepted.
+    assert_eq!(checked_program(temp.path()), Err(GitWorkerError::NoProgram));
+    assert_eq!(
+        checked_program(Path::new("omgcode")),
+        Err(GitWorkerError::NoProgram)
+    );
+    let file = temp.path().join("omgcode");
+    fs::write(&file, b"x").expect("file");
+    assert!(checked_program(&file).is_ok());
+}
+
+#[test]
+fn the_host_handles_every_kind_of_bad_reply_without_a_panic() {
+    let max = 100;
+    let cap = reply_cap(max).expect("cap");
+    // Larger than the cap, even though it is valid JSON.
+    let huge = format!(
+        "{{\"ok\":{{\"text\":\"{}\",\"truncated\":false}}}}",
+        "x".repeat(cap)
+    );
+    assert!(matches!(
+        WireReply::decode(huge.as_bytes(), max),
+        Err(GitWorkerError::Failed(_))
+    ));
+    // Not JSON, empty, and not UTF-8.
+    for bytes in [&b"not json"[..], b"", b"\xff\xfe", b"{\"ok\":"] {
+        assert!(matches!(
+            WireReply::decode(bytes, max),
+            Err(GitWorkerError::Failed(_))
+        ));
+    }
+    // An unknown field at either level.
+    for text in [
+        r#"{"ok":{"text":"a","truncated":false,"extra":1}}"#,
+        r#"{"ok":{"text":"a","truncated":false},"extra":1}"#,
+        r#"{"error":{"kind":"refused","message":"m","extra":1}}"#,
+    ] {
+        assert!(WireReply::decode(text.as_bytes(), max).is_err(), "{text}");
+    }
+    // Control characters in an ok text are cleaned, not passed on.
+    let dirty = r#"{"ok":{"text":"a\u001b[2Jb\u0000c\nd","truncated":false}}"#;
+    let Ok(WireReply::Ok(ok)) = WireReply::decode(dirty.as_bytes(), max) else {
+        panic!("expected a cleaned ok reply");
+    };
+    assert_eq!(ok.text, "a\u{FFFD}[2Jb\u{FFFD}c\nd");
+}

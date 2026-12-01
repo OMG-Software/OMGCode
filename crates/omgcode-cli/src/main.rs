@@ -113,6 +113,11 @@ enum Command {
     /// operators.
     #[command(name = "mcp-relay", hide = true)]
     McpRelay { address: OsString },
+    /// The confined Git reader a model tool starts (ADR-0133). It reads one
+    /// request from standard input and writes one reply to standard output.
+    /// It uses no data root and no settings. Not for operators.
+    #[command(name = "git-worker", hide = true)]
+    GitWorker,
 }
 
 #[derive(Subcommand)]
@@ -532,6 +537,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
         Command::Approvals { action } => approvals_cli::run(action, &data_root(cli.data_dir)?),
         Command::Actions { action } => actions_cli::run(action, &data_root(cli.data_dir)?),
         Command::McpRelay { address } => mcp_relay(&address),
+        Command::GitWorker => git_worker(),
     }
 }
 
@@ -542,6 +548,13 @@ fn mcp_relay(address: &std::ffi::OsStr) -> Result<(), CliError> {
     let nonce = std::env::var(RELAY_NONCE_VARIABLE).unwrap_or_default();
     relay(address, &nonce, io::stdin(), io::stdout().lock())
         .map_err(|_| CliError::new("relay", "The MCP relay channel failed"))
+}
+
+/// Serve one Git read for the confined worker (ADR-0133). This runs before any
+/// data-root, settings, or logging use; standard output carries only the reply.
+fn git_worker() -> Result<(), CliError> {
+    omgcode_core::git_worker::serve(io::stdin().lock(), io::stdout().lock())
+        .map_err(|_| CliError::new("git_worker", "The Git worker could not serve its request"))
 }
 
 /// This executable, which a Claude Code connection runs as its MCP relay.

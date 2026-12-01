@@ -1,0 +1,301 @@
+//! Start a confined Git worker, give it one request, and bound everything it
+//! does (ADR-0133, decisions 2 and 4).
+//!
+//! The worker is the `omgcode` executable's `git-worker` subcommand. It runs
+//! through `spawn_confined_streaming`, so it has the workspace's own sandbox:
+//! Landlock and a seccomp socket filter on Linux, the workspace's AppContainer
+//! on Windows. All three standard streams are pipes. Nothing falls back to an
+//! unconfined start: a platform that cannot confine or limit the tree returns
+//! [`GitWorkerError::Unavailable`] before any process exists.
+
+use std::ffi::OsString;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use omgcode_platform::process::{
+    Confinement, NetworkAccess, ProcessError, ProcessLimits, ProcessSpec, Termination, TreeLimits,
+    UnixSocketAccess, check_tree_limits, spawn_confined_streaming,
+};
+
+use super::GitWorkerError;
+use super::wire::{WireReply, WireRequest, reply_cap};
+
+/// Wall-clock limit for one read.
+pub(super) const WALL_DEADLINE: Duration = Duration::from_secs(30);
+/// Time the host itself allows beyond the supervisor's deadline before it
+/// stops waiting and ends the tree.
+const HOST_SLACK: Duration = Duration::from_secs(2);
+/// Tree memory limit.
+const MEMORY_BYTES: u64 = 512 * 1024 * 1024;
+/// Tree process limit. Linux counts threads as well.
+const PROCESSES: u32 = 16;
+/// Tree CPU-time limit.
+const CPU_TIME: Duration = Duration::from_secs(20);
+/// Standard error kept for the supervisor's record. It is never returned.
+const STDERR_BYTES: usize = 4096;
+/// Time to observe an empty tree after it was told to stop.
+const CLEANUP: Duration = Duration::from_secs(5);
+/// Time a worker that already replied has to exit by itself.
+const EXIT_GRACE: Duration = Duration::from_secs(5);
+const POLL: Duration = Duration::from_millis(20);
+
+/// Where and how to start one worker.
+pub(super) struct Setup<'a> {
+    /// The canonical worker program.
+    pub(super) program: &'a Path,
+    /// The workspace folder: the worker's folder and its only data root.
+    pub(super) workspace: &'a Path,
+    /// The workspace container, on Windows.
+    #[cfg(windows)]
+    pub(super) container: omgcode_platform::container::ContainerName,
+}
+
+/// Run one request and return the worker's reply.
+///
+/// # Errors
+///
+/// [`GitWorkerError`] for a start that was refused, a deadline, a
+/// cancellation, a resource limit, or a reply that is malformed or too large.
+/// On every error return the tree was observed empty, except
+/// [`GitWorkerError::Failed`] with the unconfirmed-stop reason.
+pub(super) fn run(
+    setup: &Setup<'_>,
+    request: &WireRequest,
+    cancel: &AtomicBool,
+) -> Result<WireReply, GitWorkerError> {
+    let max_bytes = request.max_bytes;
+    let body = request.encode()?;
+    let cap = reply_cap(max_bytes).ok_or(GitWorkerError::Failed("the reply limit is invalid"))?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(GitWorkerError::Cancelled);
+    }
+    // Linux needs a delegated cgroup for the limits; without one nothing
+    // starts, and there is no unlimited fallback.
+    check_tree_limits().map_err(|_| GitWorkerError::Unavailable("tree limits are unavailable"))?;
+    let spec = ProcessSpec {
+        program: setup.program.to_path_buf(),
+        arguments: vec![OsString::from("git-worker")],
+        working_directory: setup.workspace.to_path_buf(),
+        environment: environment(setup)?,
+    };
+    let confinement = confinement(setup)?;
+    let limits = ProcessLimits {
+        deadline: WALL_DEADLINE,
+        max_stdout_bytes: cap,
+        max_stderr_bytes: STDERR_BYTES,
+        cleanup_timeout: CLEANUP,
+        // The worker has no writable folder, so no disk limit can apply: the
+        // disk monitor measures writable roots and refuses a run without one.
+        tree: Some(TreeLimits {
+            max_memory_bytes: MEMORY_BYTES,
+            max_processes: PROCESSES,
+            max_cpu_time: CPU_TIME,
+            max_disk_bytes: None,
+        }),
+    };
+    let mut child = spawn_confined_streaming(&spec, &confinement, &limits).map_err(start_error)?;
+    let (Some(mut stdin), Some(stdout)) = (child.take_stdin(), child.take_stdout()) else {
+        // Dropping the child ends and reaps the tree.
+        return Err(GitWorkerError::Failed("the worker's pipes are missing"));
+    };
+
+    let writer = thread::Builder::new()
+        .name("git-worker-input".into())
+        .spawn(move || {
+            // A worker that exits early makes this fail; its status is read below.
+            let _ = stdin.write_all(&body).and_then(|()| stdin.flush());
+            drop(stdin);
+        });
+    let (sender, receiver) = mpsc::channel();
+    let reader = thread::Builder::new()
+        .name("git-worker-output".into())
+        .spawn(move || {
+            let mut bytes = Vec::new();
+            let limit = u64::try_from(cap).unwrap_or(u64::MAX).saturating_add(1);
+            let result = stdout.take(limit).read_to_end(&mut bytes).map(|_| bytes);
+            let _ = sender.send(result);
+        });
+    let (Ok(writer), Ok(reader)) = (writer, reader) else {
+        // The pipes drop with the threads that did not start; the child's drop
+        // ends the tree.
+        return Err(GitWorkerError::Failed("a worker thread could not start"));
+    };
+
+    let started = Instant::now();
+    let mut stop: Option<GitWorkerError> = None;
+    let mut bytes: Option<Vec<u8>> = None;
+    loop {
+        match receiver.recv_timeout(POLL) {
+            Ok(Ok(read)) => {
+                if read.len() > cap {
+                    stop = Some(GitWorkerError::Failed("the worker's reply is too large"));
+                } else {
+                    bytes = Some(read);
+                }
+                break;
+            }
+            Ok(Err(_)) | Err(RecvTimeoutError::Disconnected) => {
+                stop = Some(GitWorkerError::Failed("the worker's reply cannot be read"));
+                break;
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                if cancel.load(Ordering::Acquire) {
+                    stop = Some(GitWorkerError::Cancelled);
+                    break;
+                }
+                if started.elapsed() > WALL_DEADLINE.saturating_add(HOST_SLACK) {
+                    stop = Some(GitWorkerError::TimedOut);
+                    break;
+                }
+            }
+        }
+    }
+    if stop.is_some() {
+        child.cancel_signal().cancel();
+    }
+    let grace = if stop.is_some() {
+        Duration::ZERO
+    } else {
+        EXIT_GRACE
+    };
+    let outcome = child.finish(grace).map_err(|_| {
+        // Threads are left detached: their pipes close when the tree ends.
+        GitWorkerError::Failed("the worker could not be confirmed stopped")
+    })?;
+    // The tree is empty, so both pipes are closed and the threads end.
+    let _ = writer.join();
+    let _ = reader.join();
+    if let Some(error) = stop {
+        return Err(error);
+    }
+
+    match outcome.termination {
+        Termination::Exited { code: 0 } => {}
+        Termination::DeadlineExceeded => return Err(GitWorkerError::TimedOut),
+        Termination::Cancelled => {
+            return Err(if cancel.load(Ordering::Acquire) {
+                GitWorkerError::Cancelled
+            } else {
+                GitWorkerError::Failed("the worker did not exit")
+            });
+        }
+        Termination::LimitExceeded { .. } => {
+            return Err(GitWorkerError::Failed(
+                "the worker reached a resource limit",
+            ));
+        }
+        Termination::Exited { .. } | Termination::Signalled { .. } => {
+            // A worker that refused the request says so in an error reply.
+            if let Some(bytes) = &bytes
+                && let Ok(reply @ WireReply::Error(_)) = WireReply::decode(bytes, max_bytes)
+            {
+                return Ok(reply);
+            }
+            return Err(GitWorkerError::Failed("the worker failed"));
+        }
+    }
+    let bytes = bytes.ok_or(GitWorkerError::Failed("the worker sent no reply"))?;
+    WireReply::decode(&bytes, max_bytes)
+}
+
+/// What a start that the runner refused means here.
+fn start_error(error: ProcessError) -> GitWorkerError {
+    match error {
+        ProcessError::Ungranted(_) => GitWorkerError::NotGranted,
+        ProcessError::Unsupported(_)
+        | ProcessError::InvalidLimits(_)
+        | ProcessError::Confinement(_)
+        | ProcessError::DiskMeasurement(_) => {
+            GitWorkerError::Unavailable("the confined runner cannot start the worker")
+        }
+        ProcessError::CleanupUnconfirmed(_) => {
+            GitWorkerError::Failed("the worker could not be confirmed stopped")
+        }
+        ProcessError::InvalidSpec(_) | ProcessError::Spawn(_) | ProcessError::Supervision(_) => {
+            GitWorkerError::Failed("the worker could not be started")
+        }
+    }
+}
+
+/// The filesystem and network rules. The worker reads the workspace and its
+/// own program and system libraries, writes nothing, and reaches no network.
+fn confinement(setup: &Setup<'_>) -> Result<Confinement, GitWorkerError> {
+    let program_folder = setup
+        .program
+        .parent()
+        .ok_or(GitWorkerError::NoProgram)?
+        .to_path_buf();
+    let mut read_only = vec![setup.workspace.to_path_buf(), program_folder];
+    for path in system_folders() {
+        if !read_only.contains(&path) {
+            read_only.push(path);
+        }
+    }
+    Ok(Confinement {
+        read_only,
+        read_write: Vec::new(),
+        unix_sockets: UnixSocketAccess::PairsOnly,
+        network: NetworkAccess::Denied,
+        #[cfg(windows)]
+        container: Some(setup.container.clone()),
+        #[cfg(not(windows))]
+        container: None,
+    })
+}
+
+/// The library and program folders of a Linux system, as canonical paths so no
+/// rule names a link. A folder that does not exist is left out. Windows lists
+/// none: the container's grants decide what it reads.
+#[cfg(target_os = "linux")]
+fn system_folders() -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    for listed in ["/usr", "/lib", "/lib64", "/bin"] {
+        if let Ok(path) = std::fs::canonicalize(listed)
+            && !paths.contains(&path)
+        {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// The environment, built from nothing. Windows needs the system root, the
+/// per-user folder variable the container replaces, and the container's own
+/// profile folder as home, as a contained run has (run.rs); Linux needs none.
+fn environment(setup: &Setup<'_>) -> Result<Vec<(OsString, OsString)>, GitWorkerError> {
+    #[cfg(windows)]
+    {
+        let mut environment = Vec::new();
+        let home = super::native_form(
+            omgcode_platform::container::profile_folder(&setup.container).map_err(|_| {
+                GitWorkerError::Unavailable("the workspace container has no profile")
+            })?,
+        )?;
+        let local = std::env::var_os("LOCALAPPDATA").ok_or(GitWorkerError::Unavailable(
+            "LOCALAPPDATA must be set to start a container process",
+        ))?;
+        environment.push((OsString::from("LOCALAPPDATA"), local));
+        for name in ["SystemRoot", "windir"] {
+            if let Some(value) = std::env::var_os(name) {
+                environment.push((OsString::from(name), value));
+            }
+        }
+        environment.push((OsString::from("HOME"), home.clone().into_os_string()));
+        environment.push((OsString::from("USERPROFILE"), home.into_os_string()));
+        Ok(environment)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = setup;
+        Ok(Vec::new())
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn system_folders() -> Vec<std::path::PathBuf> {
+    Vec::new()
+}
