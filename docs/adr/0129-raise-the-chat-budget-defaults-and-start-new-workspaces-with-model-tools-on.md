@@ -93,6 +93,13 @@ at least the built-in compaction threshold plus the output reserve and the
   at 256,000 output tokens. [ADR-0131](0131-record-a-long-assistant-reply-as-consecutive-messages.md)
   records a longer reply, up to 2 MiB, as consecutive assistant messages, so the
   larger output reserve does not lose a reply.
+- The aggregate tool text of a turn stays at 256 KiB, so it, not the call count,
+  ends a turn whose tools return much text. It allows about 2 KiB for each of
+  128 calls and about 262 bytes for each of 1000. A turn of many small results
+  can use the whole call budget; a turn that reads files ends on the text limit
+  with a limit failure. That bound caps how much untrusted tool text one turn
+  puts in the prompt and the journal, so this record does not raise it. Raising
+  it is a separate decision.
 - A turn of 1000 calls makes up to 1001 model requests. Its events are
   bounded by the session journal's 8 MiB and 10,000-event limits, and the turn
   ends with a limit failure when one is reached. The call maximum also raises

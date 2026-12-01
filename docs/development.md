@@ -734,7 +734,9 @@ trusted application-data directory, and the workspace ID. The runtime:
   before recording any tool intent, result, or message;
 - enforces a configurable per-turn limit of 1 to 1000 tool calls, defaulting
   to 1000 (ADR-0129; it was 1 to 256 and 128). It budgets a model request per
-  allowed call plus the final reply.
+  allowed call plus the final reply. The 256 KiB limit on aggregate tool text per
+  turn did not rise with it, so a turn whose results carry much text ends on that
+  limit before its call limit (ADR-0129).
   Other maxima include eight calls per response, 16 KiB per source-labelled tool
   message, and 256 KiB of aggregate tool text. The core deadline defaults to
   30 seconds. Chat defaults to 1800 seconds and accepts 1 to 3600 seconds.
