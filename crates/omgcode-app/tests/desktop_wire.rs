@@ -827,6 +827,7 @@ fn closed_unions_serialize_to_the_values_types_ts_declares() {
                 ApprovalOperationDto::FileRead,
                 ApprovalOperationDto::FileWrite,
                 ApprovalOperationDto::GitPush,
+                ApprovalOperationDto::GitWrite,
                 ApprovalOperationDto::Network
             ]
             .iter()
