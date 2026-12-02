@@ -506,23 +506,11 @@ impl DiscoveryHost {
     /// the JDK it links to. Windows app execution aliases are skipped.
     fn search_directories(&self, program: &str) -> Vec<PathBuf> {
         let mut found: Vec<PathBuf> = Vec::new();
-        for directory in &self.search_path {
-            if directory.components().any(|component| {
-                component
-                    .as_os_str()
-                    .to_str()
-                    .is_some_and(|text| text.eq_ignore_ascii_case("WindowsApps"))
-            }) {
-                continue;
-            }
-            let file = directory.join(program);
-            if !is_file(&file) {
-                continue;
-            }
+        for directory in self.search_entries(program) {
             let resolved = if self.is_windows() {
-                Some(directory.clone())
+                Some(directory)
             } else {
-                fs::canonicalize(&file)
+                fs::canonicalize(directory.join(program))
                     .ok()
                     .and_then(|real| real.parent().map(Path::to_path_buf))
             };
@@ -533,6 +521,24 @@ impl DiscoveryHost {
             }
         }
         found
+    }
+
+    /// The operator's `PATH` entries that hold `program`, as written, in
+    /// `PATH` order. Windows app execution aliases are skipped.
+    fn search_entries(&self, program: &str) -> Vec<PathBuf> {
+        self.search_path
+            .iter()
+            .filter(|directory| {
+                !directory.components().any(|component| {
+                    component
+                        .as_os_str()
+                        .to_str()
+                        .is_some_and(|text| text.eq_ignore_ascii_case("WindowsApps"))
+                })
+            })
+            .filter(|directory| is_file(&directory.join(program)))
+            .cloned()
+            .collect()
     }
 
     /// The roots and `PATH` entries every profile on this host gets: the

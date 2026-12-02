@@ -22,21 +22,24 @@ generated list.
    installation, as for every family. The family's wire name is `github_cli`
    and its label `GitHub CLI`.
 2. **Where it looks.** On Windows, the installer's `Program Files\GitHub CLI`
-   and any `PATH` folder that holds `gh.exe`. On Linux, `/usr/bin`,
-   `/usr/local/bin`, and the real folder of a `gh` on the operator's `PATH`.
-   A folder named `shims`, such as Scoop's or asdf's, is skipped on both: its
-   `gh` only starts a program elsewhere, which the profile would not hold.
+   and any `PATH` folder that holds `gh.exe`, compared ignoring case, as
+   Windows paths are, so one installation gives one proposal. On Linux,
+   `/usr/bin`, `/usr/local/bin`, and any `PATH` folder that holds `gh`. A
+   folder named `shims`, such as Scoop's or asdf's, is skipped on both, as
+   the folder is named and before any link is followed: its `gh` only starts
+   a program elsewhere, which the profile would not hold.
 3. **One root beside the system part.** `gh` is one self-contained program
    that needs nothing beside it, so the folder that holds it is both the only
    root and the only `PATH` entry the detector adds. Every proposal also gets
    the system part of ADR-0103, `System32` on Windows and `/usr` on Linux, so
    a `gh` in `/usr/bin` or `/usr/local/bin` adds no root of its own.
 4. **A linked `gh` is followed on Linux.** The runner resolves the program
-   before it checks that its folder lies in a root, so a `gh` in a standard
-   folder that is a link, such as `/usr/local/bin/gh` to `/opt/gh/bin/gh`, is
-   proposed at its target's folder, as a `gh` on `PATH` already is. A link
-   to a file of another name, or into a `shims` folder, is not proposed: the
-   target's folder would hold no `gh` that the profile can start.
+   before it checks that its folder lies in a root, so every `gh` found on
+   Linux, in a standard folder or on `PATH`, is proposed at the folder of the
+   file it resolves to: `/usr/local/bin/gh` linked to `/opt/gh/bin/gh` gives
+   `/opt/gh/bin`. A link to a file of another name, or into a `shims`
+   folder, is not proposed: the target's folder would hold no `gh` that the
+   profile can start.
 5. **No version.** Nothing is run, so there is no `gh --version` probe, and no
    installer writes a version file that discovery could read.
 6. **Two variables.** Each proposal sets `GH_PROMPT_DISABLED=1`, because a

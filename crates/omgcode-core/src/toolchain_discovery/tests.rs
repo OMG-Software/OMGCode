@@ -887,6 +887,27 @@ fn windows_gh_is_found_through_path_and_a_shim_folder_is_skipped() {
     assert_eq!(gh.path_entries()[0], tree.path("Tools/gh"));
 }
 
+/// Windows paths ignore case, so a `PATH` entry for the installer's folder
+/// typed in another case, with a trailing separator, is the same
+/// installation. Only a Windows filesystem finds `gh.exe` through it.
+#[cfg(windows)]
+#[test]
+fn a_windows_path_entry_in_another_case_is_the_same_gh() {
+    let tree = Tree::new();
+    let installed = tree.dir("Program Files/GitHub CLI");
+    tree.file("Program Files/GitHub CLI/gh.exe");
+    let typed = PathBuf::from(format!(
+        "{}\\",
+        installed.to_string_lossy().to_ascii_uppercase()
+    ));
+    let proposals = discover(&tree.windows().with_search_path(vec![typed]));
+    assert_eq!(of_family(&proposals, ToolchainFamily::GithubCli), ["gh"]);
+    assert_eq!(named(&proposals, "gh").read_only_roots()[0], installed);
+}
+
+/// Linux resolves a `gh` before rooting its folder, with `canonicalize`,
+/// which gives a Windows host verbatim paths, so this runs on Unix hosts only.
+#[cfg(unix)]
 #[test]
 fn linux_gh_in_usr_needs_only_the_system_roots() {
     let tree = Tree::new();
@@ -920,6 +941,25 @@ fn a_linux_path_gh_roots_only_its_own_folder_and_skips_shims() {
         [tree.path("opt/gh/bin"), tree.path("usr")]
     );
     assert_eq!(gh.path_entries()[0], tree.path("opt/gh/bin"));
+}
+
+/// The `shims` folder is checked as `PATH` names it, before its `gh` is
+/// followed, so a shim that links to a real installation is still skipped.
+#[cfg(unix)]
+#[test]
+fn a_linked_gh_in_a_path_shims_folder_is_skipped() {
+    let tree = Tree::new();
+    tree.file("home/operator/.asdf/installs/gh/2.40.0/bin/gh");
+    tree.dir("home/operator/.asdf/shims");
+    std::os::unix::fs::symlink(
+        tree.path("home/operator/.asdf/installs/gh/2.40.0/bin/gh"),
+        tree.path("home/operator/.asdf/shims/gh"),
+    )
+    .expect("link");
+    let host = tree
+        .linux()
+        .with_search_path(vec![tree.path("home/operator/.asdf/shims")]);
+    assert!(of_family(&discover(&host), ToolchainFamily::GithubCli).is_empty());
 }
 
 /// The runner resolves the program before it checks its folder against the

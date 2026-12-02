@@ -5,12 +5,14 @@
 //! entry; completing the candidate adds the system part, so a `gh` in
 //! `/usr/bin` adds no root of its own. On Windows the folders are the
 //! installer's `Program Files\GitHub CLI` and any `PATH` entry that holds
-//! `gh.exe`. On Linux they are `/usr/bin`, `/usr/local/bin`, and the real
-//! folder of a `gh` on the operator's `PATH`; a linked `gh` in a standard
-//! folder is followed to its target's folder too, because the runner resolves
-//! the program before it checks its folder against the roots. A folder named
-//! `shims`, such as Scoop's or asdf's, is skipped on both: its `gh` only
-//! starts a program elsewhere, which the profile would not hold.
+//! `gh.exe`, compared ignoring case. On Linux they are `/usr/bin`,
+//! `/usr/local/bin`, and any `PATH` entry that holds `gh`, each followed to
+//! the real folder of the file its `gh` resolves to, because the runner
+//! resolves the program before it checks its folder against the roots; a
+//! link to a file of another name is not proposed. A folder named `shims`,
+//! such as Scoop's or asdf's, is skipped on both, before any link is
+//! followed: its `gh` only starts a program elsewhere, which the profile
+//! would not hold.
 //!
 //! Nothing is run, so there is no `gh --version` probe, and no installer
 //! writes a version file; proposals have no version.
@@ -26,9 +28,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{
-    Candidate, DiscoveryHost, ProposalNote, ToolchainFamily, program_directories, push_unique,
-};
+use super::{Candidate, DiscoveryHost, ProposalNote, ToolchainFamily, is_file, real_directory};
 
 /// The folder the GitHub CLI's Windows installer creates in `Program Files`.
 const WINDOWS_FOLDER: &str = "GitHub CLI";
@@ -43,36 +43,63 @@ pub(super) fn detect(host: &DiscoveryHost) -> Vec<Candidate> {
     } else {
         vec![host.under_root("usr/bin"), host.under_root("usr/local/bin")]
     };
-    let mut folders = Vec::new();
-    for directory in program_directories(host, standard, &program) {
-        if let Some(folder) = real_folder(host, directory, &program)
-            && !is_shim_folder(&folder)
-        {
-            push_unique(&mut folders, folder);
+    let found = standard
+        .into_iter()
+        .filter(|directory| real_directory(directory) && is_file(&directory.join(&program)))
+        .chain(host.search_entries(&program));
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for directory in found {
+        // The folder as named, before a link is followed: a `gh` in a
+        // `shims` folder that links elsewhere is still a shim.
+        if is_shim_folder(&directory) {
+            continue;
         }
+        let Some(folder) = real_folder(host, &directory, &program) else {
+            continue;
+        };
+        if is_shim_folder(&folder)
+            || folders
+                .iter()
+                .any(|known| same_folder(host, known, &folder))
+        {
+            continue;
+        }
+        folders.push(folder);
     }
     folders.into_iter().map(candidate).collect()
 }
 
-/// The folder that holds the file `directory`'s `program` is. On Linux a
-/// `program` that is a link, such as `/usr/local/bin/gh` to
-/// `/opt/gh/bin/gh`, leads to its target's folder, because the runner
-/// resolves the program and then requires its folder to lie in a root.
-/// `None` when the target has another name, since its folder would hold no
-/// `program` for the profile's `PATH` to find. `PATH` folders arrive resolved
-/// already, and Windows folders are kept as found, as `PATH` folders are there.
-fn real_folder(host: &DiscoveryHost, directory: PathBuf, program: &str) -> Option<PathBuf> {
-    let file = directory.join(program);
-    let linked =
-        fs::symlink_metadata(&file).is_ok_and(|metadata| metadata.file_type().is_symlink());
-    if host.is_windows() || !linked {
-        return Some(directory);
+/// The folder whose `program` the runner would start. On Linux it is the
+/// folder of the file that `directory`'s `program` resolves to, because the
+/// runner resolves the program and then requires its folder to lie in a
+/// root: a link such as `/usr/local/bin/gh` to `/opt/gh/bin/gh` leads to
+/// `/opt/gh/bin`. `None` when that file has another name, since its folder
+/// holds no `program` for the profile's `PATH` to find. Windows folders are
+/// kept as found, as every detector keeps them there.
+fn real_folder(host: &DiscoveryHost, directory: &Path, program: &str) -> Option<PathBuf> {
+    if host.is_windows() {
+        return Some(directory.to_path_buf());
     }
-    let target = fs::canonicalize(&file).ok()?;
+    let target = fs::canonicalize(directory.join(program)).ok()?;
     if !target.file_name().is_some_and(|name| name == program) {
         return None;
     }
     target.parent().map(Path::to_path_buf)
+}
+
+/// Whether two found folders are one. Windows paths ignore case, so there
+/// the components are compared ignoring ASCII case, and a `PATH` entry typed
+/// in another case or with a trailing separator adds no second proposal.
+fn same_folder(host: &DiscoveryHost, left: &Path, right: &Path) -> bool {
+    if !host.is_windows() {
+        return left == right;
+    }
+    let folded = |path: &Path| -> Vec<String> {
+        path.components()
+            .map(|component| component.as_os_str().to_string_lossy().to_ascii_lowercase())
+            .collect()
+    };
+    folded(left) == folded(right)
 }
 
 /// Whether `directory` is named `shims`, ignoring ASCII case.
