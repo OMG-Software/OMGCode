@@ -49,6 +49,9 @@ pub(super) struct Setup<'a> {
     pub(super) program: &'a Path,
     /// The workspace folder: the worker's folder and its only data root.
     pub(super) workspace: &'a Path,
+    /// The folders a write run may change: the repository's Git folder and
+    /// common folder, both inside the workspace. A read run has none.
+    pub(super) writable: &'a [std::path::PathBuf],
     /// The workspace container, on Windows.
     #[cfg(windows)]
     pub(super) container: omgcode_platform::container::ContainerName,
@@ -88,8 +91,9 @@ pub(super) fn run(
         max_stdout_bytes: cap,
         max_stderr_bytes: STDERR_BYTES,
         cleanup_timeout: CLEANUP,
-        // The worker has no writable folder, so no disk limit can apply: the
-        // disk monitor measures writable roots and refuses a run without one.
+        // No disk limit is set. A read run has no writable folder, and the
+        // disk monitor measures writable roots. A write run's growth is
+        // bounded by its input (64 paths, 128 MiB of file content).
         tree: Some(TreeLimits {
             max_memory_bytes: MEMORY_BYTES,
             max_processes: PROCESSES,
@@ -255,7 +259,7 @@ fn confinement(setup: &Setup<'_>) -> Result<Confinement, GitWorkerError> {
     }
     Ok(Confinement {
         read_only,
-        read_write: Vec::new(),
+        read_write: setup.writable.to_vec(),
         unix_sockets: UnixSocketAccess::PairsOnly,
         network: NetworkAccess::Denied,
         #[cfg(windows)]
@@ -316,4 +320,97 @@ fn environment(setup: &Setup<'_>) -> Result<Vec<(OsString, OsString)>, GitWorker
 #[cfg(not(target_os = "linux"))]
 fn system_folders() -> Vec<std::path::PathBuf> {
     Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn setup<'a>(program: &'a Path, workspace: &'a Path, writable: &'a [PathBuf]) -> Setup<'a> {
+        Setup {
+            program,
+            workspace,
+            writable,
+            #[cfg(windows)]
+            container: crate::control::container_name(
+                crate::policy::WorkspaceId::from_uuid(uuid::Uuid::new_v4()).expect("id"),
+            )
+            .expect("name"),
+        }
+    }
+
+    #[test]
+    fn a_read_run_has_no_writable_folder_and_a_write_run_only_the_git_folders() {
+        let temp = tempfile::tempdir().expect("temp");
+        let program = temp.path().join("omgcode");
+        std::fs::write(&program, b"x").expect("program");
+        let workspace = temp.path().join("work");
+        let git_dir = workspace.join(".git");
+        let read = setup(&program, &workspace, &[]);
+        let confinement_read = confinement(&read).expect("read confinement");
+        assert!(confinement_read.read_write.is_empty());
+        assert!(confinement_read.read_only.contains(&workspace));
+
+        let folders = [git_dir.clone()];
+        let write = setup(&program, &workspace, &folders);
+        let confinement_write = confinement(&write).expect("write confinement");
+        assert_eq!(confinement_write.read_write, vec![git_dir]);
+        // The worktree itself stays read-only.
+        assert!(confinement_write.read_only.contains(&workspace));
+        assert!(!confinement_write.read_write.contains(&workspace));
+    }
+
+    /// A program under the write run's confinement can change the Git folder
+    /// and nothing else of the workspace (Landlock rules are additive, so a
+    /// writable folder below a read-only one is writable and its parent is
+    /// not). Tree limits are left out, so no delegated cgroup is needed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn under_a_write_runs_confinement_only_the_git_folder_is_writable() {
+        let temp = tempfile::tempdir().expect("temp");
+        let workspace = temp.path().join("work");
+        let git_dir = workspace.join(".git");
+        std::fs::create_dir_all(&git_dir).expect("git folder");
+        let shell = std::fs::canonicalize("/bin/sh").expect("shell");
+        let folders = [git_dir.clone()];
+        let write = Setup {
+            program: &shell,
+            workspace: &workspace,
+            writable: &folders,
+        };
+        let confinement = confinement(&write).expect("confinement");
+        let script = "if echo x > \"$0/worktree-file\" 2>/dev/null; then exit 3; fi; \
+                      if echo x > \"$0/.git-file\" 2>/dev/null; then exit 4; fi; \
+                      echo y > \"$1/inside\" || exit 5; exit 0";
+        let spec = ProcessSpec {
+            program: shell.clone(),
+            arguments: vec![
+                OsString::from("-c"),
+                OsString::from(script),
+                workspace.clone().into_os_string(),
+                git_dir.clone().into_os_string(),
+            ],
+            working_directory: workspace.clone(),
+            environment: Vec::new(),
+        };
+        let limits = ProcessLimits {
+            deadline: Duration::from_secs(20),
+            max_stdout_bytes: 4096,
+            max_stderr_bytes: 4096,
+            cleanup_timeout: CLEANUP,
+            tree: None,
+        };
+        let child = spawn_confined_streaming(&spec, &confinement, &limits).expect("start");
+        let outcome = child.finish(EXIT_GRACE).expect("finish");
+        assert!(
+            matches!(outcome.termination, Termination::Exited { code: 0 }),
+            "{:?}",
+            outcome.termination
+        );
+        assert!(git_dir.join("inside").exists());
+        assert!(!workspace.join("worktree-file").exists());
+        assert!(!workspace.join(".git-file").exists());
+    }
 }

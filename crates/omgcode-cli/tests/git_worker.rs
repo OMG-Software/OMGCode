@@ -17,6 +17,7 @@ use std::sync::{Mutex, PoisonError};
 use omgcode_core::control::ControlStore;
 use omgcode_core::git_read::{GitReadOperation, GitReadRequest};
 use omgcode_core::git_worker::{self, GitWorkerError, GitWorkerScope};
+use omgcode_core::git_write::{Applied, GitIdentity, GitWriteError, GitWriteRequest, Review};
 use omgcode_core::policy::WorkspaceId;
 
 use support::run_scene::Scene;
@@ -329,6 +330,186 @@ fn body_of_a_planted_link_to_another_repository_does_not_leak_its_content() {
             "the worker returned content of a repository outside the workspace: {result:?}"
         );
     }
+    scene.close();
+}
+
+/// The names directly inside `folder`, except the Git folder.
+fn listing(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(folder)
+        .expect("read folder")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name != ".git")
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_confined_worker_stages_commits_and_creates_a_branch() {
+    in_scope(
+        "a_confined_worker_stages_commits_and_creates_a_branch",
+        body_of_a_confined_worker_stages_commits_and_creates_a_branch,
+    );
+}
+
+fn body_of_a_confined_worker_stages_commits_and_creates_a_branch() {
+    let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+    let folder = program_folder();
+    let mut scene = Scene::build(false, true);
+    let program = program(&mut scene, folder.as_ref());
+    let first = repository(&scene.workspace, "first");
+    fs::write(scene.workspace.join("b.txt"), b"bee\n").expect("new file");
+    let before = listing(&scene.workspace);
+    let scope = scope(&scene, &program).expect("scope");
+    let cancel = AtomicBool::new(false);
+    let identity =
+        GitIdentity::new("Confined Author", "confined@example.invalid").expect("identity");
+
+    // Stage: prepare writes nothing, apply writes the blob and the index.
+    let stage = GitWriteRequest::Stage {
+        paths: vec!["b.txt".to_owned()],
+    };
+    let prepared = git_worker::prepare_in_worker(&scope, &stage, &cancel).expect("prepare stage");
+    assert!(matches!(&prepared.review, Review::Stage { paths } if paths.len() == 1));
+    let repo = gix::open_opts(&scene.workspace, gix::open::Options::isolated()).expect("open");
+    assert!(
+        repo.open_index().ok().is_none_or(|index| index
+            .entry_by_path_and_stage("b.txt".into(), gix::index::entry::Stage::Unconflicted)
+            .is_none()),
+        "prepare wrote the index"
+    );
+    let applied =
+        git_worker::apply_in_worker(&scope, &stage, &prepared.expectations, None, &cancel)
+            .expect("apply stage");
+    assert!(
+        matches!(
+            applied,
+            Applied::Index {
+                index_tree: Some(_)
+            }
+        ),
+        "{applied:?}"
+    );
+
+    // A prepared commit is applied once the worker has an identity to sign it.
+    let ready = git_worker::prepare_in_worker(
+        &scope,
+        &GitWriteRequest::Commit {
+            message: "unused".to_owned(),
+        },
+        &cancel,
+    )
+    .expect("prepare commit");
+    // Commit needs an identity.
+    let commit = GitWriteRequest::Commit {
+        message: "confined commit".to_owned(),
+    };
+    assert_eq!(
+        git_worker::apply_in_worker(&scope, &commit, &ready.expectations, None, &cancel),
+        Err(GitWorkerError::Write(GitWriteError::InvalidArgument))
+    );
+    let applied = git_worker::apply_in_worker(
+        &scope,
+        &commit,
+        &ready.expectations,
+        Some(&identity),
+        &cancel,
+    )
+    .expect("apply commit");
+    let Applied::Commit { commit: commit_id } = applied else {
+        panic!("not a commit: {applied:?}");
+    };
+    let repo = gix::open_opts(&scene.workspace, gix::open::Options::isolated()).expect("open");
+    let head = repo.head_commit().expect("head");
+    assert_eq!(head.id.to_string(), commit_id);
+    assert_eq!(head.parent_ids().next().map(gix::Id::detach), Some(first));
+    let decoded = head.decode().expect("decode");
+    assert_eq!(
+        decoded.author().expect("author").name.to_string(),
+        "Confined Author"
+    );
+    assert_eq!(decoded.message.to_string(), "confined commit\n");
+    let entry = head
+        .tree()
+        .expect("tree")
+        .lookup_entry_by_path("b.txt")
+        .expect("lookup")
+        .expect("b.txt is committed");
+    assert_eq!(repo.find_object(entry.oid()).expect("blob").data, b"bee\n");
+
+    // The same approval cannot be used twice: the index is now committed.
+    assert_eq!(
+        git_worker::apply_in_worker(
+            &scope,
+            &commit,
+            &ready.expectations,
+            Some(&identity),
+            &cancel
+        ),
+        Err(GitWorkerError::Write(GitWriteError::NothingToCommit))
+    );
+
+    // A branch is created and deleted through the same two-step path.
+    let create = GitWriteRequest::BranchCreate {
+        branch: "topic".to_owned(),
+        revision: None,
+    };
+    let prepared = git_worker::prepare_in_worker(&scope, &create, &cancel).expect("prepare branch");
+    let applied = git_worker::apply_in_worker(
+        &scope,
+        &create,
+        &prepared.expectations,
+        Some(&identity),
+        &cancel,
+    )
+    .expect("create branch");
+    assert_eq!(
+        applied,
+        Applied::Branch {
+            reference: "refs/heads/topic".to_owned(),
+            id: commit_id.clone()
+        }
+    );
+    let delete = GitWriteRequest::BranchDelete {
+        branch: "topic".to_owned(),
+    };
+    let prepared = git_worker::prepare_in_worker(&scope, &delete, &cancel).expect("prepare delete");
+    git_worker::apply_in_worker(
+        &scope,
+        &delete,
+        &prepared.expectations,
+        Some(&identity),
+        &cancel,
+    )
+    .expect("delete branch");
+
+    // A refusal by the engine is a typed code, and an invalid request never
+    // starts a worker.
+    let refused = GitWriteRequest::Stage {
+        paths: vec![".git/config".to_owned()],
+    };
+    assert_eq!(
+        git_worker::prepare_in_worker(&scope, &refused, &cancel),
+        Err(GitWorkerError::Write(GitWriteError::PathRefused))
+    );
+    // A flag that is already set stops the write before any process starts.
+    assert_eq!(
+        git_worker::prepare_in_worker(&scope, &stage, &AtomicBool::new(true)),
+        Err(GitWorkerError::Cancelled)
+    );
+
+    // The worker never changed the worktree: only the Git folder was writable.
+    assert_eq!(listing(&scene.workspace), before);
+    assert_eq!(
+        fs::read(scene.workspace.join("b.txt")).expect("file"),
+        b"bee\n"
+    );
     scene.close();
 }
 
