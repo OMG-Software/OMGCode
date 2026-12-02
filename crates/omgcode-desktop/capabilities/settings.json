@@ -25,6 +25,7 @@
     "allow-settings-discover-toolchains",
     "allow-settings-grant-claude-code",
     "allow-settings-grant-container-folder",
+    "allow-settings-grant-git-worker-folder",
     "allow-settings-import-skill",
     "allow-settings-overview",
     "allow-settings-register-workspace",

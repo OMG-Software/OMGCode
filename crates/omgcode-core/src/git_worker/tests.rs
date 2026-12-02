@@ -288,6 +288,279 @@ fn a_missing_program_is_refused() {
     assert!(checked_program(&file).is_ok());
 }
 
+// ------------------------------------------------------------ worker state
+
+/// A development root with one registered workspace, and a worker program in
+/// a folder outside the root, as a release archive extracted elsewhere is.
+struct OfferScene {
+    _temp: tempfile::TempDir,
+    store: crate::control::ControlStore,
+    workspace: WorkspaceId,
+    workspace_dir: PathBuf,
+    tools: PathBuf,
+    program: PathBuf,
+}
+
+impl OfferScene {
+    fn new() -> Self {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path().join("projects");
+        let workspace_dir = root.join("app");
+        let tools = temp.path().join("omgcode-release");
+        for folder in [&root, &workspace_dir, &tools] {
+            fs::create_dir_all(folder).expect("scene folder");
+        }
+        let program = tools.join(if cfg!(windows) {
+            "omgcode.exe"
+        } else {
+            "omgcode"
+        });
+        fs::write(&program, b"x").expect("program");
+        let mut store =
+            crate::control::ControlStore::open(&temp.path().join("data")).expect("control store");
+        store.set_development_root(&root, 0).expect("root");
+        let workspace = store
+            .register_workspace(&workspace_dir, 1)
+            .expect("workspace")
+            .id();
+        Self {
+            _temp: temp,
+            store,
+            workspace,
+            workspace_dir,
+            tools,
+            program,
+        }
+    }
+
+    fn state(&self, program: Option<&Path>) -> WorkerState {
+        worker_state(&self.store, self.workspace, program)
+    }
+
+    /// The folder core checks: the program's canonical folder.
+    fn program_folder(&self) -> PathBuf {
+        worker_program_folder(&self.program).expect("program folder")
+    }
+}
+
+#[test]
+fn without_a_usable_program_the_state_says_so_and_nothing_is_offered() {
+    let scene = OfferScene::new();
+    let missing = scene.tools.join("absent");
+    for program in [None, Some(Path::new("omgcode")), Some(missing.as_path())] {
+        assert_eq!(scene.state(program), WorkerState::NoProgram, "{program:?}");
+        assert!(!worker_offerable(&scene.store, scene.workspace, program));
+    }
+    assert_eq!(
+        worker_program_folder(&missing),
+        Err(GitWorkerError::NoProgram)
+    );
+}
+
+#[test]
+fn the_program_folder_is_the_folder_that_holds_the_program() {
+    let scene = OfferScene::new();
+    let folder = scene.program_folder();
+    assert!(folder.is_absolute());
+    assert_eq!(
+        fs::canonicalize(&folder).expect("folder"),
+        fs::canonicalize(&scene.tools).expect("tools")
+    );
+}
+
+#[test]
+fn a_root_or_the_home_folder_is_too_broad_to_grant_but_a_release_folder_is_not() {
+    let scene = OfferScene::new();
+    let folder = scene.program_folder();
+    assert!(!too_broad_to_grant(&folder));
+    let root = folder
+        .ancestors()
+        .last()
+        .expect("a filesystem or drive root");
+    assert!(too_broad_to_grant(root), "{root:?}");
+    let home_variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    if let Some(home) = std::env::var_os(home_variable)
+        && let Ok(home) = fs::canonicalize(home)
+        && let Ok(home) = native_form(home)
+    {
+        assert!(too_broad_to_grant(&home), "{home:?}");
+        if let Some(parent) = home.parent() {
+            assert!(too_broad_to_grant(parent), "{parent:?}");
+        }
+        assert!(!too_broad_to_grant(&home.join("omgcode-release")));
+    }
+}
+
+#[test]
+fn an_unregistered_workspace_is_unavailable() {
+    let scene = OfferScene::new();
+    assert_eq!(
+        worker_state(&scene.store, WorkspaceId::fresh(), Some(&scene.program)),
+        WorkerState::Unavailable
+    );
+}
+
+/// Linux records no container grants; a program is all the worker needs.
+#[cfg(not(windows))]
+#[test]
+fn off_windows_a_program_is_enough() {
+    let scene = OfferScene::new();
+    assert_eq!(scene.state(Some(&scene.program)), WorkerState::Ready);
+    assert!(worker_offerable(
+        &scene.store,
+        scene.workspace,
+        Some(&scene.program)
+    ));
+}
+
+/// Real grants on temporary folders; the last revocation deletes the
+/// container profile they made.
+#[cfg(windows)]
+#[test]
+fn on_windows_the_state_names_the_program_folder_until_it_is_granted() {
+    use crate::control::ContainerGrantAccess;
+
+    let mut scene = OfferScene::new();
+    let program = scene.program.clone();
+    let folder = scene.program_folder();
+    // Nothing is granted. The program folder is named first: it is the
+    // grant the settings window can make.
+    assert_eq!(
+        scene.state(Some(&program)),
+        WorkerState::FolderNotGranted {
+            folder: folder.clone()
+        }
+    );
+    assert!(!worker_offerable(
+        &scene.store,
+        scene.workspace,
+        Some(&program)
+    ));
+
+    let revision = scene.store.revision();
+    let tools = scene
+        .store
+        .grant_container_access(
+            scene.workspace,
+            &folder,
+            ContainerGrantAccess::ReadExecute,
+            revision,
+        )
+        .expect("program folder grant");
+    assert_eq!(
+        scene.state(Some(&program)),
+        WorkerState::WorkspaceNotGranted
+    );
+
+    let revision = scene.store.revision();
+    let own = scene
+        .store
+        .grant_container_access(
+            scene.workspace,
+            &scene.workspace_dir,
+            ContainerGrantAccess::ReadWrite,
+            revision,
+        )
+        .expect("workspace grant");
+    assert_eq!(scene.state(Some(&program)), WorkerState::Ready);
+    assert!(worker_offerable(
+        &scene.store,
+        scene.workspace,
+        Some(&program)
+    ));
+
+    // Revoking the program folder's grant takes the tools away again.
+    scene
+        .store
+        .revoke_container_grant(tools.id())
+        .expect("revoke program folder");
+    assert_eq!(
+        scene.state(Some(&program)),
+        WorkerState::FolderNotGranted { folder }
+    );
+    let last = scene
+        .store
+        .revoke_container_grant(own.id())
+        .expect("revoke workspace");
+    assert!(last.profile_deleted);
+}
+
+/// A grant recorded on an earlier copy of the program folder, such as a
+/// release archive extracted again to the same path, does not cover the new
+/// folder: the state names the folder again.
+#[cfg(windows)]
+#[test]
+fn on_windows_a_grant_on_a_replaced_program_folder_no_longer_counts() {
+    use crate::control::ContainerGrantAccess;
+
+    let mut scene = OfferScene::new();
+    let program = scene.program.clone();
+    let folder = scene.program_folder();
+    let revision = scene.store.revision();
+    let own = scene
+        .store
+        .grant_container_access(
+            scene.workspace,
+            &scene.workspace_dir,
+            ContainerGrantAccess::ReadWrite,
+            revision,
+        )
+        .expect("workspace grant");
+    let revision = scene.store.revision();
+    let old = scene
+        .store
+        .grant_container_access(
+            scene.workspace,
+            &folder,
+            ContainerGrantAccess::ReadExecute,
+            revision,
+        )
+        .expect("program folder grant");
+    assert_eq!(scene.state(Some(&program)), WorkerState::Ready);
+
+    // Move the granted folder aside and extract a new copy at the same path.
+    let earlier = scene.tools.with_file_name("omgcode-release-earlier");
+    fs::rename(&scene.tools, &earlier).expect("move the old copy aside");
+    fs::create_dir(&scene.tools).expect("new copy");
+    fs::write(&program, b"y").expect("new program");
+    assert_eq!(
+        scene.state(Some(&program)),
+        WorkerState::FolderNotGranted {
+            folder: folder.clone()
+        }
+    );
+
+    // A grant on the new copy is accepted beside the stale one.
+    let revision = scene.store.revision();
+    let fresh = scene
+        .store
+        .grant_container_access(
+            scene.workspace,
+            &folder,
+            ContainerGrantAccess::ReadExecute,
+            revision,
+        )
+        .expect("grant the new copy");
+    assert_eq!(scene.state(Some(&program)), WorkerState::Ready);
+
+    // Clean up: put the old copy back to revoke its grant, then the rest.
+    scene
+        .store
+        .revoke_container_grant(fresh.id())
+        .expect("revoke the new copy");
+    fs::remove_dir_all(&scene.tools).expect("remove the new copy");
+    fs::rename(&earlier, &scene.tools).expect("restore the old copy");
+    scene
+        .store
+        .revoke_container_grant(old.id())
+        .expect("revoke the old copy");
+    let last = scene
+        .store
+        .revoke_container_grant(own.id())
+        .expect("revoke workspace");
+    assert!(last.profile_deleted);
+}
+
 #[test]
 fn the_host_handles_every_kind_of_bad_reply_without_a_panic() {
     let max = 100;

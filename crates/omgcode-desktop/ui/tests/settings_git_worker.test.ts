@@ -1,0 +1,233 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setInvoker } from "../src/ipc/client";
+import type {
+  GitWorkerState,
+  GitWorkerView,
+  SettingsOverview,
+  WorkspaceSettingsView,
+} from "../src/ipc/types";
+import { createMockBackend } from "../src/mock/backend";
+import { type SettingsApp, startSettings } from "../src/settings/app";
+import {
+  GIT_WORKER_GRANT_LABEL,
+  GIT_WORKER_HELP,
+  gitWorkerMessage,
+} from "../src/settings/git_worker";
+import {
+  buttonByText,
+  chatDefaultsView,
+  type FakeIpc,
+  installFakeIpc,
+  mountRoot,
+  rejection,
+  settle,
+} from "./helpers";
+
+const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const RELEASE = "C:\\Users\\you\\Downloads\\omgcode-windows-x86_64";
+
+function workspace(worker: GitWorkerView) {
+  return {
+    workspace_id: A,
+    folder_display: "C:\\dev\\a",
+    model_tools: true,
+    read: "allow",
+    write: "allow",
+    execute: "allow",
+    task_network: "deny",
+    host_services: "deny",
+    web_fetch: "deny",
+    git: "prompt",
+    git_worker: worker,
+    web_fetch_hosts: [],
+    granted_folders: [],
+    profiles: [],
+    write_tools: {
+      edit: "allow",
+      multi_edit: "allow",
+      create: "allow",
+      rename: "allow",
+      delete: "allow",
+      create_directory: "allow",
+    },
+    package_cache_root: null,
+    instructions: "",
+    instructions_max_bytes: 16_360,
+  } satisfies WorkspaceSettingsView;
+}
+
+function overview(worker: GitWorkerView, extra: Partial<SettingsOverview> = {}): SettingsOverview {
+  return {
+    revision: 3,
+    development_root: "C:\\dev",
+    workspaces: [workspace(worker)],
+    connection: {
+      endpoint: "http://127.0.0.1:1234/v1",
+      source: "active",
+      profile: null,
+      kind: null,
+      selectable: true,
+    },
+    provider_profiles: [],
+    toolchain_profiles: [],
+    profile_platform: "windows",
+    package_profiles: [],
+    container_grants: [],
+    container_grants_supported: true,
+    skills: [],
+    chat: chatDefaultsView(),
+    git_identity: null,
+    scope: null,
+    ...extra,
+  };
+}
+
+const NOT_GRANTED: GitWorkerView = { state: "folder_not_granted", folder_display: RELEASE };
+const READY: GitWorkerView = { state: "ready", folder_display: null };
+
+let app: SettingsApp | null = null;
+let root: HTMLElement;
+let ipc: FakeIpc;
+
+/** Opens the window on the workspace page, as the operator reaches it from the navigation. */
+async function start(
+  reply: () => SettingsOverview,
+  more: Record<string, (args: Record<string, unknown>) => unknown> = {},
+): Promise<void> {
+  ipc = installFakeIpc({ settings_overview: reply, ...more });
+  root = mountRoot();
+  app = startSettings(root);
+  await settle();
+  root.querySelector<HTMLButtonElement>(".nav-child")?.click();
+}
+
+function workerBlock(): HTMLElement {
+  const found = root.querySelector<HTMLElement>(".git-worker");
+  if (found === null) {
+    throw new Error("No Git worker block");
+  }
+  return found;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  app?.dispose();
+  app = null;
+  setInvoker(null);
+  vi.useRealTimers();
+});
+
+describe("the Git worker line", () => {
+  it("sits in the Permissions card and says when the worker can start", async () => {
+    await start(() => overview(READY));
+    const line = workerBlock();
+    expect(line.closest(".block")?.querySelector("h3")?.textContent).toBe("Permissions");
+    expect(line.textContent).toContain("Git worker");
+    expect(line.textContent).toContain("Ready");
+    expect(line.textContent).toContain(gitWorkerMessage("ready"));
+    expect(line.querySelector("button")?.textContent ?? "").not.toContain(GIT_WORKER_GRANT_LABEL);
+    expect(GIT_WORKER_HELP).toContain("omgcode executable");
+  });
+
+  it("names the worker's folder and offers its grant when the sandbox cannot read it", async () => {
+    await start(() => overview(NOT_GRANTED));
+    const line = workerBlock();
+    expect(line.textContent).toContain("Not offered");
+    expect(line.textContent).toContain(gitWorkerMessage("folder_not_granted"));
+    expect(line.querySelector(".git-worker-folder")?.textContent).toBe(RELEASE);
+    expect(buttonByText(line, GIT_WORKER_GRANT_LABEL)).toBeTruthy();
+  });
+
+  it.each<GitWorkerState>(["no_program", "unavailable", "workspace_not_granted"])(
+    "explains %s and offers no grant",
+    async (state) => {
+      await start(() => overview({ state, folder_display: null }));
+      const line = workerBlock();
+      expect(line.textContent).toContain("Not offered");
+      expect(line.textContent).toContain(gitWorkerMessage(state));
+      expect(line.querySelector(".git-worker-folder")).toBeNull();
+      expect(() => buttonByText(line, GIT_WORKER_GRANT_LABEL)).toThrow();
+    },
+  );
+
+  it("sends the revision and the workspace only, and shows the state Rust returns", async () => {
+    await start(() => overview(NOT_GRANTED), {
+      settings_grant_git_worker_folder: () =>
+        overview({ state: "workspace_not_granted", folder_display: null }, { revision: 4 }),
+    });
+    buttonByText(workerBlock(), GIT_WORKER_GRANT_LABEL).click();
+    await settle();
+    expect(ipc.callsTo("settings_grant_git_worker_folder")[0]?.args).toEqual({
+      revision: 3,
+      workspace_id: A,
+    });
+    expect(workerBlock().textContent).toContain(gitWorkerMessage("workspace_not_granted"));
+    expect(() => buttonByText(workerBlock(), GIT_WORKER_GRANT_LABEL)).toThrow();
+  });
+
+  it("keeps the line when the grant is refused", async () => {
+    await start(() => overview(NOT_GRANTED), {
+      settings_grant_git_worker_folder: () =>
+        rejection(
+          "invalid_request",
+          "The Git worker's folder is a drive root, your home folder, or one of its ancestors.",
+        ),
+    });
+    buttonByText(workerBlock(), GIT_WORKER_GRANT_LABEL).click();
+    await settle();
+    expect(root.textContent).toContain("drive root");
+    expect(workerBlock().querySelector(".git-worker-folder")?.textContent).toBe(RELEASE);
+  });
+
+  it("shows a hostile folder name as text", async () => {
+    const hostile = '<img src="x" onerror="alert(1)">';
+    await start(() => overview({ state: "folder_not_granted", folder_display: hostile }));
+    const folder = workerBlock().querySelector(".git-worker-folder");
+    expect(folder?.textContent).toBe(hostile);
+    expect(workerBlock().querySelector("img")).toBeNull();
+  });
+});
+
+describe("the mock backend", () => {
+  async function overviewOf(
+    invoke: (command: string, args: Record<string, unknown>) => Promise<unknown>,
+  ): Promise<SettingsOverview> {
+    return (await invoke("settings_overview", {})) as SettingsOverview;
+  }
+
+  it("grants the worker's folder read and execute, as Rust does, and revoking undoes it", async () => {
+    const { invoke } = createMockBackend();
+    const before = await overviewOf(invoke);
+    const first = before.workspaces[0];
+    if (first === undefined) {
+      throw new Error("the mock has a workspace");
+    }
+    expect(first.git_worker.state).toBe("folder_not_granted");
+
+    const granted = (await invoke("settings_grant_git_worker_folder", {
+      revision: before.revision,
+      workspace_id: first.workspace_id,
+    })) as SettingsOverview;
+    const grant = granted.container_grants[0];
+    expect(grant?.access).toBe("read_execute");
+    expect(grant?.directory).toBe(first.git_worker.folder_display);
+    // The mock workspace has no read-write grant of its own, so that is missing next.
+    expect(granted.workspaces[0]?.git_worker.state).toBe("workspace_not_granted");
+
+    await expect(
+      invoke("settings_grant_git_worker_folder", {
+        revision: granted.revision,
+        workspace_id: first.workspace_id,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+
+    const revoked = (await invoke("settings_revoke_container_grant", {
+      revision: granted.revision,
+      grant_id: grant?.grant_id,
+    })) as SettingsOverview;
+    expect(revoked.workspaces[0]?.git_worker.state).toBe("folder_not_granted");
+  });
+});

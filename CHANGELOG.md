@@ -360,6 +360,25 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.87.0 shows on each workspace's page in the `settings` window
+  whether the model's Git tools can start, and on Windows grants the Git
+  worker's folder from there (ADR-0139). A **Git worker** line under the
+  **Git** row says **Ready** or **Not offered** and why: no `omgcode`
+  executable beside the desktop application, a workspace folder that cannot
+  be used, a sandbox that cannot read the worker's folder (named), or one
+  without its read-write grant on the workspace folder. Before this, both Git
+  tools were withheld without a word when the worker's folder had no grant,
+  including after a release was extracted again over the old one. **Grant the
+  Git worker's folder…** calls the new `settings_grant_git_worker_folder`
+  command with the revision and the workspace only. Rust finds the folder
+  from the `omgcode` executable, refuses it unless it is the missing piece or
+  when it is a drive root or the home folder or one of its ancestors, and
+  grants read and execute through core's usual grant call after one native
+  confirmation that names the workspace and the folder and says everything in
+  it becomes readable. Core adds `git_worker::worker_state`,
+  `worker_program_folder`, and `too_broad_to_grant`; `worker_offerable`
+  keeps its result. The desktop has 83 commands, 43 in `settings`. No native
+  dialog was observed and the running application was not driven.
 - Each workspace row in the sessions panel has a **New session** icon button
   before its session count. It opens the dialog with that workspace selected,
   or says that the folder is not a registered workspace (ADR-0130).

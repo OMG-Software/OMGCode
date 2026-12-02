@@ -46,6 +46,7 @@ use omgcode_core::control::{
     MAX_VARIABLE_VALUE_BYTES, PackageProfileDeclaration, PlannedFolder, ProfileAccessPlan,
     ProfileDeclaration, delete_unbound_credential, parse_origin,
 };
+use omgcode_core::git_worker::{WorkerState, too_broad_to_grant, worker_state};
 use omgcode_core::run;
 use omgcode_core::turn::display_safe_line;
 use serde::Deserialize;
@@ -169,6 +170,18 @@ pub struct ContainerGrantRequest {
     pub workspace_id: Uuid,
     /// The access to grant.
     pub access: ContainerAccessChoice,
+}
+
+/// Arguments of `settings_grant_git_worker_folder` (ADR-0139). No path is
+/// carried: the folder is the one that holds the `omgcode` executable beside
+/// the desktop application, the Git worker program.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitWorkerGrantRequest {
+    /// The settings revision the window last read.
+    pub revision: u64,
+    /// A registered workspace.
+    pub workspace_id: Uuid,
 }
 
 /// Arguments of `settings_revoke_container_grant`.
@@ -373,6 +386,25 @@ read and execute the folder
 and everything beneath it?
 
 This adds the workspace's AppContainer, the Windows sandbox its commands run in, to the folder's access-control list on disk, and it stays until you revoke it."
+        ),
+    }
+}
+
+/// The native confirmation for the read-and-execute grant on the Git
+/// worker's folder (ADR-0139). Rust chose the folder, so the text names it,
+/// says what runs from it, and says that everything else in it becomes
+/// readable too.
+fn git_worker_grant_confirmation(workspace_folder: &str, folder: &str) -> Confirmation {
+    Confirmation {
+        title: "Let a workspace's Git tools start",
+        message: format!(
+            "Let the commands OMGCode runs for the workspace
+{workspace_folder}
+read and execute the folder
+{folder}
+and everything beneath it?
+
+The model's Git tools run in a helper, omgcode.exe from that folder, inside the workspace's AppContainer, the Windows sandbox its commands run in. The sandbox cannot start it until it can read the folder. This adds the sandbox to the folder's access-control list on disk, and it stays until you revoke it. Every file in the folder becomes readable by the workspace's commands, so keep OMGCode in a folder of its own. A new copy of OMGCode extracted to the same path needs this grant again."
         ),
     }
 }
@@ -1001,6 +1033,85 @@ impl DesktopService {
         }
     }
 
+    /// `settings` only. Windows only. Grant a workspace's sandbox read and
+    /// execute on the folder that holds the Git worker program, so that the
+    /// model's Git tools can be offered (ADR-0139). No dialog chooses the
+    /// folder: it is the folder of the `omgcode` executable beside the
+    /// desktop application, which desktop turns start as the worker. The
+    /// grant is made only while that folder is the first missing piece, only
+    /// for a folder that is not a drive root or the home folder or one of its
+    /// ancestors, and only after a native confirmation that names it. Core
+    /// records it with the same call and checks as any read-execute grant.
+    ///
+    /// # Errors
+    ///
+    /// `unsupported_platform` outside Windows; `unknown_workspace`;
+    /// `invalid_request` when there is no worker program, the workspace's
+    /// folder cannot be used, the worker's folder is already granted, or it
+    /// is too broad to grant; `cancelled`; `stale_revision`;
+    /// `settings_change_running`; `busy`; `control` with core's reason (for
+    /// example a folder under the development root, or a full grant list);
+    /// `container_access_failed` when the grant was recorded but the list
+    /// could not be changed (it stays `pending`; revoke it).
+    pub fn settings_grant_git_worker_folder(
+        &self,
+        request: GitWorkerGrantRequest,
+        prompt: &dyn SettingsPrompt,
+    ) -> Result<SettingsOverview, DesktopError> {
+        if !CONTAINER_GRANTS_SUPPORTED {
+            return Err(DesktopError::unsupported_platform());
+        }
+        let _guard = ChangeGuard::take(&self.inner.settings_change)?;
+        let (workspace_id, folder, confirmation) = {
+            let store = self.inner.open_or_create_control()?;
+            check_revision(&store, request.revision)?;
+            let workspace = store
+                .registered_workspace(request.workspace_id)
+                .ok_or_else(DesktopError::unknown_workspace)?;
+            let program = self.inner.claude_code.relay.as_deref();
+            let folder = match worker_state(&store, workspace.id(), program) {
+                WorkerState::FolderNotGranted { folder } => folder,
+                WorkerState::NoProgram => {
+                    return Err(DesktopError::execution_request(
+                        "No omgcode executable sits beside the desktop application, so there is no Git worker folder to grant.",
+                    ));
+                }
+                WorkerState::Unavailable => {
+                    return Err(DesktopError::execution_request(
+                        "The workspace's folder cannot be used now.",
+                    ));
+                }
+                WorkerState::Ready | WorkerState::WorkspaceNotGranted => {
+                    return Err(DesktopError::execution_request(
+                        "The workspace's sandbox can already read the Git worker's folder.",
+                    ));
+                }
+            };
+            if too_broad_to_grant(&folder) {
+                return Err(DesktopError::execution_request(
+                    "The Git worker's folder is a drive root, your home folder, or one of its ancestors. Move OMGCode into a folder of its own, then grant that folder.",
+                ));
+            }
+            let confirmation = git_worker_grant_confirmation(
+                &folder_of_directory(workspace.directory_path()),
+                &shown(&folder),
+            );
+            (workspace.id(), folder, confirmation)
+        };
+        confirm(prompt, &confirmation)?;
+        let mut store = self.inner.open_or_create_control()?;
+        let outcome = store.grant_container_access(
+            workspace_id,
+            &folder,
+            ContainerGrantAccess::ReadExecute,
+            request.revision,
+        );
+        match outcome {
+            Ok(_) => Ok(overview_of(&self.inner, store)),
+            Err(error) => Err(DesktopError::from_grant(&error)),
+        }
+    }
+
     /// `settings` only. Windows only. After a native confirmation, remove one
     /// recorded grant's access-control entry as `omgcode workspace
     /// container-revoke` does, and stop the workspace's runs that started
@@ -1256,6 +1367,29 @@ mod tests {
             "path": "C:\\x"
         }));
         assert!(grant.is_err());
+        let worker: Result<GitWorkerGrantRequest, _> = serde_json::from_value(serde_json::json!({
+            "revision": 1,
+            "workspace_id": "6f1c1f0e-8f42-4c5b-9a55-0d2a3c4b5d6e",
+            "folder": "C:\\x"
+        }));
+        assert!(worker.is_err());
+        let worker: GitWorkerGrantRequest = serde_json::from_value(serde_json::json!({
+            "revision": 4,
+            "workspace_id": "6f1c1f0e-8f42-4c5b-9a55-0d2a3c4b5d6e"
+        }))
+        .expect("a revision and a workspace");
+        assert_eq!(worker.revision, 4);
+    }
+
+    #[test]
+    fn the_git_worker_confirmation_names_both_folders_and_what_becomes_readable() {
+        let confirmation = git_worker_grant_confirmation("O:\\work\\app", "C:\\tools\\omgcode");
+        assert!(confirmation.message.contains("O:\\work\\app\n"));
+        assert!(confirmation.message.contains("\nC:\\tools\\omgcode\n"));
+        assert!(confirmation.message.contains("AppContainer"));
+        assert!(confirmation.message.contains("Every file in the folder"));
+        assert!(confirmation.message.contains("folder of its own"));
+        assert!(confirmation.message.contains("needs this grant again"));
     }
 
     #[test]

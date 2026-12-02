@@ -1019,6 +1019,9 @@ pub struct WorkspaceSettingsView {
     pub web_fetch: Access,
     /// The Git preference: the model Git write tool (ADR-0134).
     pub git: Access,
+    /// Whether the Git worker that both Git tools run in can start for this
+    /// workspace, and if not, the first missing piece (ADR-0139).
+    pub git_worker: GitWorkerView,
     /// The workspace's `web_fetch` host allowlist, canonical pattern text in
     /// the order added. Configuration only: it grants nothing while
     /// `web_fetch` is `deny`.
@@ -1042,6 +1045,37 @@ pub struct WorkspaceSettingsView {
     /// `None` when the saved global text cannot be read now, so the room is
     /// unknown and a save of non-empty text is refused.
     pub instructions_max_bytes: Option<usize>,
+}
+
+/// Whether the Git worker can start for a workspace, as the `settings` window
+/// shows it (ADR-0139). Read from recorded grants and the program's file; it
+/// says nothing about the workspace's preferences, and starts nothing.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct GitWorkerView {
+    /// The first missing piece, or `ready`.
+    pub state: GitWorkerState,
+    /// Display-safe text of the folder that holds the worker program, when
+    /// `state` is `folder_not_granted`. For people to read; the grant command
+    /// takes no path.
+    pub folder_display: Option<String>,
+}
+
+/// The kinds of [`GitWorkerView`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitWorkerState {
+    /// The worker can start.
+    Ready,
+    /// No `omgcode` executable sits beside the desktop application.
+    NoProgram,
+    /// The workspace's recorded folder cannot be used now.
+    Unavailable,
+    /// Windows: the workspace's sandbox has no read-execute grant on the
+    /// folder that holds the worker program.
+    FolderNotGranted,
+    /// Windows: the workspace's sandbox has no read-write grant on the
+    /// workspace folder.
+    WorkspaceNotGranted,
 }
 
 /// One folder outside a workspace that the operator granted to it, as the

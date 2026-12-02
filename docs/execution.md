@@ -965,8 +965,26 @@ through `spawn_confined_streaming` with:
 - on Windows, the workspace's AppContainer with its read-write workspace grant
   and an active grant that covers the program's folder, recorded with
   `omgcode workspace container-grant <id> <folder> --access read-execute
-  --revision <n>`. The workspace grant is read-write, so the sandbox does not
-  make the workspace read-only there; the worker's code never writes.
+  --revision <n>` or, since
+  [ADR-0139](adr/0139-show-why-the-git-tools-are-not-offered-and-grant-the-worker-folder.md),
+  with **Grant the Git worker's folder…** on the workspace's page in the
+  `settings` window. The workspace grant is read-write, so the sandbox does
+  not make the workspace read-only there; the worker's code never writes.
+
+The workspace's page in the `settings` window shows whether the worker can
+start, from `git_worker::worker_state`: **Ready**, or **Not offered** with the
+first missing piece (no worker program beside the desktop application, a
+workspace folder that cannot be used, on Windows the program's folder, which
+it names, or the workspace's own read-write grant). The program folder is
+checked first. A grant is bound to the folder's identity, so a release
+extracted again at the same path shows the folder as not granted. The grant
+button sends only the settings revision and the workspace. Rust finds the
+folder again from the `omgcode` executable beside the desktop application,
+refuses it unless it is the missing piece, refuses a filesystem or drive root
+and the home folder or one of its ancestors, and records the grant through the
+same core call as any read-execute grant after one native confirmation that
+names the workspace and the folder. Every file in that folder becomes readable
+by the workspace's commands, so OMGCode belongs in a folder of its own.
 
 The host writes one JSON request of at most 512 KiB (wire version 2; a read
 request is a few hundred bytes, and the limit exists for the write requests of

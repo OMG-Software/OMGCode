@@ -105,6 +105,8 @@ export interface Actions {
   removeGrantedFolder(grantId: string): Change;
   /** Windows only. Rust opens the folder dialog. */
   grantContainerFolder(workspaceId: string, access: ContainerAccess): Change;
+  /** Windows only. Rust names the Git worker's folder and confirms natively (ADR-0139). */
+  grantGitWorkerFolder(workspaceId: string): Change;
   revokeContainerGrant(grantId: string): Change;
   /**
    * Asks Rust to propose toolchain profiles from installed toolchains (ADR-0103). With a
