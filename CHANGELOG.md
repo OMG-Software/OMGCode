@@ -112,7 +112,8 @@ Changes are recorded here before a release version is assigned.
   (`MERGE_HEAD`) is refused with `git_conflicted_index`, and apply refuses an
   index with nothing to commit after comparing the expectations. A branch
   being rebased in any worktree is refused for deletion, and a rebase folder
-  whose branch cannot be read refuses rather than allows. Unstaging a file
+  whose branch cannot be read, or is not a valid reference name, refuses
+  rather than allows. Unstaging a file
   where `HEAD` has a directory restores the directory's entries. Staging a
   link without `core.symlinks` keeps it a link. `core.autocrlf` follows the
   worktree file first and treats a bare key as true. A tree with more entries

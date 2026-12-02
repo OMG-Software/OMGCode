@@ -235,7 +235,9 @@ fn rebasing_branch(folder: &Path, wanted: &str) -> Result<bool, GitWriteError> {
     if first == "detached HEAD" {
         return Ok(false);
     }
-    if !first.starts_with("refs/") {
+    // A name Git would not accept, such as `refs/heads/topic..`, names no
+    // branch this check can rule out.
+    if !first.starts_with("refs/") || FullName::try_from(first).is_err() {
         return Err(GitWriteError::Unreadable);
     }
     Ok(first == wanted)

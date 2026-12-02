@@ -1930,7 +1930,16 @@ fn a_branch_the_main_worktree_is_rebasing_cannot_be_deleted() {
 #[test]
 fn a_rebase_whose_branch_cannot_be_read_blocks_a_branch_delete() {
     for rebase in ["rebase-merge", "rebase-apply"] {
-        for head_name in [None, Some("garbage\n"), Some("\n")] {
+        for head_name in [
+            None,
+            Some("garbage\n"),
+            Some("\n"),
+            // Malformed names with the `refs/` prefix.
+            Some("refs/\n"),
+            Some("refs/heads/topic..\n"),
+            Some("refs/heads/to~pic\n"),
+            Some("refs/heads/topic.lock\n"),
+        ] {
             let (_temp, work) = with_commit();
             run(&work, &create_request("topic", None)).expect("create");
             rebasing_worktree(&work, rebase, head_name);
