@@ -190,6 +190,11 @@ tests for documentation-only work.
   bounded resources. Do not use real home folders or persistent credentials.
 - Avoid process-global environment or working-directory mutation in parallel
   tests. Pass explicit configuration or isolate the case in a subprocess.
+- Product code starts processes only through `omgcode_core::run::run`. A test
+  may start a known tool directly to build or check a fixture (for example
+  `git` as an optional oracle, `icacls`, or `whoami`). Clear its environment
+  when the environment can change the result, and skip an optional oracle
+  when the tool is absent.
 - Use barriers, channels, deterministic clocks, and injected failures for
   concurrency. Arbitrary sleeps are not evidence of ordering.
 - A fixed amount of work is not a reliable delay. Its duration depends on the

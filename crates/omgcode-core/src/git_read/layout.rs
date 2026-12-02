@@ -25,8 +25,10 @@ const POINTER_LIMIT: u64 = 4096;
 pub(crate) const CONFIG_LIMIT: u64 = 1024 * 1024;
 
 /// Entries of the Git folder that must not be links, so no read leaves the
-/// boundary through them.
-const PLAIN_ENTRIES: [&str; 2] = ["HEAD", "index"];
+/// boundary through them. `gix` reads `config.worktree` whole while it opens
+/// when `extensions.worktreeConfig` is set, so a link there would also escape
+/// the size check.
+const PLAIN_ENTRIES: [&str; 3] = ["HEAD", "index", "config.worktree"];
 /// Entries of the common folder that must not be links.
 const COMMON_ENTRIES: [&str; 7] = [
     "config",

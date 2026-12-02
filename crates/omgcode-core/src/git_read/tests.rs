@@ -407,6 +407,26 @@ fn an_oversized_configuration_is_refused_before_the_repository_is_opened() {
     assert!(layout::config_oversized(&work, temp.path()).expect("checked"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_linked_worktree_configuration_is_refused_before_the_repository_is_opened() {
+    let temp = tempfile::tempdir().expect("temp");
+    let work = temp.path().join("work");
+    fs::create_dir(&work).expect("work");
+    two_commits(&work);
+    let large = temp.path().join("large");
+    fs::write(&large, "#".repeat(16)).expect("large");
+    std::os::unix::fs::symlink(&large, work.join(".git/config.worktree")).expect("link");
+    assert!(matches!(
+        layout::config_oversized(&work, temp.path()),
+        Err(GitReadError::Refused(_))
+    ));
+    assert!(matches!(
+        run_in(&work, temp.path(), &request(GitReadOperation::Status)),
+        Err(GitReadError::Refused(_))
+    ));
+}
+
 #[test]
 fn a_git_pointer_to_a_folder_outside_the_boundary_is_refused() {
     let temp = tempfile::tempdir().expect("temp");

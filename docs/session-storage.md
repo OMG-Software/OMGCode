@@ -88,6 +88,11 @@ manifest metadata. A version-1 journal cannot contain any of these additions.
 | `tool.completed` | `request_id`, `call_id`, `outcome`, optional `code`, `output_bytes`, `output_sha256` | Requires a matching pending request. `outcome` is `succeeded`, `failed`, or `denied`; failed or denied results require a bounded code. The digest and size cover the exact source-labelled tool message. |
 | `message.recorded` role `tool` | `role`, `source` (`core_tool`), `text`, `call_id` | Requires a completed, unmessaged call. Text is the exact source-labelled untrusted content shown to the model, at most 16 KiB. A completed turn requires one tool message per completed call; a failed turn may leave an intent without a result. |
 
+A `failed` call that also ended the turn (`tool_failed`) may have changed
+something before it stopped; the model action journal records that call as
+`uncertain`, and a session consumer reads the outcome there (ADR-0063,
+ADR-0134).
+
 **Rejected calls (ADR-0099).** A call the runtime answers without running
 (`unsupported_tool`, `arguments_too_large`, `invalid_arguments`, or
 `invalid_path`) is still one `tool.requested`, one `tool.completed` with

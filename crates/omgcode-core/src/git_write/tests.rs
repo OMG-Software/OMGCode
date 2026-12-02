@@ -107,7 +107,11 @@ fn index_entry(directory: &Path, path: &str) -> Option<(gix::ObjectId, Mode)> {
     let repo = open(directory);
     // No index file is an empty index; one that cannot be read is a failure,
     // never an absent entry.
-    if !repo.index_path().exists() {
+    if !repo
+        .index_path()
+        .try_exists()
+        .expect("the index file can be checked")
+    {
         return None;
     }
     let index = repo.open_index().expect("index");
@@ -239,6 +243,8 @@ fn staging_a_new_a_modified_and_a_deleted_file() {
         Review::Stage { paths } if paths.first().map(|item| (item.change, item.size)) == Some((StageChange::Removed, None))
     ));
     apply_in(&work, &stage_request(&["a.txt"]), &prepared).expect("apply");
+    // The index still exists, so a missing entry means the removal happened.
+    assert!(open(&work).index_path().is_file());
     assert!(index_entry(&work, "a.txt").is_none());
 }
 
