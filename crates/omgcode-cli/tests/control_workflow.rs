@@ -1659,8 +1659,8 @@ fn the_git_preference_is_revisioned_and_takes_only_the_three_state_words() {
     assert_eq!(json_output(&listed)["git"], "deny");
 }
 
-/// The commit identity is set, shown, replaced, validated, and cleared, with a
-/// default revision and an optional explicit one (ADR-0134).
+/// The commit identity is set, shown, replaced, validated, and cleared, each
+/// change at an expected revision (ADR-0134).
 #[test]
 fn the_git_identity_is_set_shown_validated_and_cleared() {
     let temporary = TempDir::new().expect("temporary directory");
@@ -1670,7 +1670,7 @@ fn the_git_identity_is_set_shown_validated_and_cleared() {
     let shown = run_cli(&data_root, &["git-identity", "show"]);
     assert_success(&shown);
     assert_eq!(json_output(&shown)["git_identity"], Value::Null);
-    let cleared = run_cli(&data_root, &["git-identity", "clear"]);
+    let cleared = run_cli(&data_root, &["git-identity", "clear", "--revision", "0"]);
     assert_error_code(&cleared, "control");
 
     let set = run_cli(
@@ -1682,6 +1682,8 @@ fn the_git_identity_is_set_shown_validated_and_cleared() {
             "Ada Lovelace",
             "--email",
             "ada@example.com",
+            "--revision",
+            "0",
         ],
     );
     assert_success(&set);
@@ -1728,6 +1730,10 @@ fn the_git_identity_is_set_shown_validated_and_cleared() {
         ],
     );
     assert_success(&replaced);
+    let revision = json_output(&replaced)["revision"]
+        .as_u64()
+        .expect("revision")
+        .to_string();
 
     for (name, email) in [
         ("", "ada@example.com"),
@@ -1739,16 +1745,33 @@ fn the_git_identity_is_set_shown_validated_and_cleared() {
     ] {
         let refused = run_cli(
             &data_root,
-            &["git-identity", "set", "--name", name, "--email", email],
+            &[
+                "git-identity",
+                "set",
+                "--name",
+                name,
+                "--email",
+                email,
+                "--revision",
+                &revision,
+            ],
         );
         assert_control_error(&refused);
     }
     let shown = run_cli(&data_root, &["git-identity", "show"]);
     assert_eq!(json_output(&shown)["git_identity"]["name"], "Grace Hopper");
 
-    let cleared = run_cli(&data_root, &["git-identity", "clear"]);
+    let cleared = run_cli(
+        &data_root,
+        &["git-identity", "clear", "--revision", &revision],
+    );
     assert_success(&cleared);
-    assert_eq!(json_output(&cleared)["git_identity"], Value::Null);
-    let again = run_cli(&data_root, &["git-identity", "clear"]);
+    let cleared = json_output(&cleared);
+    assert_eq!(cleared["git_identity"], Value::Null);
+    let revision = cleared["revision"].as_u64().expect("revision").to_string();
+    let again = run_cli(
+        &data_root,
+        &["git-identity", "clear", "--revision", &revision],
+    );
     assert_control_error(&again);
 }

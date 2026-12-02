@@ -910,10 +910,9 @@ characters and an email of 3 to 254 characters. Neither contains `<`, `>`, or a
 control character, and neither starts or ends with whitespace; nothing is
 trimmed. It is recorded by `git_identity_set` and `git_identity_cleared`,
 replayed on open, and refused on replay when it breaks these rules. The trusted
-CLI sets it with `git-identity set --name <name> --email <email>`, removes it
-with `git-identity clear`, and prints it with `git-identity show`; each takes an
-optional `--revision <n>`, which defaults to the revision read under the
-settings lock. The desktop `settings` window sets it under **Git** in the
+CLI sets it with `git-identity set --name <name> --email <email> --revision <n>`,
+removes it with `git-identity clear --revision <n>`, and prints it with
+`git-identity show`; a change at a stale revision is refused. The desktop `settings` window sets it under **Git** in the
 **Model** section. It needs no confirmation: it grants nothing, and the
 repository's and the user's Git configuration are never read for it.
 

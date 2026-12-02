@@ -24,17 +24,15 @@ pub(crate) enum GitIdentityCommand {
         name: String,
         #[arg(long)]
         email: String,
-        /// The settings revision the change expects. Defaults to the current
-        /// one, which the command reads while it holds the settings lock.
+        /// The settings revision the change expects.
         #[arg(long)]
-        revision: Option<u64>,
+        revision: u64,
     },
     /// Remove the recorded commit identity.
     Clear {
-        /// The settings revision the change expects. Defaults to the current
-        /// one, which the command reads while it holds the settings lock.
+        /// The settings revision the change expects.
         #[arg(long)]
-        revision: Option<u64>,
+        revision: u64,
     },
     /// Show the recorded commit identity, or `null` when none is recorded.
     Show,
@@ -48,7 +46,6 @@ pub(crate) fn run(command: GitIdentityCommand, data_root: &Path) -> Result<(), C
             revision,
         } => {
             let mut store = open(data_root)?;
-            let revision = revision.unwrap_or_else(|| store.revision());
             store
                 .set_git_identity(&name, &email, revision)
                 .map_err(control_error)?;
@@ -57,7 +54,6 @@ pub(crate) fn run(command: GitIdentityCommand, data_root: &Path) -> Result<(), C
         GitIdentityCommand::Clear { revision } => {
             let mut store = open_existing(data_root)?
                 .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
-            let revision = revision.unwrap_or_else(|| store.revision());
             store.clear_git_identity(revision).map_err(control_error)?;
             print_json(&view(store.git_identity().as_ref(), store.revision()))
         }
