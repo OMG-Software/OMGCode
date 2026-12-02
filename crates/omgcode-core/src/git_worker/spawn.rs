@@ -410,20 +410,19 @@ mod tests {
         let shell = std::fs::canonicalize("/bin/sh").expect("shell");
         let folders = [git_dir.clone()];
         // Both folders are bound to their identities, as `dispatch` does.
-        let identity = |path: &Path| {
-            omgcode_platform::directory_identity(&std::fs::File::open(path).expect("folder"))
-                .expect("identity")
+        let checked_folder = |path: &Path| {
+            let folder = std::fs::File::open(path).expect("folder");
+            CheckedFolder {
+                path: path.to_path_buf(),
+                identity: omgcode_platform::directory_identity(&folder).expect("identity"),
+                created: folder
+                    .metadata()
+                    .expect("metadata")
+                    .created()
+                    .expect("created"),
+            }
         };
-        let checked = [
-            CheckedFolder {
-                path: workspace.clone(),
-                identity: identity(&workspace),
-            },
-            CheckedFolder {
-                path: git_dir.clone(),
-                identity: identity(&git_dir),
-            },
-        ];
+        let checked = [checked_folder(&workspace), checked_folder(&git_dir)];
         let write = Setup {
             program: &shell,
             workspace: &workspace,

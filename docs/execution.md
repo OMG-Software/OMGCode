@@ -126,7 +126,7 @@ specification and limits as `run`, plus a `Confinement`:
 | `unix_sockets` | `PairsOnly` (default) or `HostServices`; see below. Windows refuses `HostServices`. |
 | `network` | `Denied` (default) or `Internet`; see [network access](#network-access). |
 | `container` | The workspace container name. Windows requires it; Linux ignores it. |
-| `checked` | Folders the caller checked before listing them, each with the identity (device and inode on Linux) it saw. Each must also be listed in `read_only` or `read_write`; at most 64. On Linux the rule for one is added only when the folder opened for it is a directory with that identity. Windows validates the list and otherwise ignores it ([ADR-0135](adr/0135-bind-linux-landlock-rules-to-the-checked-folders.md)). |
+| `checked` | Folders the caller checked before listing them, each with the identity (device and inode on Linux) and creation time it saw. Each must also be listed in `read_only` or `read_write`; at most 64. On Linux the rule for one is added only when the folder opened for it is a directory with that identity and creation time (one that cannot be read is refused). Windows validates the list and otherwise ignores it ([ADR-0135](adr/0135-bind-linux-landlock-rules-to-the-checked-folders.md)). |
 
 On Windows the paths are not applied at start: access comes from the
 persistent [container grants](#container-grants), and the paths are checked
@@ -1566,7 +1566,8 @@ For `run_confined`, the parent prepares everything that can fail before
    is denied for every port.
 3. It opens each path with `openat2(O_PATH, RESOLVE_NO_SYMLINKS |
    RESOLVE_NO_MAGICLINKS)`, checks its type and, for a path in `checked`,
-   that the opened object is a directory with the checked identity, and adds
+   that the opened object is a directory with the checked identity and
+   creation time, read from that descriptor, and adds
    a path-beneath rule through that same descriptor. A mismatch returns
    `Confinement` with `InvalidData` and starts nothing.
    Read-only rules grant execute, read, and list. Read-write rules grant every
@@ -1575,16 +1576,18 @@ For `run_confined`, the parent prepares everything that can fail before
    files.
 
 Rules bind to the opened objects, so a later rename does not change the grant.
-The identity check closes the gap before that: a folder renamed into a checked
-position between the caller's check and the open is refused rather than
+The identity and creation-time check closes the gap before that: a folder
+renamed into a checked position, or a new folder that reuses a deleted
+folder's inode, between the caller's check and the open is refused rather than
 granted. The callers bind these folders
 ([ADR-0135](adr/0135-bind-linux-landlock-rules-to-the-checked-folders.md)):
 
 - **`run`:** the workspace, each toolchain-profile root, each granted folder
   with `execute`, and a configured package-cache root, each to its recorded
-  identity, which the run has just checked is current.
-- **Git worker:** the workspace to its recorded identity, and, for a write
-  run, the Git folder and common folder to the identity of the folder opened
+  identity and creation time, which the run has just checked is current.
+- **Git worker:** the workspace to its recorded identity and creation time,
+  and, for a write run, the Git folder and common folder to the identity and
+  creation time of the folder opened
   beneath the workspace's retained handle with `RESOLVE_BENEATH |
   RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV`. A Git folder on another mount, behind
   a link, or that is not a folder is therefore refused (`git_refused`). Any
@@ -1592,7 +1595,7 @@ granted. The callers bind these folders
   was replaced before the start reports that it cannot run because "a sandbox
   folder is no longer the folder that was checked".
 - **Claude Code connection:** the program, sign-in, and relay folders, each
-  to its recorded identity.
+  to its recorded identity and creation time.
 
 System paths (`/usr`, `/lib`, devices, network support files), the program's
 own folder for the Git worker, and folders the runner itself creates in

@@ -8,16 +8,19 @@ Changes are recorded here before a release version is assigned.
 
 - Version 0.86.0: a Linux confined run grants a folder that its caller
   checked only while it is still that folder (ADR-0135). `Confinement` has a
-  new `checked` list of listed paths with the identity (device and inode) the
-  caller saw. Each must also be listed, and there are at most 64. Landlock
-  adds the rule for such a path only when the folder it opens is a directory
-  with that identity, through the descriptor it compared. Otherwise nothing
-  starts, and the error is `Confinement` with `InvalidData`. `run` binds the
-  workspace, toolchain-profile roots, granted folders with `execute`, and a
-  configured package-cache root to their recorded identities. The Git worker
-  binds the workspace, and a write run's Git and common folders, which it
-  opens beneath the workspace's retained handle through the new Linux-only
-  `Workspace::folder_identity`, so a Git folder on another mount is now
+  new `checked` list of listed paths with the identity (device and inode) and
+  creation time the caller saw. Each must also be listed, and there are at
+  most 64. Landlock adds the rule for such a path only when the folder it
+  opens is a directory with that identity and creation time, read from the
+  descriptor it compared; a creation time it cannot read is refused too, so a
+  new folder that reuses a deleted folder's inode is not granted. Otherwise
+  nothing starts, and the error is `Confinement` with `InvalidData`. `run`
+  binds the workspace, toolchain-profile roots, granted folders with
+  `execute`, and a configured package-cache root to their recorded identities
+  and creation times. The Git worker binds the workspace, and a write run's
+  Git and common folders, which it opens beneath the workspace's retained
+  handle through the new Linux-only `Workspace::folder_identity_and_created`,
+  so a Git folder on another mount is now
   refused. The Claude Code connection binds its program, sign-in, and relay
   folders; `ClaudeCodePaths` and `ClaudeCodeConfig` gain a `checked` field.
   Windows validates the list and otherwise ignores it. Before this, a folder

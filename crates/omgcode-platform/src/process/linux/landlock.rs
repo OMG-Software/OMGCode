@@ -218,7 +218,7 @@ fn create(plan: &RulesetPlan) -> Result<OwnedFd, ProcessError> {
 }
 
 /// Open `path` without following any symbolic link, check its type and, for
-/// a checked folder, its identity, and add it with the rights that apply to
+/// a checked folder, its identity and creation time, and add it with the rights that apply to
 /// that type. The rule is added through the same descriptor that was
 /// checked, so it names that object even if the path changes afterwards.
 #[allow(unsafe_code)]
@@ -243,7 +243,11 @@ fn add_path(
     // so both sides encode the device and inode the same way.
     let object = std::fs::File::from(object);
     let opened = if file_type == FileType::Directory {
-        Some(directory_identity(&object).map_err(ProcessError::Confinement)?)
+        let identity = directory_identity(&object).map_err(ProcessError::Confinement)?;
+        // The creation time comes from the same descriptor. One that cannot
+        // be read matches no checked entry, so the rule is refused.
+        let created = object.metadata().and_then(|meta| meta.created()).ok();
+        Some((identity, created))
     } else {
         None
     };

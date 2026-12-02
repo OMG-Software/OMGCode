@@ -718,6 +718,7 @@ fn malformed_confinement_is_refused_before_start() {
                         volume: 1,
                         file_id: [1; 16],
                     },
+                    created: std::time::UNIX_EPOCH,
                 }],
                 ..Confinement::default()
             },
@@ -733,6 +734,7 @@ fn malformed_confinement_is_refused_before_start() {
                             volume: 1,
                             file_id: [1; 16],
                         },
+                        created: std::time::UNIX_EPOCH,
                     };
                     MAX_CONFINEMENT_PATHS + 1
                 ],

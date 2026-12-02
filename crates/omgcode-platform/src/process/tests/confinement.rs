@@ -719,9 +719,19 @@ fn unusable_confinement_paths_start_nothing() {
     }
 }
 
-/// The identity of the folder at `path` now, as a caller records it.
-fn identity_of(path: &Path) -> crate::DirectoryIdentity {
-    crate::directory_identity(&fs::File::open(path).expect("folder")).expect("identity")
+/// The folder at `path` now, with the identity and creation time a caller
+/// records for it.
+fn checked_folder_of(path: &Path) -> CheckedFolder {
+    let folder = fs::File::open(path).expect("folder");
+    CheckedFolder {
+        path: path.to_path_buf(),
+        identity: crate::directory_identity(&folder).expect("identity"),
+        created: folder
+            .metadata()
+            .expect("metadata")
+            .created()
+            .expect("creation time"),
+    }
 }
 
 /// A spec that records its start in `record` and then sleeps.
@@ -743,10 +753,7 @@ fn a_checked_folder_still_in_place_is_granted() {
     let scene = Scene::new();
     let mut confinement = scene.confinement(UnixSocketAccess::PairsOnly, NetworkAccess::Denied);
     for path in [&scene.workspace, &scene.read_only_directory] {
-        confinement.checked.push(CheckedFolder {
-            path: path.clone(),
-            identity: identity_of(path),
-        });
+        confinement.checked.push(checked_folder_of(path));
     }
     let (_, results) = Scene::run_with(&scene.spec(), &confinement);
     assert_results(
@@ -770,7 +777,7 @@ fn a_folder_moved_into_a_checked_position_starts_nothing() {
         } else {
             scene.read_only_directory.clone()
         };
-        let identity = identity_of(&checked);
+        let checked_folder = checked_folder_of(&checked);
         // Another folder takes the checked folder's place, as a rename by a
         // process outside the sandbox would.
         let outside = scene.root.path().join("outside");
@@ -779,11 +786,11 @@ fn a_folder_moved_into_a_checked_position_starts_nothing() {
         fs::rename(&checked, scene.root.path().join("moved")).expect("move the checked folder");
         fs::rename(&outside, &checked).expect("move another folder into place");
         let mut confinement = scene.confinement(UnixSocketAccess::PairsOnly, NetworkAccess::Denied);
-        confinement.checked.push(CheckedFolder {
-            path: checked.clone(),
-            identity,
-        });
-        let record = scene.root.path().join("started.txt");
+        confinement.checked.push(checked_folder);
+        // The record is in the workspace, which the confinement lists as
+        // writable and this test does not replace, so a program that started
+        // could write it.
+        let record = scene.workspace.join("started.txt");
         let error = run_confined(
             &recording_spec(&scene, &record),
             &confinement,
@@ -803,22 +810,57 @@ fn a_folder_moved_into_a_checked_position_starts_nothing() {
     }
 }
 
+/// A folder with the checked device and inode but another creation time is
+/// not the folder that was checked: a file system can reuse the inode of a
+/// deleted folder for a new one at the same path (ADR-0135). The identity is
+/// the real one, so only the creation time can refuse it.
+#[test]
+fn a_folder_with_the_checked_identity_but_another_creation_time_starts_nothing() {
+    for shift_forward in [true, false] {
+        let scene = Scene::new();
+        let mut confinement = scene.confinement(UnixSocketAccess::PairsOnly, NetworkAccess::Denied);
+        let mut checked_folder = checked_folder_of(&scene.workspace);
+        checked_folder.created = if shift_forward {
+            checked_folder.created + Duration::from_secs(1)
+        } else {
+            checked_folder.created - Duration::from_secs(1)
+        };
+        confinement.checked.push(checked_folder);
+        // In the writable workspace, which the confinement lists.
+        let record = scene.workspace.join("started.txt");
+        let error = run_confined(
+            &recording_spec(&scene, &record),
+            &confinement,
+            &limits(),
+            &CancelSignal::new(),
+        )
+        .expect_err("another creation time is refused");
+        assert!(
+            matches!(&error, ProcessError::Confinement(cause)
+                if cause.kind() == io::ErrorKind::InvalidData),
+            "shifted forward {shift_forward}: {error}"
+        );
+        assert!(
+            !record.exists(),
+            "shifted forward {shift_forward}: the program started"
+        );
+    }
+}
+
 /// A checked path that now names a file rather than a folder is refused.
 #[test]
 fn a_checked_path_that_is_now_a_file_starts_nothing() {
     let scene = Scene::new();
     let folder = scene.root.path().join("checked");
     fs::create_dir(&folder).expect("checked folder");
-    let identity = identity_of(&folder);
+    let checked_folder = checked_folder_of(&folder);
     fs::remove_dir(&folder).expect("remove the folder");
     fs::write(&folder, b"file").expect("a file in its place");
     let mut confinement = scene.confinement(UnixSocketAccess::PairsOnly, NetworkAccess::Denied);
-    confinement.read_only.push(folder.clone());
-    confinement.checked.push(CheckedFolder {
-        path: folder,
-        identity,
-    });
-    let record = scene.root.path().join("started.txt");
+    confinement.read_only.push(folder);
+    confinement.checked.push(checked_folder);
+    // In the writable workspace, which this test does not replace.
+    let record = scene.workspace.join("started.txt");
     let error = run_confined(
         &recording_spec(&scene, &record),
         &confinement,

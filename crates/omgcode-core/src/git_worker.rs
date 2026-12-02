@@ -406,10 +406,13 @@ fn checked_folders(
     workspace: &Path,
     writable: &[PathBuf],
 ) -> Result<Vec<CheckedFolder>, GitWorkerError> {
-    let mut checked = vec![CheckedFolder {
-        path: workspace.to_path_buf(),
-        identity: scope.file.workspace.native_identity(),
-    }];
+    let mut checked = vec![
+        scope
+            .file
+            .workspace
+            .checked_folder(workspace.to_path_buf())
+            .map_err(|_| GitWorkerError::Write(GitWriteError::Unreadable))?,
+    ];
     for folder in writable {
         // The layout checks put each folder inside the workspace, so a path
         // that is not beneath it, or not a valid broker path, is refused as
@@ -419,13 +422,14 @@ fn checked_folders(
             .ok()
             .and_then(|relative| RelativePath::new(relative).ok())
             .ok_or(GitWorkerError::Write(GitWriteError::Refused))?;
-        let identity = opened
+        let (identity, created) = opened
             .workspace
-            .folder_identity(&relative)
+            .folder_identity_and_created(&relative)
             .map_err(|error| GitWorkerError::Write(folder_identity_error(&error)))?;
         checked.push(CheckedFolder {
             path: folder.clone(),
             identity,
+            created,
         });
     }
     Ok(checked)

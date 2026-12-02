@@ -835,18 +835,9 @@ impl ControlStore {
             .ok_or(ControlError::DirectoryChanged)?
             .to_path_buf();
         let checked = vec![
-            CheckedFolder {
-                path: program_folder,
-                identity: setup.program_folder.native_identity(),
-            },
-            CheckedFolder {
-                path: config_folder.clone(),
-                identity: setup.config_folder.native_identity(),
-            },
-            CheckedFolder {
-                path: relay_folder.to_path_buf(),
-                identity: relay.native_identity(),
-            },
+            setup.program_folder.checked_folder(program_folder)?,
+            setup.config_folder.checked_folder(config_folder.clone())?,
+            relay.checked_folder(relay_folder.to_path_buf())?,
         ];
         Ok(ClaudeCodePaths {
             profile_id,

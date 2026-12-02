@@ -326,6 +326,49 @@ fn the_host_handles_every_kind_of_bad_reply_without_a_panic() {
 
 mod writes;
 
+/// The sandbox of a write run is bound to the workspace and each writable
+/// folder, with the identity and creation time of each folder now (ADR-0135).
+/// The expected entries come from the file system.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_write_runs_checked_folders_are_the_workspace_and_each_writable_folder() {
+    let temp = tempfile::tempdir().expect("temp");
+    let root = temp.path().join("dev");
+    let git_dir = root.join("work").join(".git");
+    fs::create_dir_all(&git_dir).expect("git folder");
+    let mut control =
+        crate::control::ControlStore::open(&temp.path().join("data")).expect("control store");
+    control.set_development_root(&root, 0).expect("root");
+    let id = control
+        .register_workspace(&root.join("work"), 1)
+        .expect("workspace")
+        .id();
+    let program = std::env::current_exe().expect("test executable");
+    let scope = GitWorkerScope::capture(&control, id, &program).expect("scope");
+    let opened = open_scope(&scope.file).expect("opened scope");
+    let workspace = opened.workspace_path.clone();
+    let writable = [workspace.join(".git")];
+
+    let checked = checked_folders(&scope, &opened, &workspace, &writable).expect("checked");
+
+    let expected: Vec<_> = [workspace.clone(), writable[0].clone()]
+        .into_iter()
+        .map(|path| {
+            let folder = fs::File::open(&path).expect("folder");
+            CheckedFolder {
+                path,
+                identity: omgcode_platform::directory_identity(&folder).expect("identity"),
+                created: folder
+                    .metadata()
+                    .expect("metadata")
+                    .created()
+                    .expect("creation time"),
+            }
+        })
+        .collect();
+    assert_eq!(checked, expected);
+}
+
 /// A Git folder on another mount, behind a link, or not a folder is refused,
 /// as the layout checks refuse it; any other failure to open it is a failure
 /// to read it (ADR-0135).
