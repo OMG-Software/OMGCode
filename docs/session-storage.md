@@ -126,7 +126,11 @@ manifest may list ten tool names, with tool schema `0.8.0`; a build before
 (ADR-0100); the manifest still records only tool names, and earlier versions
 replay unchanged. Since the Git read tool (ADR-0133) the schema is `0.11.0` and
 a manifest may list twelve tool names; an older build refuses a manifest that
-lists more than ten.
+lists more than ten. Since the Git write tool (ADR-0134) the schema is
+`0.12.0`: the manifest then names `workspace_git_write` too, twelve tools being
+the most any request lists, and journals of earlier versions replay unchanged.
+A Git write's tool result carries the new commit, index tree, or reference id;
+the model action journal does not.
 
 The version-2 `request.manifest` payload adds optional `tool_schema_version` and
 `tools` fields. They are present together only when the request advertised

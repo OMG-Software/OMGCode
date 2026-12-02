@@ -81,13 +81,16 @@ desktop shell's saved global and workspace instructions are the only saved
 instruction scopes; they have no revision history, and the CLI has no
 preference store. The prototype has no session instruction store, preview
 UI, exact token-count display (the desktop **Context** tab shows an estimate),
-memories, model MCP tools, model Git tools that write, or subscription route other than the ChatGPT
+memories, model MCP tools, or subscription route other than the ChatGPT
 plan route (ADR-0093).
 Its only model tools are read, list, the exact edit,
 multi-edit, create, rename, delete, and directory-creation tools, the command
 tool (each approval-gated unless its preference is `allow`), and `web_fetch`, which reads one public HTTPS page per call behind its
 own preference and a host allowlist (ADR-0098), and `workspace_git_read`, which
-reads repository history in a confined worker (ADR-0133). The current
+reads repository history in a confined worker (ADR-0133), and
+`workspace_git_write`, which stages, unstages, commits, and creates or deletes
+a branch in that worker behind the workspace's `git` preference (ADR-0134).
+Neither is a switch, worktree, or network Git tool. The current
 `--instructions` value is
 per invocation, not a saved preference with scope or revision history.
 

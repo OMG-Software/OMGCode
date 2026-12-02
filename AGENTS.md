@@ -79,7 +79,7 @@ only narrow `write` ([ADR-0063](docs/adr/0063-deny-prompt-or-allow-each-preferen
 A model call whose state is `prompt` requires a trusted single-use approval.
 A call whose state is `allow` runs without one. New workspace registrations
 start with read, write, execution, web fetch, and all file-write tool limits at
-`allow` and model tools on. Host services and task networking start at
+`allow` and model tools on. Host services, task networking, and Git start at
 `prompt`, labelled **Ask** in workspace settings. Existing registrations
 keep their saved preferences (ADR-0119, ADR-0129). The edit tool replaces one exact text
 occurrence in an existing file, and the multi-edit tool several exact occurrences in one
@@ -132,13 +132,19 @@ No other model network tool and no MCP tool exists. A read-only
 the hidden `omgcode git-worker`, never in the desktop process, in the
 workspace sandbox: no network, tree limits, a 30-second deadline, and the
 workspace read-only on Linux (writable through its grant on Windows, though
-the worker never writes). A settings change stops it, and the settings command
+a read never writes). A settings change stops it, and the settings command
 waits for it. It returns bounded text labelled untrusted. It is offered when
 `model_tools` is on, `read` permits it, and a worker program is available; on
-Windows the container also needs a read-execute grant on the program's folder.
-No `git` preference, Git write, worktree, or network Git operation exists, and
-no real model used it
-([ADR-0133](docs/adr/0133-read-git-history-for-the-model-in-a-confined-worker.md)). Chat offers tools only for a
+Windows the container also needs a read-execute grant on the program's folder
+([ADR-0133](docs/adr/0133-read-git-history-for-the-model-in-a-confined-worker.md)).
+A `git` preference (new workspaces **Ask**, existing ones `deny`) offers
+`workspace_git_write` when `read` and `write` permit it: stage, unstage,
+commit, and create or delete a branch, in that worker with only the Git
+folders writable. A call prepares, then applies only if the state its
+approval bound is unchanged. Commits use OMGCode's own identity, set in
+`settings` or by `git-identity`. No switch, worktree, or network Git
+operation exists, and no real model used either tool
+([ADR-0134](docs/adr/0134-write-git-changes-for-the-model-behind-a-git-preference.md)). Chat offers tools only for a
 workspace whose `model_tools` preference is enabled. A model write or command
 runs without a per-call approval when its effective state is `allow`.
 There are no other provider adapters than the OpenAI-compatible one and the

@@ -6,6 +6,50 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- Version 0.85.0: chat offers a `workspace_git_write` tool (ADR-0134), and
+  the tool schema version is `0.12.0` with a 14 KiB schema allowance (the
+  largest set of 12 tools measures 12,701 bytes). Its `operation` is `stage`
+  or `unstage` (1 to 64 workspace-relative `paths`), `commit` (a `message` of
+  1 to 4,000 characters, on the current branch or as the first commit of an
+  unborn one), `branch_create` (a `branch` and an optional `revision`), or
+  `branch_delete` (a branch that is not checked out and is reachable from
+  `HEAD`). There is no switch, checkout, reset, merge, rebase, tag, or stash.
+  It is offered when `model_tools` is on, a new workspace preference `git`
+  permits it, `read` and `write` permit it, and the Git worker is available.
+  `git` is `deny`, `prompt`, or `allow`; new registrations start at `prompt`
+  (**Ask**), an existing registration reads as `deny` and keeps its saved
+  bytes, and replay still accepts the ADR-0129 defaults, frozen as
+  `new_workspace_0129`. The trusted CLI sets it with
+  `workspace permissions --git`, and the `settings` window shows a **Git**
+  row. Each call runs the confined `omgcode git-worker` twice: `prepare` reads
+  the state the operation depends on (blob ids and index entries, `HEAD` and
+  the index tree, or a branch target), and `apply` writes only when that state
+  is unchanged, otherwise `git_changed`. The approval digest binds the
+  arguments and that state; under `prompt` a single-use approval of the new
+  operation `git_write` ("Git change", no writers-stopped acknowledgement) is
+  needed, and its review runs `prepare` again in the confined worker, for at
+  most four candidates. No settings lock is held while the worker runs, and a
+  settings change stops it. The worker's wire version is 2 and its request
+  limit 512 KiB; a write run makes only the repository's Git and common
+  folders writable, the worktree stays read-only on Linux, and on Windows the
+  workspace's read-write grant applies. Writes use `gix` lock files and
+  renames (`git_locked`, no waiting), no hook, filter driver, or signing runs,
+  and only `core.autocrlf`, `core.eol`, `core.filemode`, `core.symlinks`, and
+  `core.ignorecase` are read from the repository's `config`, with no include.
+  A path whose attributes name a `filter` or `working-tree-encoding` is
+  refused with `git_filter_unsupported`, and a staged file is at most 32 MiB
+  (128 MiB per call). Commits and branch changes use one application commit
+  identity (a name of 1 to 128 and an email of 3 to 254 characters, no `<`,
+  `>`, control character, or edge whitespace), set with
+  `git-identity set|clear --revision` or under **Model > Git** in the
+  `settings` window, without a confirmation; without one the call is answered
+  `git_identity_missing` before any worker or approval. Each call is
+  journaled as `git_write` with the operation (and branch) as its target; an
+  apply stopped by a timeout, cancellation, or settings change is
+  `uncertain`. Observed on Windows with the real confined worker: staging and
+  a commit under `allow`, and the `prompt` approval, review, consumption, and
+  stale-review paths. Not observed: a real model's write calls, or a write run
+  stopped mid-run by a settings change.
 - Version 0.84.0: chat offers a read-only `workspace_git_read` tool
   (ADR-0133), and the tool schema version is `0.11.0`. Its `operation` is `status`, `diff`, `log`,
   `show`, or `branches`, with an optional `revision` (at most 256 bytes, not

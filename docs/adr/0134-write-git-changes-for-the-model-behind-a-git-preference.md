@@ -71,13 +71,23 @@ content.
    those expectations. The `apply` run is given the expectations and refuses
    with `git_changed` when any differs, so an approval never covers content
    that changed after it was reviewed. Under `allow` the same two runs happen
-   without an approval.
+   without an approval. No settings lock is held while either run works; the
+   settings revision must be the same before the gate as when `prepare`
+   started. A rejected `apply` may leave blobs that nothing references, which
+   Git's own garbage collection removes.
 4. **A new approval kind.** `prompt` uses a single-use approval of the new
    operation `git_write`. Its review shows the operation, the arguments, and
    what `prepare` found: the paths and their sizes, or the commit's parent,
-   staged paths, and message, or the branch and its target.
+   staged paths, and message, or the branch and its target. The digest binds
+   repository state, so a review cannot reproduce it from the arguments
+   alone: the reviewer runs `prepare` again in the same confined worker,
+   never in the desktop or CLI process, for at most four recorded candidates.
+   A review with no worker program finds nothing; one whose worker cannot
+   run, or whose repository changed, is stale.
 5. **A confined write worker.** The same `omgcode git-worker` runs both
-   steps, with the wire version raised to 2. A write run keeps the read
+   steps, with the wire version raised to 2 and the request limit raised from
+   8 KiB to 512 KiB, which a 64-path `apply` with its expectations needs. A
+   write run keeps the read
    run's limits and confinement, except that the repository's Git folder and
    common folder are writable; the worktree stays read-only on Linux. On
    Windows the workspace container already has read and write on the
@@ -91,23 +101,30 @@ content.
    gives them to the open as overrides. No other key is read. Staging applies
    `.gitattributes` `text` and `eol` through `gix`'s pipeline. A path whose
    attributes name any `filter` driver, or a `working-tree-encoding`, is
-   refused with `git_filter_unsupported`. A staged file is at most 32 MiB.
+   refused with `git_filter_unsupported`. A staged file is at most 32 MiB,
+   and one call stages at most 128 MiB of distinct paths.
 7. **An OMGCode commit identity.** The control store keeps one application
    commit identity: a name of 1 to 128 characters and an email of 3 to 254
-   characters, with no `<`, `>`, or control character. The `settings` window
-   sets it under **Git**, and the trusted CLI with `git-identity set` and
-   `git-identity clear`. It needs no confirmation: it grants nothing. Core
-   passes it to the worker as both author and committer. A `commit` or
-   `branch_create` without one is refused with `git_identity_missing` before
-   the worker runs. Repository and global Git configuration are never read
+   characters, with no `<`, `>`, control character, or leading or trailing
+   whitespace. The `settings` window sets it under **Git**, and the trusted
+   CLI with `git-identity set` and `git-identity clear`, each at an expected
+   settings revision. It needs no confirmation: it grants nothing. Core
+   passes it to the worker as both author and committer, and the worker
+   checks it again. A `commit`, `branch_create`, or `branch_delete` without
+   one is refused with `git_identity_missing` before the worker runs; the
+   branch changes need it for their reflog entries. Repository and global Git configuration are never read
    for it.
 8. **Revocation and journal.** A write run holds the same settings lease as a
    read (ADR-0133): a settings change stops it, and an apply stopped mid-run
    leaves only what `gix`'s lock and rename discipline leaves, either the old
-   or the new file. Each call is journaled as `git_write`, with the
-   operation and argument digest and, for an apply, the new commit or index
-   tree id. Commit messages and paths are recorded as the turn's tool call
-   already records them.
+   or the new file. Each call is journaled in the model action journal as
+   `git_write`, with the operation (and branch) as its target and the
+   approval digest. An apply that finished is `succeeded` even when the
+   settings changed after it; one stopped by a timeout, cancellation, or
+   settings change is `uncertain`, and the model is told to read the
+   repository before it retries. The new commit, index tree, or reference id
+   is in the tool result that the session journal records, not in the action
+   journal.
 9. **Limits.** The tool schema version rises to 0.12.0 and the schema
    allowance to 14 KiB.
 

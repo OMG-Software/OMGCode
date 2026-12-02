@@ -1388,13 +1388,17 @@ It reads only while it is visible; see [right-hand panel](#right-hand-panel).
 The only subprocess a session starts for the **Processes** tab is a model
 `workspace_run_command` call. A model `workspace_git_read` call
 (ADR-0133) also starts one, the confined `omgcode git-worker`, from the
-`omgcode` executable beside the desktop application. The desktop offers that
-tool under the conditions in
+`omgcode` executable beside the desktop application, and so does a model
+`workspace_git_write` call (ADR-0134). The desktop offers those tools under the
+conditions in
 [model Git read tool](workspace-permissions.md#model-git-read-tool-adr-0133)
-and lists nothing about it in this tab; the Git tab and the status bar still
+and [model Git write tool](workspace-permissions.md#model-git-write-tool-adr-0134)
+and lists nothing about them in this tab; the Git tab and the status bar still
 read in process (ADR-0085), unchanged. The model action journal records the
-call as `git_read`, so the **Web** tab's `after_web_content` list shows it
-when it follows a fetch.
+call as `git_read` (a write as `git_write`), so the **Web** tab's
+`after_web_content` list shows it when it follows a fetch. A Git write changes
+the repository's Git folders, so the Git tab shows the new branch or changed
+paths the next time it reads.
 `session_processes { session_id }` lists those calls for one session, newest
 first, at most 100, with `truncated` set when older calls may exist: more
 than 100 matched, or the 1,000-record window was full. It is
@@ -2422,11 +2426,35 @@ Reviewed fields:
   host in one hold of the settings store; the waiting fetch runs under the
   standing allow, and other pending approvals become stale
   ([workspace permissions](workspace-permissions.md#web-fetch-adr-0098)).
+- **Git change** (since 0.85.0,
+  [ADR-0134](adr/0134-write-git-changes-for-the-model-behind-a-git-preference.md)):
+  the operation `git_write`, shown as **Git change** in the queue and the
+  review, with the fields that `prepare` found. **Operation** is `stage`,
+  `unstage`, `commit`, `branch_create`, or `branch_delete`. A stage lists
+  **Paths**, each with `added`, `modified`, `removed`, or `unchanged` and its
+  size in bytes; an unstage lists **Paths**; a commit shows **Branch**,
+  **Parent** (`none (first commit)` for an unborn branch), **Staged paths**
+  (at most 200, then "and N more"), and the **Message**; a branch creation
+  shows **Branch** and **Target**, and a deletion **Branch** and **Tip**. Every
+  value is display-safe text. The digest binds that repository state, so the
+  review is `stale` once a staged file, the index, `HEAD`, or a branch moved.
+  A Git change needs no writers-stopped checkbox, and its decision
+  sends `writers_stopped: false`. Reviewing it starts the worker described
+  below and changes nothing.
 
 Review reads only what the approval needs:
 
-- Only `command`, `file_read`, `file_write`, and `network` approvals can be reviewed.
+- Only `command`, `file_read`, `file_write`, `network`, and `git_write`
+  approvals can be reviewed.
 - Opening a command approval changes nothing.
+- Opening a Git change approval (ADR-0134) runs the `prepare` step of up to
+  four distinct recorded `workspace_git_write` requests, newest first, in the
+  confined `omgcode git-worker` and never in the desktop process, with the
+  settings store released while it runs. It reads the repository and writes
+  nothing, and it uses the `omgcode` executable beside the application as its
+  program. With no program the binding is `not_found`. A worker that cannot
+  run, a settings change while it runs, or a repository that no longer
+  reproduces the digest gives `stale`. Either way the window offers Deny only.
 - Opening a file-write approval makes one audited broker read of the target
   file (two for a rename, which also reads the destination), under the same
   live `read` requirement as the tool, and writes one audit record per read.

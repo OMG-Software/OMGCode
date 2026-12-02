@@ -656,7 +656,10 @@ before the Git read tool likewise cannot read a record whose tool is
 validated workspace-relative path, or for `web_fetch`, recorded with the
 tool `network`, the normalised URL, or for `workspace_git_read`, recorded with
 the tool `git_read`, the operation name and, when a path filter was given, `:`
-and that relative path (ADR-0133); a value that failed validation is stored
+and that relative path (ADR-0133), or for `workspace_git_write`, recorded with
+the tool `git_write`, the operation name alone (`stage`, `unstage`, `commit`) or
+`branch_create:<branch>` or `branch_delete:<branch>` (ADR-0134; paths and
+messages are never recorded in it); a value that failed validation is stored
 only as its SHA-256 and byte length.
 
 **After web content (ADR-0098).** Every model action that a session records
@@ -777,8 +780,9 @@ consumes the approval and starts the trusted run. The model cannot approve.
 The tool uses fixed limits and no network or host services. See
 [model command tool](execution.md#model-command-tool) and
 [ADR-0040](adr/0040-gate-the-model-command-tool-with-approvals-and-the-trusted-runner.md).
-The tool schema version is 0.11.0, which adds `workspace_git_read` (ADR-0133,
-[below](#model-git-read-tool-adr-0133)); 0.10.0 listed only the toolchain
+The tool schema version is 0.12.0, which adds `workspace_git_write` (ADR-0134,
+[below](#model-git-write-tool-adr-0134)); 0.11.0 added `workspace_git_read`
+(ADR-0133, [below](#model-git-read-tool-adr-0133)); 0.10.0 listed only the toolchain
 profiles assigned to the workspace in `workspace_run_command` (ADR-0107); 0.9.0 listed
 the recorded profiles (ADR-0100); 0.8.0 added `web_fetch` (ADR-0098);
 0.7.0 added the 32 KiB argument limit to the
@@ -902,8 +906,10 @@ unless `model_tools` is on (`model_git`), and the tool also needs `read` and
   registration confirmation names it. Replay accepts a registration recorded
   with the defaults of an earlier build: the conservative default, ADR-0119's
   set, and ADR-0129's set, which has no `git` preference and so reads `deny`.
-- **Not yet wired.** The write tool, its worker, approvals, and journal records
-  are not part of this change; the preference alone grants nothing.
+- **Write tool.** The preference offers and gates `workspace_git_write`
+  ([below](#model-git-write-tool-adr-0134)). It grants nothing by itself: the
+  tool needs `model_tools`, `read`, and `write` too, and a `prompt` call needs
+  an approval.
 
 The application keeps one optional **commit identity**, a name of 1 to 128
 characters and an email of 3 to 254 characters. Neither contains `<`, `>`, or a
@@ -915,6 +921,146 @@ removes it with `git-identity clear --revision <n>`, and prints it with
 `git-identity show`; a change at a stale revision is refused. The desktop `settings` window sets it under **Git** in the
 **Model** section. It needs no confirmation: it grants nothing, and the
 repository's and the user's Git configuration are never read for it.
+
+## Model Git write tool (ADR-0134)
+
+Chat offers one Git write tool, `workspace_git_write`
+([ADR-0134](adr/0134-write-git-changes-for-the-model-behind-a-git-preference.md)).
+It changes the repository without a shell and without a `git` process. Its
+`operation` is one of:
+
+- `stage`: 1 to 64 distinct `paths`, each at most 1,024 bytes, relative, with
+  `/` separators. Each names a regular file or symbolic link, or a path that
+  the index has and the worktree no longer has, which stages its removal. A
+  directory, a `.git` or `.OMGCode` component (any case, and the Windows
+  spellings of the same entry), and a submodule entry are refused with
+  `git_path_refused`.
+- `unstage`: 1 to 64 `paths`, each reset to its `HEAD` entry or removed from
+  the index when `HEAD` has none.
+- `commit`: a `message` of 1 to 4,000 characters, committing the index on the
+  current branch, or as the first commit of an unborn branch. A detached `HEAD`
+  is refused with `git_detached_head`, and an index with nothing to commit with
+  `git_nothing_to_commit`.
+- `branch_create`: a `branch` name valid under Git's reference rules (at most
+  200 bytes) and an optional `revision` (at most 256 bytes, `HEAD` by default).
+  An existing branch is refused.
+- `branch_delete`: a `branch` that is not checked out and whose tip is
+  reachable from `HEAD`, like `git branch -d`.
+
+There is no switch, checkout, reset, merge, rebase, tag, stash, worktree, or
+network operation. The tool's arguments are limited to 4 KiB, and a call with
+malformed arguments or an unknown field is answered with the recoverable
+`invalid_arguments` result and recorded as refused (ADR-0099). With it, the
+tools offered reach twelve, the most any request lists.
+
+**Offering.** The tool is offered only when all of these hold at the start of
+a turn:
+
+- `model_tools` is enabled, the `git` preference is not `deny`, and `read` and
+  the base `write` preference are not `deny`;
+- the Git worker is available, on the conditions of the read tool: a worker
+  program (the `omgcode` executable beside the desktop application, or the
+  executable that runs the CLI `chat`) and, on Windows, the container's active
+  grants (see [Git worker](execution.md#git-worker)).
+
+A file-write tool's own limit does not apply: the tool follows `git`, and
+`read` and `write` must still permit the call, so a workspace that denies file
+writes cannot change the index. A call that reaches the runtime under a state
+that no longer permits it is answered with `model_tools_disabled`,
+`git_disabled` (the `git` state denies it), or `permission_denied` (`read` or
+`write` denies it) and recorded as refused. Offering reads recorded state and
+starts nothing.
+
+**Prepare, then apply.** Each call runs the confined worker twice, in the
+workspace's sandbox and never in the desktop or CLI process (see
+[Git write worker](execution.md#git-write-worker)):
+
+1. A `commit`, `branch_create`, or `branch_delete` first needs the
+   [commit identity](#git-preference-and-commit-identity-adr-0134). With none
+   recorded, the call is answered with the recoverable `git_identity_missing`
+   before any worker runs and before any approval is requested. `stage` and
+   `unstage` need none.
+2. A `prepare` run reads the state the operation depends on and returns it as
+   expectations: the blob id and mode of each path to stage and the index entry
+   it replaces, the `HEAD` commit and index tree for a commit, the target
+   commit for a branch creation, the tip for a deletion. Nothing is written. No
+   settings lock is held while it runs, and the settings revision must be the
+   same before the gate as when it started, or the call is answered with
+   `settings_changed`.
+3. The gate decides. Under `prompt` the call needs a single-use approval of the
+   operation `git_write`; under `allow` it runs without one. The digest has its
+   own domain tag and binds the session, workspace, tool, operation,
+   arguments, and the expectations, so an approval never covers content that
+   changed after it was reviewed. A fresh call at a changed state has a new
+   digest and asks again.
+4. The model action journal records the start, and an `apply` run is given the
+   expectations. It recomputes the state and refuses with `git_changed` when
+   anything differs, then writes. Nothing waits for a lock: a held lock fails
+   the call with `git_locked`.
+
+A staged file is at most 32 MiB, and one call reads at most 128 MiB (a larger
+file or call is `git_too_large`). Staging applies the repository's
+`.gitattributes` `text` and `eol` through `gix`; a path whose attributes name
+any `filter` driver or a `working-tree-encoding` is refused with
+`git_filter_unsupported` rather than stored unconverted. The worker reads only
+`core.autocrlf`, `core.eol`, `core.filemode`, `core.symlinks`, and
+`core.ignorecase` from the repository's own `config` (and `config.worktree`
+when `extensions.worktreeConfig` is set), as plain values, with no include. It
+runs no hook, signs nothing, and starts no program. A rejected `apply` may leave
+blobs that nothing references, which Git's own garbage collection removes.
+The commit's author and committer are both the application's identity.
+
+**Approvals.** A `git_write` approval is labelled **Git change** in the
+approvals window and needs no writers-stopped acknowledgement. Its review shows
+the operation and what `prepare` found: the paths and what staging does to
+each (added, modified, removed, or unchanged) with its size; the paths to
+unstage; for a commit, the branch, the parent, up to 200 staged paths with a
+count of the rest, and the message; for a branch creation, the branch and its
+target; and for a deletion, the branch and its tip. Because the digest binds
+repository state, the review cannot reproduce it from the arguments alone. It
+runs `prepare` again in the same confined worker, for at most four distinct
+recorded candidates, newest first. The desktop passes the relay `omgcode`
+program beside the application; with no program, the review finds nothing and
+the approval cannot be reviewed. The CLI has no review command: the operator
+decides a record with `approvals approve` or `approvals deny`, and only a later
+identical call consumes an approved record.
+
+**Results.** A success names the operation and ids: the index tree for `stage`
+and `unstage` (or that the index has an unmerged path), the new commit for
+`commit`, and the full reference and the commit for a branch change. The ids are
+in the tool result that the session journal records, not in the action journal.
+A failure is a recoverable result with one code and a fixed message, and no
+worker text, path, or revision reaches the model:
+
+- before or around the worker: `git_identity_missing`, `settings_changed`,
+  `git_worker_unavailable`, `git_worker_timed_out`, and `cancelled`;
+- from the repository: `git_not_repository`, `git_refused`,
+  `git_invalid_argument`, `git_unknown_revision`, `git_unreadable`,
+  `git_changed`, `git_locked`, `git_filter_unsupported`, `git_path_refused`,
+  `git_detached_head`, `git_unborn_head`, `git_branch_exists`,
+  `git_branch_missing`, `git_branch_not_merged`, `git_branch_checked_out`,
+  `git_conflicted_index`, `git_nothing_to_commit`, and `git_too_large`.
+
+`git_changed` says that the repository changed after the call was prepared,
+that nothing changed, and that the model should read the repository again.
+
+**Journal.** Every call is recorded in the model action journal as `git_write`
+with the target described [above](#model-action-journal) and the approval
+digest. An `apply` that finished is `succeeded`, even when the settings changed
+afterwards. A refusal by the engine, such as `git_changed` or `git_locked`, is
+`failed`. An `apply` that a timeout, a cancellation, a settings change, an
+unconfirmed worker stop, or a failure inside the engine stopped is `uncertain`:
+the change may or may not have happened, the result carries that code with a
+message that tells the model to read the repository with `workspace_git_read`
+before any retry, and a stopped run leaves either the old or the new index or
+reference file. A `settings_changed` during the `apply` is reported this way. A
+`prepare` stopped by a settings change is answered with `settings_changed`, and
+nothing was written.
+
+Not yet observed: a real model's write calls, and any write run stopped
+mid-run by a settings change. The chat tests that change a real repository
+through the confined worker were not yet observed on Linux, and the test that
+checks every offer condition runs on Linux only.
 
 ## Session compatibility
 
