@@ -1071,8 +1071,9 @@ with these differences:
   on the program's folder and the workspace's own read-write grant, with no
   grant pending or being revoked (`git_worker::worker_offerable`). The offer
   does not check for a cgroup: on Linux the worker needs a delegated cgroup v2
-  to start, and a call without one fails with `GitWorkerError::Unavailable`
-  rather than run unconfined.
+  to start, and a call without one fails before the worker starts, rather than
+  run unconfined: core returns `GitWorkerError::NotStarted` whose reason is
+  `Unavailable`, and the model sees `git_worker_unavailable`.
 
 An `apply` that was stopped by a timeout, a cancellation, a settings change, or
 an unconfirmed cleanup is recorded `uncertain` and the model is told to read the
