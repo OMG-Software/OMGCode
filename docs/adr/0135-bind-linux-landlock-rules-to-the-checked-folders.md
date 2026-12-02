@@ -89,7 +89,10 @@ them, and recording one at the point of use would prove nothing.
 
 - A folder moved into a checked position before the sandbox is built stops
   the run, the Git worker, or the Claude Code turn before anything starts.
-  The run journal records it as `not_started`.
+  The run journal records it as `not_started`. The Git worker names the
+  cause rather than reporting a runner that cannot confine. For a Git folder
+  it cannot open beneath the workspace, the worker keeps a layout refusal (a
+  link, another mount, or not a folder) apart from a failure to read it.
 - The `Confinement` and `ClaudeCodeConfig` structures each have one more
   public field. Code that builds them lists it, usually as an empty list.
 - Unbound paths keep the earlier behaviour: their rule names whatever was at

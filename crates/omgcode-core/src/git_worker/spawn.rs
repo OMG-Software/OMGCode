@@ -231,9 +231,19 @@ fn abandon(child: StreamingChild, error: GitWorkerError) -> GitWorkerError {
     }
 }
 
+/// Why a worker did not start when a sandbox folder was replaced after it
+/// was checked.
+const FOLDER_REPLACED: &str = "a sandbox folder is no longer the folder that was checked";
+
 fn start_error(error: ProcessError) -> GitWorkerError {
     match error {
         ProcessError::Ungranted(_) => GitWorkerError::NotGranted,
+        // The only `InvalidData` the confinement setup returns: a listed
+        // folder is no longer the folder that was checked (ADR-0135). Its
+        // remedy is the folder, not the runner, so it is named.
+        ProcessError::Confinement(cause) if cause.kind() == std::io::ErrorKind::InvalidData => {
+            GitWorkerError::Unavailable(FOLDER_REPLACED)
+        }
         ProcessError::Unsupported(_)
         | ProcessError::InvalidLimits(_)
         | ProcessError::Confinement(_)
@@ -332,6 +342,24 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    /// A replaced sandbox folder is named; every other confinement failure
+    /// still reads as a runner that cannot start the worker.
+    #[test]
+    fn a_replaced_sandbox_folder_is_named_in_the_start_error() {
+        let replaced = start_error(ProcessError::Confinement(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "a confinement folder is not the folder that was checked",
+        )));
+        assert_eq!(replaced, GitWorkerError::Unavailable(FOLDER_REPLACED));
+        let missing = start_error(ProcessError::Confinement(std::io::Error::from(
+            std::io::ErrorKind::NotFound,
+        )));
+        assert_eq!(
+            missing,
+            GitWorkerError::Unavailable("the confined runner cannot start the worker")
+        );
+    }
 
     fn setup<'a>(program: &'a Path, workspace: &'a Path, writable: &'a [PathBuf]) -> Setup<'a> {
         Setup {

@@ -325,3 +325,25 @@ fn the_host_handles_every_kind_of_bad_reply_without_a_panic() {
 }
 
 mod writes;
+
+/// A Git folder on another mount, behind a link, or not a folder is refused,
+/// as the layout checks refuse it; any other failure to open it is a failure
+/// to read it (ADR-0135).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_git_folder_that_cannot_be_bound_is_refused_only_for_a_layout_reason() {
+    for errno in [libc::EXDEV, libc::ELOOP, libc::ENOTDIR] {
+        assert_eq!(
+            folder_identity_error(&std::io::Error::from_raw_os_error(errno)),
+            GitWriteError::Refused,
+            "{errno}"
+        );
+    }
+    for errno in [libc::ENOENT, libc::EMFILE, libc::EIO] {
+        assert_eq!(
+            folder_identity_error(&std::io::Error::from_raw_os_error(errno)),
+            GitWriteError::Unreadable,
+            "{errno}"
+        );
+    }
+}

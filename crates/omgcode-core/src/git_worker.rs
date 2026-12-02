@@ -411,6 +411,9 @@ fn checked_folders(
         identity: scope.file.workspace.native_identity(),
     }];
     for folder in writable {
+        // The layout checks put each folder inside the workspace, so a path
+        // that is not beneath it, or not a valid broker path, is refused as
+        // the layout would be.
         let relative = folder
             .strip_prefix(workspace)
             .ok()
@@ -419,13 +422,25 @@ fn checked_folders(
         let identity = opened
             .workspace
             .folder_identity(&relative)
-            .map_err(|_| GitWorkerError::Write(GitWriteError::Refused))?;
+            .map_err(|error| GitWorkerError::Write(folder_identity_error(&error)))?;
         checked.push(CheckedFolder {
             path: folder.clone(),
             identity,
         });
     }
     Ok(checked)
+}
+
+/// What a failed open of a Git folder beneath the workspace means. A folder
+/// on another mount (`EXDEV`), reached through a link (`ELOOP`), or that is
+/// not a folder (`ENOTDIR`) is refused, as the layout checks refuse such a
+/// folder. Anything else is a failure to read it, not a refusal.
+#[cfg(target_os = "linux")]
+fn folder_identity_error(error: &std::io::Error) -> GitWriteError {
+    match error.raw_os_error() {
+        Some(libc::EXDEV | libc::ELOOP | libc::ENOTDIR) => GitWriteError::Refused,
+        _ => GitWriteError::Unreadable,
+    }
 }
 
 #[cfg(not(target_os = "linux"))]

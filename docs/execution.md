@@ -1586,8 +1586,11 @@ granted. The callers bind these folders
 - **Git worker:** the workspace to its recorded identity, and, for a write
   run, the Git folder and common folder to the identity of the folder opened
   beneath the workspace's retained handle with `RESOLVE_BENEATH |
-  RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV`. A Git folder on another mount is
-  therefore refused.
+  RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV`. A Git folder on another mount, behind
+  a link, or that is not a folder is therefore refused (`git_refused`). Any
+  other failure to open it is `git_unreadable`. A worker whose sandbox folder
+  was replaced before the start reports that it cannot run because "a sandbox
+  folder is no longer the folder that was checked".
 - **Claude Code connection:** the program, sign-in, and relay folders, each
   to its recorded identity.
 
