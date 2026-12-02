@@ -284,14 +284,8 @@ pub fn apply_in_worker(
     cancel: &AtomicBool,
 ) -> Result<Applied, GitWorkerError> {
     request.validate().map_err(GitWorkerError::Write)?;
-    if matches!(
-        request,
-        GitWriteRequest::Commit { .. }
-            | GitWriteRequest::BranchCreate { .. }
-            | GitWriteRequest::BranchDelete { .. }
-    ) && identity.is_none()
-    {
-        return Err(GitWorkerError::Write(GitWriteError::InvalidArgument));
+    if request.needs_identity() && identity.is_none() {
+        return Err(GitWorkerError::Write(GitWriteError::IdentityMissing));
     }
     let action = Action::Apply {
         request,

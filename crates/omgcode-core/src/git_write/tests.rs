@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use gix::index::entry::Mode;
 
 use super::*;
+use crate::control::{MAX_GIT_IDENTITY_EMAIL_CHARS, MAX_GIT_IDENTITY_NAME_CHARS};
 
 fn init(directory: &Path) -> gix::Repository {
     gix::ThreadSafeRepository::init_opts(
@@ -1278,17 +1279,14 @@ fn identities_are_checked() {
         ("A", "a<@b.c"),
         ("A\nB", "a@b.c"),
         ("A", "a@b.c\0"),
-        (&"n".repeat(MAX_IDENTITY_NAME_CHARS + 1), "a@b.c"),
-        ("A", &"e".repeat(MAX_IDENTITY_EMAIL_CHARS + 1)),
+        (&"n".repeat(MAX_GIT_IDENTITY_NAME_CHARS + 1), "a@b.c"),
+        ("A", &"e".repeat(MAX_GIT_IDENTITY_EMAIL_CHARS + 1)),
         ("   ", "a@b.c"),
+        (" A", "a@b.c"),
     ] {
-        assert_eq!(
-            GitIdentity::new(name, email),
-            Err(GitWriteError::InvalidArgument),
-            "{name:?} {email:?}"
-        );
+        assert!(GitIdentity::new(name, email).is_err(), "{name:?} {email:?}");
     }
-    assert!(GitIdentity::new(&"n".repeat(MAX_IDENTITY_NAME_CHARS), "a@b.c").is_ok());
+    assert!(GitIdentity::new(&"n".repeat(MAX_GIT_IDENTITY_NAME_CHARS), "a@b.c").is_ok());
     let parsed: Result<GitIdentity, _> = serde_json::from_str(r#"{"name":"A<","email":"a@b.c"}"#);
     assert!(parsed.is_err(), "deserializing checks too");
     let parsed: Result<GitIdentity, _> =

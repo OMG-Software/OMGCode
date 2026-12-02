@@ -412,7 +412,7 @@ fn body_of_a_confined_worker_stages_commits_and_creates_a_branch() {
     };
     assert_eq!(
         git_worker::apply_in_worker(&scope, &commit, &ready.expectations, None, &cancel),
-        Err(GitWorkerError::Write(GitWriteError::InvalidArgument))
+        Err(GitWorkerError::Write(GitWriteError::IdentityMissing))
     );
     let applied = git_worker::apply_in_worker(
         &scope,

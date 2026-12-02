@@ -59,6 +59,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use crate::control::GitIdentity;
 use crate::git_read::GitReadError;
 
 pub use open::MAX_CONFIG_BYTES;
@@ -77,12 +78,6 @@ pub const MAX_REVIEW_PATHS: usize = 200;
 pub const MAX_REVIEW_NAME_BYTES: usize = 512;
 /// The longest branch name, in bytes.
 pub const MAX_BRANCH_BYTES: usize = 200;
-/// The longest identity name, in characters.
-pub const MAX_IDENTITY_NAME_CHARS: usize = 128;
-/// The longest identity email, in characters.
-pub const MAX_IDENTITY_EMAIL_CHARS: usize = 254;
-/// The shortest identity email, in characters.
-pub const MIN_IDENTITY_EMAIL_CHARS: usize = 3;
 
 /// A Git write, as the model tool names it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -193,6 +188,11 @@ pub enum GitWriteError {
     #[error("a file or the call is too large")]
     #[serde(rename = "git_too_large")]
     TooLarge,
+    /// A commit or branch change needs the application commit identity, and
+    /// none is recorded.
+    #[error("no commit identity is recorded")]
+    #[serde(rename = "git_identity_missing")]
+    IdentityMissing,
 }
 
 impl GitWriteError {
@@ -218,6 +218,7 @@ impl GitWriteError {
             Self::ConflictedIndex => "git_conflicted_index",
             Self::NothingToCommit => "git_nothing_to_commit",
             Self::TooLarge => "git_too_large",
+            Self::IdentityMissing => "git_identity_missing",
         }
     }
 }
@@ -231,66 +232,6 @@ impl From<GitReadError> for GitWriteError {
             GitReadError::UnknownRevision => Self::UnknownRevision,
             GitReadError::Interrupted | GitReadError::Unreadable(_) => Self::Unreadable,
         }
-    }
-}
-
-/// The name and email a commit or reference edit is written as. Core takes
-/// them from its own setting; repository and global Git configuration are
-/// never read for them (ADR-0134, decision 7).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct GitIdentity {
-    name: String,
-    email: String,
-}
-
-impl GitIdentity {
-    /// Check and keep an identity.
-    ///
-    /// # Errors
-    ///
-    /// [`GitWriteError::InvalidArgument`] for a name of 0 or more than 128
-    /// characters, an email of fewer than 3 or more than 254 characters, or a
-    /// `<`, `>`, or control character in either.
-    pub fn new(name: &str, email: &str) -> Result<Self, GitWriteError> {
-        let bad = |text: &str| {
-            text.chars()
-                .any(|character| character.is_control() || matches!(character, '<' | '>'))
-        };
-        let name_ok = (1..=MAX_IDENTITY_NAME_CHARS).contains(&name.chars().count());
-        let email_ok =
-            (MIN_IDENTITY_EMAIL_CHARS..=MAX_IDENTITY_EMAIL_CHARS).contains(&email.chars().count());
-        if !name_ok || !email_ok || bad(name) || bad(email) || name.trim().is_empty() {
-            return Err(GitWriteError::InvalidArgument);
-        }
-        Ok(Self {
-            name: name.to_owned(),
-            email: email.to_owned(),
-        })
-    }
-
-    /// The name.
-    #[must_use]
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The email.
-    #[must_use]
-    pub fn email(&self) -> &str {
-        &self.email
-    }
-}
-
-impl<'de> Deserialize<'de> for GitIdentity {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Raw {
-            name: String,
-            email: String,
-        }
-        let raw = Raw::deserialize(deserializer)?;
-        Self::new(&raw.name, &raw.email).map_err(serde::de::Error::custom)
     }
 }
 
@@ -469,6 +410,16 @@ pub enum Applied {
 }
 
 impl GitWriteRequest {
+    /// Whether the apply writes a commit or a reflog entry and so needs the
+    /// application commit identity: a commit and both branch changes.
+    #[must_use]
+    pub const fn needs_identity(&self) -> bool {
+        matches!(
+            self,
+            Self::Commit { .. } | Self::BranchCreate { .. } | Self::BranchDelete { .. }
+        )
+    }
+
     /// Check the request without any I/O.
     ///
     /// # Errors

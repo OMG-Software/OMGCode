@@ -5,7 +5,7 @@
 //! workspace `git` preference and the turn's own checks decide whether a model
 //! call runs. Repository and global Git configuration are never read for it.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Action, ControlError, ControlSnapshot, ControlStore};
 
@@ -61,6 +61,21 @@ impl GitIdentity {
     /// The author and committer email.
     pub fn email(&self) -> &str {
         &self.email
+    }
+}
+
+/// Deserializing applies the checks of [`GitIdentity::new`], so a value read
+/// from a worker request is as checked as one read from the control store.
+impl<'de> Deserialize<'de> for GitIdentity {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Raw {
+            name: String,
+            email: String,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        Self::new(&raw.name, &raw.email).map_err(serde::de::Error::custom)
     }
 }
 
