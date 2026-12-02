@@ -9,7 +9,13 @@
 //! approval also records the operator's acknowledgement that other writers are
 //! stopped, and consumption refuses one without it. See
 //! `docs/agent-instructions.md`, ADR-0039, ADR-0040, and ADR-0043.
+//!
+//! Records live in their own rotating journal beside the settings log
+//! (ADR-0140, [`journal`]). Approval events that earlier builds wrote to the
+//! settings log still replay there, as history that cannot be listed,
+//! decided, or consumed.
 
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -19,8 +25,13 @@ use super::web_hosts::ReviewedHost;
 use super::{Action, ControlError, ControlSnapshot, ControlStore, valid_uuid};
 use crate::policy::WorkspaceId;
 
-/// Most approval records retained in one journal.
-pub const MAX_APPROVALS: usize = 256;
+mod journal;
+
+use journal::ApprovalEvent;
+pub(super) use journal::{ApprovalJournal, DEFAULT_LIMITS, Limits};
+
+/// Most approval records a settings log written before ADR-0140 can hold.
+const MAX_LEGACY_APPROVALS: usize = 256;
 /// Most undecided approvals at once.
 pub const MAX_PENDING_APPROVALS: usize = 64;
 /// Shortest accepted approval lifetime.
@@ -174,6 +185,33 @@ pub fn now_unix() -> u64 {
 }
 
 impl ControlStore {
+    /// The approval journal, opened at the first approval call of this hold
+    /// of the settings store and kept until the store is dropped.
+    fn approval_journal(&self) -> Result<&ApprovalJournal, ControlError> {
+        if let Some(journal) = self.approvals.get() {
+            return Ok(journal);
+        }
+        let journal = self.open_approval_journal()?;
+        Ok(self.approvals.get_or_init(|| journal))
+    }
+
+    fn approval_journal_mut(&mut self) -> Result<&mut ApprovalJournal, ControlError> {
+        self.ensure_healthy()?;
+        if self.approvals.get().is_none() {
+            self.approvals = OnceLock::from(self.open_approval_journal()?);
+        }
+        self.approvals
+            .get_mut()
+            .ok_or(ControlError::ApprovalJournal("the journal is not open"))
+    }
+
+    /// Open the journal in this store's checked data folder. The settings
+    /// store is held, which gives the lock order: settings, then approvals.
+    fn open_approval_journal(&self) -> Result<ApprovalJournal, ControlError> {
+        let (directory, store_id) = self.file_audit_context()?;
+        ApprovalJournal::open(&directory, store_id, self.approval_limits())
+    }
+
     /// Record a pending approval. This preserves the settings revision.
     pub fn request_approval(
         &mut self,
@@ -207,15 +245,10 @@ impl ControlStore {
                 "the approval lifetime must be 60 to 3600 seconds",
             ));
         }
-        if self.snapshot.approvals.len() >= MAX_APPROVALS {
-            return Err(ControlError::ApprovalRefused(
-                "too many approval records are retained",
-            ));
-        }
-        if self
-            .snapshot
-            .approvals
-            .iter()
+        let settings_revision = self.revision();
+        let journal = self.approval_journal_mut()?;
+        if journal
+            .records()
             .filter(|record| pending_at(record, now_unix))
             .count()
             >= MAX_PENDING_APPROVALS
@@ -231,16 +264,16 @@ impl ControlStore {
             operation: declaration.operation,
             request_sha256: declaration.request_sha256.clone(),
             summary: declaration.summary.clone(),
-            settings_revision: self.revision(),
+            settings_revision,
             created_unix: now_unix,
             expires_unix: now_unix.saturating_add(declaration.ttl_secs),
         };
         validate_request(&request)?;
-        self.append(
-            Action::ApprovalRequested {
+        journal.append(
+            ApprovalEvent::Requested {
                 request: request.clone(),
             },
-            self.revision(),
+            now_unix,
         )?;
         Ok(status_for(
             &ApprovalRecord {
@@ -271,8 +304,8 @@ impl ControlStore {
                 "approving a file_write request requires the writers-stopped acknowledgement",
             ));
         }
-        self.append(
-            Action::ApprovalDecided {
+        self.approval_journal_mut()?.append(
+            ApprovalEvent::Decided {
                 approval_id,
                 decision: if approved {
                     ApprovalDecision::Approved
@@ -281,7 +314,7 @@ impl ControlStore {
                 },
                 writers_stopped: false,
             },
-            self.revision(),
+            now_unix,
         )
     }
 
@@ -302,13 +335,13 @@ impl ControlStore {
                 "the writers-stopped acknowledgement applies only to file_write requests",
             ));
         }
-        self.append(
-            Action::ApprovalDecided {
+        self.approval_journal_mut()?.append(
+            ApprovalEvent::Decided {
                 approval_id,
                 decision: ApprovalDecision::Approved,
                 writers_stopped: true,
             },
-            self.revision(),
+            now_unix,
         )
     }
 
@@ -323,7 +356,8 @@ impl ControlStore {
     ///
     /// Both events are appended in this one hold of the settings store, so no
     /// other reader sees the approval without the host. The approval comes
-    /// first and preserves the revision; the host advances it. The approved
+    /// first, in the approval journal (ADR-0140), and preserves the revision;
+    /// the host follows in the settings log and advances it. The approved
     /// record is therefore bound to the revision before the host was listed
     /// and can never be consumed: a waiting turn dispatches the call again,
     /// and it runs under the standing allow of the listed host. If the host
@@ -363,13 +397,13 @@ impl ControlStore {
             return Err(ControlError::WebHost(refusal));
         }
         let revision = self.revision();
-        self.append(
-            Action::ApprovalDecided {
+        self.approval_journal_mut()?.append(
+            ApprovalEvent::Decided {
                 approval_id,
                 decision: ApprovalDecision::Approved,
                 writers_stopped: false,
             },
-            revision,
+            now_unix,
         )?;
         self.add_web_fetch_host(workspace_id, host.pattern().as_str(), revision)
             .map(|_| ())
@@ -382,7 +416,7 @@ impl ControlStore {
         now_unix: u64,
     ) -> Result<&ApprovalRecord, ControlError> {
         let record = self
-            .approval_record(approval_id)
+            .approval_record(approval_id)?
             .ok_or(ControlError::UnknownApproval)?;
         if record.decision.is_some() {
             return Err(ControlError::ApprovalRefused(
@@ -398,9 +432,9 @@ impl ControlStore {
     /// Consume an approved request once, after checking its exact binding and
     /// that the settings revision has not changed. A host-changing model tool
     /// must call this before the operation. A `file_write` record also needs
-    /// the writers-stopped acknowledgement; an earlier journal's approval
-    /// without one replays but cannot be consumed. This preserves the settings
-    /// revision.
+    /// the writers-stopped acknowledgement, which the approval journal
+    /// requires on every approved `file_write` decision. This preserves the
+    /// settings revision.
     pub fn consume_approval(
         &mut self,
         approval_id: Uuid,
@@ -408,7 +442,7 @@ impl ControlStore {
         now_unix: u64,
     ) -> Result<(), ControlError> {
         let record = self
-            .approval_record(approval_id)
+            .approval_record(approval_id)?
             .ok_or(ControlError::UnknownApproval)?;
         if record.decision != Some(ApprovalDecision::Approved) {
             return Err(ControlError::ApprovalRefused(
@@ -442,29 +476,34 @@ impl ControlStore {
                 "the settings changed after the approval was requested",
             ));
         }
-        self.append(Action::ApprovalConsumed { approval_id }, self.revision())
+        self.approval_journal_mut()?
+            .append(ApprovalEvent::Consumed { approval_id }, now_unix)
     }
 
-    /// The status of one approval, or `None` when it is unknown.
-    pub fn approval_status(&self, approval_id: Uuid, now_unix: u64) -> Option<ApprovalStatus> {
-        self.approval_record(approval_id)
+    /// The status of one approval in the approval journal's live window, or
+    /// `None` when it is unknown. Fails when the journal cannot be read.
+    pub fn approval_status(
+        &self,
+        approval_id: Uuid,
+        now_unix: u64,
+    ) -> Result<Option<ApprovalStatus>, ControlError> {
+        Ok(self
+            .approval_record(approval_id)?
+            .map(|record| status_for(record, now_unix)))
+    }
+
+    /// Every approval in the approval journal's live window, oldest first,
+    /// with its current state. Fails when the journal cannot be read.
+    pub fn approval_statuses(&self, now_unix: u64) -> Result<Vec<ApprovalStatus>, ControlError> {
+        Ok(self
+            .approval_journal()?
+            .records()
             .map(|record| status_for(record, now_unix))
+            .collect())
     }
 
-    /// Every retained approval, oldest first, with its current state.
-    pub fn approval_statuses(&self, now_unix: u64) -> Vec<ApprovalStatus> {
-        self.snapshot
-            .approvals
-            .iter()
-            .map(|record| status_for(record, now_unix))
-            .collect()
-    }
-
-    fn approval_record(&self, approval_id: Uuid) -> Option<&ApprovalRecord> {
-        self.snapshot
-            .approvals
-            .iter()
-            .find(|record| record.request.id == approval_id)
+    fn approval_record(&self, approval_id: Uuid) -> Result<Option<&ApprovalRecord>, ControlError> {
+        Ok(self.approval_journal()?.record(approval_id))
     }
 }
 
@@ -475,8 +514,10 @@ fn pending_at(record: &ApprovalRecord, now: u64) -> bool {
     record.decision.is_none() && record.request.expires_unix > now
 }
 
-/// Validate and apply one approval action during replay or append preflight.
-pub(super) fn apply(
+/// Validate one approval action of a settings log written before ADR-0140,
+/// during replay. These records are history: nothing lists, decides, or
+/// consumes them, and no build appends one any more.
+pub(super) fn apply_legacy(
     state: &mut ControlSnapshot,
     action: &Action,
     _revision: u64,
@@ -485,9 +526,9 @@ pub(super) fn apply(
         Action::ApprovalRequested { request } => {
             validate_request(request)
                 .map_err(|_| ControlError::Invalid("invalid approval request"))?;
-            if state.approvals.len() >= MAX_APPROVALS
+            if state.legacy_approvals.len() >= MAX_LEGACY_APPROVALS
                 || state
-                    .approvals
+                    .legacy_approvals
                     .iter()
                     .any(|record| record.request.id == request.id)
                 || !state
@@ -495,7 +536,7 @@ pub(super) fn apply(
                     .iter()
                     .any(|workspace| workspace.id == request.workspace_id)
                 || state
-                    .approvals
+                    .legacy_approvals
                     .iter()
                     .filter(|record| pending_at(record, request.created_unix))
                     .count()
@@ -505,7 +546,7 @@ pub(super) fn apply(
                     "invalid, duplicate, or excessive approval request",
                 ));
             }
-            state.approvals.push(ApprovalRecord {
+            state.legacy_approvals.push(ApprovalRecord {
                 request: request.clone(),
                 decision: None,
                 writers_stopped: false,
@@ -518,7 +559,7 @@ pub(super) fn apply(
             writers_stopped,
         } => {
             let record = state
-                .approvals
+                .legacy_approvals
                 .iter_mut()
                 .find(|record| record.request.id == *approval_id)
                 .ok_or(ControlError::Invalid("decision for an unknown approval"))?;
@@ -526,8 +567,8 @@ pub(super) fn apply(
                 return Err(ControlError::Invalid("duplicate approval decision"));
             }
             // Only an approved file_write decision can carry the
-            // acknowledgement. Its absence still replays: earlier journals
-            // never recorded it, and consumption refuses such a record.
+            // acknowledgement. Its absence still replays: logs before it
+            // never recorded it.
             if *writers_stopped
                 && (*decision != ApprovalDecision::Approved
                     || record.request.operation != ApprovalOperation::FileWrite)
@@ -541,7 +582,7 @@ pub(super) fn apply(
         }
         Action::ApprovalConsumed { approval_id } => {
             let record = state
-                .approvals
+                .legacy_approvals
                 .iter_mut()
                 .find(|record| record.request.id == *approval_id)
                 .ok_or(ControlError::Invalid("consumption of an unknown approval"))?;

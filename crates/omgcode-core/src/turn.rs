@@ -3477,15 +3477,17 @@ impl WorkspaceToolDispatcher<'_> {
                 return Decision::Cancelled;
             }
             match ControlStore::open_existing(self.data_directory) {
+                // A record that left the approval journal's live window, or a
+                // journal that cannot be read, is unavailable (ADR-0140).
                 Ok(Some(control)) => match control.approval_status(approval_id, now_unix()) {
-                    Some(status) => match status.state {
+                    Ok(Some(status)) => match status.state {
                         ApprovalState::Pending => {}
                         ApprovalState::Approved => return Decision::Approved,
                         ApprovalState::Denied => return Decision::Denied,
                         ApprovalState::Expired => return Decision::Expired,
                         ApprovalState::Consumed => return Decision::Unavailable,
                     },
-                    None => return Decision::Unavailable,
+                    Ok(None) | Err(_) => return Decision::Unavailable,
                 },
                 Err(ControlError::Busy) => {}
                 Ok(None) | Err(_) => return Decision::Unavailable,
@@ -4529,7 +4531,18 @@ impl WorkspaceToolDispatcher<'_> {
                 settings_revision: revision,
             });
         }
-        let statuses = control.approval_statuses(now);
+        let statuses = match control.approval_statuses(now) {
+            Ok(statuses) => statuses,
+            Err(error) => {
+                return WriteGate::Respond(status_result(
+                    call,
+                    ToolOutcome::Failed,
+                    "approval_failed",
+                    json!({"error": error.to_string()}),
+                    max_result_bytes,
+                ));
+            }
+        };
         let matching = |state| {
             statuses.iter().find(|status| {
                 status.session_id == self.session_id
@@ -4698,7 +4711,18 @@ impl WorkspaceToolDispatcher<'_> {
         }
         let now = now_unix();
         let revision = control.revision();
-        let statuses = control.approval_statuses(now);
+        let statuses = match control.approval_statuses(now) {
+            Ok(statuses) => statuses,
+            Err(error) => {
+                return status_result(
+                    call,
+                    ToolOutcome::Failed,
+                    "approval_failed",
+                    json!({"error": error.to_string()}),
+                    max_result_bytes,
+                );
+            }
+        };
         let matching = |state| {
             statuses.iter().find(|status| {
                 status.session_id == self.session_id

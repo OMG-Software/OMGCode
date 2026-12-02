@@ -1,6 +1,8 @@
 # 0039: Gate future model tools with bound, single-use approval records
 
-- Status: Accepted
+- Status: Accepted; amended by
+  [ADR-0140](0140-keep-approval-records-in-their-own-rotating-journal.md),
+  which moves the records to their own journal and removes the 256-record limit
 - Date: 2026-11-14
 
 ## Context

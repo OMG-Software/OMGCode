@@ -197,7 +197,9 @@ impl Fixture {
     }
 
     fn approvals(&self) -> Vec<ApprovalStatus> {
-        self.control().approval_statuses(now_unix())
+        self.control()
+            .approval_statuses(now_unix())
+            .expect("approval journal")
     }
 
     fn pending(&self, operation: ApprovalOperation) -> Vec<ApprovalStatus> {
@@ -225,6 +227,7 @@ impl Fixture {
     fn state(&self, id: Uuid) -> ApprovalState {
         self.control()
             .approval_status(id, now_unix())
+            .expect("approval journal")
             .expect("approval status")
             .state
     }

@@ -233,7 +233,8 @@ and the **Effort** box `low` to `max`. Shutdown waits up to 30 seconds while
 such a turn runs, and no desktop turn of the real `claude` was observed
 ([ADR-0111](docs/adr/0111-choose-and-chat-through-a-claude-code-connection-in-the-desktop.md)).
 No native provider API or other login exists. Trusted
-single-use approval records authorize one exact model-tool call. In the
+single-use approval records, kept in their own rotating journal (ADR-0140),
+authorize one exact model-tool call. In the
 desktop shell the turn waits for the decision and the approved call completes
 in the same turn; on the CLI only a later identical call may consume an
 approved record. The trusted CLI or the desktop

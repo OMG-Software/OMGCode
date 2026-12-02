@@ -21,7 +21,7 @@ use crate::{CliError, print_json};
 pub(crate) enum ApprovalsCommand {
     /// Record a pending approval request. Nothing executes.
     Request(RequestArgs),
-    /// List retained approvals and their current states.
+    /// List the approval journal's current approvals and their states.
     List,
     /// Show one approval.
     Show { approval: Uuid },
@@ -89,15 +89,17 @@ pub(crate) fn run(action: ApprovalsCommand, data_root: &Path) -> Result<(), CliE
         ApprovalsCommand::List => {
             let store = open(data_root)?;
             let now = now_unix();
+            let approvals = store.approval_statuses(now).map_err(approval_error)?;
             print_json(&json!({
                 "now": now,
-                "approvals": store.approval_statuses(now),
+                "approvals": approvals,
             }))
         }
         ApprovalsCommand::Show { approval } => {
             let store = open(data_root)?;
             let status = store
                 .approval_status(approval, now_unix())
+                .map_err(approval_error)?
                 .ok_or_else(|| approval_error(ControlError::UnknownApproval))?;
             print_json(&json!({ "approval": status }))
         }
@@ -158,6 +160,7 @@ fn decide(approval: Uuid, decision: Decision, data_root: &Path) -> Result<(), Cl
     .map_err(approval_error)?;
     let status = store
         .approval_status(approval, now)
+        .map_err(approval_error)?
         .ok_or_else(|| approval_error(ControlError::UnknownApproval))?;
     print_json(&json!({
         "decision": match decision {
@@ -189,9 +192,12 @@ fn consume(args: ConsumeArgs, data_root: &Path) -> Result<(), CliError> {
             now_unix(),
         )
         .map_err(approval_error)?;
+    let status = store
+        .approval_status(args.approval, now_unix())
+        .map_err(approval_error)?;
     print_json(&json!({
         "consumed": args.approval,
-        "approval": store.approval_status(args.approval, now_unix()),
+        "approval": status,
     }))
 }
 
