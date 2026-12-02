@@ -849,7 +849,8 @@ export type ToolchainFamily =
   | "node"
   | "dot_net"
   | "ruby"
-  | "git";
+  | "git"
+  | "github_cli";
 
 /**
  * One toolchain profile proposal that Rust made by reading install folders (ADR-0103). Every

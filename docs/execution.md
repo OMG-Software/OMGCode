@@ -1357,12 +1357,19 @@ nothing. Adding proposals with a workspace chosen also assigns them to it
 
 - **Families:** Rust (rustup toolchains), C and C++ (MSVC with the Windows
   SDK, Clang, and MinGW GCC on Windows; GCC and Clang on Linux), Java, Python,
-  Perl, Go, Node.js, .NET, Ruby, and Git. Each family is one detector in a
-  registry. Git (ADR-0122) roots the whole installation, puts only `cmd` on
-  `PATH` on Windows, sets `GIT_TERMINAL_PROMPT=0` so Git does not prompt for a
-  credential on a terminal (it does not turn off a credential helper or askpass
-  program that Git is configured with), and is not qualified: no confined
-  acceptance run was made with it.
+  Perl, Go, Node.js, .NET, Ruby, Git, and the GitHub CLI. Each family is one
+  detector in a registry. Git (ADR-0122) roots the whole installation, puts
+  only `cmd` on `PATH` on Windows, sets `GIT_TERMINAL_PROMPT=0` so Git does not
+  prompt for a credential on a terminal (it does not turn off a credential
+  helper or askpass program that Git is configured with), and is not qualified:
+  no confined acceptance run was made with it. The GitHub CLI (ADR-0138) adds
+  one root and `PATH` entry beside the system part: the folder that holds
+  `gh`, or the folder of a linked `gh`'s target, so a `gh` in
+  `/usr/bin` adds none. It skips a `shims` folder before following any link,
+  and a link to a file of another name, compares Windows folders ignoring
+  case, sets `GH_PROMPT_DISABLED=1` and `GH_NO_UPDATE_NOTIFIER=1`, records no
+  token, and is not qualified. Model runs have no network, so its commands that call GitHub,
+  such as `gh pr view`, fail.
 - **Inputs:** the standard install folders, the operator's `PATH`,
   `JAVA_HOME`, `GOROOT`, and `RUSTUP_HOME`, and small files the installers
   wrote (rustup's `settings.toml`, a JDK's `release`, Go's `VERSION`), each

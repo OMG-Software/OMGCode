@@ -360,7 +360,7 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
-- Version 0.87.0 shows on each workspace's page in the `settings` window
+- Version 0.88.0 shows on each workspace's page in the `settings` window
   whether the model's Git tools can start, and on Windows grants the Git
   worker's folder from there (ADR-0139). A **Git worker** line under the
   **Git** row says **Ready** or **Not offered** and why: no `omgcode`
@@ -381,6 +381,21 @@ Changes are recorded here before a release version is assigned.
   `WorkerFolder`, and `grant_worker_folder`; `worker_offerable` keeps its
   result. The desktop has 83 commands, 43 in `settings`. No native
   dialog was observed and the running application was not driven.
+- Version 0.87.0 has toolchain discovery propose a **GitHub CLI** profile,
+  `gh` (ADR-0138). On Windows it finds the installer's `Program Files\GitHub
+  CLI` and any `PATH` folder that holds `gh.exe`; on Linux, `/usr/bin`,
+  `/usr/local/bin`, and a `gh` on `PATH`. A folder named `shims`, such as
+  Scoop's or asdf's, is skipped, even when its `gh` is a link. The detector
+  adds one root and `PATH` entry: the folder that holds `gh`, or the folder
+  of the file that a linked `gh` points to. Windows folders are
+  compared ignoring case, so one installation gives one proposal. Like every
+  proposal, it also gets the system roots,
+  `System32` on Windows and `/usr` on Linux, so a `gh` in `/usr/bin` adds no
+  root of its own. A link to a file of another name, or into a `shims`
+  folder, is not proposed. Each proposal sets `GH_PROMPT_DISABLED=1` and
+  `GH_NO_UPDATE_NOTIFIER=1`, records no token, and is marked not qualified,
+  since no confined run was made with it. Model runs have no network, so
+  commands that call GitHub, such as `gh pr view`, fail; a new note says so.
 - Each workspace row in the sessions panel has a **New session** icon button
   before its session count. It opens the dialog with that workspace selected,
   or says that the folder is not a registered workspace (ADR-0130).
