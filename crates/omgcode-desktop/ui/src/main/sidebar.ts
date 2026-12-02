@@ -2,6 +2,7 @@ import { button, el, replaceChildren } from "../dom";
 import { api } from "../ipc/client";
 import { toIpcError } from "../ipc/errors";
 import type { SearchHit, SessionSummary, SessionTree, TreeSort, TreeView } from "../ipc/types";
+import { navEntry } from "../ui/cards";
 import { brandMark, iconButton } from "../ui/icons";
 import { createPopover } from "../ui/popover";
 import { segmented } from "../ui/segmented";
@@ -55,11 +56,10 @@ export function createSidebar(handlers: SidebarHandlers): Sidebar {
   const body = el("div", { class: "sidebar-body" });
   const approvalsBadge = el("span", { class: "badge", text: "0" });
   approvalsBadge.hidden = true;
-  const approvalsButton = button("Approvals", handlers.onShowApprovals, {
-    class: "ghost nav-row",
-  });
+  // The window rows draw like the settings navigation's (ADR-0137); the badge ends its row.
+  const approvalsButton = navEntry("Approvals", "approvals", handlers.onShowApprovals, "nav-row");
   approvalsButton.appendChild(approvalsBadge);
-  const settingsButton = button("Settings", handlers.onShowSettings, { class: "ghost nav-row" });
+  const settingsButton = navEntry("Settings", "settings", handlers.onShowSettings, "nav-row");
 
   const viewHolder = el("div", { class: "view-choice" });
   const sortSelect = el("select", { attrs: { "aria-label": "Sort sessions" } });

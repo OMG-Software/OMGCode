@@ -92,14 +92,14 @@ export function editView(edit: EditChange, title: string | null): HTMLElement {
   if (lines === null) {
     return el(
       "section",
-      { class: "change" },
+      { class: "block change" },
       heading,
       el("p", { class: "muted", text: "Too large to compare line by line." }),
       textBlock("Old text", edit.oldText),
       textBlock("New text", edit.newText),
     );
   }
-  return el("section", { class: "change" }, heading, diffBox(collapseUnchanged(lines)));
+  return el("section", { class: "block change" }, heading, diffBox(collapseUnchanged(lines)));
 }
 
 /** New file content as added lines, or as one block when it has too many lines. */
@@ -108,7 +108,7 @@ export function createdView(content: string): HTMLElement {
   if (lines.length > MAX_DIFF_LINES) {
     return el(
       "section",
-      { class: "change" },
+      { class: "block change" },
       el("h3", { class: "change-title", text: "New file" }),
       el("p", { class: "muted", text: "Too large to show line by line." }),
       textBlock("Content", content),
@@ -117,7 +117,7 @@ export function createdView(content: string): HTMLElement {
   const added: DiffLine[] = lines.map((text) => ({ kind: "add", text }));
   return el(
     "section",
-    { class: "change" },
+    { class: "block change" },
     el("h3", { class: "change-title", text: "New file" }),
     diffBox(added),
   );

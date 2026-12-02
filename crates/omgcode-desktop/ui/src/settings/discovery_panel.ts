@@ -183,7 +183,7 @@ export function discoveryPanel(ctx: SectionContext): HTMLElement {
   // What the search reads and what it never does sits behind the info button (ADR-0136).
   const panel = el(
     "div",
-    { class: "discovery" },
+    { class: "discovery inset" },
     settingInfo("Find installed toolchains", DISCOVERY_HELP),
   );
   const choice = workspaceChoice(ctx);

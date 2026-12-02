@@ -79,10 +79,10 @@ meaningful alternative does not need an ADR.
 | [0062: Send the desktop message on Enter as a saved chat preference](0062-send-the-desktop-message-on-enter-as-a-saved-chat-preference.md) | Accepted | 2026-11-19 |
 | [0063: Deny, prompt, or allow each preference, wait for approvals in the turn, and journal model actions](0063-deny-prompt-or-allow-each-preference-wait-for-approvals-in-the-turn-and-journal-model-actions.md) | Accepted; amended by ADR-0098 and ADR-0099 | 2026-11-19 |
 | [0064: Choose the model connection in settings and add Ollama Local](0064-choose-the-model-connection-in-settings-and-add-ollama-local.md) | Accepted, amended by ADR-0084 | 2026-11-19 |
-| [0065: Redesign the desktop windows with one dark theme and split layouts](0065-redesign-the-desktop-windows-with-one-dark-theme-and-split-layouts.md) | Accepted; amended by ADR-0095, ADR-0112, and ADR-0136 | 2026-11-19 |
+| [0065: Redesign the desktop windows with one dark theme and split layouts](0065-redesign-the-desktop-windows-with-one-dark-theme-and-split-layouts.md) | Accepted; amended by ADR-0095, ADR-0112, ADR-0136, and ADR-0137 | 2026-11-19 |
 | [0066: Choose the chat model from the local server's model list](0066-choose-the-chat-model-from-the-local-servers-model-list.md) | Accepted | 2026-11-19 |
 | [0067: Render recorded replies as inert Markdown](0067-render-recorded-replies-as-inert-markdown.md) | Accepted | 2026-11-20 |
-| [0068: Name replies by model and copy them as Markdown, text, or an image](0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md) | Accepted, amended by ADR-0080 and ADR-0117 | 2026-11-20 |
+| [0068: Name replies by model and copy them as Markdown, text, or an image](0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md) | Accepted, amended by ADR-0080, ADR-0117, and ADR-0137 | 2026-11-20 |
 | [0069: Allow ReFS, btrfs, XFS, tmpfs, and ZFS for trusted apply](0069-allow-refs-btrfs-xfs-tmpfs-and-zfs-for-trusted-apply.md) | Accepted | 2026-11-20 |
 | [0070: Keep checkpoints in a protected per-workspace `.OMGCode` folder](0070-keep-checkpoints-in-a-protected-per-workspace-omgcode-folder.md) | Accepted | 2026-11-20 |
 | [0071: Choose the provider and model per session and add Ollama Cloud](0071-choose-the-provider-and-model-per-session-and-add-ollama-cloud.md) | Accepted, amended by ADR-0080, ADR-0084, ADR-0089, and ADR-0092 | 2026-11-20 |
@@ -131,7 +131,7 @@ meaningful alternative does not need an ADR.
 | [0114: Read large files in slices](0114-read-large-files-in-slices.md) | Accepted | 2026-11-29 |
 | [0115: Apply workspace preference changes without a confirmation](0115-apply-workspace-preference-changes-without-a-confirmation.md) | Accepted | 2026-11-29 |
 | [0116: Put each tool call and its output in its own card inside the tool card](0116-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md) | Accepted | 2026-11-29 |
-| [0117: Copy a prompt or a tool call as Markdown, text, or an image](0117-copy-a-prompt-or-a-tool-call-as-markdown-text-or-an-image.md) | Accepted | 2026-11-29 |
+| [0117: Copy a prompt or a tool call as Markdown, text, or an image](0117-copy-a-prompt-or-a-tool-call-as-markdown-text-or-an-image.md) | Accepted; amended by ADR-0137 | 2026-11-29 |
 | [0118: Grant a workspace access to folders outside it](0118-grant-a-workspace-access-to-folders-outside-it.md) | Accepted | 2026-11-29 |
 | [0119: Set default permissions for new workspaces](0119-set-default-permissions-for-new-workspaces.md) | Accepted, amended by ADR-0129 | 2026-11-29 |
 | [0120: Choose the model connection when creating a desktop session](0120-choose-the-model-connection-when-creating-a-desktop-session.md) | Accepted | 2026-11-29 |
@@ -148,4 +148,5 @@ meaningful alternative does not need an ADR.
 | [0131: Record a long assistant reply as consecutive messages](0131-record-a-long-assistant-reply-as-consecutive-messages.md) | Accepted | 2026-12-01 |
 | [0132: Shorten an over-long compaction summary once and name each compaction failure](0132-shorten-an-over-long-compaction-summary-once-and-name-each-compaction-failure.md) | Accepted | 2026-12-01 |
 | [0133: Read Git history for the model in a confined worker](0133-read-git-history-for-the-model-in-a-confined-worker.md) | Accepted | 2026-12-01 |
-| [0136: Group the settings window into six pages of cards](0136-group-the-settings-window-into-six-pages-of-cards.md) | Accepted | 2026-12-02 |
+| [0136: Group the settings window into six pages of cards](0136-group-the-settings-window-into-six-pages-of-cards.md) | Accepted; extended by ADR-0137 | 2026-12-02 |
+| [0137: Use the Cards design in the main and approvals windows](0137-use-the-cards-design-in-the-main-and-approvals-windows.md) | Accepted | 2026-12-02 |

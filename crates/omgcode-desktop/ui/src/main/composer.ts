@@ -171,7 +171,7 @@ export function createComposer(
   let budgets: Budgets | null = null;
   // Whether the last read reported the saved file unreadable and gave the built-in values.
   let savedUnreadable = false;
-  const autoCompact = el("input", { attrs: { type: "checkbox" } });
+  const autoCompact = el("input", { class: "switch", attrs: { type: "checkbox" } });
   const threshold = el("input", {
     attrs: {
       type: "range",
@@ -186,7 +186,7 @@ export function createComposer(
   const composerInputs: Array<HTMLInputElement> = [autoCompact, threshold];
   const editedSettings = new Set<HTMLInputElement>();
   // On until `chat_defaults` says otherwise, so it is on even when they cannot be read.
-  const enterToSend = el("input", { attrs: { type: "checkbox" } });
+  const enterToSend = el("input", { class: "switch", attrs: { type: "checkbox" } });
   enterToSend.checked = true;
   /** Set once the operator changes the check box, so defaults that arrive later do not undo it. */
   let enterToSendChanged = false;
@@ -245,7 +245,10 @@ export function createComposer(
   const skillsMenu = createPopover(
     SKILLS_LABEL,
     { class: "open-up skills", label: SKILLS_LABEL, icon: "skills" },
-    el("p", { class: "popover-title", text: `Skills for this turn (at most ${SKILLS_PER_TURN})` }),
+    el("p", {
+      class: "popover-title card-title",
+      text: `Skills for this turn (at most ${SKILLS_PER_TURN})`,
+    }),
     skillsList,
   );
   skillsMenu.panel.classList.add("composer-panel");

@@ -70,8 +70,16 @@ Software palette (ADR-0095). Keep each
 colour token a six-digit hex value on its own line: `tests/tokens.test.ts` reads them and
 checks their contrast. Window stylesheets use the tokens and add no colours of their own.
 `src/ui/` holds DOM-only components shared by the windows: `icons.ts`, `segmented.ts`,
-`tabs.ts`, `popover.ts`, `splitter.ts`, and `size_property.ts`. They import no IPC code, so any
-bundle may use them.
+`tabs.ts`, `popover.ts`, `splitter.ts`, `size_property.ts`, and `cards.ts`. They import no IPC
+code, so any bundle may use them.
+
+All three windows draw in the settings window's "Cards" design (ADR-0136, ADR-0137).
+`src/ui/cards.ts` builds its page headers (an orange eyebrow over the title), icon tiles, cards,
+and navigation rows, and `src/styles/cards.css` holds their rules, the darker `inset` panel, and
+the outlined switch, which is a native checkbox with the `switch` class. Each window stylesheet
+imports `tokens.css`, then `cards.css`, then its own rules, so a window's rule wins at equal
+specificity and its own `[hidden]` rule still hides a card or row. `tests/cards.test.ts` checks
+that order. Put a rule in `cards.css` only when more than one window uses it.
 
 ## Rules
 

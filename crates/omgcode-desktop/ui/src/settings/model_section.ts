@@ -18,8 +18,9 @@ import {
   providerName,
   providerOptionGroups,
 } from "../providers";
+import { pageHead, tile } from "../ui/cards";
 import type { ConnectionDraft, SectionContext } from "./context";
-import { facts, pageHead, tile } from "./parts";
+import { facts } from "./parts";
 
 export const MODEL_HELP =
   "Choose where chat turns are sent. Choosing a connection asks you to confirm in a system dialog.";

@@ -1,4 +1,5 @@
 @import "./tokens.css";
+@import "./cards.css";
 @import "./terminal_palette.css";
 @import "./terminal.css";
 
@@ -199,11 +200,6 @@
   padding: 4px 6px 4px var(--gap);
 }
 
-.files-title {
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .files-message,
 .files-note {
   margin: 0;
@@ -259,10 +255,14 @@ button.files-row:hover {
   white-space: nowrap;
 }
 
+/* The header, rows, and footer follow the settings navigation's spacing (ADR-0137). */
+/* One column as wide as the panel: an `auto` column would grow to the search box's own width and
+   push the View menu past the panel at its 200-pixel minimum. */
 .sidebar-header {
   display: grid;
-  gap: 8px;
-  padding: var(--gap);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px 12px 12px;
 }
 
 .sidebar-title-row {
@@ -273,6 +273,7 @@ button.files-row:hover {
   gap: 8px;
 }
 
+/* The brand keeps its 15-pixel size so New session fits beside it at the default width. */
 .sidebar-title-row h1 {
   margin: 0;
   font-size: 15px;
@@ -293,37 +294,23 @@ button.files-row:hover {
   display: flex;
 }
 
-.popover-title {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-
 .sidebar-body {
   flex: 1;
   overflow: auto;
   overflow-x: hidden;
-  padding: 0 6px 6px;
+  padding: 0 8px 8px;
 }
 
 .sidebar-footer {
   display: grid;
   gap: 2px;
-  padding: 6px;
+  padding: 8px;
   border-top: 1px solid var(--border);
 }
 
-.nav-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  width: 100%;
-  text-align: left;
-  color: var(--muted);
-}
-
-.nav-row:hover:not(:disabled) {
-  color: var(--text);
+/* Approvals and Settings are navigation rows (cards.css); the waiting count ends its row. */
+.nav-row > .badge {
+  margin-left: auto;
 }
 
 .tree,
@@ -352,8 +339,9 @@ button.files-row:hover {
   outline-offset: -2px;
 }
 
+/* A workspace's label keeps its folder's own case, so it is not drawn in capitals. */
 .group-row {
-  padding: 8px 6px 4px;
+  padding: 12px 4px 4px 6px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
@@ -361,8 +349,11 @@ button.files-row:hover {
 }
 
 .caret {
-  width: 1em;
-  text-align: center;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
   color: var(--muted);
 }
 
@@ -395,8 +386,8 @@ button.files-row:hover {
 }
 
 .tree-session {
-  padding: 5px 8px;
-  border-radius: var(--radius);
+  padding: 6px 10px;
+  border-radius: 8px;
   cursor: pointer;
 }
 
@@ -404,8 +395,9 @@ button.files-row:hover {
   background: var(--surface-2);
 }
 
+/* The open session: a navigation row's current page, with an orange edge for its mark. */
 .tree-session[aria-selected="true"] {
-  background: var(--surface-2);
+  background: var(--surface-3);
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
@@ -430,9 +422,11 @@ button.files-row:hover {
   width: 100%;
   text-align: left;
   gap: 2px;
-  margin-bottom: 4px;
-  background: transparent;
+  margin-bottom: 6px;
+  padding: 8px 10px;
   border-color: var(--border);
+  border-radius: var(--radius-lg);
+  background: transparent;
 }
 
 .hit-title {
@@ -464,9 +458,19 @@ mark {
   min-height: 0;
 }
 
+/* No session open: a large tile over one line. */
 .pane-empty {
+  display: grid;
+  place-items: center;
+  gap: 14px;
   margin: auto;
+  padding: 16px;
   color: var(--muted);
+  text-align: center;
+}
+
+.pane-empty > p {
+  margin: 0;
 }
 
 .pane-content {
@@ -476,23 +480,27 @@ mark {
   min-height: 0;
 }
 
+/* A page header on the window background (ADR-0137): the "Session" eyebrow, the title, then the
+   folder line, with the session's actions on the right. */
 .pane-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: flex-end;
   gap: var(--gap);
-  padding: var(--gap);
+  padding: 14px 20px 12px;
   border-bottom: 1px solid var(--border);
-  background: var(--surface);
 }
 
 .pane-heading {
+  display: grid;
+  gap: 2px;
   min-width: 0;
 }
 
 .pane-heading h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 20px;
+  line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
@@ -519,10 +527,10 @@ mark {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px 0;
+  padding: 20px 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .entry {
@@ -539,10 +547,11 @@ mark {
 
 .entry-head {
   display: flex;
+  align-items: center;
   gap: 8px;
   font-size: 12px;
   color: var(--muted);
-  margin-bottom: 2px;
+  margin-bottom: 4px;
 }
 
 .entry-label {
@@ -564,18 +573,19 @@ mark {
   white-space: nowrap;
 }
 
+/* Prompts and replies are cards on the window background (ADR-0137). A reply's card is one shade
+   lighter than the transcript (ADR-0067); a prompt's is one shade lighter again. */
 .bubble-user {
-  padding: 8px 12px;
+  padding: 12px 18px;
   background: var(--surface-2);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
 }
 
-/* A reply sits in a response block one shade lighter than the transcript (ADR-0067). */
 .bubble-assistant {
-  padding: 8px 12px;
+  padding: 14px 18px;
   background: var(--surface);
   border: 1px solid var(--transcript-divider);
-  border-radius: var(--radius-lg);
+  border-radius: var(--card-radius);
 }
 
 .bubble-tool {
@@ -678,11 +688,11 @@ mark {
   overflow-wrap: anywhere;
 }
 
-/* A code block is darker than the reply around it, with its language and a copy button. */
+/* A code block is a darker inset panel in the reply, with its language and a copy button. */
 .md .md-code {
   background: var(--bg);
   border: 1px solid var(--transcript-divider);
-  border-radius: var(--radius);
+  border-radius: var(--inset-radius);
   overflow: hidden;
 }
 
@@ -757,9 +767,9 @@ mark {
 }
 
 .summary-block {
-  padding: 8px 10px;
+  padding: 12px 18px;
   border: 1px dashed var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--card-radius);
   background: var(--surface);
 }
 
@@ -772,7 +782,7 @@ mark {
 /* A tool request is one compact row; its full arguments open on demand. */
 .tool-block {
   border: 1px solid var(--transcript-divider);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--surface);
   font-size: 12px;
 }
@@ -782,7 +792,7 @@ mark {
   gap: 8px;
   align-items: baseline;
   min-width: 0;
-  padding: 4px 8px;
+  padding: 6px 10px;
   list-style: none;
   cursor: pointer;
 }
@@ -821,9 +831,9 @@ mark {
 .tool-args {
   max-height: 240px;
   overflow: auto;
-  padding: 6px 8px;
+  padding: 6px 10px;
   background: var(--surface-2);
-  border-radius: 0 0 var(--radius) var(--radius);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 }
 
 .tool-result {
@@ -870,14 +880,14 @@ mark {
   border-top: 1px solid var(--transcript-divider);
 }
 
-/* All the tool calls of one stretch of activity sit in one card, closed until the operator opens
-   it, so they do not come between a prompt and the reply. */
+/* All the tool calls of one stretch of activity sit in one darker inset card, closed until the
+   operator opens it, so they do not come between a prompt and the reply. */
 .transcript > .tool-group {
   align-self: center;
   width: 92%;
   min-width: 0;
   border: 1px solid var(--transcript-divider);
-  border-radius: var(--radius);
+  border-radius: var(--inset-radius);
   background: var(--bg);
   font-size: 12px;
 }
@@ -894,8 +904,8 @@ mark {
 .tool-group-body {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
+  gap: 6px;
+  padding: 8px 10px 10px;
   border-top: 1px solid var(--transcript-divider);
 }
 
@@ -942,9 +952,8 @@ mark {
 
 .panel {
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: var(--gap);
+  border-radius: var(--card-radius);
+  padding: 18px 22px;
   overflow-wrap: anywhere;
 }
 
@@ -975,12 +984,15 @@ mark {
 }
 
 /* Three rows until the splitter above the composer sets a height (ADR-0101). The splitter
-   replaces the box's own resize grip, which would set an inline height the splitter cannot see. */
+   replaces the box's own resize grip, which would set an inline height the splitter cannot see.
+   It is a darker inset panel, like the settings window's text boxes. */
 .message-box {
   width: 100%;
   resize: none;
   min-height: 64px;
   height: var(--message-height, auto);
+  padding: 10px 12px;
+  border-radius: var(--inset-radius);
 }
 
 .composer-row {
@@ -1018,20 +1030,14 @@ mark {
   pointer-events: none;
 }
 
-/* The provider and model choice in the side panel's fixed footer (ADR-0089). */
+/* The provider and model choice in the side panel's fixed footer (ADR-0089), under an uppercase
+   card title. */
 .model-box {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px var(--gap);
+  padding: 10px var(--gap) 12px;
   font-size: 12px;
-}
-
-.model-box-title {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
 }
 
 .model-box-field {
@@ -1245,13 +1251,13 @@ mark {
   padding: 1px 4px;
 }
 
-/* New session dialog. */
+/* New session dialog: a card with a page header (ADR-0137). */
 .dialog {
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 16px;
+  border-radius: var(--card-radius);
+  padding: 20px 22px;
   width: min(480px, 92vw);
 }
 
@@ -1259,9 +1265,12 @@ mark {
   background: rgb(0 0 0 / 60%);
 }
 
-.dialog h2 {
-  margin-top: 0;
-  font-size: 16px;
+.dialog > .page-head {
+  margin-bottom: 14px;
+}
+
+.dialog .page-title {
+  font-size: 20px;
 }
 
 .dialog .field {
@@ -1279,26 +1288,50 @@ mark {
   gap: 8px;
 }
 
-/* Copy actions under a recorded reply (ADR-0068). They are left out of the reply's image. */
+/* Copy actions (ADR-0068, ADR-0117). They are left out of the card's image. */
 .reply-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
-  margin-top: 8px;
-  padding-top: 6px;
+}
+
+/* The copy actions at the end of a call card (ADR-0117) use its width, like its other parts. They
+   stay in the body, under a line, so a click on the summary only opens or closes the card. */
+.tool-call > .reply-actions {
+  margin: 0;
+  padding: 4px 8px;
   border-top: 1px solid var(--transcript-divider);
+}
+
+/* On a prompt or a reply they sit in the header, left of the time, and show while the pointer is
+   over the card or focus is inside it (ADR-0137). They stay in the tab order, so a keyboard user
+   reaches them and they appear; a device that cannot hover shows them always. The negative block
+   margins keep the header one text line tall. */
+.entry-head > .reply-actions {
+  flex-wrap: nowrap;
+  margin: -6px 0 -6px auto;
+  opacity: 0;
+}
+
+.entry-head > .reply-actions + .entry-time {
+  margin-left: 0;
+}
+
+.bubble:hover .entry-head > .reply-actions,
+.bubble:focus-within .entry-head > .reply-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .entry-head > .reply-actions {
+    opacity: 1;
+  }
 }
 
 /* Icon buttons; each names its action in a tooltip and its accessible name. */
 .icon-button.reply-action {
   width: 28px;
   height: 28px;
-}
-
-/* The copy actions at the end of a call card (ADR-0117) use its width, like its other parts. */
-.tool-call > .reply-actions {
-  margin: 0;
-  padding: 4px 8px;
 }
 
 /* While a reply is painted into an image, its controls leave the layout (src/main/capture.ts). */
@@ -1350,16 +1383,16 @@ mark {
 .ctx-scope.ctx-limit {
   color: var(--warn);
   background: var(--warn-bg);
-  border-radius: var(--radius);
-  padding: 8px 10px;
+  border-radius: var(--inset-radius);
+  padding: 8px 12px;
 }
 
 .ctx-error {
   margin: 0;
   color: var(--danger);
   background: var(--danger-bg);
-  border-radius: var(--radius);
-  padding: 8px 10px;
+  border-radius: var(--inset-radius);
+  padding: 8px 12px;
 }
 
 .ctx-report {
@@ -1486,11 +1519,15 @@ mark {
   border: 1px dashed var(--control-border);
 }
 
+/* Totals sit in a darker inset panel, like the settings window's panels under a row. */
 .ctx-totals {
   display: flex;
   flex-direction: column;
   gap: 2px;
   margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--inset-radius);
+  background: var(--bg);
   font-size: 12px;
 }
 
@@ -1547,10 +1584,14 @@ mark {
   margin: 6px 0 0;
 }
 
+/* Each entry is a darker inset panel (ADR-0137). */
 .processes-list {
+  display: grid;
   flex: 1;
+  align-content: start;
+  gap: 6px;
   margin: 0;
-  padding: 0;
+  padding: 8px 10px;
   overflow-y: auto;
   list-style: none;
 }
@@ -1558,8 +1599,9 @@ mark {
 .process-entry {
   display: grid;
   gap: 4px;
-  padding: 8px var(--gap);
-  border-bottom: 1px solid var(--border);
+  padding: 8px 12px;
+  border-radius: var(--inset-radius);
+  background: var(--bg);
 }
 
 .process-command {
@@ -1635,10 +1677,14 @@ mark {
   margin: 6px 0 0;
 }
 
+/* Each entry is a darker inset panel; a fetch keeps its accent edge (ADR-0137). */
 .web-list {
+  display: grid;
   flex: 1;
+  align-content: start;
+  gap: 6px;
   margin: 0;
-  padding: 0;
+  padding: 8px 10px;
   overflow-y: auto;
   list-style: none;
 }
@@ -1646,9 +1692,10 @@ mark {
 .web-entry {
   display: grid;
   gap: 4px;
-  padding: 8px var(--gap);
-  border-bottom: 1px solid var(--border);
+  padding: 8px 12px 8px 9px;
   border-left: 3px solid transparent;
+  border-radius: var(--inset-radius);
+  background: var(--bg);
 }
 
 .web-entry-fetch {
@@ -1728,11 +1775,9 @@ mark {
   color: var(--danger);
 }
 
+/* An uppercase card title (cards.css) with room above it. */
 .git-group-title {
-  margin: 8px 0 4px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--muted);
+  margin: 10px 0 4px;
 }
 
 .git-list {
@@ -1764,4 +1809,25 @@ mark {
   white-space: nowrap;
   text-overflow: ellipsis;
   font-family: var(--mono);
+}
+
+/* Last, so it follows every rule above that places an icon (noDescendingSpecificity). The
+   chevron turns while its group is collapsed. */
+.caret .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.tree-group[aria-expanded="false"] > .group-row .caret .icon {
+  transform: rotate(-90deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .caret .icon {
+    transition: transform 0.15s;
+  }
+
+  .entry-head > .reply-actions {
+    transition: opacity 0.12s;
+  }
 }

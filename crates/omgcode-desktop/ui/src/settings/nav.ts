@@ -1,4 +1,5 @@
 import { button, el, neutralise, replaceChildren } from "../dom";
+import { navEntry } from "../ui/cards";
 import { brandMark, type IconName, icon } from "../ui/icons";
 import type { SectionId } from "./context";
 
@@ -65,18 +66,6 @@ export interface Nav {
 
 const CHILDREN_ID = "nav-workspaces";
 
-/** A navigation button: a decorative icon, then the label, which is its accessible name. */
-function navButton(
-  label: string,
-  name: IconName,
-  onClick: () => void,
-  className: string,
-): HTMLButtonElement {
-  const choice = button("", onClick, { class: className });
-  choice.append(icon(name), el("span", { class: "nav-label", text: label }));
-  return choice;
-}
-
 /** A group's uppercase label. It names the group for the eye; each button names itself. */
 function groupLabel(text: string): HTMLElement {
   return el("span", { class: "nav-group-label", text });
@@ -89,7 +78,7 @@ function groupLabel(text: string): HTMLElement {
 export function createNav(handlers: NavHandlers): Nav {
   const buttons = new Map<SectionId, HTMLButtonElement>();
   const entry = ([id, label, name]: Entry): HTMLButtonElement => {
-    const choice = navButton(label, name, () => handlers.onSelect(id), "nav-item");
+    const choice = navEntry(label, name, () => handlers.onSelect(id), "nav-item");
     buttons.set(id, choice);
     return choice;
   };
@@ -114,7 +103,7 @@ export function createNav(handlers: NavHandlers): Nav {
     ),
     el("div", { class: "nav-group" }, groupLabel("System"), ...SYSTEM_ENTRIES.map(entry)),
   );
-  const refresh = navButton("Refresh", "refresh", handlers.onRefresh, "nav-refresh");
+  const refresh = navEntry("Refresh", "refresh", handlers.onRefresh, "nav-refresh");
   const revision = el("span", { class: "revision" });
   const element = el(
     "nav",
@@ -137,7 +126,7 @@ export function createNav(handlers: NavHandlers): Nav {
     const active = document.activeElement;
     const focused = active instanceof HTMLElement ? active.dataset.workspaceId : undefined;
     const items = state.workspaces.map((workspace) => {
-      const item = navButton(
+      const item = navEntry(
         workspace.label,
         "folder",
         () => handlers.onSelectWorkspace(workspace.id),

@@ -1,4 +1,5 @@
 @import "./tokens.css";
+@import "./cards.css";
 
 /* `!important`: this rule comes first, and later rules of equal specificity, such as
    `.settings-nav { display: flex }`, would otherwise win. A hidden element is hidden
@@ -21,8 +22,6 @@
    content area that scrolls alone. A scoped window hides the navigation and the splitter. */
 .settings-window {
   --settings-secondary-size: 13px;
-  --card-radius: 14px;
-  --inset-radius: 12px;
   --page-width: 860px;
   display: flex;
   height: 100vh;
@@ -85,49 +84,6 @@
 
 .nav-group-head .nav-group-label {
   padding-bottom: 0;
-}
-
-.nav-item,
-.nav-child,
-.nav-refresh {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-width: 0;
-  text-align: left;
-  background: transparent;
-  border-color: transparent;
-  border-radius: 8px;
-  padding: 7px 10px;
-  color: var(--muted);
-}
-
-.nav-item:hover:not(:disabled),
-.nav-child:hover:not(:disabled),
-.nav-refresh:hover:not(:disabled) {
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.nav-item[aria-current="page"],
-.nav-child[aria-current="page"] {
-  background: var(--surface-3);
-  color: var(--text);
-  font-weight: 600;
-}
-
-.nav-item > .icon,
-.nav-child > .icon,
-.nav-refresh > .icon {
-  flex: none;
-}
-
-.nav-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .nav-toggle {
@@ -251,52 +207,6 @@
   margin: 0;
 }
 
-.page-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.page-head-text {
-  display: grid;
-  gap: 2px;
-  flex: 1 1 260px;
-  min-width: 0;
-}
-
-.eyebrow {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--accent-fg);
-}
-
-.settings-body .page-title {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-
-.section-help {
-  color: var(--muted);
-  font-size: var(--settings-secondary-size);
-}
-
-.page-head .section-help {
-  max-width: 600px;
-}
-
-.page-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 /* One workspace's page: its folder, then its model-tools switch on the right. */
 .workspace-block {
   display: flex;
@@ -342,56 +252,7 @@
   margin-top: 2px;
 }
 
-/* A decorative icon tile before a title. */
-.tile {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-lg);
-  background: var(--surface-2);
-  color: var(--text);
-}
-
-.tile .icon {
-  width: 18px;
-  height: 18px;
-}
-
-.tile-large {
-  width: 52px;
-  height: 52px;
-  border-radius: var(--card-radius);
-  color: var(--accent);
-}
-
-.tile-large .icon {
-  width: 26px;
-  height: 26px;
-}
-
-/* A card: one rounded section of a page with an uppercase heading. */
-.block {
-  display: grid;
-  /* The card's width bounds its column, so its rows wrap rather than widen the card. */
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  min-width: 0;
-  padding: 18px 22px;
-  border-radius: var(--card-radius);
-  background: var(--surface);
-}
-
-.block h3,
-.card-title {
-  margin: 0;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
+/* Cards, tiles, and the page header are in cards.css (ADR-0137). */
 
 .active-connection {
   border: 1px solid var(--accent);
@@ -399,14 +260,6 @@
 
 .active-connection > h3 {
   color: var(--accent-fg);
-}
-
-.card-grid {
-  display: grid;
-  /* One column fits the narrowest content the navigation splitter allows. */
-  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
-  align-items: start;
-  gap: 20px;
 }
 
 /* Set apart at the end of a workspace's page. The edge is the danger colour, dimmed. */
@@ -650,62 +503,8 @@
   margin: 0;
 }
 
-/* The workspace's own switches: an outlined track whose knob turns orange when on. */
-input.switch {
-  appearance: none;
-  position: relative;
-  flex: none;
-  width: 44px;
-  height: 24px;
-  margin: 0;
-  border: 2px solid var(--control-border);
-  border-radius: 999px;
-  background: transparent;
-  cursor: pointer;
-}
-
-input.switch::before {
-  content: "";
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--control-border);
-  transition: transform 0.15s;
-}
-
-input.switch:checked {
-  border-color: var(--accent);
-}
-
-input.switch:checked::before {
-  background: var(--accent);
-  transform: translateX(20px);
-}
-
-input.switch:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* The settings window's Deny, Ask, and Allow control: separate rounded choices in a tray. */
-.settings-window .segmented.access {
-  gap: 2px;
-  padding: 3px;
-  border-color: var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg);
-}
-
-.settings-window .segmented.access > .seg-choice {
-  min-width: 60px;
-  padding: 4px 12px;
-  border-left: 0;
-  border-radius: 7px;
-}
-
+/* The switch is in cards.css; the Deny, Ask, and Allow tray is the shared segmented control in
+   tokens.css. Under a permission, the tool limits use a smaller tray. */
 .tool-limits-group .segmented.access > .seg-choice {
   min-width: 50px;
   padding: 2px 8px;
@@ -791,18 +590,12 @@ input.switch:disabled {
   font-style: italic;
 }
 
-/* What narrows or extends a permission sits in a darker panel under its row. */
+/* What narrows or extends a permission sits in a darker panel (`.inset`) under its row. */
 .tool-limits-group,
 .workspace-profiles,
 .web-hosts,
 .discovery {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
   margin: 0 0 12px 50px;
-  padding: 10px 14px;
-  border-radius: var(--inset-radius);
-  background: var(--bg);
 }
 
 .discovery {
@@ -1001,10 +794,4 @@ input.switch:disabled {
 /* The icon rules with three parts come after those with two (noDescendingSpecificity). */
 .nav-toggle[aria-expanded="false"] .icon {
   transform: rotate(-90deg);
-}
-
-/* Last, so it wins over every rule above that colours an icon. */
-.nav-item[aria-current="page"] > .icon,
-.nav-child[aria-current="page"] > .icon {
-  color: var(--accent);
 }

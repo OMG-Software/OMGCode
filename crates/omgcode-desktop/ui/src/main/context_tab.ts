@@ -307,7 +307,12 @@ export function createContextTab(): PanelView {
   const element = el(
     "section",
     { class: "context-tab", attrs: { "aria-label": "Context breakdown" } },
-    el("div", { class: "ctx-header" }, el("h2", { text: "Context" }), refreshButton),
+    el(
+      "div",
+      { class: "ctx-header" },
+      el("h2", { class: "card-title", text: "Context" }),
+      refreshButton,
+    ),
     body,
   );
 

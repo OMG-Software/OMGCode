@@ -118,7 +118,10 @@ export function createGitTab(): PanelView {
       el(
         "section",
         { class: "git-group" },
-        el("h3", { class: "git-group-title", text: `${group.title} (${group.rows.length})` }),
+        el("h3", {
+          class: "git-group-title card-title",
+          text: `${group.title} (${group.rows.length})`,
+        }),
         el(
           "ul",
           { class: "git-list" },

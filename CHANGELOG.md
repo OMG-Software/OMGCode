@@ -22,6 +22,27 @@ Changes are recorded here before a release version is assigned.
   wide (it was 190). No control, request, confirmation, or draft rule changes,
   and no colour token is added. `advanced_section.ts` is renamed
   `system_section.ts`.
+- The `main` and `approvals` windows use the same "Cards" design (ADR-0137).
+  In `main`, **Approvals** and **Settings** are navigation rows with icons, a
+  workspace group shows a turning chevron instead of `+` or `-`, an orange
+  **Session** eyebrow sits over the open session's title, **Auto-compact**
+  and **Enter to send** draw as the outlined switch, the new-session dialog
+  opens with a page header, and messages, replies, tool cards, and the
+  right-hand panel's lists are rounder, with uppercase card titles and darker
+  inset panels. In `approvals`, each queue row is led by its operation's icon
+  tile, and the review opens with a **Review** eyebrow, the operation as its
+  title, and the status chip, then a **Request** card, a card for each
+  change, and a decision bar drawn as a card. The segmented control is a
+  darker tray in every window. The shared builders move to
+  `src/ui/cards.ts` and their rules to `src/styles/cards.css`, which every
+  window stylesheet imports; the `settings` window looks the same. At its
+  200-pixel minimum the sessions panel's **View** menu now stays inside the
+  panel instead of reaching 47 pixels past it. A prompt's and a reply's three
+  copy buttons move from under the text into the card's header, left of the
+  time, and show only while the pointer is over the card or focus is inside
+  it; they stay in the tab order, and a tool call card keeps its buttons in
+  its body. No control, command, request, confirmation, or keyboard behaviour
+  changes, and no colour token is added.
 - Version 0.84.0: chat offers a read-only `workspace_git_read` tool
   (ADR-0133), and the tool schema version is `0.11.0`. Its `operation` is `status`, `diff`, `log`,
   `show`, or `branches`, with an optional `revision` (at most 256 bytes, not

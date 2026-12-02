@@ -1,8 +1,9 @@
 import { button, el, neutralise } from "../dom";
 import type { SkillSettingView } from "../ipc/types";
+import { card, pageHead, tile } from "../ui/cards";
 import type { SectionContext, SkillState } from "./context";
 import { grantsGroup, packageGroup, toolchainGroup } from "./execution_forms";
-import { card, emptyLine, pageHead, row, tile } from "./parts";
+import { emptyLine, row } from "./parts";
 
 /**
  * What the System pages share (ADR-0136): Rust opens every dialog, and credentials, package

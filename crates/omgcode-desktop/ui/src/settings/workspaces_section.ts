@@ -6,12 +6,13 @@ import type {
   WorkspaceSettingsView,
   WriteToolAccess,
 } from "../ipc/types";
+import { card, pageHead, tile } from "../ui/cards";
 import { type IconName, icon } from "../ui/icons";
 import { segmented } from "../ui/segmented";
 import { workspaceInstructionsBlock } from "./chat_section";
 import { type SectionContext, scopedWorkspace } from "./context";
 import { grantedFoldersBlock } from "./granted_folders";
-import { card, emptyLine, facts, pageHead, settingInfo, tile } from "./parts";
+import { emptyLine, facts, settingInfo } from "./parts";
 import { webHostsBlock } from "./web_hosts";
 import { workspaceProfilesBlock } from "./workspace_profiles";
 
@@ -250,7 +251,7 @@ function toolLimits(workspace: WorkspaceSettingsView, ctx: SectionContext): HTML
   details.addEventListener("toggle", () => {
     ctx.view.toolLimitsOpen = details.open;
   });
-  return el("div", { class: "tool-limits-group" }, allToolLimits(workspace, ctx), details);
+  return el("div", { class: "tool-limits-group inset" }, allToolLimits(workspace, ctx), details);
 }
 
 /** The model-tools preference as a switch, with its state in words beside it. */

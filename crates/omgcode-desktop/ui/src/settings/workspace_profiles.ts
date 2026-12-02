@@ -78,7 +78,7 @@ export function workspaceProfilesBlock(
   );
   return el(
     "div",
-    { class: "workspace-profiles" },
+    { class: "workspace-profiles inset" },
     settingInfo("Toolchain profiles", PROFILES_HELP),
     profiles.length === 0
       ? el("p", { class: "empty", text: PROFILES_EMPTY })

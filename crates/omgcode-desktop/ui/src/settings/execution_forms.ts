@@ -1,7 +1,8 @@
 import { button, el, neutralise } from "../dom";
+import { tile } from "../ui/cards";
 import type { ContainerAccess, SectionContext } from "./context";
 import { discoveryPanel } from "./discovery_panel";
-import { emptyLine, facts, row, settingInfo, tile } from "./parts";
+import { emptyLine, facts, row, settingInfo } from "./parts";
 
 /** The buttons that ask Rust to open its folder dialogs and confirmations (ADR-0088). */
 export const ADD_TOOLCHAIN_LABEL = "Add profile…";

@@ -12,6 +12,7 @@ import {
   decisionArgs,
   NETWORK_CAUTION,
   NOT_ON_ALLOWLIST_TEXT,
+  operationIcon,
   operationLabel,
   orderApprovals,
   REVIEW_AGAIN_TEXT,
@@ -156,6 +157,17 @@ describe("approval model", () => {
     );
     expect(reviewAgainNotice("approve", failure("approval_not_pending"))).toBeNull();
   });
+
+  it("gives each operation its own icon for the queue tiles (ADR-0137)", () => {
+    const operations = ["command", "file_read", "file_write", "git_push", "network"] as const;
+    expect(operations.map(operationIcon)).toEqual([
+      "terminal",
+      "eye",
+      "pencil",
+      "gitStatus",
+      "web",
+    ]);
+  });
 });
 
 describe("approvals window", () => {
@@ -237,6 +249,37 @@ describe("approvals window", () => {
     expect(review.textContent).toContain("f".repeat(64));
     expect(review.querySelector("img")).toBeNull();
     expect(document.activeElement).not.toBe(buttonByText(review, "Approve"));
+  });
+
+  it("leads each queue row with a tile and shows the review as a page header and cards", async () => {
+    approvals = [view(), view({ id: "d1", state: "denied", operation: "file_write" })];
+    await start();
+    const pending = root.querySelector(".approval-button") as HTMLElement;
+    expect(pending.firstElementChild?.className).toBe("tile");
+    expect(pending.firstElementChild?.textContent).toBe("");
+    const decided = root.querySelector(".approval.decided") as HTMLElement;
+    expect(decided.firstElementChild?.className).toBe("tile");
+    const review = root.querySelector(".review") as HTMLElement;
+    const head = review.querySelector("header.page-head.review-head") as HTMLElement;
+    expect(head.querySelector(".eyebrow")?.textContent).toBe("Review");
+    expect(head.querySelector("h2.page-title.review-title")?.textContent).toBe("Command");
+    expect(head.querySelector(".page-head-text > .tool")?.textContent).toBe(
+      "workspace_run_command",
+    );
+    expect(head.querySelector(".page-actions > .chip")).not.toBeNull();
+    // The request's fields are one card, headed Request, still rendered as text.
+    const request = review.querySelector(".fields")?.closest("section.block") as HTMLElement;
+    expect(request.firstElementChild?.textContent).toBe("Request");
+    expect(request.querySelector("img")).toBeNull();
+  });
+
+  it("shows a tile over one line when no approval is waiting", async () => {
+    approvals = [];
+    await start();
+    const empty = Array.from(root.querySelectorAll<HTMLElement>(".empty-state")).find(
+      (node) => !node.hidden && node.textContent === "No approvals are waiting.",
+    ) as HTMLElement;
+    expect(empty.firstElementChild?.className).toBe("tile tile-large");
   });
 
   it("keeps Approve disabled for one second after the review renders", async () => {

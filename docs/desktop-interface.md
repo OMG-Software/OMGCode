@@ -435,9 +435,11 @@ its page paints. Native folder and confirmation dialogs follow the operating
 system's theme.
 
 - **Brand.** The sessions panel, the `settings` navigation, and the
-  `approvals` header lead their heading with the OMGCode knob, an 18-pixel
-  SVG built through the DOM from one fixed path and hidden from assistive
-  technology. The app icons in `crates/omgcode-desktop/icons/` are the
+  `approvals` header lead their heading with the OMGCode knob, an SVG built
+  through the DOM from one fixed path and hidden from assistive technology.
+  It is 18 pixels in the sessions panel, where **New session** must fit
+  beside it at the default width, and 24 pixels in the other two windows
+  (ADR-0136, ADR-0137). The app icons in `crates/omgcode-desktop/icons/` are the
   OMGCode project icons.
 
 - **Orange marks action.** It is used for primary buttons, focus, selection,
@@ -456,6 +458,20 @@ system's theme.
   [section dividers](#section-dividers)). They import no IPC code, so every
   bundle can use them. The segmented control never changes itself; its window
   draws it again from the state the core returns.
+- **Cards design.** Since ADR-0137 the `main` and `approvals` windows use the
+  `settings` window's "Cards" design (ADR-0136): rounded cards on the window
+  background with uppercase grey headings, an orange uppercase eyebrow over a
+  page title, decorative icon tiles, darker inset panels, navigation rows led
+  by an icon, and the outlined switch, a native checkbox with
+  `appearance: none` whose label, keys, and change event are unchanged. The
+  segmented control is a darker tray of separate rounded choices in every
+  window. Uppercase applies only to fixed text the window writes: a workspace
+  folder, a session title, and other recorded text keep their case.
+  `ui/src/ui/cards.ts` builds the headers, tiles, cards, and navigation rows
+  from elements and text nodes, and `ui/src/styles/cards.css` holds their
+  rules; each window stylesheet imports it after `tokens.css` and before its
+  own rules. The design adds no colour token and no style write, and changes
+  no control, command, request field, confirmation, or keyboard behaviour.
 - **Window sizes.** `main` opens at 1200 by 800 pixels with a minimum of 800
   by 560. `approvals` and `settings` open at 960 by 720 with a minimum of 600
   by 480, wide enough for their two columns.
@@ -479,9 +495,11 @@ The `main` window is laid out as follows.
   states last until the window closes. The shell's two width properties are
   written through `ui/src/ui/size_property.ts`, the frontend's only style
   write (ADR-0101).
-- **Conversation header.** The title clamps to two lines and the workspace
-  folder to one. Each carries its full text, neutralised, as a `title`
-  tooltip; there is no separate disclosure that repeats them.
+- **Conversation header.** An orange **Session** eyebrow sits over the title
+  (ADR-0137). The title clamps to two lines and the workspace folder to one.
+  Each carries its full text, neutralised, as a `title` tooltip; there is no
+  separate disclosure that repeats them. With no session open, the pane shows
+  a large sessions tile over its one line of text.
 - **Session header actions.** **Archive** and **Restore** are icon buttons
   named in their tooltip and accessible name; **Interrupt**, **Confirm
   interrupt**, **Keep**, and **Cancel** stay text buttons.
@@ -498,8 +516,9 @@ The `main` window is laid out as follows.
 - **Sidebar.** A title row with **New session** and a collapse button, then
   the search field with a **View** menu beside it. The menu holds Active or
   Archived as a segmented control, the sort field, and the direction toggle.
-  The session tree follows, with quiet group labels and an accent bar on the
-  open session. Each session row is one line: the title, shortened with an
+  The session tree follows, with quiet group labels, a chevron that turns
+  when a group is collapsed (ADR-0137; it was a `+` or `-` sign), and an
+  accent bar on the open session. Each session row is one line: the title, shortened with an
   ellipsis when it does not fit, then any status chip, then a muted age of the
   last update at the right ("now", "5m", "3h", "2d", "4w", then a short date;
   a missing or unreadable time reads "unknown"). The ages are drawn again in
@@ -510,7 +529,9 @@ The `main` window is laid out as follows.
   that folder selected, or says that the folder is not a registered workspace
   or that more than one workspace shows its text (ADR-0130). An unreadable session adds its reason as a second
   line. Search hits keep their own layout. **Approvals**, with the pending-count badge, and **Settings**
-  are rows at the bottom.
+  are navigation rows at the bottom, each led by an icon, drawn like the
+  `settings` navigation (ADR-0137). At the panel's 200-pixel minimum the
+  search field narrows so that the **View** menu stays inside the panel.
 - **Status bar.** The workspace, the branch, and an approvals segment.
   It has no model or provider control and shows no connection message
   (ADR-0084). The segment reads "N approvals waiting" with a
@@ -532,7 +553,8 @@ The `main` window is laid out as follows.
   the clipboard. Links and images are inert text that show their destination.
   A reply over 100,000 UTF-16 code units is shown as plain text. A reply is
   labelled with the model id from its turn's request manifest, or "Assistant"
-  when none is loaded (ADR-0068). Under it are three icon buttons, each named
+  when none is loaded (ADR-0068). Its header holds three icon buttons, left of
+  the time (ADR-0137; they were under the reply before), each named
   in its tooltip and accessible name (ADR-0080): **Copy Markdown** copies the
   recorded text, **Copy text** copies the rendered reply without Markdown
   symbols, and **Copy image** copies a PNG of the whole reply without its
@@ -540,9 +562,12 @@ The `main` window is laid out as follows.
   tooltip says "Copied" or "Copy failed", for 1.5 seconds. The image is repainted on a canvas from the computed layout and bounded at
   8,192 pixels on a side, 4096 × 4096 in area, and 50,000 text runs. Each
   writes to the clipboard on a click and nothing reads it. Your prompt has the
-  same three buttons under its text, in a group named **Prompt actions**
+  same three buttons in its header, in a group named **Prompt actions**
   (ADR-0117); it is shown as typed, not as Markdown, so its first two buttons
-  copy the same text. Each tool call card has them at the end of its body, in a
+  copy the same text. A prompt's or a reply's buttons show only while the
+  pointer is over its card or focus is inside it; they are hidden by opacity
+  alone, so they stay in the tab order and tabbing to one shows them, and a
+  device that cannot hover shows them always. Each tool call card has them at the end of its body, in a
   group named **Tool call actions**, so they show while the card is open (a
   click on the summary only opens or closes it). **Copy Markdown** writes a
   heading with the tool, the arguments and the output each in a code fence
@@ -591,7 +616,9 @@ The `main` window is laid out as follows.
   button then (hidden from assistive technology). The gear is distinct from the
   three-slider **Settings** icon. The chat settings menu holds the read-only
   endpoint, **Auto-compact**, the compaction slider, **Enter to send**, and
-  **Save as defaults**. Panels open upward and end at the toolbar's right edge.
+  **Save as defaults**; **Auto-compact** and **Enter to send** draw as the
+  outlined switch (ADR-0137). Panels open upward and end at the toolbar's
+  right edge.
   The counter appears only above 80% of the
   message limit or when the message is over it. The composer holds no
   provider or model control since ADR-0089: a send reads the chosen model
@@ -2334,7 +2361,12 @@ The flow:
    **Pending (n)**, the pending records soonest-expiring first as selectable
    rows with a countdown, and **History (n)**, the 50 most recent decided
    records as rows with a state chip and no control. Decided records
-   therefore never push the review or its buttons down.
+   therefore never push the review or its buttons down. Since ADR-0137 the
+   queue is drawn like the `settings` navigation: rounded rows on a panel,
+   each led by a decorative tile with its operation's icon (a terminal for a
+   command, an eye for a read, a pencil for a file change, a branch for a Git
+   push, and a globe for a web fetch), and the row under review has an orange
+   edge and tile. An empty tab shows a large tile over its one line.
 4. The window selects a record: the soonest-expiring pending one when it
    opens, and the next one whenever the selected record stops being pending
    (decided, expired, or gone). A poll that only adds a record keeps the
@@ -2364,7 +2396,12 @@ The flow:
    focus goes to the review heading. No key approves or denies. The effect
    line, the checkbox, and **Deny** and **Approve** stay in a bar at the
    bottom of the review pane; the request digest, tool identifier, and
-   binding are in a collapsed **Technical details** section.
+   binding are in a collapsed **Technical details** section. Since ADR-0137
+   the review opens with a page header: a **Review** eyebrow, the operation
+   as the title, the tool under it, and the status chip on the right. The
+   request fields are one **Request** card, each change is a card with its
+   line difference in a darker panel, **Technical details** is a card, and
+   the bar at the bottom is a card whose top corners are rounded.
 7. `approval_decide` redeems the token against the record's current digest in
    the same critical section as the decision, then calls core to approve. A
    token is random, single use, bound to the approval identifier and digest,

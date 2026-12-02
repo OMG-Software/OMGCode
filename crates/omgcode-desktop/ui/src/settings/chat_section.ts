@@ -1,8 +1,9 @@
 import { button, el, replaceChildren } from "../dom";
 import { utf8Length } from "../format";
 import type { ChatBudgets, ChatDefaultsView, WorkspaceSettingsView } from "../ipc/types";
+import { card, pageHead } from "../ui/cards";
 import type { ChatDraft, SectionContext } from "./context";
-import { card, pageHead, settingInfo } from "./parts";
+import { settingInfo } from "./parts";
 
 /** What the Chat defaults page says about where its values apply (ADR-0080). */
 export const CHAT_DEFAULTS_HELP =
