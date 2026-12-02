@@ -243,11 +243,12 @@ impl<'a> Context<'a> {
                     content: target,
                 })
             }
-            Found::File {
-                bytes,
-                metadata,
-                stat,
-            } => {
+            Found::File(file) => {
+                let WorktreeFile {
+                    bytes,
+                    metadata,
+                    stat,
+                } = *file;
                 self.refuse_aliases(path)?;
                 self.refuse_filters(path)?;
                 let size_before = bytes.len();
@@ -382,11 +383,14 @@ enum Found {
     Directory,
     Special,
     Symlink(Vec<u8>),
-    File {
-        bytes: Vec<u8>,
-        metadata: fs::Metadata,
-        stat: Option<Stat>,
-    },
+    File(Box<WorktreeFile>),
+}
+
+/// A regular file that was read.
+struct WorktreeFile {
+    bytes: Vec<u8>,
+    metadata: fs::Metadata,
+    stat: Option<Stat>,
 }
 
 /// Look at `path` below `root` without following a link, at any component.
@@ -424,10 +428,12 @@ fn inspect(root: &Path, path: &str) -> Result<Found, GitWriteError> {
         if !kind.is_file() {
             return Ok(Found::Special);
         }
-        return read_file(&current).map(|(bytes, metadata, stat)| Found::File {
-            bytes,
-            metadata,
-            stat,
+        return read_file(&current).map(|(bytes, metadata, stat)| {
+            Found::File(Box::new(WorktreeFile {
+                bytes,
+                metadata,
+                stat,
+            }))
         });
     }
     Err(GitWriteError::InvalidArgument)
