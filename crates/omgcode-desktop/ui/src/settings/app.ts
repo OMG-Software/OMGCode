@@ -141,6 +141,8 @@ const ACTIONS: Omit<Actions, "signInChatGpt" | "signOutChatGpt"> = {
   revokeClaudeCode: (name) => (revision) => settingsApi.revokeClaudeCode(revision, name),
   // Neither is a permission, so neither names the settings revision.
   saveChatDefaults: (defaults) => () => settingsApi.saveChatDefaults(defaults),
+  setGitIdentity: (name, email) => (revision) => settingsApi.setGitIdentity(revision, name, email),
+  clearGitIdentity: () => (revision) => settingsApi.clearGitIdentity(revision),
   setWorkspaceInstructions: (workspaceId, instructions) => () =>
     settingsApi.setWorkspaceInstructions(workspaceId, instructions),
   importSkill: () => (revision) => settingsApi.importSkill(revision),
@@ -193,6 +195,7 @@ export function startSettings(root: HTMLElement): SettingsApp {
     addConnectionOpen: false,
     connectionDraft: newConnectionDraft(),
     chatDraft: null,
+    gitIdentityDraft: null,
     instructionDrafts: new Map(),
     webHostDrafts: new Map(),
     folderDrafts: new Map(),

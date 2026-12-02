@@ -138,6 +138,17 @@ pub struct PermissionSet {
         deserialize_with = "named_non_deny"
     )]
     pub web_fetch: Access,
+    /// How policy treats the model Git write tool: staging, commits, and
+    /// branches (ADR-0134). Reading Git history follows `read`.
+    ///
+    /// Stored by name and omitted while `Deny`, so settings that never set it
+    /// keep their bytes and read as `Deny`.
+    #[serde(
+        default = "deny",
+        skip_serializing_if = "is_deny",
+        deserialize_with = "named_non_deny"
+    )]
+    pub git: Access,
     /// Per-tool limits that can only narrow `write` for model file tools.
     #[serde(default, skip_serializing_if = "WriteToolAccess::is_unrestricted")]
     pub write_tools: WriteToolAccess,
@@ -182,6 +193,7 @@ impl Default for PermissionSet {
             model_tools: false,
             host_services: Access::Deny,
             web_fetch: Access::Deny,
+            git: Access::Deny,
             write_tools: WriteToolAccess::default(),
         }
     }
@@ -191,9 +203,10 @@ impl PermissionSet {
     /// Initial preferences for a newly registered workspace (ADR-0129).
     ///
     /// Model tools start on, and execution and web fetch start at `Allow`.
-    /// Host services and task networking stay at `Prompt`. A model command
-    /// still needs a toolchain profile assigned to the workspace, and a fetch
-    /// to a host off the workspace allowlist still needs an approval.
+    /// Host services and task networking stay at `Prompt`, and so does the
+    /// Git write tool (ADR-0134). A model command still needs a toolchain
+    /// profile assigned to the workspace, and a fetch to a host off the
+    /// workspace allowlist still needs an approval.
     pub fn new_workspace() -> Self {
         Self {
             read: Access::Allow,
@@ -203,6 +216,29 @@ impl PermissionSet {
             model_tools: true,
             host_services: Access::Prompt,
             web_fetch: Access::Allow,
+            git: Access::Prompt,
+            write_tools: WriteToolAccess::default(),
+        }
+    }
+
+    /// The initial preferences that ADR-0129 recorded for a new workspace.
+    ///
+    /// Replay accepts a registration with them, because a journal written by
+    /// that build holds them and they carry no `git` preference. No new
+    /// registration uses them.
+    ///
+    /// Every field is written out, so a later change to the defaults of
+    /// [`Self::new_workspace`] cannot change what replay accepts.
+    pub fn new_workspace_0129() -> Self {
+        Self {
+            read: Access::Allow,
+            write: Access::Allow,
+            execute: Access::Allow,
+            task_network: Access::Prompt,
+            model_tools: true,
+            host_services: Access::Prompt,
+            web_fetch: Access::Allow,
+            git: Access::Deny,
             write_tools: WriteToolAccess::default(),
         }
     }
@@ -223,6 +259,7 @@ impl PermissionSet {
             model_tools: false,
             host_services: Access::Prompt,
             web_fetch: Access::Prompt,
+            git: Access::Deny,
             write_tools: WriteToolAccess::default(),
         }
     }
@@ -276,6 +313,18 @@ impl PermissionSet {
     pub const fn model_web_fetch(self) -> Access {
         if self.model_tools {
             self.web_fetch
+        } else {
+            Access::Deny
+        }
+    }
+
+    /// The effective state of the model Git write tool.
+    ///
+    /// `Deny` unless `model_tools` is enabled; otherwise the `git` state. The
+    /// caller also requires `read` and `write` to permit the call (ADR-0134).
+    pub const fn model_git(self) -> Access {
+        if self.model_tools {
+            self.git
         } else {
             Access::Deny
         }
@@ -552,6 +601,7 @@ mod tests {
                     model_tools: false,
                     host_services: Access::Deny,
                     web_fetch: Access::Deny,
+                    git: Access::Deny,
                     write_tools: WriteToolAccess::default(),
                 },
             ),
@@ -566,6 +616,7 @@ mod tests {
                     model_tools: false,
                     host_services: Access::Deny,
                     web_fetch: Access::Deny,
+                    git: Access::Deny,
                     write_tools: WriteToolAccess::default(),
                 },
             ),
@@ -580,6 +631,7 @@ mod tests {
                     model_tools: false,
                     host_services: Access::Deny,
                     web_fetch: Access::Deny,
+                    git: Access::Deny,
                     write_tools: WriteToolAccess::default(),
                 },
             ),
@@ -594,6 +646,7 @@ mod tests {
                     model_tools: false,
                     host_services: Access::Deny,
                     web_fetch: Access::Deny,
+                    git: Access::Deny,
                     write_tools: WriteToolAccess::default(),
                 },
             ),
@@ -917,6 +970,89 @@ mod tests {
             stored["web_fetch"] = value;
             assert!(serde_json::from_value::<PermissionSet>(stored).is_err());
         }
+    }
+
+    /// `git` is stored by name only while it is `prompt` or `allow`, so every
+    /// earlier settings record keeps its bytes and reads as `deny`.
+    #[test]
+    fn git_is_absent_while_denied_and_named_when_set() {
+        let legacy = json!({
+            "read": true,
+            "write": true,
+            "execute": false,
+            "task_network": false,
+            "host_services": true,
+            "model_tools": true,
+            "web_fetch": "allow"
+        });
+        let parsed = serde_json::from_value::<PermissionSet>(legacy.clone()).expect("older record");
+        assert_eq!(parsed.git, Access::Deny);
+        assert_eq!(serde_json::to_value(parsed).expect("re-encode"), legacy);
+        assert!(
+            serde_json::to_value(PermissionSet::default())
+                .expect("encode default")
+                .get("git")
+                .is_none()
+        );
+        for (state, name) in [(Access::Prompt, "prompt"), (Access::Allow, "allow")] {
+            let set = PermissionSet {
+                git: state,
+                ..PermissionSet::default()
+            };
+            let encoded = serde_json::to_value(set).expect("encode");
+            assert_eq!(encoded["git"], name);
+            assert_eq!(
+                serde_json::from_value::<PermissionSet>(encoded).expect("decode"),
+                set
+            );
+        }
+        for value in [json!("deny"), json!(true), json!(false), json!("ask")] {
+            let mut stored =
+                json!({"read": true, "write": true, "execute": false, "task_network": false});
+            stored["git"] = value;
+            assert!(serde_json::from_value::<PermissionSet>(stored).is_err());
+        }
+    }
+
+    /// The effective Git state is `deny` whenever `model_tools` is off and is
+    /// the stored state otherwise. It never changes another preference.
+    #[test]
+    fn model_git_needs_model_tools() {
+        for state in Access::ALL {
+            let off = PermissionSet {
+                git: state,
+                ..PermissionSet::default()
+            };
+            assert_eq!(off.model_git(), Access::Deny);
+            let on = PermissionSet {
+                model_tools: true,
+                ..off
+            };
+            assert_eq!(on.model_git(), state);
+            assert_eq!(on.model_web_fetch(), Access::Deny);
+        }
+    }
+
+    /// New registrations ask for Git; the frozen 0129 defaults carry no Git
+    /// preference and equal today's defaults except for it.
+    #[test]
+    fn new_workspace_asks_for_git_and_the_0129_defaults_stay_frozen() {
+        assert_eq!(PermissionSet::new_workspace().git, Access::Prompt);
+        let frozen = PermissionSet::new_workspace_0129();
+        assert_eq!(frozen.git, Access::Deny);
+        assert_eq!(
+            PermissionSet {
+                git: Access::Prompt,
+                ..frozen
+            },
+            PermissionSet::new_workspace()
+        );
+        assert!(
+            serde_json::to_value(frozen)
+                .expect("encode")
+                .get("git")
+                .is_none()
+        );
     }
 
     /// The effective model state is `deny` whenever `model_tools` is off and

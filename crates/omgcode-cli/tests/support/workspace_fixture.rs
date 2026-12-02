@@ -51,6 +51,7 @@ impl Fixture {
                         model_tools: false,
                         host_services: Access::Deny,
                         web_fetch: Access::Deny,
+                        git: Access::Deny,
                         write_tools: WriteToolAccess::default(),
                     },
                     control.revision(),

@@ -1025,8 +1025,7 @@ fn a_plan_route_request_echoing_ten_large_calls_is_sent_when_the_context_budget_
 
 /// The twelve tools the provider accepts: the ten the runtime could advertise
 /// before ADR-0133 (the two read tools, the six file-write tools, the command
-/// tool, and `web_fetch`), `workspace_git_read`, and a stand-in for the
-/// planned Git write tool.
+/// tool, and `web_fetch`), `workspace_git_read`, and `workspace_git_write`.
 fn twelve_tool_definitions() -> Vec<crate::turn::ToolDefinition> {
     let mut definitions = tool_definitions();
     definitions.push(crate::turn::edit_tool_definition());
@@ -1040,10 +1039,7 @@ fn twelve_tool_definitions() -> Vec<crate::turn::ToolDefinition> {
     ));
     definitions.push(crate::turn::web_fetch_tool_definition());
     definitions.push(crate::turn::git_read_tool_definition());
-    definitions.push(crate::turn::ToolDefinition {
-        name: "workspace_git_write",
-        ..crate::turn::git_read_tool_definition()
-    });
+    definitions.push(crate::turn::git_write_tool_definition());
     definitions
 }
 
@@ -1058,6 +1054,7 @@ fn twelve_tool_definitions_build_one_namespace_and_a_thirteenth_is_refused_befor
     assert_eq!(functions.len(), 12);
     assert_eq!(functions[9]["name"], "web_fetch");
     assert_eq!(functions[10]["name"], "workspace_git_read");
+    assert_eq!(functions[11]["name"], "workspace_git_write");
 
     // No server listens here. The token source fails, so a request that passes
     // the tool-count check ends with the token's own error and never connects.

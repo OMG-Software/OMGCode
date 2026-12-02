@@ -7,6 +7,7 @@ mod approvals_cli;
 mod control_cli;
 mod credential_cli;
 mod file_cli;
+mod git_identity_cli;
 mod packages_cli;
 mod run_cli;
 mod skills_cli;
@@ -92,6 +93,12 @@ enum Command {
         #[command(subcommand)]
         action: packages_cli::PackagesCommand,
     },
+    /// Set, clear, or show the commit identity of the model Git tool
+    /// (ADR-0134). It grants nothing.
+    GitIdentity {
+        #[command(subcommand)]
+        action: git_identity_cli::GitIdentityCommand,
+    },
     /// Import, register, enable, inspect, and remove operator-selected skills.
     Skills {
         #[command(subcommand)]
@@ -113,9 +120,10 @@ enum Command {
     /// operators.
     #[command(name = "mcp-relay", hide = true)]
     McpRelay { address: OsString },
-    /// The confined Git reader a model tool starts (ADR-0133). It reads one
-    /// request from standard input and writes one reply to standard output.
-    /// It uses no data root and no settings. Not for operators.
+    /// The confined Git worker a model tool starts (ADR-0133, ADR-0134). It
+    /// reads one read, prepare, or apply request from standard input and
+    /// writes one reply to standard output. It uses no data root and no
+    /// settings. Not for operators.
     #[command(name = "git-worker", hide = true)]
     GitWorker,
 }
@@ -533,6 +541,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
         Command::Run(args) => run_cli::run(args, &data_root(cli.data_dir)?),
         Command::Runs { action } => run_cli::runs(action, &data_root(cli.data_dir)?),
         Command::Packages { action } => packages_cli::run(action, &data_root(cli.data_dir)?),
+        Command::GitIdentity { action } => git_identity_cli::run(action, &data_root(cli.data_dir)?),
         Command::Skills { action } => skills_cli::run(action, &data_root(cli.data_dir)?),
         Command::Approvals { action } => approvals_cli::run(action, &data_root(cli.data_dir)?),
         Command::Actions { action } => actions_cli::run(action, &data_root(cli.data_dir)?),
@@ -550,7 +559,7 @@ fn mcp_relay(address: &std::ffi::OsStr) -> Result<(), CliError> {
         .map_err(|_| CliError::new("relay", "The MCP relay channel failed"))
 }
 
-/// Serve one Git read for the confined worker (ADR-0133). This runs before any
+/// Serve one Git read or write for the confined worker (ADR-0133, ADR-0134). This runs before any
 /// data-root, settings, or logging use; standard output carries only the reply.
 fn git_worker() -> Result<(), CliError> {
     omgcode_core::git_worker::serve(io::stdin().lock(), io::stdout().lock())

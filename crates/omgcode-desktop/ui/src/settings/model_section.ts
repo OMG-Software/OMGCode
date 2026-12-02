@@ -20,6 +20,7 @@ import {
 } from "../providers";
 import { chatDefaultsBlock } from "./chat_section";
 import type { ConnectionDraft, SectionContext } from "./context";
+import { gitIdentityBlock } from "./git_identity";
 import { facts, sectionHead } from "./parts";
 
 export const MODEL_HELP =
@@ -567,6 +568,7 @@ export function renderModel(ctx: SectionContext): HTMLElement[] {
     ...sectionHead("Model", MODEL_HELP),
     activeConnection(ctx),
     chatDefaultsBlock(ctx),
+    gitIdentityBlock(ctx),
     connectionList(ctx),
     addConnection(ctx),
   ];

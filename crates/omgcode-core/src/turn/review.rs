@@ -9,6 +9,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use omgcode_platform::broker::is_missing_entry;
 use serde::Serialize;
@@ -16,6 +17,7 @@ use serde_json::json;
 use thiserror::Error;
 
 use super::git_tool;
+use super::git_write_tool;
 use super::granted_folder;
 use super::{
     PreparedEdit, ReadRequest, TextEdit, ToolArguments, ToolCall, ToolName, artifact,
@@ -29,7 +31,10 @@ use crate::control::{
 use crate::file_audit::FileAuditError;
 use crate::files::FileError;
 use crate::git_read::GitReadRequest;
+use crate::git_worker::{GitWorkerScope, prepare_in_worker};
+use crate::git_write::{GitWriteRequest, Review, StageChange};
 use crate::replacement::CheckpointError;
+use crate::run::{GitReadLease, watch_git_read};
 use crate::web_fetch::FetchUrl;
 
 /// Most distinct file-write requests (edit, multi-edit, create, create
@@ -39,6 +44,11 @@ use crate::web_fetch::FetchUrl;
 /// and writes one audit record per read, so the work and the audit growth are
 /// bounded.
 const MAX_REVIEW_EDIT_CANDIDATES: usize = 8;
+
+/// Most distinct Git-write requests prepared in the confined worker for one
+/// review, newest first. Each preparation can take up to the worker's 30
+/// second deadline, so the work is bounded.
+const MAX_REVIEW_GIT_WRITE_CANDIDATES: usize = 4;
 
 /// One recorded model tool request offered as a candidate for review.
 ///
@@ -129,8 +139,10 @@ pub enum ReviewError {
 /// from another session or workspace can match only by reproducing the digest
 /// of the approval's own session and workspace.
 ///
-/// 1. Only the command, file-write, file-read, and network operations are
-///    reviewable. Others give [`ApprovalReview::NotFound`].
+/// 1. Only the command, file-write, file-read, network, and Git-write
+///    operations are reviewable. Others give [`ApprovalReview::NotFound`].
+///    A Git-write approval is reviewable only with a `git_worker` program,
+///    and gives `NotFound` without one.
 /// 2. The existing settings store is opened once, without retries. A missing
 ///    store or unregistered workspace gives `NotFound`, a busy store gives
 ///    [`ReviewError::Busy`], and a settings revision that differs from the
@@ -155,6 +167,14 @@ pub enum ReviewError {
 ///    path now exists is not a match. A rename candidate also needs its
 ///    destination to be absent now.
 /// 5. If none reproduces the digest, the result is `Stale(NoMatchingRequest)`.
+///
+/// A Git-write candidate is parsed by the dispatcher's parser, then prepared
+/// by the confined `git-worker` program (the process never opens a
+/// model-shaped repository itself) with the settings store released while the
+/// worker runs, and its digest is recomputed from the state the preparation
+/// found. At most four distinct Git-write candidates are prepared, newest
+/// first. A worker that cannot run, or a settings change while it ran, is not
+/// a match.
 ///
 /// The fields of an `Exact` result come from the request that reproduced the
 /// digest, not from the newest candidate and not from re-reading the JSON.
@@ -187,6 +207,7 @@ pub fn review_approval(
     data_directory: &Path,
     approval: &ApprovalStatus,
     candidates: &[ReviewCandidate<'_>],
+    git_worker: Option<&Path>,
 ) -> Result<ApprovalReview, ReviewError> {
     let tools: &[ToolName] = match approval.operation {
         ApprovalOperation::Command => &[ToolName::Command],
@@ -197,7 +218,8 @@ pub fn review_approval(
             ToolName::GitRead,
         ],
         ApprovalOperation::Network => &[ToolName::WebFetch],
-        ApprovalOperation::GitPush => {
+        ApprovalOperation::GitWrite if git_worker.is_some() => &[ToolName::GitWrite],
+        ApprovalOperation::GitPush | ApprovalOperation::GitWrite => {
             return Ok(ApprovalReview::NotFound);
         }
     };
@@ -235,6 +257,9 @@ pub fn review_approval(
             let found = review_web_fetch(&control, approval, relevant);
             drop(control);
             found
+        }
+        ApprovalOperation::GitWrite => {
+            review_git_write(data_directory, control, approval, relevant, git_worker)
         }
         _ => review_file_write(control, approval, relevant)?,
     };
@@ -403,6 +428,184 @@ fn review_web_fetch<'a>(
         }
     }
     None
+}
+
+/// The newest distinct Git-write requests among `candidates`, newest first,
+/// at most [`MAX_REVIEW_GIT_WRITE_CANDIDATES`]. Candidates are compared by
+/// their parsed request, so spellings of one request that differ only in
+/// JSON (key order, spacing, escapes) take one slot and cannot crowd out an
+/// older, different request.
+fn distinct_git_write_requests<'a>(
+    candidates: impl Iterator<Item = &'a ReviewCandidate<'a>>,
+) -> Vec<GitWriteRequest> {
+    let mut requests: Vec<GitWriteRequest> = Vec::new();
+    for candidate in candidates {
+        let Some(call) = parse_candidate(candidate, ToolName::GitWrite) else {
+            continue;
+        };
+        let ToolArguments::GitWrite { request } = call.arguments else {
+            continue;
+        };
+        if requests.contains(&request) {
+            continue;
+        }
+        requests.push(request);
+        if requests.len() == MAX_REVIEW_GIT_WRITE_CANDIDATES {
+            break;
+        }
+    }
+    requests
+}
+
+/// Find the newest Git-write candidate that reproduces the approval's digest
+/// (ADR-0134).
+///
+/// The digest binds the state the write depends on, so each candidate is
+/// prepared in the confined worker, never in this process, which must not
+/// open a repository the model can shape. The settings store is released
+/// before the worker runs, and a lease lets a settings change stop it. At
+/// most [`MAX_REVIEW_GIT_WRITE_CANDIDATES`] distinct candidates are prepared.
+fn review_git_write<'a>(
+    data_directory: &Path,
+    control: ControlStore,
+    approval: &ApprovalStatus,
+    candidates: impl Iterator<Item = &'a ReviewCandidate<'a>>,
+    git_worker: Option<&Path>,
+) -> Option<ReviewedRequest> {
+    let program = git_worker?;
+    let requests = distinct_git_write_requests(candidates);
+    if requests.is_empty() {
+        return None;
+    }
+    let admitted = control.revision();
+    let scope = GitWorkerScope::capture(&control, approval.workspace_id, program).ok()?;
+    let lease = GitReadLease::acquire(&control).ok()?;
+    drop(control);
+    let ((found, unconfirmed), revoked) =
+        watch_git_read(data_directory, admitted, &AtomicBool::new(false), |stop| {
+            let mut unconfirmed = false;
+            for request in requests {
+                if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                match prepare_in_worker(&scope, &request, stop) {
+                    Ok(prepared) => {
+                        let digest = git_write_tool::digest(
+                            approval.session_id,
+                            approval.workspace_id,
+                            &request,
+                            &prepared.expectations,
+                        );
+                        if digest == approval.request_sha256 {
+                            return (Some((request, prepared.review)), unconfirmed);
+                        }
+                    }
+                    Err(crate::git_worker::GitWorkerError::CleanupUnconfirmed) => {
+                        unconfirmed = true;
+                        break;
+                    }
+                    Err(_) => {}
+                }
+            }
+            (None, unconfirmed)
+        });
+    if unconfirmed {
+        // The worker may still run, so settings commands keep reporting it.
+        lease.keep_until_exit();
+    } else {
+        drop(lease);
+    }
+    drop(scope);
+    if revoked {
+        return None;
+    }
+    let (request, review) = found?;
+    Some(ReviewedRequest {
+        tool: ToolName::GitWrite.as_str().to_owned(),
+        fields: git_write_fields(&request, &review),
+        allow_host: None,
+    })
+}
+
+/// The labelled fields of a Git write: the operation, and what the
+/// preparation found. Every value passes through [`display_safe`].
+fn git_write_fields(request: &GitWriteRequest, review: &Review) -> Vec<ReviewField> {
+    let mut fields = vec![single(
+        "Operation",
+        git_write_tool::operation_name(request).to_owned(),
+    )];
+    match review {
+        Review::Stage { paths } => {
+            let lines: Vec<String> = paths
+                .iter()
+                .map(|item| {
+                    let change = match item.change {
+                        StageChange::Added => "added",
+                        StageChange::Modified => "modified",
+                        StageChange::Removed => "removed",
+                        StageChange::Unchanged => "unchanged",
+                    };
+                    let size = item
+                        .size
+                        .map_or_else(String::new, |size| format!(", {size} bytes"));
+                    format!("{} ({change}{size})", display_safe_line(&item.path))
+                })
+                .collect();
+            fields.push(lines_field("Paths", &lines));
+        }
+        Review::Unstage { paths } => {
+            let lines: Vec<String> = paths.iter().map(|path| display_safe_line(path)).collect();
+            fields.push(lines_field("Paths", &lines));
+        }
+        Review::Commit {
+            parent,
+            branch,
+            staged,
+            staged_count,
+            message,
+        } => {
+            fields.push(single("Branch", display_safe_line(branch)));
+            fields.push(single(
+                "Parent",
+                parent
+                    .as_deref()
+                    .map_or_else(|| "none (first commit)".to_owned(), display_safe_line),
+            ));
+            let mut lines: Vec<String> =
+                staged.iter().map(|path| display_safe_line(path)).collect();
+            if *staged_count > staged.len() {
+                lines.push(format!("and {} more", staged_count - staged.len()));
+            }
+            if lines.is_empty() {
+                lines.push("(none)".to_owned());
+            }
+            fields.push(lines_field("Staged paths", &lines));
+            fields.push(ReviewField {
+                label: "Message",
+                value: display_safe(message),
+                multiline: true,
+            });
+        }
+        Review::BranchCreate { branch, target } => {
+            fields.push(single("Branch", display_safe_line(branch)));
+            fields.push(single("Target", display_safe_line(target)));
+        }
+        Review::BranchDelete { branch, tip } => {
+            fields.push(single("Branch", display_safe_line(branch)));
+            fields.push(single("Tip", display_safe_line(tip)));
+        }
+    }
+    fields
+}
+
+/// A multi-line field of lines that are already display-safe single lines.
+/// They are not escaped again, which would double the escapes.
+fn lines_field(label: &'static str, lines: &[String]) -> ReviewField {
+    ReviewField {
+        label,
+        value: lines.join("\n"),
+        multiline: true,
+    }
 }
 
 /// Find the newest file-write candidate that reproduces the approval's digest.
@@ -990,7 +1193,60 @@ fn escape_text(text: &str, keep_newline: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{DisplaySafeStream, display_safe, display_safe_line};
+    use super::{
+        DisplaySafeStream, ReviewCandidate, display_safe, display_safe_line,
+        distinct_git_write_requests,
+    };
+    use crate::git_write::GitWriteRequest;
+
+    fn git_write(arguments: &str) -> ReviewCandidate<'_> {
+        ReviewCandidate {
+            tool: "workspace_git_write",
+            arguments,
+        }
+    }
+
+    #[test]
+    fn spellings_of_one_git_write_take_one_slot_and_cannot_crowd_out_an_older_request() {
+        let candidates = [
+            git_write(r#"{"operation":"stage","paths":["new.txt"]}"#),
+            git_write(r#"{"operation": "stage", "paths": ["new.txt"]}"#),
+            git_write(r#"{"paths":["new.txt"],"operation":"stage"}"#),
+            git_write(r#"{"operation":"stage","paths":["new.txt"]}"#),
+            git_write(r#"{"operation":"stage","paths":["new.txt"] }"#),
+            git_write(r#"{"operation":"stage","paths":["old.txt"]}"#),
+        ];
+        let requests = distinct_git_write_requests(candidates.iter());
+        assert_eq!(
+            requests,
+            vec![
+                GitWriteRequest::Stage {
+                    paths: vec!["new.txt".to_owned()]
+                },
+                GitWriteRequest::Stage {
+                    paths: vec!["old.txt".to_owned()]
+                },
+            ],
+            "newest first, one slot per request"
+        );
+    }
+
+    #[test]
+    fn at_most_four_distinct_git_writes_are_kept_newest_first() {
+        let spellings: Vec<String> = (0..6)
+            .map(|n| format!(r#"{{"operation":"stage","paths":["f{n}.txt"]}}"#))
+            .collect();
+        let candidates: Vec<ReviewCandidate<'_>> =
+            spellings.iter().map(|text| git_write(text)).collect();
+        let requests = distinct_git_write_requests(candidates.iter());
+        assert_eq!(requests.len(), 4);
+        assert_eq!(
+            requests[0],
+            GitWriteRequest::Stage {
+                paths: vec!["f0.txt".to_owned()]
+            }
+        );
+    }
 
     /// Output must hold no control or hidden character except `\n`.
     fn assert_clean(output: &str) {

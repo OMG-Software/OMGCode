@@ -41,6 +41,10 @@ use crate::git_read::{
     GitReadOperation, GitReadRequest, MAX_LOG_LIMIT, MAX_PATH_BYTES, MAX_REVISION_BYTES,
 };
 use crate::git_worker::{GitWorkerError, GitWorkerScope, read_in_worker, worker_offerable};
+use crate::git_write::{
+    GitWriteRequest, MAX_BRANCH_BYTES as MAX_GIT_WRITE_BRANCH_BYTES,
+    MAX_MESSAGE_CHARS as MAX_GIT_WRITE_MESSAGE_CHARS, MAX_PATHS as MAX_GIT_WRITE_PATHS,
+};
 use crate::policy::{
     Access, DecisionReason, PermissionSet, SessionBinding, WorkspaceId, WriteTool,
 };
@@ -63,6 +67,7 @@ use crate::web_fetch::{
 
 mod approval_wait;
 mod git_tool;
+mod git_write_tool;
 mod granted_folder;
 pub use granted_folder::{
     SavedFolders, advertise_folders, folder_schema_bytes, replay_authorized, saved_result_folders,
@@ -89,12 +94,13 @@ pub use review::{
 /// withholds that tool while none is recorded (ADR-0100). Version `0.10.0`
 /// lists only the profiles assigned to the session's workspace and withholds
 /// the tool while none is assigned (ADR-0107). Version `0.11.0` adds
-/// `workspace_git_read` (ADR-0133). A granted folder (ADR-0118) adds
+/// `workspace_git_read` (ADR-0133). Version `0.12.0` adds
+/// `workspace_git_write` (ADR-0134). A granted folder (ADR-0118) adds
 /// an optional `folder` property to the read, list, and six file-write tools
 /// only while the workspace holds one, and does not change the version.
 /// Journals record the version that was advertised; earlier versions replay
 /// unchanged.
-pub const TOOL_SCHEMA_VERSION: &str = "0.11.0";
+pub const TOOL_SCHEMA_VERSION: &str = "0.12.0";
 
 /// Maximum tool calls accepted from one model response.
 pub const MAX_TOOL_CALLS_PER_ROUND: usize = 8;
@@ -121,11 +127,14 @@ pub const MAX_TOTAL_TOOL_BYTES: u64 = 256 * 1024;
 /// Maximum call-identifier bytes accepted from a model response.
 pub const MAX_TOOL_CALL_ID_BYTES: usize = 128;
 /// Maximum argument JSON bytes accepted from a model response for every tool
-/// except the three that carry file text (ADR-0099).
+/// except the three that carry file text and the Git write tool (ADR-0099,
+/// ADR-0134).
 pub const MAX_TOOL_ARGUMENT_BYTES: usize = 4 * 1024;
 /// Maximum argument JSON bytes accepted for `workspace_create_file`,
 /// `workspace_edit_file`, and `workspace_multi_edit_file`, which carry file
-/// text (ADR-0099). The file content limit stays [`MAX_EDIT_FILE_BYTES`].
+/// text (ADR-0099), and for `workspace_git_write`, whose 4,000-character
+/// message and up to 64 paths need more than 4 KiB (ADR-0134). It equals the
+/// session journal's cap, so it cannot be larger. The file content limit stays [`MAX_EDIT_FILE_BYTES`].
 pub const MAX_WRITE_TOOL_ARGUMENT_BYTES: usize = 32 * 1024;
 /// Maximum listing entries requested by a model call.
 pub const MAX_LIST_ENTRIES: usize = 512;
@@ -170,6 +179,8 @@ const DELETE_DIGEST_DOMAIN: &[u8] = b"omgcode-file-delete-v1";
 const WEB_FETCH_DIGEST_DOMAIN: &[u8] = b"omgcode-web-fetch-v1";
 /// Domain tag for Git-read approval digests (ADR-0133).
 const GIT_READ_DIGEST_DOMAIN: &[u8] = b"omgcode-git-read-v1";
+/// Domain tag for Git-write approval digests (ADR-0134).
+const GIT_WRITE_DIGEST_DOMAIN: &[u8] = b"omgcode-git-write-v1";
 /// The least room a Git-read result needs for repository text after its label
 /// and header. A smaller message limit is refused before any approval.
 const MIN_GIT_READ_BODY_BYTES: usize = 1024;
@@ -574,6 +585,55 @@ pub fn git_read_tool_definition() -> ToolDefinition {
     }
 }
 
+/// The Git write tool (ADR-0134). It is advertised only under live
+/// `model_tools`, a `git` state that permits it, and `read` and `write`
+/// states that permit the file tools, when a worker program was supplied and
+/// the workspace can run it. Its approvals follow the `git` state.
+pub fn git_write_tool_definition() -> ToolDefinition {
+    ToolDefinition {
+        name: "workspace_git_write",
+        description: "Change the workspace's Git repository without a shell: stage or \
+                      unstage worktree files, commit the index on the current branch, \
+                      create a branch, or delete a merged branch. There is no switch, \
+                      checkout, reset, or merge. A commit or branch change needs the \
+                      operator's commit identity. Arguments are limited to 32 KiB of \
+                      JSON in all.",
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "operation": {
+                    "type": "string",
+                    "enum": ["stage", "unstage", "commit", "branch_create", "branch_delete"]
+                },
+                "paths": {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": MAX_PATH_BYTES},
+                    "minItems": 1,
+                    "maxItems": MAX_GIT_WRITE_PATHS,
+                    "description": "For stage and unstage: repository-relative, with '/'."
+                },
+                "message": {
+                    "type": "string",
+                    "maxLength": MAX_GIT_WRITE_MESSAGE_CHARS,
+                    "description": "For commit."
+                },
+                "branch": {
+                    "type": "string",
+                    "maxLength": MAX_GIT_WRITE_BRANCH_BYTES,
+                    "description": "For branch_create and branch_delete."
+                },
+                "revision": {
+                    "type": "string",
+                    "maxLength": MAX_REVISION_BYTES,
+                    "description": "For branch_create: start commit; HEAD when omitted."
+                }
+            },
+            "required": ["operation"],
+            "additionalProperties": false
+        }),
+    }
+}
+
 /// The rename tool. It is advertised under the same live preferences as the
 /// edit tool, and every call needs an operator approval (ADR-0055). Its
 /// description names `workspace_create_directory`; `write_tool_definition`
@@ -711,6 +771,8 @@ pub enum ToolName {
     WebFetch,
     /// Read the workspace's Git repository in a confined worker (ADR-0133).
     GitRead,
+    /// Change the workspace's Git repository in a confined worker (ADR-0134).
+    GitWrite,
 }
 
 impl ToolName {
@@ -728,13 +790,14 @@ impl ToolName {
             Self::Command => "workspace_run_command",
             Self::WebFetch => "web_fetch",
             Self::GitRead => "workspace_git_read",
+            Self::GitWrite => "workspace_git_write",
         }
     }
 
     /// The most argument JSON bytes a call to this tool may carry.
     pub const fn max_argument_bytes(self) -> usize {
         match self {
-            Self::CreateFile | Self::EditFile | Self::MultiEditFile => {
+            Self::CreateFile | Self::EditFile | Self::MultiEditFile | Self::GitWrite => {
                 MAX_WRITE_TOOL_ARGUMENT_BYTES
             }
             _ => MAX_TOOL_ARGUMENT_BYTES,
@@ -830,6 +893,12 @@ pub enum ToolArguments {
     GitRead {
         /// The validated request.
         request: GitReadRequest,
+    },
+    /// Change the Git repository. The request already passed
+    /// [`GitWriteRequest::validate`].
+    GitWrite {
+        /// The validated request.
+        request: GitWriteRequest,
     },
 }
 
@@ -1210,6 +1279,7 @@ impl ToolCall {
             }
             ToolName::WebFetch => Self::parse_web_fetch(arguments_object)?,
             ToolName::GitRead => Self::parse_git_read(arguments_object)?,
+            ToolName::GitWrite => Self::parse_git_write(arguments_object)?,
         };
         Ok(Self {
             call_id: call_id.to_owned(),
@@ -1325,6 +1395,23 @@ impl ToolCall {
         Ok(ToolArguments::GitRead { request })
     }
 
+    /// Parse the arguments of a `workspace_git_write` call. Serde rejects an
+    /// unknown operation, a missing or mistyped field, and any field the
+    /// operation does not take; [`GitWriteRequest::validate`] checks every
+    /// count, length, and path, so a malformed call gets the recoverable
+    /// invalid-arguments result and nothing runs (ADR-0099).
+    fn parse_git_write(
+        arguments_object: &serde_json::Map<String, Value>,
+    ) -> Result<ToolArguments, ToolCallError> {
+        let request: GitWriteRequest =
+            serde_json::from_value(Value::Object(arguments_object.clone()))
+                .map_err(|_| ToolCallError::InvalidArguments)?;
+        request
+            .validate()
+            .map_err(|_| ToolCallError::InvalidArguments)?;
+        Ok(ToolArguments::GitWrite { request })
+    }
+
     /// Return the validated workspace-relative path used for dispatch.
     ///
     /// A command or web-fetch call has no workspace path; it returns an empty
@@ -1341,7 +1428,8 @@ impl ToolCall {
             ToolArguments::RenameFile { from, .. } => from,
             ToolArguments::Command { .. }
             | ToolArguments::WebFetch { .. }
-            | ToolArguments::GitRead { .. } => "",
+            | ToolArguments::GitRead { .. }
+            | ToolArguments::GitWrite { .. } => "",
         }
     }
 
@@ -1766,14 +1854,16 @@ impl<'a> TurnRuntime<'a> {
         })
     }
 
-    /// Offer `workspace_git_read` and run its reads in `program`, the
-    /// `omgcode` executable that serves `git-worker` (ADR-0133).
+    /// Offer `workspace_git_read` and `workspace_git_write` and run their
+    /// worker steps in `program`, the `omgcode` executable that serves
+    /// `git-worker` (ADR-0133, ADR-0134).
     ///
-    /// The tool is offered only while live settings allow it: `model_tools`
-    /// on, a `read` state that permits the read tool, and, on Windows, the
-    /// recorded container grants the worker needs. Without a program the tool
-    /// is never offered, and a call to it is answered with
-    /// `git_worker_unavailable`. A program grants nothing.
+    /// The read tool is offered only while live settings allow it:
+    /// `model_tools` on, a `read` state that permits the read tool, and, on
+    /// Windows, the recorded container grants the worker needs. The write tool
+    /// also needs a `git` state and a base `write` state that permit it.
+    /// Without a program neither tool is ever offered, and a call to either
+    /// is answered with `git_worker_unavailable`. A program grants nothing.
     #[must_use]
     pub fn with_git_worker(mut self, program: Option<&'a Path>) -> Self {
         self.git_worker = program;
@@ -1947,6 +2037,11 @@ impl<'a> TurnRuntime<'a> {
             // (ADR-0133).
             if permissions.model_read().permits() && git_offerable {
                 tools.push(git_read_tool_definition());
+            }
+            // The Git write tool also needs its own `git` state and the base
+            // `write` state (ADR-0134); `git_offerable` already needs `read`.
+            if git_write_tool::offerable(permissions, git_offerable) {
+                tools.push(git_write_tool_definition());
             }
         }
         // The runtime owns the exact instruction and tool metadata it sends.
@@ -2537,7 +2632,8 @@ const fn write_tool(arguments: &ToolArguments) -> Option<WriteTool> {
         | ToolArguments::ListDirectory { .. }
         | ToolArguments::Command { .. }
         | ToolArguments::WebFetch { .. }
-        | ToolArguments::GitRead { .. } => None,
+        | ToolArguments::GitRead { .. }
+        | ToolArguments::GitWrite { .. } => None,
     }
 }
 
@@ -2697,6 +2793,7 @@ const fn action_tool_of(name: ToolName) -> ActionTool {
         ToolName::Command => ActionTool::RunCommand,
         ToolName::WebFetch => ActionTool::Network,
         ToolName::GitRead => ActionTool::GitRead,
+        ToolName::GitWrite => ActionTool::GitWrite,
     }
 }
 
@@ -2714,6 +2811,7 @@ const fn action_tool(arguments: &ToolArguments) -> ActionTool {
         ToolArguments::Command { .. } => ActionTool::RunCommand,
         ToolArguments::WebFetch { .. } => ActionTool::Network,
         ToolArguments::GitRead { .. } => ActionTool::GitRead,
+        ToolArguments::GitWrite { .. } => ActionTool::GitWrite,
     }
 }
 
@@ -2749,6 +2847,7 @@ fn path_targets(arguments: &ToolArguments) -> Vec<String> {
             FetchUrl::parse(url).map_or_else(|_| url.clone(), |parsed| parsed.as_str().to_owned()),
         ],
         ToolArguments::GitRead { request } => vec![git_tool::target(request)],
+        ToolArguments::GitWrite { request } => vec![git_write_tool::target(request)],
         ToolArguments::Command { .. } => Vec::new(),
     }
 }
@@ -2954,6 +3053,7 @@ fn known_tool(name: &str) -> Option<ToolName> {
         "workspace_run_command" => ToolName::Command,
         "web_fetch" => ToolName::WebFetch,
         "workspace_git_read" => ToolName::GitRead,
+        "workspace_git_write" => ToolName::GitWrite,
         _ => return None,
     })
 }
@@ -3474,6 +3574,18 @@ impl WorkspaceToolDispatcher<'_> {
             }
             return self.dispatch_git_read(control, call, access, max_result_bytes);
         }
+        if matches!(call.arguments, ToolArguments::GitWrite { .. }) {
+            // The Git write follows the live `git` state, and `read` and the
+            // base `write` state must permit it too (ADR-0134).
+            if let Err(code) = git_write_tool::denial(permissions) {
+                return ToolExecution::denied(
+                    code,
+                    call,
+                    FileError::Denied(DecisionReason::PermissionDisabled),
+                );
+            }
+            return self.dispatch_git_write(control, call, max_result_bytes);
+        }
         if matches!(call.arguments, ToolArguments::Command { .. }) {
             let access = permissions.model_command();
             if !access.permits() {
@@ -3630,9 +3742,9 @@ impl WorkspaceToolDispatcher<'_> {
                 ToolExecution::recoverable("invalid_request", call)
             }
             ToolArguments::Command { .. } => ToolExecution::recoverable("invalid_command", call),
-            ToolArguments::WebFetch { .. } | ToolArguments::GitRead { .. } => {
-                ToolExecution::recoverable("invalid_request", call)
-            }
+            ToolArguments::WebFetch { .. }
+            | ToolArguments::GitRead { .. }
+            | ToolArguments::GitWrite { .. } => ToolExecution::recoverable("invalid_request", call),
         };
         drop(control);
         match action {
@@ -4429,6 +4541,20 @@ impl WorkspaceToolDispatcher<'_> {
             })
         };
         if let Some(approved) = matching(ApprovalState::Approved) {
+            // A cancelled turn must not spend an approval: the record stays
+            // for a later turn.
+            if self.cancel.is_cancelled() {
+                return WriteGate::Respond(ToolExecution {
+                    outcome: ToolOutcome::Failed,
+                    code: Some("cancelled"),
+                    text: labelled_error(call, "cancelled"),
+                    terminal: Some(TerminalToolError::Cancelled),
+                    approval_id: None,
+                    waited: Duration::ZERO,
+                    operation_id: None,
+                    audited: false,
+                });
+            }
             let approval = ApprovalBinding {
                 session_id: self.session_id,
                 workspace_id: self.workspace_id,

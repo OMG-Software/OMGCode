@@ -144,6 +144,7 @@ fn permissions_with_web_fetch(
             "task_network": "deny",
             "host_services": "deny",
             "web_fetch": web_fetch,
+            "git": "deny",
             "write_tools": {
                 "edit": "allow",
                 "multi_edit": "allow",
@@ -353,6 +354,7 @@ fn registering_starts_at_the_root_and_uses_the_default_preferences() {
             workspace.task_network,
             workspace.host_services,
             workspace.web_fetch,
+            workspace.git,
         ],
         [
             defaults.read,
@@ -361,6 +363,7 @@ fn registering_starts_at_the_root_and_uses_the_default_preferences() {
             defaults.task_network,
             defaults.host_services,
             defaults.web_fetch,
+            defaults.git,
         ]
     );
     assert_eq!(workspace.write_tools, defaults.write_tools);
@@ -380,6 +383,7 @@ fn registering_starts_at_the_root_and_uses_the_default_preferences() {
         "Host services: Ask",
         "Task network: Ask",
         "Web fetch: Allow",
+        "Git: Ask",
         "Model tools: On",
     ] {
         assert!(
@@ -501,6 +505,97 @@ fn turning_a_preference_on_applies_without_a_dialog() {
 
     assert_eq!(overview.revision, start + 1);
     assert_eq!(overview.workspaces[0].execute, Access::Prompt);
+}
+
+/// `git` is an explicit wire flag: a desktop permission change sets it with no
+/// dialog, and no other preference moves with it (ADR-0134).
+#[test]
+fn the_git_preference_is_set_from_the_wire_without_a_dialog() {
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("project", read_tools());
+    let start = current_revision(&fixture.data);
+    let mut request = permissions(workspace.id, start, [true, true, true, false]);
+    request.permissions.git = Access::Prompt;
+
+    let overview = service(&fixture.data)
+        .settings_set_permissions(request)
+        .expect("git set");
+
+    let listed = &overview.workspaces[0];
+    assert_eq!(listed.git, Access::Prompt);
+    assert_eq!(listed.web_fetch, Access::Deny);
+    let store = ControlStore::open_existing(&fixture.data)
+        .expect("open")
+        .expect("store exists");
+    assert_eq!(
+        store
+            .registered_workspace(workspace.id)
+            .expect("workspace")
+            .permissions()
+            .git,
+        Access::Prompt
+    );
+}
+
+/// The commit identity is set and cleared with no dialog, appears in the
+/// overview, and is validated by core (ADR-0134).
+#[test]
+fn the_git_identity_is_saved_cleared_and_validated_without_a_dialog() {
+    let fixture = Fixture::new();
+    let service = service(&fixture.data);
+    let start = current_revision(&fixture.data);
+    assert!(
+        service
+            .settings_overview()
+            .expect("overview")
+            .git_identity
+            .is_none()
+    );
+
+    let overview = service
+        .settings_set_git_identity(wire(json!({
+            "revision": start,
+            "name": "Ada Lovelace",
+            "email": "ada@example.com",
+        })))
+        .expect("identity saved");
+    assert_eq!(overview.revision, start + 1);
+    let shown = overview.git_identity.expect("identity shown");
+    assert_eq!(
+        (shown.name.as_str(), shown.email.as_str()),
+        ("Ada Lovelace", "ada@example.com")
+    );
+
+    for (name, email) in [
+        ("", "ada@example.com"),
+        ("Ada <x>", "ada@example.com"),
+        ("Ada", "a>"),
+    ] {
+        let refused = service.settings_set_git_identity(wire(json!({
+            "revision": start + 1,
+            "name": name,
+            "email": email,
+        })));
+        assert_eq!(code(refused), "control");
+    }
+    assert_eq!(current_revision(&fixture.data), start + 1);
+    assert_eq!(
+        code(service.settings_set_git_identity(wire(json!({
+            "revision": start,
+            "name": "Ada",
+            "email": "ada@example.com",
+        })))),
+        "stale_revision"
+    );
+
+    let cleared = service
+        .settings_clear_git_identity(revision(start + 1))
+        .expect("identity cleared");
+    assert!(cleared.git_identity.is_none());
+    assert_eq!(
+        code(service.settings_clear_git_identity(revision(start + 2))),
+        "control"
+    );
 }
 
 #[test]

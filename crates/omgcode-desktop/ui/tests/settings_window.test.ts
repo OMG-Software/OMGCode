@@ -75,6 +75,7 @@ function workspace(overrides: Partial<WorkspaceSettingsView> = {}): WorkspaceSet
     task_network: "deny",
     host_services: "deny",
     web_fetch: "deny",
+    git: "deny",
     web_fetch_hosts: [],
     granted_folders: [],
     profiles: [],
@@ -150,6 +151,7 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
       },
     ],
     chat: chatDefaultsView(),
+    git_identity: null,
     scope: null,
     ...overrides,
   };
@@ -320,7 +322,7 @@ describe("settings window", () => {
     // No control takes a typed path: folders come only from the system dialog. The only typed
     // values are a new connection name, a loopback URL (ADR-0064), the write-only API key of an
     // Ollama Cloud connection (ADR-0071), the chat budgets as numbers, and the global and
-    // workspace custom instructions (ADR-0080), a web host pattern (a name, never a path), and in Advanced a profile name, root and PATH counts,
+    // workspace custom instructions (ADR-0080), the Git commit name and email (ADR-0134), a web host pattern (a name, never a path), and in Advanced a profile name, root and PATH counts,
     // variables and origins (ADR-0088).
     const typed: Array<string | null> = [];
     for (const section of ["Workspaces", "Model", "Advanced"]) {
@@ -347,6 +349,8 @@ describe("settings window", () => {
       "chat-max-tool-calls",
       "chat-turn-timeout-seconds",
       "global-instructions",
+      "git-identity-name",
+      "git-identity-email",
       "New connection name",
       "New connection endpoint",
       "API key",
@@ -386,6 +390,7 @@ describe("settings window", () => {
     expect(PERMISSION_LABELS.map(([, label]) => stateOf(label))).toEqual([
       "allow",
       "prompt",
+      "deny",
       "deny",
       "deny",
       "deny",
@@ -474,6 +479,7 @@ describe("settings window", () => {
         task_network: "deny",
         host_services: "deny",
         web_fetch: "deny",
+        git: "deny",
         write_tools: ALL_TOOLS,
       },
     });
@@ -502,6 +508,7 @@ describe("settings window", () => {
         task_network: "deny",
         host_services: "deny",
         web_fetch: "deny",
+        git: "deny",
         write_tools: { ...ALL_TOOLS, delete: "deny" },
       },
     });

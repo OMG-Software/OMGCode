@@ -167,7 +167,7 @@ impl Fixture {
         recorded: &[RecordedToolRequest],
     ) -> Result<ApprovalReview, ReviewError> {
         let candidates = candidates(recorded);
-        review_approval(&self.data, approval, &candidates)
+        review_approval(&self.data, approval, &candidates, None)
     }
 
     fn audit_reads(&self) -> usize {
@@ -585,7 +585,7 @@ fn a_missing_settings_store_is_not_found() {
         arguments: r#"{"profile":"system","program":"echo"}"#,
     };
     assert_eq!(
-        review_approval(empty.path(), &approval, &[candidate]).expect("review"),
+        review_approval(empty.path(), &approval, &[candidate], None).expect("review"),
         ApprovalReview::NotFound
     );
     assert!(

@@ -966,7 +966,9 @@ through `spawn_confined_streaming` with:
   --revision <n>`. The workspace grant is read-write, so the sandbox does not
   make the workspace read-only there; the worker's code never writes.
 
-The host writes one JSON request of at most 8 KiB to the worker's standard
+The host writes one JSON request of at most 512 KiB (wire version 2; a read
+request is a few hundred bytes, and the limit exists for the write requests of
+[Git write worker](#git-write-worker)) to the worker's standard
 input and reads one bounded JSON reply from its standard output. Both reject
 unknown fields. The reply is untrusted: the host parses it strictly and cleans
 its text again. A worker that exits badly, times out, or is cancelled is
@@ -992,6 +994,56 @@ symbolic link planted at `.git/objects/<xx>` and `.git/refs/heads/<dir>` that
 led to another repository, an in-process read leaked that repository's commit
 and the confined worker did not. Untested: the worker's mid-run cancel,
 deadline, and resource-limit kill paths.
+
+### Git write worker
+
+The model's `workspace_git_write` tool
+([ADR-0134](adr/0134-write-git-changes-for-the-model-behind-a-git-preference.md);
+[tool contract](workspace-permissions.md#model-git-write-tool-adr-0134))
+changes the repository in the same hidden `omgcode git-worker`, started the
+same way. Each call runs it twice: a `prepare` run that reads and writes
+nothing, and an `apply` run that writes. Both use the spawn, limits, lease,
+revocation watcher, and `settings_changed` answer of the Git worker above,
+with these differences:
+
+- **Writable roots.** A write run names exactly two writable folders, the
+  repository's Git folder and its common folder. Core's layout checks prove
+  both lie inside the workspace before the spawn; one that does not is
+  refused. On Linux Landlock leaves the worktree read-only, so the worker
+  cannot change a worktree file. On Windows the workspace's AppContainer
+  already holds a read-write grant on the workspace from registration
+  ([ADR-0107](adr/0107-assign-toolchain-profiles-to-workspaces-and-grant-on-assignment.md)),
+  and both folders lie inside it, so a write run needs no new grant and the
+  sandbox does not stop the worker writing elsewhere in the workspace. The
+  worker's code writes only the Git folders.
+- **Both steps share one sandbox.** `prepare` is given the same writable
+  folders as `apply`, so the two differ only in what the worker is asked to do.
+- **Bounded input instead of a disk limit.** No disk limit is set. A write
+  run's growth is bounded by its input: 64 paths, 32 MiB per staged file and
+  128 MiB in all, and a commit message of 4,000 characters. The request limit
+  is 512 KiB because a 64-path `apply` carries each path twice, once in the
+  request and once in its expectations.
+- **Locks.** Writes use `gix`'s lock files and renames. A held lock fails the
+  call with `git_locked`; nothing waits. A run stopped mid-write leaves either
+  the old or the new index or reference file, and the kill skips the removal
+  of a lock it held, so the lock stays until the operator removes it. A stage that failed after
+  writing a blob may leave an unreferenced object, which Git's own garbage
+  collection removes.
+- **Identity.** Core passes the application's commit identity in the `apply`
+  request and the worker checks it again. The worker reads no Git
+  configuration for it, and from the repository's `config` it reads only five
+  plain values (`core.autocrlf`, `core.eol`, `core.filemode`,
+  `core.symlinks`, `core.ignorecase`).
+- **Identical availability.** The tool is offered only where the read tool's
+  worker is available: a worker program, a delegated cgroup v2 on Linux, and
+  on Windows a read-execute grant on the program's folder.
+
+An `apply` that was stopped by a timeout, a cancellation, a settings change, or
+an unconfirmed cleanup is recorded `uncertain` and the model is told to read the
+repository before it retries. One that failed before its worker process
+started, including every refusal the confined runner reports as starting
+nothing, is `failed`. Not yet observed: a write run stopped mid-run by
+a settings change.
 
 ### Claude Code connection process
 

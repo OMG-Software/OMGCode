@@ -319,6 +319,7 @@ const fn tool_name(tool: ActionTool) -> &'static str {
         ActionTool::RunCommand => "run_command",
         ActionTool::Network => "network",
         ActionTool::GitRead => "git_read",
+        ActionTool::GitWrite => "git_write",
         ActionTool::Unrecognized => "unrecognized",
     }
 }

@@ -163,6 +163,7 @@ fn workspace_commands_persist_cas_permissions_policy_and_audit_results() {
             "host_services": "prompt",
             "web_fetch": "allow",
             "web_fetch_hosts": [],
+            "git": "prompt",
             "write_tools": {
                 "edit": "allow",
                 "multi_edit": "allow",
@@ -1605,4 +1606,173 @@ fn unregister_revokes_the_workspace_grants_first() {
     assert_eq!(removed["snapshot"]["revision"], 4);
     assert_eq!(removed["snapshot"]["workspaces"], json!([]));
     assert!(removed["snapshot"].get("container_grants").is_none());
+}
+
+/// The Git preference is set by `--git`, shown in the permissions output, and
+/// refuses the legacy boolean words (ADR-0134).
+#[test]
+fn the_git_preference_is_revisioned_and_takes_only_the_three_state_words() {
+    let temporary = TempDir::new().expect("temporary directory");
+    let data_root = temporary.path().join("application-data");
+    let development_root = temporary.path().join("development");
+    let workspace = development_root.join("project");
+    fs::create_dir_all(&workspace).expect("workspace folder");
+    let revision = set_root(&data_root, &development_root)["revision"]
+        .as_u64()
+        .expect("revision");
+    let id = register(&data_root, &workspace, revision);
+
+    for word in ["true", "false", "ask", "Allow", ""] {
+        let refused = run_cli(
+            &data_root,
+            &[
+                "workspace",
+                "permissions",
+                &id,
+                "--revision",
+                "2",
+                "--git",
+                word,
+            ],
+        );
+        assert!(!refused.status.success(), "{word:?} must be refused");
+    }
+    let set = run_cli(
+        &data_root,
+        &[
+            "workspace",
+            "permissions",
+            &id,
+            "--revision",
+            "2",
+            "--git",
+            "deny",
+        ],
+    );
+    assert_success(&set);
+    let set = json_output(&set);
+    assert_eq!(set["revision"], 3);
+    assert_eq!(set["workspaces"][0]["permissions"]["git"], "deny");
+    assert_eq!(set["workspaces"][0]["permissions"]["web_fetch"], "allow");
+    // The web-fetch listing describes only web fetch.
+    let listed = run_cli(&data_root, &["workspace", "web-host-list", &id]);
+    assert_success(&listed);
+    assert!(json_output(&listed).get("git").is_none());
+}
+
+/// The commit identity is set, shown, replaced, validated, and cleared, each
+/// change at an expected revision (ADR-0134).
+#[test]
+fn the_git_identity_is_set_shown_validated_and_cleared() {
+    let temporary = TempDir::new().expect("temporary directory");
+    let data_root = temporary.path().join("application-data");
+
+    // Nothing is recorded before the store exists.
+    let shown = run_cli(&data_root, &["git-identity", "show"]);
+    assert_success(&shown);
+    assert_eq!(json_output(&shown)["git_identity"], Value::Null);
+    let cleared = run_cli(&data_root, &["git-identity", "clear", "--revision", "0"]);
+    assert_error_code(&cleared, "control");
+
+    let set = run_cli(
+        &data_root,
+        &[
+            "git-identity",
+            "set",
+            "--name",
+            "Ada Lovelace",
+            "--email",
+            "ada@example.com",
+            "--revision",
+            "0",
+        ],
+    );
+    assert_success(&set);
+    let set = json_output(&set);
+    assert_eq!(
+        set["git_identity"],
+        json!({"name": "Ada Lovelace", "email": "ada@example.com"})
+    );
+    let revision = set["revision"].as_u64().expect("revision");
+
+    let shown = run_cli(&data_root, &["git-identity", "show"]);
+    assert_success(&shown);
+    assert_eq!(
+        json_output(&shown)["git_identity"]["email"],
+        "ada@example.com"
+    );
+
+    // A stale explicit revision is refused; the current one replaces it.
+    let stale = run_cli(
+        &data_root,
+        &[
+            "git-identity",
+            "set",
+            "--name",
+            "Grace",
+            "--email",
+            "grace@example.com",
+            "--revision",
+            "0",
+        ],
+    );
+    assert_control_error(&stale);
+    let replaced = run_cli(
+        &data_root,
+        &[
+            "git-identity",
+            "set",
+            "--name",
+            "Grace Hopper",
+            "--email",
+            "grace@example.com",
+            "--revision",
+            &revision.to_string(),
+        ],
+    );
+    assert_success(&replaced);
+    let revision = json_output(&replaced)["revision"]
+        .as_u64()
+        .expect("revision")
+        .to_string();
+
+    for (name, email) in [
+        ("", "ada@example.com"),
+        ("Ada <x>", "ada@example.com"),
+        ("Ada", "ab"),
+        ("Ada", "a@b>"),
+        (" Ada", "ada@example.com"),
+        ("Ada", "ada@example.com "),
+    ] {
+        let refused = run_cli(
+            &data_root,
+            &[
+                "git-identity",
+                "set",
+                "--name",
+                name,
+                "--email",
+                email,
+                "--revision",
+                &revision,
+            ],
+        );
+        assert_control_error(&refused);
+    }
+    let shown = run_cli(&data_root, &["git-identity", "show"]);
+    assert_eq!(json_output(&shown)["git_identity"]["name"], "Grace Hopper");
+
+    let cleared = run_cli(
+        &data_root,
+        &["git-identity", "clear", "--revision", &revision],
+    );
+    assert_success(&cleared);
+    let cleared = json_output(&cleared);
+    assert_eq!(cleared["git_identity"], Value::Null);
+    let revision = cleared["revision"].as_u64().expect("revision").to_string();
+    let again = run_cli(
+        &data_root,
+        &["git-identity", "clear", "--revision", &revision],
+    );
+    assert_control_error(&again);
 }

@@ -167,7 +167,9 @@ pub(super) fn failure(
     error: &GitWorkerError,
     token_cancelled: bool,
 ) -> ToolExecution {
+    let error = error.reason();
     let code = match error {
+        GitWorkerError::NotStarted(_) => "git_worker_unavailable",
         GitWorkerError::NoProgram
         | GitWorkerError::NotGranted
         | GitWorkerError::Unavailable(_)
@@ -175,6 +177,7 @@ pub(super) fn failure(
         | GitWorkerError::CleanupUnconfirmed => "git_worker_unavailable",
         GitWorkerError::TimedOut => "git_worker_timed_out",
         GitWorkerError::Cancelled => "cancelled",
+        GitWorkerError::Write(error) => error.code(),
         GitWorkerError::Read { kind, .. } => match kind {
             GitWorkerErrorKind::NotRepository => "git_not_repository",
             GitWorkerErrorKind::Refused => "git_refused",

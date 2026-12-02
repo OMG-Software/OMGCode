@@ -1292,7 +1292,9 @@ struct ToolRequestedPayload {
 pub enum ToolOutcome {
     /// The broker completed the operation and the result is available.
     Succeeded,
-    /// The request failed without an unresolved mutation.
+    /// The request failed. A failed call that also ended the turn may have
+    /// changed something first; the model action journal records that call
+    /// as `uncertain` (ADR-0063, ADR-0134).
     Failed,
     /// Current policy or native checks denied the operation.
     Denied,

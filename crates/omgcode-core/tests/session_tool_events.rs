@@ -640,7 +640,7 @@ fn a_manifest_lists_twelve_tool_names_and_refuses_thirteen() {
         base_url: "http://127.0.0.1:1234/v1".into(),
         context_tokens: 32_000,
         max_output_tokens: 2_000,
-        tool_schema_version: Some("0.11.0".into()),
+        tool_schema_version: Some("0.12.0".into()),
         tools: Some((0..count).map(|index| format!("tool_{index}")).collect()),
         skills: Vec::new(),
         reasoning_effort: None,

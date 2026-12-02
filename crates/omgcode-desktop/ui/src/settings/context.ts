@@ -64,6 +64,10 @@ export interface Actions {
   signOutChatGpt(name: string): Change;
   /** Saves the chat budgets and the global custom instructions (ADR-0080). */
   saveChatDefaults(defaults: ChatBudgets): Change;
+  /** Records the Git commit identity (ADR-0134). It grants nothing, so no confirmation. */
+  setGitIdentity(name: string, email: string): Change;
+  /** Removes the Git commit identity. */
+  clearGitIdentity(): Change;
   /** Replaces one workspace's custom instructions; empty text removes them. */
   setWorkspaceInstructions(workspaceId: string, instructions: string): Change;
   /** Opens Rust's system folder dialog and imports the chosen skill folder, disabled (ADR-0082). */
@@ -154,6 +158,8 @@ export interface ViewState {
   connectionDraft: ConnectionDraft;
   /** Typed but unsaved chat defaults, or `null` to show the saved ones (ADR-0080). */
   chatDraft: ChatDraft | null;
+  /** Typed but unsaved Git identity, or `null` to show the saved one (ADR-0134). */
+  gitIdentityDraft: { name: string; email: string } | null;
   /** Typed but unsaved workspace instructions, by workspace identifier. */
   instructionDrafts: Map<string, string>;
   /** Typed but unadded web host patterns, by workspace identifier. */

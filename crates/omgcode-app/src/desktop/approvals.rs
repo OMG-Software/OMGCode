@@ -165,8 +165,15 @@ impl DesktopService {
                 .collect()
         };
         // No service lock and no control store is held; core opens its own.
-        let review = review_approval(&inner.data_root, &status, &candidates)
-            .map_err(|error| DesktopError::from_review(&error))?;
+        // A Git write is prepared in the same confined worker program that
+        // a turn uses (ADR-0134); this process never opens the repository.
+        let review = review_approval(
+            &inner.data_root,
+            &status,
+            &candidates,
+            inner.claude_code.relay.as_deref(),
+        )
+        .map_err(|error| DesktopError::from_review(&error))?;
         match review {
             ApprovalReview::Exact(reviewed) => {
                 let (allow_host, offered) = allow_host_view(reviewed.allow_host);

@@ -1,10 +1,14 @@
 //! The one request and one reply a Git worker exchanges with its host
-//! (ADR-0133, decision 4).
+//! (ADR-0133, decision 4; ADR-0134, decision 5).
 //!
 //! Both are single JSON documents with `deny_unknown_fields` and a version.
 //! The host trusts nothing in the reply: the worker reads untrusted
 //! repository data and may have been compromised by it, so the host bounds
 //! the reply, parses it strictly, and re-checks every text it passes on.
+//!
+//! Version 2 adds the write requests. A request carries one action: a read,
+//! the preparation of a write, or the application of a prepared write with
+//! its expectations and, for an operation that signs, the commit identity.
 
 use std::io::Read;
 use std::path::Path;
@@ -12,20 +16,38 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::git_read::{GitReadError, GitReadOperation, GitReadOutput, GitReadRequest};
+use crate::git_write::{
+    Applied, Expectations, GitIdentity, GitWriteError, GitWriteRequest, MAX_BRANCH_BYTES,
+    MAX_PATHS, MAX_REVIEW_NAME_BYTES, MAX_REVIEW_PATHS, Prepared, Review,
+};
 use crate::turn::MAX_READ_BYTES;
 
 use super::GitWorkerError;
 
 /// The protocol version both sides speak.
-pub(super) const WIRE_VERSION: u32 = 1;
+pub(super) const WIRE_VERSION: u32 = 2;
 /// The largest request, in bytes.
-pub const MAX_REQUEST_BYTES: usize = 8 * 1024;
+///
+/// A read request is a few hundred bytes. The limit is for a write: an apply
+/// of 64 paths of 1,024 bytes carries each path twice, once in the request
+/// and once in its expectations, and a quote in a path doubles its encoding,
+/// so about 290 KiB at worst, plus a message of at most 4,000 characters.
+pub const MAX_REQUEST_BYTES: usize = 512 * 1024;
+/// The reply text limit a write request names. The reply's own cap follows
+/// from it ([`reply_cap`]).
+pub(super) const WRITE_REPLY_BYTES: usize = 64 * 1024;
 /// Room in a reply for its field names, beyond the escaped text.
 const REPLY_OVERHEAD_BYTES: usize = 1024;
 /// The most bytes JSON escaping makes of one byte of text (`\u00XX`).
 const ESCAPE_FACTOR: usize = 6;
 /// The longest error message the host keeps, in bytes.
 const MAX_MESSAGE_BYTES: usize = 256;
+/// The longest reference name a write reply may carry, in bytes.
+const MAX_REFERENCE_BYTES: usize = MAX_BRANCH_BYTES + "refs/heads/".len();
+/// The longest path a write reply may carry, in bytes.
+const MAX_REPLY_PATH_BYTES: usize = 1024;
+/// The length of a SHA-1 object id in hexadecimal.
+const ID_HEX_BYTES: usize = 40;
 
 /// The operation, spelled as the tool spells it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -62,15 +84,10 @@ impl From<WireOperation> for GitReadOperation {
     }
 }
 
-/// What the host asks the worker to read.
+/// A read, spelled as the tool spells it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct WireRequest {
-    pub(super) version: u32,
-    /// The absolute worktree folder, as UTF-8.
-    pub(super) worktree: String,
-    /// The absolute folder that every file the read touches must lie in.
-    pub(super) boundary: String,
+pub(super) struct WireRead {
     pub(super) operation: WireOperation,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) revision: Option<String>,
@@ -80,53 +97,148 @@ pub(super) struct WireRequest {
     pub(super) staged: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) limit: Option<u32>,
+}
+
+/// A prepared write to apply.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WireApply {
+    pub(super) request: GitWriteRequest,
+    pub(super) expectations: Expectations,
+    /// The identity that signs a commit, a branch creation, or a branch
+    /// deletion; unset for stage and unstage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) identity: Option<GitIdentity>,
+}
+
+/// What the host asks the worker to do.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum WireAction {
+    /// Read the repository.
+    Read(WireRead),
+    /// Read what a write depends on; nothing is written.
+    Prepare(GitWriteRequest),
+    /// Check the expectations again, then write.
+    Apply(WireApply),
+}
+
+/// What the host asks the worker to do, and where.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WireRequest {
+    pub(super) version: u32,
+    /// The absolute worktree folder, as UTF-8.
+    pub(super) worktree: String,
+    /// The absolute folder that every file the call touches must lie in.
+    pub(super) boundary: String,
+    pub(super) action: WireAction,
+    /// The text limit of a read, or [`WRITE_REPLY_BYTES`] for a write.
     pub(super) max_bytes: usize,
 }
 
+fn folder_text(path: &Path) -> Result<String, GitWorkerError> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or(GitWorkerError::Failed("a folder name is not valid UTF-8"))
+}
+
 impl WireRequest {
-    /// Build a request. The folders must be valid UTF-8.
+    fn with(
+        worktree: &Path,
+        boundary: &Path,
+        action: WireAction,
+        max_bytes: usize,
+    ) -> Result<Self, GitWorkerError> {
+        Ok(Self {
+            version: WIRE_VERSION,
+            worktree: folder_text(worktree)?,
+            boundary: folder_text(boundary)?,
+            action,
+            max_bytes,
+        })
+    }
+
+    /// Build a read request. The folders must be valid UTF-8.
     pub(super) fn new(
         worktree: &Path,
         boundary: &Path,
         request: &GitReadRequest,
         max_bytes: usize,
     ) -> Result<Self, GitWorkerError> {
-        let text = |path: &Path| {
-            path.to_str()
-                .map(str::to_owned)
-                .ok_or(GitWorkerError::Failed("a folder name is not valid UTF-8"))
-        };
-        Ok(Self {
-            version: WIRE_VERSION,
-            worktree: text(worktree)?,
-            boundary: text(boundary)?,
-            operation: request.operation.into(),
-            revision: request.revision.clone(),
-            path: request.path.clone(),
-            staged: request.staged,
-            limit: request.limit,
+        Self::with(
+            worktree,
+            boundary,
+            WireAction::Read(WireRead {
+                operation: request.operation.into(),
+                revision: request.revision.clone(),
+                path: request.path.clone(),
+                staged: request.staged,
+                limit: request.limit,
+            }),
             max_bytes,
-        })
+        )
     }
 
-    /// The read this request asks for.
-    pub(super) fn read_request(&self) -> GitReadRequest {
-        GitReadRequest {
-            operation: self.operation.into(),
-            revision: self.revision.clone(),
-            path: self.path.clone(),
-            staged: self.staged,
-            limit: self.limit,
+    /// Build the request that prepares a write.
+    pub(super) fn prepare(
+        worktree: &Path,
+        boundary: &Path,
+        request: &GitWriteRequest,
+    ) -> Result<Self, GitWorkerError> {
+        Self::with(
+            worktree,
+            boundary,
+            WireAction::Prepare(request.clone()),
+            WRITE_REPLY_BYTES,
+        )
+    }
+
+    /// Build the request that applies a prepared write.
+    pub(super) fn apply(
+        worktree: &Path,
+        boundary: &Path,
+        request: &GitWriteRequest,
+        expectations: &Expectations,
+        identity: Option<&GitIdentity>,
+    ) -> Result<Self, GitWorkerError> {
+        Self::with(
+            worktree,
+            boundary,
+            WireAction::Apply(WireApply {
+                request: request.clone(),
+                expectations: expectations.clone(),
+                identity: identity.cloned(),
+            }),
+            WRITE_REPLY_BYTES,
+        )
+    }
+
+    /// The read this request asks for; `None` for a write.
+    pub(super) fn read_request(&self) -> Option<GitReadRequest> {
+        match &self.action {
+            WireAction::Read(read) => Some(GitReadRequest {
+                operation: read.operation.into(),
+                revision: read.revision.clone(),
+                path: read.path.clone(),
+                staged: read.staged,
+                limit: read.limit,
+            }),
+            WireAction::Prepare(_) | WireAction::Apply(_) => None,
         }
     }
 
-    /// Check what the reader does not: the version, the byte limit, and that
-    /// both folders are absolute.
+    /// Check what the readers and the engine do not: the version, the byte
+    /// limit, and that both folders are absolute.
     pub(super) fn check(&self) -> Result<(), &'static str> {
         if self.version != WIRE_VERSION {
             return Err("unsupported protocol version");
         }
-        if !(1..=MAX_READ_BYTES).contains(&self.max_bytes) {
+        let limit_ok = match self.action {
+            WireAction::Read(_) => (1..=MAX_READ_BYTES).contains(&self.max_bytes),
+            WireAction::Prepare(_) | WireAction::Apply(_) => self.max_bytes == WRITE_REPLY_BYTES,
+        };
+        if !limit_ok {
             return Err("the byte limit is out of range");
         }
         if !Path::new(&self.worktree).is_absolute() || !Path::new(&self.boundary).is_absolute() {
@@ -209,12 +321,17 @@ pub(super) struct WireError {
     pub(super) message: String,
 }
 
-/// The worker's answer: `{"ok":{..}}` or `{"error":{..}}`.
+/// The worker's answer: `{"ok":{..}}` or `{"error":{..}}` for a read or a
+/// request it could not use, and `prepared`, `applied`, or `write_error` for
+/// a write. A write error is a code only; the host supplies the message.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum WireReply {
     Ok(WireOk),
     Error(WireError),
+    Prepared(Prepared),
+    Applied(Applied),
+    WriteError(GitWriteError),
 }
 
 /// The most bytes a reply for `max_bytes` of text may have.
@@ -236,6 +353,22 @@ impl WireReply {
                 let (kind, message) = GitWorkerErrorKind::of(error);
                 Self::Error(WireError { kind, message })
             }
+        }
+    }
+
+    /// The reply for a prepared write.
+    pub(super) fn of_prepare(result: Result<Prepared, GitWriteError>) -> Self {
+        match result {
+            Ok(prepared) => Self::Prepared(prepared),
+            Err(error) => Self::WriteError(error),
+        }
+    }
+
+    /// The reply for an applied write.
+    pub(super) fn of_apply(result: Result<Applied, GitWriteError>) -> Self {
+        match result {
+            Ok(applied) => Self::Applied(applied),
+            Err(error) => Self::WriteError(error),
         }
     }
 
@@ -263,7 +396,9 @@ impl WireReply {
     /// replaced, so a worker that misbehaves cannot hand the model a terminal
     /// escape. Each replacement can grow the text, so the bounds apply to the
     /// cleaned strings: text longer than `max_bytes` once cleaned is refused,
-    /// and an error message is cleaned and then cut to a short bound.
+    /// and an error message is cleaned and then cut to a short bound. A
+    /// prepared or applied write must have the shape the engine produces:
+    /// object ids of 40 hexadecimal digits, bounded lists and names.
     pub(super) fn decode(bytes: &[u8], max_bytes: usize) -> Result<Self, GitWorkerError> {
         if reply_cap(max_bytes).is_none_or(|cap| bytes.len() > cap) {
             return Err(GitWorkerError::Failed("the worker's reply is too large"));
@@ -288,7 +423,129 @@ impl WireReply {
                 error.message = cut(&cleaned, MAX_MESSAGE_BYTES);
                 Self::Error(error)
             }
+            Self::Prepared(mut prepared) => {
+                if !tidy_prepared(&mut prepared) {
+                    return Err(GitWorkerError::Failed("the worker's reply is malformed"));
+                }
+                Self::Prepared(prepared)
+            }
+            Self::Applied(applied) => {
+                if !valid_applied(&applied) {
+                    return Err(GitWorkerError::Failed("the worker's reply is malformed"));
+                }
+                Self::Applied(applied)
+            }
+            Self::WriteError(error) => Self::WriteError(error),
         })
+    }
+}
+
+/// Whether `text` is an object id as the engine writes one.
+fn valid_id(text: &str) -> bool {
+    text.len() == ID_HEX_BYTES
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn valid_optional_id(text: Option<&String>) -> bool {
+    text.is_none_or(|text| valid_id(text))
+}
+
+fn valid_entry(entry: &crate::git_write::EntryState) -> bool {
+    valid_id(&entry.id)
+}
+
+/// Whether `name` has the shape of a reference name: not too long, and under
+/// `refs/`. The text is not changed.
+fn valid_reference(name: &str) -> bool {
+    name.len() <= MAX_REFERENCE_BYTES && name.starts_with("refs/")
+}
+
+/// Clean a reference name in place, for display; `false` for one that is too
+/// long or not under `refs/`.
+fn tidy_reference(name: &mut String) -> bool {
+    *name = clean(name, false);
+    valid_reference(name)
+}
+
+/// Clean a path in place; `false` for one that is too long or empty.
+fn tidy_path(path: &mut String) -> bool {
+    *path = clean(path, false);
+    !path.is_empty() && path.len() <= MAX_REPLY_PATH_BYTES
+}
+
+/// Bound and clean a prepared write; `false` for a shape the engine never
+/// produces.
+fn tidy_prepared(prepared: &mut Prepared) -> bool {
+    let expectations = match &mut prepared.expectations {
+        Expectations::Stage { paths } => {
+            paths.len() <= MAX_PATHS
+                && paths.iter_mut().all(|item| {
+                    tidy_path(&mut item.path)
+                        && item.new.as_ref().is_none_or(valid_entry)
+                        && item.index.as_ref().is_none_or(valid_entry)
+                })
+        }
+        Expectations::Unstage { paths } => {
+            paths.len() <= MAX_PATHS
+                && paths.iter_mut().all(|item| {
+                    tidy_path(&mut item.path)
+                        && item.index.as_ref().is_none_or(valid_entry)
+                        && item.head.as_ref().is_none_or(valid_entry)
+                })
+        }
+        Expectations::Commit {
+            head,
+            branch,
+            index_tree,
+        } => {
+            // The branch is compared with what the engine finds on apply, so
+            // it stays byte-exact; only the review's copy is cleaned.
+            valid_optional_id(head.as_ref()) && valid_reference(branch) && valid_id(index_tree)
+        }
+        Expectations::BranchCreate { target } => valid_id(target),
+        Expectations::BranchDelete { tip } => valid_id(tip),
+    };
+    let review = match &mut prepared.review {
+        Review::Stage { paths } => {
+            paths.len() <= MAX_PATHS && paths.iter_mut().all(|item| tidy_path(&mut item.path))
+        }
+        Review::Unstage { paths } => paths.len() <= MAX_PATHS && paths.iter_mut().all(tidy_path),
+        Review::Commit {
+            parent,
+            branch,
+            staged,
+            staged_count,
+            message,
+        } => {
+            *message = clean(message, true);
+            valid_optional_id(parent.as_ref())
+                && tidy_reference(branch)
+                && staged.len() <= MAX_REVIEW_PATHS
+                && *staged_count >= staged.len()
+                && staged.iter_mut().all(|name| {
+                    *name = clean(name, false);
+                    name.len() <= MAX_REVIEW_NAME_BYTES
+                })
+                && message.len() <= crate::git_write::MAX_MESSAGE_CHARS * 4 + 1
+        }
+        Review::BranchCreate { branch, target } => tidy_reference(branch) && valid_id(target),
+        Review::BranchDelete { branch, tip } => tidy_reference(branch) && valid_id(tip),
+    };
+    expectations && review
+}
+
+fn valid_applied(applied: &Applied) -> bool {
+    match applied {
+        Applied::Index { index_tree } => valid_optional_id(index_tree.as_ref()),
+        Applied::Commit { commit } => valid_id(commit),
+        Applied::Branch { reference, id } => {
+            reference.starts_with("refs/")
+                && reference.len() <= MAX_REFERENCE_BYTES
+                && !reference.chars().any(char::is_control)
+                && valid_id(id)
+        }
     }
 }
 
@@ -302,8 +559,10 @@ fn cut(text: &str, limit: usize) -> String {
 }
 
 /// Replace control and bidirectional characters with U+FFFD; keep `\n` and
-/// `\t` when `keep_layout` is set.
-fn clean(text: &str, keep_layout: bool) -> String {
+/// `\t` when `keep_layout` is set. The worker cleans review path names with
+/// it before cutting them, so this check never grows an honest name past its
+/// limit.
+pub(crate) fn clean(text: &str, keep_layout: bool) -> String {
     text.chars()
         .map(|character| {
             let layout = keep_layout && (character == '\n' || character == '\t');
