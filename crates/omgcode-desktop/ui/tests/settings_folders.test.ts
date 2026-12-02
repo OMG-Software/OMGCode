@@ -62,6 +62,7 @@ function workspace(folders: GrantedFolderView[]) {
     task_network: "deny",
     host_services: "deny",
     web_fetch: "deny",
+    git: "deny",
     web_fetch_hosts: [],
     granted_folders: folders,
     profiles: [],
@@ -95,6 +96,7 @@ function overview(
     container_grants_supported: false,
     skills: [],
     chat: chatDefaultsView(),
+    git_identity: null,
     scope: null,
     ...extra,
   };

@@ -11,18 +11,26 @@
 //!
 //! - **The sandbox is the boundary.** The worker may read the workspace
 //!   folder, its own program's folder, and on Linux `/usr`, `/lib`, `/lib64`,
-//!   and `/bin`. It has no writable folder, no network, and pairs-only Unix
-//!   sockets, and it runs under tree limits for memory, processes, and CPU
-//!   time and a 30 second wall deadline. A planted link or alternate that
-//!   leads elsewhere is denied by the operating system. The layout checks
-//!   inside [`crate::git_read`] are defence in depth.
+//!   and `/bin`. A read run has no writable folder. A write run
+//!   ([`prepare_in_worker`], [`apply_in_worker`], ADR-0134) may also change
+//!   the repository's Git folder and common folder, which the layout checks
+//!   prove lie inside the workspace; the worktree stays read-only on Linux.
+//!   Neither has a network or more than pairs-only Unix sockets, and both run
+//!   under tree limits for memory, processes, and CPU time and a 30 second
+//!   wall deadline. A planted link or alternate that leads elsewhere is
+//!   denied by the operating system. The layout checks inside
+//!   [`crate::git_read`] are defence in depth.
 //! - **On Windows** the container reads what it was granted. The workspace
-//!   folder holds a read-write grant because every workspace does (ADR-0107);
-//!   the worker's code never writes, but the sandbox does not enforce that
-//!   there. The worker's program folder needs a recorded read-execute grant.
-//!   Without both, nothing starts.
+//!   folder holds a read-write grant because every workspace does (ADR-0107),
+//!   and a write run's two folders lie inside it, so a write run needs no
+//!   grant beyond the two a read run needs. The worker's code writes only the
+//!   Git folders, but the sandbox does not enforce that there. The worker's
+//!   program folder needs a recorded read-execute grant. Without both,
+//!   nothing starts.
 //! - **No disk limit applies:** the disk monitor measures writable roots and
-//!   the worker has none.
+//!   a read run has none. A write run has the repository's folders, but its
+//!   input is bounded instead: 64 paths, 32 MiB per file and 128 MiB in all,
+//!   and a 4,000 character message.
 //! - **The reply is untrusted.** The host bounds it, parses it strictly, and
 //!   re-cleans its text before it reaches the model. A worker that exits
 //!   badly, runs too long, or is cancelled is stopped and its tree is observed
@@ -47,13 +55,17 @@ use thiserror::Error;
 
 use crate::control::{ControlStore, FileScope};
 use crate::git_head::open_scope;
-use crate::git_read::{GitReadOutput, GitReadRequest};
+use crate::git_read::layout::writable_folders;
+use crate::git_read::{GitReadError, GitReadOutput, GitReadRequest};
+use crate::git_write::{
+    Applied, Expectations, GitIdentity, GitWriteError, GitWriteRequest, Prepared, Review,
+};
 use crate::policy::WorkspaceId;
 use crate::turn::MAX_READ_BYTES;
 
 mod serve;
 mod spawn;
-mod wire;
+pub(crate) mod wire;
 
 pub use serve::serve;
 pub use wire::{GitWorkerErrorKind, MAX_REQUEST_BYTES};
@@ -87,6 +99,10 @@ pub enum GitWorkerError {
     /// run. The caller keeps the read's lease until it exits (ADR-0133).
     #[error("the Git worker could not be confirmed stopped")]
     CleanupUnconfirmed,
+    /// The worker ran and the write engine refused or failed. The message is
+    /// fixed by the error's code.
+    #[error("the Git write failed: {0}")]
+    Write(GitWriteError),
     /// The worker ran and the read failed.
     #[error("the Git read failed: {message}")]
     Read {
@@ -95,6 +111,29 @@ pub enum GitWorkerError {
         /// A short message, bounded and cleaned by the host.
         message: String,
     },
+    /// No worker process was started, for the reason inside, so a write
+    /// changed nothing. Callers read the reason through [`Self::reason`].
+    #[error("{0}")]
+    NotStarted(Box<GitWorkerError>),
+}
+
+impl GitWorkerError {
+    /// The failure itself, without the [`Self::NotStarted`] wrapper.
+    #[must_use]
+    pub fn reason(&self) -> &Self {
+        match self {
+            Self::NotStarted(reason) => reason.reason(),
+            other => other,
+        }
+    }
+
+    /// Mark a failure that happened before any worker process existed.
+    fn not_started(self) -> Self {
+        match self {
+            Self::NotStarted(_) => self,
+            other => Self::NotStarted(Box::new(other)),
+        }
+    }
 }
 
 /// A workspace's recorded folder and its worker program, taken under the
@@ -187,21 +226,7 @@ pub fn read_in_worker(
         let (kind, message) = wire::GitWorkerErrorKind::of(error);
         return Err(GitWorkerError::Read { kind, message });
     }
-    // The program must still be the file captured.
-    if checked_program(&scope.program).ok().as_deref() != Some(scope.program.as_path()) {
-        return Err(GitWorkerError::NoProgram);
-    }
-    let opened = open_scope(&scope.file).map_err(GitWorkerError::Failed)?;
-    let workspace = native_form(opened.workspace_path)?;
-    let wire = WireRequest::new(&workspace, &workspace, request, max_bytes)?;
-    let setup = spawn::Setup {
-        program: &scope.program,
-        workspace: &workspace,
-        #[cfg(windows)]
-        container: crate::control::container_name(scope.workspace_id)
-            .map_err(|_| GitWorkerError::Failed("the workspace container name is invalid"))?,
-    };
-    match spawn::run(&setup, &wire, cancel)? {
+    match dispatch(scope, &Action::Read { request, max_bytes }, cancel)? {
         WireReply::Ok(ok) => Ok(GitReadOutput {
             text: ok.text,
             truncated: ok.truncated,
@@ -210,6 +235,276 @@ pub fn read_in_worker(
             kind: error.kind,
             message: error.message,
         }),
+        _ => Err(GitWorkerError::Failed(
+            "the worker's reply is of another kind",
+        )),
+    }
+}
+
+/// Prepare a Git write in a confined worker: read what it depends on and
+/// return the expectations to approve and apply, and a review. Nothing is
+/// written, but the worker is a write run, with the repository's Git folder
+/// and common folder writable, so a prepare and an apply share one sandbox.
+///
+/// Call this with no lock held. It blocks for at most the worker's 30 second
+/// deadline, and stops and observes the tree empty when `cancel` is set, as
+/// [`read_in_worker`] does.
+///
+/// # Errors
+///
+/// [`GitWorkerError::Write`] with a [`GitWriteError`] when the engine
+/// refused; every other [`GitWorkerError`] as for a read. A reply is
+/// accepted only for the request that was sent: paths and names that the
+/// worker returns must equal the request's.
+pub fn prepare_in_worker(
+    scope: &GitWorkerScope,
+    request: &GitWriteRequest,
+    cancel: &AtomicBool,
+) -> Result<Prepared, GitWorkerError> {
+    request.validate().map_err(GitWorkerError::Write)?;
+    match dispatch(scope, &Action::Prepare(request), cancel)? {
+        WireReply::Prepared(prepared) => {
+            if prepared_matches(request, &prepared) {
+                Ok(prepared)
+            } else {
+                Err(GitWorkerError::Failed(
+                    "the worker's reply does not answer the request",
+                ))
+            }
+        }
+        WireReply::WriteError(error) => Err(GitWorkerError::Write(error)),
+        WireReply::Error(error) => Err(GitWorkerError::Read {
+            kind: error.kind,
+            message: error.message,
+        }),
+        _ => Err(GitWorkerError::Failed(
+            "the worker's reply is of another kind",
+        )),
+    }
+}
+
+/// Apply a prepared Git write in a confined worker. The worker recomputes
+/// what `expectations` describe and returns [`GitWriteError::Changed`] when
+/// anything differs; only then does it write.
+///
+/// `identity` signs a commit, a branch creation, and a branch deletion, and
+/// is required for them. Nothing is retried: after a result that is not a
+/// definite refusal (a timeout, a cancellation, or a failure) the write may
+/// or may not have happened, so the caller must read the repository again
+/// before it acts (ADR-0134).
+///
+/// Call this with no lock held. It blocks for at most the worker's 30 second
+/// deadline, and stops and observes the tree empty when `cancel` is set.
+///
+/// # Errors
+///
+/// As [`prepare_in_worker`].
+pub fn apply_in_worker(
+    scope: &GitWorkerScope,
+    request: &GitWriteRequest,
+    expectations: &Expectations,
+    identity: Option<&GitIdentity>,
+    cancel: &AtomicBool,
+) -> Result<Applied, GitWorkerError> {
+    request.validate().map_err(GitWorkerError::Write)?;
+    if request.needs_identity() && identity.is_none() {
+        return Err(GitWorkerError::Write(GitWriteError::IdentityMissing));
+    }
+    let action = Action::Apply {
+        request,
+        expectations,
+        identity,
+    };
+    match dispatch(scope, &action, cancel)? {
+        WireReply::Applied(applied) => {
+            if applied_matches(request, &applied) {
+                Ok(applied)
+            } else {
+                Err(GitWorkerError::Failed(
+                    "the worker's reply does not answer the request",
+                ))
+            }
+        }
+        WireReply::WriteError(error) => Err(GitWorkerError::Write(error)),
+        WireReply::Error(error) => Err(GitWorkerError::Read {
+            kind: error.kind,
+            message: error.message,
+        }),
+        _ => Err(GitWorkerError::Failed(
+            "the worker's reply is of another kind",
+        )),
+    }
+}
+
+/// What one worker run is asked to do.
+enum Action<'a> {
+    Read {
+        request: &'a GitReadRequest,
+        max_bytes: usize,
+    },
+    Prepare(&'a GitWriteRequest),
+    Apply {
+        request: &'a GitWriteRequest,
+        expectations: &'a Expectations,
+        identity: Option<&'a GitIdentity>,
+    },
+}
+
+/// Start one worker for `action` and return its reply.
+///
+/// A write run adds the repository's Git folder and common folder to the
+/// sandbox's writable folders; a read run has none. The workspace folder stays
+/// read-only on Linux. On Windows the container's recorded read-write grant on
+/// the workspace folder, which [`GitWorkerScope::capture`] already requires
+/// of every worker, covers them.
+///
+/// Every failure before [`spawn::run`] is [`GitWorkerError::NotStarted`].
+fn dispatch(
+    scope: &GitWorkerScope,
+    action: &Action<'_>,
+    cancel: &AtomicBool,
+) -> Result<WireReply, GitWorkerError> {
+    let (workspace, wire, writable) =
+        stage_run(scope, action).map_err(GitWorkerError::not_started)?;
+    let setup = spawn::Setup {
+        program: &scope.program,
+        workspace: &workspace,
+        writable: &writable,
+        #[cfg(windows)]
+        container: crate::control::container_name(scope.workspace_id).map_err(|_| {
+            GitWorkerError::Failed("the workspace container name is invalid").not_started()
+        })?,
+    };
+    spawn::run(&setup, &wire, cancel)
+}
+
+/// The workspace folder, the request, and the writable folders for one run,
+/// all read before any worker starts.
+fn stage_run(
+    scope: &GitWorkerScope,
+    action: &Action<'_>,
+) -> Result<(PathBuf, WireRequest, Vec<PathBuf>), GitWorkerError> {
+    // The program must still be the file captured.
+    if checked_program(&scope.program).ok().as_deref() != Some(scope.program.as_path()) {
+        return Err(GitWorkerError::NoProgram);
+    }
+    let opened = open_scope(&scope.file).map_err(GitWorkerError::Failed)?;
+    let workspace = native_form(opened.workspace_path)?;
+    let (wire, writable) = match action {
+        Action::Read { request, max_bytes } => (
+            WireRequest::new(&workspace, &workspace, request, *max_bytes)?,
+            Vec::new(),
+        ),
+        Action::Prepare(request) => (
+            WireRequest::prepare(&workspace, &workspace, request)?,
+            write_folders(&workspace)?,
+        ),
+        Action::Apply {
+            request,
+            expectations,
+            identity,
+        } => (
+            WireRequest::apply(&workspace, &workspace, request, expectations, *identity)?,
+            write_folders(&workspace)?,
+        ),
+    };
+    Ok((workspace, wire, writable))
+}
+
+/// The Git folder and common folder of the repository at `workspace`, in the
+/// ordinary form of the platform. Both must lie inside the workspace.
+fn write_folders(workspace: &Path) -> Result<Vec<PathBuf>, GitWorkerError> {
+    let folders = writable_folders(workspace, workspace).map_err(|error| match error {
+        GitReadError::NotRepository => GitWorkerError::Write(GitWriteError::NotRepository),
+        GitReadError::Refused(_) => GitWorkerError::Write(GitWriteError::Refused),
+        GitReadError::InvalidArgument(_)
+        | GitReadError::UnknownRevision
+        | GitReadError::Interrupted
+        | GitReadError::Unreadable(_) => GitWorkerError::Write(GitWriteError::Unreadable),
+    })?;
+    folders.into_iter().map(native_form).collect()
+}
+
+/// Whether a prepared write answers `request`: the same operation, and the
+/// paths and names it carries are the ones that were asked for. An
+/// expectation stays byte-exact for apply while its review copy is cleaned
+/// for display, so names are compared in their cleaned form.
+fn prepared_matches(request: &GitWriteRequest, prepared: &Prepared) -> bool {
+    match (request, &prepared.expectations, &prepared.review) {
+        (
+            GitWriteRequest::Stage { paths },
+            Expectations::Stage { paths: expected },
+            Review::Stage { paths: reviewed },
+        ) => {
+            same_paths(paths, expected.iter().map(|item| item.path.as_str()))
+                && same_paths(paths, reviewed.iter().map(|item| item.path.as_str()))
+        }
+        (
+            GitWriteRequest::Unstage { paths },
+            Expectations::Unstage { paths: expected },
+            Review::Unstage { paths: reviewed },
+        ) => {
+            same_paths(paths, expected.iter().map(|item| item.path.as_str()))
+                && same_paths(paths, reviewed.iter().map(String::as_str))
+        }
+        (
+            GitWriteRequest::Commit { message },
+            Expectations::Commit { branch, head, .. },
+            Review::Commit {
+                branch: reviewed,
+                message: shown,
+                parent,
+                ..
+            },
+        ) => wire::clean(branch, false) == *reviewed && same_text(message, shown) && head == parent,
+        (
+            GitWriteRequest::BranchCreate { branch, .. },
+            Expectations::BranchCreate { target },
+            Review::BranchCreate {
+                branch: reviewed,
+                target: shown,
+            },
+        ) => *reviewed == format!("refs/heads/{branch}") && target == shown,
+        (
+            GitWriteRequest::BranchDelete { branch },
+            Expectations::BranchDelete { tip },
+            Review::BranchDelete {
+                branch: reviewed,
+                tip: shown,
+            },
+        ) => *reviewed == format!("refs/heads/{branch}") && tip == shown,
+        _ => false,
+    }
+}
+
+/// Whether the shown message is the requested one once the host has cleaned
+/// it as it cleans every reply text.
+fn same_text(requested: &str, shown: &str) -> bool {
+    wire::clean(requested, true) == shown
+}
+
+fn same_paths<'a>(requested: &[String], returned: impl Iterator<Item = &'a str>) -> bool {
+    let returned: Vec<&str> = returned.collect();
+    returned.len() == requested.len()
+        && requested
+            .iter()
+            .zip(returned)
+            .all(|(asked, found)| asked == found)
+}
+
+/// Whether an applied write answers `request`.
+fn applied_matches(request: &GitWriteRequest, applied: &Applied) -> bool {
+    match (request, applied) {
+        (
+            GitWriteRequest::Stage { .. } | GitWriteRequest::Unstage { .. },
+            Applied::Index { .. },
+        )
+        | (GitWriteRequest::Commit { .. }, Applied::Commit { .. }) => true,
+        (
+            GitWriteRequest::BranchCreate { branch, .. } | GitWriteRequest::BranchDelete { branch },
+            Applied::Branch { reference, .. },
+        ) => *reference == format!("refs/heads/{branch}"),
+        _ => false,
     }
 }
 

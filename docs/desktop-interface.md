@@ -325,7 +325,7 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 80 commands (37 in `main`, 3 in `approvals`, and 40 in `settings`). No other command exists.
+The shell has three webview windows and 82 commands (37 in `main`, 3 in `approvals`, and 42 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -373,6 +373,8 @@ their registered identifier, and approvals by identifier.
 | `approval_decide` | approvals | Approve or deny one approval, or, with `allow_host`, approve a web fetch and add its exact host to the workspace's allowlist after a native confirmation (ADR-0110) |
 | `settings_overview` | settings | Return the trusted configuration, creating an empty settings store when none exists |
 | `settings_save_chat_defaults` | settings | Save the chat budgets and the global custom instructions; no dialog (ADR-0080) |
+| `settings_set_git_identity` | settings | Record the application's Git commit identity, a name and an email that core validates, with the revision the window read; no dialog, because it grants nothing (ADR-0134) |
+| `settings_clear_git_identity` | settings | Remove the Git commit identity; no dialog (ADR-0134) |
 | `settings_set_workspace_instructions` | settings | Replace one registered workspace's custom instructions; empty removes them; no dialog (ADR-0080) |
 | `settings_choose_root` | settings | Choose the development root in a native folder dialog, after a native confirmation |
 | `settings_register_workspace` | settings | Register a folder below the root, chosen in a native dialog, after a native confirmation; on Windows the confirmation also says the workspace's sandbox gets read and write on the folder, which registering grants (ADR-0107) |
@@ -1414,13 +1416,18 @@ It reads only while it is visible; see [right-hand panel](#right-hand-panel).
 The only subprocess a session starts for the **Processes** tab is a model
 `workspace_run_command` call. A model `workspace_git_read` call
 (ADR-0133) also starts one, the confined `omgcode git-worker`, from the
-`omgcode` executable beside the desktop application. The desktop offers that
-tool under the conditions in
+`omgcode` executable beside the desktop application, and so does a model
+`workspace_git_write` call (ADR-0134). The desktop offers those tools under the
+conditions in
 [model Git read tool](workspace-permissions.md#model-git-read-tool-adr-0133)
-and lists nothing about it in this tab; the Git tab and the status bar still
+and [model Git write tool](workspace-permissions.md#model-git-write-tool-adr-0134)
+and lists nothing about them in this tab; the Git tab and the status bar still
 read in process (ADR-0085), unchanged. The model action journal records the
-call as `git_read`, so the **Web** tab's `after_web_content` list shows it
-when it follows a fetch.
+call as `git_read` (a write as `git_write`), so the **Web** tab's
+`after_web_content` list shows it when it follows a fetch. A Git write changes
+the repository's Git folders. The Git tab shows the checked-out branch and the
+changed paths the next time it reads; creating a branch does not switch to it,
+and `workspace_git_read`'s `branches` operation lists the branches.
 `session_processes { session_id }` lists those calls for one session, newest
 first, at most 100, with `truncated` set when older calls may exist: more
 than 100 matched, or the 1,000-record window was full. It is
@@ -1598,6 +1605,15 @@ waits. The window shows:
   revision, because none of it is a permission. What the operator types is
   kept in window memory until a save succeeds, so a redraw or a section
   change keeps it. A note says when the saved file could not be read.
+  A **Git** card (ADR-0134) follows the **Global instructions** card and
+  holds **Commit name** and **Commit email** fields with **Save Git
+  identity** and **Clear**. They call
+  `settings_set_git_identity` and `settings_clear_git_identity` with the
+  settings revision and no native dialog, because the identity grants
+  nothing. The window checks the length, `<`, `>`, control-character, and
+  edge-space rules before it calls, and shows core's refusal if it still
+  differs. What is typed stays in window memory until a save or clear
+  succeeds.
 - **Workspaces.** **All workspaces** has **Register workspace…** in its
   header, disabled until a root is set; a **Development root** card with
   **Choose folder…** or **Change…**; and a **Registered workspaces** card
@@ -1614,9 +1630,13 @@ waits. The window shows:
   right, a **Model tools** switch for `model_tools` with its state in words,
   then the meaning of **Deny**, **Ask**, and **Allow**, stated once. A
   **Permissions** card has one row each for `read`, `write`, `execute`,
-  `host_services`, `task_network`, and `web_fetch`, with an icon and one line
-  saying what it covers. Each permission has a
-  **Deny**, **Ask**, or **Allow** control; what narrows or extends a
+  `host_services`, `task_network`, `web_fetch`, and `git`, with an icon and
+  one line saying what it covers. Each permission has a
+  **Deny**, **Ask**, or **Allow** control. **Git** (ADR-0134) is for the
+  model Git write tool, and its information button says "Lets the model
+  stage, commit, and create or delete branches with the Git tool. Reading
+  Git history follows Read." A new registration shows **Ask**, and its
+  confirmation names it. What narrows or extends a
   permission sits in a darker panel under its row. **Granted folders** and
   **Details** (the identifier and package cache) share a row of cards, then
   the workspace's instructions have a card of their own. Information buttons expand help
@@ -2367,8 +2387,9 @@ The flow:
    queue is drawn like the `settings` navigation: rounded rows on a panel,
    each led by a decorative tile with its operation's icon (a terminal for a
    command, an eye for a read, a pencil for a file change, a branch for a Git
-   push, and a globe for a web fetch), and the row under review has an orange
-   edge and tile. An empty tab shows a large tile over its one line.
+   push or a Git change, and a globe for a web fetch), and the row under
+   review has an orange edge and tile. An empty tab shows a large tile over
+   its one line.
 4. The window selects a record: the soonest-expiring pending one when it
    opens, and the next one whenever the selected record stops being pending
    (decided, expired, or gone). A poll that only adds a record keeps the
@@ -2476,11 +2497,35 @@ Reviewed fields:
   host in one hold of the settings store; the waiting fetch runs under the
   standing allow, and other pending approvals become stale
   ([workspace permissions](workspace-permissions.md#web-fetch-adr-0098)).
+- **Git change** (since 0.85.0,
+  [ADR-0134](adr/0134-write-git-changes-for-the-model-behind-a-git-preference.md)):
+  the operation `git_write`, shown as **Git change** in the queue and the
+  review, with the fields that `prepare` found. **Operation** is `stage`,
+  `unstage`, `commit`, `branch_create`, or `branch_delete`. A stage lists
+  **Paths**, each with `added`, `modified`, `removed`, or `unchanged` and its
+  size in bytes; an unstage lists **Paths**; a commit shows **Branch**,
+  **Parent** (`none (first commit)` for an unborn branch), **Staged paths**
+  (at most 200, then "and N more"), and the **Message**; a branch creation
+  shows **Branch** and **Target**, and a deletion **Branch** and **Tip**. Every
+  value is display-safe text. The digest binds that repository state, so the
+  review is `stale` once a staged file, the index, `HEAD`, or a branch moved.
+  A Git change needs no writers-stopped checkbox, and its decision
+  sends `writers_stopped: false`. Reviewing it starts the worker described
+  below and changes nothing.
 
 Review reads only what the approval needs:
 
-- Only `command`, `file_read`, `file_write`, and `network` approvals can be reviewed.
+- Only `command`, `file_read`, `file_write`, `network`, and `git_write`
+  approvals can be reviewed.
 - Opening a command approval changes nothing.
+- Opening a Git change approval (ADR-0134) runs the `prepare` step of up to
+  four distinct recorded `workspace_git_write` requests, newest first, in the
+  confined `omgcode git-worker` and never in the desktop process, with the
+  settings store released while it runs. It reads the repository and writes
+  nothing, and it uses the `omgcode` executable beside the application as its
+  program. With no program the binding is `not_found`. A worker that cannot
+  run, a settings change while it runs, or a repository that no longer
+  reproduces the digest gives `stale`. Either way the window offers Deny only.
 - Opening a file-write approval makes one audited broker read of the target
   file (two for a rename, which also reads the destination), under the same
   live `read` requirement as the tool, and writes one audit record per read.

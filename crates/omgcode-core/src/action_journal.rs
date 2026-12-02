@@ -132,6 +132,9 @@ pub enum ActionTool {
     /// operation, and `:` and the repository-relative path filter when one
     /// is given.
     GitRead,
+    /// One `workspace_git_write` call (ADR-0134). Its target names the
+    /// operation, and for a branch change `:` and the branch name.
+    GitWrite,
     /// The model named a tool this runtime does not have (ADR-0099). The
     /// name is hostile text and is not stored; the record holds no target.
     Unrecognized,
@@ -1397,6 +1400,9 @@ fn validate_target(tool: ActionTool, target: &str) -> Result<(), ActionJournalEr
     if tool == ActionTool::GitRead {
         return validate_git_target(target);
     }
+    if tool == ActionTool::GitWrite {
+        return validate_git_write_target(target);
+    }
     if target.is_empty() {
         return if tool == ActionTool::ListDirectory {
             Ok(())
@@ -1437,6 +1443,41 @@ fn validate_git_target(target: &str) -> Result<(), ActionJournalError> {
         }
     }
     Ok(())
+}
+
+/// The longest branch name a Git write target keeps, in bytes.
+const MAX_GIT_BRANCH_TARGET_BYTES: usize = 200;
+
+/// A Git write target is an operation name alone (`stage`, `unstage`,
+/// `commit`), or `branch_create` or `branch_delete`, then `:` and a branch
+/// name (ADR-0134). Paths and messages are never recorded in it. A branch
+/// name has no whitespace, control character, `..`, or leading `/` or `-`.
+fn validate_git_write_target(target: &str) -> Result<(), ActionJournalError> {
+    match target.split_once(':') {
+        None => {
+            if matches!(target, "stage" | "unstage" | "commit") {
+                Ok(())
+            } else {
+                invalid("a Git write target must start with a Git write operation")
+            }
+        }
+        Some((operation, branch)) => {
+            if !matches!(operation, "branch_create" | "branch_delete") {
+                return invalid("only a branch change names a branch in a Git write target");
+            }
+            if branch.is_empty()
+                || branch.len() > MAX_GIT_BRANCH_TARGET_BYTES
+                || branch.starts_with(['/', '-'])
+                || branch.contains("..")
+                || branch
+                    .chars()
+                    .any(|character| character.is_whitespace() || character.is_control())
+            {
+                return invalid("a Git write branch must be a plain branch name");
+            }
+            Ok(())
+        }
+    }
 }
 
 fn validate_sha256(digest: Option<&str>) -> Result<(), ActionJournalError> {

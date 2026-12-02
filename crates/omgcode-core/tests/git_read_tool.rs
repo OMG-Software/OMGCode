@@ -375,7 +375,7 @@ fn the_tool_is_not_offered_without_a_worker_program() {
         );
         assert_eq!(
             report.manifest.tool_schema_version.as_deref(),
-            Some("0.11.0")
+            Some("0.12.0")
         );
     }
 }
@@ -601,7 +601,7 @@ fn a_prompted_call_records_an_approval_that_review_reproduces_with_only_its_fiel
         tool: TOOL,
         arguments: &recorded,
     };
-    let review = review_approval(&fixture.data, pending, &[candidate]).expect("review");
+    let review = review_approval(&fixture.data, pending, &[candidate], None).expect("review");
     let ApprovalReview::Exact(request) = review else {
         panic!("the recorded call reproduces the digest: {review:?}");
     };
@@ -629,7 +629,7 @@ fn a_prompted_call_records_an_approval_that_review_reproduces_with_only_its_fiel
             arguments: &text,
         };
         assert_eq!(
-            review_approval(&fixture.data, pending, &[candidate]).expect("review"),
+            review_approval(&fixture.data, pending, &[candidate], None).expect("review"),
             ApprovalReview::Stale(StaleReason::NoMatchingRequest),
             "{text}"
         );
@@ -664,6 +664,7 @@ fn review_shows_a_staged_diff_path_and_every_present_field() {
             tool: TOOL,
             arguments: &recorded,
         }],
+        None,
     )
     .expect("review");
     let ApprovalReview::Exact(request) = review else {

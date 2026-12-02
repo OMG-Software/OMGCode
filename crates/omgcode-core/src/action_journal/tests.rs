@@ -1334,6 +1334,102 @@ fn a_git_read_target_is_stored_only_as_an_operation_and_a_relative_path_filter()
 }
 
 #[test]
+fn a_git_write_target_is_stored_only_as_an_operation_and_a_branch_name() {
+    let directory = tempfile::tempdir().expect("directory");
+    let mut journal = ActionJournal::open(directory.path()).expect("open");
+    let accepted = [
+        "stage",
+        "unstage",
+        "commit",
+        "branch_create:feature/x",
+        "branch_delete:old-work",
+    ];
+    for (index, target) in accepted.iter().enumerate() {
+        journal
+            .record_started(&started(
+                &format!("gw-ok-{index}"),
+                ActionTool::GitWrite,
+                &[*target],
+            ))
+            .expect("a valid Git write target");
+    }
+    let hostile = [
+        "",
+        "stage:src/lib.rs",
+        "commit:a message",
+        "push",
+        "Stage",
+        "branch_create",
+        "branch_delete:",
+        "branch_create:a b",
+        "branch_create:a\nb",
+        "branch_create:../escape",
+        "branch_delete:/abs",
+        "branch_create:-flag",
+        "src/lib.rs",
+    ];
+    for target in hostile {
+        journal
+            .record_refused(&RefusedAction {
+                tool: ActionTool::GitWrite,
+                targets: &[target],
+                ..refused("gw-bad", RefusalReason::InvalidRequest)
+            })
+            .expect("a refused target is recorded by digest");
+    }
+    let long = format!("branch_create:{}", "b".repeat(201));
+    journal
+        .record_refused(&RefusedAction {
+            tool: ActionTool::GitWrite,
+            targets: &[&long],
+            ..refused("gw-long", RefusalReason::InvalidRequest)
+        })
+        .expect("an over-long branch is recorded by digest");
+    assert!(
+        journal
+            .record_started(&started(
+                "gw-two",
+                ActionTool::GitWrite,
+                &["stage", "commit"]
+            ))
+            .is_err(),
+        "a started Git write names one target at most"
+    );
+    drop(journal);
+
+    let records = ActionJournal::recent(directory.path(), 100).expect("recent");
+    for (index, target) in accepted.iter().enumerate() {
+        let record = records
+            .iter()
+            .find(|record| record.call_id == format!("gw-ok-{index}"))
+            .expect("the accepted call");
+        assert_eq!(record.tool, ActionTool::GitWrite);
+        assert_eq!(record.targets, [StoredTarget::Path((*target).to_owned())]);
+    }
+    let withheld = records
+        .iter()
+        .filter(|record| record.call_id == "gw-bad")
+        .collect::<Vec<_>>();
+    assert_eq!(withheld.len(), hostile.len());
+    for record in withheld
+        .into_iter()
+        .chain(records.iter().filter(|record| record.call_id == "gw-long"))
+    {
+        assert!(
+            matches!(record.targets.as_slice(), [StoredTarget::Withheld(_)]),
+            "{:?}",
+            record.targets
+        );
+    }
+    let line = active_lines(directory.path())
+        .into_iter()
+        .map(|line| line.to_string())
+        .find(|line| line.contains("gw-ok-3"))
+        .expect("the branch record");
+    assert!(line.contains("\"tool\":\"git_write\""), "{line}");
+}
+
+#[test]
 fn after_web_content_is_omitted_while_false_and_listed_when_true() {
     let directory = tempfile::tempdir().expect("directory");
     let mut journal = ActionJournal::open(directory.path()).expect("open");

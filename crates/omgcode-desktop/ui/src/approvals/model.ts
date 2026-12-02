@@ -16,6 +16,7 @@ const OPERATION_LABELS: Record<ApprovalOperation, string> = {
   file_read: "File read",
   file_write: "File change",
   git_push: "Git push",
+  git_write: "Git change",
   network: "Web fetch",
 };
 
@@ -25,6 +26,7 @@ const OPERATION_ICONS: Record<ApprovalOperation, IconName> = {
   file_read: "eye",
   file_write: "pencil",
   git_push: "gitStatus",
+  git_write: "gitStatus",
   network: "web",
 };
 

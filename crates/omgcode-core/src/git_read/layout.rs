@@ -20,9 +20,15 @@ use super::GitReadError;
 /// The most bytes read from a pointer file (`.git`, `commondir`).
 const POINTER_LIMIT: u64 = 4096;
 
+/// The largest `config` or `config.worktree` a repository may have. `gix`
+/// reads each whole while it opens, so the sizes are checked before the open.
+pub(crate) const CONFIG_LIMIT: u64 = 1024 * 1024;
+
 /// Entries of the Git folder that must not be links, so no read leaves the
-/// boundary through them.
-const PLAIN_ENTRIES: [&str; 2] = ["HEAD", "index"];
+/// boundary through them. `gix` reads `config.worktree` whole while it opens
+/// when `extensions.worktreeConfig` is set, so a link there would also escape
+/// the size check.
+const PLAIN_ENTRIES: [&str; 3] = ["HEAD", "index", "config.worktree"];
 /// Entries of the common folder that must not be links.
 const COMMON_ENTRIES: [&str; 7] = [
     "config",
@@ -42,13 +48,16 @@ enum Layout {
 }
 
 /// A repository opened with the isolated options, and its proven layout.
-pub(super) struct Contained {
-    pub(super) repository: gix::Repository,
+pub(crate) struct Contained {
+    pub(crate) repository: gix::Repository,
     /// The canonical worktree folder.
-    pub(super) root: PathBuf,
+    pub(crate) root: PathBuf,
     /// The canonical common folder, which holds the refs, objects, and the
     /// `worktrees` folder.
-    pub(super) common_dir: PathBuf,
+    pub(crate) common_dir: PathBuf,
+    /// The canonical Git folder: the common folder for a plain layout, and
+    /// `<common>/worktrees/<id>` for a linked worktree.
+    pub(crate) git_dir: PathBuf,
 }
 
 /// Open exactly `worktree`, with no search of parent folders.
@@ -59,7 +68,18 @@ pub(super) struct Contained {
 /// [`GitReadError::Refused`] for any layout or link that could read outside
 /// `boundary`, and [`GitReadError::Unreadable`] when a path cannot be
 /// resolved or the repository cannot be opened.
-pub(super) fn open_contained(worktree: &Path, boundary: &Path) -> Result<Contained, GitReadError> {
+pub(crate) fn open_contained(worktree: &Path, boundary: &Path) -> Result<Contained, GitReadError> {
+    open_contained_with(worktree, boundary, open_options())
+}
+
+/// [`open_contained`] with caller-built open options. The options must keep
+/// the section filter of [`open_options`]; the Git write engine adds
+/// configuration overrides to them and nothing else.
+pub(crate) fn open_contained_with(
+    worktree: &Path,
+    boundary: &Path,
+    options: gix::open::Options,
+) -> Result<Contained, GitReadError> {
     let boundary = canonical(boundary)?;
     let root = canonical(worktree)?;
     if !root.starts_with(&boundary) {
@@ -67,15 +87,88 @@ pub(super) fn open_contained(worktree: &Path, boundary: &Path) -> Result<Contain
             "the worktree is outside the boundary",
         ));
     }
-    let layout = classify(&root, &boundary)?;
-    let repository = gix::open_opts(&root, open_options())
+    let (layout, git_dir, common) = classify(&root, &boundary)?;
+    if oversized_config(&git_dir, &common)? {
+        return Err(GitReadError::Refused(
+            "a Git configuration file is too large",
+        ));
+    }
+    let repository = gix::open_opts(&root, options)
         .map_err(|_| GitReadError::Unreadable("the repository cannot be opened"))?;
-    let common_dir = verify(&repository, &root, &boundary, layout)?;
+    let (common_dir, git_dir) = verify(&repository, &root, &boundary, layout)?;
     Ok(Contained {
         repository,
         root,
         common_dir,
+        git_dir,
     })
+}
+
+/// The folders a Git write needs writable: the Git folder and the common
+/// folder (the same folder for a plain layout), after the layout checks that
+/// an open makes on the pointer files. Each lies inside `boundary`.
+///
+/// The host calls this to build a sandbox, so it reads only the `.git`
+/// pointer file and `commondir`, each at most 4 KiB and never through a link.
+pub(crate) fn writable_folders(
+    worktree: &Path,
+    boundary: &Path,
+) -> Result<Vec<PathBuf>, GitReadError> {
+    let boundary = canonical(boundary)?;
+    let root = canonical(worktree)?;
+    if !root.starts_with(&boundary) {
+        return Err(GitReadError::Refused(
+            "the worktree is outside the boundary",
+        ));
+    }
+    let (_, git_dir, common) = classify(&root, &boundary)?;
+    let mut folders = vec![git_dir];
+    if !folders.contains(&common) {
+        folders.push(common);
+    }
+    Ok(folders)
+}
+
+/// Whether the repository at `worktree` has a `config` or `config.worktree`
+/// larger than [`CONFIG_LIMIT`], after the layout checks on the pointer
+/// files. The write engine asks first, so its refusal names the size.
+pub(crate) fn config_oversized(worktree: &Path, boundary: &Path) -> Result<bool, GitReadError> {
+    let boundary = canonical(boundary)?;
+    let root = canonical(worktree)?;
+    if !root.starts_with(&boundary) {
+        return Err(GitReadError::Refused(
+            "the worktree is outside the boundary",
+        ));
+    }
+    let (_, git_dir, common) = classify(&root, &boundary)?;
+    oversized_config(&git_dir, &common)
+}
+
+/// Whether `config` in the common folder or `config.worktree` in the Git
+/// folder is larger than [`CONFIG_LIMIT`]. A missing file is fine. An entry
+/// that is not a regular file (a FIFO, socket, device, or link) is refused
+/// before its size is read. The size is the entry's own.
+fn oversized_config(git_dir: &Path, common: &Path) -> Result<bool, GitReadError> {
+    for path in [common.join("config"), git_dir.join("config.worktree")] {
+        match fs::symlink_metadata(&path) {
+            // A FIFO, socket, device, or link has length 0 and would pass the
+            // size check, and `gix` would open it (a FIFO blocks).
+            Ok(metadata) if !metadata.file_type().is_file() => {
+                return Err(GitReadError::Refused(
+                    "a Git configuration file is not a regular file",
+                ));
+            }
+            Ok(metadata) if metadata.len() > CONFIG_LIMIT => return Ok(true),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                return Err(GitReadError::Unreadable(
+                    "a Git configuration file cannot be checked",
+                ));
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Resolve a path with every link followed. `fs::canonicalize` fails inside
@@ -93,7 +186,7 @@ fn canonical(path: &Path) -> Result<PathBuf, GitReadError> {
 /// opened non-blocking, so a FIFO or device planted at the path cannot hold
 /// the open. The opened handle must be a regular file before any byte is
 /// read. The folders above the file were resolved and checked by the caller.
-pub(super) fn read_pointer(path: &Path) -> Result<String, GitReadError> {
+pub(crate) fn read_pointer(path: &Path) -> Result<String, GitReadError> {
     let file = match open_unfollowed(path) {
         Ok(file) => file,
         Err(_) if fs::symlink_metadata(path).is_ok_and(|entry| entry.file_type().is_symlink()) => {
@@ -133,7 +226,7 @@ pub(super) fn read_pointer(path: &Path) -> Result<String, GitReadError> {
 /// Unix the open is also non-blocking, so a FIFO or device planted at the
 /// path cannot hold it. The caller must check that the handle is a regular
 /// file before reading.
-pub(super) fn open_unfollowed(path: &Path) -> std::io::Result<fs::File> {
+pub(crate) fn open_unfollowed(path: &Path) -> std::io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -172,7 +265,7 @@ fn inside(path: &Path, boundary: &Path) -> Result<(), GitReadError> {
 
 /// Decide the layout from the `.git` entry and check its pointers, without
 /// opening the repository.
-fn classify(root: &Path, boundary: &Path) -> Result<Layout, GitReadError> {
+fn classify(root: &Path, boundary: &Path) -> Result<(Layout, PathBuf, PathBuf), GitReadError> {
     let dot_git = root.join(".git");
     let metadata = match fs::symlink_metadata(&dot_git) {
         Ok(metadata) => metadata,
@@ -195,7 +288,7 @@ fn classify(root: &Path, boundary: &Path) -> Result<Layout, GitReadError> {
         // links are refused before the open as well as after it.
         refuse_links(&dot_git, &PLAIN_ENTRIES)?;
         refuse_links(&dot_git, &COMMON_ENTRIES)?;
-        return Ok(Layout::Plain);
+        return Ok((Layout::Plain, dot_git.clone(), dot_git));
     }
     if !metadata.is_file() {
         return Err(GitReadError::Refused("the .git entry is a special entry"));
@@ -213,18 +306,22 @@ fn classify(root: &Path, boundary: &Path) -> Result<Layout, GitReadError> {
     inside(&git_dir, boundary)?;
     let common = resolve(&git_dir, &read_pointer(&git_dir.join("commondir"))?)?;
     inside(&common, boundary)?;
+    // The host builds a write sandbox from these folders, so their shape is
+    // checked here, before any grant, as well as after `gix` opens.
+    linked_shape(&git_dir, &common)?;
     refuse_links(&git_dir, &PLAIN_ENTRIES)?;
     refuse_links(&common, &COMMON_ENTRIES)?;
-    Ok(Layout::Linked)
+    Ok((Layout::Linked, git_dir, common))
 }
 
-/// Check what `gix` resolved. Returns the canonical common folder.
+/// Check what `gix` resolved. Returns the canonical common folder and Git
+/// folder.
 fn verify(
     repository: &gix::Repository,
     root: &Path,
     boundary: &Path,
     layout: Layout,
-) -> Result<PathBuf, GitReadError> {
+) -> Result<(PathBuf, PathBuf), GitReadError> {
     let workdir = repository
         .workdir()
         .ok_or(GitReadError::Refused("the repository is bare"))?;
@@ -245,18 +342,7 @@ fn verify(
                 ));
             }
         }
-        Layout::Linked => {
-            let in_worktrees = git_dir
-                .parent()
-                .filter(|parent| parent.file_name().is_some_and(|name| name == "worktrees"));
-            let is_dot_git = common_dir.file_name().is_some_and(|name| name == ".git");
-            let linked = in_worktrees.and_then(Path::parent) == Some(common_dir.as_path());
-            if !(linked && is_dot_git) {
-                return Err(GitReadError::Refused(
-                    "the linked worktree is not <common>/.git/worktrees/<id>",
-                ));
-            }
-        }
+        Layout::Linked => linked_shape(&git_dir, &common_dir)?,
     }
     refuse_links(&git_dir, &PLAIN_ENTRIES)?;
     refuse_links(&common_dir, &COMMON_ENTRIES)?;
@@ -277,7 +363,24 @@ fn verify(
         }
     }
     inside(&canonical(&common_dir.join("objects"))?, boundary)?;
-    Ok(common_dir)
+    Ok((common_dir, git_dir))
+}
+
+/// Require a linked worktree's Git folder to be `<common>/worktrees/<id>`
+/// and its common folder to be a `.git` folder, both canonical.
+fn linked_shape(git_dir: &Path, common_dir: &Path) -> Result<(), GitReadError> {
+    let in_worktrees = git_dir
+        .parent()
+        .filter(|parent| parent.file_name().is_some_and(|name| name == "worktrees"));
+    let is_dot_git = common_dir.file_name().is_some_and(|name| name == ".git");
+    let linked = in_worktrees.and_then(Path::parent) == Some(common_dir);
+    if linked && is_dot_git {
+        Ok(())
+    } else {
+        Err(GitReadError::Refused(
+            "the linked worktree is not <common>/.git/worktrees/<id>",
+        ))
+    }
 }
 
 /// Refuse a link at any of `names` below `folder`. A missing entry is fine.
@@ -298,7 +401,7 @@ fn refuse_links(folder: &Path, names: &[&str]) -> Result<(), GitReadError> {
 /// Whether `path` is a safe repository-relative path that names no parent,
 /// current, or empty component and cannot leave the worktree when joined to
 /// it.
-pub(super) fn is_safe_relative(path: &str) -> bool {
+pub(crate) fn is_safe_relative(path: &str) -> bool {
     if path.is_empty() || path.starts_with('/') || path.contains(['\0', '\\']) {
         return false;
     }

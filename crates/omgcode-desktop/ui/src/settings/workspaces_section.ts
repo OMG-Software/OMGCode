@@ -30,6 +30,7 @@ export const PERMISSION_LABELS: ReadonlyArray<[AccessKey, string]> = [
   ["host_services", "Host services"],
   ["task_network", "Task network"],
   ["web_fetch", "Web fetch"],
+  ["git", "Git"],
 ];
 
 /** The one line each permission row shows under its label, and its icon (ADR-0136). */
@@ -41,6 +42,7 @@ const PERMISSION_SUMMARY: Readonly<Record<AccessKey, readonly [summary: string, 
     host_services: ["Let trusted Linux runs reach host sockets.", "server"],
     task_network: ["Let trusted runs and package fetches use the network.", "network"],
     web_fetch: ["Fetch public HTTPS pages as untrusted text.", "web"],
+    git: ["Stage, commit, and create or delete branches.", "gitStatus"],
   };
 
 const PERMISSION_HELP: Readonly<Record<AccessKey, string>> = {
@@ -55,6 +57,7 @@ const PERMISSION_HELP: Readonly<Record<AccessKey, string>> = {
     "Permit a trusted Linux run with --host-services to access host Unix sockets the account can reach. Ask and Allow both permit this today. Only trusted operator commands use this setting.",
   web_fetch:
     "Fetch public HTTPS pages for the model. Under Allow, hosts on the list below skip approval; other hosts still ask.",
+  git: "Lets the model stage, commit, and create or delete branches with the Git tool. Reading Git history follows Read.",
 };
 
 /** The per-tool write limits in the order they are shown, with their labels. */
@@ -106,6 +109,7 @@ function flagsOf(workspace: WorkspaceSettingsView): PermissionFlags {
     task_network: workspace.task_network,
     host_services: workspace.host_services,
     web_fetch: workspace.web_fetch,
+    git: workspace.git,
     write_tools: { ...workspace.write_tools },
   };
 }

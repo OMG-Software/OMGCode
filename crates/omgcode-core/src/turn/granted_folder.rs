@@ -68,7 +68,7 @@ pub(super) const fn need_of(name: ToolName) -> Option<Need> {
         | ToolName::CreateDirectory
         | ToolName::RenameFile
         | ToolName::DeleteFile => Some(Need::Write),
-        ToolName::Command | ToolName::WebFetch | ToolName::GitRead => None,
+        ToolName::Command | ToolName::WebFetch | ToolName::GitRead | ToolName::GitWrite => None,
     }
 }
 

@@ -3,6 +3,7 @@ import { utf8Length } from "../format";
 import type { ChatBudgets, ChatDefaultsView, WorkspaceSettingsView } from "../ipc/types";
 import { card, pageHead } from "../ui/cards";
 import type { ChatDraft, SectionContext } from "./context";
+import { gitIdentityBlock } from "./git_identity";
 import { settingInfo } from "./parts";
 
 /** What the Chat defaults page says about where its values apply (ADR-0080). */
@@ -194,9 +195,16 @@ export function chatDefaultsBlock({
   );
 }
 
-/** The Chat defaults page (ADR-0136): the chat budgets, then the global custom instructions. */
+/**
+ * The Chat defaults page (ADR-0136): the chat budgets, the global custom instructions, then the
+ * Git commit identity (ADR-0134), which grants nothing.
+ */
 export function renderChat(ctx: SectionContext): HTMLElement[] {
-  return [pageHead("Chat", "Chat defaults", CHAT_DEFAULTS_HELP), chatDefaultsBlock(ctx)];
+  return [
+    pageHead("Chat", "Chat defaults", CHAT_DEFAULTS_HELP),
+    chatDefaultsBlock(ctx),
+    gitIdentityBlock(ctx),
+  ];
 }
 
 /**

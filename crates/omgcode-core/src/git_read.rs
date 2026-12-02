@@ -44,7 +44,7 @@
 
 mod diff;
 mod history;
-mod layout;
+pub(crate) mod layout;
 mod output;
 
 use std::path::Path;
@@ -193,7 +193,7 @@ impl GitReadRequest {
     }
 }
 
-fn validate_revision(revision: &str) -> Result<(), GitReadError> {
+pub(crate) fn validate_revision(revision: &str) -> Result<(), GitReadError> {
     if revision.is_empty() || revision.len() > MAX_REVISION_BYTES {
         return Err(GitReadError::InvalidArgument(
             "the revision must be 1 to 256 bytes",

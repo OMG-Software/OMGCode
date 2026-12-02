@@ -238,7 +238,7 @@ impl Fixture {
                 arguments: &request.arguments,
             })
             .collect();
-        review_approval(&self.data, approval, &candidates).expect("review completes")
+        review_approval(&self.data, approval, &candidates, None).expect("review completes")
     }
 }
 
@@ -1266,7 +1266,7 @@ fn review_reproduces_a_folder_digest_and_names_the_folder() {
         .find(|status| status.summary.starts_with("create "))
         .expect("the create approval");
     assert!(matches!(
-        review_approval(&fixture.data, created, &workspace_only).expect("review"),
+        review_approval(&fixture.data, created, &workspace_only, None).expect("review"),
         ApprovalReview::Stale(_)
     ));
     let folder_candidate = [ReviewCandidate {
@@ -1274,7 +1274,7 @@ fn review_reproduces_a_folder_digest_and_names_the_folder() {
         arguments: r#"{"folder":"docs","path":"a.txt","content":"same"}"#,
     }];
     assert!(matches!(
-        review_approval(&fixture.data, created, &folder_candidate).expect("review"),
+        review_approval(&fixture.data, created, &folder_candidate, None).expect("review"),
         ApprovalReview::Exact(_)
     ));
     // Another folder's name is another request.
@@ -1283,7 +1283,7 @@ fn review_reproduces_a_folder_digest_and_names_the_folder() {
         arguments: r#"{"folder":"other","path":"a.txt","content":"same"}"#,
     }];
     assert!(matches!(
-        review_approval(&fixture.data, created, &other).expect("review"),
+        review_approval(&fixture.data, created, &other, None).expect("review"),
         ApprovalReview::Stale(_)
     ));
 }

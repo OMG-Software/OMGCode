@@ -21,7 +21,10 @@ Changes are recorded here before a release version is assigned.
   outlined switch over the unchanged checkbox. The sidebar starts 220 pixels
   wide (it was 190). No control, request, confirmation, or draft rule changes,
   and no colour token is added. `advanced_section.ts` is renamed
-  `system_section.ts`.
+  `system_section.ts`. The workspace **Git** preference (ADR-0134) is a
+  seventh row of the **Permissions** card, and the Git commit identity,
+  which ADR-0134 put under **Model**, is a **Git** card on **Chat
+  defaults** after the global instructions.
 - The `main` and `approvals` windows use the same "Cards" design (ADR-0137).
   In `main`, **Approvals** and **Settings** are navigation rows with icons, a
   workspace group shows a turning chevron instead of `+` or `-`, an orange
@@ -43,6 +46,119 @@ Changes are recorded here before a release version is assigned.
   it; they stay in the tab order, and a tool call card keeps its buttons in
   its body. No control, command, request, confirmation, or keyboard behaviour
   changes, and no colour token is added.
+- Version 0.85.0: chat offers a `workspace_git_write` tool (ADR-0134), and
+  the tool schema version is `0.12.0` with a 14 KiB schema allowance (the
+  largest set of 12 tools measures 12,749 bytes). Its `operation` is `stage`
+  or `unstage` (1 to 64 workspace-relative `paths`), `commit` (a `message` of
+  1 to 4,000 characters, on the current branch or as the first commit of an
+  unborn one), `branch_create` (a `branch` and an optional `revision`), or
+  `branch_delete` (a branch that is not checked out and is reachable from
+  `HEAD`). There is no switch, checkout, reset, merge, rebase, tag, or stash.
+  It is offered when `model_tools` is on, a new workspace preference `git`
+  permits it, `read` and `write` permit it, and the Git worker is available.
+  `git` is `deny`, `prompt`, or `allow`; new registrations start at `prompt`
+  (**Ask**), an existing registration reads as `deny` and keeps its saved
+  bytes, and replay still accepts the ADR-0129 defaults, frozen as
+  `new_workspace_0129`. The trusted CLI sets it with
+  `workspace permissions --git`, and the `settings` window shows a **Git**
+  row. Each call runs the confined `omgcode git-worker` twice: `prepare` reads
+  the state the operation depends on (blob ids and index entries, `HEAD` and
+  the index tree, or a branch target), and `apply` writes only when that state
+  is unchanged, otherwise a stale-state refusal such as `git_changed` (or
+  `git_branch_exists` when another writer created the branch). The approval
+  digest binds the arguments and that state; under `prompt` a single-use approval of the new
+  operation `git_write` ("Git change", no writers-stopped acknowledgement) is
+  needed, and its review runs `prepare` again in the confined worker, for at
+  most four candidates. No settings lock is held while the worker runs, and a
+  settings change stops it. The worker's wire version is 2 and its request
+  limit 512 KiB; a write run makes only the repository's Git and common
+  folders writable, the worktree stays read-only on Linux, and on Windows the
+  workspace's read-write grant applies. Writes use `gix` lock files and
+  renames (`git_locked`, no waiting), no hook, filter driver, or signing runs,
+  and only `core.autocrlf`, `core.eol`, `core.filemode`, `core.symlinks`, and
+  `core.ignorecase` are read from the repository's `config`, with no include;
+  `extensions.worktreeConfig` is read there only to decide whether a linked
+  or main worktree's `config.worktree` is read for those same five keys, and
+  that file wins when it sets one.
+  A path whose attributes name a `filter` or `working-tree-encoding` is
+  refused with `git_filter_unsupported`, and a staged file is at most 32 MiB
+  (128 MiB per call). Commits and branch changes use one application commit
+  identity (a name of 1 to 128 and an email of 3 to 254 characters, no `<`,
+  `>`, control character, or edge whitespace), set with
+  `git-identity set|clear --revision` or under **Model > Git** in the
+  `settings` window, without a confirmation; without one the call is answered
+  `git_identity_missing` before any worker or approval. Each call is
+  journaled as `git_write` with the operation (and branch) as its target; an
+  apply stopped by a timeout, cancellation, or settings change is
+  `uncertain`. Observed on Windows with the real confined worker: staging and
+  a commit under `allow`, and the `prompt` approval, review, consumption, and
+  stale-review paths. Not observed: a real model's write calls, or a write run
+  stopped mid-run by a settings change.
+- Version 0.85.0 review fixes (ADR-0134). An apply that may have changed the
+  repository ends the turn with `tool_failed` (a cancelled turn stays
+  cancelled), so no later call of the same
+  model response runs before the model reads the repository. A cancelled turn
+  no longer consumes a matching approval of any write tool. A branch can be
+  deleted from a detached `HEAD`; a delete is refused with `git_too_large`
+  when more than 256 linked worktrees exist and with `git_unreadable` when a
+  linked worktree's `HEAD` cannot be checked. Two new names that differ only
+  by case under `core.ignorecase` are refused together; a new path that sorts
+  before an indexed one no longer duplicates that entry; a file and folder
+  clash is refused beside an unmerged path (`git_path_refused`); an
+  intent-to-add entry is left out of commits; an index path deeper than 256
+  folders is `git_too_large`. A staged file is read only within the call's
+  remaining 128 MiB, and its index stat is kept only when the file did not
+  change during the read. A branch whose name holds a bidirectional character
+  no longer makes every commit `git_changed`. The engine reports
+  `git_identity_missing` for a commit or branch change without an identity.
+  A repository `config` or `config.worktree` over 1 MiB is refused before
+  `gix` reads it (`git_too_large` for a write, `git_refused` for a read), and
+  a linked worktree whose Git folder is not `<common>/.git/worktrees/<id>` is
+  refused before the worker's sandbox is built. The approval review counts
+  Git-write candidates by their parsed request, not their JSON spelling.
+- Version 0.85.0 review fixes (ADR-0134), limits and identity. The Git write
+  tool accepts 32 KiB of argument JSON, as the file-write tools do, because
+  its schema allows a 4,000-character message and 64 paths; its description
+  says so, and the largest set of 12 tools now measures 12,749 bytes.
+  A commit on a branch whose name holds a bidirectional character now matches
+  its reviewed copy and is no longer refused on an unchanged repository. A
+  commit name or email that starts or ends with U+FEFF is refused, as the
+  settings window already did. An uncertain apply that the operator's
+  cancellation stopped keeps the turn's cancellation rather than
+  `tool_failed`; check the action journal after a cancellation too.
+- Version 0.85.0 review fixes (ADR-0134), index and commit. An index write
+  takes the lock before it compares the file with the one that was read, so
+  no other writer can publish in between. A commit during a merge
+  (`MERGE_HEAD`) is refused with `git_conflicted_index`, and apply refuses an
+  index with nothing to commit after comparing the expectations. A branch
+  being rebased in any worktree is refused for deletion, and a rebase folder
+  whose branch cannot be read, or is not a valid reference name, refuses
+  rather than allows. Unstaging a file
+  where `HEAD` has a directory restores the directory's entries. Staging a
+  link without `core.symlinks` keeps it a link. `core.autocrlf` follows the
+  worktree file first and treats a bare key as true. A tree with more entries
+  or folders than the worker reads back is `git_too_large` before anything is
+  written. A Git configuration entry that is not a regular file, such as a
+  FIFO, is refused before the repository is opened.
+- Version 0.85.0 review fixes (ADR-0134), case, sparse checkouts, and
+  failures. Under `core.ignorecase`, a branch whose name differs only by case
+  from a loose or packed one, or clashes with one as a file and a folder, is
+  `git_branch_exists`, a delete must name one stored branch exactly, and a
+  new path whose folder differs only by case from an indexed one is refused.
+  A branch name component ending in `.` is refused. A path outside a sparse
+  checkout is not staged as deleted, and an unstage keeps the entry's
+  skip-worktree and assume-valid flags. A commit is refused during an
+  unfinished cherry-pick, revert, sequence, rebase, or `git am`, as during a
+  merge. A staged path with control characters near the 512-byte review cut
+  no longer fails every commit prepare, and the host checks that a commit
+  review's parent is the head the approval binds. A failure before the worker
+  starts, such as a missing delegated cgroup, is `failed` and the turn
+  continues, rather than `uncertain`, and a cancellation set before the apply
+  starts is seen before any worker starts. `git_locked` now says that a
+  stopped write may have left the lock behind. A stage or unstage drops the
+  index's resolve-undo data, which `gix` does not write; this is recorded,
+  not refused. `workspace web-host-list` no longer prints the `git`
+  preference, which `workspace permissions` reports.
 - Version 0.84.0: chat offers a read-only `workspace_git_read` tool
   (ADR-0133), and the tool schema version is `0.11.0`. Its `operation` is `status`, `diff`, `log`,
   `show`, or `branches`, with an optional `revision` (at most 256 bytes, not

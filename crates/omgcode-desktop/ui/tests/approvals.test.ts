@@ -159,11 +159,19 @@ describe("approval model", () => {
   });
 
   it("gives each operation its own icon for the queue tiles (ADR-0137)", () => {
-    const operations = ["command", "file_read", "file_write", "git_push", "network"] as const;
+    const operations = [
+      "command",
+      "file_read",
+      "file_write",
+      "git_push",
+      "git_write",
+      "network",
+    ] as const;
     expect(operations.map(operationIcon)).toEqual([
       "terminal",
       "eye",
       "pencil",
+      "gitStatus",
       "gitStatus",
       "web",
     ]);

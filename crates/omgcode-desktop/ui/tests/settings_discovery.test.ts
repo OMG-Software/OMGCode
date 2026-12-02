@@ -43,6 +43,7 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
         task_network: "deny",
         host_services: "deny",
         web_fetch: "deny",
+        git: "deny",
         web_fetch_hosts: [],
         granted_folders: [],
         profiles: [],
@@ -74,6 +75,7 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
     container_grants_supported: true,
     skills: [],
     chat: chatDefaultsView(),
+    git_identity: null,
     scope: null,
     ...overrides,
   };

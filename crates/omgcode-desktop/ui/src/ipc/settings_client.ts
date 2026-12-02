@@ -122,6 +122,12 @@ export const settingsApi = {
   /** Saves the chat budgets and the global custom instructions (ADR-0080). Grants nothing. */
   saveChatDefaults: (defaults: ChatBudgets) =>
     invokeCommand<SettingsOverview>("settings_save_chat_defaults", { defaults }),
+  /** Records the Git commit identity (ADR-0134). Rust validates it; it grants nothing. */
+  setGitIdentity: (revision: number, name: string, email: string) =>
+    invokeCommand<SettingsOverview>("settings_set_git_identity", { revision, name, email }),
+  /** Removes the Git commit identity. */
+  clearGitIdentity: (revision: number) =>
+    invokeCommand<SettingsOverview>("settings_clear_git_identity", { revision }),
   /** Replaces one workspace's custom instructions; empty text removes them (ADR-0080). */
   setWorkspaceInstructions: (workspaceId: string, instructions: string) =>
     invokeCommand<SettingsOverview>("settings_set_workspace_instructions", {
