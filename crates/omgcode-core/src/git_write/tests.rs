@@ -1,199 +1,11 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gix::index::entry::Mode;
 
+use super::test_support::*;
 use super::*;
 use crate::control::{MAX_GIT_IDENTITY_EMAIL_CHARS, MAX_GIT_IDENTITY_NAME_CHARS};
-
-fn init(directory: &Path) -> gix::Repository {
-    gix::ThreadSafeRepository::init_opts(
-        directory,
-        gix::create::Kind::WithWorktree,
-        gix::create::Options::default(),
-        gix::open::Options::isolated(),
-    )
-    .expect("init")
-    .to_thread_local()
-}
-
-fn identity() -> GitIdentity {
-    GitIdentity::new("Test Author", "test@example.invalid").expect("identity")
-}
-
-fn write(directory: &Path, name: &str, bytes: &[u8]) {
-    let path = directory.join(name);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("parent");
-    }
-    fs::write(path, bytes).expect("file");
-}
-
-fn append_config(directory: &Path, text: &str) {
-    let path = directory.join(".git/config");
-    let mut current = fs::read_to_string(&path).expect("config");
-    current.push_str(text);
-    fs::write(path, current).expect("config");
-}
-
-fn stage_request(paths: &[&str]) -> GitWriteRequest {
-    GitWriteRequest::Stage {
-        paths: paths.iter().map(|path| (*path).to_owned()).collect(),
-    }
-}
-
-fn unstage_request(paths: &[&str]) -> GitWriteRequest {
-    GitWriteRequest::Unstage {
-        paths: paths.iter().map(|path| (*path).to_owned()).collect(),
-    }
-}
-
-fn commit_request(message: &str) -> GitWriteRequest {
-    GitWriteRequest::Commit {
-        message: message.to_owned(),
-    }
-}
-
-fn create_request(branch: &str, revision: Option<&str>) -> GitWriteRequest {
-    GitWriteRequest::BranchCreate {
-        branch: branch.to_owned(),
-        revision: revision.map(str::to_owned),
-    }
-}
-
-fn delete_request(branch: &str) -> GitWriteRequest {
-    GitWriteRequest::BranchDelete {
-        branch: branch.to_owned(),
-    }
-}
-
-fn prepare_in(directory: &Path, request: &GitWriteRequest) -> Result<Prepared, GitWriteError> {
-    prepare(directory, directory, request)
-}
-
-fn apply_in(
-    directory: &Path,
-    request: &GitWriteRequest,
-    prepared: &Prepared,
-) -> Result<Applied, GitWriteError> {
-    apply(
-        directory,
-        directory,
-        request,
-        &prepared.expectations,
-        Some(&identity()),
-    )
-}
-
-/// Prepare and apply in one step.
-fn run(directory: &Path, request: &GitWriteRequest) -> Result<Applied, GitWriteError> {
-    let prepared = prepare_in(directory, request)?;
-    apply_in(directory, request, &prepared)
-}
-
-fn stage(directory: &Path, paths: &[&str]) -> Applied {
-    run(directory, &stage_request(paths)).expect("stage")
-}
-
-fn commit(directory: &Path, message: &str) -> String {
-    match run(directory, &commit_request(message)).expect("commit") {
-        Applied::Commit { commit } => commit,
-        other => panic!("not a commit: {other:?}"),
-    }
-}
-
-/// The stage-0 index entry at `path`: its id and mode.
-fn index_entry(directory: &Path, path: &str) -> Option<(gix::ObjectId, Mode)> {
-    let repo = open(directory);
-    // No index file is an empty index; one that cannot be read is a failure,
-    // never an absent entry.
-    if !repo
-        .index_path()
-        .try_exists()
-        .expect("the index file can be checked")
-    {
-        return None;
-    }
-    let index = repo.open_index().expect("index");
-    index
-        .entry_by_path_and_stage(
-            path.as_bytes().into(),
-            gix::index::entry::Stage::Unconflicted,
-        )
-        .map(|entry| (entry.id, entry.mode))
-}
-
-fn open(directory: &Path) -> gix::Repository {
-    gix::open_opts(directory, gix::open::Options::isolated()).expect("open")
-}
-
-fn blob(directory: &Path, id: gix::ObjectId) -> Vec<u8> {
-    open(directory)
-        .find_object(id)
-        .expect("object")
-        .data
-        .clone()
-}
-
-fn temp() -> (tempfile::TempDir, PathBuf) {
-    let temp = tempfile::tempdir().expect("temp");
-    let work = temp.path().join("work");
-    fs::create_dir(&work).expect("work");
-    (temp, work)
-}
-
-/// A repository with one commit holding `a.txt`.
-fn with_commit() -> (tempfile::TempDir, PathBuf) {
-    let (temp, work) = temp();
-    init(&work);
-    write(&work, "a.txt", b"one\ntwo\n");
-    stage(&work, &["a.txt"]);
-    commit(&work, "first");
-    (temp, work)
-}
-
-/// The optional `git` oracle, started with a cleared environment: only what it
-/// needs to run, no system or global configuration, and no prompt.
-fn oracle() -> std::process::Command {
-    let mut command = std::process::Command::new("git");
-    command.env_clear();
-    for name in ["PATH", "SystemRoot", "TEMP", "TMP"] {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
-    command
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env(
-            "GIT_CONFIG_GLOBAL",
-            if cfg!(windows) { "NUL" } else { "/dev/null" },
-        )
-        .env("HOME", std::env::temp_dir())
-        .env("GIT_TERMINAL_PROMPT", "0");
-    command
-}
-
-fn git_available() -> bool {
-    oracle()
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
-}
-
-fn git(directory: &Path, args: &[&str]) -> String {
-    let output = oracle()
-        .arg("-C")
-        .arg(directory)
-        .args(args)
-        .output()
-        .expect("git");
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
 
 /// A shell command that writes `marker`. The path is one single-quoted word,
 /// with each apostrophe closed, escaped, and reopened.
@@ -245,7 +57,7 @@ fn staging_a_new_a_modified_and_a_deleted_file() {
     ));
     apply_in(&work, &stage_request(&["a.txt"]), &prepared).expect("apply");
     // The index still exists, so a missing entry means the removal happened.
-    assert!(open(&work).index_path().is_file());
+    assert!(open_repo(&work).index_path().is_file());
     assert!(index_entry(&work, "a.txt").is_none());
     // Removing one path left another's entry exactly as it was.
     assert_eq!(index_entry(&work, "b.txt"), Some(other_before));
@@ -658,7 +470,7 @@ fn the_first_commit_on_an_unborn_branch_has_no_parent() {
     let Applied::Commit { commit } = applied else {
         panic!("not a commit");
     };
-    let repo = open(&work);
+    let repo = open_repo(&work);
     let found = repo
         .find_commit(gix::ObjectId::from_hex(commit.as_bytes()).expect("id"))
         .expect("commit");
@@ -708,9 +520,9 @@ fn a_commit_moves_the_branch_and_lists_changes_since_the_parent() {
     assert!(parent.is_some());
     assert_eq!(staged, &vec!["a.txt".to_owned(), "b.txt".to_owned()]);
     assert_eq!(*staged_count, 2);
-    let first = open(&work).head_commit().expect("head").id;
+    let first = open_repo(&work).head_commit().expect("head").id;
     apply_in(&work, &commit_request("second"), &prepared).expect("apply");
-    let repo = open(&work);
+    let repo = open_repo(&work);
     let head = repo.head_commit().expect("head");
     assert_eq!(head.parent_ids().next().map(gix::Id::detach), Some(first));
 }
@@ -759,7 +571,7 @@ fn an_empty_commit_is_refused() {
 #[test]
 fn a_detached_head_is_refused() {
     let (_temp, work) = with_commit();
-    let head = open(&work).head_commit().expect("head").id;
+    let head = open_repo(&work).head_commit().expect("head").id;
     fs::write(work.join(".git/HEAD"), format!("{head}\n")).expect("head");
     write(&work, "b.txt", b"b\n");
     stage(&work, &["b.txt"]);
@@ -772,7 +584,7 @@ fn a_detached_head_is_refused() {
 #[test]
 fn a_branch_can_start_at_a_detached_head() {
     let (_temp, work) = with_commit();
-    let head = open(&work).head_commit().expect("head").id;
+    let head = open_repo(&work).head_commit().expect("head").id;
     fs::write(work.join(".git/HEAD"), format!("{head}\n")).expect("head");
     let applied = run(&work, &create_request("from-detached", None)).expect("create");
     assert_eq!(
@@ -787,7 +599,7 @@ fn a_branch_can_start_at_a_detached_head() {
 #[test]
 fn an_index_with_an_unmerged_path_is_refused() {
     let (_temp, work) = with_commit();
-    let repo = open(&work);
+    let repo = open_repo(&work);
     let mut state = repo.open_index().expect("index");
     let (id, mode) = index_entry(&work, "a.txt").expect("entry");
     // Stage 2 entry for a path of its own.
@@ -847,7 +659,7 @@ fn a_commit_message_is_checked() {
 #[test]
 fn branches_are_created_and_deleted() {
     let (_temp, work) = with_commit();
-    let head = open(&work).head_commit().expect("head").id.to_string();
+    let head = open_repo(&work).head_commit().expect("head").id.to_string();
     let prepared = prepare_in(&work, &create_request("feature/one", None)).expect("prepare");
     assert_eq!(
         prepared.review,
@@ -864,7 +676,7 @@ fn branches_are_created_and_deleted() {
             id: head.clone(),
         }
     );
-    let repo = open(&work);
+    let repo = open_repo(&work);
     let reference = repo.find_reference("refs/heads/feature/one").expect("ref");
     assert_eq!(reference.id().to_string(), head);
 
@@ -891,7 +703,7 @@ fn branches_are_created_and_deleted() {
         }
     );
     assert!(
-        open(&work)
+        open_repo(&work)
             .try_find_reference("refs/heads/feature/one")
             .expect("lookup")
             .is_none()
@@ -901,7 +713,7 @@ fn branches_are_created_and_deleted() {
 #[test]
 fn a_branch_can_start_at_a_revision() {
     let (_temp, work) = with_commit();
-    let first = open(&work).head_commit().expect("head").id.to_string();
+    let first = open_repo(&work).head_commit().expect("head").id.to_string();
     write(&work, "b.txt", b"b\n");
     stage(&work, &["b.txt"]);
     commit(&work, "second");
@@ -981,7 +793,7 @@ fn branch_names_are_checked() {
 #[test]
 fn deleting_the_checked_out_branch_is_refused() {
     let (_temp, work) = with_commit();
-    let branch = repo_branch(&open(&work));
+    let branch = repo_branch(&open_repo(&work));
     assert_eq!(
         prepare_in(&work, &delete_request(&branch)),
         Err(GitWriteError::BranchCheckedOut)
@@ -1008,7 +820,7 @@ fn deleting_a_branch_checked_out_in_a_linked_worktree_is_refused() {
 #[test]
 fn deleting_an_unmerged_branch_is_refused() {
     let (_temp, work) = with_commit();
-    let repo = open(&work);
+    let repo = open_repo(&work);
     let first = repo.head_commit().expect("head");
     let tree = first.tree_id().expect("tree").detach();
     let signature = gix::actor::SignatureRef::from_bytes(b"T <t@e.invalid> 1700000000 +0000")
@@ -1147,7 +959,7 @@ fn a_branch_change_since_prepare_is_refused() {
     // A delete whose branch moved.
     let delete = delete_request("topic");
     let prepared = prepare_in(&work, &delete).expect("prepare");
-    let repo = open(&work);
+    let repo = open_repo(&work);
     let head = repo.head_commit().expect("head");
     let signature = gix::actor::SignatureRef::from_bytes(b"T <t@e.invalid> 1700000000 +0000")
         .expect("signature");
@@ -1234,7 +1046,7 @@ fn a_held_reference_lock_fails_without_waiting() {
     stage(&work, &["b.txt"]);
     let request = commit_request("second");
     let prepared = prepare_in(&work, &request).expect("prepare");
-    let branch = repo_branch(&open(&work));
+    let branch = repo_branch(&open_repo(&work));
     let lock = work.join(format!(".git/refs/heads/{branch}.lock"));
     fs::write(&lock, "").expect("lock");
     assert_eq!(
@@ -1438,7 +1250,7 @@ fn push_entry(
     mode: Mode,
     flags: gix::index::entry::Flags,
 ) {
-    let repo = open(directory);
+    let repo = open_repo(directory);
     let mut state = repo.open_index().expect("index");
     state.dangerously_push_entry(
         gix::index::entry::Stat::default(),
@@ -1455,7 +1267,7 @@ fn push_entry(
 
 /// How many index entries (of any stage) have exactly `path`.
 fn entries_named(directory: &Path, path: &str) -> usize {
-    let repo = open(directory);
+    let repo = open_repo(directory);
     let index = repo.open_index().expect("index");
     index
         .entries()
@@ -1499,7 +1311,7 @@ fn a_commit_or_a_branch_change_without_an_identity_reports_it_missing() {
         Err(GitWriteError::IdentityMissing)
     );
     assert!(
-        open(&work)
+        open_repo(&work)
             .try_find_reference("refs/heads/topic")
             .expect("find")
             .is_some()
@@ -1545,7 +1357,7 @@ fn an_unreadable_linked_worktree_head_refuses_a_branch_delete() {
 #[test]
 fn a_branch_is_deleted_from_a_detached_head_by_its_commit() {
     let (_temp, work) = with_commit();
-    let first = open(&work).head_commit().expect("head").id;
+    let first = open_repo(&work).head_commit().expect("head").id;
     run(&work, &create_request("merged", None)).expect("create");
     write(&work, "b.txt", b"b\n");
     stage(&work, &["b.txt"]);
@@ -1659,7 +1471,7 @@ fn a_new_path_before_an_indexed_one_leaves_one_entry_each() {
     stage(&work, &["a.txt", "z.txt"]);
     assert_eq!(entries_named(&work, "a.txt"), 1);
     assert_eq!(entries_named(&work, "z.txt"), 1);
-    let repo = open(&work);
+    let repo = open_repo(&work);
     assert_eq!(repo.open_index().expect("index").entries().len(), 2);
     let (id, _) = index_entry(&work, "z.txt").expect("entry");
     assert_eq!(blob(&work, id), b"two\n");
@@ -1708,7 +1520,7 @@ fn an_intent_to_add_entry_is_not_committed_but_an_empty_staged_file_is() {
     let (_temp, work) = with_commit();
     write(&work, "empty.txt", b"");
     stage(&work, &["empty.txt"]);
-    let empty = gix::ObjectId::empty_blob(open(&work).object_hash());
+    let empty = gix::ObjectId::empty_blob(open_repo(&work).object_hash());
     push_entry(
         &work,
         "ita.txt",
@@ -1732,7 +1544,7 @@ fn an_intent_to_add_entry_is_not_committed_but_an_empty_staged_file_is() {
     assert_eq!(staged, &vec!["empty.txt".to_owned()]);
     assert_eq!(*staged_count, 1);
     apply_in(&work, &commit_request("second"), &prepared).expect("commit");
-    let repo = open(&work);
+    let repo = open_repo(&work);
     let tree = repo
         .head_commit()
         .expect("head")
@@ -1749,7 +1561,7 @@ fn an_intent_to_add_entry_is_not_committed_but_an_empty_staged_file_is() {
 fn an_index_path_deeper_than_a_stored_tree_may_be_is_too_large() {
     let deep = |directories: usize| {
         let (_temp, work) = with_commit();
-        let empty = gix::ObjectId::empty_blob(open(&work).object_hash());
+        let empty = gix::ObjectId::empty_blob(open_repo(&work).object_hash());
         let path = format!("{}f", "d/".repeat(directories));
         push_entry(
             &work,
@@ -1767,12 +1579,12 @@ fn an_index_path_deeper_than_a_stored_tree_may_be_is_too_large() {
 // ---- merge, reset, and rebase ---------------------------------------------
 
 fn head_id(directory: &Path) -> gix::ObjectId {
-    open(directory).head_commit().expect("head").id
+    open_repo(directory).head_commit().expect("head").id
 }
 
 fn parent_count(directory: &Path, commit: &str) -> usize {
     let id = gix::ObjectId::from_hex(commit.as_bytes()).expect("commit id");
-    open(directory)
+    open_repo(directory)
         .find_commit(id)
         .expect("commit")
         .parent_ids()
