@@ -705,6 +705,7 @@ fn compact_session(
             max_output_tokens: summary_tokens,
             request_timeout: COMPACTION_REQUEST_TIMEOUT,
             watch: paths.watch,
+            checked: paths.checked,
         })
         .map_err(provider_error)?
         .into(),

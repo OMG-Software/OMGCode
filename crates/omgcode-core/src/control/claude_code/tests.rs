@@ -973,6 +973,58 @@ fn resolved_turn(scene: &Scene) -> (Uuid, Vec<(ClaudeCodeGrantRole, Uuid)>, Clau
     (profile.id(), grants, paths.watch)
 }
 
+/// A resolved connection binds its program, sign-in, and relay folders to
+/// the identity and creation time of each recorded folder (ADR-0135), in that
+/// order. The expected entries come from the file system.
+#[test]
+fn a_resolved_connection_binds_each_folder_to_its_record() {
+    let scene = Scene::new();
+    let mut store = scene.store();
+    let profile = store
+        .add_claude_code_profile(&scene.declaration("claude"), store.revision())
+        .expect("profile");
+    if cfg!(windows) {
+        record_claude_code_grants(&mut store, &scene, profile.id());
+    }
+    let relay = scene.relay.join(PROGRAM_NAME);
+    fs::write(&relay, b"not a real relay").expect("relay");
+
+    let paths = store
+        .resolve_claude_code("claude", &relay)
+        .expect("resolved");
+
+    let relay_folder = fs::canonicalize(&relay)
+        .expect("canonical relay")
+        .parent()
+        .expect("relay folder")
+        .to_path_buf();
+    let folders = [
+        paths
+            .program
+            .parent()
+            .expect("program folder")
+            .to_path_buf(),
+        paths.config_folder.clone(),
+        relay_folder,
+    ];
+    let expected: Vec<_> = folders
+        .into_iter()
+        .map(|path| {
+            let folder = crate::workspace::open_directory(&path).expect("folder");
+            omgcode_platform::process::CheckedFolder {
+                path,
+                identity: omgcode_platform::directory_identity(&folder).expect("identity"),
+                created: folder
+                    .metadata()
+                    .expect("metadata")
+                    .created()
+                    .expect("creation time"),
+            }
+        })
+        .collect();
+    assert_eq!(paths.checked, expected);
+}
+
 /// A running turn checks every settings state recorded after it resolved
 /// its connection: unchanged settings allow it, settings that another
 /// command holds are checked again later, and a removed connection

@@ -18,8 +18,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use omgcode_platform::broker::RelativePath;
 use omgcode_platform::process::{
-    self, AppliedConfinement, CapturedOutput, Confinement, NetworkAccess, ProcessError,
-    ProcessOutcome, ProcessSpec, ResourceLimit, Termination, UnixSocketAccess,
+    self, AppliedConfinement, CapturedOutput, CheckedFolder, Confinement, NetworkAccess,
+    ProcessError, ProcessOutcome, ProcessSpec, ResourceLimit, Termination, UnixSocketAccess,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -1030,7 +1030,8 @@ fn prepare(
     if !control.profile_assigned(request.workspace_id, profile.id()) {
         return Err(RunError::Refused(PROFILE_NOT_ASSIGNED));
     }
-    let roots = current_roots(control, profile)?;
+    let root_folders = current_roots(control, profile)?;
+    let roots: Vec<PathBuf> = root_folders.iter().map(|root| root.path.clone()).collect();
     // On Linux this needs a delegated cgroup; without one nothing is recorded.
     process::check_tree_limits().map_err(RunError::Limits)?;
     let workspace = native_form(scope.workspace.live_path()?)?;
@@ -1089,6 +1090,17 @@ fn prepare(
     let granted = granted_folder_roots(control, request.workspace_id)?;
     confinement.read_only.extend(granted.read_only);
     confinement.read_write.extend(granted.read_write);
+    // Bind each folder that was checked against its record to that record's
+    // identity, so a folder moved into its place since is refused (ADR-0135).
+    confinement.checked = bound_folders(
+        &scope.workspace,
+        &workspace,
+        root_folders,
+        granted.checked,
+        control
+            .package_cache_root(request.workspace_id)
+            .zip(package_cache.as_deref()),
+    )?;
     let package_cache_root = control.package_cache_root(request.workspace_id).cloned();
     let start = RunStart {
         run_id,
@@ -1149,11 +1161,32 @@ fn prepare(
     })
 }
 
-/// Recheck each profile root and return its live path.
+/// Every folder a run's sandbox is bound to (ADR-0135): the workspace, the
+/// profile roots, the granted folders, and the package cache when one is
+/// listed, each with its record's identity and creation time. Each listed
+/// folder is refused unless it is still the one recorded.
+fn bound_folders(
+    workspace_record: &DirectoryRecord,
+    workspace: &Path,
+    roots: Vec<CheckedFolder>,
+    granted: Vec<CheckedFolder>,
+    package_cache: Option<(&DirectoryRecord, &Path)>,
+) -> Result<Vec<CheckedFolder>, RunError> {
+    let mut checked = vec![workspace_record.checked_folder(workspace.to_path_buf())?];
+    checked.extend(roots);
+    checked.extend(granted);
+    if let Some((record, cache)) = package_cache {
+        checked.push(record.checked_folder(cache.to_path_buf())?);
+    }
+    Ok(checked)
+}
+
+/// Recheck each profile root and return its live path with its recorded
+/// identity and creation time.
 fn current_roots(
     control: &ControlStore,
     profile: &ToolchainProfile,
-) -> Result<Vec<PathBuf>, RunError> {
+) -> Result<Vec<CheckedFolder>, RunError> {
     profile
         .read_only_roots()
         .iter()
@@ -1164,7 +1197,7 @@ fn current_roots(
                 ));
             }
             control.check_toolchain_root(root)?;
-            native_form(root.live_path()?)
+            Ok(root.checked_folder(native_form(root.live_path()?)?)?)
         })
         .collect()
 }
@@ -1180,6 +1213,8 @@ pub(crate) struct GrantedRoots {
     ids: Vec<WorkspaceId>,
     /// Every listed folder by name, for naming it in a refusal.
     pub(crate) listed: Vec<(String, PathBuf)>,
+    /// Every listed folder with its recorded identity.
+    pub(crate) checked: Vec<CheckedFolder>,
 }
 
 /// Recheck and list the workspace's granted folders that a command may use.
@@ -1195,6 +1230,7 @@ pub(crate) fn granted_folder_roots(
         read_write: Vec::new(),
         ids: Vec::new(),
         listed: Vec::new(),
+        checked: Vec::new(),
     };
     for folder in control.granted_folders(workspace_id) {
         let access = folder.access();
@@ -1207,6 +1243,9 @@ pub(crate) fn granted_folder_roots(
         let path = native_form(folder.directory().live_path()?)?;
         roots.ids.push(folder.id());
         roots.listed.push((folder.name().to_owned(), path.clone()));
+        roots
+            .checked
+            .push(folder.directory().checked_folder(path.clone())?);
         if access.write {
             roots.read_write.push(path);
         } else {
@@ -1377,6 +1416,7 @@ fn platform_setup(
         },
         network: network_access(request),
         container: None,
+        checked: Vec::new(),
     };
     Ok(PlatformSetup {
         confinement,
@@ -1473,6 +1513,7 @@ fn platform_setup(
         unix_sockets: UnixSocketAccess::PairsOnly,
         network: network_access(request),
         container: Some(name),
+        checked: Vec::new(),
     };
     Ok(PlatformSetup {
         confinement,
@@ -2586,5 +2627,96 @@ mod tests {
         let _ = fs::remove_file(&path);
         let owner = probe.join().expect("probe thread").expect("probe");
         assert!(matches!(owner, Owner::Ended(_)));
+    }
+
+    /// The entry a caller should hold for the folder at `path` now, read
+    /// from the file system rather than from any record.
+    fn folder_now(path: &Path) -> CheckedFolder {
+        let folder = crate::workspace::open_directory(path).expect("folder");
+        CheckedFolder {
+            path: path.to_path_buf(),
+            identity: omgcode_platform::directory_identity(&folder).expect("identity"),
+            created: folder
+                .metadata()
+                .expect("metadata")
+                .created()
+                .expect("creation time"),
+        }
+    }
+
+    /// Every profile root is listed with its recorded identity and creation
+    /// time; dropping the entry would grant a replaced root (ADR-0135).
+    #[test]
+    fn current_roots_lists_every_profile_root_with_its_record() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let (data, _workspace_id, _journal_root, _store_id) = store(directory.path());
+        let roots: Vec<PathBuf> = ["tools", "libraries"]
+            .iter()
+            .map(|name| {
+                let path = directory.path().join(name);
+                fs::create_dir(&path).expect("root");
+                fs::canonicalize(path).expect("canonical root")
+            })
+            .collect();
+        let mut control = ControlStore::open(&data).expect("control store");
+        control
+            .add_profile(
+                &crate::control::ProfileDeclaration {
+                    name: "system".into(),
+                    read_only_roots: roots.clone(),
+                    ..crate::control::ProfileDeclaration::default()
+                },
+                control.revision(),
+            )
+            .expect("profile");
+        let status = control.profile("system").expect("recorded profile");
+
+        let checked = current_roots(&control, status.profile()).expect("roots");
+
+        let expected: Vec<CheckedFolder> = roots
+            .into_iter()
+            .map(|path| folder_now(&native_form(path).expect("native form")))
+            .collect();
+        assert_eq!(checked, expected);
+    }
+
+    /// The run's bound folders are the workspace, every profile root, every
+    /// granted folder, and the package cache when one is listed, each with
+    /// its record's identity and creation time.
+    #[test]
+    fn bound_folders_list_the_workspace_roots_granted_folders_and_cache() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let folders: Vec<PathBuf> = ["work", "tools", "granted", "cache"]
+            .iter()
+            .map(|name| {
+                let path = directory.path().join(name);
+                fs::create_dir(&path).expect("folder");
+                fs::canonicalize(path).expect("canonical folder")
+            })
+            .collect();
+        let record = |index: usize| DirectoryRecord::capture(&folders[index]).expect("record");
+        let roots = vec![record(1).checked_folder(folders[1].clone()).expect("root")];
+        let granted = vec![
+            record(2)
+                .checked_folder(folders[2].clone())
+                .expect("granted"),
+        ];
+        let workspace = record(0);
+        let cache = record(3);
+
+        let with_cache = bound_folders(
+            &workspace,
+            &folders[0],
+            roots.clone(),
+            granted.clone(),
+            Some((&cache, &folders[3])),
+        )
+        .expect("bound folders");
+        let without_cache =
+            bound_folders(&workspace, &folders[0], roots, granted, None).expect("bound folders");
+
+        let expected: Vec<CheckedFolder> = folders.iter().map(|path| folder_now(path)).collect();
+        assert_eq!(with_cache, expected);
+        assert_eq!(without_cache, expected[..3]);
     }
 }

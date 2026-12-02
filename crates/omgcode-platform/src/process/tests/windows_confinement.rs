@@ -379,6 +379,7 @@ impl Scene {
             unix_sockets: UnixSocketAccess::PairsOnly,
             network: NetworkAccess::Denied,
             container: Some((*self.name).clone()),
+            checked: Vec::new(),
         }
     }
 

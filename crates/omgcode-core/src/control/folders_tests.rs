@@ -545,6 +545,46 @@ fn only_runnable_folders_join_the_sandbox_and_write_decides_the_list() {
     assert!(roots.read_write[0].ends_with("build"));
 }
 
+/// Each runnable folder is bound to its record's identity and creation time,
+/// so a folder moved or recreated into its place is refused (ADR-0135). The
+/// expected entries come from the file system, not from the records.
+#[cfg(not(windows))]
+#[test]
+fn every_runnable_folder_is_bound_to_its_record() {
+    let mut scene = scene();
+    let tools = scene.outside("tools");
+    let build = scene.outside("build");
+    let docs = scene.outside("docs");
+    scene
+        .grant(&tools, None, FolderAccess::new(true, false, true))
+        .expect("tools");
+    scene
+        .grant(&build, None, FolderAccess::new(false, true, true))
+        .expect("build");
+    scene.grant(&docs, None, READ_WRITE).expect("docs");
+
+    let roots = crate::run::granted_folder_roots(&scene.store, scene.workspace_id).expect("roots");
+
+    let expected: Vec<_> = roots
+        .listed
+        .iter()
+        .map(|(_, path)| {
+            let folder = fs::File::open(path).expect("folder");
+            omgcode_platform::process::CheckedFolder {
+                path: path.clone(),
+                identity: omgcode_platform::directory_identity(&folder).expect("identity"),
+                created: folder
+                    .metadata()
+                    .expect("metadata")
+                    .created()
+                    .expect("creation time"),
+            }
+        })
+        .collect();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(roots.checked, expected);
+}
+
 /// A runnable folder that was moved refuses the run instead of dropping.
 #[cfg(not(windows))]
 #[test]
