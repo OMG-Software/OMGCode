@@ -16,8 +16,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use super::super::{
-    AppliedConfinement, CancelSignal, Confinement, NetworkAccess, ProcessError, ProcessSpec,
-    ResourceLimit, Termination, UnixSocketAccess, network_support_paths, run_confined,
+    AppliedConfinement, CancelSignal, CheckedFolder, Confinement, NetworkAccess, ProcessError,
+    ProcessSpec, ResourceLimit, Termination, UnixSocketAccess, network_support_paths, run_confined,
 };
 use super::{
     FIXTURE_ENV, HARNESS_ARGS, disk_limits, grow_spec, in_limit_scope, limits, spec, text,
@@ -275,6 +275,7 @@ impl Scene {
             unix_sockets,
             network,
             container: None,
+            checked: Vec::new(),
         }
     }
 
@@ -716,4 +717,119 @@ fn unusable_confinement_paths_start_nothing() {
         );
         assert!(!record.exists(), "{name}: the program started");
     }
+}
+
+/// The identity of the folder at `path` now, as a caller records it.
+fn identity_of(path: &Path) -> crate::DirectoryIdentity {
+    crate::directory_identity(&fs::File::open(path).expect("folder")).expect("identity")
+}
+
+/// A spec that records its start in `record` and then sleeps.
+fn recording_spec(scene: &Scene, record: &Path) -> ProcessSpec {
+    let mut spec = scene.spec();
+    spec.environment
+        .retain(|(variable, _)| variable != FIXTURE_ENV);
+    spec.environment
+        .push((OsString::from(FIXTURE_ENV), OsString::from("ready-sleep")));
+    spec.environment.push((
+        OsString::from(super::RECORD_ENV),
+        record.as_os_str().to_owned(),
+    ));
+    spec
+}
+
+#[test]
+fn a_checked_folder_still_in_place_is_granted() {
+    let scene = Scene::new();
+    let mut confinement = scene.confinement(UnixSocketAccess::PairsOnly, NetworkAccess::Denied);
+    for path in [&scene.workspace, &scene.read_only_directory] {
+        confinement.checked.push(CheckedFolder {
+            path: path.clone(),
+            identity: identity_of(path),
+        });
+    }
+    let (_, results) = Scene::run_with(&scene.spec(), &confinement);
+    assert_results(
+        &results,
+        &[
+            ("workspace-round-trip", "ok"),
+            ("read-allowed", "ok"),
+            ("write-read-only", "EACCES"),
+        ],
+    );
+}
+
+/// A folder renamed into a checked position after the check is refused, for
+/// a read-write and a read-only rule, before anything starts (ADR-0135).
+#[test]
+fn a_folder_moved_into_a_checked_position_starts_nothing() {
+    for read_write in [true, false] {
+        let scene = Scene::new();
+        let checked = if read_write {
+            scene.workspace.clone()
+        } else {
+            scene.read_only_directory.clone()
+        };
+        let identity = identity_of(&checked);
+        // Another folder takes the checked folder's place, as a rename by a
+        // process outside the sandbox would.
+        let outside = scene.root.path().join("outside");
+        fs::create_dir(&outside).expect("outside folder");
+        fs::write(outside.join("tool.txt"), b"other").expect("outside file");
+        fs::rename(&checked, scene.root.path().join("moved")).expect("move the checked folder");
+        fs::rename(&outside, &checked).expect("move another folder into place");
+        let mut confinement = scene.confinement(UnixSocketAccess::PairsOnly, NetworkAccess::Denied);
+        confinement.checked.push(CheckedFolder {
+            path: checked.clone(),
+            identity,
+        });
+        let record = scene.root.path().join("started.txt");
+        let error = run_confined(
+            &recording_spec(&scene, &record),
+            &confinement,
+            &limits(),
+            &CancelSignal::new(),
+        )
+        .expect_err("a replaced folder is refused");
+        assert!(
+            matches!(&error, ProcessError::Confinement(cause)
+                if cause.kind() == io::ErrorKind::InvalidData),
+            "read-write {read_write}: {error}"
+        );
+        assert!(
+            !record.exists(),
+            "read-write {read_write}: the program started"
+        );
+    }
+}
+
+/// A checked path that now names a file rather than a folder is refused.
+#[test]
+fn a_checked_path_that_is_now_a_file_starts_nothing() {
+    let scene = Scene::new();
+    let folder = scene.root.path().join("checked");
+    fs::create_dir(&folder).expect("checked folder");
+    let identity = identity_of(&folder);
+    fs::remove_dir(&folder).expect("remove the folder");
+    fs::write(&folder, b"file").expect("a file in its place");
+    let mut confinement = scene.confinement(UnixSocketAccess::PairsOnly, NetworkAccess::Denied);
+    confinement.read_only.push(folder.clone());
+    confinement.checked.push(CheckedFolder {
+        path: folder,
+        identity,
+    });
+    let record = scene.root.path().join("started.txt");
+    let error = run_confined(
+        &recording_spec(&scene, &record),
+        &confinement,
+        &limits(),
+        &CancelSignal::new(),
+    )
+    .expect_err("a file is not the checked folder");
+    assert!(
+        matches!(&error, ProcessError::Confinement(cause)
+            if cause.kind() == io::ErrorKind::InvalidData),
+        "{error}"
+    );
+    assert!(!record.exists(), "the program started");
 }

@@ -6,6 +6,23 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- Version 0.86.0: a Linux confined run grants a folder that its caller
+  checked only while it is still that folder (ADR-0135). `Confinement` has a
+  new `checked` list of listed paths with the identity (device and inode) the
+  caller saw. Each must also be listed, and there are at most 64. Landlock
+  adds the rule for such a path only when the folder it opens is a directory
+  with that identity, through the descriptor it compared. Otherwise nothing
+  starts, and the error is `Confinement` with `InvalidData`. `run` binds the
+  workspace, toolchain-profile roots, granted folders with `execute`, and a
+  configured package-cache root to their recorded identities. The Git worker
+  binds the workspace, and a write run's Git and common folders, which it
+  opens beneath the workspace's retained handle through the new Linux-only
+  `Workspace::folder_identity`, so a Git folder on another mount is now
+  refused. The Claude Code connection binds its program, sign-in, and relay
+  folders; `ClaudeCodePaths` and `ClaudeCodeConfig` gain a `checked` field.
+  Windows validates the list and otherwise ignores it. Before this, a folder
+  renamed into a checked position between the check and the sandbox's open
+  was granted.
 - Version 0.85.0: chat offers a `workspace_git_write` tool (ADR-0134), and
   the tool schema version is `0.12.0` with a 14 KiB schema allowance (the
   largest set of 12 tools measures 12,701 bytes). Its `operation` is `stage`

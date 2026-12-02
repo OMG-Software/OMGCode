@@ -18,8 +18,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use omgcode_platform::broker::RelativePath;
 use omgcode_platform::process::{
-    self, AppliedConfinement, CapturedOutput, Confinement, NetworkAccess, ProcessError,
-    ProcessOutcome, ProcessSpec, ResourceLimit, Termination, UnixSocketAccess,
+    self, AppliedConfinement, CapturedOutput, CheckedFolder, Confinement, NetworkAccess,
+    ProcessError, ProcessOutcome, ProcessSpec, ResourceLimit, Termination, UnixSocketAccess,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -1030,7 +1030,8 @@ fn prepare(
     if !control.profile_assigned(request.workspace_id, profile.id()) {
         return Err(RunError::Refused(PROFILE_NOT_ASSIGNED));
     }
-    let roots = current_roots(control, profile)?;
+    let root_folders = current_roots(control, profile)?;
+    let roots: Vec<PathBuf> = root_folders.iter().map(|root| root.path.clone()).collect();
     // On Linux this needs a delegated cgroup; without one nothing is recorded.
     process::check_tree_limits().map_err(RunError::Limits)?;
     let workspace = native_form(scope.workspace.live_path()?)?;
@@ -1089,6 +1090,23 @@ fn prepare(
     let granted = granted_folder_roots(control, request.workspace_id)?;
     confinement.read_only.extend(granted.read_only);
     confinement.read_write.extend(granted.read_write);
+    // Bind each folder that was checked against its record to that record's
+    // identity, so a folder moved into its place since is refused (ADR-0135).
+    confinement.checked.push(CheckedFolder {
+        path: workspace.clone(),
+        identity: scope.workspace.native_identity(),
+    });
+    confinement.checked.extend(root_folders);
+    confinement.checked.extend(granted.checked);
+    if let (Some(record), Some(cache)) = (
+        control.package_cache_root(request.workspace_id),
+        package_cache.as_ref(),
+    ) {
+        confinement.checked.push(CheckedFolder {
+            path: cache.clone(),
+            identity: record.native_identity(),
+        });
+    }
     let package_cache_root = control.package_cache_root(request.workspace_id).cloned();
     let start = RunStart {
         run_id,
@@ -1149,11 +1167,12 @@ fn prepare(
     })
 }
 
-/// Recheck each profile root and return its live path.
+/// Recheck each profile root and return its live path with its recorded
+/// identity.
 fn current_roots(
     control: &ControlStore,
     profile: &ToolchainProfile,
-) -> Result<Vec<PathBuf>, RunError> {
+) -> Result<Vec<CheckedFolder>, RunError> {
     profile
         .read_only_roots()
         .iter()
@@ -1164,7 +1183,10 @@ fn current_roots(
                 ));
             }
             control.check_toolchain_root(root)?;
-            native_form(root.live_path()?)
+            Ok(CheckedFolder {
+                path: native_form(root.live_path()?)?,
+                identity: root.native_identity(),
+            })
         })
         .collect()
 }
@@ -1180,6 +1202,8 @@ pub(crate) struct GrantedRoots {
     ids: Vec<WorkspaceId>,
     /// Every listed folder by name, for naming it in a refusal.
     pub(crate) listed: Vec<(String, PathBuf)>,
+    /// Every listed folder with its recorded identity.
+    pub(crate) checked: Vec<CheckedFolder>,
 }
 
 /// Recheck and list the workspace's granted folders that a command may use.
@@ -1195,6 +1219,7 @@ pub(crate) fn granted_folder_roots(
         read_write: Vec::new(),
         ids: Vec::new(),
         listed: Vec::new(),
+        checked: Vec::new(),
     };
     for folder in control.granted_folders(workspace_id) {
         let access = folder.access();
@@ -1207,6 +1232,10 @@ pub(crate) fn granted_folder_roots(
         let path = native_form(folder.directory().live_path()?)?;
         roots.ids.push(folder.id());
         roots.listed.push((folder.name().to_owned(), path.clone()));
+        roots.checked.push(CheckedFolder {
+            path: path.clone(),
+            identity: folder.directory().native_identity(),
+        });
         if access.write {
             roots.read_write.push(path);
         } else {
@@ -1377,6 +1406,7 @@ fn platform_setup(
         },
         network: network_access(request),
         container: None,
+        checked: Vec::new(),
     };
     Ok(PlatformSetup {
         confinement,
@@ -1473,6 +1503,7 @@ fn platform_setup(
         unix_sockets: UnixSocketAccess::PairsOnly,
         network: network_access(request),
         container: Some(name),
+        checked: Vec::new(),
     };
     Ok(PlatformSetup {
         confinement,

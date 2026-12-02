@@ -17,8 +17,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use omgcode_platform::process::{
-    Confinement, NetworkAccess, ProcessError, ProcessLimits, ProcessSpec, StreamingChild,
-    Termination, TreeLimits, UnixSocketAccess, check_tree_limits, spawn_confined_streaming,
+    CheckedFolder, Confinement, NetworkAccess, ProcessError, ProcessLimits, ProcessSpec,
+    StreamingChild, Termination, TreeLimits, UnixSocketAccess, check_tree_limits,
+    spawn_confined_streaming,
 };
 
 use super::GitWorkerError;
@@ -52,6 +53,9 @@ pub(super) struct Setup<'a> {
     /// The folders a write run may change: the repository's Git folder and
     /// common folder, both inside the workspace. A read run has none.
     pub(super) writable: &'a [std::path::PathBuf],
+    /// The workspace and each writable folder with the identity that was
+    /// checked, on Linux. Windows lists none (ADR-0135).
+    pub(super) checked: &'a [CheckedFolder],
     /// The workspace container, on Windows.
     #[cfg(windows)]
     pub(super) container: omgcode_platform::container::ContainerName,
@@ -260,6 +264,7 @@ fn confinement(setup: &Setup<'_>) -> Result<Confinement, GitWorkerError> {
     Ok(Confinement {
         read_only,
         read_write: setup.writable.to_vec(),
+        checked: setup.checked.to_vec(),
         unix_sockets: UnixSocketAccess::PairsOnly,
         network: NetworkAccess::Denied,
         #[cfg(windows)]
@@ -333,6 +338,7 @@ mod tests {
             program,
             workspace,
             writable,
+            checked: &[],
             #[cfg(windows)]
             container: crate::control::container_name(
                 crate::policy::WorkspaceId::from_uuid(uuid::Uuid::new_v4()).expect("id"),

@@ -16,6 +16,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use omgcode_platform::container::{self as platform, ContainerName};
+use omgcode_platform::process::CheckedFolder;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -827,6 +828,26 @@ impl ControlStore {
             create_private_folder(&runtime_folder)?;
             None
         };
+        // The folders checked above, with the identities that were checked,
+        // so the sandbox grants each only while it is still that folder.
+        let program_folder = program
+            .parent()
+            .ok_or(ControlError::DirectoryChanged)?
+            .to_path_buf();
+        let checked = vec![
+            CheckedFolder {
+                path: program_folder,
+                identity: setup.program_folder.native_identity(),
+            },
+            CheckedFolder {
+                path: config_folder.clone(),
+                identity: setup.config_folder.native_identity(),
+            },
+            CheckedFolder {
+                path: relay_folder.to_path_buf(),
+                identity: relay.native_identity(),
+            },
+        ];
         Ok(ClaudeCodePaths {
             profile_id,
             program,
@@ -835,6 +856,7 @@ impl ControlStore {
             relay_program,
             container,
             watch,
+            checked,
         })
     }
 
@@ -1162,6 +1184,9 @@ pub struct ClaudeCodePaths {
     /// The settings the turn was resolved from, which its process's watcher
     /// rechecks.
     pub watch: ClaudeCodeWatch,
+    /// The program, sign-in, and relay folders with their recorded
+    /// identities (ADR-0135).
+    pub checked: Vec<CheckedFolder>,
 }
 
 const fn platform_grants_supported() -> bool {

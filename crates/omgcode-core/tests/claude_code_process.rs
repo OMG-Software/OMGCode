@@ -834,6 +834,7 @@ impl Scene {
             runtime_folder: paths.runtime_folder,
             relay_program: paths.relay_program,
             container: paths.container,
+            checked: paths.checked,
             model: "fake-model".into(),
             effort: None,
             max_output_tokens: 1000,

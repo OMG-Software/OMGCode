@@ -149,3 +149,4 @@ meaningful alternative does not need an ADR.
 | [0132: Shorten an over-long compaction summary once and name each compaction failure](0132-shorten-an-over-long-compaction-summary-once-and-name-each-compaction-failure.md) | Accepted | 2026-12-01 |
 | [0133: Read Git history for the model in a confined worker](0133-read-git-history-for-the-model-in-a-confined-worker.md) | Accepted | 2026-12-01 |
 | [0134: Write Git changes for the model behind a Git preference](0134-write-git-changes-for-the-model-behind-a-git-preference.md) | Accepted | 2026-12-02 |
+| [0135: Bind Linux Landlock rules to the checked folders](0135-bind-linux-landlock-rules-to-the-checked-folders.md) | Accepted | 2026-12-02 |

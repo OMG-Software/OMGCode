@@ -196,6 +196,20 @@ impl NativeWorkspace {
         })
     }
 
+    /// The identity of a folder opened beneath the retained workspace handle
+    /// without following a link or crossing a mount.
+    pub(super) fn folder_identity(&self, path: &RelativePath) -> io::Result<DirectoryIdentity> {
+        let workspace = self.workspace_handle()?;
+        let folder = open_confined(
+            &workspace,
+            &path_or_dot(path),
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            workspace_resolve(),
+        )?;
+        directory_identity(&folder)
+    }
+
     /// Enumerate native names from an opened directory with bounded output.
     pub(super) fn list(
         &self,

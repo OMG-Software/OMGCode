@@ -21,6 +21,7 @@ use std::path::Path;
 
 use rustix::fs::{CWD, FileType, Mode, OFlags, ResolveFlags};
 
+use crate::directory_identity;
 use crate::process::{Confinement, NetworkAccess, ProcessError, UnixSocketAccess};
 
 /// The oldest ABI accepted. See the module documentation.
@@ -144,11 +145,11 @@ impl Ruleset {
         let plan = plan(abi_version()?, confinement.network)?;
         let descriptor = create(&plan)?;
         for path in &confinement.read_only {
-            add_path(&descriptor, path, plan.read_only_access())?;
+            add_path(&descriptor, confinement, path, plan.read_only_access())?;
         }
         let read_write = plan.read_write_access(confinement.unix_sockets);
         for path in &confinement.read_write {
-            add_path(&descriptor, path, read_write)?;
+            add_path(&descriptor, confinement, path, read_write)?;
         }
         Ok(Self {
             descriptor,
@@ -216,10 +217,17 @@ fn create(plan: &RulesetPlan) -> Result<OwnedFd, ProcessError> {
     Ok(unsafe { OwnedFd::from_raw_fd(raw) })
 }
 
-/// Open `path` without following any symbolic link, check its type, and add
-/// it with the rights that apply to that type.
+/// Open `path` without following any symbolic link, check its type and, for
+/// a checked folder, its identity, and add it with the rights that apply to
+/// that type. The rule is added through the same descriptor that was
+/// checked, so it names that object even if the path changes afterwards.
 #[allow(unsafe_code)]
-fn add_path(ruleset: &OwnedFd, path: &Path, access: u64) -> Result<(), ProcessError> {
+fn add_path(
+    ruleset: &OwnedFd,
+    confinement: &Confinement,
+    path: &Path,
+    access: u64,
+) -> Result<(), ProcessError> {
     let object = rustix::fs::openat2(
         CWD,
         path,
@@ -230,7 +238,22 @@ fn add_path(ruleset: &OwnedFd, path: &Path, access: u64) -> Result<(), ProcessEr
     .map_err(|error| ProcessError::Confinement(error.into()))?;
     let status =
         rustix::fs::fstat(&object).map_err(|error| ProcessError::Confinement(error.into()))?;
-    let allowed = match FileType::from_raw_mode(status.st_mode) {
+    let file_type = FileType::from_raw_mode(status.st_mode);
+    // The identity comes from the function callers record identities with,
+    // so both sides encode the device and inode the same way.
+    let object = std::fs::File::from(object);
+    let opened = if file_type == FileType::Directory {
+        Some(directory_identity(&object).map_err(ProcessError::Confinement)?)
+    } else {
+        None
+    };
+    if !confinement.matches_checked(path, opened) {
+        return Err(ProcessError::Confinement(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a confinement folder is not the folder that was checked",
+        )));
+    }
+    let allowed = match file_type {
         FileType::Directory => access,
         FileType::RegularFile | FileType::CharacterDevice => access & ACCESS_FS_FILE,
         _ => {

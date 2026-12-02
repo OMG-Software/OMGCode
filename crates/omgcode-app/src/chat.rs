@@ -273,6 +273,7 @@ impl ChatClients {
             max_output_tokens: settings.max_output_tokens,
             request_timeout: Duration::from_secs(settings.turn_timeout_seconds),
             watch: paths.watch,
+            checked: paths.checked,
         })
         .map_err(AppError::provider)?;
         let summary = chat.for_summaries(summary_output_tokens(settings.context_tokens));

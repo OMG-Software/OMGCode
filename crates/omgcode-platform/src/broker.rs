@@ -450,6 +450,15 @@ impl Workspace {
         self.native.replacement_target(path, max_bytes)
     }
 
+    /// The identity of a folder in the workspace, opened beneath the retained
+    /// workspace handle without following a link or crossing a mount. A
+    /// caller lists the folder in a sandbox with this identity, so the rule
+    /// names the folder that was inside the workspace (ADR-0135). Linux only.
+    #[cfg(target_os = "linux")]
+    pub fn folder_identity(&self, path: &RelativePath) -> io::Result<DirectoryIdentity> {
+        self.native.folder_identity(path)
+    }
+
     /// Enumerate native names through a directory handle, with bounded output.
     pub fn list(
         &self,
