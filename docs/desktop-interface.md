@@ -1575,7 +1575,9 @@ waits. The window shows:
   header, disabled until a root is set; a **Development root** card with
   **Choose folder…** or **Change…**; and a **Registered workspaces** card
   with one line per workspace, showing whether its model tools are on, that
-  opens its page, or a line saying when no workspace is registered. Opening
+  opens its page, or a line saying when no workspace is registered. Each
+  line's accessible name is its folder and that state, such as
+  `/home/dev/a, Model tools on`, so a screen reader hears both. Opening
   a workspace from that list moves keyboard focus to its page's title, which
   is not in the tab order; its sidebar entry keeps focus when chosen there.
   Choosing a workspace's entry in the sidebar or that list shows that

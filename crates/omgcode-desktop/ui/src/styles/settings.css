@@ -799,8 +799,13 @@ input.switch:disabled {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
-  margin: 0 0 12px 50px;
-  padding: 10px 14px;
+  /*
+   * Indented under the row's 36px tile and 14px gap, and padded 14px, on a wide card. On a card
+   * as narrow as the splitter allows both shrink with it (percentages of the card's column), so
+   * a three-choice limit (162px) still fits inside the panel.
+   */
+  margin: 0 0 12px min(50px, 10%);
+  padding: 10px min(14px, 4%);
   border-radius: var(--inset-radius);
   background: var(--bg);
 }
