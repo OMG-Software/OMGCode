@@ -1,5 +1,5 @@
-import { el } from "../dom";
-import { iconButton } from "../ui/icons";
+import { type Child, el } from "../dom";
+import { type IconName, icon, iconButton } from "../ui/icons";
 
 /** A setting label with help that is hidden until requested. */
 export function settingInfo(
@@ -36,9 +36,38 @@ export function facts(pairs: Array<[string, string]>): HTMLElement {
   return list;
 }
 
-/** The heading and one line of help that open a section. */
-export function sectionHead(title: string, help: string): HTMLElement[] {
-  return [el("h2", { text: title }), el("p", { class: "section-help", text: help })];
+/**
+ * The header that opens a page (ADR-0136): the navigation group as an orange eyebrow, the page
+ * title, one line of help, and the page's main buttons on the right.
+ */
+export function pageHead(
+  eyebrow: string,
+  title: string,
+  help: string,
+  ...actions: HTMLElement[]
+): HTMLElement {
+  return el(
+    "header",
+    { class: "page-head" },
+    el(
+      "div",
+      { class: "page-head-text" },
+      el("p", { class: "eyebrow", text: eyebrow }),
+      el("h2", { class: "page-title", text: title }),
+      el("p", { class: "section-help", text: help }),
+    ),
+    actions.length === 0 ? null : el("div", { class: "page-actions" }, ...actions),
+  );
+}
+
+/** A decorative rounded square holding one icon, shown before a title. */
+export function tile(name: IconName, size: "small" | "large" = "small"): HTMLElement {
+  return el("span", { class: size === "large" ? "tile tile-large" : "tile" }, icon(name));
+}
+
+/** A card: one section of a page, with an uppercase heading. */
+export function card(title: string, ...children: Child[]): HTMLElement {
+  return el("section", { class: "block" }, el("h3", { text: title }), ...children);
 }
 
 /** One row of a list: a title and its details. */

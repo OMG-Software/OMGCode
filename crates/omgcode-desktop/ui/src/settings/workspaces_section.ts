@@ -6,11 +6,12 @@ import type {
   WorkspaceSettingsView,
   WriteToolAccess,
 } from "../ipc/types";
+import { type IconName, icon } from "../ui/icons";
 import { segmented } from "../ui/segmented";
 import { workspaceInstructionsBlock } from "./chat_section";
 import { type SectionContext, scopedWorkspace } from "./context";
 import { grantedFoldersBlock } from "./granted_folders";
-import { emptyLine, facts, sectionHead, settingInfo } from "./parts";
+import { card, emptyLine, facts, pageHead, settingInfo, tile } from "./parts";
 import { webHostsBlock } from "./web_hosts";
 import { workspaceProfilesBlock } from "./workspace_profiles";
 
@@ -29,6 +30,17 @@ export const PERMISSION_LABELS: ReadonlyArray<[AccessKey, string]> = [
   ["task_network", "Task network"],
   ["web_fetch", "Web fetch"],
 ];
+
+/** The one line each permission row shows under its label, and its icon (ADR-0136). */
+const PERMISSION_SUMMARY: Readonly<Record<AccessKey, readonly [summary: string, icon: IconName]>> =
+  {
+    read: ["Read and list files in the workspace.", "eye"],
+    write: ["Edit, create, rename, and delete files.", "pencil"],
+    execute: ["Run commands with an assigned toolchain.", "terminal"],
+    host_services: ["Let trusted Linux runs reach host sockets.", "server"],
+    task_network: ["Let trusted runs and package fetches use the network.", "network"],
+    web_fetch: ["Fetch public HTTPS pages as untrusted text.", "web"],
+  };
 
 const PERMISSION_HELP: Readonly<Record<AccessKey, string>> = {
   read: "Read and list files in the workspace. File-write tools also need Read set to Ask or Allow.",
@@ -108,21 +120,27 @@ function submitWith(
   submit(actions.setPermissions(workspace.workspace_id, wanted));
 }
 
-/** One labelled row with a Deny, Ask, or Allow control and expandable help. */
+/**
+ * One labelled row with a Deny, Ask, or Allow control and expandable help. A permission row also
+ * has an icon and a one-line summary; a tool limit row has neither.
+ */
 function accessRow(
   label: string,
   help: string,
   current: Access,
   choose: (state: Access) => void,
   note: string | null,
+  summary: readonly [string, IconName] | null = null,
 ): HTMLElement {
   return el(
     "div",
-    { class: "perm-row" },
+    { class: summary === null ? "perm-row" : "perm-row permission" },
+    summary === null ? null : tile(summary[1]),
     el(
       "div",
       { class: "perm-text" },
       settingInfo(label, help),
+      summary === null ? null : el("span", { class: "perm-summary", text: summary[0] }),
       note === null ? null : el("span", { class: "perm-note", text: note }),
     ),
     segmented<Access>({
@@ -150,6 +168,7 @@ function permissionRow(
         flags[key] = state;
       }),
     null,
+    PERMISSION_SUMMARY[key],
   );
 }
 
@@ -234,9 +253,10 @@ function toolLimits(workspace: WorkspaceSettingsView, ctx: SectionContext): HTML
   return el("div", { class: "tool-limits-group" }, allToolLimits(workspace, ctx), details);
 }
 
-/** The model-tools preference as a checkbox. */
+/** The model-tools preference as a switch, with its state in words beside it. */
 function modelToolsToggle(workspace: WorkspaceSettingsView, ctx: SectionContext): HTMLElement {
   const box = el("input", {
+    class: "switch",
     attrs: { type: "checkbox", id: "workspace-model-tools", "aria-label": "model tools" },
   });
   box.checked = workspace.model_tools;
@@ -247,13 +267,14 @@ function modelToolsToggle(workspace: WorkspaceSettingsView, ctx: SectionContext)
   });
   return el(
     "div",
-    { class: "toggle" },
-    box,
+    { class: "toggle model-tools" },
     settingInfo(
       "Model tools",
       "Offer tools to the model in chat. Each tool still follows the permissions below.",
       el("label", { class: "perm-label", text: "Model tools", attrs: { for: box.id } }),
     ),
+    el("span", { class: "switch-state", text: workspace.model_tools ? "On" : "Off" }),
+    box,
   );
 }
 
@@ -282,28 +303,47 @@ function packageCache(workspace: WorkspaceSettingsView, { submit, actions }: Sec
 }
 
 /**
- * The button that unregisters the workspace (ADR-0081). Rust names the folder and what is
- * removed in a native confirmation; the window sends the identifier and revision only.
+ * The button that unregisters the workspace (ADR-0081), set apart in a red-edged card at the end
+ * of the page. Rust names the folder and what is removed in a native confirmation; the window
+ * sends the identifier and revision only.
  */
 function removeWorkspace(workspace: WorkspaceSettingsView, { submit, actions }: SectionContext) {
-  return settingInfo(
-    "Remove workspace",
-    "Remove this registration and its settings. The folder and its files stay on disk.",
-    button("Remove workspace…", () => submit(actions.unregisterWorkspace(workspace.workspace_id))),
+  const remove = button(
+    "Remove workspace…",
+    () => submit(actions.unregisterWorkspace(workspace.workspace_id)),
+    { class: "danger" },
+  );
+  return el(
+    "section",
+    { class: "danger-zone" },
+    settingInfo(
+      "Remove workspace",
+      "Remove this registration and its settings. The folder and its files stay on disk.",
+    ),
+    remove,
   );
 }
 
-/** `removable` adds the removal control, which only the full Workspaces view offers. */
-function workspaceBlock(
-  workspace: WorkspaceSettingsView,
-  ctx: SectionContext,
-  removable: boolean,
-): HTMLElement {
+/** The page's header: the folder, then the model-tools switch on the right. */
+function workspaceHead(workspace: WorkspaceSettingsView, ctx: SectionContext): HTMLElement {
   return el(
-    "section",
-    { class: "block workspace-block" },
-    el("h3", { class: "workspace-title", text: workspace.folder_display }),
+    "header",
+    { class: "page-head workspace-head" },
+    tile("folder", "large"),
+    el(
+      "div",
+      { class: "page-head-text" },
+      el("p", { class: "eyebrow", text: "Workspace" }),
+      el("h2", { class: "page-title workspace-title", text: workspace.folder_display }),
+    ),
     modelToolsToggle(workspace, ctx),
+  );
+}
+
+/** Every permission row, each followed by the controls that narrow or extend it. */
+function permissionsCard(workspace: WorkspaceSettingsView, ctx: SectionContext): HTMLElement {
+  return card(
+    "Permissions",
     ...PERMISSION_LABELS.flatMap(([key, label]) => {
       const row = permissionRow(workspace, key, label, ctx);
       if (key === "write") {
@@ -314,42 +354,94 @@ function workspaceBlock(
       }
       return key === "web_fetch" ? [row, webHostsBlock(workspace, ctx)] : [row];
     }),
-    grantedFoldersBlock(workspace, ctx),
+  );
+}
+
+/**
+ * One workspace's page (ADR-0136). `removable` adds the removal card, which only the full window
+ * offers; a scoped window shows the same page without it.
+ */
+function workspaceBlock(
+  workspace: WorkspaceSettingsView,
+  ctx: SectionContext,
+  removable: boolean,
+): HTMLElement {
+  return el(
+    "div",
+    { class: "workspace-block" },
+    workspaceHead(workspace, ctx),
+    el("p", { class: "access-help" }, icon("shield"), el("span", { text: ACCESS_HELP })),
+    permissionsCard(workspace, ctx),
     el(
       "div",
-      { class: "workspace-details" },
-      facts([["Identifier", workspace.workspace_id]]),
-      packageCache(workspace, ctx),
+      { class: "card-grid" },
+      el("section", { class: "block" }, grantedFoldersBlock(workspace, ctx)),
+      card(
+        "Details",
+        el(
+          "div",
+          { class: "workspace-details" },
+          facts([["Identifier", workspace.workspace_id]]),
+          packageCache(workspace, ctx),
+        ),
+      ),
     ),
-    workspaceInstructionsBlock(workspace, ctx),
+    el("section", { class: "block" }, workspaceInstructionsBlock(workspace, ctx)),
     removable ? removeWorkspace(workspace, ctx) : null,
   );
 }
 
+/** The development root and the button that changes it. */
 function developmentRoot(overview: SettingsOverview, { submit, actions }: SectionContext) {
   const rootSet = overview.development_root !== null;
-  const register = button("Register workspace…", () => submit(actions.registerWorkspace()));
-  register.disabled = !rootSet;
   return el(
     "section",
-    { class: "block" },
-    settingInfo(
-      "Development root",
-      "Workspaces must be folders inside the development root.",
-      el("h3", { text: "Development root" }),
-    ),
+    { class: "block root-card" },
     el(
       "div",
-      { class: "row-actions" },
+      { class: "root-card-text" },
+      settingInfo(
+        "Development root",
+        "Workspaces must be folders inside the development root.",
+        el("h3", { text: "Development root" }),
+      ),
       el("span", { class: "root", text: overview.development_root ?? "not set" }),
-      button(rootSet ? "Change…" : "Choose folder…", () => submit(actions.chooseRoot())),
-    ),
-    el(
-      "div",
-      { class: "row-actions" },
-      register,
       rootSet ? null : el("span", { class: "muted", text: "Choose a development root first." }),
     ),
+    button(rootSet ? "Change…" : "Choose folder…", () => submit(actions.chooseRoot())),
+  );
+}
+
+/** One registered workspace on the All workspaces page; choosing it opens its page. */
+function workspaceLink(workspace: WorkspaceSettingsView, ctx: SectionContext): HTMLElement {
+  const open = button("", () => ctx.open("workspaces", workspace.workspace_id), {
+    class: "workspace-link",
+    attrs: { "aria-label": `Open ${workspace.folder_display}` },
+  });
+  open.append(
+    icon("folder"),
+    el("span", { class: "workspace-link-name", text: workspace.folder_display }),
+    el("span", {
+      class: "muted",
+      text: workspace.model_tools ? "Model tools on" : "Model tools off",
+    }),
+    icon("chevronRight"),
+  );
+  return el("li", {}, open);
+}
+
+/** The registered workspaces, or a line saying there are none. */
+function workspaceList(ctx: SectionContext): HTMLElement {
+  const { workspaces } = ctx.overview;
+  return card(
+    "Registered workspaces",
+    workspaces.length === 0
+      ? emptyLine("No workspace is registered.")
+      : el(
+          "ul",
+          { class: "workspace-links" },
+          ...workspaces.map((workspace) => workspaceLink(workspace, ctx)),
+        ),
   );
 }
 
@@ -367,34 +459,35 @@ export const SCOPED_HELP = "Settings for the open session's workspace only.";
 export const SCOPE_GONE =
   "The workspace you opened is no longer registered. All workspaces are shown.";
 
+/**
+ * The Workspaces pages: one workspace, or All workspaces with the development root and the
+ * registered list. A scoped window shows only its workspace (ADR-0071); the window's scope bar
+ * says so.
+ */
 export function renderWorkspaces(ctx: SectionContext): HTMLElement[] {
   const scoped = scopedWorkspace(ctx.overview);
   if (scoped !== null) {
     // One workspace: no root, no registration, and no navigation group (ADR-0071).
     ctx.view.workspaceId = scoped.workspace_id;
-    return [
-      ...sectionHead("Workspace settings", SCOPED_HELP),
-      el("p", { class: "access-help", text: ACCESS_HELP }),
-      workspaceBlock(scoped, ctx, false),
-    ];
+    return [workspaceBlock(scoped, ctx, false)];
   }
   const gone = ctx.overview.scope === null ? null : el("p", { class: "notice", text: SCOPE_GONE });
   const shown = ctx.view.workspacePage ? shownWorkspace(ctx) : null;
   ctx.view.workspacePage = shown !== null;
   if (shown !== null) {
-    return [
-      ...sectionHead("Workspaces", WORKSPACES_HELP),
-      gone,
-      el("p", { class: "access-help", text: ACCESS_HELP }),
-      workspaceBlock(shown, ctx, true),
-    ].filter((node): node is HTMLElement => node !== null);
+    return [gone, workspaceBlock(shown, ctx, true)].filter(
+      (node): node is HTMLElement => node !== null,
+    );
   }
-  const empty =
-    ctx.overview.workspaces.length === 0 ? emptyLine("No workspace is registered.") : null;
+  const { submit, actions } = ctx;
+  const register = button("Register workspace…", () => submit(actions.registerWorkspace()), {
+    class: "primary",
+  });
+  register.disabled = ctx.overview.development_root === null;
   return [
-    ...sectionHead("Workspaces", WORKSPACES_HELP),
+    pageHead("Workspaces", "All workspaces", WORKSPACES_HELP, register),
     gone,
     developmentRoot(ctx.overview, ctx),
-    empty,
+    workspaceList(ctx),
   ].filter((node): node is HTMLElement => node !== null);
 }

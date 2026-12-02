@@ -613,7 +613,7 @@ never collapses either:
 | --- | --- | --- | --- | --- | --- |
 | `approvals` | Queue width | Review pane | 200 to 640 | 300 | 280 |
 | `approvals`, under 720 wide | Queue height | Review pane | 96 to 640 | 240 | 160 |
-| `settings` | Section list width | Content | 150 to 420 | 190 | 320 |
+| `settings` | Section list width | Content | 150 to 420 | 220 (190 before ADR-0136) | 320 |
 | `main` | Message box height | Transcript | 64 to 1200 | three rows | 120 |
 | `main` | Right-hand panel footer height | Tab content | 48 to 720 | its content | 96 |
 
@@ -897,8 +897,8 @@ context size must match what the server loaded. A context of
 8,192 tokens was too small for a tool-enabled turn in testing, because the
 estimate reached the compaction trigger. A context of 32,768 tokens worked.
 
-**Tool calls per turn**, under **Chat defaults** in the settings window's
-**Model** section (ADR-0080), accepts a whole number from 1 to 1000 and
+**Tool calls per turn**, on the settings window's **Chat defaults** page
+(ADR-0080, ADR-0136), accepts a whole number from 1 to 1000 and
 defaults to 1000 (ADR-0129; it was 1 to 256 and 128). **Save chat defaults** keeps the value.
 If the next batch would exceed the cap, the turn stops and reports the cap,
 calls used, and calls requested. Calls from that batch are skipped.
@@ -1507,25 +1507,35 @@ no settings store exists, that call creates an empty one, as the CLI's
 `workspace status` does (ADR-0060). The window loads hidden at launch, so the
 store exists from the first launch.
 
-Since 0.45.0 (ADR-0065) a sidebar chooses one of three sections: **Model**,
-**Workspaces** (shown first), and **Advanced**. Since 0.66.0 (ADR-0101) the
+Since 0.45.0 (ADR-0065) a sidebar chooses the page. Since ADR-0136 it lists
+six pages with icons under three uppercase group labels, after the OMGCode
+mark and **Settings**: **Chat** (**Connections**, **Chat defaults**),
+**Workspaces** (one entry per registered workspace, then **All workspaces**,
+shown first), and **System** (**Toolchains**, **Skills**, **Sandbox
+grants**). The group labels are text, not controls. Each page opens with a
+header: its group as an orange eyebrow, its title, one line of help, and its
+main button on the right. Its contents are rounded cards on the window
+background, each with an uppercase heading; longer help sits behind each
+card's information button. Since 0.66.0 (ADR-0101) the
 line beside the sidebar moves, so a long workspace path can be read in full
-(see [section dividers](#section-dividers)). **Refresh** and the settings
-revision sit at the bottom of the sidebar, and errors and notices at the top
-of the section. **Workspaces** is a collapsible group: a chevron button
-beside it (`aria-expanded`, named "Workspaces list") opens or closes a list
-with one entry for each registered workspace, each showing its folder with an
-ellipsis and the full text as a tooltip. The group starts open and is hidden
-when no workspace is registered. The chosen section, the chosen workspace,
-whether the group is open, and which disclosures are open are kept in memory
+(see [section dividers](#section-dividers)). The settings revision and
+**Refresh** sit at the bottom of the sidebar, and errors and notices above
+the page. The workspace list is collapsible: a chevron button beside the
+**Workspaces** label (`aria-expanded`, named "Workspaces list") opens or
+closes it, each entry showing a folder icon and its folder with an ellipsis
+and the full text as a tooltip. The list starts open and is hidden
+when no workspace is registered. The chosen page, the chosen workspace,
+whether the list is open, and which disclosures are open are kept in memory
 only and survive a refresh and every change. The sidebar, the chevron, and
 the workspace entries are disabled with every other control while a change
 waits. The window shows:
 
-- **Model.** The connection the next turn uses, with a **Model provider**
+- **Connections.** An **Active connection** card outlined in orange: the
+  connection the next turn uses, with a **Model provider**
   dropdown, and its provider, endpoint, and source. The dropdown lists the
   default LM Studio endpoint and every selectable profile; when a launch
-  argument fixed the connection, it is disabled and says so. Then one row per
+  argument fixed the connection, it is disabled and says so. Then an **All
+  connections** card with one row per
   provider profile, with its name, an **Active** chip, its provider,
   endpoint, and authentication, whether a credential is bound, and
   **Remove**. A hosted profile also has a **Hosted** chip and a line saying
@@ -1546,27 +1556,36 @@ waits. The window shows:
   empty with the hint `https://llm.example.org/v1`. Every hosted kind shows a
   labelled **API key** password field (`autocomplete="off"`) and a line that
   names the host prompts go to, or "the address you enter".
-  Between the active connection and the connection list, **Chat defaults**
-  (ADR-0080) holds number fields for **Context tokens** (at most 2,000,000,
+- **Chat defaults.** Its own page since ADR-0136, beside the model
+  connection until then (ADR-0080). A **Budgets** card holds number fields
+  for **Context tokens** (at most 2,000,000,
   which `chat_defaults` reports as `context_tokens_max`; ADR-0126), **Max output
   tokens**, **Tool calls per turn**, and **Tool-enabled turn timeout
-  (seconds)**, a **Global custom instructions** box with a UTF-8 byte
+  (seconds)** and the line on what holds compaction down; a **Global
+  instructions** card holds the **Global custom instructions** box with a UTF-8 byte
   counter against the room left beside the longest workspace text, and **Save chat defaults**, which calls
   `settings_save_chat_defaults` with no native dialog and no settings
   revision, because none of it is a permission. What the operator types is
   kept in window memory until a save succeeds, so a redraw or a section
   change keeps it. A note says when the saved file could not be read.
-- **Workspaces.** The meaning of **Deny**, **Ask**, and **Allow**, stated once. The
-  development root, with **Choose folder…** or **Change…**, and
-  **Register workspace…**, which is disabled until a root is set, and a line
-  saying when no workspace is registered. That overview is what the
-  **Workspaces** entry shows. Choosing a workspace's entry under it shows that
-  workspace instead and marks only that entry as the current page; choosing
+- **Workspaces.** **All workspaces** has **Register workspace…** in its
+  header, disabled until a root is set; a **Development root** card with
+  **Choose folder…** or **Change…**; and a **Registered workspaces** card
+  with one line per workspace, showing whether its model tools are on, that
+  opens its page, or a line saying when no workspace is registered.
+  Choosing a workspace's entry in the sidebar or that list shows that
+  workspace instead and marks only its sidebar entry as the current page; choosing
   sends nothing, and the window shows the first workspace when the chosen one
-  is gone, or the overview when none is left. The shown workspace has its folder, a **Model tools** checkbox for
-  `model_tools`, and one row each for `read`, `write`, `execute`,
-  `host_services`, `task_network`, and `web_fetch`. Each permission has a
-  **Deny**, **Ask**, or **Allow** control. Information buttons expand help
+  is gone, or the overview when none is left. A workspace's page opens with its folder and, on the
+  right, a **Model tools** switch for `model_tools` with its state in words,
+  then the meaning of **Deny**, **Ask**, and **Allow**, stated once. A
+  **Permissions** card has one row each for `read`, `write`, `execute`,
+  `host_services`, `task_network`, and `web_fetch`, with an icon and one line
+  saying what it covers. Each permission has a
+  **Deny**, **Ask**, or **Allow** control; what narrows or extends a
+  permission sits in a darker panel under its row. **Granted folders** and
+  **Details** (the identifier and package cache) share a row of cards, then
+  the workspace's instructions have a card of their own. Information buttons expand help
   beside workspace options, including tool limits and assigned toolchains.
   Under Web fetch, **Allowed web hosts** lists the workspace's host
   patterns, each with a remove button, and a field and **Add** button add one,
@@ -1589,7 +1608,7 @@ waits. The window shows:
   profile's information button shows its read-only roots and PATH folders,
   with one path on each line.
   With no profile of this platform
-  it says to add one under **Advanced**. Turning a switch on calls
+  it says to add one on the **Toolchains** page. Turning a switch on calls
   `settings_assign_toolchain_profile` with the revision, the workspace
   identifier, and the profile name. Rust plans the grants and shows a native
   confirmation that names the workspace folder, the profile, each folder the
@@ -1677,8 +1696,8 @@ waits. The window shows:
   until its save succeeds. A note says when the saved file could not be
   read; until it is saved again, that workspace's sessions cannot send.
 
-  **Remove workspace…** (ADR-0081) ends each workspace's page under
-  **Workspaces**; the scoped view has none. It calls
+  **Remove workspace…** (ADR-0081) ends each workspace's page, in a card
+  with a dim red edge; the scoped view has none. It calls
   `settings_unregister_workspace` with the workspace identifier and the
   revision the window read, never a path. Rust refuses an unknown workspace, a
   stale revision, and a workspace in which a chat turn is running, all
@@ -1710,7 +1729,11 @@ waits. The window shows:
   starts in the instant after that loses its tools, because every tool call
   reads the live settings. A `settings` window opened for the removed
   workspace shows the full view with the existing notice.
-- **Advanced.** Four groups, each with controls (ADR-0082, ADR-0088). The
+- **System.** Four groups, each with controls (ADR-0082, ADR-0088), on three
+  pages since ADR-0136: **Toolchains** holds the toolchain and
+  package-network profiles, **Skills** the skills with **Import skill…** in
+  its header, and **Sandbox grants** the container grants. Where grants are
+  unsupported, that page says so and its card has no control. The
   window sends identifiers, counts, typed names, origins, and variables, and
   never a path; Rust opens every folder dialog and composes every
   confirmation. Core has no edit operation for a toolchain profile, a
@@ -1841,15 +1864,15 @@ waits. The window shows:
   message. Otherwise Rust records that workspace as the window's scope in
   memory, one short mutex-protected write, and shows the `settings` window.
   Every overview carries `scope`, either `{ workspace_id }` or `null`. While
-  the scope names a registered workspace, the window hides the section
-  sidebar and shows only **Workspace settings** for that workspace: the
-  Deny, Prompt, and Allow help, its folder, **Model tools**, the permission
-  rows, **File-write tool limits** with **Set all**, its identifier, its
+  the scope names a registered workspace, the window hides the
+  sidebar and shows only that workspace's page under a bar that says so
+  (ADR-0136): its folder, **Model tools**, the Deny, Ask, and Allow help, the
+  permission rows, **File-write tool limits** with **Set all**, its identifier, its
   package cache, and
   its **Custom instructions**.
   It shows no development root or **Register workspace…**, and the hidden
   sidebar lists only that workspace. **All settings** calls `settings_clear_scope`, a `settings`
-  command, and the window then shows the sections as before. **Settings** in
+  command, and the window then shows the pages as before. **Settings** in
   the sidebar calls `settings_show_window`, which clears the scope first. If
   the scoped workspace is no longer registered, the window shows the full
   view with a note. The window also reads the overview when it gains focus,
@@ -2805,9 +2828,9 @@ ACLs the private store refuses, see the notes in
   `ui/tests/approvals_flow.test.ts` the queue, automatic selection, the fresh
   delay and checkbox for every shown review, focus, the absence of a decision
   key, and that a late detail answer is dropped;
-  `ui/tests/settings_sections.test.ts` the sections, the workspace field, the
+  `ui/tests/settings_sections.test.ts` the pages and their groups, the workspace field, the
   workspace scope (one workspace, no sidebar, **All settings**, a focus read),
-  permission rows, the Advanced groups, and the workspace page's toolchain
+  permission rows, the System pages' groups, and the workspace page's toolchain
   profile switches (ADR-0107); `ui/tests/settings_skills.test.ts`
   the Skills controls and the mock skill commands (ADR-0082);
   `ui/tests/settings_execution.test.ts` the profile and grant controls and

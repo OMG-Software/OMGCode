@@ -148,3 +148,4 @@ meaningful alternative does not need an ADR.
 | [0131: Record a long assistant reply as consecutive messages](0131-record-a-long-assistant-reply-as-consecutive-messages.md) | Accepted | 2026-12-01 |
 | [0132: Shorten an over-long compaction summary once and name each compaction failure](0132-shorten-an-over-long-compaction-summary-once-and-name-each-compaction-failure.md) | Accepted | 2026-12-01 |
 | [0133: Read Git history for the model in a confined worker](0133-read-git-history-for-the-model-in-a-confined-worker.md) | Accepted | 2026-12-01 |
+| [0136: Group the settings window into six pages of cards](0136-group-the-settings-window-into-six-pages-of-cards.md) | Accepted | 2026-12-02 |

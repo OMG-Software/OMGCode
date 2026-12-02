@@ -1,7 +1,7 @@
 import { button, el, neutralise } from "../dom";
 import type { RootGrantNeed, ToolchainProposalView } from "../ipc/types";
 import type { DiscoveryChange, DiscoveryState, SectionContext } from "./context";
-import { emptyLine, facts, row } from "./parts";
+import { emptyLine, facts, row, settingInfo } from "./parts";
 
 /**
  * Toolchain profiles proposed from the toolchains installed on this computer (ADR-0103). Rust
@@ -175,13 +175,16 @@ export function discoveryPanel(ctx: SectionContext): HTMLElement {
   const state = ctx.view.executionForms.discovery;
   const problem = el("p", { class: "error", attrs: { role: "alert" } });
   problem.hidden = true;
-  const generate = button(DISCOVER_LABEL, () =>
-    run(ctx, actions.discoverToolchains(chosenWorkspace(ctx)), true),
+  const generate = button(
+    DISCOVER_LABEL,
+    () => run(ctx, actions.discoverToolchains(chosenWorkspace(ctx)), true),
+    { class: "primary" },
   );
+  // What the search reads and what it never does sits behind the info button (ADR-0136).
   const panel = el(
     "div",
     { class: "discovery" },
-    el("p", { class: "section-help", text: DISCOVERY_HELP }),
+    settingInfo("Find installed toolchains", DISCOVERY_HELP),
   );
   const choice = workspaceChoice(ctx);
   if (choice !== null) {

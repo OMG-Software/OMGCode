@@ -54,10 +54,10 @@ npm run tauri -- dev -- -- --data-dir <an empty scratch directory>
   `approval_detail`. It renders no transcript text.
 - `settings.html` is the settings window: the trusted configuration, and controls that change
   the development root, workspaces, their preferences, and package cache roots (ADR-0059,
-  ADR-0060). Its **Model**, **Workspaces**, and **Advanced** sections also hold the model
-  connections, chat budgets and custom instructions, each workspace's web fetch hosts, toolchain
-  and package-network profiles with toolchain discovery, Windows container grants, and skills
-  (ADR-0064, ADR-0080, ADR-0082, ADR-0088, ADR-0098, ADR-0103). Rust opens every folder dialog and
+  ADR-0060). Its pages, grouped under Chat, Workspaces, and System and drawn as cards (ADR-0136),
+  also hold the model connections, chat budgets and custom instructions, each workspace's web
+  fetch hosts, toolchain and package-network profiles with toolchain discovery, Windows container
+  grants, and skills (ADR-0064, ADR-0080, ADR-0082, ADR-0088, ADR-0098, ADR-0103). Rust opens every folder dialog and
   confirmation; the window sends only identifiers
   and the revision. Only this entry imports `src/ipc/settings_client.ts`, so no other bundle
   contains a settings-window command. It renders no transcript text, tool output, or skill text,

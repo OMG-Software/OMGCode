@@ -123,6 +123,46 @@ const ICONS = {
     ["rect", { x: "3", y: "9", width: "18", height: "8", rx: "2" }],
     ["path", { d: "M9 9v8M14 9v8M18 4v5" }],
   ],
+  /** A plug: the settings window's model connections. */
+  plug: [["path", { d: "M9 7V3M15 7V3M6 7h12v4a6 6 0 0 1-12 0V7zM12 17v4" }]],
+  /** A bulleted list: every registered workspace. */
+  list: [["path", { d: "M9 6h11M9 12h11M9 18h11M5 6h.01M5 12h.01M5 18h.01" }]],
+  /** A spanner: toolchain profiles. */
+  tool: [
+    [
+      "path",
+      { d: "M14.5 6.5a4 4 0 0 1 5-5l-2.5 2.5.5 2 2 .5 2.5-2.5a4 4 0 0 1-5 5L8 18a2 2 0 0 1-3-3z" },
+    ],
+  ],
+  /** A plain shield: the sandbox and its container grants. */
+  shield: [["path", { d: "M12 3l8 3v6c0 4.6-3.4 7.9-8 9-4.6-1.1-8-4.4-8-9V6z" }]],
+  /** An eye: the Read preference. */
+  eye: [
+    ["path", { d: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" }],
+    ["circle", { cx: "12", cy: "12", r: "3" }],
+  ],
+  /** A pencil: the Write preference. */
+  pencil: [["path", { d: "M4 20h4L18.5 9.5a2.8 2.8 0 0 0-4-4L4 16v4zM13.5 6.5l4 4" }]],
+  /** Two stacked units: the Host services preference. */
+  server: [
+    ["rect", { x: "4", y: "4", width: "16", height: "7", rx: "1" }],
+    ["rect", { x: "4", y: "13", width: "16", height: "7", rx: "1" }],
+    ["path", { d: "M8 7.5h.01M8 16.5h.01" }],
+  ],
+  /** Three linked nodes: the Task network preference. */
+  network: [
+    ["circle", { cx: "6", cy: "12", r: "2.5" }],
+    ["circle", { cx: "18", cy: "6", r: "2.5" }],
+    ["circle", { cx: "18", cy: "18", r: "2.5" }],
+    ["path", { d: "M8.2 10.9l7.6-3.8M8.2 13.1l7.6 3.8" }],
+  ],
+  /** A box: package-network profiles. */
+  package: [["path", { d: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5" }]],
+  /** A padlock: a grant that opens a folder to a sandbox. */
+  lock: [
+    ["rect", { x: "5", y: "11", width: "14", height: "10", rx: "2" }],
+    ["path", { d: "M8 11V7a4 4 0 0 1 8 0v4" }],
+  ],
 } satisfies Record<string, readonly Shape[]>;
 
 export type IconName = keyof typeof ICONS;

@@ -18,9 +18,8 @@ import {
   providerName,
   providerOptionGroups,
 } from "../providers";
-import { chatDefaultsBlock } from "./chat_section";
 import type { ConnectionDraft, SectionContext } from "./context";
-import { facts, sectionHead } from "./parts";
+import { facts, pageHead, tile } from "./parts";
 
 export const MODEL_HELP =
   "Choose where chat turns are sent. Choosing a connection asks you to confirm in a system dialog.";
@@ -107,11 +106,12 @@ function connectionPicker(
   );
 }
 
+/** The connection chat turns go to, outlined in the accent colour (ADR-0136). */
 function activeConnection(ctx: SectionContext): HTMLElement {
   const { overview } = ctx;
   return el(
     "section",
-    { class: "block" },
+    { class: "block active-connection" },
     el("h3", { text: "Active connection" }),
     connectionPicker(overview, ctx),
     facts([
@@ -313,6 +313,7 @@ function profileRow(profile: ProviderProfileView, ctx: SectionContext): HTMLElem
   return el(
     "li",
     { class: "row" },
+    tile(program ? "terminal" : "plug"),
     el(
       "div",
       { class: "row-body" },
@@ -363,7 +364,7 @@ function connectionList(ctx: SectionContext): HTMLElement {
   return el(
     "section",
     { class: "block" },
-    el("h3", { text: "Connections" }),
+    el("h3", { text: "All connections" }),
     profiles.length === 0
       ? el("p", { class: "empty", text: "No provider profile is recorded." })
       : el("ul", { class: "row-list" }, ...profiles.map((profile) => profileRow(profile, ctx))),
@@ -562,11 +563,14 @@ function addConnection(ctx: SectionContext): HTMLElement {
   return details;
 }
 
-export function renderModel(ctx: SectionContext): HTMLElement[] {
+/**
+ * The Connections page (ADR-0136): the active connection, every recorded connection, and the
+ * form that adds one. The chat budgets have their own page.
+ */
+export function renderConnections(ctx: SectionContext): HTMLElement[] {
   return [
-    ...sectionHead("Model", MODEL_HELP),
+    pageHead("Chat", "Connections", MODEL_HELP),
     activeConnection(ctx),
-    chatDefaultsBlock(ctx),
     connectionList(ctx),
     addConnection(ctx),
   ];

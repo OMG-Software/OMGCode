@@ -6,6 +6,20 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- The `settings` window is redesigned as six pages of cards (ADR-0136). The
+  sidebar groups **Connections** and **Chat defaults** under **Chat**, each
+  workspace and **All workspaces** under **Workspaces**, and **Toolchains**,
+  **Skills**, and **Sandbox grants** under **System**, replacing the
+  **Model**, **Workspaces**, and **Advanced** sections. Each page opens with an
+  eyebrow, a title, one line of help, and its main button. A workspace's page
+  puts the **Model tools** switch beside its folder, gives each preference an
+  icon and a one-line summary in a **Permissions** card with its tool limits,
+  profiles, and web hosts beneath it, and ends with **Remove workspace…** in a
+  card with a dim red edge. Workspace on/off settings draw as the brand's
+  outlined switch over the unchanged checkbox. The sidebar starts 220 pixels
+  wide (it was 190). No control, request, confirmation, or draft rule changes,
+  and no colour token is added. `advanced_section.ts` is renamed
+  `system_section.ts`.
 - Version 0.84.0: chat offers a read-only `workspace_git_read` tool
   (ADR-0133), and the tool schema version is `0.11.0`. Its `operation` is `status`, `diff`, `log`,
   `show`, or `branches`, with an optional `revision` (at most 256 bytes, not

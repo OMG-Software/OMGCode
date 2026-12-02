@@ -30,6 +30,7 @@ import {
   ALL_TOOLS_LABEL,
   PACKAGE_CACHE_HELP,
   PERMISSION_LABELS,
+  SCOPED_HELP,
   WRITE_TOOL_LABELS,
 } from "../src/settings/workspaces_section";
 import {
@@ -214,20 +215,32 @@ afterEach(() => {
 });
 
 describe("settings navigation", () => {
-  it("lists three sections, starts on Workspaces, and marks the shown one", async () => {
+  it("lists six pages in three groups, starts on All workspaces, and marks the shown one", async () => {
     await startOverview(() => overview());
-    expect(navItems().map((item) => item.textContent)).toEqual(["Model", "Workspaces", "Advanced"]);
-    expect(current()).toBe("Workspaces");
-    expect(root.querySelector("h2")?.textContent).toBe("Workspaces");
+    expect(navItems().map((item) => item.textContent)).toEqual([
+      "Connections",
+      "Chat defaults",
+      "All workspaces",
+      "Toolchains",
+      "Skills",
+      "Sandbox grants",
+    ]);
+    // The group labels are text, not controls (ADR-0136).
+    expect(
+      Array.from(root.querySelectorAll(".nav-group-label")).map((label) => label.textContent),
+    ).toEqual(["Chat", "Workspaces", "System"]);
+    expect(root.querySelector(".nav-group-label")?.closest("button")).toBeNull();
+    expect(current()).toBe("All workspaces");
+    expect(root.querySelector("h2")?.textContent).toBe("All workspaces");
 
-    go("Model");
-    expect(current()).toBe("Model");
-    expect(root.querySelector("h2")?.textContent).toBe("Model");
+    go("Connections");
+    expect(current()).toBe("Connections");
+    expect(root.querySelector("h2")?.textContent).toBe("Connections");
     expect(root.querySelector(".workspace-block")).toBeNull();
 
-    go("Advanced");
-    expect(current()).toBe("Advanced");
-    expect(root.querySelector("h2")?.textContent).toBe("Advanced");
+    go("Toolchains");
+    expect(current()).toBe("Toolchains");
+    expect(root.querySelector("h2")?.textContent).toBe("Toolchains");
     // Switching sections reads nothing and sends nothing.
     expect(ipc.calls.map((call) => call.command)).toEqual(["settings_overview"]);
   });
@@ -244,22 +257,22 @@ describe("settings navigation", () => {
     await start(() => overview(), {
       settings_select_connection: () => overview({ revision: 4 }),
     });
-    go("Model");
+    go("Connections");
     ipc.on("settings_overview", () => overview({ revision: 5 }));
     buttonByText(root, "Refresh").click();
     await settle();
-    expect(current()).toBe("Model");
+    expect(current()).toBe("Connections");
     expect(root.textContent).toContain("Revision 5");
 
     document.dispatchEvent(new Event("visibilitychange"));
     await settle();
-    expect(current()).toBe("Model");
+    expect(current()).toBe("Connections");
 
     const provider = root.querySelector("#provider-picker") as HTMLSelectElement;
     pick(provider, "ollama");
     await settle();
     expect(ipc.callsTo("settings_select_connection")).toHaveLength(1);
-    expect(current()).toBe("Model");
+    expect(current()).toBe("Connections");
     expect(root.textContent).toContain("Revision 4");
   });
 
@@ -269,18 +282,18 @@ describe("settings navigation", () => {
         throw { code: "stale_revision", message: "The settings changed." };
       },
     });
-    go("Advanced");
-    go("Workspaces");
+    go("Toolchains");
+    go("All workspaces");
     buttonByText(root, "Change").click();
     await settle();
-    expect(current()).toBe("Workspaces");
+    expect(current()).toBe("All workspaces");
     expect((root.querySelector(".change-error[role=alert]") as HTMLElement).hidden).toBe(false);
   });
 
   it("uses no web storage", async () => {
     const before = [localStorage.length, sessionStorage.length];
     await start(() => overview());
-    go("Model");
+    go("Connections");
     expect([localStorage.length, sessionStorage.length]).toEqual(before);
   });
 });
@@ -288,8 +301,8 @@ describe("settings navigation", () => {
 describe("workspaces in the navigation", () => {
   it("shows the overview first, with the root and no workspace block", async () => {
     await startOverview(() => overview());
-    expect(current()).toBe("Workspaces");
-    expect(root.querySelector("h2")?.textContent).toBe("Workspaces");
+    expect(current()).toBe("All workspaces");
+    expect(root.querySelector("h2")?.textContent).toBe("All workspaces");
     expect(root.textContent).toContain("Development root");
     expect(root.textContent).toContain("Register workspace");
     expect(root.querySelector(".workspace-block")).toBeNull();
@@ -332,8 +345,8 @@ describe("workspaces in the navigation", () => {
     expect(ipc.calls.map((call) => call.command)).toEqual(["settings_overview"]);
 
     // The Workspaces entry returns to the overview.
-    go("Workspaces");
-    expect(current()).toBe("Workspaces");
+    go("All workspaces");
+    expect(current()).toBe("All workspaces");
     expect(root.querySelector(".workspace-block")).toBeNull();
     expect(shownChild()).toBeNull();
   });
@@ -395,18 +408,21 @@ describe("workspaces in the navigation", () => {
     expect((document.activeElement as HTMLElement).dataset.workspaceId).toBe(B);
   });
 
-  it("uses real buttons in tab order: Model, Workspaces, toggle, entries, Advanced", async () => {
+  it("uses real buttons in tab order: Chat, toggle, entries, All workspaces, System", async () => {
     await startOverview(() => overview());
     const order = Array.from(root.querySelectorAll<HTMLElement>(".settings-nav button")).map(
       (node) => node.getAttribute("aria-label") ?? node.textContent,
     );
     expect(order).toEqual([
-      "Model",
-      "Workspaces",
+      "Connections",
+      "Chat defaults",
       "Workspaces list",
       "/home/dev/a",
       "/home/dev/b",
-      "Advanced",
+      "All workspaces",
+      "Toolchains",
+      "Skills",
+      "Sandbox grants",
       "Refresh",
     ]);
   });
@@ -433,7 +449,7 @@ describe("workspaces in the navigation", () => {
     buttonByText(root, "Refresh").click();
     await settle();
     expect(root.querySelector(".workspace-block")).toBeNull();
-    expect(current()).toBe("Workspaces");
+    expect(current()).toBe("All workspaces");
     expect(root.querySelector(".empty")?.textContent).toBe("No workspace is registered.");
   });
 
@@ -510,7 +526,9 @@ describe("permission controls", () => {
 
   it("shows the workspace permission groups in order", async () => {
     await start(() => overview());
-    const groups = Array.from(root.querySelectorAll(".workspace-block > .perm-row > .access"));
+    const groups = Array.from(
+      root.querySelectorAll(".workspace-block .perm-row.permission > .access"),
+    );
     expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
       "Read",
       "Write",
@@ -697,33 +715,38 @@ describe("advanced section", () => {
         skills: [{ name: "review", application: null, workspace_overrides: [] }],
       }),
     );
-    go("Advanced");
-    // Every group has controls now; each recorded row has one button and none types a path.
-    const blocks = Array.from(root.querySelectorAll<HTMLElement>(".block"));
-    expect(blocks).toHaveLength(4);
-    const rowButtons = (title: string): string[] =>
+    // Each System page shows its cards; each recorded row has one button and none types a path.
+    const cards = (page: string): HTMLElement[] => {
+      go(page);
+      return Array.from(root.querySelectorAll<HTMLElement>(".block"));
+    };
+    const rowButtons = (blocks: HTMLElement[], title: string): string[] =>
       Array.from(
         blocks
           .find((block) => block.querySelector("h3")?.textContent === title)
           ?.querySelectorAll<HTMLButtonElement>(".row > button") ?? [],
       ).map((entry) => entry.getAttribute("aria-label") ?? "");
-    expect(rowButtons("Toolchain profiles")).toEqual(["Remove toolchain profile rust"]);
-    expect(rowButtons("Package-network profiles")).toEqual([
+    const headings = (): Array<string | null> =>
+      Array.from(root.querySelectorAll("h3")).map((h) => h.textContent);
+
+    const toolchains = cards("Toolchains");
+    expect(toolchains).toHaveLength(2);
+    expect(headings()).toEqual(["Toolchain profiles", "Package-network profiles"]);
+    expect(rowButtons(toolchains, "Toolchain profiles")).toEqual(["Remove toolchain profile rust"]);
+    expect(rowButtons(toolchains, "Package-network profiles")).toEqual([
       "Remove package-network profile crates",
     ]);
-    expect(rowButtons("Container grants")).toEqual(["Revoke the grant on C:\\code\\a"]);
-    const headings = Array.from(root.querySelectorAll("h3")).map((h) => h.textContent);
-    expect(headings).toEqual([
-      "Toolchain profiles",
-      "Package-network profiles",
-      "Container grants",
-      "Skills",
-    ]);
-    const text = root.textContent ?? "";
-    expect(text).toContain("https://crates.io");
-    expect(text).toContain("read and write");
-    expect(text).toContain("/home/dev/a");
-    expect(text).toContain("Not set (disabled)");
+    expect(root.textContent).toContain("https://crates.io");
+
+    const grants = cards("Sandbox grants");
+    expect(headings()).toEqual(["Container grants"]);
+    expect(rowButtons(grants, "Container grants")).toEqual(["Revoke the grant on C:\\code\\a"]);
+    expect(root.textContent).toContain("read and write");
+    expect(root.textContent).toContain("/home/dev/a");
+
+    cards("Skills");
+    expect(headings()).toEqual(["Imported skills"]);
+    expect(root.textContent).toContain("Not set (disabled)");
   });
 
   it("labels a hosted profile, offers Set key, and keeps Remove for a stored key", async () => {
@@ -741,7 +764,7 @@ describe("advanced section", () => {
         ],
       }),
     );
-    go("Model");
+    go("Connections");
     const rows = Array.from(root.querySelectorAll<HTMLElement>(".row"));
     const hosted = rows.find((row) => row.textContent?.includes("hosted"));
     const local = rows.find((row) => row.querySelector(".row-title")?.textContent === "ollama");
@@ -769,7 +792,7 @@ describe("advanced section", () => {
         ],
       }),
     );
-    go("Model");
+    go("Connections");
     const row = Array.from(root.querySelectorAll<HTMLElement>(".row")).find(
       (candidate) => candidate.querySelector(".row-title")?.textContent === "plan",
     );
@@ -795,7 +818,7 @@ describe("advanced section", () => {
         ],
       }),
     );
-    go("Model");
+    go("Connections");
     const row = Array.from(root.querySelectorAll<HTMLElement>(".row")).find(
       (candidate) => candidate.querySelector(".row-title")?.textContent === "bare",
     );
@@ -825,7 +848,7 @@ describe("advanced section", () => {
         ],
       }),
     );
-    go("Model");
+    go("Connections");
     const row = Array.from(root.querySelectorAll<HTMLElement>(".row")).find(
       (candidate) => candidate.querySelector(".row-title")?.textContent === "claude",
     );
@@ -875,7 +898,7 @@ describe("advanced section", () => {
         ],
       }),
     );
-    go("Model");
+    go("Connections");
     const row = Array.from(root.querySelectorAll<HTMLElement>(".row")).find(
       (candidate) => candidate.querySelector(".row-title")?.textContent === "claude",
     );
@@ -892,14 +915,16 @@ describe("advanced section", () => {
 
   it("gives each empty group one line", async () => {
     await start(() => overview());
-    go("Advanced");
-    const lines = Array.from(root.querySelectorAll(".empty")).map((p) => p.textContent);
-    expect(lines).toEqual([
+    const lines = (page: string): Array<string | null> => {
+      go(page);
+      return Array.from(root.querySelectorAll(".empty")).map((p) => p.textContent);
+    };
+    expect(lines("Toolchains")).toEqual([
       "No toolchain profile is recorded.",
       "No package-network profile is recorded.",
-      "No container grant is recorded.",
-      "No skill is imported.",
     ]);
+    expect(lines("Sandbox grants")).toEqual(["No container grant is recorded."]);
+    expect(lines("Skills")).toEqual(["No skill is imported."]);
   });
 });
 
@@ -910,7 +935,8 @@ describe("workspace scope", () => {
     await start(() => scoped(B));
 
     expect(heading()).toBe("/home/dev/b");
-    expect(root.textContent).toContain("Workspace settings");
+    // The scope bar says the window shows one workspace (ADR-0071, ADR-0136).
+    expect(root.querySelector(".scope-bar")?.textContent).toContain(SCOPED_HELP);
     expect(root.textContent).not.toContain("/home/dev/a");
     expect(root.querySelector(".settings-window.scoped")).not.toBeNull();
     expect((root.querySelector(".settings-nav") as HTMLElement).hidden).toBe(true);
@@ -934,7 +960,7 @@ describe("workspace scope", () => {
     expect((root.querySelector(".scope-bar") as HTMLElement).hidden).toBe(true);
     expect(root.querySelector(".settings-window.scoped")).toBeNull();
     expect(children()).toHaveLength(2);
-    expect(current()).toBe("Workspaces");
+    expect(current()).toBe("All workspaces");
   });
 
   it("shows a note and the full view when the scoped workspace is gone", async () => {
@@ -1039,7 +1065,14 @@ describe("hostile configuration text", () => {
         ],
       }),
     );
-    for (const section of ["Workspaces", "Model", "Advanced"]) {
+    for (const section of [
+      "All workspaces",
+      "Connections",
+      "Chat defaults",
+      "Toolchains",
+      "Skills",
+      "Sandbox grants",
+    ]) {
       go(section);
       expect(root.querySelector("img, script, b"), section).toBeNull();
       expect(root.querySelector("[onerror]"), section).toBeNull();
@@ -1078,11 +1111,12 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
     await start(() => overview(), {
       settings_save_chat_defaults: () => overview({ chat: saved }),
     });
-    go("Model");
+    go("Chat defaults");
     const block = root.querySelector(".chat-defaults") as HTMLElement;
-    // After the active connection, before the list of connections.
+    // Its own page (ADR-0136): the budgets, then the global instructions.
+    expect(root.querySelector("h2")?.textContent).toBe("Chat defaults");
     const blocks = Array.from(root.querySelectorAll(".block > h3")).map((h) => h.textContent);
-    expect(blocks.slice(0, 3)).toEqual(["Active connection", "Chat defaults", "Connections"]);
+    expect(blocks).toEqual(["Budgets", "Global instructions"]);
     expect(field<HTMLInputElement>("chat-context-tokens").value).toBe("8192");
     expect(field<HTMLInputElement>("chat-max-tool-calls").max).toBe("1000");
     expect(field<HTMLInputElement>("chat-turn-timeout-seconds").max).toBe("3600");
@@ -1116,7 +1150,7 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
 
   it("refuses an output reserve larger than Rust's 32-bit field without sending", async () => {
     await start(() => overview());
-    go("Model");
+    go("Chat defaults");
     // A safe JavaScript integer, but over u32::MAX.
     type(field("chat-max-output-tokens"), "5000000000");
     buttonByText(root, "Save chat defaults").click();
@@ -1132,7 +1166,7 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
     await start(() => overview(), {
       settings_save_chat_defaults: () => overview(),
     });
-    go("Model");
+    go("Chat defaults");
     expect(field<HTMLInputElement>("chat-context-tokens").max).toBe("2000000");
 
     type(field("chat-context-tokens"), "2000001");
@@ -1155,7 +1189,7 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
 
   it("refuses a value outside its range without sending, and keeps the draft across a redraw", async () => {
     await start(() => overview());
-    go("Model");
+    go("Chat defaults");
     type(field("chat-max-tool-calls"), "1001");
     type(field("global-instructions"), "Draft text");
     buttonByText(root, "Save chat defaults").click();
@@ -1171,15 +1205,15 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
     );
 
     // Another section and back: what was typed is still there.
-    go("Workspaces");
-    go("Model");
+    go("All workspaces");
+    go("Chat defaults");
     expect(field<HTMLTextAreaElement>("global-instructions").value).toBe("Draft text");
     expect(field<HTMLInputElement>("chat-max-tool-calls").value).toBe("");
   });
 
   it("says when the saved defaults could not be read", async () => {
     await start(() => overview({ chat: chatDefaultsView({ source: "unreadable" }) }));
-    go("Model");
+    go("Chat defaults");
     expect(root.querySelector(".chat-defaults")?.textContent).toContain(
       "Saved chat defaults could not be read",
     );
@@ -1271,7 +1305,7 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
       },
     ]);
 
-    go("Model");
+    go("Chat defaults");
     type(field("global-instructions"), "Be brief.");
     expect(root.querySelector(".chat-defaults .byte-counter")?.textContent).toBe(
       `9 bytes; ${ROOM_UNKNOWN}`,

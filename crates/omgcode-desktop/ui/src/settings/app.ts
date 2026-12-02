@@ -12,7 +12,7 @@ import { settingsApi } from "../ipc/settings_client";
 import type { SettingsOverview } from "../ipc/types";
 import { copyText, feedbackButton } from "../ui/clipboard";
 import { createSplitter, type SplitAxis } from "../ui/splitter";
-import { renderAdvanced } from "./advanced_section";
+import { renderChat } from "./chat_section";
 import {
   type Actions,
   type Change,
@@ -22,16 +22,17 @@ import {
   scopedWorkspace,
   type ViewState,
 } from "./context";
-import { newConnectionDraft, renderModel } from "./model_section";
+import { newConnectionDraft, renderConnections } from "./model_section";
 import { createNav } from "./nav";
 import { createStorageBanner } from "./storage_banner";
+import { renderGrants, renderSkills, renderToolchains } from "./system_section";
 import { webHostMessage } from "./web_hosts";
-import { renderWorkspaces } from "./workspaces_section";
+import { renderWorkspaces, SCOPED_HELP } from "./workspaces_section";
 
 export { DEFAULT_ENDPOINTS, PROVIDER_NAMES } from "../providers";
-export { ADVANCED_HELP } from "./advanced_section";
 export type { Change } from "./context";
 export { choiceLabel, DEFAULT_CHOICE, MODEL_HELP } from "./model_section";
+export { GRANTS_PAGE_HELP, SYSTEM_HELP, TOOLCHAINS_PAGE_HELP } from "./system_section";
 export {
   ACCESS_HELP,
   ACCESS_LABELS,
@@ -49,12 +50,12 @@ export interface SettingsApp {
 /** Shown when the operator closed a dialog or declined. */
 export const NOTHING_CHANGED = "No change was made.";
 
-/** The section list beside the content, resized by its splitter (ADR-0101). */
+/** The section list beside the content, resized by its splitter (ADR-0101, ADR-0136). */
 export const NAV_WIDTH: SplitAxis = {
   property: "--nav-width",
   min: 150,
   max: 420,
-  initial: 190,
+  initial: 220,
   neighbourMin: 320,
 };
 
@@ -320,7 +321,12 @@ export function startSettings(root: HTMLElement): SettingsApp {
   // The one scroll container for every section.
   // Shown only while the window is scoped to one workspace (ADR-0071).
   const allSettings = button("All settings", () => submit(() => settingsApi.clearScope()));
-  const scopeBar = el("div", { class: "scope-bar" }, allSettings);
+  const scopeBar = el(
+    "div",
+    { class: "scope-bar" },
+    el("span", { text: SCOPED_HELP }),
+    allSettings,
+  );
   scopeBar.hidden = true;
   const content = el(
     "div",
@@ -388,12 +394,18 @@ export function startSettings(root: HTMLElement): SettingsApp {
 
   function renderSection(id: SectionId, context: SectionContext): HTMLElement[] {
     switch (id) {
-      case "model":
-        return renderModel(context);
+      case "connections":
+        return renderConnections(context);
+      case "chat":
+        return renderChat(context);
       case "workspaces":
         return renderWorkspaces(context);
-      case "advanced":
-        return renderAdvanced(context);
+      case "toolchains":
+        return renderToolchains(context);
+      case "skills":
+        return renderSkills(context);
+      case "grants":
+        return renderGrants(context);
     }
   }
 
@@ -407,6 +419,12 @@ export function startSettings(root: HTMLElement): SettingsApp {
       submit,
       actions,
       rerender: draw,
+      open: (section, workspaceId) => {
+        if (workspaceId !== undefined) {
+          view.workspaceId = workspaceId;
+        }
+        select(section, workspaceId !== undefined);
+      },
     };
     const scoped = scopedWorkspace(current) !== null;
     // A scoped window shows one workspace and no section list; All settings restores both.

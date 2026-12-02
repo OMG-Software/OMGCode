@@ -30,6 +30,7 @@ function profileSwitch(
   { submit, actions }: SectionContext,
 ): HTMLElement {
   const box = el("input", {
+    class: "switch",
     attrs: {
       type: "checkbox",
       id: `workspace-profile-${profile.name}`,

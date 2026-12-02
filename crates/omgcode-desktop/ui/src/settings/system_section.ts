@@ -2,10 +2,17 @@ import { button, el, neutralise } from "../dom";
 import type { SkillSettingView } from "../ipc/types";
 import type { SectionContext, SkillState } from "./context";
 import { grantsGroup, packageGroup, toolchainGroup } from "./execution_forms";
-import { emptyLine, row, sectionHead } from "./parts";
+import { card, emptyLine, pageHead, row, tile } from "./parts";
 
-export const ADVANCED_HELP =
-  "Toolchain profiles, package-network profiles, container grants (Windows only), and skills are changed here. Rust opens every folder dialog and asks you to confirm in a system dialog before a change that widens access, adds a record, or removes one. Credentials, package fetches, and runs stay with the trusted CLI.";
+/**
+ * What the System pages share (ADR-0136): Rust opens every dialog, and credentials, package
+ * fetches, and runs stay with the trusted CLI. The Toolchains page shows it under its title.
+ */
+export const SYSTEM_HELP =
+  "Rust opens every folder dialog and asks you to confirm in a system dialog before a change that widens access, adds a record, or removes one. Credentials, package fetches, and runs stay with the trusted CLI.";
+export const TOOLCHAINS_PAGE_HELP = `A toolchain profile lists the folders a run may read and execute. It grants nothing until you assign it to a workspace. ${SYSTEM_HELP}`;
+export const GRANTS_PAGE_HELP =
+  "Each workspace's commands run in its own AppContainer, which starts with no access to your files. Registering a workspace and assigning a toolchain add the grants they need; grant other folders here.";
 
 /** The button that asks Rust to open its system folder dialog for a skill (ADR-0082). */
 export const IMPORT_SKILL_LABEL = "Import skill…";
@@ -92,36 +99,44 @@ function skillRow(skill: SkillSettingView, ctx: SectionContext): HTMLElement {
   const remove = button("Remove", () => submit(actions.removeSkill(skill.name)));
   remove.setAttribute("aria-label", neutralise(`Remove ${skill.name}`));
   const item = row(skill.name, settings);
+  item.prepend(tile("skills"));
   item.append(remove);
   return item;
 }
 
-/** The Skills group: an import button and, for each skill, its settings and a remove button. */
-function skillsGroup(ctx: SectionContext): HTMLElement {
-  const { overview, submit, actions } = ctx;
-  const importButton = button(IMPORT_SKILL_LABEL, () => submit(actions.importSkill()));
-  return el(
-    "section",
-    { class: "block" },
-    el("h3", { text: "Skills" }),
-    el("p", { class: "section-help", text: SKILLS_HELP }),
-    el("div", { class: "row-actions" }, importButton),
-    overview.skills.length === 0
-      ? emptyLine("No skill is imported.")
-      : el("ul", { class: "row-list" }, ...overview.skills.map((skill) => skillRow(skill, ctx))),
-  );
+/**
+ * The Toolchains page (ADR-0136): generated and recorded toolchain profiles, then the
+ * package-network profiles, each with its own controls (ADR-0088, ADR-0103).
+ */
+export function renderToolchains(ctx: SectionContext): HTMLElement[] {
+  return [
+    pageHead("System", "Toolchains", TOOLCHAINS_PAGE_HELP),
+    toolchainGroup(ctx),
+    packageGroup(ctx),
+  ];
 }
 
 /**
- * The Advanced section: toolchain profiles, package-network profiles, container grants, and
- * skills, each with its own controls (ADR-0082, ADR-0088).
+ * The Skills page (ADR-0082): the import button beside the title and, for each skill, its
+ * settings and a remove button.
  */
-export function renderAdvanced(ctx: SectionContext): HTMLElement[] {
+export function renderSkills(ctx: SectionContext): HTMLElement[] {
+  const { overview, submit, actions } = ctx;
+  const importButton = button(IMPORT_SKILL_LABEL, () => submit(actions.importSkill()), {
+    class: "primary",
+  });
   return [
-    ...sectionHead("Advanced", ADVANCED_HELP),
-    toolchainGroup(ctx),
-    packageGroup(ctx),
-    grantsGroup(ctx),
-    skillsGroup(ctx),
+    pageHead("System", "Skills", SKILLS_HELP, importButton),
+    card(
+      "Imported skills",
+      overview.skills.length === 0
+        ? emptyLine("No skill is imported.")
+        : el("ul", { class: "row-list" }, ...overview.skills.map((skill) => skillRow(skill, ctx))),
+    ),
   ];
+}
+
+/** The Sandbox grants page: the container grants and their form (Windows only). */
+export function renderGrants(ctx: SectionContext): HTMLElement[] {
+  return [pageHead("System", "Sandbox grants", GRANTS_PAGE_HELP), grantsGroup(ctx)];
 }

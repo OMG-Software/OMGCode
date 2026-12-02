@@ -11,10 +11,10 @@ import type {
 import { HOSTILE } from "../src/mock/fixtures";
 import {
   ACCESS_HELP,
-  ADVANCED_HELP,
   DEFAULT_CHOICE,
   DEFAULT_ENDPOINTS,
   FOLDER_REPAIRED,
+  GRANTS_PAGE_HELP,
   MANUAL_REPAIR_LABEL,
   MODEL_HELP,
   NAV_WIDTH,
@@ -29,10 +29,13 @@ import {
   SIGN_IN_WAITING,
   SIGN_OUT_UNCONFIRMED,
   SIGN_OUT_WAITING,
+  SYSTEM_HELP,
   startSettings,
+  TOOLCHAINS_PAGE_HELP,
   WORKSPACES_HELP,
   WRITE_TOOL_LABELS,
 } from "../src/settings/app";
+import { CHAT_DEFAULTS_HELP } from "../src/settings/chat_section";
 import {
   CHATGPT_NOTICE,
   CLAUDE_CODE_ADD_NOTE,
@@ -301,18 +304,22 @@ describe("settings window", () => {
     expect(ipc.callsTo("settings_overview")[0]?.args).toEqual({});
   });
 
-  it("gives each section one short line of help and says what still needs the CLI", async () => {
+  it("gives each page one short line of help and says what still needs the CLI", async () => {
     await start(() => overview());
-    // Workspaces is shown first.
+    go("All workspaces");
     expect(root.textContent).toContain(WORKSPACES_HELP);
-    go("Model");
+    go("Connections");
     expect(root.textContent).toContain(MODEL_HELP);
-    go("Advanced");
-    expect(root.textContent).toContain(ADVANCED_HELP);
+    go("Chat defaults");
+    expect(root.textContent).toContain(CHAT_DEFAULTS_HELP);
+    go("Toolchains");
+    expect(root.textContent).toContain(TOOLCHAINS_PAGE_HELP);
+    go("Sandbox grants");
+    expect(root.textContent).toContain(GRANTS_PAGE_HELP);
     // Every group changes in this window; credentials, fetches, and runs stay with the CLI.
-    expect(ADVANCED_HELP).toContain("are changed here");
-    expect(ADVANCED_HELP).toContain("trusted CLI");
-    expect(ADVANCED_HELP).not.toContain("only through the trusted CLI");
+    expect(TOOLCHAINS_PAGE_HELP).toContain(SYSTEM_HELP);
+    expect(SYSTEM_HELP).toContain("trusted CLI");
+    expect(SYSTEM_HELP).not.toContain("only through the trusted CLI");
   });
 
   it("types no path and offers exactly three access states everywhere", async () => {
@@ -320,12 +327,19 @@ describe("settings window", () => {
     // No control takes a typed path: folders come only from the system dialog. The only typed
     // values are a new connection name, a loopback URL (ADR-0064), the write-only API key of an
     // Ollama Cloud connection (ADR-0071), the chat budgets as numbers, and the global and
-    // workspace custom instructions (ADR-0080), a web host pattern (a name, never a path), and in Advanced a profile name, root and PATH counts,
-    // variables and origins (ADR-0088).
+    // workspace custom instructions (ADR-0080), a web host pattern (a name, never a path), and on
+    // the Toolchains page a profile name, root and PATH counts, variables and origins (ADR-0088).
     const typed: Array<string | null> = [];
-    for (const section of ["Workspaces", "Model", "Advanced"]) {
+    for (const section of [
+      "All workspaces",
+      "Chat defaults",
+      "Connections",
+      "Toolchains",
+      "Skills",
+      "Sandbox grants",
+    ]) {
       go(section);
-      if (section === "Workspaces") {
+      if (section === "All workspaces") {
         openWorkspace();
       }
       for (const input of Array.from(root.querySelectorAll("input, textarea"))) {
@@ -359,11 +373,11 @@ describe("settings window", () => {
     ]);
     // Two dropdowns choose a provider. Every permission, tool limit, and the Set all control for
     // the tool limits is a Deny, Ask, Allow group, and the three labels are the same everywhere.
-    go("Model");
+    go("Connections");
     const providerLabels = ["Model provider", "New connection provider"];
     const selects = Array.from(root.querySelectorAll("select"));
     expect(selects.map((s) => s.ariaLabel)).toEqual(providerLabels);
-    go("Workspaces");
+    go("All workspaces");
     openWorkspace();
     expect(root.querySelectorAll("select")).toHaveLength(0);
     const groups = Array.from(root.querySelectorAll("[role=radiogroup]"));
@@ -400,18 +414,20 @@ describe("settings window", () => {
       "allow",
     ]);
 
-    go("Model");
+    go("Connections");
     let text = root.textContent ?? "";
     expect(text).toContain("Provider profile lms, set at launch");
     expect(text).toContain("LM Studio");
     expect(text).toContain("stored");
 
-    go("Advanced");
+    go("Toolchains");
     text = root.textContent ?? "";
     expect(text).toContain("/opt/rust");
     expect(text).toContain("RUSTUP_HOME");
     expect(text).toContain("No package-network profile is recorded.");
-    expect(text).toContain("No container grant is recorded.");
+    go("Sandbox grants");
+    expect(root.textContent).toContain("No container grant is recorded.");
+    go("Skills");
     // A skill override names the workspace by its folder.
     const skill = rowOf("review");
     expect(skill.textContent).toContain("/home/dev/project");
@@ -616,7 +632,7 @@ describe("settings window", () => {
 
     // Every control is disabled, the navigation included.
     const items = Array.from(root.querySelectorAll<HTMLButtonElement>(".nav-item"));
-    expect(items).toHaveLength(3);
+    expect(items).toHaveLength(6);
     expect(items.every((item) => item.disabled)).toBe(true);
     // The workspace entries and the group toggle are disabled too.
     const group = Array.from(root.querySelectorAll<HTMLButtonElement>(".nav-child, .nav-toggle"));
@@ -787,7 +803,7 @@ describe("settings window", () => {
         ],
       }),
     );
-    go("Model");
+    go("Connections");
     const provider = picker("Model provider");
     expect(provider.disabled).toBe(false);
     expect(Array.from(provider.options).map((option) => option.value)).toEqual([
@@ -818,7 +834,7 @@ describe("settings window", () => {
           provider_profiles: [lms(), ollama({ active: true })],
         }),
     });
-    go("Model");
+    go("Connections");
     const provider = picker("Model provider");
     expect(provider.value).toBe(DEFAULT_CHOICE);
     provider.value = "ollama";
@@ -848,7 +864,7 @@ describe("settings window", () => {
     await start(() => choosable(), {
       settings_select_connection: () => rejection("cancelled", "No change was made."),
     });
-    go("Model");
+    go("Connections");
     const provider = picker("Model provider");
     provider.value = "ollama";
     provider.dispatchEvent(new Event("change"));
@@ -859,7 +875,7 @@ describe("settings window", () => {
 
   it("disables the dropdown when a launch argument fixed the connection", async () => {
     await start(() => overview());
-    go("Model");
+    go("Connections");
     const provider = picker("Model provider");
     expect(provider.disabled).toBe(true);
     expect(provider.selectedOptions[0]?.textContent).toBe(
@@ -872,7 +888,7 @@ describe("settings window", () => {
     await start(() => choosable({ provider_profiles: [] }), {
       settings_add_connection: () => choosable({ revision: 8 }),
     });
-    go("Model");
+    go("Connections");
     expect(picker("New connection provider").value).toBe("ollama_local");
     expect(field("New connection name").value).toBe("ollama");
     expect(field("New connection endpoint").value).toBe(DEFAULT_ENDPOINTS.ollama_local);
@@ -908,15 +924,15 @@ describe("settings window", () => {
       settings_add_connection: () =>
         refuse ? rejection("invalid_endpoint", "Bad.") : choosable({ revision: 8 }),
     });
-    go("Model");
+    go("Connections");
     const type = (label: string, value: string): void => {
       field(label).value = value;
       field(label).dispatchEvent(new Event("input"));
     };
     type("New connection name", "box");
     type("New connection endpoint", "http://127.0.0.1:5000/v1");
-    go("Advanced");
-    go("Model");
+    go("Toolchains");
+    go("Connections");
     buttonByText(root, "Refresh").click();
     await settle();
     expect(field("New connection name").value).toBe("box");
@@ -937,7 +953,7 @@ describe("settings window", () => {
     await start(() => choosable(), {
       settings_remove_connection: () => choosable({ revision: 8, provider_profiles: [lms()] }),
     });
-    go("Model");
+    go("Connections");
     // A bound profile can be removed: Rust asks a system Yes/No and deletes the key with it.
     expect(buttonByText(rowOf("lms"), "Remove").disabled).toBe(false);
     expect(rowOf("lms").textContent).toContain("Credential stored");
@@ -988,7 +1004,7 @@ describe("settings window", () => {
 
     it("hides the endpoint, shows the fixed one, and takes the key in a password field", async () => {
       await start(() => choosable({ provider_profiles: [] }));
-      go("Model");
+      go("Connections");
       const endpoint = field("New connection endpoint");
       expect(endpoint.closest(".field")?.hasAttribute("hidden")).toBe(false);
       expect(field("API key").closest(".field")?.hasAttribute("hidden")).toBe(true);
@@ -1015,7 +1031,7 @@ describe("settings window", () => {
       await start(() => choosable({ provider_profiles: [] }), {
         settings_add_connection: () => choosable({ revision: 8, provider_profiles: [] }),
       });
-      go("Model");
+      go("Connections");
       const kind = picker("New connection provider");
       kind.value = "openai";
       kind.dispatchEvent(new Event("change"));
@@ -1034,7 +1050,7 @@ describe("settings window", () => {
       await start(() => choosable({ provider_profiles: [] }), {
         settings_add_connection: () => choosable({ revision: 8, provider_profiles: [cloud()] }),
       });
-      go("Model");
+      go("Connections");
       chooseCloud();
       type("New connection name", "hosted");
       field("API key").value = KEY;
@@ -1070,7 +1086,7 @@ describe("settings window", () => {
             ],
           }),
       });
-      go("Model");
+      go("Connections");
       const kind = picker("New connection provider");
       expect(
         [...kind.querySelectorAll("optgroup")].map((group) => [
@@ -1146,7 +1162,7 @@ describe("settings window", () => {
             ],
           }),
       });
-      go("Model");
+      go("Connections");
       const kind = picker("New connection provider");
       kind.value = "deepseek";
       kind.dispatchEvent(new Event("change"));
@@ -1204,7 +1220,7 @@ describe("settings window", () => {
         settings_revoke_claude_code: () =>
           choosable({ revision: 9, provider_profiles: [claude({ ...setup, grants: [] })] }),
       });
-      go("Model");
+      go("Connections");
       expect(buttonLabels(rowOf("claude"))).not.toContain("Revoke folders");
 
       // When the folders are granted, then revoked.
@@ -1243,7 +1259,7 @@ describe("settings window", () => {
           ],
         }),
       );
-      go("Model");
+      go("Connections");
       expect(rowOf("claude").textContent).toContain("Program: /usr/bin/claude");
       expect(buttonLabels(rowOf("claude"))).not.toContain("Grant folders");
     });
@@ -1252,7 +1268,7 @@ describe("settings window", () => {
       await start(() => choosable({ provider_profiles: [] }), {
         settings_add_connection: () => choosable({ revision: 8, provider_profiles: [] }),
       });
-      go("Model");
+      go("Connections");
       const kind = picker("New connection provider");
       kind.value = "openai_compatible";
       kind.dispatchEvent(new Event("change"));
@@ -1284,7 +1300,7 @@ describe("settings window", () => {
         settings_add_connection: () =>
           rejection("credential_locked", "The credential store is locked."),
       });
-      go("Model");
+      go("Connections");
       chooseCloud();
       field("API key").value = KEY;
       buttonByText(root, "Add connection").click();
@@ -1306,7 +1322,7 @@ describe("settings window", () => {
           ),
         settings_repair_data_folder: () => choosable({ provider_profiles: [] }),
       });
-      go("Model");
+      go("Connections");
       chooseCloud();
       type("New connection name", "hosted");
       field("API key").value = KEY;
@@ -1339,7 +1355,7 @@ describe("settings window", () => {
           return next?.();
         },
       });
-      go("Model");
+      go("Connections");
       chooseCloud();
       type("New connection name", "hosted");
       field("API key").value = KEY;
@@ -1454,7 +1470,7 @@ describe("settings window", () => {
         settings_add_connection: () =>
           rejection("credential_unavailable", "No protected credential store is available."),
       });
-      go("Model");
+      go("Connections");
       chooseCloud();
       type("New connection name", "hosted");
       field("API key").value = KEY;
@@ -1475,7 +1491,7 @@ describe("settings window", () => {
         settings_sign_in_chatgpt: () => rejection("credential", SIGN_IN_PRIVATE_MESSAGE),
         settings_repair_data_folder: repair,
       });
-      go("Model");
+      go("Connections");
       const provider = picker("New connection provider");
       provider.value = "chatgpt";
       provider.dispatchEvent(new Event("change"));
@@ -1549,7 +1565,7 @@ describe("settings window", () => {
         settings_sign_in_chatgpt: () =>
           rejection("credential", "credential_locked: the credential store is locked"),
       });
-      go("Model");
+      go("Connections");
       const provider = picker("New connection provider");
       provider.value = "chatgpt";
       provider.dispatchEvent(new Event("change"));
@@ -1562,7 +1578,7 @@ describe("settings window", () => {
     it("keeps an unsent key when focus returns and the configuration has not changed", async () => {
       let revision = 7;
       await start(() => choosable({ revision, provider_profiles: [] }));
-      go("Model");
+      go("Connections");
       // The operator opens Add connection, as the form is collapsed until then.
       const form = field("API key").closest("details") as HTMLDetailsElement;
       form.open = true;
@@ -1594,7 +1610,7 @@ describe("settings window", () => {
       let profiles = [cloud()];
       let revision = 7;
       await start(() => choosable({ revision, provider_profiles: profiles }));
-      go("Model");
+      go("Connections");
       const disclosure = rowOf("hosted").querySelector("details") as HTMLDetailsElement;
       disclosure.open = true;
       const input = rowOf("hosted").querySelector("input[type=password]") as HTMLInputElement;
@@ -1650,7 +1666,7 @@ describe("settings window", () => {
             fail = reject;
           }),
       });
-      go("Model");
+      go("Connections");
       const input = rowOf("hosted").querySelector<HTMLInputElement>("input[type=password]");
       if (input === null) {
         throw new Error("No key field");
@@ -1685,7 +1701,7 @@ describe("settings window", () => {
             ? rejection("invalid_request", "The API key is empty.")
             : choosable({ revision: 8, provider_profiles: [cloud()] }),
       });
-      go("Model");
+      go("Connections");
       const row = rowOf("hosted");
       expect(row.textContent).toContain("Set key\u2026");
       expect(row.textContent).toContain("Hosted");
@@ -1725,7 +1741,7 @@ describe("settings window", () => {
       await start(() => choosable({ provider_profiles: [cloud()] }), {
         settings_remove_connection: () => choosable({ revision: 8, provider_profiles: [] }),
       });
-      go("Model");
+      go("Connections");
       const remove = buttonByText(rowOf("hosted"), "Remove");
       expect(remove.disabled).toBe(false);
       remove.click();
@@ -1739,7 +1755,7 @@ describe("settings window", () => {
 
     it("has no Set key control on a local profile", async () => {
       await start(() => choosable());
-      go("Model");
+      go("Connections");
       expect(rowOf("lms").textContent).not.toContain("Set key");
       expect(rowOf("lms").querySelector("input")).toBeNull();
     });
@@ -1749,7 +1765,7 @@ describe("settings window", () => {
     await start(() => choosable(), {
       settings_remove_connection: () => rejection("cancelled", "The change was not confirmed."),
     });
-    go("Model");
+    go("Connections");
     buttonByText(rowOf("ollama"), "Remove").click();
     await settle();
     expect(root.textContent).toContain("No change was made.");
@@ -1800,7 +1816,7 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
         }),
       settings_cancel_chatgpt_sign_in: () => null,
     });
-    go("Model");
+    go("Connections");
     expect(signInBar().hidden).toBe(true);
     chooseChatGpt();
     field("New connection name").value = " plan ";
@@ -1847,7 +1863,7 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
           "plan_usage_not_granted: the ChatGPT sign-in did not grant use of the plan",
         ),
     });
-    go("Model");
+    go("Connections");
     chooseChatGpt();
     buttonByText(root, "Sign in with ChatGPT").click();
     await settle();
@@ -1869,7 +1885,7 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
         ],
       }),
     );
-    go("Model");
+    go("Connections");
     const row = rowOf("bare");
     expect(row.textContent).toContain(NO_ENDPOINT_NOTE);
     expect(row.textContent).not.toContain(CHATGPT_NOTICE);
@@ -1897,7 +1913,7 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
         revoked: false,
       }),
     });
-    go("Model");
+    go("Connections");
     expect(rowOf("out").textContent).toContain("Not signed in");
     // Rust refuses to remove a signed-in connection, so only a signed-out one offers Remove.
     const labels = (name: string) =>
@@ -1932,7 +1948,7 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
         }),
       settings_cancel_chatgpt_sign_in: () => null,
     });
-    go("Model");
+    go("Connections");
     buttonByText(rowOf("chatgpt"), "Sign out").click();
     await settle();
     expect(signInBar().hidden).toBe(false);
@@ -1976,7 +1992,7 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
         settings_chatgpt_sign_in_address: ask,
         settings_cancel_chatgpt_sign_in: () => null,
       });
-      go("Model");
+      go("Connections");
       chooseChatGpt();
       field("New connection name").value = "plan";
       buttonByText(root, "Sign in with ChatGPT").click();
@@ -2076,7 +2092,7 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
           }),
         settings_chatgpt_sign_in_address: () => ({ address: ADDRESS }),
       });
-      go("Model");
+      go("Connections");
       buttonByText(rowOf("chatgpt"), "Sign out").click();
       await settle();
       expect(signInBar().hidden).toBe(false);
