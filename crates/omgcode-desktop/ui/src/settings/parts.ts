@@ -53,7 +53,7 @@ export function pageHead(
       "div",
       { class: "page-head-text" },
       el("p", { class: "eyebrow", text: eyebrow }),
-      el("h2", { class: "page-title", text: title }),
+      el("h2", { class: "page-title", text: title, attrs: { tabindex: "-1" } }),
       el("p", { class: "section-help", text: help }),
     ),
     actions.length === 0 ? null : el("div", { class: "page-actions" }, ...actions),

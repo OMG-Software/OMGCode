@@ -11,7 +11,9 @@ Changes are recorded here before a release version is assigned.
   workspace and **All workspaces** under **Workspaces**, and **Toolchains**,
   **Skills**, and **Sandbox grants** under **System**, replacing the
   **Model**, **Workspaces**, and **Advanced** sections. Each page opens with an
-  eyebrow, a title, one line of help, and its main button. A workspace's page
+  eyebrow, a title, and one line of help, and **All workspaces** and **Skills**
+  put their main button beside it. Opening a workspace from **All workspaces**
+  moves keyboard focus to its page's title. A workspace's page
   puts the **Model tools** switch beside its folder, gives each preference an
   icon and a one-line summary in a **Permissions** card with its tool limits,
   profiles, and web hosts beneath it, and ends with **Remove workspace…** in a

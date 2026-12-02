@@ -374,6 +374,8 @@
 /* A card: one rounded section of a page with an uppercase heading. */
 .block {
   display: grid;
+  /* The card's width bounds its column, so its rows wrap rather than widen the card. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
   padding: 18px 22px;
@@ -401,7 +403,8 @@
 
 .card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  /* One column fits the narrowest content the navigation splitter allows. */
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   align-items: start;
   gap: 20px;
 }
@@ -760,7 +763,8 @@ input.switch:disabled {
 }
 
 .perm-row.permission > .perm-text {
-  flex: 1 1 200px;
+  /* Stays beside its 36px tile and 14px gap down to the narrowest content width. */
+  flex: 1 1 min(200px, calc(100% - 50px));
 }
 
 .danger-zone > .setting-description {
@@ -793,6 +797,7 @@ input.switch:disabled {
 .web-hosts,
 .discovery {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   margin: 0 0 12px 50px;
   padding: 10px 14px;

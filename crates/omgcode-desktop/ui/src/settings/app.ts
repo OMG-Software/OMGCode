@@ -423,7 +423,13 @@ export function startSettings(root: HTMLElement): SettingsApp {
         if (workspaceId !== undefined) {
           view.workspaceId = workspaceId;
         }
+        // A link inside the page is replaced by the page it opens, which has no control with its
+        // id, so the new page's title takes the focus and a keyboard user keeps their place.
+        const fromPage = body.contains(document.activeElement);
         select(section, workspaceId !== undefined);
+        if (fromPage) {
+          body.querySelector<HTMLElement>("h2.page-title")?.focus();
+        }
       },
     };
     const scoped = scopedWorkspace(current) !== null;

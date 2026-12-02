@@ -12,7 +12,7 @@ export const SYSTEM_HELP =
   "Rust opens every folder dialog and asks you to confirm in a system dialog before a change that widens access, adds a record, or removes one. Credentials, package fetches, and runs stay with the trusted CLI.";
 export const TOOLCHAINS_PAGE_HELP = `A toolchain profile lists the folders a run may read and execute. It grants nothing until you assign it to a workspace. ${SYSTEM_HELP}`;
 export const GRANTS_PAGE_HELP =
-  "Each workspace's commands run in its own AppContainer, which starts with no access to your files. Registering a workspace and assigning a toolchain add the grants they need; grant other folders here.";
+  "On Windows, each workspace's commands run in its own AppContainer, which starts with no access to your files. Registering a workspace and assigning a toolchain add the grants they need; grant other folders here.";
 
 /** The button that asks Rust to open its system folder dialog for a skill (ADR-0082). */
 export const IMPORT_SKILL_LABEL = "Import skill…";

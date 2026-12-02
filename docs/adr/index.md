@@ -79,7 +79,7 @@ meaningful alternative does not need an ADR.
 | [0062: Send the desktop message on Enter as a saved chat preference](0062-send-the-desktop-message-on-enter-as-a-saved-chat-preference.md) | Accepted | 2026-11-19 |
 | [0063: Deny, prompt, or allow each preference, wait for approvals in the turn, and journal model actions](0063-deny-prompt-or-allow-each-preference-wait-for-approvals-in-the-turn-and-journal-model-actions.md) | Accepted; amended by ADR-0098 and ADR-0099 | 2026-11-19 |
 | [0064: Choose the model connection in settings and add Ollama Local](0064-choose-the-model-connection-in-settings-and-add-ollama-local.md) | Accepted, amended by ADR-0084 | 2026-11-19 |
-| [0065: Redesign the desktop windows with one dark theme and split layouts](0065-redesign-the-desktop-windows-with-one-dark-theme-and-split-layouts.md) | Accepted; amended by ADR-0095 and ADR-0112 | 2026-11-19 |
+| [0065: Redesign the desktop windows with one dark theme and split layouts](0065-redesign-the-desktop-windows-with-one-dark-theme-and-split-layouts.md) | Accepted; amended by ADR-0095, ADR-0112, and ADR-0136 | 2026-11-19 |
 | [0066: Choose the chat model from the local server's model list](0066-choose-the-chat-model-from-the-local-servers-model-list.md) | Accepted | 2026-11-19 |
 | [0067: Render recorded replies as inert Markdown](0067-render-recorded-replies-as-inert-markdown.md) | Accepted | 2026-11-20 |
 | [0068: Name replies by model and copy them as Markdown, text, or an image](0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md) | Accepted, amended by ADR-0080 and ADR-0117 | 2026-11-20 |
@@ -94,7 +94,7 @@ meaningful alternative does not need an ADR.
 | [0077: Configure the tool-enabled turn timeout](0077-configure-the-tool-enabled-turn-timeout.md) | Accepted, amended by ADR-0080 and ADR-0112 | 2026-11-23 |
 | [0078: Skip Windows local ports held in TIME_WAIT](0078-skip-windows-local-ports-held-in-time-wait.md) | Accepted | 2026-11-23 |
 | [0079: Add a model tool that creates one directory](0079-add-a-model-tool-that-creates-one-directory.md) | Accepted | 2026-11-23 |
-| [0080: Move chat budgets to settings and add workspace instructions](0080-move-chat-budgets-to-settings-and-add-workspace-instructions.md) | Accepted, amended by ADR-0081 | 2026-11-23 |
+| [0080: Move chat budgets to settings and add workspace instructions](0080-move-chat-budgets-to-settings-and-add-workspace-instructions.md) | Accepted, amended by ADR-0081 and ADR-0136 | 2026-11-23 |
 | [0081: Unregister a workspace](0081-unregister-a-workspace.md) | Accepted | 2026-11-24 |
 | [0082: Manage skills in the settings window](0082-manage-skills-in-the-settings-window.md) | Accepted, amended by ADR-0088 | 2026-11-23 |
 | [0083: Show a names-only workspace file tree in the right-hand panel](0083-show-a-names-only-workspace-file-tree-in-the-right-panel.md) | Accepted | 2026-11-23 |

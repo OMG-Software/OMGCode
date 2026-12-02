@@ -81,7 +81,8 @@ merged to `main` at the time of writing):
 - Since version 0.45.0 (ADR-0065), all three windows use one dark theme and
   new layouts. The `approvals` window shows its queue beside a fixed review
   pane, the `settings` window is split into Model, Workspaces, and Advanced
-  sections, and the `main` window moves its view options, skills, and chat
+  sections (six pages under Chat, Workspaces, and System since ADR-0136), and
+  the `main` window moves its view options, skills, and chat
   settings into menus. No command, IPC shape, or permission changed. See
   [appearance](#appearance).
 - Since version 0.51.0 (ADR-0072), the `main` window's sessions panel and a
@@ -1513,8 +1514,10 @@ mark and **Settings**: **Chat** (**Connections**, **Chat defaults**),
 **Workspaces** (one entry per registered workspace, then **All workspaces**,
 shown first), and **System** (**Toolchains**, **Skills**, **Sandbox
 grants**). The group labels are text, not controls. Each page opens with a
-header: its group as an orange eyebrow, its title, one line of help, and its
-main button on the right. Its contents are rounded cards on the window
+header: its group as an orange eyebrow, its title, and one line of help.
+**All workspaces** and **Skills** also put their main button, **Register
+workspace…** or **Import skill…**, on the right; the other pages keep their
+buttons in their cards. Its contents are rounded cards on the window
 background, each with an uppercase heading; longer help sits behind each
 card's information button. Since 0.66.0 (ADR-0101) the
 line beside the sidebar moves, so a long workspace path can be read in full
@@ -1572,7 +1575,9 @@ waits. The window shows:
   header, disabled until a root is set; a **Development root** card with
   **Choose folder…** or **Change…**; and a **Registered workspaces** card
   with one line per workspace, showing whether its model tools are on, that
-  opens its page, or a line saying when no workspace is registered.
+  opens its page, or a line saying when no workspace is registered. Opening
+  a workspace from that list moves keyboard focus to its page's title, which
+  is not in the tab order; its sidebar entry keeps focus when chosen there.
   Choosing a workspace's entry in the sidebar or that list shows that
   workspace instead and marks only its sidebar entry as the current page; choosing
   sends nothing, and the window shows the first workspace when the chosen one

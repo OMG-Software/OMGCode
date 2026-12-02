@@ -334,7 +334,11 @@ function workspaceHead(workspace: WorkspaceSettingsView, ctx: SectionContext): H
       "div",
       { class: "page-head-text" },
       el("p", { class: "eyebrow", text: "Workspace" }),
-      el("h2", { class: "page-title workspace-title", text: workspace.folder_display }),
+      el("h2", {
+        class: "page-title workspace-title",
+        text: workspace.folder_display,
+        attrs: { tabindex: "-1" },
+      }),
     ),
     modelToolsToggle(workspace, ctx),
   );

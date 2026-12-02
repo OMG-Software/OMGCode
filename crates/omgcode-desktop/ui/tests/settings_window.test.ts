@@ -46,6 +46,7 @@ import {
   MANUAL_POWERSHELL_COMMANDS,
   STORAGE_BANNER_TITLE,
 } from "../src/settings/storage_banner";
+import { SKILLS_HELP } from "../src/settings/system_section";
 import {
   buttonByLabel,
   buttonByText,
@@ -316,6 +317,8 @@ describe("settings window", () => {
     expect(root.textContent).toContain(TOOLCHAINS_PAGE_HELP);
     go("Sandbox grants");
     expect(root.textContent).toContain(GRANTS_PAGE_HELP);
+    go("Skills");
+    expect(root.textContent).toContain(SKILLS_HELP);
     // Every group changes in this window; credentials, fetches, and runs stay with the CLI.
     expect(TOOLCHAINS_PAGE_HELP).toContain(SYSTEM_HELP);
     expect(SYSTEM_HELP).toContain("trusted CLI");

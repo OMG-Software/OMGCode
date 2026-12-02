@@ -41,8 +41,13 @@ control never marks Allow in the accent colour.
    group labels are text, not controls. The revision and **Refresh** stay
    at the bottom.
 2. Each page opens with a header: its group as an orange eyebrow, its title
-   (the page's one `h2`), one line of help, and its main button on the
-   right, such as **Register workspace…** or **Import skill…**. Its
+   (the page's one `h2`), and one line of help. **All workspaces** and
+   **Skills** also put their main button, **Register workspace…** or
+   **Import skill…**, on the right; the other pages keep their buttons in
+   their cards. The title can take focus but is not in the tab order:
+   opening a workspace from a line on **All workspaces** replaces that
+   line, so focus moves to the new page's title, as the approvals window
+   does with its review title. Its
    contents are rounded cards on the window background, each with an
    uppercase `h3`. Longer help moves behind each card's existing
    information button, except where it is the one thing to know: where
@@ -97,8 +102,10 @@ Pages are display state, kept in memory like the sections were.
 - `advanced_section.ts` is now `system_section.ts`, and `ADVANCED_HELP` is
   replaced by `SYSTEM_HELP`, `TOOLCHAINS_PAGE_HELP`, and `GRANTS_PAGE_HELP`.
 - The design was checked in the browser mock at 1100 by 800 and 600 by 600
-  pixels. The real shell's settings window, its native dialogs, and Linux
-  were not observed with it.
+  pixels, and every page at the narrowest content the navigation splitter
+  allows (320 pixels), where cards and their panels keep to one column of
+  the card's width and nothing scrolls sideways. The real shell's settings
+  window, its native dialogs, and Linux were not observed with it.
 
 ## References
 

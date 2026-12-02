@@ -408,6 +408,29 @@ describe("workspaces in the navigation", () => {
     expect((document.activeElement as HTMLElement).dataset.workspaceId).toBe(B);
   });
 
+  it("opens a workspace from its All workspaces line and moves focus to its title", async () => {
+    await startOverview(() => overview());
+    go("All workspaces");
+    const link = buttonByLabel(root, "Open /home/dev/b");
+    link.focus();
+    link.click();
+    expect(heading()).toBe("/home/dev/b");
+    expect(shownChild()).toBe(B);
+    // The link is gone with the page it was on, so focus lands on the new page's title, not
+    // on the document.
+    const title = root.querySelector(".workspace-title");
+    expect(title).not.toBeNull();
+    expect(document.activeElement).toBe(title);
+    expect(title?.getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("leaves focus alone when a page opens from outside it", async () => {
+    await startOverview(() => overview());
+    child(B).focus();
+    openChild(B);
+    expect(document.activeElement).not.toBe(root.querySelector(".workspace-title"));
+  });
+
   it("uses real buttons in tab order: Chat, toggle, entries, All workspaces, System", async () => {
     await startOverview(() => overview());
     const order = Array.from(root.querySelectorAll<HTMLElement>(".settings-nav button")).map(
