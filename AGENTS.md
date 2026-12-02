@@ -139,11 +139,11 @@ Windows the container also needs a read-execute grant on the program's folder
 ([ADR-0133](docs/adr/0133-read-git-history-for-the-model-in-a-confined-worker.md)).
 A `git` preference (new workspaces **Ask**, existing ones `deny`) offers
 `workspace_git_write` when `read` and `write` permit it: stage, unstage,
-commit, and create or delete a branch, in that worker with only the Git
-folders writable. A call prepares, then applies only if the state its
-approval bound is unchanged. Commits use OMGCode's own identity, set in
-`settings` or by `git-identity`. No switch, worktree, or network Git
-operation exists, and no real model used either tool
+commit, and create or delete a branch, in that worker, which can write
+only the Git folders on Linux and the workspace on Windows. A call
+prepares, then applies only if the state its approval bound is unchanged.
+Commits use OMGCode's own identity, set in `settings` or by `git-identity`.
+No switch, worktree, or network Git operation exists, and no real model used either tool
 ([ADR-0134](docs/adr/0134-write-git-changes-for-the-model-behind-a-git-preference.md)). Chat offers tools only for a
 workspace whose `model_tools` preference is enabled. A model write or command
 runs without a per-call approval when its effective state is `allow`.

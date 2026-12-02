@@ -105,7 +105,12 @@ fn commit(directory: &Path, message: &str) -> String {
 /// The stage-0 index entry at `path`: its id and mode.
 fn index_entry(directory: &Path, path: &str) -> Option<(gix::ObjectId, Mode)> {
     let repo = open(directory);
-    let index = repo.open_index().ok()?;
+    // No index file is an empty index; one that cannot be read is a failure,
+    // never an absent entry.
+    if !repo.index_path().exists() {
+        return None;
+    }
+    let index = repo.open_index().expect("index");
     index
         .entry_by_path_and_stage(
             path.as_bytes().into(),
@@ -143,15 +148,36 @@ fn with_commit() -> (tempfile::TempDir, PathBuf) {
     (temp, work)
 }
 
+/// The optional `git` oracle, started with a cleared environment: only what it
+/// needs to run, no system or global configuration, and no prompt.
+fn oracle() -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    command.env_clear();
+    for name in ["PATH", "SystemRoot", "TEMP", "TMP"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("HOME", std::env::temp_dir())
+        .env("GIT_TERMINAL_PROMPT", "0");
+    command
+}
+
 fn git_available() -> bool {
-    std::process::Command::new("git")
+    oracle()
         .arg("--version")
         .output()
         .is_ok_and(|output| output.status.success())
 }
 
 fn git(directory: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let output = oracle()
         .arg("-C")
         .arg(directory)
         .args(args)
@@ -1156,7 +1182,7 @@ fn expectations_of_another_operation_are_refused() {
             &prepared.expectations,
             None
         ),
-        Err(GitWriteError::InvalidArgument)
+        Err(GitWriteError::IdentityMissing)
     );
 }
 
@@ -1376,4 +1402,334 @@ fn git_accepts_what_the_engine_wrote() {
     assert!(git(&work, &["branch", "--list", "topic"]).contains("topic"));
     run(&work, &delete_request("topic")).expect("delete");
     assert!(git(&work, &["branch", "--list", "topic"]).trim().is_empty());
+}
+
+// ---- review findings ------------------------------------------------------
+
+/// Add one entry to the index file, whatever its stage or flags.
+fn push_entry(
+    directory: &Path,
+    path: &str,
+    id: gix::ObjectId,
+    mode: Mode,
+    flags: gix::index::entry::Flags,
+) {
+    let repo = open(directory);
+    let mut state = repo.open_index().expect("index");
+    state.dangerously_push_entry(
+        gix::index::entry::Stat::default(),
+        id,
+        flags,
+        mode,
+        path.into(),
+    );
+    state.sort_entries();
+    state
+        .write(gix::index::write::Options::default(), Default::default())
+        .expect("write");
+}
+
+/// How many index entries (of any stage) have exactly `path`.
+fn entries_named(directory: &Path, path: &str) -> usize {
+    let repo = open(directory);
+    let index = repo.open_index().expect("index");
+    index
+        .entries()
+        .iter()
+        .filter(|entry| entry.path(&index) == path.as_bytes())
+        .count()
+}
+
+#[test]
+fn a_commit_or_a_branch_change_without_an_identity_reports_it_missing() {
+    let (_temp, work) = with_commit();
+    // Stage and unstage need no identity.
+    write(&work, "b.txt", b"b\n");
+    let request = stage_request(&["b.txt"]);
+    let prepared = prepare_in(&work, &request).expect("prepare");
+    apply(&work, &work, &request, &prepared.expectations, None).expect("stage needs none");
+
+    let request = commit_request("second");
+    let prepared = prepare_in(&work, &request).expect("prepare");
+    assert_eq!(
+        apply(&work, &work, &request, &prepared.expectations, None),
+        Err(GitWriteError::IdentityMissing)
+    );
+    let request = create_request("topic", None);
+    let prepared = prepare_in(&work, &request).expect("prepare");
+    assert_eq!(
+        apply(&work, &work, &request, &prepared.expectations, None),
+        Err(GitWriteError::IdentityMissing)
+    );
+    run(&work, &request).expect("create");
+    let request = delete_request("topic");
+    let prepared = prepare_in(&work, &request).expect("prepare");
+    assert_eq!(
+        apply(&work, &work, &request, &prepared.expectations, None),
+        Err(GitWriteError::IdentityMissing)
+    );
+    assert!(
+        open(&work)
+            .try_find_reference("refs/heads/topic")
+            .expect("find")
+            .is_some()
+    );
+}
+
+#[test]
+fn more_linked_worktrees_than_are_scanned_refuse_a_branch_delete() {
+    let (_temp, work) = with_commit();
+    run(&work, &create_request("elsewhere", None)).expect("create");
+    let admin = |number: usize| work.join(format!(".git/worktrees/w{number}"));
+    for number in 0..branch::MAX_WORKTREES {
+        fs::create_dir_all(admin(number)).expect("admin");
+        fs::write(admin(number).join("HEAD"), "ref: refs/heads/other\n").expect("head");
+    }
+    // Exactly the limit is scanned in full and finds nothing.
+    prepare_in(&work, &delete_request("elsewhere")).expect("within the limit");
+    // One more is never skipped as if the branch were free.
+    let extra = admin(branch::MAX_WORKTREES);
+    fs::create_dir_all(&extra).expect("admin");
+    fs::write(extra.join("HEAD"), "ref: refs/heads/elsewhere\n").expect("head");
+    assert_eq!(
+        prepare_in(&work, &delete_request("elsewhere")),
+        Err(GitWriteError::TooLarge)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_linked_worktree_head_refuses_a_branch_delete() {
+    let (_temp, work) = with_commit();
+    run(&work, &create_request("elsewhere", None)).expect("create");
+    // A file where the worktree's folder should be: its `HEAD` cannot be
+    // looked at, which is not the same as having none.
+    fs::create_dir_all(work.join(".git/worktrees")).expect("worktrees");
+    fs::write(work.join(".git/worktrees/other"), "x").expect("file");
+    assert_eq!(
+        prepare_in(&work, &delete_request("elsewhere")),
+        Err(GitWriteError::Unreadable)
+    );
+}
+
+#[test]
+fn a_branch_is_deleted_from_a_detached_head_by_its_commit() {
+    let (_temp, work) = with_commit();
+    let first = open(&work).head_commit().expect("head").id;
+    run(&work, &create_request("merged", None)).expect("create");
+    write(&work, "b.txt", b"b\n");
+    stage(&work, &["b.txt"]);
+    commit(&work, "second");
+    run(&work, &create_request("ahead", None)).expect("create");
+    fs::write(work.join(".git/HEAD"), format!("{first}\n")).expect("detach");
+    // Reachable from the detached commit.
+    let applied = run(&work, &delete_request("merged")).expect("delete");
+    assert_eq!(
+        applied,
+        Applied::Branch {
+            reference: "refs/heads/merged".into(),
+            id: first.to_string(),
+        }
+    );
+    // Not reachable from it.
+    assert_eq!(
+        prepare_in(&work, &delete_request("ahead")),
+        Err(GitWriteError::BranchNotMerged)
+    );
+    // A commit still needs a branch.
+    assert_eq!(
+        prepare_in(&work, &commit_request("detached")),
+        Err(GitWriteError::DetachedHead)
+    );
+}
+
+#[test]
+fn a_file_is_read_only_up_to_the_remaining_budget() {
+    let (_temp, work) = temp();
+    write(&work, "f.bin", b"0123456789");
+    write(&work, "empty.bin", b"");
+    let path = work.join("f.bin");
+    let (bytes, ..) = stage::read_file(&path, 10).expect("a file that fits exactly");
+    assert_eq!(bytes, b"0123456789");
+    assert_eq!(
+        stage::read_file(&path, 9).map(|_| ()),
+        Err(GitWriteError::TooLarge)
+    );
+    assert_eq!(
+        stage::read_file(&path, 0).map(|_| ()),
+        Err(GitWriteError::TooLarge)
+    );
+    stage::read_file(&work.join("empty.bin"), 0).expect("an empty file needs no budget");
+}
+
+#[test]
+fn a_stat_is_kept_only_when_the_file_did_not_change_while_it_was_read() {
+    use gix::index::entry::Stat;
+    let one = Stat {
+        size: 1,
+        ..Stat::default()
+    };
+    let two = Stat {
+        size: 2,
+        ..Stat::default()
+    };
+    assert_eq!(stage::settled_stat(Some(one), Some(one), 1, 1), Some(one));
+    assert_eq!(stage::settled_stat(Some(one), Some(two), 1, 1), None);
+    assert_eq!(stage::settled_stat(Some(one), Some(one), 2, 1), None);
+    assert_eq!(stage::settled_stat(None, Some(one), 1, 1), None);
+    assert_eq!(stage::settled_stat(Some(one), None, 1, 1), None);
+}
+
+#[test]
+fn two_new_names_that_differ_only_by_case_are_refused_together() {
+    let (_temp, work) = temp();
+    init(&work);
+    append_config(&work, "[core]\n\tignorecase = true\n");
+    write(&work, "README", b"x\n");
+    #[cfg(unix)]
+    write(&work, "readme", b"y\n");
+    assert_eq!(
+        prepare_in(&work, &stage_request(&["README", "readme"])),
+        Err(GitWriteError::PathRefused)
+    );
+    // Apply refuses too, whatever the expectations say, and changes nothing.
+    let single = prepare_in(&work, &stage_request(&["README"])).expect("prepare");
+    let Expectations::Stage { paths } = single.expectations else {
+        panic!("not a stage");
+    };
+    let mut twice = paths.clone();
+    twice.push(StageExpectation {
+        path: "readme".into(),
+        ..paths[0].clone()
+    });
+    assert_eq!(
+        apply(
+            &work,
+            &work,
+            &stage_request(&["README", "readme"]),
+            &Expectations::Stage { paths: twice },
+            Some(&identity()),
+        ),
+        Err(GitWriteError::PathRefused)
+    );
+    assert!(index_entry(&work, "README").is_none());
+    // Each alone is fine.
+    stage(&work, &["README"]);
+}
+
+#[test]
+fn a_new_path_before_an_indexed_one_leaves_one_entry_each() {
+    let (_temp, work) = temp();
+    init(&work);
+    write(&work, "z.txt", b"one\n");
+    stage(&work, &["z.txt"]);
+    commit(&work, "first");
+    write(&work, "z.txt", b"two\n");
+    write(&work, "a.txt", b"new\n");
+    stage(&work, &["a.txt", "z.txt"]);
+    assert_eq!(entries_named(&work, "a.txt"), 1);
+    assert_eq!(entries_named(&work, "z.txt"), 1);
+    let repo = open(&work);
+    assert_eq!(repo.open_index().expect("index").entries().len(), 2);
+    let (id, _) = index_entry(&work, "z.txt").expect("entry");
+    assert_eq!(blob(&work, id), b"two\n");
+}
+
+#[test]
+fn an_unrelated_unmerged_path_does_not_hide_a_file_and_folder_clash() {
+    let (_temp, work) = with_commit();
+    // The index holds `a.txt/inner.txt` and not `a.txt`; `HEAD` holds `a.txt`.
+    fs::remove_file(work.join("a.txt")).expect("remove");
+    write(&work, "a.txt/inner.txt", b"x\n");
+    stage(&work, &["a.txt"]);
+    stage(&work, &["a.txt/inner.txt"]);
+    let (id, mode) = index_entry(&work, "a.txt/inner.txt").expect("entry");
+    push_entry(
+        &work,
+        "conflict.txt",
+        id,
+        mode,
+        gix::index::entry::Flags::from_bits_retain(2 << 12),
+    );
+
+    // Restoring `a.txt` alone would put a file and a folder under one name.
+    let request = unstage_request(&["a.txt"]);
+    let prepared = prepare_in(&work, &request).expect("prepare");
+    assert_eq!(
+        apply_in(&work, &request, &prepared),
+        Err(GitWriteError::PathRefused)
+    );
+    assert!(index_entry(&work, "a.txt").is_none());
+
+    // Together with removing the inner file, the final index is valid. An
+    // unmerged path remains, so no tree is named.
+    let request = unstage_request(&["a.txt", "a.txt/inner.txt"]);
+    let prepared = prepare_in(&work, &request).expect("prepare");
+    assert_eq!(
+        apply_in(&work, &request, &prepared),
+        Ok(Applied::Index { index_tree: None })
+    );
+    assert!(index_entry(&work, "a.txt").is_some());
+    assert!(index_entry(&work, "a.txt/inner.txt").is_none());
+}
+
+#[test]
+fn an_intent_to_add_entry_is_not_committed_but_an_empty_staged_file_is() {
+    let (_temp, work) = with_commit();
+    write(&work, "empty.txt", b"");
+    stage(&work, &["empty.txt"]);
+    let empty = gix::ObjectId::empty_blob(open(&work).object_hash());
+    push_entry(
+        &work,
+        "ita.txt",
+        empty,
+        Mode::FILE,
+        gix::index::entry::Flags::INTENT_TO_ADD | gix::index::entry::Flags::EXTENDED,
+    );
+    // The entry is in the index, and a lookup finds it.
+    assert!(index_entry(&work, "ita.txt").is_some());
+    prepare_in(&work, &unstage_request(&["ita.txt"])).expect("a physical lookup finds it");
+
+    let prepared = prepare_in(&work, &commit_request("second")).expect("prepare");
+    let Review::Commit {
+        staged,
+        staged_count,
+        ..
+    } = &prepared.review
+    else {
+        panic!("not a commit review");
+    };
+    assert_eq!(staged, &vec!["empty.txt".to_owned()]);
+    assert_eq!(*staged_count, 1);
+    apply_in(&work, &commit_request("second"), &prepared).expect("commit");
+    let repo = open(&work);
+    let tree = repo
+        .head_commit()
+        .expect("head")
+        .tree_id()
+        .expect("tree")
+        .detach();
+    let committed = tree::flatten(&repo, tree).expect("flatten");
+    assert!(committed.contains_key(b"empty.txt".as_slice()));
+    assert!(!committed.contains_key(b"ita.txt".as_slice()));
+    assert!(index_entry(&work, "ita.txt").is_some());
+}
+
+#[test]
+fn an_index_path_deeper_than_a_stored_tree_may_be_is_too_large() {
+    let deep = |directories: usize| {
+        let (_temp, work) = with_commit();
+        let empty = gix::ObjectId::empty_blob(open(&work).object_hash());
+        let path = format!("{}f", "d/".repeat(directories));
+        push_entry(
+            &work,
+            &path,
+            empty,
+            Mode::FILE,
+            gix::index::entry::Flags::empty(),
+        );
+        prepare_in(&work, &commit_request("deep")).map(|_| ())
+    };
+    assert_eq!(deep(256), Ok(()));
+    assert_eq!(deep(257), Err(GitWriteError::TooLarge));
 }

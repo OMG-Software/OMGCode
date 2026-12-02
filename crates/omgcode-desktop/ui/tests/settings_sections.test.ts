@@ -1458,6 +1458,28 @@ describe("web fetch", () => {
     expect(ipc.callsTo("settings_set_git_identity")).toHaveLength(0);
   });
 
+  it("accepts a 128-character name with a character outside the basic plane", async () => {
+    await start(() => overview(), {
+      settings_set_git_identity: () => overview({ revision: 4 }),
+    });
+    go("Model");
+    const name = `${"a".repeat(127)}${String.fromCodePoint(0x20000)}`;
+    const field = root.querySelector<HTMLInputElement>("#git-identity-name");
+    if (field === null) throw new Error("No name field");
+    // The native limit counts UTF-16 units, so it must leave room for the
+    // character's two; the window's own check counts characters.
+    expect(Number(field.maxLength)).toBeGreaterThanOrEqual(name.length);
+    field.value = name;
+    field.dispatchEvent(new Event("input"));
+    const email = root.querySelector<HTMLInputElement>("#git-identity-email");
+    if (email === null) throw new Error("No email field");
+    email.value = "ada@example.com";
+    email.dispatchEvent(new Event("input"));
+    buttonByText(root, "Save Git identity").click();
+    await settle();
+    expect(ipc.callsTo("settings_set_git_identity")).toHaveLength(1);
+  });
+
   it("lists each host with a remove button named for it and shows the limit", async () => {
     await start(() =>
       overview({

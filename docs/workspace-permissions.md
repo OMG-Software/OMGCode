@@ -1053,7 +1053,8 @@ unconfirmed worker stop, or a failure inside the engine stopped is `uncertain`:
 the change may or may not have happened, the result carries that code with a
 message that tells the model to read the repository with `workspace_git_read`
 before any retry, and a stopped run leaves either the old or the new index or
-reference file. A `settings_changed` during the `apply` is reported this way. A
+reference file. The turn then ends with `tool_failed`, so no later call of the
+same model response runs before the model has read the repository. A `settings_changed` during the `apply` is reported this way. A
 `prepare` stopped by a settings change is answered with `settings_changed`, and
 nothing was written.
 

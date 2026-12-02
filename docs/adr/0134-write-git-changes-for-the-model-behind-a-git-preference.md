@@ -122,7 +122,9 @@ content.
    approval digest. An apply that finished is `succeeded` even when the
    settings changed after it; one stopped by a timeout, cancellation, or
    settings change is `uncertain`, and the model is told to read the
-   repository before it retries. The new commit, index tree, or reference id
+   repository before it retries. An uncertain apply ends the turn with
+   `tool_failed`, as other tools' uncertain outcomes do, so no later call of
+   the same model response runs first. The new commit, index tree, or reference id
    is in the tool result that the session journal records, not in the action
    journal.
 9. **Limits.** The tool schema version rises to 0.12.0 and the schema

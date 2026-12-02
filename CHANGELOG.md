@@ -50,6 +50,27 @@ Changes are recorded here before a release version is assigned.
   a commit under `allow`, and the `prompt` approval, review, consumption, and
   stale-review paths. Not observed: a real model's write calls, or a write run
   stopped mid-run by a settings change.
+- Version 0.85.0 review fixes (ADR-0134). An apply that may have changed the
+  repository ends the turn with `tool_failed`, so no later call of the same
+  model response runs before the model reads the repository. A cancelled turn
+  no longer consumes a matching approval of any write tool. A branch can be
+  deleted from a detached `HEAD`; a delete is refused with `git_too_large`
+  when more than 256 linked worktrees exist and with `git_unreadable` when a
+  linked worktree's `HEAD` cannot be checked. Two new names that differ only
+  by case under `core.ignorecase` are refused together; a new path that sorts
+  before an indexed one no longer duplicates that entry; a file and folder
+  clash is refused beside an unmerged path (`git_path_refused`); an
+  intent-to-add entry is left out of commits; an index path deeper than 256
+  folders is `git_too_large`. A staged file is read only within the call's
+  remaining 128 MiB, and its index stat is kept only when the file did not
+  change during the read. A branch whose name holds a bidirectional character
+  no longer makes every commit `git_changed`. The engine reports
+  `git_identity_missing` for a commit or branch change without an identity.
+  A repository `config` or `config.worktree` over 1 MiB is refused before
+  `gix` reads it (`git_too_large` for a write, `git_refused` for a read), and
+  a linked worktree whose Git folder is not `<common>/.git/worktrees/<id>` is
+  refused before the worker's sandbox is built. The approval review counts
+  Git-write candidates by their parsed request, not their JSON spelling.
 - Version 0.84.0: chat offers a read-only `workspace_git_read` tool
   (ADR-0133), and the tool schema version is `0.11.0`. Its `operation` is `status`, `diff`, `log`,
   `show`, or `branches`, with an optional `revision` (at most 256 bytes, not

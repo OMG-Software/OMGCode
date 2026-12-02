@@ -9,7 +9,7 @@ use gix::refs::{FullName, Target};
 
 use crate::git_read::layout::read_pointer;
 
-use super::commit::{head_state, signature};
+use super::commit::signature;
 use super::open::Opened;
 use super::stage::classify;
 use super::{
@@ -18,7 +18,7 @@ use super::{
 };
 
 /// The most linked worktrees whose `HEAD` is read for a checked-out branch.
-const MAX_WORKTREES: usize = 256;
+pub(super) const MAX_WORKTREES: usize = 256;
 
 /// Windows device names, which name a device in any folder and with any
 /// extension.
@@ -227,7 +227,13 @@ fn checked_out_elsewhere(common_dir: &Path, name: &FullName) -> Result<bool, Git
     let worktrees = common_dir.join("worktrees");
     match fs::read_dir(&worktrees) {
         Ok(entries) => {
-            for entry in entries.take(MAX_WORKTREES) {
+            // One entry beyond the limit is read so that a repository with
+            // more linked worktrees than are scanned is refused, never
+            // treated as having the branch free.
+            for (seen, entry) in entries.enumerate() {
+                if seen >= MAX_WORKTREES {
+                    return Err(GitWriteError::TooLarge);
+                }
                 let entry = entry.map_err(unreadable)?;
                 files.push(entry.path().join("HEAD"));
             }
@@ -237,8 +243,12 @@ fn checked_out_elsewhere(common_dir: &Path, name: &FullName) -> Result<bool, Git
     }
     let wanted = name.as_bstr().to_string();
     for file in files {
-        if fs::symlink_metadata(&file).is_err() {
-            continue;
+        match fs::symlink_metadata(&file) {
+            Ok(_) => {}
+            // A linked worktree whose folder has no `HEAD` is being made or
+            // removed; any other failure leaves the question unanswered.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(GitWriteError::Unreadable),
         }
         let text = read_pointer(&file)?;
         let first = text.lines().next().unwrap_or_default();
@@ -247,6 +257,40 @@ fn checked_out_elsewhere(common_dir: &Path, name: &FullName) -> Result<bool, Git
         }
     }
     Ok(false)
+}
+
+/// What `HEAD` says for a branch delete. Unlike a commit, a delete is fine
+/// from a detached `HEAD`: it has no branch name, so no branch is checked out
+/// here, and its commit is what the merge check compares with.
+struct DeleteHead {
+    /// The branch `HEAD` names; unset when detached.
+    branch: Option<String>,
+    /// The commit `HEAD` reaches; unset when unborn.
+    commit: Option<ObjectId>,
+}
+
+fn head_for_delete(repository: &gix::Repository) -> Result<DeleteHead, GitWriteError> {
+    let head = repository.head().map_err(unreadable)?;
+    if head.is_detached() {
+        let commit = repository.head_commit().map_err(unreadable)?;
+        return Ok(DeleteHead {
+            branch: None,
+            commit: Some(commit.id),
+        });
+    }
+    let branch = head
+        .referent_name()
+        .map(|name| name.as_bstr().to_string())
+        .ok_or(GitWriteError::Unreadable)?;
+    let commit = if head.is_unborn() {
+        None
+    } else {
+        Some(repository.head_commit().map_err(unreadable)?.id)
+    };
+    Ok(DeleteHead {
+        branch: Some(branch),
+        commit,
+    })
 }
 
 /// What deleting a branch finds: the tip, after every check. With
@@ -260,8 +304,11 @@ fn find_deletable(
     let repository = opened.repository();
     let name = full_name(branch)?;
     let tip = reference_id(repository, &name)?.ok_or(GitWriteError::BranchMissing)?;
-    let head = head_state(repository)?;
-    if name.as_bstr() == head.branch.as_str()
+    let head = head_for_delete(repository)?;
+    if head
+        .branch
+        .as_deref()
+        .is_some_and(|branch| name.as_bstr() == branch)
         || checked_out_elsewhere(&opened.contained.common_dir, &name)?
     {
         return Err(GitWriteError::BranchCheckedOut);

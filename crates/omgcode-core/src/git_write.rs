@@ -500,18 +500,18 @@ pub fn apply(
             stage::apply_unstage(&opened, paths, expected)
         }
         (GitWriteRequest::Commit { message }, Expectations::Commit { .. }) => {
-            let identity = identity.ok_or(GitWriteError::InvalidArgument)?;
+            let identity = identity.ok_or(GitWriteError::IdentityMissing)?;
             commit::apply(&opened, message, expectations, identity)
         }
         (
             GitWriteRequest::BranchCreate { branch, revision },
             Expectations::BranchCreate { target },
         ) => {
-            let identity = identity.ok_or(GitWriteError::InvalidArgument)?;
+            let identity = identity.ok_or(GitWriteError::IdentityMissing)?;
             branch::apply_create(&opened, branch, revision.as_deref(), target, identity)
         }
         (GitWriteRequest::BranchDelete { branch }, Expectations::BranchDelete { tip }) => {
-            let identity = identity.ok_or(GitWriteError::InvalidArgument)?;
+            let identity = identity.ok_or(GitWriteError::IdentityMissing)?;
             branch::apply_delete(&opened, branch, tip, identity)
         }
         _ => Err(GitWriteError::Changed),

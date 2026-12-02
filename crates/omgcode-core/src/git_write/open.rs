@@ -10,7 +10,7 @@ use crate::git_read::layout::{self, Contained};
 use super::GitWriteError;
 
 /// The most bytes read from one configuration file.
-pub const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+pub const MAX_CONFIG_BYTES: u64 = layout::CONFIG_LIMIT;
 
 /// The `core.autocrlf` values `gix` knows, as it reads them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -87,6 +87,11 @@ impl Opened {
 /// Open exactly `worktree`, prove the layout, read the five settings, and
 /// open again with them as overrides. The second open repeats every check.
 pub(super) fn open(worktree: &Path, boundary: &Path) -> Result<Opened, GitWriteError> {
+    // `gix` reads the configuration whole while it opens, so its size is
+    // checked first.
+    if layout::config_oversized(worktree, boundary)? {
+        return Err(GitWriteError::TooLarge);
+    }
     let first = layout::open_contained(worktree, boundary)?;
     let settings = read_settings(&first)?;
     drop(first);

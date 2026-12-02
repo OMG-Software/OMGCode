@@ -182,7 +182,7 @@ fn serve_prepares_and_applies_a_stage_and_a_commit() {
         .expect("request");
     assert_eq!(
         serve_reply(&without),
-        WireReply::WriteError(GitWriteError::InvalidArgument)
+        WireReply::WriteError(GitWriteError::IdentityMissing)
     );
     let with = WireRequest::apply(
         &folder,
@@ -441,4 +441,59 @@ fn a_reply_must_answer_the_request_that_was_sent() {
         &create,
         &Applied::Commit { commit: id('a') }
     ));
+}
+
+#[test]
+fn a_commit_expectation_keeps_a_branch_name_byte_exact_and_the_review_is_cleaned() {
+    let branch = "refs/heads/a\u{202e}b".to_owned();
+    let prepared = Prepared {
+        expectations: Expectations::Commit {
+            head: None,
+            branch: branch.clone(),
+            index_tree: id('c'),
+        },
+        review: Review::Commit {
+            parent: None,
+            branch: branch.clone(),
+            staged: vec!["a".to_owned()],
+            staged_count: 1,
+            message: "m".to_owned(),
+        },
+    };
+    let reply = WireReply::decode(&encode(&WireReply::Prepared(prepared)), WRITE_REPLY_BYTES)
+        .expect("decoded");
+    let WireReply::Prepared(decoded) = reply else {
+        panic!("not a prepared reply");
+    };
+    // What the engine compares on apply is the name it found.
+    assert!(matches!(
+        &decoded.expectations,
+        Expectations::Commit { branch: kept, .. } if *kept == branch
+    ));
+    // What the reviewer reads has no bidirectional character.
+    assert!(matches!(
+        &decoded.review,
+        Review::Commit { branch: shown, .. } if shown == "refs/heads/a\u{fffd}b"
+    ));
+
+    // The shape checks still apply to the expectation.
+    for bad in ["main".to_owned(), format!("refs/{}", "x".repeat(10_000))] {
+        let prepared = Prepared {
+            expectations: Expectations::Commit {
+                head: None,
+                branch: bad,
+                index_tree: id('c'),
+            },
+            review: Review::Commit {
+                parent: None,
+                branch: "refs/heads/main".to_owned(),
+                staged: Vec::new(),
+                staged_count: 0,
+                message: "m".to_owned(),
+            },
+        };
+        assert!(
+            WireReply::decode(&encode(&WireReply::Prepared(prepared)), WRITE_REPLY_BYTES).is_err()
+        );
+    }
 }

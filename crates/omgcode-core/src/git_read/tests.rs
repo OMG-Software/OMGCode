@@ -341,6 +341,73 @@ fn a_linked_worktree_whose_common_folder_is_outside_the_boundary_is_refused() {
 }
 
 #[test]
+fn a_linked_layout_of_the_wrong_shape_is_refused_before_any_write_grant() {
+    let temp = tempfile::tempdir().expect("temp");
+    let (main, linked, admin) = linked(temp.path(), true);
+    // The well-formed layout yields its two metadata folders.
+    let folders = layout::writable_folders(&linked, temp.path()).expect("folders");
+    assert_eq!(folders.len(), 2, "{folders:?}");
+
+    // A Git folder that is not under `<common>/worktrees`: the pointer names
+    // the common folder's `refs` folder, given a `commondir` of its own.
+    let refs = main.join(".git/refs");
+    fs::write(refs.join("commondir"), "..\n").expect("commondir");
+    fs::write(refs.join("HEAD"), "ref: refs/heads/side\n").expect("head");
+    let pointer = |target: &Path| {
+        fs::write(
+            linked.join(".git"),
+            format!(
+                "gitdir: {}\n",
+                target.display().to_string().replace('\\', "/")
+            ),
+        )
+        .expect("pointer");
+    };
+    pointer(&refs);
+    assert!(matches!(
+        layout::writable_folders(&linked, temp.path()),
+        Err(GitReadError::Refused(_))
+    ));
+
+    // A common folder that is not a `.git` folder: a plain folder laid out
+    // with a `worktrees/<id>` child.
+    let other = temp.path().join("other");
+    let other_admin = other.join("worktrees/wt1");
+    fs::create_dir_all(&other_admin).expect("other admin");
+    fs::write(other_admin.join("commondir"), "../..\n").expect("commondir");
+    fs::write(other_admin.join("HEAD"), "ref: refs/heads/side\n").expect("head");
+    pointer(&other_admin);
+    assert!(matches!(
+        layout::writable_folders(&linked, temp.path()),
+        Err(GitReadError::Refused(_))
+    ));
+
+    pointer(&admin);
+    assert_eq!(
+        layout::writable_folders(&linked, temp.path()).expect("restored"),
+        folders
+    );
+}
+
+#[test]
+fn an_oversized_configuration_is_refused_before_the_repository_is_opened() {
+    let temp = tempfile::tempdir().expect("temp");
+    let work = temp.path().join("work");
+    fs::create_dir(&work).expect("work");
+    two_commits(&work);
+    let config = work.join(".git/config");
+    let mut text = fs::read_to_string(&config).expect("config");
+    let limit = usize::try_from(layout::CONFIG_LIMIT).expect("limit");
+    text.push_str(&"#".repeat(limit));
+    fs::write(&config, text).expect("grow");
+    assert!(matches!(
+        run_in(&work, temp.path(), &request(GitReadOperation::Status)),
+        Err(GitReadError::Refused(_))
+    ));
+    assert!(layout::config_oversized(&work, temp.path()).expect("checked"));
+}
+
+#[test]
 fn a_git_pointer_to_a_folder_outside_the_boundary_is_refused() {
     let temp = tempfile::tempdir().expect("temp");
     let boundary = temp.path().join("boundary");

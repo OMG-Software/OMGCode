@@ -59,7 +59,9 @@ export function gitIdentityBlock({ overview, view, submit, actions }: SectionCon
     attrs: {
       id: "git-identity-name",
       type: "text",
-      maxlength: String(NAME_MAX),
+      // `maxlength` counts UTF-16 code units, and a character can take two;
+      // identityProblem enforces the character limit itself.
+      maxlength: String(NAME_MAX * 2),
       spellcheck: "false",
     },
   });
@@ -72,7 +74,7 @@ export function gitIdentityBlock({ overview, view, submit, actions }: SectionCon
     attrs: {
       id: "git-identity-email",
       type: "text",
-      maxlength: String(EMAIL_MAX),
+      maxlength: String(EMAIL_MAX * 2),
       spellcheck: "false",
       autocomplete: "off",
     },

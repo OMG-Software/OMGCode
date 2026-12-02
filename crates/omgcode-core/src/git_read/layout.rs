@@ -20,6 +20,10 @@ use super::GitReadError;
 /// The most bytes read from a pointer file (`.git`, `commondir`).
 const POINTER_LIMIT: u64 = 4096;
 
+/// The largest `config` or `config.worktree` a repository may have. `gix`
+/// reads each whole while it opens, so the sizes are checked before the open.
+pub(crate) const CONFIG_LIMIT: u64 = 1024 * 1024;
+
 /// Entries of the Git folder that must not be links, so no read leaves the
 /// boundary through them.
 const PLAIN_ENTRIES: [&str; 2] = ["HEAD", "index"];
@@ -81,7 +85,12 @@ pub(crate) fn open_contained_with(
             "the worktree is outside the boundary",
         ));
     }
-    let (layout, _, _) = classify(&root, &boundary)?;
+    let (layout, git_dir, common) = classify(&root, &boundary)?;
+    if oversized_config(&git_dir, &common)? {
+        return Err(GitReadError::Refused(
+            "a Git configuration file is too large",
+        ));
+    }
     let repository = gix::open_opts(&root, options)
         .map_err(|_| GitReadError::Unreadable("the repository cannot be opened"))?;
     let (common_dir, git_dir) = verify(&repository, &root, &boundary, layout)?;
@@ -116,6 +125,40 @@ pub(crate) fn writable_folders(
         folders.push(common);
     }
     Ok(folders)
+}
+
+/// Whether the repository at `worktree` has a `config` or `config.worktree`
+/// larger than [`CONFIG_LIMIT`], after the layout checks on the pointer
+/// files. The write engine asks first, so its refusal names the size.
+pub(crate) fn config_oversized(worktree: &Path, boundary: &Path) -> Result<bool, GitReadError> {
+    let boundary = canonical(boundary)?;
+    let root = canonical(worktree)?;
+    if !root.starts_with(&boundary) {
+        return Err(GitReadError::Refused(
+            "the worktree is outside the boundary",
+        ));
+    }
+    let (_, git_dir, common) = classify(&root, &boundary)?;
+    oversized_config(&git_dir, &common)
+}
+
+/// Whether `config` in the common folder or `config.worktree` in the Git
+/// folder is larger than [`CONFIG_LIMIT`]. A missing file is fine. The size
+/// is the entry's own: a link at `config` is refused by the layout checks.
+fn oversized_config(git_dir: &Path, common: &Path) -> Result<bool, GitReadError> {
+    for path in [common.join("config"), git_dir.join("config.worktree")] {
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.len() > CONFIG_LIMIT => return Ok(true),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                return Err(GitReadError::Unreadable(
+                    "a Git configuration file cannot be checked",
+                ));
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Resolve a path with every link followed. `fs::canonicalize` fails inside
@@ -253,6 +296,9 @@ fn classify(root: &Path, boundary: &Path) -> Result<(Layout, PathBuf, PathBuf), 
     inside(&git_dir, boundary)?;
     let common = resolve(&git_dir, &read_pointer(&git_dir.join("commondir"))?)?;
     inside(&common, boundary)?;
+    // The host builds a write sandbox from these folders, so their shape is
+    // checked here, before any grant, as well as after `gix` opens.
+    linked_shape(&git_dir, &common)?;
     refuse_links(&git_dir, &PLAIN_ENTRIES)?;
     refuse_links(&common, &COMMON_ENTRIES)?;
     Ok((Layout::Linked, git_dir, common))
@@ -286,18 +332,7 @@ fn verify(
                 ));
             }
         }
-        Layout::Linked => {
-            let in_worktrees = git_dir
-                .parent()
-                .filter(|parent| parent.file_name().is_some_and(|name| name == "worktrees"));
-            let is_dot_git = common_dir.file_name().is_some_and(|name| name == ".git");
-            let linked = in_worktrees.and_then(Path::parent) == Some(common_dir.as_path());
-            if !(linked && is_dot_git) {
-                return Err(GitReadError::Refused(
-                    "the linked worktree is not <common>/.git/worktrees/<id>",
-                ));
-            }
-        }
+        Layout::Linked => linked_shape(&git_dir, &common_dir)?,
     }
     refuse_links(&git_dir, &PLAIN_ENTRIES)?;
     refuse_links(&common_dir, &COMMON_ENTRIES)?;
@@ -319,6 +354,23 @@ fn verify(
     }
     inside(&canonical(&common_dir.join("objects"))?, boundary)?;
     Ok((common_dir, git_dir))
+}
+
+/// Require a linked worktree's Git folder to be `<common>/worktrees/<id>`
+/// and its common folder to be a `.git` folder, both canonical.
+fn linked_shape(git_dir: &Path, common_dir: &Path) -> Result<(), GitReadError> {
+    let in_worktrees = git_dir
+        .parent()
+        .filter(|parent| parent.file_name().is_some_and(|name| name == "worktrees"));
+    let is_dot_git = common_dir.file_name().is_some_and(|name| name == ".git");
+    let linked = in_worktrees.and_then(Path::parent) == Some(common_dir);
+    if linked && is_dot_git {
+        Ok(())
+    } else {
+        Err(GitReadError::Refused(
+            "the linked worktree is not <common>/.git/worktrees/<id>",
+        ))
+    }
 }
 
 /// Refuse a link at any of `names` below `folder`. A missing entry is fine.

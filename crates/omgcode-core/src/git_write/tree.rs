@@ -4,10 +4,11 @@
 //! object, so [`super::prepare`] can name the tree a commit would record and
 //! stay read-only. [`super::apply`] builds the same trees and writes them.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use gix::ObjectId;
-use gix::index::entry::{Mode, Stage};
+use gix::index::entry::{Flags, Mode, Stage};
 use gix::objs::WriteTo;
 use gix::objs::tree::{Entry as TreeEntry, EntryKind};
 
@@ -29,18 +30,54 @@ pub(super) struct Flat {
 
 /// The stage-0 entries of an index by path, and whether any entry has a
 /// higher stage (an unmerged path).
+///
+/// `entries` holds every stage-0 entry the file has, for lookups of what the
+/// index physically contains. An intent-to-add entry (`git add -N`) is in it
+/// too, and also in `intent_to_add`, because it records no content: use
+/// [`IndexEntries::tree_entries`] for a tree or a review.
 pub(super) struct IndexEntries {
     pub(super) entries: BTreeMap<Vec<u8>, Flat>,
+    pub(super) intent_to_add: BTreeSet<Vec<u8>>,
     pub(super) conflicted: bool,
+}
+
+impl IndexEntries {
+    /// The entries a commit would record: `entries` without the
+    /// intent-to-add ones.
+    pub(super) fn tree_entries(&self) -> Cow<'_, BTreeMap<Vec<u8>, Flat>> {
+        if self.intent_to_add.is_empty() {
+            return Cow::Borrowed(&self.entries);
+        }
+        Cow::Owned(
+            self.entries
+                .iter()
+                .filter(|(path, _)| !self.intent_to_add.contains(*path))
+                .map(|(path, flat)| (path.clone(), flat.clone()))
+                .collect(),
+        )
+    }
+
+    /// Like [`IndexEntries::tree_entries`], consuming `self`.
+    pub(super) fn into_tree_entries(mut self) -> BTreeMap<Vec<u8>, Flat> {
+        for path in &self.intent_to_add {
+            self.entries.remove(path);
+        }
+        self.entries
+    }
 }
 
 pub(super) fn index_entries(state: &gix::index::State) -> IndexEntries {
     let mut entries = BTreeMap::new();
+    let mut intent_to_add = BTreeSet::new();
     let mut conflicted = false;
     for entry in state.entries() {
         if entry.stage() == Stage::Unconflicted {
+            let path = entry.path(state).to_vec();
+            if entry.flags.contains(Flags::INTENT_TO_ADD) {
+                intent_to_add.insert(path.clone());
+            }
             entries.insert(
-                entry.path(state).to_vec(),
+                path,
                 Flat {
                     mode: entry.mode,
                     id: entry.id,
@@ -52,6 +89,7 @@ pub(super) fn index_entries(state: &gix::index::State) -> IndexEntries {
     }
     IndexEntries {
         entries,
+        intent_to_add,
         conflicted,
     }
 }
@@ -91,6 +129,30 @@ pub(super) fn mode_of(kind: EntryKind) -> Option<Mode> {
     }
 }
 
+/// Refuse entries in which one path is a file and also the directory of
+/// another, or whose nesting is deeper than [`MAX_DEPTH`] directories.
+pub(super) fn check_layout(entries: &BTreeMap<Vec<u8>, Flat>) -> Result<(), GitWriteError> {
+    for path in entries.keys() {
+        let mut directories = 0_usize;
+        for (at, byte) in path.iter().enumerate() {
+            if *byte != b'/' {
+                continue;
+            }
+            directories = directories.saturating_add(1);
+            if directories > MAX_DEPTH {
+                return Err(GitWriteError::TooLarge);
+            }
+            if path
+                .get(..at)
+                .is_some_and(|prefix| entries.contains_key(prefix))
+            {
+                return Err(GitWriteError::PathRefused);
+            }
+        }
+    }
+    Ok(())
+}
+
 enum Node {
     Leaf(EntryKind, ObjectId),
     Dir(BTreeMap<Vec<u8>, Node>),
@@ -112,6 +174,11 @@ pub(super) fn root_tree(
         };
         if name.is_empty() || parts.iter().any(|part| part.is_empty()) {
             return Err(GitWriteError::Unreadable);
+        }
+        // `emit` recurses once per directory, so the depth is bounded before
+        // any node exists, by the limit `flatten` reads trees with.
+        if parts.len() > MAX_DEPTH {
+            return Err(GitWriteError::TooLarge);
         }
         let mut level = &mut root;
         for part in parts {

@@ -1,6 +1,7 @@
 //! Stage and unstage: write blobs, and update the index through its lock
 //! file.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -139,6 +140,8 @@ struct Context<'a> {
     pipeline_index: gix::worktree::IndexPersistedOrInMemory,
     attributes: gix::AttributeStack<'a>,
     budget: u64,
+    /// The paths of this request that were checked for aliases, in order.
+    checked: Vec<String>,
 }
 
 impl<'a> Context<'a> {
@@ -163,6 +166,7 @@ impl<'a> Context<'a> {
             pipeline_index,
             attributes,
             budget: MAX_STAGE_TOTAL_BYTES,
+            checked: Vec::new(),
         })
     }
 
@@ -204,7 +208,7 @@ impl<'a> Context<'a> {
             return Err(GitWriteError::PathRefused);
         }
         let root = &self.opened.contained.root;
-        let found = inspect(root, path)?;
+        let found = inspect(root, path, self.budget)?;
         match found {
             // A folder where the entry's file was: the file is gone.
             Found::Absent | Found::Directory if existing.is_some() => Ok(Evaluated {
@@ -315,7 +319,7 @@ impl<'a> Context<'a> {
     /// Refuse a path that would put an entry and a directory with one name in
     /// the index, or that differs only by case from an entry when the
     /// filesystem ignores case.
-    fn refuse_aliases(&self, path: &str) -> Result<(), GitWriteError> {
+    fn refuse_aliases(&mut self, path: &str) -> Result<(), GitWriteError> {
         let mut prefix = String::new();
         let mut parts = path.split('/').peekable();
         while let Some(part) = parts.next() {
@@ -353,7 +357,17 @@ impl<'a> Context<'a> {
             {
                 return Err(GitWriteError::PathRefused);
             }
+            // Two new paths of one request that differ only by case would
+            // otherwise both be admitted, since neither is in the index yet.
+            if self
+                .checked
+                .iter()
+                .any(|earlier| same(earlier.as_bytes().as_bstr()))
+            {
+                return Err(GitWriteError::PathRefused);
+            }
         }
+        self.checked.push(path.to_owned());
         Ok(())
     }
 }
@@ -394,7 +408,8 @@ struct WorktreeFile {
 }
 
 /// Look at `path` below `root` without following a link, at any component.
-fn inspect(root: &Path, path: &str) -> Result<Found, GitWriteError> {
+/// A file is read only up to the bytes `remaining` of the call's budget allow.
+fn inspect(root: &Path, path: &str, remaining: u64) -> Result<Found, GitWriteError> {
     let mut current = root.to_path_buf();
     let mut parts = path.split('/').peekable();
     while let Some(part) = parts.next() {
@@ -428,7 +443,7 @@ fn inspect(root: &Path, path: &str) -> Result<Found, GitWriteError> {
         if !kind.is_file() {
             return Ok(Found::Special);
         }
-        return read_file(&current).map(|(bytes, metadata, stat)| {
+        return read_file(&current, remaining).map(|(bytes, metadata, stat)| {
             Found::File(Box::new(WorktreeFile {
                 bytes,
                 metadata,
@@ -439,29 +454,65 @@ fn inspect(root: &Path, path: &str) -> Result<Found, GitWriteError> {
     Err(GitWriteError::InvalidArgument)
 }
 
-/// Read a regular file of at most [`MAX_STAGE_FILE_BYTES`], opened without
-/// following a link and checked on the open handle.
-fn read_file(path: &Path) -> Result<(Vec<u8>, fs::Metadata, Option<Stat>), GitWriteError> {
+/// Read a regular file of at most [`MAX_STAGE_FILE_BYTES`] and at most
+/// `remaining` bytes, opened without following a link and checked on the open
+/// handle. One byte more than the limit is read, to tell a file that fits
+/// exactly from one that grew; a file that fits is valid.
+///
+/// The stat that goes in the index is taken from the handle before and after
+/// the read. A file that changed in between (or whose length is not what was
+/// read) gets no stat, so the entry is stored with a zero stat and Git
+/// compares its content later, rather than trusting a stat that could describe
+/// bytes this call never hashed.
+pub(super) fn read_file(
+    path: &Path,
+    remaining: u64,
+) -> Result<(Vec<u8>, fs::Metadata, Option<Stat>), GitWriteError> {
     let file = open_unfollowed(path).map_err(|_| GitWriteError::PathRefused)?;
     let metadata = file.metadata().map_err(unreadable)?;
     if !metadata.is_file() {
         return Err(GitWriteError::PathRefused);
     }
-    if metadata.len() > MAX_STAGE_FILE_BYTES {
+    let limit = remaining.min(MAX_STAGE_FILE_BYTES);
+    if metadata.len() > limit {
         return Err(GitWriteError::TooLarge);
     }
+    let before = handle_stat(&file);
     let mut bytes = Vec::new();
     (&file)
-        .take(MAX_STAGE_FILE_BYTES.saturating_add(1))
+        .take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(unreadable)?;
-    if u64::try_from(bytes.len()).map_or(true, |size| size > MAX_STAGE_FILE_BYTES) {
+    let read = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    if read > limit {
         return Err(GitWriteError::TooLarge);
     }
-    let stat = gix::index::fs::Metadata::from_file(&file)
-        .ok()
-        .and_then(|metadata| Stat::from_fs(&metadata).ok());
+    let after = handle_stat(&file);
+    let stat = settled_stat(before, after, read, metadata.len());
     Ok((bytes, metadata, stat))
+}
+
+/// The stat to record for a file read: the one taken before and after the
+/// read when they agree and the bytes read are the length the handle
+/// reported, and none otherwise. A missing stat is stored as a zero stat,
+/// which makes Git compare the content, so a file that changed during the
+/// read cannot be recorded as unchanged while holding other bytes.
+pub(super) fn settled_stat(
+    before: Option<Stat>,
+    after: Option<Stat>,
+    read: u64,
+    length: u64,
+) -> Option<Stat> {
+    match (before, after) {
+        (Some(before), Some(after)) if before == after && read == length => Some(after),
+        _ => None,
+    }
+}
+
+/// The index stat of an open file, read from its handle.
+fn handle_stat(file: &fs::File) -> Option<Stat> {
+    let metadata = gix::index::fs::Metadata::from_file(file).ok()?;
+    Stat::from_fs(&metadata).ok()
 }
 
 /// The bytes a link target is stored as: `/` separators and no conversion.
@@ -558,7 +609,10 @@ fn update_index(file: &mut gix::index::File, updates: Vec<Update>) {
                     .any(|gone| gone.as_slice() == path.as_bytes())
         });
     }
-    let mut pushed = false;
+    // New entries are held back and pushed once every lookup is done, because
+    // a lookup is a binary search that an unsorted push would break. A path
+    // named twice in one batch still finds its earlier, held-back entry.
+    let mut pending: BTreeMap<Vec<u8>, (Stat, ObjectId, Mode)> = BTreeMap::new();
     for update in updates {
         let Update::Set {
             path,
@@ -576,11 +630,13 @@ fn update_index(file: &mut gix::index::File, updates: Vec<Update>) {
             entry.stat = stat;
             entry.flags.remove(cleared);
         } else {
-            file.dangerously_push_entry(stat, id, Flags::empty(), mode, path.as_bstr());
-            pushed = true;
+            pending.insert(path, (stat, id, mode));
         }
     }
-    if pushed {
+    if !pending.is_empty() {
+        for (path, (stat, id, mode)) in pending {
+            file.dangerously_push_entry(stat, id, Flags::empty(), mode, path.as_bstr());
+        }
         file.sort_entries();
     }
 }
@@ -590,10 +646,15 @@ fn index_tree_of(
     file: &gix::index::File,
 ) -> Result<Option<String>, GitWriteError> {
     let entries = tree::index_entries(file);
+    // The layout of every entry, intent-to-add ones too, is checked whether
+    // or not another path is unmerged, so an unrelated conflict cannot let a
+    // file and a directory share a name.
+    tree::check_layout(&entries.entries)?;
+    let projected = entries.tree_entries();
     if entries.conflicted {
         return Ok(None);
     }
-    tree::root_tree(opened.repository(), &entries.entries, false).map(|id| Some(hex(id)))
+    tree::root_tree(opened.repository(), &projected, false).map(|id| Some(hex(id)))
 }
 
 /// Stage `paths` if they still match `expected`.

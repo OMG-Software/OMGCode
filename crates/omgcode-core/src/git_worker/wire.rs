@@ -456,11 +456,17 @@ fn valid_entry(entry: &crate::git_write::EntryState) -> bool {
     valid_id(&entry.id)
 }
 
-/// Clean a reference name in place; `false` for one that is too long or not
-/// under `refs/`.
+/// Whether `name` has the shape of a reference name: not too long, and under
+/// `refs/`. The text is not changed.
+fn valid_reference(name: &str) -> bool {
+    name.len() <= MAX_REFERENCE_BYTES && name.starts_with("refs/")
+}
+
+/// Clean a reference name in place, for display; `false` for one that is too
+/// long or not under `refs/`.
 fn tidy_reference(name: &mut String) -> bool {
     *name = clean(name, false);
-    name.len() <= MAX_REFERENCE_BYTES && name.starts_with("refs/")
+    valid_reference(name)
 }
 
 /// Clean a path in place; `false` for one that is too long or empty.
@@ -493,7 +499,11 @@ fn tidy_prepared(prepared: &mut Prepared) -> bool {
             head,
             branch,
             index_tree,
-        } => valid_optional_id(head.as_ref()) && tidy_reference(branch) && valid_id(index_tree),
+        } => {
+            // The branch is compared with what the engine finds on apply, so
+            // it stays byte-exact; only the review's copy is cleaned.
+            valid_optional_id(head.as_ref()) && valid_reference(branch) && valid_id(index_tree)
+        }
         Expectations::BranchCreate { target } => valid_id(target),
         Expectations::BranchDelete { tip } => valid_id(tip),
     };

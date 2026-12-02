@@ -430,6 +430,33 @@ fn review_web_fetch<'a>(
     None
 }
 
+/// The newest distinct Git-write requests among `candidates`, newest first,
+/// at most [`MAX_REVIEW_GIT_WRITE_CANDIDATES`]. Candidates are compared by
+/// their parsed request, so spellings of one request that differ only in
+/// JSON (key order, spacing, escapes) take one slot and cannot crowd out an
+/// older, different request.
+fn distinct_git_write_requests<'a>(
+    candidates: impl Iterator<Item = &'a ReviewCandidate<'a>>,
+) -> Vec<GitWriteRequest> {
+    let mut requests: Vec<GitWriteRequest> = Vec::new();
+    for candidate in candidates {
+        let Some(call) = parse_candidate(candidate, ToolName::GitWrite) else {
+            continue;
+        };
+        let ToolArguments::GitWrite { request } = call.arguments else {
+            continue;
+        };
+        if requests.contains(&request) {
+            continue;
+        }
+        requests.push(request);
+        if requests.len() == MAX_REVIEW_GIT_WRITE_CANDIDATES {
+            break;
+        }
+    }
+    requests
+}
+
 /// Find the newest Git-write candidate that reproduces the approval's digest
 /// (ADR-0134).
 ///
@@ -446,23 +473,7 @@ fn review_git_write<'a>(
     git_worker: Option<&Path>,
 ) -> Option<ReviewedRequest> {
     let program = git_worker?;
-    let mut seen = HashSet::new();
-    let mut requests = Vec::new();
-    for candidate in candidates {
-        let Some(call) = parse_candidate(candidate, ToolName::GitWrite) else {
-            continue;
-        };
-        let ToolArguments::GitWrite { request } = call.arguments else {
-            continue;
-        };
-        if !seen.insert((candidate.tool, candidate.arguments)) {
-            continue;
-        }
-        requests.push(request);
-        if requests.len() == MAX_REVIEW_GIT_WRITE_CANDIDATES {
-            break;
-        }
-    }
+    let requests = distinct_git_write_requests(candidates);
     if requests.is_empty() {
         return None;
     }
@@ -1182,7 +1193,60 @@ fn escape_text(text: &str, keep_newline: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{DisplaySafeStream, display_safe, display_safe_line};
+    use super::{
+        DisplaySafeStream, ReviewCandidate, display_safe, display_safe_line,
+        distinct_git_write_requests,
+    };
+    use crate::git_write::GitWriteRequest;
+
+    fn git_write(arguments: &str) -> ReviewCandidate<'_> {
+        ReviewCandidate {
+            tool: "workspace_git_write",
+            arguments,
+        }
+    }
+
+    #[test]
+    fn spellings_of_one_git_write_take_one_slot_and_cannot_crowd_out_an_older_request() {
+        let candidates = [
+            git_write(r#"{"operation":"stage","paths":["new.txt"]}"#),
+            git_write(r#"{"operation": "stage", "paths": ["new.txt"]}"#),
+            git_write(r#"{"paths":["new.txt"],"operation":"stage"}"#),
+            git_write(r#"{"operation":"stage","paths":["new.txt"]}"#),
+            git_write(r#"{"operation":"stage","paths":["new.txt"] }"#),
+            git_write(r#"{"operation":"stage","paths":["old.txt"]}"#),
+        ];
+        let requests = distinct_git_write_requests(candidates.iter());
+        assert_eq!(
+            requests,
+            vec![
+                GitWriteRequest::Stage {
+                    paths: vec!["new.txt".to_owned()]
+                },
+                GitWriteRequest::Stage {
+                    paths: vec!["old.txt".to_owned()]
+                },
+            ],
+            "newest first, one slot per request"
+        );
+    }
+
+    #[test]
+    fn at_most_four_distinct_git_writes_are_kept_newest_first() {
+        let spellings: Vec<String> = (0..6)
+            .map(|n| format!(r#"{{"operation":"stage","paths":["f{n}.txt"]}}"#))
+            .collect();
+        let candidates: Vec<ReviewCandidate<'_>> =
+            spellings.iter().map(|text| git_write(text)).collect();
+        let requests = distinct_git_write_requests(candidates.iter());
+        assert_eq!(requests.len(), 4);
+        assert_eq!(
+            requests[0],
+            GitWriteRequest::Stage {
+                paths: vec!["f0.txt".to_owned()]
+            }
+        );
+    }
 
     /// Output must hold no control or hidden character except `\n`.
     fn assert_clean(output: &str) {

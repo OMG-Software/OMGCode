@@ -4537,6 +4537,20 @@ impl WorkspaceToolDispatcher<'_> {
             })
         };
         if let Some(approved) = matching(ApprovalState::Approved) {
+            // A cancelled turn must not spend an approval: the record stays
+            // for a later turn.
+            if self.cancel.is_cancelled() {
+                return WriteGate::Respond(ToolExecution {
+                    outcome: ToolOutcome::Failed,
+                    code: Some("cancelled"),
+                    text: labelled_error(call, "cancelled"),
+                    terminal: Some(TerminalToolError::Cancelled),
+                    approval_id: None,
+                    waited: Duration::ZERO,
+                    operation_id: None,
+                    audited: false,
+                });
+            }
             let approval = ApprovalBinding {
                 session_id: self.session_id,
                 workspace_id: self.workspace_id,

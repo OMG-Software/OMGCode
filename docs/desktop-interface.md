@@ -1397,8 +1397,9 @@ and lists nothing about them in this tab; the Git tab and the status bar still
 read in process (ADR-0085), unchanged. The model action journal records the
 call as `git_read` (a write as `git_write`), so the **Web** tab's
 `after_web_content` list shows it when it follows a fetch. A Git write changes
-the repository's Git folders, so the Git tab shows the new branch or changed
-paths the next time it reads.
+the repository's Git folders. The Git tab shows the checked-out branch and the
+changed paths the next time it reads; creating a branch does not switch to it,
+and `workspace_git_read`'s `branches` operation lists the branches.
 `session_processes { session_id }` lists those calls for one session, newest
 first, at most 100, with `truncated` set when older calls may exist: more
 than 100 matched, or the 1,000-record window was full. It is

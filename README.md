@@ -50,8 +50,8 @@ directory grants.
 > host allowlist. A read-only `workspace_git_read` tool reads repository
 > history in a confined worker process (ADR-0133). A `workspace_git_write`
 > tool, behind its own `git` preference, stages, unstages, commits, and creates
-> or deletes a branch in the same worker with only the repository's Git folders
-> writable ([ADR-0134](docs/adr/0134-write-git-changes-for-the-model-behind-a-git-preference.md)).
+> or deletes a branch in the same worker, which can write only the repository's
+> Git folders on Linux and the workspace folder on Windows ([ADR-0134](docs/adr/0134-write-git-changes-for-the-model-behind-a-git-preference.md)).
 > It has no other model network tool, no switch, worktree, or network Git
 > operation, and no MCP tools.
 > The trusted

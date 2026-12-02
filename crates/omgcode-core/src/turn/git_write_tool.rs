@@ -14,9 +14,9 @@ use uuid::Uuid;
 
 use super::{
     Access, ActionOutcome, ApprovalOperation, DecisionReason, FileError, GIT_WRITE_DIGEST_DOMAIN,
-    GitWorkerError, GitWorkerScope, PermissionSet, ToolArguments, ToolCall, ToolExecution,
-    ToolName, WorkspaceId, WorkspaceToolDispatcher, WriteGate, WriteRequest, git_tool,
-    open_control, push_field, sanitize_label, sha256_hex, shorten_label,
+    GitWorkerError, GitWorkerScope, PermissionSet, TerminalToolError, ToolArguments, ToolCall,
+    ToolExecution, ToolName, WorkspaceId, WorkspaceToolDispatcher, WriteGate, WriteRequest,
+    git_tool, open_control, push_field, sanitize_label, sha256_hex, shorten_label,
 };
 use crate::control::ControlStore;
 use crate::git_worker::{apply_in_worker, prepare_in_worker};
@@ -255,7 +255,14 @@ fn apply_failure(
         );
     }
     let mut stopped = git_tool::failure(call, error, token_cancelled);
-    let terminal = stopped.terminal.take();
+    // A change that may have been applied ends the turn, as every other
+    // tool's uncertain outcome does, so no later call in the same response
+    // runs before the model reconciles. A cancellation keeps its own error.
+    let terminal = stopped.terminal.take().or_else(|| {
+        Some(TerminalToolError::Failed(FileError::Native(
+            std::io::Error::other("git change outcome is uncertain"),
+        )))
+    });
     let code = if revoked {
         "settings_changed"
     } else {
@@ -476,7 +483,6 @@ mod tests {
     use crate::git_write::{EntryState, StageExpectation};
     use crate::session::MAX_MESSAGE_BYTES;
     use crate::session::ToolOutcome;
-    use crate::turn::TerminalToolError;
 
     fn call() -> ToolCall {
         ToolCall::parse(&json!({
@@ -692,6 +698,10 @@ mod tests {
             let (execution, outcome) = apply_failure(&call, &error, false, false);
             assert_eq!(outcome, ActionOutcome::Uncertain, "{error:?}");
             assert_eq!(execution.outcome, ToolOutcome::Failed);
+            assert!(
+                matches!(execution.terminal, Some(TerminalToolError::Failed(_))),
+                "an uncertain apply ends the turn: {error:?}"
+            );
             assert!(execution.text.contains("may or may not"), "{error:?}");
             assert!(!execution.text.contains("protocol"));
             assert!(!execution.text.contains("no cgroup"));
@@ -699,6 +709,11 @@ mod tests {
         let (revoked, outcome) = apply_failure(&call, &GitWorkerError::Cancelled, true, false);
         assert_eq!(revoked.code, Some("settings_changed"));
         assert_eq!(outcome, ActionOutcome::Uncertain);
+        assert!(matches!(
+            revoked.terminal,
+            Some(TerminalToolError::Failed(_))
+        ));
+        assert!(changed.terminal.is_none() && locked.terminal.is_none());
 
         let (stopped, outcome) = apply_failure(&call, &GitWorkerError::Cancelled, false, true);
         assert_eq!(outcome, ActionOutcome::Uncertain);
@@ -746,5 +761,78 @@ mod tests {
         assert!(offerable(base, true));
         assert!(!offerable(base, false));
         assert!(!offerable(no_write, true));
+    }
+
+    /// A turn cancelled between prepare and the gate must not spend a
+    /// matching approved record.
+    #[test]
+    fn a_cancelled_turn_leaves_a_matching_approval_unspent() {
+        use crate::turn::{ApprovalState, CancelToken, HttpsFetcher, now_unix};
+
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let data = directory.path().join("data");
+        crate::test_support::private_data_root(&data);
+        let root = directory.path().join("projects");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).expect("workspace");
+        let mut control = ControlStore::open(&data).expect("store");
+        control
+            .set_development_root(&root, control.revision())
+            .expect("root");
+        let workspace_id = control
+            .register_workspace(&work, control.revision())
+            .expect("workspace")
+            .id();
+        let session_id = Uuid::new_v4();
+        let call = call();
+        let request = || WriteRequest {
+            digest: "d".repeat(64),
+            summary: "commit".to_owned(),
+            widest_success: String::new(),
+            noun: "Git change",
+            operation: ApprovalOperation::GitWrite,
+        };
+        let cancel = CancelToken::default();
+        let web_content = std::cell::Cell::new(false);
+        let fetcher = HttpsFetcher::new();
+        let dispatcher = WorkspaceToolDispatcher {
+            data_directory: &data,
+            session_id,
+            workspace_id,
+            cancel: cancel.clone(),
+            approval_wait: None,
+            file_text_guard: None,
+            tool_text_filter: None,
+            skills: &[],
+            fetcher: &fetcher,
+            git_worker: None,
+            web_content: &web_content,
+        };
+
+        // The first pass records a pending request.
+        let WriteGate::Respond(pending) =
+            dispatcher.write_gate(&mut control, &call, request(), Access::Prompt, 64 * 1024)
+        else {
+            panic!("a prompt state records a request");
+        };
+        assert_eq!(pending.code, Some("approval_required"));
+        let id = control.approval_statuses(now_unix())[0].id;
+        control
+            .decide_approval(id, true, now_unix())
+            .expect("approve");
+
+        cancel.cancel();
+        let WriteGate::Respond(cancelled) =
+            dispatcher.write_gate(&mut control, &call, request(), Access::Prompt, 64 * 1024)
+        else {
+            panic!("a cancelled turn spends nothing");
+        };
+        assert_eq!(cancelled.code, Some("cancelled"));
+        assert!(matches!(
+            cancelled.terminal,
+            Some(TerminalToolError::Cancelled)
+        ));
+        let state = control.approval_status(id, now_unix()).expect("status");
+        assert_eq!(state.state, ApprovalState::Approved, "left unspent");
     }
 }

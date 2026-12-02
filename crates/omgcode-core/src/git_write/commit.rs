@@ -86,7 +86,9 @@ fn snapshot(opened: &Opened) -> Result<Snapshot, GitWriteError> {
     if entries.conflicted {
         return Err(GitWriteError::ConflictedIndex);
     }
-    let index_tree = tree::root_tree(repository, &entries.entries, false)?;
+    // An intent-to-add entry records no content and is not committed.
+    let projected = entries.into_tree_entries();
+    let index_tree = tree::root_tree(repository, &projected, false)?;
     let (parent_tree_id, parent_tree) = match head.commit {
         None => (None, BTreeMap::new()),
         Some(commit) => {
@@ -108,7 +110,7 @@ fn snapshot(opened: &Opened) -> Result<Snapshot, GitWriteError> {
             branch: head.branch.clone(),
             index_tree: index_tree.to_string(),
         },
-        entries: entries.entries,
+        entries: projected,
         parent_tree,
         parent_tree_id,
         head,
