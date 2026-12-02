@@ -54,6 +54,8 @@ mod tree;
 #[cfg(test)]
 mod index_tests;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;
 
 use std::path::Path;
