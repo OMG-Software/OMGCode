@@ -183,6 +183,24 @@ describe("the shared stylesheet (ADR-0137)", () => {
     expect(rule).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\);/);
   });
 
+  // jsdom has no layout, so check the rules: at the queue's 200-pixel minimum the tile and an
+  // unwrapped countdown left a row's text 26 pixels, and the operation drew over the countdown.
+  it("wraps a queue row's countdown or state under its text when the text runs out of room", () => {
+    const css = sheet("approvals.css");
+    // Every rule whose whole selector is the given one, so `.countdown` also finds the rule it
+    // shares with `.who` and `.when` on a line of its own.
+    const rule = (selector: string): string => {
+      const escaped = selector.replace(/[.>]/g, (c) => `\\${c}`).replace(/ /g, "\\s*");
+      const pattern = new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`, "g");
+      return Array.from(css.matchAll(pattern), (m) => m[1]).join("\n");
+    };
+    expect(rule(".approval-button")).toMatch(/flex-wrap:\s*wrap;/);
+    expect(rule(".approval.decided")).toMatch(/flex-wrap:\s*wrap;/);
+    expect(rule(".row-text")).toMatch(/flex:\s*1 1 110px;/);
+    expect(rule(".countdown")).toMatch(/margin-left:\s*auto;/);
+    expect(rule(".approval.decided > .chip")).toMatch(/margin-left:\s*auto;/);
+  });
+
   it("draws the segmented control as a darker tray in every window", () => {
     const rule = /(?:^|\n)\.segmented\s*\{([^}]*)\}/.exec(sheet("tokens.css"))?.[1] ?? "";
     expect(rule).toMatch(/background:\s*var\(--bg\);/);

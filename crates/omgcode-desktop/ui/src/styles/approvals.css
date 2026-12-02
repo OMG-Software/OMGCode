@@ -97,11 +97,13 @@ body {
   padding: 0;
 }
 
+/* A queue row wraps: see `.row-text`. */
 .approval-button {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 4px 10px;
   width: 100%;
   padding: 8px 10px;
   text-align: left;
@@ -120,9 +122,13 @@ body {
   background: var(--surface-3);
 }
 
+/* The request text needs 110 pixels before the countdown or state shares its line. Below that,
+   as at the queue's 200-pixel minimum, the countdown or state wraps onto a line of its own, at
+   the right, and the operation and summary keep the room the tile leaves. The 300-pixel default
+   still fits one line. */
 .row-text {
   display: grid;
-  flex: 1 1 auto;
+  flex: 1 1 110px;
   gap: 2px;
   min-width: 0;
 }
@@ -153,6 +159,7 @@ body {
 .countdown {
   flex: none;
   align-self: flex-start;
+  margin-left: auto;
   white-space: nowrap;
 }
 
@@ -164,12 +171,18 @@ body {
   color: var(--danger);
 }
 
+/* A decided row wraps like a pending one: see `.row-text`. */
 .approval.decided {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 4px 10px;
   padding: 8px 10px;
+}
+
+.approval.decided > .chip {
+  margin-left: auto;
 }
 
 .approval.decided .op,

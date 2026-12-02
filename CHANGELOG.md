@@ -33,7 +33,9 @@ Changes are recorded here before a release version is assigned.
   opens with a page header, and messages, replies, tool cards, and the
   right-hand panel's lists are rounder, with uppercase card titles and darker
   inset panels. In `approvals`, each queue row is led by its operation's icon
-  tile, and the review opens with a **Review** eyebrow, the operation as its
+  tile; when a row's text would be narrower than 110 pixels, its countdown or
+  state moves to a line of its own, so the operation and summary stay
+  readable at the queue's 200-pixel minimum. The review opens with a **Review** eyebrow, the operation as its
   title, and the status chip, then a **Request** card, a card for each
   change, and a decision bar drawn as a card. The segmented control is a
   darker tray in every window. The shared builders move to
@@ -43,8 +45,8 @@ Changes are recorded here before a release version is assigned.
   panel instead of reaching 47 pixels past it. A prompt's and a reply's three
   copy buttons move from under the text into the card's header, left of the
   time, and show only while the pointer is over the card or focus is inside
-  it; they stay in the tab order, and a tool call card keeps its buttons in
-  its body. No control, command, request, confirmation, or keyboard behaviour
+  it, except on a device that cannot hover, which always shows them; they
+  stay in the tab order, and a tool call card keeps its buttons in its body. No control, command, request, confirmation, or keyboard behaviour
   changes, and no colour token is added.
 - Version 0.85.0: chat offers a `workspace_git_write` tool (ADR-0134), and
   the tool schema version is `0.12.0` with a 14 KiB schema allowance (the

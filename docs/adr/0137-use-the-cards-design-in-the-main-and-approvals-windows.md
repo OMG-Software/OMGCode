@@ -69,8 +69,12 @@ accent colour.
 3. The `approvals` window:
    - The queue is drawn like the settings navigation: rounded rows on a
      panel, each led by a decorative tile with its operation's icon, and the
-     row under review has an orange edge and tile. An empty tab shows a
-     large tile over its one line.
+     row under review has an orange edge and tile. A row wraps: when its
+     text would be narrower than 110 pixels, the countdown or state moves to
+     a line of its own at the right. At the queue's 200-pixel minimum the
+     tile, the countdown, and the gaps otherwise left the text 26 pixels,
+     the summary none, and the operation drawn over the countdown. An empty
+     tab shows a large tile over its one line.
    - The review opens with a page header: a **Review** eyebrow, the
      operation as the title, the tool under it, and the status chip on the
      right. The request fields are one **Request** card, each change is a
@@ -113,6 +117,10 @@ style is written.
 - **Put a tool call's copy buttons in its summary too.** A click there opens
   or closes the card, and controls inside a `<summary>` are hard to operate
   and announce, which is why ADR-0117 kept them in the body.
+- **Hide the queue tiles in a narrow queue.** It gives the text the most
+  room, but it needs a container query, which no window uses yet, and the
+  rows would change shape at one width instead of wrapping where each row's
+  own text runs out.
 - **Leave the 200-pixel header overflow for later.** It was there before
   this change, but the restyle already changed that header, and the fix is
   one rule.
@@ -138,8 +146,13 @@ style is written.
   stacked at 96 and 160; and at 800 by 560 for `settings` with the
   navigation at 150 and 420 on every page. Nothing scrolls sideways except
   the right-hand panel's tab strip, which needs 324 pixels for its six
-  labels and scrolled the same way before. The real shell, its native
-  dialogs, and Linux were not observed with it.
+  labels and scrolled the same way before. That check looked for sideways
+  scrolling only and missed the queue rows' squeezed text, which a review
+  found. Once rows wrapped, the mock showed, at the queue's 200-pixel
+  minimum, each operation and 40 to 46 pixels of its summary beside the
+  tile, with nothing overlapping. A pending row stays on one line from 296
+  pixels, so the 300-pixel default is unchanged. The real shell, its
+  native dialogs, and Linux were not observed with it.
 
 ## References
 

@@ -2388,8 +2388,11 @@ The flow:
    each led by a decorative tile with its operation's icon (a terminal for a
    command, an eye for a read, a pencil for a file change, a branch for a Git
    push or a Git change, and a globe for a web fetch), and the row under
-   review has an orange edge and tile. An empty tab shows a large tile over
-   its one line.
+   review has an orange edge and tile. When a row's text would be narrower
+   than 110 pixels, its countdown or state moves to a line of its own at the
+   right, so at the queue's 200-pixel minimum the operation and the start of
+   the summary stay visible. An empty tab shows a large tile over its one
+   line.
 4. The window selects a record: the soonest-expiring pending one when it
    opens, and the next one whenever the selected record stops being pending
    (decided, expired, or gone). A poll that only adds a record keeps the
