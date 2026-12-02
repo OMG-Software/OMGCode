@@ -827,6 +827,248 @@ fn a_git_without_a_launcher_or_a_bin_is_not_proposed() {
     assert!(of_family(&discover(&linux), ToolchainFamily::Git).is_empty());
 }
 
+#[test]
+fn windows_gh_roots_only_its_folder_and_records_no_token() {
+    let tree = Tree::new();
+    let installed = tree.dir("Program Files/GitHub CLI");
+    tree.file("Program Files/GitHub CLI/gh.exe");
+    // The installer also puts its folder on `PATH`: one installation, one
+    // proposal.
+    let host = tree.windows().with_search_path(vec![installed]);
+    let proposals = discover(&host);
+    assert_eq!(of_family(&proposals, ToolchainFamily::GithubCli), ["gh"]);
+    let gh = named(&proposals, "gh");
+    assert_eq!(gh.version(), None);
+    assert_eq!(
+        gh.read_only_roots(),
+        [
+            tree.path("Program Files/GitHub CLI"),
+            tree.path("Windows/System32")
+        ]
+    );
+    assert_eq!(
+        gh.path_entries(),
+        [
+            tree.path("Program Files/GitHub CLI"),
+            tree.path("Windows/System32")
+        ]
+    );
+    assert_eq!(
+        variable_names(gh),
+        ["GH_PROMPT_DISABLED", "GH_NO_UPDATE_NOTIFIER"]
+    );
+    assert_eq!(variable(gh, "GH_PROMPT_DISABLED"), Some("1"));
+    assert_eq!(variable(gh, "GH_NO_UPDATE_NOTIFIER"), Some("1"));
+    // `gh` has not passed a confined acceptance run, runs have no network,
+    // and the profile carries no GitHub sign-in.
+    assert!(gh.notes().contains(&ProposalNote::NotQualified));
+    assert!(gh.notes().contains(&ProposalNote::GithubOffline));
+    assert!(
+        gh.environment()
+            .iter()
+            .all(|(name, _)| !name.contains("TOKEN"))
+    );
+}
+
+#[test]
+fn windows_gh_is_found_through_path_and_a_shim_folder_is_skipped() {
+    let tree = Tree::new();
+    // A Scoop shim only starts a `gh.exe` elsewhere, which the profile would
+    // not hold.
+    let shims = tree.dir("Users/operator/scoop/shims");
+    tree.file("Users/operator/scoop/shims/gh.exe");
+    let tools = tree.dir("Tools/gh");
+    tree.file("Tools/gh/gh.exe");
+    let host = tree.windows().with_search_path(vec![shims, tools]);
+    let proposals = discover(&host);
+    assert_eq!(of_family(&proposals, ToolchainFamily::GithubCli), ["gh"]);
+    let gh = named(&proposals, "gh");
+    assert_eq!(gh.read_only_roots()[0], tree.path("Tools/gh"));
+    assert_eq!(gh.path_entries()[0], tree.path("Tools/gh"));
+}
+
+/// Windows paths ignore case, so a `PATH` entry for the installer's folder
+/// typed in another case, with a trailing separator, is the same
+/// installation. Only a Windows filesystem finds `gh.exe` through it.
+#[cfg(windows)]
+#[test]
+fn a_windows_path_entry_in_another_case_is_the_same_gh() {
+    let tree = Tree::new();
+    let installed = tree.dir("Program Files/GitHub CLI");
+    tree.file("Program Files/GitHub CLI/gh.exe");
+    let typed = PathBuf::from(format!(
+        "{}\\",
+        installed.to_string_lossy().to_ascii_uppercase()
+    ));
+    let proposals = discover(&tree.windows().with_search_path(vec![typed]));
+    assert_eq!(of_family(&proposals, ToolchainFamily::GithubCli), ["gh"]);
+    assert_eq!(named(&proposals, "gh").read_only_roots()[0], installed);
+}
+
+/// A linked `gh.exe`, such as one in winget's `Links` folder, is rooted at
+/// its target's folder, which the runner checks once it has resolved the
+/// program. Detectors read the host's platform, so a Unix build runs this
+/// with a Unix link; a Windows build needs the symbolic link privilege.
+#[test]
+fn a_windows_linked_gh_roots_its_target_folder() {
+    let tree = Tree::new();
+    let target = tree.file("Tools/gh/bin/gh.exe");
+    let links = tree.dir("Tools/links");
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(&target, links.join("gh.exe"));
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_file(&target, links.join("gh.exe"));
+    if let Err(error) = linked {
+        eprintln!("SKIPPED link assertions: this host cannot create a symlink: {error}");
+        return;
+    }
+    let proposals = discover(&tree.windows().with_search_path(vec![links]));
+    assert_eq!(of_family(&proposals, ToolchainFamily::GithubCli), ["gh"]);
+    let gh = named(&proposals, "gh");
+    let resolved = crate::run::native_form(
+        fs::canonicalize(tree.path("Tools/gh/bin")).expect("resolved folder"),
+    )
+    .expect("drive-letter form");
+    assert_eq!(gh.read_only_roots()[0], resolved);
+    assert_eq!(gh.path_entries()[0], resolved);
+}
+
+/// Linux resolves a `gh` before rooting its folder, with `canonicalize`,
+/// which gives a Windows host verbatim paths, so this runs on Unix hosts only.
+#[cfg(unix)]
+#[test]
+fn linux_gh_in_usr_needs_only_the_system_roots() {
+    let tree = Tree::new();
+    tree.file("usr/bin/gh");
+    let proposals = discover(&tree.linux());
+    assert_eq!(of_family(&proposals, ToolchainFamily::GithubCli), ["gh"]);
+    let gh = named(&proposals, "gh");
+    assert_eq!(gh.read_only_roots(), [tree.path("usr")]);
+    assert_eq!(gh.path_entries(), [tree.path("usr/bin")]);
+    assert_eq!(variable(gh, "GH_PROMPT_DISABLED"), Some("1"));
+}
+
+/// `PATH` entries are resolved with `canonicalize`, which gives a Windows host
+/// verbatim paths, so this Linux layout runs on Unix hosts only.
+#[cfg(unix)]
+#[test]
+fn a_linux_path_gh_roots_only_its_own_folder_and_skips_shims() {
+    let tree = Tree::new();
+    tree.file("opt/gh/bin/gh");
+    tree.file("home/operator/.asdf/shims/gh");
+    let host = tree.linux().with_search_path(vec![
+        tree.path("home/operator/.asdf/shims"),
+        tree.path("opt/gh/bin"),
+    ]);
+    let proposals = discover(&host);
+    assert_eq!(of_family(&proposals, ToolchainFamily::GithubCli), ["gh"]);
+    let gh = named(&proposals, "gh");
+    // The folder that holds `gh`, not its parent: nothing else is needed.
+    assert_eq!(
+        gh.read_only_roots(),
+        [tree.path("opt/gh/bin"), tree.path("usr")]
+    );
+    assert_eq!(gh.path_entries()[0], tree.path("opt/gh/bin"));
+}
+
+/// A `gh` found through `PATH` that links to a file of another name gives
+/// no proposal, whether the folder is also a standard one or not: the
+/// target's folder holds no `gh` for the profile's `PATH` to find.
+#[cfg(unix)]
+#[test]
+fn a_path_gh_that_links_to_another_name_is_not_proposed() {
+    let tree = Tree::new();
+    tree.file("opt/gh/bin/gh-2.40");
+    for folder in ["usr/local/bin", "home/operator/bin"] {
+        tree.dir(folder);
+        std::os::unix::fs::symlink(
+            tree.path("opt/gh/bin/gh-2.40"),
+            tree.path(&format!("{folder}/gh")),
+        )
+        .expect("link");
+    }
+    let host = tree.linux().with_search_path(vec![
+        tree.path("usr/local/bin"),
+        tree.path("home/operator/bin"),
+    ]);
+    assert!(of_family(&discover(&host), ToolchainFamily::GithubCli).is_empty());
+}
+
+/// The `shims` folder is checked as `PATH` names it, before its `gh` is
+/// followed, so a shim that links to a real installation is still skipped.
+#[cfg(unix)]
+#[test]
+fn a_linked_gh_in_a_path_shims_folder_is_skipped() {
+    let tree = Tree::new();
+    tree.file("home/operator/.asdf/installs/gh/2.40.0/bin/gh");
+    tree.dir("home/operator/.asdf/shims");
+    std::os::unix::fs::symlink(
+        tree.path("home/operator/.asdf/installs/gh/2.40.0/bin/gh"),
+        tree.path("home/operator/.asdf/shims/gh"),
+    )
+    .expect("link");
+    let host = tree
+        .linux()
+        .with_search_path(vec![tree.path("home/operator/.asdf/shims")]);
+    assert!(of_family(&discover(&host), ToolchainFamily::GithubCli).is_empty());
+}
+
+/// The runner resolves the program before it checks its folder against the
+/// roots, so a linked `gh` in a standard folder is rooted at its target.
+#[cfg(unix)]
+#[test]
+fn a_linked_gh_in_a_standard_folder_roots_its_target_folder() {
+    let tree = Tree::new();
+    let host = tree.linux();
+    tree.file("opt/gh/bin/gh");
+    tree.dir("usr/local/bin");
+    std::os::unix::fs::symlink(tree.path("opt/gh/bin/gh"), tree.path("usr/local/bin/gh"))
+        .expect("link");
+    let proposals = discover(&host);
+    assert_eq!(of_family(&proposals, ToolchainFamily::GithubCli), ["gh"]);
+    let gh = named(&proposals, "gh");
+    assert_eq!(
+        gh.read_only_roots(),
+        [tree.path("opt/gh/bin"), tree.path("usr")]
+    );
+    assert_eq!(gh.path_entries()[0], tree.path("opt/gh/bin"));
+}
+
+/// A link into a `shims` folder, or to a file of another name, leaves no
+/// folder whose own `gh` the profile could start.
+#[cfg(unix)]
+#[test]
+fn a_linked_gh_whose_target_is_a_shim_or_another_name_is_not_proposed() {
+    let tree = Tree::new();
+    let host = tree.linux();
+    tree.file("home/operator/.asdf/shims/gh");
+    tree.file("opt/gh/bin/gh-2.40");
+    tree.dir("usr/local/bin");
+    std::os::unix::fs::symlink(
+        tree.path("home/operator/.asdf/shims/gh"),
+        tree.path("usr/bin/gh"),
+    )
+    .expect("link");
+    std::os::unix::fs::symlink(
+        tree.path("opt/gh/bin/gh-2.40"),
+        tree.path("usr/local/bin/gh"),
+    )
+    .expect("link");
+    assert!(of_family(&discover(&host), ToolchainFamily::GithubCli).is_empty());
+}
+
+#[test]
+fn a_gh_that_is_not_a_file_is_not_proposed() {
+    let tree = Tree::new();
+    let host = tree.windows();
+    tree.dir("Program Files/GitHub CLI/gh.exe");
+    assert!(of_family(&discover(&host), ToolchainFamily::GithubCli).is_empty());
+    let other = Tree::new();
+    let linux = other.linux();
+    other.dir("usr/bin/gh");
+    assert!(of_family(&discover(&linux), ToolchainFamily::GithubCli).is_empty());
+}
+
 /// A host with every family installed, for the invariants below.
 fn everything() -> (Tree, Vec<ToolchainProposal>) {
     let tree = Tree::new();
@@ -847,6 +1089,7 @@ fn everything() -> (Tree, Vec<ToolchainProposal>) {
     tree.file("Ruby33-x64/bin/ruby.exe");
     tree.dir("Ruby33-x64/lib/ruby");
     tree.file("Program Files/Git/cmd/git.exe");
+    tree.file("Program Files/GitHub CLI/gh.exe");
     let proposals = discover(&host);
     (tree, proposals)
 }
@@ -865,6 +1108,7 @@ fn every_family_has_a_detector_and_a_proposal_on_a_full_host() {
         ToolchainFamily::DotNet,
         ToolchainFamily::Ruby,
         ToolchainFamily::Git,
+        ToolchainFamily::GithubCli,
     ] {
         assert!(
             !of_family(&proposals, family).is_empty(),
@@ -876,7 +1120,7 @@ fn every_family_has_a_detector_and_a_proposal_on_a_full_host() {
         names(&proposals),
         [
             "rust", "msvc", "clang", "java", "python", "perl", "go", "node", "dotnet", "ruby",
-            "git"
+            "git", "gh"
         ]
     );
 }

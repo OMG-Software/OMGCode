@@ -152,3 +152,4 @@ meaningful alternative does not need an ADR.
 | [0135: Bind Linux Landlock rules to the checked folders](0135-bind-linux-landlock-rules-to-the-checked-folders.md) | Accepted | 2026-12-02 |
 | [0136: Group the settings window into six pages of cards](0136-group-the-settings-window-into-six-pages-of-cards.md) | Accepted; extended by ADR-0137 | 2026-12-02 |
 | [0137: Use the Cards design in the main and approvals windows](0137-use-the-cards-design-in-the-main-and-approvals-windows.md) | Accepted | 2026-12-02 |
+| [0138: Add the GitHub CLI to the generated toolchain profiles](0138-add-the-github-cli-to-the-generated-toolchain-profiles.md) | Accepted | 2026-12-02 |
