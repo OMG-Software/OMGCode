@@ -28,8 +28,9 @@ address the comments on a pull request. The workspace had `read`, `write`,
 the release extracted under the Downloads folder. Neither Git tool was offered.
 The model ran `git` through the command tool, then asked for the GitHub CLI.
 Nothing in the `settings` window said why the Git tools were missing. A grant is
-also bound to the folder's identity, not its path, so extracting a new release
-over the old one drops it without notice.
+also bound to the folder's identity, not its path, so deleting the release
+folder and extracting a new one at the same path drops it without notice.
+Extracting over the files of the kept folder does not.
 
 ## Decision
 

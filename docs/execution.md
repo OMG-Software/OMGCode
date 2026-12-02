@@ -1066,9 +1066,13 @@ with these differences:
   configuration for it, and from the repository's `config` it reads only five
   plain values (`core.autocrlf`, `core.eol`, `core.filemode`,
   `core.symlinks`, `core.ignorecase`).
-- **Identical availability.** The tool is offered only where the read tool's
-  worker is available: a worker program, a delegated cgroup v2 on Linux, and
-  on Windows a read-execute grant on the program's folder.
+- **Identical availability.** The tool is offered only where the read tool
+  is: a worker program and, on Windows, a read-execute grant on the program's
+  folder and the workspace's own read-write grant, with no grant pending or
+  being revoked (`git_worker::worker_offerable`). The offer does not check for
+  a cgroup: on Linux the worker needs a delegated cgroup v2 to start, and a
+  call without one fails with `GitWorkerError::Unavailable` rather than run
+  unconfined.
 
 An `apply` that was stopped by a timeout, a cancellation, a settings change, or
 an unconfirmed cleanup is recorded `uncertain` and the model is told to read the

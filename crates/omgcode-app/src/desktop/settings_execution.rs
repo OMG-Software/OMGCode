@@ -1402,14 +1402,21 @@ mod tests {
     }
 
     #[test]
-    fn the_git_worker_confirmation_names_both_folders_and_what_becomes_readable() {
+    fn the_git_worker_confirmation_names_both_folders_and_when_the_grant_is_lost() {
         let confirmation = git_worker_grant_confirmation("O:\\work\\app", "C:\\tools\\omgcode");
-        assert!(confirmation.message.contains("O:\\work\\app\n"));
-        assert!(confirmation.message.contains("\nC:\\tools\\omgcode\n"));
-        assert!(confirmation.message.contains("AppContainer"));
-        assert!(confirmation.message.contains("Every file in the folder"));
-        assert!(confirmation.message.contains("folder of its own"));
-        assert!(confirmation.message.contains("needs this grant again"));
+        let message = &confirmation.message;
+        assert!(message.contains("O:\\work\\app\n"));
+        assert!(message.contains("\nC:\\tools\\omgcode\n"));
+        assert!(message.contains("AppContainer"));
+        assert!(message.contains("Every file in the folder"));
+        assert!(message.contains("folder of its own"));
+        // Files replaced inside the kept folder keep its grant; only a folder
+        // deleted and extracted again needs a new one, and the old grant is
+        // left listed rather than revoked.
+        assert!(message.contains("over the files in it and the grant stays"));
+        assert!(message.contains("deleted and extracted again needs a new grant"));
+        assert!(message.contains("cannot be revoked"));
+        assert!(!message.contains("needs this grant again"));
     }
 
     #[test]
