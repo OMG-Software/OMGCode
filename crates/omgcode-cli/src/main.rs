@@ -113,9 +113,10 @@ enum Command {
     /// operators.
     #[command(name = "mcp-relay", hide = true)]
     McpRelay { address: OsString },
-    /// The confined Git reader a model tool starts (ADR-0133). It reads one
-    /// request from standard input and writes one reply to standard output.
-    /// It uses no data root and no settings. Not for operators.
+    /// The confined Git worker a model tool starts (ADR-0133, ADR-0134). It
+    /// reads one read, prepare, or apply request from standard input and
+    /// writes one reply to standard output. It uses no data root and no
+    /// settings. Not for operators.
     #[command(name = "git-worker", hide = true)]
     GitWorker,
 }
@@ -550,7 +551,7 @@ fn mcp_relay(address: &std::ffi::OsStr) -> Result<(), CliError> {
         .map_err(|_| CliError::new("relay", "The MCP relay channel failed"))
 }
 
-/// Serve one Git read for the confined worker (ADR-0133). This runs before any
+/// Serve one Git read or write for the confined worker (ADR-0133, ADR-0134). This runs before any
 /// data-root, settings, or logging use; standard output carries only the reply.
 fn git_worker() -> Result<(), CliError> {
     omgcode_core::git_worker::serve(io::stdin().lock(), io::stdout().lock())

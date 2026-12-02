@@ -1,0 +1,321 @@
+//! Create and delete local branches.
+
+use std::fs;
+use std::path::Path;
+
+use gix::ObjectId;
+use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
+use gix::refs::{FullName, Target};
+
+use crate::git_read::layout::read_pointer;
+
+use super::commit::{head_state, signature};
+use super::open::Opened;
+use super::stage::classify;
+use super::{
+    Applied, Expectations, GitIdentity, GitWriteError, MAX_BRANCH_BYTES, Prepared, Review,
+    unreadable,
+};
+
+/// The most linked worktrees whose `HEAD` is read for a checked-out branch.
+const MAX_WORKTREES: usize = 256;
+
+/// Windows device names, which name a device in any folder and with any
+/// extension.
+const RESERVED: [&str; 22] = [
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
+/// Check a branch name without any I/O: valid under Git's reference rules as
+/// `refs/heads/<name>`, at most [`MAX_BRANCH_BYTES`], not `HEAD`, not
+/// starting with `-`, and with no component that is a Windows device name.
+pub(super) fn validate_name(branch: &str) -> Result<(), GitWriteError> {
+    if branch.is_empty()
+        || branch.len() > MAX_BRANCH_BYTES
+        || branch.starts_with('-')
+        || branch == "HEAD"
+        || branch == "@"
+        || branch.chars().any(super::is_display_unsafe)
+    {
+        return Err(GitWriteError::InvalidArgument);
+    }
+    let reserved = branch.split('/').any(|component| {
+        let stem = component.split('.').next().unwrap_or_default();
+        RESERVED.iter().any(|name| stem.eq_ignore_ascii_case(name))
+    });
+    if reserved {
+        return Err(GitWriteError::InvalidArgument);
+    }
+    full_name(branch).map(|_| ())
+}
+
+/// Whether `text` is the hexadecimal form of `id`.
+fn matches_id(id: ObjectId, text: &str) -> bool {
+    ObjectId::from_hex(text.as_bytes()).is_ok_and(|parsed| parsed == id)
+}
+
+fn full_name(branch: &str) -> Result<FullName, GitWriteError> {
+    FullName::try_from(format!("refs/heads/{branch}").as_str())
+        .map_err(|_| GitWriteError::InvalidArgument)
+}
+
+/// A reference's current object, when it names one.
+fn reference_id(
+    repository: &gix::Repository,
+    name: &FullName,
+) -> Result<Option<ObjectId>, GitWriteError> {
+    match repository
+        .try_find_reference(name.as_ref())
+        .map_err(unreadable)?
+    {
+        None => Ok(None),
+        Some(reference) => match &reference.inner().target {
+            Target::Object(id) => Ok(Some(*id)),
+            // A symbolic branch is not one this engine changes.
+            Target::Symbolic(_) => Err(GitWriteError::Refused),
+        },
+    }
+}
+
+/// Refuse a name that exists, or that a directory-and-file clash with an
+/// existing reference would make impossible.
+fn refuse_taken(repository: &gix::Repository, name: &FullName) -> Result<(), GitWriteError> {
+    if repository
+        .try_find_reference(name.as_ref())
+        .map_err(unreadable)?
+        .is_some()
+    {
+        return Err(GitWriteError::BranchExists);
+    }
+    let text = name.as_bstr().to_string();
+    let mut prefix = String::new();
+    let mut parts = text.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            break;
+        }
+        prefix.push_str(part);
+        // `refs` and `refs/heads` are folders, never references.
+        if prefix.matches('/').count() >= 2
+            && repository
+                .try_find_reference(prefix.as_str())
+                .map_err(unreadable)?
+                .is_some()
+        {
+            return Err(GitWriteError::BranchExists);
+        }
+        prefix.push('/');
+    }
+    let below = format!("{text}/");
+    let references = repository.references().map_err(unreadable)?;
+    let mut below_iter = references.prefixed(below.as_str()).map_err(unreadable)?;
+    if below_iter.next().is_some() {
+        return Err(GitWriteError::BranchExists);
+    }
+    Ok(())
+}
+
+/// The commit a new branch starts at.
+fn target_commit(
+    repository: &gix::Repository,
+    revision: Option<&str>,
+) -> Result<ObjectId, GitWriteError> {
+    match revision {
+        None => {
+            let head = head_state(repository)?;
+            head.commit.ok_or(GitWriteError::UnbornHead)
+        }
+        Some(revision) => {
+            let id = repository
+                .rev_parse_single(revision)
+                .map_err(|_| GitWriteError::UnknownRevision)?;
+            let commit = id
+                .object()
+                .and_then(|object| object.peel_to_commit())
+                .map_err(|_| GitWriteError::UnknownRevision)?;
+            Ok(commit.id)
+        }
+    }
+}
+
+/// Read what creating `branch` depends on.
+pub(super) fn prepare_create(
+    opened: &Opened,
+    branch: &str,
+    revision: Option<&str>,
+) -> Result<Prepared, GitWriteError> {
+    let repository = opened.repository();
+    let name = full_name(branch)?;
+    refuse_taken(repository, &name)?;
+    let target = target_commit(repository, revision)?;
+    Ok(Prepared {
+        review: Review::BranchCreate {
+            branch: name.as_bstr().to_string(),
+            target: target.to_string(),
+        },
+        expectations: Expectations::BranchCreate {
+            target: target.to_string(),
+        },
+    })
+}
+
+/// Create `branch` at the commit `target` names, if that is still where
+/// `revision` points and the branch is still free.
+pub(super) fn apply_create(
+    opened: &Opened,
+    branch: &str,
+    revision: Option<&str>,
+    target: &str,
+    identity: &GitIdentity,
+) -> Result<Applied, GitWriteError> {
+    let repository = opened.repository();
+    let name = full_name(branch)?;
+    refuse_taken(repository, &name)?;
+    let now = target_commit(repository, revision)?;
+    if !matches_id(now, target) {
+        return Err(GitWriteError::Changed);
+    }
+    let message = format!("branch: Created from {}", revision.unwrap_or("HEAD"));
+    let edit = RefEdit {
+        change: Change::Update {
+            log: LogChange {
+                mode: RefLog::AndReference,
+                force_create_reflog: false,
+                message: message.into(),
+            },
+            expected: PreviousValue::MustNotExist,
+            new: Target::Object(now),
+        },
+        name: name.clone(),
+        deref: false,
+    };
+    edit_reference(repository, edit, identity)?;
+    Ok(Applied::Branch {
+        reference: name.as_bstr().to_string(),
+        id: now.to_string(),
+    })
+}
+
+/// Apply one reference edit, signed as `identity`.
+fn edit_reference(
+    repository: &gix::Repository,
+    edit: RefEdit,
+    identity: &GitIdentity,
+) -> Result<(), GitWriteError> {
+    let signature = signature(identity);
+    let mut buffer = gix::date::parse::TimeBuf::default();
+    let committer = signature.to_ref(&mut buffer);
+    repository
+        .edit_references_as([edit], Some(committer))
+        .map(|_| ())
+        .map_err(|error| match classify(&error) {
+            // A compare-and-swap that failed means the branch moved.
+            GitWriteError::Unreadable if error.is_conflict() => GitWriteError::Changed,
+            other => other,
+        })
+}
+
+/// The branch names `HEAD` files below `common_dir` name: the main one and
+/// each linked worktree's.
+fn checked_out_elsewhere(common_dir: &Path, name: &FullName) -> Result<bool, GitWriteError> {
+    let mut files = vec![common_dir.join("HEAD")];
+    let worktrees = common_dir.join("worktrees");
+    match fs::read_dir(&worktrees) {
+        Ok(entries) => {
+            for entry in entries.take(MAX_WORKTREES) {
+                let entry = entry.map_err(unreadable)?;
+                files.push(entry.path().join("HEAD"));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(GitWriteError::Unreadable),
+    }
+    let wanted = name.as_bstr().to_string();
+    for file in files {
+        if fs::symlink_metadata(&file).is_err() {
+            continue;
+        }
+        let text = read_pointer(&file)?;
+        let first = text.lines().next().unwrap_or_default();
+        if first.strip_prefix("ref:").map(str::trim) == Some(wanted.as_str()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What deleting a branch finds: the tip, after every check. With
+/// `expected_tip` set, a tip that differs is [`GitWriteError::Changed`], and
+/// is reported before the merge check, which a moved tip may also fail.
+fn find_deletable(
+    opened: &Opened,
+    branch: &str,
+    expected_tip: Option<&str>,
+) -> Result<(FullName, ObjectId), GitWriteError> {
+    let repository = opened.repository();
+    let name = full_name(branch)?;
+    let tip = reference_id(repository, &name)?.ok_or(GitWriteError::BranchMissing)?;
+    let head = head_state(repository)?;
+    if name.as_bstr() == head.branch.as_str()
+        || checked_out_elsewhere(&opened.contained.common_dir, &name)?
+    {
+        return Err(GitWriteError::BranchCheckedOut);
+    }
+    if expected_tip.is_some_and(|expected| !matches_id(tip, expected)) {
+        return Err(GitWriteError::Changed);
+    }
+    let head_commit = head.commit.ok_or(GitWriteError::UnbornHead)?;
+    // The tip must be a commit, and reachable from `HEAD`, as `git branch -d`.
+    repository.find_commit(tip).map_err(unreadable)?;
+    if tip != head_commit {
+        let base = repository
+            .merge_base(tip, head_commit)
+            .map_err(unreadable)?
+            .map(gix::Id::detach);
+        if base != Some(tip) {
+            return Err(GitWriteError::BranchNotMerged);
+        }
+    }
+    Ok((name, tip))
+}
+
+/// Read what deleting `branch` depends on.
+pub(super) fn prepare_delete(opened: &Opened, branch: &str) -> Result<Prepared, GitWriteError> {
+    let (name, tip) = find_deletable(opened, branch, None)?;
+    Ok(Prepared {
+        review: Review::BranchDelete {
+            branch: name.as_bstr().to_string(),
+            tip: tip.to_string(),
+        },
+        expectations: Expectations::BranchDelete {
+            tip: tip.to_string(),
+        },
+    })
+}
+
+/// Delete `branch` if it still points at `tip` and is still merged.
+pub(super) fn apply_delete(
+    opened: &Opened,
+    branch: &str,
+    tip: &str,
+    identity: &GitIdentity,
+) -> Result<Applied, GitWriteError> {
+    let (name, now) = find_deletable(opened, branch, Some(tip))?;
+    if !matches_id(now, tip) {
+        return Err(GitWriteError::Changed);
+    }
+    let edit = RefEdit {
+        change: Change::Delete {
+            expected: PreviousValue::MustExistAndMatch(Target::Object(now)),
+            log: RefLog::AndReference,
+        },
+        name: name.clone(),
+        deref: false,
+    };
+    edit_reference(opened.repository(), edit, identity)?;
+    Ok(Applied::Branch {
+        reference: name.as_bstr().to_string(),
+        id: now.to_string(),
+    })
+}

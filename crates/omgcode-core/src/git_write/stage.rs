@@ -1,0 +1,783 @@
+//! Stage and unstage: write blobs, and update the index through its lock
+//! file.
+
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use gix::ObjectId;
+use gix::bstr::{BStr, ByteSlice};
+use gix::index::entry::{Flags, Mode, Stage, Stat};
+use sha2::{Digest, Sha256};
+
+use crate::git_read::layout::open_unfollowed;
+
+use super::open::Opened;
+use super::tree::{self, Flat, IndexEntries};
+use super::{
+    Applied, EntryState, Expectations, GitWriteError, MAX_STAGE_FILE_BYTES, MAX_STAGE_TOTAL_BYTES,
+    Prepared, Review, StageChange, StageExpectation, StageReview, UnstageExpectation, unreadable,
+};
+
+/// The most bytes of an index file read.
+const MAX_INDEX_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The index as it was read, and a digest of the file it came from.
+pub(super) struct LoadedIndex {
+    pub(super) file: gix::index::File,
+    digest: Option<[u8; 32]>,
+}
+
+/// A digest of the index file; `None` when there is none.
+fn index_digest(path: &Path) -> Result<Option<[u8; 32]>, GitWriteError> {
+    let file = match open_unfollowed(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(GitWriteError::Unreadable),
+    };
+    if !file.metadata().map_err(unreadable)?.is_file() {
+        return Err(GitWriteError::Refused);
+    }
+    let mut hasher = Sha256::new();
+    let mut taken = file.take(MAX_INDEX_BYTES.saturating_add(1));
+    let mut buffer = vec![0_u8; 64 * 1024];
+    let mut total = 0_u64;
+    loop {
+        let read = taken.read(&mut buffer).map_err(unreadable)?;
+        if read == 0 {
+            break;
+        }
+        total = total.saturating_add(u64::try_from(read).unwrap_or(u64::MAX));
+        if total > MAX_INDEX_BYTES {
+            return Err(GitWriteError::TooLarge);
+        }
+        hasher.update(buffer.get(..read).unwrap_or_default());
+    }
+    Ok(Some(hasher.finalize().into()))
+}
+
+/// Read the index, or an empty one when there is no file. A file that
+/// changes while it is read is [`GitWriteError::Changed`]. A split or sparse
+/// index is refused, because writing it back would drop what it shares.
+pub(super) fn load_index(opened: &Opened) -> Result<LoadedIndex, GitWriteError> {
+    let repository = opened.repository();
+    let path = repository.index_path();
+    let before = index_digest(&path)?;
+    let file = if before.is_some() {
+        repository.open_index().map_err(unreadable)?
+    } else {
+        gix::index::File::from_state(
+            gix::index::State::new(repository.object_hash()),
+            path.clone(),
+        )
+    };
+    if index_digest(&path)? != before {
+        return Err(GitWriteError::Changed);
+    }
+    if file.link().is_some() || file.is_sparse() {
+        return Err(GitWriteError::Refused);
+    }
+    Ok(LoadedIndex {
+        file,
+        digest: before,
+    })
+}
+
+/// Write the index through its lock file. Nothing waits for a held lock.
+/// The file must still be the one that was read.
+fn write_index(mut loaded: LoadedIndex) -> Result<(), GitWriteError> {
+    let path: PathBuf = loaded.file.path().to_path_buf();
+    if index_digest(&path)? != loaded.digest {
+        return Err(GitWriteError::Changed);
+    }
+    // The cached tree would describe entries that no longer exist.
+    loaded.file.remove_tree();
+    loaded
+        .file
+        .write(gix::index::write::Options::default(), Default::default())
+        .map_err(|error| classify(&error))
+}
+
+/// A failure of a `gix` write: a held lock is [`GitWriteError::Locked`],
+/// everything else [`GitWriteError::Unreadable`].
+pub(super) fn classify(error: &gix::error::Error) -> GitWriteError {
+    let held = error
+        .downcast_any_ref::<std::io::Error>()
+        .is_some_and(|io| io.kind() == std::io::ErrorKind::AlreadyExists);
+    if held || error.is_retryable() {
+        GitWriteError::Locked
+    } else {
+        GitWriteError::Unreadable
+    }
+}
+
+/// What a path in the index looks like to an expectation.
+fn entry_state(entries: &IndexEntries, path: &str) -> Option<EntryState> {
+    entries.entries.get(path.as_bytes()).map(tree::state_of)
+}
+
+fn hex(id: ObjectId) -> String {
+    id.to_string()
+}
+
+/// A worktree item ready to stage.
+struct Evaluated {
+    /// The entry the path will have; `None` stages its removal.
+    new: Option<Flat>,
+    stat: Option<Stat>,
+    size: Option<u64>,
+    /// The blob content to write.
+    content: Vec<u8>,
+}
+
+/// What every evaluation shares.
+struct Context<'a> {
+    opened: &'a Opened,
+    state: &'a gix::index::State,
+    entries: &'a IndexEntries,
+    pipeline: gix::filter::Pipeline<'a>,
+    pipeline_index: gix::worktree::IndexPersistedOrInMemory,
+    attributes: gix::AttributeStack<'a>,
+    budget: u64,
+}
+
+impl<'a> Context<'a> {
+    fn new(
+        opened: &'a Opened,
+        state: &'a gix::index::State,
+        entries: &'a IndexEntries,
+    ) -> Result<Self, GitWriteError> {
+        let repository = opened.repository();
+        let (pipeline, pipeline_index) = repository.filter_pipeline(None).map_err(unreadable)?;
+        let attributes = repository
+            .attributes_only(
+                state,
+                gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping,
+            )
+            .map_err(unreadable)?;
+        Ok(Self {
+            opened,
+            state,
+            entries,
+            pipeline,
+            pipeline_index,
+            attributes,
+            budget: MAX_STAGE_TOTAL_BYTES,
+        })
+    }
+
+    /// Refuse a path whose attributes name a filter driver or a
+    /// working-tree encoding.
+    fn refuse_filters(&mut self, path: &str) -> Result<(), GitWriteError> {
+        let mut outcome = self
+            .attributes
+            .selected_attribute_matches(["filter", "working-tree-encoding"]);
+        let platform = self.attributes.at_path(path, None).map_err(unreadable)?;
+        platform.matching_attributes(&mut outcome);
+        for found in outcome.iter_selected() {
+            if matches!(
+                found.assignment.state,
+                gix::attrs::StateRef::Set | gix::attrs::StateRef::Value(_)
+            ) {
+                return Err(GitWriteError::FilterUnsupported);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `path` is a file, link, or removal that can be staged now.
+    fn evaluate(&mut self, path: &str) -> Result<Evaluated, GitWriteError> {
+        let key = path.as_bytes();
+        let key_str: &BStr = key.as_bstr();
+        // An unmerged path is resolved with a merge tool, not here.
+        for stage in [Stage::Base, Stage::Ours, Stage::Theirs] {
+            if self
+                .state
+                .entry_index_by_path_and_stage(key_str, stage)
+                .is_some()
+            {
+                return Err(GitWriteError::ConflictedIndex);
+            }
+        }
+        let existing = self.entries.entries.get(key);
+        if existing.is_some_and(|flat| flat.mode == Mode::COMMIT) {
+            return Err(GitWriteError::PathRefused);
+        }
+        let root = &self.opened.contained.root;
+        let found = inspect(root, path)?;
+        match found {
+            // A folder where the entry's file was: the file is gone.
+            Found::Absent | Found::Directory if existing.is_some() => Ok(Evaluated {
+                new: None,
+                stat: None,
+                size: None,
+                content: Vec::new(),
+            }),
+            Found::Absent => {
+                if existing.is_some() {
+                    Ok(Evaluated {
+                        new: None,
+                        stat: None,
+                        size: None,
+                        content: Vec::new(),
+                    })
+                } else {
+                    Err(GitWriteError::PathRefused)
+                }
+            }
+            Found::Directory | Found::Special => Err(GitWriteError::PathRefused),
+            Found::Symlink(target) => {
+                if !self.opened.settings.symlinks() {
+                    return Err(GitWriteError::PathRefused);
+                }
+                self.refuse_aliases(path)?;
+                self.take_budget(u64::try_from(target.len()).unwrap_or(u64::MAX))?;
+                let id = blob_id(self.opened.repository(), &target)?;
+                Ok(Evaluated {
+                    new: Some(Flat {
+                        mode: Mode::SYMLINK,
+                        id,
+                    }),
+                    stat: stat_of_link(root, path),
+                    size: Some(u64::try_from(target.len()).unwrap_or(u64::MAX)),
+                    content: target,
+                })
+            }
+            Found::File {
+                bytes,
+                metadata,
+                stat,
+            } => {
+                self.refuse_aliases(path)?;
+                self.refuse_filters(path)?;
+                let size_before = bytes.len();
+                self.take_budget(u64::try_from(size_before).unwrap_or(u64::MAX))?;
+                let content = self.convert(path, bytes)?;
+                if u64::try_from(content.len()).map_or(true, |size| size > MAX_STAGE_FILE_BYTES) {
+                    return Err(GitWriteError::TooLarge);
+                }
+                let id = blob_id(self.opened.repository(), &content)?;
+                let mode = self.file_mode(&metadata, existing);
+                Ok(Evaluated {
+                    new: Some(Flat { mode, id }),
+                    stat,
+                    size: Some(u64::try_from(content.len()).unwrap_or(u64::MAX)),
+                    content,
+                })
+            }
+        }
+    }
+
+    fn take_budget(&mut self, size: u64) -> Result<(), GitWriteError> {
+        self.budget = self
+            .budget
+            .checked_sub(size)
+            .ok_or(GitWriteError::TooLarge)?;
+        Ok(())
+    }
+
+    /// The bytes Git stores for a worktree file: line endings and `ident`
+    /// converted as the attributes and the five settings say. No driver runs.
+    fn convert(&mut self, path: &str, bytes: Vec<u8>) -> Result<Vec<u8>, GitWriteError> {
+        use gix::filter::plumbing::pipeline::convert::ToGitOutcome;
+        let converted = {
+            let outcome = self
+                .pipeline
+                .convert_to_git(&bytes[..], Path::new(path), &self.pipeline_index)
+                .map_err(unreadable)?;
+            match outcome {
+                ToGitOutcome::Unchanged(_) => None,
+                ToGitOutcome::Buffer(buffer) => Some(buffer.to_vec()),
+                // Only an external driver makes a process; none is known.
+                ToGitOutcome::Process(_) => return Err(GitWriteError::FilterUnsupported),
+            }
+        };
+        Ok(converted.unwrap_or(bytes))
+    }
+
+    /// The mode a regular file gets. Without `core.filemode` the executable
+    /// bit is not read from the file, and an entry keeps the mode it had.
+    fn file_mode(&self, metadata: &fs::Metadata, existing: Option<&Flat>) -> Mode {
+        if self.opened.settings.filemode() {
+            return if is_executable(metadata) {
+                Mode::FILE_EXECUTABLE
+            } else {
+                Mode::FILE
+            };
+        }
+        match existing {
+            Some(flat) if flat.mode == Mode::FILE_EXECUTABLE => Mode::FILE_EXECUTABLE,
+            _ => Mode::FILE,
+        }
+    }
+
+    /// Refuse a path that would put an entry and a directory with one name in
+    /// the index, or that differs only by case from an entry when the
+    /// filesystem ignores case.
+    fn refuse_aliases(&self, path: &str) -> Result<(), GitWriteError> {
+        let mut prefix = String::new();
+        let mut parts = path.split('/').peekable();
+        while let Some(part) = parts.next() {
+            if parts.peek().is_none() {
+                break;
+            }
+            prefix.push_str(part);
+            if self
+                .state
+                .entry_by_path(prefix.as_bytes().as_bstr())
+                .is_some()
+            {
+                return Err(GitWriteError::PathRefused);
+            }
+            prefix.push('/');
+        }
+        let below = format!("{path}/");
+        if self
+            .state
+            .prefixed_entries(below.as_bytes().as_bstr())
+            .is_some_and(|entries| !entries.is_empty())
+        {
+            return Err(GitWriteError::PathRefused);
+        }
+        if self.opened.settings.ignorecase() {
+            let same = |other: &BStr| {
+                other.as_bytes() != path.as_bytes()
+                    && other.as_bytes().eq_ignore_ascii_case(path.as_bytes())
+            };
+            if self
+                .state
+                .entries()
+                .iter()
+                .any(|entry| same(entry.path(self.state)))
+            {
+                return Err(GitWriteError::PathRefused);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_executable(metadata: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o100 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
+/// The id of a blob, computed without writing it.
+fn blob_id(repository: &gix::Repository, bytes: &[u8]) -> Result<ObjectId, GitWriteError> {
+    gix::objs::compute_hash(repository.object_hash(), gix::objs::Kind::Blob, bytes)
+        .map_err(unreadable)
+}
+
+/// What the worktree has at a path.
+enum Found {
+    Absent,
+    Directory,
+    Special,
+    Symlink(Vec<u8>),
+    File {
+        bytes: Vec<u8>,
+        metadata: fs::Metadata,
+        stat: Option<Stat>,
+    },
+}
+
+/// Look at `path` below `root` without following a link, at any component.
+fn inspect(root: &Path, path: &str) -> Result<Found, GitWriteError> {
+    let mut current = root.to_path_buf();
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        current.push(part);
+        let last = parts.peek().is_none();
+        let metadata = match fs::symlink_metadata(&current) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Found::Absent);
+            }
+            Err(_) => return Err(GitWriteError::Unreadable),
+        };
+        let kind = metadata.file_type();
+        if !last {
+            if kind.is_symlink() {
+                return Err(GitWriteError::PathRefused);
+            }
+            if !kind.is_dir() {
+                // A file where a folder was: nothing is at the path.
+                return Ok(Found::Absent);
+            }
+            continue;
+        }
+        if kind.is_symlink() {
+            let target = fs::read_link(&current).map_err(unreadable)?;
+            return Ok(Found::Symlink(link_bytes(&target)?));
+        }
+        if kind.is_dir() {
+            return Ok(Found::Directory);
+        }
+        if !kind.is_file() {
+            return Ok(Found::Special);
+        }
+        return read_file(&current).map(|(bytes, metadata, stat)| Found::File {
+            bytes,
+            metadata,
+            stat,
+        });
+    }
+    Err(GitWriteError::InvalidArgument)
+}
+
+/// Read a regular file of at most [`MAX_STAGE_FILE_BYTES`], opened without
+/// following a link and checked on the open handle.
+fn read_file(path: &Path) -> Result<(Vec<u8>, fs::Metadata, Option<Stat>), GitWriteError> {
+    let file = open_unfollowed(path).map_err(|_| GitWriteError::PathRefused)?;
+    let metadata = file.metadata().map_err(unreadable)?;
+    if !metadata.is_file() {
+        return Err(GitWriteError::PathRefused);
+    }
+    if metadata.len() > MAX_STAGE_FILE_BYTES {
+        return Err(GitWriteError::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    (&file)
+        .take(MAX_STAGE_FILE_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
+    if u64::try_from(bytes.len()).map_or(true, |size| size > MAX_STAGE_FILE_BYTES) {
+        return Err(GitWriteError::TooLarge);
+    }
+    let stat = gix::index::fs::Metadata::from_file(&file)
+        .ok()
+        .and_then(|metadata| Stat::from_fs(&metadata).ok());
+    Ok((bytes, metadata, stat))
+}
+
+/// The bytes a link target is stored as: `/` separators and no conversion.
+fn link_bytes(target: &Path) -> Result<Vec<u8>, GitWriteError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Ok(target.as_os_str().as_bytes().to_vec())
+    }
+    #[cfg(not(unix))]
+    {
+        let text = target.to_str().ok_or(GitWriteError::PathRefused)?;
+        Ok(text.replace('\\', "/").into_bytes())
+    }
+}
+
+fn stat_of_link(root: &Path, path: &str) -> Option<Stat> {
+    let metadata = gix::index::fs::Metadata::from_path_no_follow(&root.join(path)).ok()?;
+    Stat::from_fs(&metadata).ok()
+}
+
+fn stage_change(index: Option<&EntryState>, new: Option<&EntryState>) -> StageChange {
+    match (index, new) {
+        (_, None) => StageChange::Removed,
+        (None, Some(_)) => StageChange::Added,
+        (Some(old), Some(new)) if old == new => StageChange::Unchanged,
+        (Some(_), Some(_)) => StageChange::Modified,
+    }
+}
+
+fn expectation_of(
+    path: &str,
+    evaluated: &Evaluated,
+    index: Option<EntryState>,
+) -> StageExpectation {
+    StageExpectation {
+        path: path.to_owned(),
+        new: evaluated.new.as_ref().map(tree::state_of),
+        index,
+    }
+}
+
+/// Read what staging `paths` depends on.
+pub(super) fn prepare_stage(opened: &Opened, paths: &[String]) -> Result<Prepared, GitWriteError> {
+    let loaded = load_index(opened)?;
+    let entries = tree::index_entries(&loaded.file);
+    let mut context = Context::new(opened, &loaded.file, &entries)?;
+    let mut expectations = Vec::new();
+    let mut reviews = Vec::new();
+    for path in paths {
+        let evaluated = context.evaluate(path)?;
+        let index = entry_state(&entries, path);
+        let expectation = expectation_of(path, &evaluated, index);
+        reviews.push(StageReview {
+            path: path.clone(),
+            change: stage_change(expectation.index.as_ref(), expectation.new.as_ref()),
+            size: evaluated.size,
+        });
+        expectations.push(expectation);
+    }
+    Ok(Prepared {
+        expectations: Expectations::Stage {
+            paths: expectations,
+        },
+        review: Review::Stage { paths: reviews },
+    })
+}
+
+/// One change to make to the index.
+enum Update {
+    Remove(Vec<u8>),
+    Set {
+        path: Vec<u8>,
+        id: ObjectId,
+        mode: Mode,
+        stat: Stat,
+    },
+}
+
+/// Apply updates to the in-memory index.
+fn update_index(file: &mut gix::index::File, updates: Vec<Update>) {
+    let removed: Vec<Vec<u8>> = updates
+        .iter()
+        .filter_map(|update| match update {
+            Update::Remove(path) => Some(path.clone()),
+            Update::Set { .. } => None,
+        })
+        .collect();
+    if !removed.is_empty() {
+        file.remove_entries(|_, path, entry| {
+            entry.stage() == Stage::Unconflicted
+                && removed
+                    .iter()
+                    .any(|gone| gone.as_slice() == path.as_bytes())
+        });
+    }
+    let mut pushed = false;
+    for update in updates {
+        let Update::Set {
+            path,
+            id,
+            mode,
+            stat,
+        } = update
+        else {
+            continue;
+        };
+        let cleared = Flags::SKIP_WORKTREE | Flags::INTENT_TO_ADD | Flags::ASSUME_VALID;
+        if let Some(entry) = file.entry_mut_by_path_and_stage(path.as_bstr(), Stage::Unconflicted) {
+            entry.id = id;
+            entry.mode = mode;
+            entry.stat = stat;
+            entry.flags.remove(cleared);
+        } else {
+            file.dangerously_push_entry(stat, id, Flags::empty(), mode, path.as_bstr());
+            pushed = true;
+        }
+    }
+    if pushed {
+        file.sort_entries();
+    }
+}
+
+fn index_tree_of(
+    opened: &Opened,
+    file: &gix::index::File,
+) -> Result<Option<String>, GitWriteError> {
+    let entries = tree::index_entries(file);
+    if entries.conflicted {
+        return Ok(None);
+    }
+    tree::root_tree(opened.repository(), &entries.entries, false).map(|id| Some(hex(id)))
+}
+
+/// Stage `paths` if they still match `expected`.
+pub(super) fn apply_stage(
+    opened: &Opened,
+    paths: &[String],
+    expected: &[StageExpectation],
+) -> Result<Applied, GitWriteError> {
+    if paths.len() != expected.len() {
+        return Err(GitWriteError::Changed);
+    }
+    let mut loaded = load_index(opened)?;
+    let entries = tree::index_entries(&loaded.file);
+    let mut updates = Vec::new();
+    {
+        let mut context = Context::new(opened, &loaded.file, &entries)?;
+        for (path, expectation) in paths.iter().zip(expected) {
+            let evaluated = context.evaluate(path)?;
+            let index = entry_state(&entries, path);
+            if expectation_of(path, &evaluated, index) != *expectation {
+                return Err(GitWriteError::Changed);
+            }
+            match &evaluated.new {
+                None => updates.push(Update::Remove(path.as_bytes().to_vec())),
+                Some(flat) => {
+                    let written = opened
+                        .repository()
+                        .write_blob(&evaluated.content)
+                        .map_err(unreadable)?
+                        .detach();
+                    if written != flat.id {
+                        return Err(GitWriteError::Changed);
+                    }
+                    updates.push(Update::Set {
+                        path: path.as_bytes().to_vec(),
+                        id: flat.id,
+                        mode: flat.mode,
+                        stat: evaluated.stat.unwrap_or_default(),
+                    });
+                }
+            }
+        }
+    }
+    update_index(&mut loaded.file, updates);
+    let index_tree = index_tree_of(opened, &loaded.file)?;
+    write_index(loaded)?;
+    Ok(Applied::Index { index_tree })
+}
+
+/// The tree of `HEAD`'s commit; `None` when `HEAD` is unborn.
+pub(super) fn head_tree(repository: &gix::Repository) -> Result<Option<ObjectId>, GitWriteError> {
+    match repository.head_commit() {
+        Ok(commit) => commit
+            .tree_id()
+            .map(|id| Some(id.detach()))
+            .map_err(unreadable),
+        Err(_) => match repository.head() {
+            Ok(head) if head.is_unborn() => Ok(None),
+            _ => Err(GitWriteError::Unreadable),
+        },
+    }
+}
+
+/// What unstaging one path finds.
+struct Unstaged {
+    index: Option<EntryState>,
+    head: Option<Flat>,
+}
+
+fn find_unstaged(
+    opened: &Opened,
+    state: &gix::index::State,
+    entries: &IndexEntries,
+    head: Option<&gix::Tree<'_>>,
+    path: &str,
+) -> Result<Unstaged, GitWriteError> {
+    let key = path.as_bytes();
+    for stage in [Stage::Base, Stage::Ours, Stage::Theirs] {
+        if state
+            .entry_index_by_path_and_stage(key.as_bstr(), stage)
+            .is_some()
+        {
+            return Err(GitWriteError::ConflictedIndex);
+        }
+    }
+    let index = entries.entries.get(key);
+    let head = match head {
+        None => None,
+        Some(tree) => tree
+            .lookup_entry(path.split('/').map(str::as_bytes))
+            .map_err(unreadable)?,
+    };
+    let head = match head {
+        None => None,
+        Some(entry) => match tree::mode_of(entry.mode().kind()) {
+            None => return Err(GitWriteError::PathRefused),
+            Some(mode) => Some(Flat {
+                mode,
+                id: entry.object_id(),
+            }),
+        },
+    };
+    let _ = opened;
+    if index.is_none() && head.is_none() {
+        return Err(GitWriteError::PathRefused);
+    }
+    if index.is_some_and(|flat| flat.mode == Mode::COMMIT)
+        || head.as_ref().is_some_and(|flat| flat.mode == Mode::COMMIT)
+    {
+        return Err(GitWriteError::PathRefused);
+    }
+    Ok(Unstaged {
+        index: index.map(tree::state_of),
+        head,
+    })
+}
+
+fn head_root<'a>(repository: &'a gix::Repository) -> Result<Option<gix::Tree<'a>>, GitWriteError> {
+    match head_tree(repository)? {
+        None => Ok(None),
+        Some(id) => repository
+            .find_object(id)
+            .and_then(|object| object.try_into_tree())
+            .map(Some)
+            .map_err(unreadable),
+    }
+}
+
+/// Read what unstaging `paths` depends on.
+pub(super) fn prepare_unstage(
+    opened: &Opened,
+    paths: &[String],
+) -> Result<Prepared, GitWriteError> {
+    let loaded = load_index(opened)?;
+    let entries = tree::index_entries(&loaded.file);
+    let root = head_root(opened.repository())?;
+    let mut expectations = Vec::new();
+    for path in paths {
+        let found = find_unstaged(opened, &loaded.file, &entries, root.as_ref(), path)?;
+        expectations.push(UnstageExpectation {
+            path: path.clone(),
+            index: found.index,
+            head: found.head.as_ref().map(tree::state_of),
+        });
+    }
+    Ok(Prepared {
+        expectations: Expectations::Unstage {
+            paths: expectations,
+        },
+        review: Review::Unstage {
+            paths: paths.to_vec(),
+        },
+    })
+}
+
+/// Reset `paths` to `HEAD` if they still match `expected`.
+pub(super) fn apply_unstage(
+    opened: &Opened,
+    paths: &[String],
+    expected: &[UnstageExpectation],
+) -> Result<Applied, GitWriteError> {
+    if paths.len() != expected.len() {
+        return Err(GitWriteError::Changed);
+    }
+    let mut loaded = load_index(opened)?;
+    let entries = tree::index_entries(&loaded.file);
+    let root = head_root(opened.repository())?;
+    let mut updates = Vec::new();
+    for (path, expectation) in paths.iter().zip(expected) {
+        let found = find_unstaged(opened, &loaded.file, &entries, root.as_ref(), path)?;
+        let now = UnstageExpectation {
+            path: path.clone(),
+            index: found.index,
+            head: found.head.as_ref().map(tree::state_of),
+        };
+        if now != *expectation {
+            return Err(GitWriteError::Changed);
+        }
+        updates.push(match found.head {
+            None => Update::Remove(path.as_bytes().to_vec()),
+            Some(flat) => Update::Set {
+                path: path.as_bytes().to_vec(),
+                id: flat.id,
+                mode: flat.mode,
+                stat: Stat::default(),
+            },
+        });
+    }
+    update_index(&mut loaded.file, updates);
+    let index_tree = index_tree_of(opened, &loaded.file)?;
+    write_index(loaded)?;
+    Ok(Applied::Index { index_tree })
+}
