@@ -381,10 +381,26 @@ mod tests {
         std::fs::create_dir_all(&git_dir).expect("git folder");
         let shell = std::fs::canonicalize("/bin/sh").expect("shell");
         let folders = [git_dir.clone()];
+        // Both folders are bound to their identities, as `dispatch` does.
+        let identity = |path: &Path| {
+            omgcode_platform::directory_identity(&std::fs::File::open(path).expect("folder"))
+                .expect("identity")
+        };
+        let checked = [
+            CheckedFolder {
+                path: workspace.clone(),
+                identity: identity(&workspace),
+            },
+            CheckedFolder {
+                path: git_dir.clone(),
+                identity: identity(&git_dir),
+            },
+        ];
         let write = Setup {
             program: &shell,
             workspace: &workspace,
             writable: &folders,
+            checked: &checked,
         };
         let confinement = confinement(&write).expect("confinement");
         let script = "if echo x > \"$0/worktree-file\" 2>/dev/null; then exit 3; fi; \
