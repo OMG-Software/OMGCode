@@ -364,8 +364,12 @@ Changes are recorded here before a release version is assigned.
   `gh` (ADR-0138). On Windows it finds the installer's `Program Files\GitHub
   CLI` and any `PATH` folder that holds `gh.exe`; on Linux, `/usr/bin`,
   `/usr/local/bin`, and a `gh` on `PATH`. A folder named `shims`, such as
-  Scoop's or asdf's, is skipped. The one root and `PATH` entry is the folder
-  that holds `gh`. Each proposal sets `GH_PROMPT_DISABLED=1` and
+  Scoop's or asdf's, is skipped. The detector adds one root and `PATH` entry:
+  the folder that holds `gh`, or on Linux the folder of the file that a
+  linked `gh` points to. Like every proposal, it also gets the system roots,
+  `System32` on Windows and `/usr` on Linux, so a `gh` in `/usr/bin` adds no
+  root of its own. A link to a file of another name, or into a `shims`
+  folder, is not proposed. Each proposal sets `GH_PROMPT_DISABLED=1` and
   `GH_NO_UPDATE_NOTIFIER=1`, records no token, and is marked not qualified,
   since no confined run was made with it. Model runs have no network, so
   commands that call GitHub, such as `gh pr view`, fail; a new note says so.

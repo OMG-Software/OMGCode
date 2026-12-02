@@ -26,25 +26,32 @@ generated list.
    `/usr/local/bin`, and the real folder of a `gh` on the operator's `PATH`.
    A folder named `shims`, such as Scoop's or asdf's, is skipped on both: its
    `gh` only starts a program elsewhere, which the profile would not hold.
-3. **One root.** `gh` is one self-contained program that needs nothing beside
-   it, so the folder that holds it is both the only root and the only `PATH`
-   entry the detector adds. On Linux a `gh` in `/usr/bin` or `/usr/local/bin`
-   is already inside the system part, so it adds no root of its own.
-4. **No version.** Nothing is run, so there is no `gh --version` probe, and no
+3. **One root beside the system part.** `gh` is one self-contained program
+   that needs nothing beside it, so the folder that holds it is both the only
+   root and the only `PATH` entry the detector adds. Every proposal also gets
+   the system part of ADR-0103, `System32` on Windows and `/usr` on Linux, so
+   a `gh` in `/usr/bin` or `/usr/local/bin` adds no root of its own.
+4. **A linked `gh` is followed on Linux.** The runner resolves the program
+   before it checks that its folder lies in a root, so a `gh` in a standard
+   folder that is a link, such as `/usr/local/bin/gh` to `/opt/gh/bin/gh`, is
+   proposed at its target's folder, as a `gh` on `PATH` already is. A link
+   to a file of another name, or into a `shims` folder, is not proposed: the
+   target's folder would hold no `gh` that the profile can start.
+5. **No version.** Nothing is run, so there is no `gh --version` probe, and no
    installer writes a version file that discovery could read.
-5. **Two variables.** Each proposal sets `GH_PROMPT_DISABLED=1`, because a
+6. **Two variables.** Each proposal sets `GH_PROMPT_DISABLED=1`, because a
    confined run has no terminal to answer a prompt, and
    `GH_NO_UPDATE_NOTIFIER=1`, because the daily update check is a request to
    GitHub that an offline run cannot make. `gh help environment` documents both
    as taking any value.
-6. **No token.** The profile records no `GH_TOKEN` or `GITHUB_TOKEN`, and
+7. **No token.** The profile records no `GH_TOKEN` or `GITHUB_TOKEN`, and
    discovery reads none of `gh`'s own configuration or sign-in. A profile
    holds setup values, never a secret.
-7. **A new note, `GithubOffline`,** says that runs are offline unless the
+8. **A new note, `GithubOffline`,** says that runs are offline unless the
    trusted CLI passes `--network`, that model runs never are, that commands
    that call GitHub, such as `gh pr view`, therefore fail, and that the profile
    records no GitHub token.
-8. **Not qualified.** No confined acceptance run was made with `gh`, so every
+9. **Not qualified.** No confined acceptance run was made with `gh`, so every
    proposal also carries the existing `NotQualified` note.
 
 ## Alternatives considered
@@ -77,8 +84,9 @@ generated list.
 - `gh` in a confined run is unverified. Discovery was tested on fixture trees
   for both layouts, and run once on a Windows computer with GitHub CLI 2.92.0
   installed by its MSI, whose folder is also on `PATH`. It proposed one `gh`,
-  with no version, rooted at `C:\Program Files\GitHub CLI` with that folder on
-  `PATH`, and the proposal met core's shape rules.
+  with no version, whose own root and `PATH` entry was `C:\Program Files\GitHub
+  CLI` beside the system part, and the proposal met core's shape rules. A
+  linked `gh` was tested on Linux fixture trees only.
 
 ## References
 

@@ -922,6 +922,50 @@ fn a_linux_path_gh_roots_only_its_own_folder_and_skips_shims() {
     assert_eq!(gh.path_entries()[0], tree.path("opt/gh/bin"));
 }
 
+/// The runner resolves the program before it checks its folder against the
+/// roots, so a linked `gh` in a standard folder is rooted at its target.
+#[cfg(unix)]
+#[test]
+fn a_linked_gh_in_a_standard_folder_roots_its_target_folder() {
+    let tree = Tree::new();
+    let host = tree.linux();
+    tree.file("opt/gh/bin/gh");
+    tree.dir("usr/local/bin");
+    std::os::unix::fs::symlink(tree.path("opt/gh/bin/gh"), tree.path("usr/local/bin/gh"))
+        .expect("link");
+    let proposals = discover(&host);
+    assert_eq!(of_family(&proposals, ToolchainFamily::GithubCli), ["gh"]);
+    let gh = named(&proposals, "gh");
+    assert_eq!(
+        gh.read_only_roots(),
+        [tree.path("opt/gh/bin"), tree.path("usr")]
+    );
+    assert_eq!(gh.path_entries()[0], tree.path("opt/gh/bin"));
+}
+
+/// A link into a `shims` folder, or to a file of another name, leaves no
+/// folder whose own `gh` the profile could start.
+#[cfg(unix)]
+#[test]
+fn a_linked_gh_whose_target_is_a_shim_or_another_name_is_not_proposed() {
+    let tree = Tree::new();
+    let host = tree.linux();
+    tree.file("home/operator/.asdf/shims/gh");
+    tree.file("opt/gh/bin/gh-2.40");
+    tree.dir("usr/local/bin");
+    std::os::unix::fs::symlink(
+        tree.path("home/operator/.asdf/shims/gh"),
+        tree.path("usr/bin/gh"),
+    )
+    .expect("link");
+    std::os::unix::fs::symlink(
+        tree.path("opt/gh/bin/gh-2.40"),
+        tree.path("usr/local/bin/gh"),
+    )
+    .expect("link");
+    assert!(of_family(&discover(&host), ToolchainFamily::GithubCli).is_empty());
+}
+
 #[test]
 fn a_gh_that_is_not_a_file_is_not_proposed() {
     let tree = Tree::new();

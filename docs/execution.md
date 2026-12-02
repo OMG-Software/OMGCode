@@ -1344,10 +1344,12 @@ nothing. Adding proposals with a workspace chosen also assigns them to it
   only `cmd` on `PATH` on Windows, sets `GIT_TERMINAL_PROMPT=0` so Git does not
   prompt for a credential on a terminal (it does not turn off a credential
   helper or askpass program that Git is configured with), and is not qualified:
-  no confined acceptance run was made with it. The GitHub CLI (ADR-0138) roots
-  only the folder that holds `gh`, skips a `shims` folder, sets
-  `GH_PROMPT_DISABLED=1` and `GH_NO_UPDATE_NOTIFIER=1`, records no token, and is
-  not qualified. Model runs have no network, so its commands that call GitHub,
+  no confined acceptance run was made with it. The GitHub CLI (ADR-0138) adds
+  one root and `PATH` entry beside the system part: the folder that holds
+  `gh`, or on Linux the folder of a linked `gh`'s target, so a `gh` in
+  `/usr/bin` adds none. It skips a `shims` folder and a link to a file of
+  another name, sets `GH_PROMPT_DISABLED=1` and `GH_NO_UPDATE_NOTIFIER=1`,
+  records no token, and is not qualified. Model runs have no network, so its commands that call GitHub,
   such as `gh pr view`, fail.
 - **Inputs:** the standard install folders, the operator's `PATH`,
   `JAVA_HOME`, `GOROOT`, and `RUSTUP_HOME`, and small files the installers
