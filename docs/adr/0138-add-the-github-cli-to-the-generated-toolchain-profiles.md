@@ -33,11 +33,14 @@ generated list.
    root and the only `PATH` entry the detector adds. Every proposal also gets
    the system part of ADR-0103, `System32` on Windows and `/usr` on Linux, so
    a `gh` in `/usr/bin` or `/usr/local/bin` adds no root of its own.
-4. **A linked `gh` is followed on Linux.** The runner resolves the program
-   before it checks that its folder lies in a root, so every `gh` found on
-   Linux, in a standard folder or on `PATH`, is proposed at the folder of the
-   file it resolves to: `/usr/local/bin/gh` linked to `/opt/gh/bin/gh` gives
-   `/opt/gh/bin`. A link to a file of another name, or into a `shims`
+4. **A linked `gh` is followed.** The runner resolves the program before it
+   checks that its folder lies in a root, on both platforms, so every `gh`
+   found on Linux, in a standard folder or on `PATH`, is proposed at the
+   folder of the file it resolves to: `/usr/local/bin/gh` linked to
+   `/opt/gh/bin/gh` gives `/opt/gh/bin`. On Windows only a `gh.exe` that is
+   a symbolic link, such as one in winget's `Links` folder, is resolved, to
+   its drive-letter form; other Windows folders are kept as found, as every
+   detector keeps them. A link to a file of another name, or into a `shims`
    folder, is not proposed: the target's folder would hold no `gh` that the
    profile can start.
 5. **No version.** Nothing is run, so there is no `gh --version` probe, and no
@@ -89,7 +92,9 @@ generated list.
   installed by its MSI, whose folder is also on `PATH`. It proposed one `gh`,
   with no version, whose own root and `PATH` entry was `C:\Program Files\GitHub
   CLI` beside the system part, and the proposal met core's shape rules. A
-  linked `gh` was tested on Linux fixture trees only.
+  linked `gh` was tested on fixture trees only: Linux layouts, and a Windows
+  layout with a Unix link, since the Windows test computer could not create
+  a symbolic link.
 
 ## References
 

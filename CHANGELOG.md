@@ -365,8 +365,8 @@ Changes are recorded here before a release version is assigned.
   CLI` and any `PATH` folder that holds `gh.exe`; on Linux, `/usr/bin`,
   `/usr/local/bin`, and a `gh` on `PATH`. A folder named `shims`, such as
   Scoop's or asdf's, is skipped, even when its `gh` is a link. The detector
-  adds one root and `PATH` entry: the folder that holds `gh`, or on Linux the
-  folder of the file that a linked `gh` points to. Windows folders are
+  adds one root and `PATH` entry: the folder that holds `gh`, or the folder
+  of the file that a linked `gh` points to. Windows folders are
   compared ignoring case, so one installation gives one proposal. Like every
   proposal, it also gets the system roots,
   `System32` on Windows and `/usr` on Linux, so a `gh` in `/usr/bin` adds no

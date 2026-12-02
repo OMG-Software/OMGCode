@@ -1346,7 +1346,7 @@ nothing. Adding proposals with a workspace chosen also assigns them to it
   helper or askpass program that Git is configured with), and is not qualified:
   no confined acceptance run was made with it. The GitHub CLI (ADR-0138) adds
   one root and `PATH` entry beside the system part: the folder that holds
-  `gh`, or on Linux the folder of a linked `gh`'s target, so a `gh` in
+  `gh`, or the folder of a linked `gh`'s target, so a `gh` in
   `/usr/bin` adds none. It skips a `shims` folder before following any link,
   and a link to a file of another name, compares Windows folders ignoring
   case, sets `GH_PROMPT_DISABLED=1` and `GH_NO_UPDATE_NOTIFIER=1`, records no

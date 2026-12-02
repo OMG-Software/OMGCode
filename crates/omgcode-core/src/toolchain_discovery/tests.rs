@@ -905,6 +905,34 @@ fn a_windows_path_entry_in_another_case_is_the_same_gh() {
     assert_eq!(named(&proposals, "gh").read_only_roots()[0], installed);
 }
 
+/// A linked `gh.exe`, such as one in winget's `Links` folder, is rooted at
+/// its target's folder, which the runner checks once it has resolved the
+/// program. Detectors read the host's platform, so a Unix build runs this
+/// with a Unix link; a Windows build needs the symbolic link privilege.
+#[test]
+fn a_windows_linked_gh_roots_its_target_folder() {
+    let tree = Tree::new();
+    let target = tree.file("Tools/gh/bin/gh.exe");
+    let links = tree.dir("Tools/links");
+    #[cfg(unix)]
+    let linked = std::os::unix::fs::symlink(&target, links.join("gh.exe"));
+    #[cfg(windows)]
+    let linked = std::os::windows::fs::symlink_file(&target, links.join("gh.exe"));
+    if let Err(error) = linked {
+        eprintln!("SKIPPED link assertions: this host cannot create a symlink: {error}");
+        return;
+    }
+    let proposals = discover(&tree.windows().with_search_path(vec![links]));
+    assert_eq!(of_family(&proposals, ToolchainFamily::GithubCli), ["gh"]);
+    let gh = named(&proposals, "gh");
+    let resolved = crate::run::native_form(
+        fs::canonicalize(tree.path("Tools/gh/bin")).expect("resolved folder"),
+    )
+    .expect("drive-letter form");
+    assert_eq!(gh.read_only_roots()[0], resolved);
+    assert_eq!(gh.path_entries()[0], resolved);
+}
+
 /// Linux resolves a `gh` before rooting its folder, with `canonicalize`,
 /// which gives a Windows host verbatim paths, so this runs on Unix hosts only.
 #[cfg(unix)]
