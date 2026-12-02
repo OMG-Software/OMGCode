@@ -559,8 +559,10 @@ fn cut(text: &str, limit: usize) -> String {
 }
 
 /// Replace control and bidirectional characters with U+FFFD; keep `\n` and
-/// `\t` when `keep_layout` is set.
-pub(super) fn clean(text: &str, keep_layout: bool) -> String {
+/// `\t` when `keep_layout` is set. The worker cleans review path names with
+/// it before cutting them, so this check never grows an honest name past its
+/// limit.
+pub(crate) fn clean(text: &str, keep_layout: bool) -> String {
     text.chars()
         .map(|character| {
             let layout = keep_layout && (character == '\n' || character == '\t');

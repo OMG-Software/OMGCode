@@ -226,6 +226,15 @@ impl<'a> Context<'a> {
         if existing.is_some_and(|flat| flat.mode == Mode::COMMIT) {
             return Err(GitWriteError::PathRefused);
         }
+        // A path outside a sparse checkout has no file on disk by design;
+        // staging it would record its deletion. Git's own `add` refuses it.
+        if self
+            .state
+            .entry_by_path(key_str)
+            .is_some_and(|entry| entry.flags.contains(Flags::SKIP_WORKTREE))
+        {
+            return Err(GitWriteError::PathRefused);
+        }
         let root = &self.opened.contained.root;
         let found = inspect(root, path, self.budget)?;
         match found {
@@ -382,10 +391,7 @@ impl<'a> Context<'a> {
             return Err(GitWriteError::PathRefused);
         }
         if self.opened.settings.ignorecase() {
-            let same = |other: &BStr| {
-                other.as_bytes() != path.as_bytes()
-                    && other.as_bytes().eq_ignore_ascii_case(path.as_bytes())
-            };
+            let same = |other: &BStr| case_alias(other.as_bytes(), path.as_bytes());
             if self
                 .state
                 .entries()
@@ -407,6 +413,17 @@ impl<'a> Context<'a> {
         self.checked.push(path.to_owned());
         Ok(())
     }
+}
+
+/// Whether two index paths name one file or folder only on a filesystem that
+/// ignores case: the first component where they differ differs only by ASCII
+/// case. `Docs/a.md` and `docs/b.md` alias in their folder, `a.md` and `A.md`
+/// in their name, and `docs` and `Docs/a.md` as a file and a folder.
+fn case_alias(one: &[u8], other: &[u8]) -> bool {
+    one.split(|byte| *byte == b'/')
+        .zip(other.split(|byte| *byte == b'/'))
+        .find(|(left, right)| left != right)
+        .is_some_and(|(left, right)| left.eq_ignore_ascii_case(right))
 }
 
 fn is_executable(metadata: &fs::Metadata) -> bool {
@@ -629,8 +646,11 @@ enum Update {
     },
 }
 
-/// Apply updates to the in-memory index.
-fn update_index(file: &mut gix::index::File, updates: Vec<Update>) {
+/// Apply updates to the in-memory index. A stage clears an updated entry's
+/// skip-worktree, intent-to-add, and assume-valid flags, as `git add` does;
+/// an unstage keeps skip-worktree and assume-valid, which say how the
+/// working tree is checked out rather than what is staged.
+fn update_index(file: &mut gix::index::File, updates: Vec<Update>, unstage: bool) {
     let removed: Vec<Vec<u8>> = updates
         .iter()
         .filter_map(|update| match update {
@@ -660,7 +680,11 @@ fn update_index(file: &mut gix::index::File, updates: Vec<Update>) {
         else {
             continue;
         };
-        let cleared = Flags::SKIP_WORKTREE | Flags::INTENT_TO_ADD | Flags::ASSUME_VALID;
+        let cleared = if unstage {
+            Flags::INTENT_TO_ADD
+        } else {
+            Flags::SKIP_WORKTREE | Flags::INTENT_TO_ADD | Flags::ASSUME_VALID
+        };
         if let Some(entry) = file.entry_mut_by_path_and_stage(path.as_bstr(), Stage::Unconflicted) {
             entry.id = id;
             entry.mode = mode;
@@ -735,7 +759,7 @@ pub(super) fn apply_stage(
             }
         }
     }
-    update_index(&mut loaded.file, updates);
+    update_index(&mut loaded.file, updates, false);
     let index_tree = index_tree_of(opened, &loaded.file)?;
     write_index(loaded)?;
     Ok(Applied::Index { index_tree })
@@ -967,7 +991,7 @@ pub(super) fn apply_unstage(
             }
         }
     }
-    update_index(&mut loaded.file, updates);
+    update_index(&mut loaded.file, updates, true);
     let index_tree = index_tree_of(opened, &loaded.file)?;
     write_index(loaded)?;
     Ok(Applied::Index { index_tree })

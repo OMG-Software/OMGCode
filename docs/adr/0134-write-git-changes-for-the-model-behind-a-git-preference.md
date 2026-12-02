@@ -117,7 +117,12 @@ content.
 8. **Revocation and journal.** A write run holds the same settings lease as a
    read (ADR-0133): a settings change stops it, and an apply stopped mid-run
    leaves only what `gix`'s lock and rename discipline leaves, either the old
-   or the new file. Each call is journaled in the model action journal as
+   or the new file. A stop kills the worker, so a lock file it held
+   (`index.lock`, or a `.lock` beside a branch reference) is not removed:
+   every later write then fails with `git_locked`, whose message says that a
+   stopped write may have left the lock and that the operator removes it
+   once no Git process runs. Nothing removes it automatically, because a
+   real Git process may hold it. Each call is journaled in the model action journal as
    `git_write`, with the operation (and branch) as its target and the
    approval digest. An apply that finished is `succeeded` even when the
    settings changed after it; one stopped by a timeout, cancellation, or
@@ -125,7 +130,10 @@ content.
    repository before it retries. An uncertain apply that a timeout, settings
    change, worker stop, or engine failure caused ends the turn with
    `tool_failed`, as other tools' uncertain outcomes do, so no later call of
-   the same model response runs first. One that the operator's cancellation
+   the same model response runs first. A failure before any worker process
+   started, such as a missing delegated cgroup, a sandbox that cannot be
+   built, or a cancellation already set, changed nothing: it is `failed`,
+   under its own code, and the turn continues. One that the operator's cancellation
    stopped keeps the cancellation: the turn is recorded as cancelled, not
    `tool_failed`, and the action is still journaled `uncertain`. After a
    cancellation, check the action journal and the repository. The new commit, index tree, or reference id
@@ -133,6 +141,20 @@ content.
    journal.
 9. **Limits.** The tool schema version rises to 0.12.0 and the schema
    allowance to 14 KiB.
+10. **What the index write keeps.** `gix` writes the index entries, the
+   untracked cache, and the sparse marker, but not the resolve-undo (`REUC`)
+   extension that `git add` records when it resolves a conflict. A stage or
+   unstage therefore drops it, and `git checkout -m <path>` can no longer
+   recreate that conflict. Git keeps the extension through later commits and
+   adds, so refusing an index that has it would block staging long after
+   any resolved merge; the loss is accepted instead. Under `core.ignorecase`
+   (the default on Windows), paths and branch names are compared without
+   ASCII case: a new path whose file or folder name differs only by case
+   from an indexed one is refused, a new branch whose name differs only by
+   case from a loose or packed one, or clashes with one as a file and a
+   folder, is `git_branch_exists`, and a delete must name one stored branch
+   exactly. A branch name component ending in `.` is refused everywhere,
+   because Windows drops the dot.
 
 ## Alternatives considered
 

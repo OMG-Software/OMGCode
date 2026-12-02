@@ -100,6 +100,25 @@ Changes are recorded here before a release version is assigned.
   or folders than the worker reads back is `git_too_large` before anything is
   written. A Git configuration entry that is not a regular file, such as a
   FIFO, is refused before the repository is opened.
+- Version 0.85.0 review fixes (ADR-0134), case, sparse checkouts, and
+  failures. Under `core.ignorecase`, a branch whose name differs only by case
+  from a loose or packed one, or clashes with one as a file and a folder, is
+  `git_branch_exists`, a delete must name one stored branch exactly, and a
+  new path whose folder differs only by case from an indexed one is refused.
+  A branch name component ending in `.` is refused. A path outside a sparse
+  checkout is not staged as deleted, and an unstage keeps the entry's
+  skip-worktree and assume-valid flags. A commit is refused during an
+  unfinished cherry-pick, revert, sequence, rebase, or `git am`, as during a
+  merge. A staged path with control characters near the 512-byte review cut
+  no longer fails every commit prepare, and the host checks that a commit
+  review's parent is the head the approval binds. A failure before the worker
+  starts, such as a missing delegated cgroup, is `failed` and the turn
+  continues, rather than `uncertain`, and a cancellation set before the apply
+  starts is seen before any worker starts. `git_locked` now says that a
+  stopped write may have left the lock behind. A stage or unstage drops the
+  index's resolve-undo data, which `gix` does not write; this is recorded,
+  not refused. `workspace web-host-list` no longer prints the `git`
+  preference, which `workspace permissions` reports.
 - Version 0.84.0: chat offers a read-only `workspace_git_read` tool
   (ADR-0133), and the tool schema version is `0.11.0`. Its `operation` is `status`, `diff`, `log`,
   `show`, or `branches`, with an optional `revision` (at most 256 bytes, not

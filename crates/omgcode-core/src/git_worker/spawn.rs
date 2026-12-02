@@ -64,12 +64,26 @@ pub(super) struct Setup<'a> {
 /// [`GitWorkerError`] for a start that was refused, a deadline, a
 /// cancellation, a resource limit, or a reply that is malformed or too large.
 /// On every error return the tree was observed empty, except
-/// [`GitWorkerError::Failed`] with the unconfirmed-stop reason.
+/// [`GitWorkerError::Failed`] with the unconfirmed-stop reason. A failure
+/// before the worker process exists is [`GitWorkerError::NotStarted`].
 pub(super) fn run(
     setup: &Setup<'_>,
     request: &WireRequest,
     cancel: &AtomicBool,
 ) -> Result<WireReply, GitWorkerError> {
+    let (body, cap, spec, confinement, limits) =
+        plan(setup, request, cancel).map_err(GitWorkerError::not_started)?;
+    let child = spawn_confined_streaming(&spec, &confinement, &limits).map_err(start_error)?;
+    supervise(child, body, cap, request.max_bytes, cancel)
+}
+
+/// The request body, reply cap, process, confinement, and limits for one run,
+/// all prepared before anything starts.
+fn plan(
+    setup: &Setup<'_>,
+    request: &WireRequest,
+    cancel: &AtomicBool,
+) -> Result<(Vec<u8>, usize, ProcessSpec, Confinement, ProcessLimits), GitWorkerError> {
     let max_bytes = request.max_bytes;
     let body = request.encode()?;
     let cap = reply_cap(max_bytes).ok_or(GitWorkerError::Failed("the reply limit is invalid"))?;
@@ -101,7 +115,18 @@ pub(super) fn run(
             max_disk_bytes: None,
         }),
     };
-    let mut child = spawn_confined_streaming(&spec, &confinement, &limits).map_err(start_error)?;
+    Ok((body, cap, spec, confinement, limits))
+}
+
+/// Feed `body` to a started worker, read its reply, and wait for its tree to
+/// end.
+fn supervise(
+    mut child: StreamingChild,
+    body: Vec<u8>,
+    cap: usize,
+    max_bytes: usize,
+    cancel: &AtomicBool,
+) -> Result<WireReply, GitWorkerError> {
     let (Some(mut stdin), Some(stdout)) = (child.take_stdin(), child.take_stdout()) else {
         return Err(abandon(
             child,
@@ -211,7 +236,6 @@ pub(super) fn run(
     WireReply::decode(&bytes, max_bytes)
 }
 
-/// What a start that the runner refused means here.
 /// Stop a worker that cannot be used and wait for its tree to end, as the
 /// stop path does. Returns `error`, or [`GitWorkerError::CleanupUnconfirmed`]
 /// when the tree was not confirmed empty, so the caller keeps its lease.
@@ -227,6 +251,10 @@ fn abandon(child: StreamingChild, error: GitWorkerError) -> GitWorkerError {
     }
 }
 
+/// What a start that the runner refused means here. The runner promises that
+/// nothing was started for every error except a supervision failure after
+/// the start and an unconfirmed cleanup, so the rest are
+/// [`GitWorkerError::NotStarted`].
 fn start_error(error: ProcessError) -> GitWorkerError {
     match error {
         ProcessError::Ungranted(_) => GitWorkerError::NotGranted,
@@ -234,12 +262,13 @@ fn start_error(error: ProcessError) -> GitWorkerError {
         | ProcessError::InvalidLimits(_)
         | ProcessError::Confinement(_)
         | ProcessError::DiskMeasurement(_) => {
-            GitWorkerError::Unavailable("the confined runner cannot start the worker")
+            GitWorkerError::Unavailable("the confined runner cannot start the worker").not_started()
         }
         ProcessError::CleanupUnconfirmed(_) => GitWorkerError::CleanupUnconfirmed,
-        ProcessError::InvalidSpec(_) | ProcessError::Spawn(_) | ProcessError::Supervision(_) => {
-            GitWorkerError::Failed("the worker could not be started")
+        ProcessError::InvalidSpec(_) | ProcessError::Spawn(_) => {
+            GitWorkerError::Failed("the worker could not be started").not_started()
         }
+        ProcessError::Supervision(_) => GitWorkerError::Failed("the worker could not be started"),
     }
 }
 

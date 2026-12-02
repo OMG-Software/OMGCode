@@ -165,7 +165,9 @@ fn watch<T>(
     read: impl FnOnce(&AtomicBool) -> T,
 ) -> (T, bool) {
     let control_path = ControlStore::journal_path(data_root);
-    let stop = AtomicBool::new(false);
+    // A caller that has already cancelled stops the run before it starts:
+    // the watcher thread may not copy the flag before `read` checks `stop`.
+    let stop = AtomicBool::new(caller.load(Ordering::Acquire));
     let done = AtomicBool::new(false);
     let revoked = AtomicBool::new(false);
     let output = thread::scope(|scope| {
@@ -425,6 +427,22 @@ mod tests {
             stop.load(Ordering::SeqCst)
         });
         assert!(stopped);
+        assert!(!revoked);
+    }
+
+    /// A caller that cancelled before the watch began is seen by the read's
+    /// first check, without waiting for the watcher thread, so a worker that
+    /// checks `stop` before it starts never starts.
+    #[test]
+    fn an_earlier_cancellation_is_set_before_the_read_begins() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let (data, _) = store(directory.path());
+        let admitted = ControlStore::open(&data).expect("control").revision();
+        let cancelled = AtomicBool::new(true);
+        let (seen, revoked) = watch_git_read(&data, admitted, &cancelled, |stop| {
+            stop.load(Ordering::SeqCst)
+        });
+        assert!(seen, "the read began without the caller's cancellation");
         assert!(!revoked);
     }
 

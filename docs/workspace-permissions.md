@@ -934,19 +934,28 @@ It changes the repository without a shell and without a `git` process. Its
   `/` separators. Each names a regular file or symbolic link, or a path that
   the index has and the worktree no longer has, which stages its removal. A
   directory, a `.git` or `.OMGCode` component (any case, and the Windows
-  spellings of the same entry), and a submodule entry are refused with
-  `git_path_refused`.
+  spellings of the same entry), a submodule entry, a path outside a sparse
+  checkout (a skip-worktree entry), and, under `core.ignorecase`, a new path
+  whose file or folder name differs only by case from an indexed one are
+  refused with `git_path_refused`. A stage or unstage drops the index's
+  resolve-undo data, which `gix` does not write (ADR-0134).
+  An unstage keeps an entry's skip-worktree and assume-valid flags.
 - `unstage`: 1 to 64 `paths`, each reset to its `HEAD` entry or removed from
   the index when `HEAD` has none. Where `HEAD` has a directory and the index a
   file, the file is replaced by every entry `HEAD` holds beneath the path.
 - `commit`: a `message` of 1 to 4,000 characters, committing the index on the
   current branch, or as the first commit of an unborn branch. A detached `HEAD`
   is refused with `git_detached_head`, an index with nothing to commit with
-  `git_nothing_to_commit`, and a merge in progress (`MERGE_HEAD` in the
+  `git_nothing_to_commit`, and an unfinished merge, cherry-pick, revert,
+  sequence, rebase, or `git am` (`MERGE_HEAD`, `CHERRY_PICK_HEAD`,
+  `REVERT_HEAD`, `sequencer`, `rebase-merge`, or `rebase-apply` in the
   worktree's Git folder) with `git_conflicted_index`.
 - `branch_create`: a `branch` name valid under Git's reference rules (at most
-  200 bytes) and an optional `revision` (at most 256 bytes, `HEAD` by default).
-  An existing branch is refused.
+  200 bytes), with no component ending in `.`, and an optional `revision` (at
+  most 256 bytes, `HEAD` by default). An existing branch is refused, and under
+  `core.ignorecase` so is one whose name differs only by case, or that would
+  be a file and a folder of one name; a delete must then name one stored
+  branch exactly.
 - `branch_delete`: a `branch` that is not checked out or being rebased in any
   worktree and whose tip is reachable from `HEAD`, like `git branch -d`.
 
@@ -1050,17 +1059,22 @@ worker text, path, or revision reaches the model:
 
 `git_changed` says that the repository changed after the call was prepared,
 that nothing changed, and that the model should read the repository again.
+`git_locked` says that a Git lock file is present, that another Git process
+may hold it or a stopped write may have left it, and that the model should not
+retry until the operator has removed a lock left behind. A stopped write is
+killed, so it cannot remove its own lock.
 
 **Journal.** Every call is recorded in the model action journal as `git_write`
 with the target described [above](#model-action-journal) and the approval
 digest. An `apply` that finished is `succeeded`, even when the settings changed
 afterwards. A refusal by the engine, such as `git_changed` or `git_locked`, is
-`failed`. An `apply` that a timeout, a cancellation, a settings change, an
+`failed`, and so is a failure before any worker process started, such as a
+missing delegated cgroup or a cancellation already set; the turn continues. An `apply` that a timeout, a cancellation, a settings change, an
 unconfirmed worker stop, or a failure inside the engine stopped is `uncertain`:
 the change may or may not have happened, the result carries that code with a
 message that tells the model to read the repository with `workspace_git_read`
 before any retry, and a stopped run leaves either the old or the new index or
-reference file. Unless the operator cancelled the turn, it then ends with
+reference file, and may leave its lock file behind. Unless the operator cancelled the turn, it then ends with
 `tool_failed`, so no later call of the same model response runs before the
 model has read the repository. A cancellation keeps its own end: the turn is
 recorded as cancelled while the action stays `uncertain`, so check the action

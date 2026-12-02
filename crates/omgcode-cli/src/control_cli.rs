@@ -794,7 +794,6 @@ pub(crate) fn run(action: WorkspaceCommand, data_root: &Path) -> Result<(), CliE
             print_json(&json!({
                 "workspace_id": workspace_id,
                 "web_fetch": registration.permissions().web_fetch,
-                "git": registration.permissions().git,
                 "web_fetch_hosts": store.web_fetch_hosts(workspace_id),
                 "revision": store.revision(),
             }))

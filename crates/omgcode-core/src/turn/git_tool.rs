@@ -167,7 +167,9 @@ pub(super) fn failure(
     error: &GitWorkerError,
     token_cancelled: bool,
 ) -> ToolExecution {
+    let error = error.reason();
     let code = match error {
+        GitWorkerError::NotStarted(_) => "git_worker_unavailable",
         GitWorkerError::NoProgram
         | GitWorkerError::NotGranted
         | GitWorkerError::Unavailable(_)

@@ -355,3 +355,54 @@ fn an_unset_autocrlf_adds_no_override_and_a_bad_value_is_unreadable() {
     let (_temp, work) = with_worktree_config("[core]\n\tautocrlf = maybe\n", "");
     assert_eq!(open(&work, &work).err(), Some(GitWriteError::Unreadable));
 }
+
+// ---- sparse checkout ---------------------------------------------------
+
+/// Set `flags` on the index entry for `path`, as `git update-index
+/// --skip-worktree` does. An extended flag is written only with `EXTENDED`.
+fn set_entry_flags(work: &Path, path: &str, flags: Flags) {
+    let opened = open(work, work).expect("open");
+    let mut loaded = load_index(&opened).expect("load");
+    let entry = loaded
+        .file
+        .entry_mut_by_path_and_stage(path.into(), gix::index::entry::Stage::Unconflicted)
+        .expect("entry");
+    entry.flags.insert(flags | Flags::EXTENDED);
+    write_index(loaded).expect("write");
+}
+
+fn entry_flags(work: &Path, path: &str) -> Flags {
+    let index = open_repo(work).open_index().expect("index");
+    index.entry_by_path(path.into()).expect("entry").flags
+}
+
+/// A path outside a sparse checkout has no file on disk. Staging it would
+/// record its deletion, so it is refused, as Git's own `add` refuses it.
+#[test]
+fn a_skip_worktree_path_is_not_staged_as_deleted() {
+    let (_temp, work) = with_commit();
+    let head = index_entry(&work, "a.txt").expect("entry");
+    set_entry_flags(&work, "a.txt", Flags::SKIP_WORKTREE);
+    fs::remove_file(work.join("a.txt")).expect("remove");
+    assert_eq!(
+        prepare_in(&work, &stage_request(&["a.txt"])),
+        Err(GitWriteError::PathRefused)
+    );
+    assert_eq!(index_entry(&work, "a.txt"), Some(head));
+}
+
+/// An unstage resets what is staged and keeps how the entry is checked out.
+#[test]
+fn an_unstage_keeps_skip_worktree_and_assume_valid() {
+    let (_temp, work) = with_commit();
+    let head = index_entry(&work, "a.txt").expect("entry");
+    write(&work, "a.txt", b"changed\n");
+    stage(&work, &["a.txt"]);
+    assert_ne!(index_entry(&work, "a.txt"), Some(head));
+    set_entry_flags(&work, "a.txt", Flags::SKIP_WORKTREE | Flags::ASSUME_VALID);
+    run(&work, &unstage_request(&["a.txt"])).expect("unstage");
+    assert_eq!(index_entry(&work, "a.txt"), Some(head));
+    let flags = entry_flags(&work, "a.txt");
+    assert!(flags.contains(Flags::SKIP_WORKTREE), "{flags:?}");
+    assert!(flags.contains(Flags::ASSUME_VALID), "{flags:?}");
+}

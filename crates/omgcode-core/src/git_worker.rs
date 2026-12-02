@@ -65,7 +65,7 @@ use crate::turn::MAX_READ_BYTES;
 
 mod serve;
 mod spawn;
-mod wire;
+pub(crate) mod wire;
 
 pub use serve::serve;
 pub use wire::{GitWorkerErrorKind, MAX_REQUEST_BYTES};
@@ -111,6 +111,29 @@ pub enum GitWorkerError {
         /// A short message, bounded and cleaned by the host.
         message: String,
     },
+    /// No worker process was started, for the reason inside, so a write
+    /// changed nothing. Callers read the reason through [`Self::reason`].
+    #[error("{0}")]
+    NotStarted(Box<GitWorkerError>),
+}
+
+impl GitWorkerError {
+    /// The failure itself, without the [`Self::NotStarted`] wrapper.
+    #[must_use]
+    pub fn reason(&self) -> &Self {
+        match self {
+            Self::NotStarted(reason) => reason.reason(),
+            other => other,
+        }
+    }
+
+    /// Mark a failure that happened before any worker process existed.
+    fn not_started(self) -> Self {
+        match self {
+            Self::NotStarted(_) => self,
+            other => Self::NotStarted(Box::new(other)),
+        }
+    }
 }
 
 /// A workspace's recorded folder and its worker program, taken under the
@@ -334,11 +357,33 @@ enum Action<'a> {
 /// read-only on Linux. On Windows the container's recorded read-write grant on
 /// the workspace folder, which [`GitWorkerScope::capture`] already requires
 /// of every worker, covers them.
+///
+/// Every failure before [`spawn::run`] is [`GitWorkerError::NotStarted`].
 fn dispatch(
     scope: &GitWorkerScope,
     action: &Action<'_>,
     cancel: &AtomicBool,
 ) -> Result<WireReply, GitWorkerError> {
+    let (workspace, wire, writable) =
+        stage_run(scope, action).map_err(GitWorkerError::not_started)?;
+    let setup = spawn::Setup {
+        program: &scope.program,
+        workspace: &workspace,
+        writable: &writable,
+        #[cfg(windows)]
+        container: crate::control::container_name(scope.workspace_id).map_err(|_| {
+            GitWorkerError::Failed("the workspace container name is invalid").not_started()
+        })?,
+    };
+    spawn::run(&setup, &wire, cancel)
+}
+
+/// The workspace folder, the request, and the writable folders for one run,
+/// all read before any worker starts.
+fn stage_run(
+    scope: &GitWorkerScope,
+    action: &Action<'_>,
+) -> Result<(PathBuf, WireRequest, Vec<PathBuf>), GitWorkerError> {
     // The program must still be the file captured.
     if checked_program(&scope.program).ok().as_deref() != Some(scope.program.as_path()) {
         return Err(GitWorkerError::NoProgram);
@@ -363,15 +408,7 @@ fn dispatch(
             write_folders(&workspace)?,
         ),
     };
-    let setup = spawn::Setup {
-        program: &scope.program,
-        workspace: &workspace,
-        writable: &writable,
-        #[cfg(windows)]
-        container: crate::control::container_name(scope.workspace_id)
-            .map_err(|_| GitWorkerError::Failed("the workspace container name is invalid"))?,
-    };
-    spawn::run(&setup, &wire, cancel)
+    Ok((workspace, wire, writable))
 }
 
 /// The Git folder and common folder of the repository at `workspace`, in the
@@ -412,13 +449,14 @@ fn prepared_matches(request: &GitWriteRequest, prepared: &Prepared) -> bool {
         }
         (
             GitWriteRequest::Commit { message },
-            Expectations::Commit { branch, .. },
+            Expectations::Commit { branch, head, .. },
             Review::Commit {
                 branch: reviewed,
                 message: shown,
+                parent,
                 ..
             },
-        ) => wire::clean(branch, false) == *reviewed && same_text(message, shown),
+        ) => wire::clean(branch, false) == *reviewed && same_text(message, shown) && head == parent,
         (
             GitWriteRequest::BranchCreate { branch, .. },
             Expectations::BranchCreate { target },

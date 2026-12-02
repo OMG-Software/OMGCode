@@ -397,25 +397,33 @@ fn a_commit_on_a_branch_with_a_bidirectional_character_answers_its_request() {
     let commit = GitWriteRequest::Commit {
         message: "second".to_owned(),
     };
-    let prepared = |reviewed: &str| Prepared {
+    let with_parent = |reviewed: &str, parent: Option<String>| Prepared {
         expectations: Expectations::Commit {
             head: Some(id('a')),
             branch: branch.to_owned(),
             index_tree: id('b'),
         },
         review: Review::Commit {
-            parent: Some(id('a')),
+            parent,
             branch: reviewed.to_owned(),
             staged: vec!["a.txt".to_owned()],
             staged_count: 1,
             message: "second".to_owned(),
         },
     };
+    let prepared = |reviewed: &str| with_parent(reviewed, Some(id('a')));
     assert!(prepared_matches(
         &commit,
         &prepared(&wire::clean(branch, false))
     ));
     assert!(!prepared_matches(&commit, &prepared("refs/heads/other")));
+    // The parent shown is the head the approval binds.
+    let cleaned = wire::clean(branch, false);
+    assert!(!prepared_matches(
+        &commit,
+        &with_parent(&cleaned, Some(id('c')))
+    ));
+    assert!(!prepared_matches(&commit, &with_parent(&cleaned, None)));
 }
 
 #[test]

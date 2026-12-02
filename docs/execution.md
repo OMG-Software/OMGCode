@@ -1025,7 +1025,8 @@ with these differences:
   request and once in its expectations.
 - **Locks.** Writes use `gix`'s lock files and renames. A held lock fails the
   call with `git_locked`; nothing waits. A run stopped mid-write leaves either
-  the old or the new index or reference file. A stage that failed after
+  the old or the new index or reference file, and the kill skips the removal
+  of a lock it held, so the lock stays until the operator removes it. A stage that failed after
   writing a blob may leave an unreferenced object, which Git's own garbage
   collection removes.
 - **Identity.** Core passes the application's commit identity in the `apply`
@@ -1039,7 +1040,9 @@ with these differences:
 
 An `apply` that was stopped by a timeout, a cancellation, a settings change, or
 an unconfirmed cleanup is recorded `uncertain` and the model is told to read the
-repository before it retries. Not yet observed: a write run stopped mid-run by
+repository before it retries. One that failed before its worker process
+started, including every refusal the confined runner reports as starting
+nothing, is `failed`. Not yet observed: a write run stopped mid-run by
 a settings change.
 
 ### Claude Code connection process
