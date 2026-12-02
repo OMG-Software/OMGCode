@@ -182,7 +182,13 @@ export interface AppInfo {
 }
 
 export type ApprovalState = "pending" | "approved" | "denied" | "consumed" | "expired";
-export type ApprovalOperation = "command" | "file_read" | "file_write" | "git_push" | "git_write" | "network";
+export type ApprovalOperation =
+  | "command"
+  | "file_read"
+  | "file_write"
+  | "git_push"
+  | "git_write"
+  | "network";
 
 export interface ApprovalView {
   id: string;
