@@ -1,12 +1,17 @@
 import { button, el, replaceChildren } from "../dom";
 import { utf8Length } from "../format";
 import type { ChatBudgets, ChatDefaultsView, WorkspaceSettingsView } from "../ipc/types";
+import { card, pageHead } from "../ui/cards";
 import type { ChatDraft, SectionContext } from "./context";
+import { gitIdentityBlock } from "./git_identity";
 import { settingInfo } from "./parts";
 
-/** What the chat defaults block says about where its values apply (ADR-0080). */
+/** What the Chat defaults page says about where its values apply (ADR-0080). */
 export const CHAT_DEFAULTS_HELP =
-  "Used by every session's next message. The composer keeps auto-compact and the send key. Compaction starts at the composer's threshold or sooner: the context size less the output reserve and 512 tokens must leave room for it, and the Context tab says when it does not.";
+  "Used by every session's next message. The composer keeps auto-compact and the send key.";
+/** How the context size holds the compaction trigger down, shown under the budgets. */
+export const COMPACTION_HELP =
+  "Compaction starts at the composer's threshold or sooner: the context size less the output reserve and 512 tokens must leave room for it, and the Context tab says when it does not.";
 export const GLOBAL_INSTRUCTIONS_HELP =
   "Sent with every message, before the workspace's own instructions, which the limit leaves room for. Instructions grant no permission.";
 export const WORKSPACE_INSTRUCTIONS_HELP =
@@ -167,15 +172,16 @@ export function chatDefaultsBlock({
   });
   save.classList.add("primary");
   return el(
-    "section",
-    { class: "block chat-defaults" },
-    el("h3", { text: "Chat defaults" }),
-    el("p", { class: "muted", text: CHAT_DEFAULTS_HELP }),
+    "div",
+    { class: "chat-defaults" },
     chat.source === "unreadable" ? el("p", { class: "notice", text: DEFAULTS_UNREADABLE }) : null,
-    el(
-      "div",
-      { class: "form" },
+    card(
+      "Budgets",
       el("div", { class: "number-grid" }, ...fields),
+      el("p", { class: "muted", text: COMPACTION_HELP }),
+    ),
+    card(
+      "Global instructions",
       labelled("Global custom instructions", "global-instructions", instructions),
       el(
         "div",
@@ -183,10 +189,22 @@ export function chatDefaultsBlock({
         counter.element,
         el("span", { class: "muted", text: GLOBAL_INSTRUCTIONS_HELP }),
       ),
-      problem,
-      el("div", { class: "row-actions" }, save),
     ),
+    problem,
+    el("div", { class: "row-actions save-row" }, save),
   );
+}
+
+/**
+ * The Chat defaults page (ADR-0136): the chat budgets, the global custom instructions, then the
+ * Git commit identity (ADR-0134), which grants nothing.
+ */
+export function renderChat(ctx: SectionContext): HTMLElement[] {
+  return [
+    pageHead("Chat", "Chat defaults", CHAT_DEFAULTS_HELP),
+    chatDefaultsBlock(ctx),
+    gitIdentityBlock(ctx),
+  ];
 }
 
 /**
@@ -228,6 +246,7 @@ export function workspaceInstructionsBlock(
       return result;
     });
   });
+  save.classList.add("primary");
   return el(
     "div",
     { class: "workspace-instructions" },
@@ -235,7 +254,7 @@ export function workspaceInstructionsBlock(
       "Custom instructions",
       WORKSPACE_INSTRUCTIONS_HELP,
       el("label", {
-        class: "perm-label",
+        class: "perm-label card-title",
         text: "Custom instructions",
         attrs: { for: box.id },
       }),

@@ -149,7 +149,7 @@ async function start(
   app = startSettings(root);
   await settle();
   Array.from(root.querySelectorAll<HTMLButtonElement>(".nav-item"))
-    .find((item) => item.textContent === "Advanced")
+    .find((item) => item.textContent === "Toolchains")
     ?.click();
 }
 

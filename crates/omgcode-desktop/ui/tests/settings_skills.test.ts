@@ -4,8 +4,8 @@ import { setInvoker } from "../src/ipc/client";
 import type { SettingsOverview, SkillSettingView } from "../src/ipc/types";
 import { createMockBackend } from "../src/mock/backend";
 import { HOSTILE } from "../src/mock/fixtures";
-import { IMPORT_SKILL_LABEL } from "../src/settings/advanced_section";
 import { type SettingsApp, startSettings } from "../src/settings/app";
+import { IMPORT_SKILL_LABEL } from "../src/settings/system_section";
 import {
   buttonByText,
   chatDefaultsView,
@@ -95,10 +95,10 @@ async function start(
   root = mountRoot();
   app = startSettings(root);
   await settle();
-  const advanced = Array.from(root.querySelectorAll<HTMLButtonElement>(".nav-item")).find(
-    (item) => item.textContent === "Advanced",
+  const skills = Array.from(root.querySelectorAll<HTMLButtonElement>(".nav-item")).find(
+    (item) => item.textContent === "Skills",
   );
-  advanced?.click();
+  skills?.click();
 }
 
 function skillRow(name: string): HTMLElement {
@@ -135,7 +135,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("skills in the Advanced section", () => {
+describe("skills on the Skills page", () => {
   it("shows the application setting and each workspace's override as controls", async () => {
     await start(() => overview([REVIEW]));
 

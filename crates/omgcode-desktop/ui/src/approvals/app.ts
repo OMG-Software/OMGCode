@@ -4,10 +4,11 @@ import { approvalsApi } from "../ipc/approvals_client";
 import { toIpcError } from "../ipc/errors";
 import type { ApprovalList, ApprovalView } from "../ipc/types";
 import { createPoller } from "../poll";
+import { tile } from "../ui/cards";
 import { brandMark } from "../ui/icons";
 import { createSplitter, type SplitAxis, type SplitOrientation } from "../ui/splitter";
 import { createTabs, tabIdFor } from "../ui/tabs";
-import { operationLabel, orderApprovals, remainingSeconds } from "./model";
+import { operationIcon, operationLabel, orderApprovals, remainingSeconds } from "./model";
 import { createReviewPanel, type ShowOptions } from "./review";
 
 export const LIST_POLL_MS = 3000;
@@ -111,9 +112,19 @@ export function startApprovals(root: HTMLElement): ApprovalsApp {
 
   const badge = el("span", { class: "badge", attrs: { "aria-label": "Pending approvals" } });
   badge.hidden = true;
-  const emptyNote = el("div", { class: "empty-state" }, "No approvals are waiting.");
+  const emptyNote = el(
+    "div",
+    { class: "empty-state" },
+    tile("check", "large"),
+    el("p", { text: "No approvals are waiting." }),
+  );
   const pendingList = el("ul", { class: "approvals-ul" });
-  const historyEmpty = el("div", { class: "empty-state" }, "Nothing has been decided yet.");
+  const historyEmpty = el(
+    "div",
+    { class: "empty-state" },
+    tile("list", "large"),
+    el("p", { text: "Nothing has been decided yet." }),
+  );
   const historyList = el("ul", { class: "approvals-ul" });
   const queuePanel = (id: string, ...children: HTMLElement[]): HTMLElement =>
     el(
@@ -226,6 +237,7 @@ export function startApprovals(root: HTMLElement): ApprovalsApp {
       const li = el(
         "li",
         { class: "approval decided" },
+        tile(operationIcon(approval.operation)),
         el(
           "span",
           { class: "row-text" },
@@ -243,6 +255,7 @@ export function startApprovals(root: HTMLElement): ApprovalsApp {
     const select = el(
       "button",
       { class: "approval-button" },
+      tile(operationIcon(approval.operation)),
       el(
         "span",
         { class: "row-text" },

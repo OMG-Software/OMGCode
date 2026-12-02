@@ -229,6 +229,8 @@ export function grantedFoldersBlock(
         ctx.overview.container_grants_supported
           ? `${GRANTED_FOLDERS_HELP} ${GRANTED_FOLDERS_SANDBOX_HELP}`
           : GRANTED_FOLDERS_HELP,
+        // The heading of its card on the workspace page (ADR-0136).
+        el("h3", { text: "Granted folders" }),
       ),
       el("span", { class: "muted granted-folder-count", text: folderCount(folders.length) }),
     ),

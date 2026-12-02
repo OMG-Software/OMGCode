@@ -79,10 +79,10 @@ meaningful alternative does not need an ADR.
 | [0062: Send the desktop message on Enter as a saved chat preference](0062-send-the-desktop-message-on-enter-as-a-saved-chat-preference.md) | Accepted | 2026-11-19 |
 | [0063: Deny, prompt, or allow each preference, wait for approvals in the turn, and journal model actions](0063-deny-prompt-or-allow-each-preference-wait-for-approvals-in-the-turn-and-journal-model-actions.md) | Accepted; amended by ADR-0098 and ADR-0099 | 2026-11-19 |
 | [0064: Choose the model connection in settings and add Ollama Local](0064-choose-the-model-connection-in-settings-and-add-ollama-local.md) | Accepted, amended by ADR-0084 | 2026-11-19 |
-| [0065: Redesign the desktop windows with one dark theme and split layouts](0065-redesign-the-desktop-windows-with-one-dark-theme-and-split-layouts.md) | Accepted; amended by ADR-0095 and ADR-0112 | 2026-11-19 |
+| [0065: Redesign the desktop windows with one dark theme and split layouts](0065-redesign-the-desktop-windows-with-one-dark-theme-and-split-layouts.md) | Accepted; amended by ADR-0095, ADR-0112, ADR-0136, and ADR-0137 | 2026-11-19 |
 | [0066: Choose the chat model from the local server's model list](0066-choose-the-chat-model-from-the-local-servers-model-list.md) | Accepted | 2026-11-19 |
 | [0067: Render recorded replies as inert Markdown](0067-render-recorded-replies-as-inert-markdown.md) | Accepted | 2026-11-20 |
-| [0068: Name replies by model and copy them as Markdown, text, or an image](0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md) | Accepted, amended by ADR-0080 and ADR-0117 | 2026-11-20 |
+| [0068: Name replies by model and copy them as Markdown, text, or an image](0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md) | Accepted, amended by ADR-0080, ADR-0117, and ADR-0137 | 2026-11-20 |
 | [0069: Allow ReFS, btrfs, XFS, tmpfs, and ZFS for trusted apply](0069-allow-refs-btrfs-xfs-tmpfs-and-zfs-for-trusted-apply.md) | Accepted | 2026-11-20 |
 | [0070: Keep checkpoints in a protected per-workspace `.OMGCode` folder](0070-keep-checkpoints-in-a-protected-per-workspace-omgcode-folder.md) | Accepted | 2026-11-20 |
 | [0071: Choose the provider and model per session and add Ollama Cloud](0071-choose-the-provider-and-model-per-session-and-add-ollama-cloud.md) | Accepted, amended by ADR-0080, ADR-0084, ADR-0089, and ADR-0092 | 2026-11-20 |
@@ -94,7 +94,7 @@ meaningful alternative does not need an ADR.
 | [0077: Configure the tool-enabled turn timeout](0077-configure-the-tool-enabled-turn-timeout.md) | Accepted, amended by ADR-0080 and ADR-0112 | 2026-11-23 |
 | [0078: Skip Windows local ports held in TIME_WAIT](0078-skip-windows-local-ports-held-in-time-wait.md) | Accepted | 2026-11-23 |
 | [0079: Add a model tool that creates one directory](0079-add-a-model-tool-that-creates-one-directory.md) | Accepted | 2026-11-23 |
-| [0080: Move chat budgets to settings and add workspace instructions](0080-move-chat-budgets-to-settings-and-add-workspace-instructions.md) | Accepted, amended by ADR-0081 | 2026-11-23 |
+| [0080: Move chat budgets to settings and add workspace instructions](0080-move-chat-budgets-to-settings-and-add-workspace-instructions.md) | Accepted, amended by ADR-0081 and ADR-0136 | 2026-11-23 |
 | [0081: Unregister a workspace](0081-unregister-a-workspace.md) | Accepted | 2026-11-24 |
 | [0082: Manage skills in the settings window](0082-manage-skills-in-the-settings-window.md) | Accepted, amended by ADR-0088 | 2026-11-23 |
 | [0083: Show a names-only workspace file tree in the right-hand panel](0083-show-a-names-only-workspace-file-tree-in-the-right-panel.md) | Accepted | 2026-11-23 |
@@ -131,7 +131,7 @@ meaningful alternative does not need an ADR.
 | [0114: Read large files in slices](0114-read-large-files-in-slices.md) | Accepted | 2026-11-29 |
 | [0115: Apply workspace preference changes without a confirmation](0115-apply-workspace-preference-changes-without-a-confirmation.md) | Accepted | 2026-11-29 |
 | [0116: Put each tool call and its output in its own card inside the tool card](0116-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md) | Accepted | 2026-11-29 |
-| [0117: Copy a prompt or a tool call as Markdown, text, or an image](0117-copy-a-prompt-or-a-tool-call-as-markdown-text-or-an-image.md) | Accepted | 2026-11-29 |
+| [0117: Copy a prompt or a tool call as Markdown, text, or an image](0117-copy-a-prompt-or-a-tool-call-as-markdown-text-or-an-image.md) | Accepted; amended by ADR-0137 | 2026-11-29 |
 | [0118: Grant a workspace access to folders outside it](0118-grant-a-workspace-access-to-folders-outside-it.md) | Accepted | 2026-11-29 |
 | [0119: Set default permissions for new workspaces](0119-set-default-permissions-for-new-workspaces.md) | Accepted, amended by ADR-0129 | 2026-11-29 |
 | [0120: Choose the model connection when creating a desktop session](0120-choose-the-model-connection-when-creating-a-desktop-session.md) | Accepted | 2026-11-29 |
@@ -150,3 +150,5 @@ meaningful alternative does not need an ADR.
 | [0133: Read Git history for the model in a confined worker](0133-read-git-history-for-the-model-in-a-confined-worker.md) | Accepted | 2026-12-01 |
 | [0134: Write Git changes for the model behind a Git preference](0134-write-git-changes-for-the-model-behind-a-git-preference.md) | Accepted | 2026-12-02 |
 | [0135: Bind Linux Landlock rules to the checked folders](0135-bind-linux-landlock-rules-to-the-checked-folders.md) | Accepted | 2026-12-02 |
+| [0136: Group the settings window into six pages of cards](0136-group-the-settings-window-into-six-pages-of-cards.md) | Accepted; extended by ADR-0137 | 2026-12-02 |
+| [0137: Use the Cards design in the main and approvals windows](0137-use-the-cards-design-in-the-main-and-approvals-windows.md) | Accepted | 2026-12-02 |

@@ -94,6 +94,8 @@ const RUST: ToolchainProfileView = {
 let app: SettingsApp | null = null;
 let root: HTMLElement;
 let ipc: FakeIpc;
+/** The navigation entry `start` opens: the toolchain and package groups share one page. */
+let page = "Toolchains";
 
 async function start(
   reply: () => unknown,
@@ -104,7 +106,7 @@ async function start(
   app = startSettings(root);
   await settle();
   Array.from(root.querySelectorAll<HTMLButtonElement>(".nav-item"))
-    .find((item) => item.textContent === "Advanced")
+    .find((item) => item.textContent === page)
     ?.click();
 }
 
@@ -312,6 +314,14 @@ describe("package-network profiles", () => {
 });
 
 describe("container grants", () => {
+  beforeEach(() => {
+    page = "Sandbox grants";
+  });
+
+  afterEach(() => {
+    page = "Toolchains";
+  });
+
   const GRANT_VIEW = {
     grant_id: GRANT,
     workspace_id: A,

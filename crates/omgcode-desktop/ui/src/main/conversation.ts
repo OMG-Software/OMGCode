@@ -14,6 +14,7 @@ import type {
   TranscriptEntry,
   TranscriptPage,
 } from "../ipc/types";
+import { tile } from "../ui/cards";
 import { iconButton } from "../ui/icons";
 import { createSplitter, type SplitAxis } from "../ui/splitter";
 import { type ChatPreview, createChatRunner } from "./chat_runner";
@@ -143,6 +144,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
   const empty = el(
     "div",
     { class: "pane-empty" },
+    tile("sessions", "large"),
     el("p", { text: "Select a session, or create a new one." }),
   );
   const content = el(
@@ -249,6 +251,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       el(
         "div",
         { class: "pane-heading" },
+        el("p", { class: "eyebrow", text: "Session" }),
         el("h2", {
           class: "clamp-2",
           text: current.title,

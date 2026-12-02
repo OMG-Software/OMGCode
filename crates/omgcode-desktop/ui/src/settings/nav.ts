@@ -1,18 +1,46 @@
 import { button, el, neutralise, replaceChildren } from "../dom";
-import { brandMark, icon } from "../ui/icons";
+import { navEntry } from "../ui/cards";
+import { brandMark, type IconName, icon } from "../ui/icons";
 import type { SectionId } from "./context";
 
-/** The sections in the order the navigation lists them. */
-export const SECTIONS: ReadonlyArray<readonly [SectionId, string]> = [
-  ["model", "Model"],
-  ["workspaces", "Workspaces"],
-  ["advanced", "Advanced"],
+/** One page entry in the navigation: its section, label, and icon. */
+type Entry = readonly [id: SectionId, label: string, icon: IconName];
+
+/** The Chat group, before the workspaces (ADR-0136). */
+const CHAT_ENTRIES: ReadonlyArray<Entry> = [
+  ["connections", "Connections", "plug"],
+  ["chat", "Chat defaults", "settings"],
 ];
+/** The entry after the workspace list that shows every workspace. */
+const ALL_WORKSPACES: Entry = ["workspaces", "All workspaces", "list"];
+/** The System group, after the workspaces. */
+const SYSTEM_ENTRIES: ReadonlyArray<Entry> = [
+  ["toolchains", "Toolchains", "tool"],
+  ["skills", "Skills", "skills"],
+  ["grants", "Sandbox grants", "shield"],
+];
+
+/** Every page entry in the order the navigation lists them, workspaces aside. */
+export const SECTIONS: ReadonlyArray<readonly [SectionId, string]> = [
+  ...CHAT_ENTRIES,
+  ALL_WORKSPACES,
+  ...SYSTEM_ENTRIES,
+].map(([id, label]) => [id, label] as const);
+
+/** The heading that opens each page, by section: the group it belongs to. */
+export const GROUP_OF: Readonly<Record<SectionId, string>> = {
+  connections: "Chat",
+  chat: "Chat",
+  workspaces: "Workspaces",
+  toolchains: "System",
+  skills: "System",
+  grants: "System",
+};
 
 /** What the navigation shows; the window keeps the state and passes it on every draw. */
 export interface NavState {
   section: SectionId;
-  /** Whether a workspace, not the Workspaces overview, is the page shown. */
+  /** Whether a workspace, not the All workspaces page, is the page shown. */
   workspacePage: boolean;
   workspaceId: string | null;
   /** Whether the workspace list under Workspaces is open. */
@@ -38,13 +66,22 @@ export interface Nav {
 
 const CHILDREN_ID = "nav-workspaces";
 
+/** A group's uppercase label. It names the group for the eye; each button names itself. */
+function groupLabel(text: string): HTMLElement {
+  return el("span", { class: "nav-group-label", text });
+}
+
 /**
- * The left column: the section buttons, with the workspaces as a collapsible group under
- * Workspaces, then Refresh and the settings revision.
+ * The left column: the brand, three groups of page buttons with the workspaces as a collapsible
+ * list in the middle one, then the settings revision and Refresh.
  */
 export function createNav(handlers: NavHandlers): Nav {
   const buttons = new Map<SectionId, HTMLButtonElement>();
-  const list = el("div", { class: "nav-list" });
+  const entry = ([id, label, name]: Entry): HTMLButtonElement => {
+    const choice = navEntry(label, name, () => handlers.onSelect(id), "nav-item");
+    buttons.set(id, choice);
+    return choice;
+  };
   const children = el("div", { class: "nav-children", attrs: { id: CHILDREN_ID } });
   const toggle = button("", handlers.onToggleWorkspaces, {
     class: "nav-toggle",
@@ -53,23 +90,27 @@ export function createNav(handlers: NavHandlers): Nav {
   toggle.title = "Workspaces list";
   toggle.append(icon("chevronDown"));
   let disabled = false;
-  for (const [id, label] of SECTIONS) {
-    const choice = button(label, () => handlers.onSelect(id), { class: "nav-item" });
-    buttons.set(id, choice);
-    if (id === "workspaces") {
-      list.append(el("div", { class: "nav-group-head" }, choice, toggle), children);
-    } else {
-      list.append(choice);
-    }
-  }
-  const refresh = button("Refresh", handlers.onRefresh);
+  const list = el(
+    "div",
+    { class: "nav-list" },
+    el("div", { class: "nav-group" }, groupLabel("Chat"), ...CHAT_ENTRIES.map(entry)),
+    el(
+      "div",
+      { class: "nav-group" },
+      el("div", { class: "nav-group-head" }, groupLabel("Workspaces"), toggle),
+      children,
+      entry(ALL_WORKSPACES),
+    ),
+    el("div", { class: "nav-group" }, groupLabel("System"), ...SYSTEM_ENTRIES.map(entry)),
+  );
+  const refresh = navEntry("Refresh", "refresh", handlers.onRefresh, "nav-refresh");
   const revision = el("span", { class: "revision" });
   const element = el(
     "nav",
     { class: "settings-nav", attrs: { id: "settings-nav", "aria-label": "Settings sections" } },
-    el("h1", { class: "brand-title" }, brandMark(), "Settings"),
+    el("h1", { class: "brand-title nav-brand" }, brandMark(), "Settings"),
     list,
-    el("div", { class: "nav-foot" }, refresh, revision),
+    el("div", { class: "nav-foot" }, revision, refresh),
   );
 
   function update(state: NavState): void {
@@ -85,11 +126,14 @@ export function createNav(handlers: NavHandlers): Nav {
     const active = document.activeElement;
     const focused = active instanceof HTMLElement ? active.dataset.workspaceId : undefined;
     const items = state.workspaces.map((workspace) => {
-      const item = button(workspace.label, () => handlers.onSelectWorkspace(workspace.id), {
-        class: "nav-child",
-        // An attribute skips the text-node neutralising, so the folder text is neutralised here.
-        attrs: { title: neutralise(workspace.label) },
-      });
+      const item = navEntry(
+        workspace.label,
+        "folder",
+        () => handlers.onSelectWorkspace(workspace.id),
+        "nav-child",
+      );
+      // The label is cut short with an ellipsis, so the tooltip carries the whole folder text.
+      item.title = neutralise(workspace.label);
       item.dataset.workspaceId = workspace.id;
       item.disabled = disabled;
       const shown =

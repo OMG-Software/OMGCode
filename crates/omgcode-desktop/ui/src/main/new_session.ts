@@ -9,6 +9,7 @@ import type {
   WorkspaceChoice,
 } from "../ipc/types";
 import { connectionLabel, isHostedKind } from "../providers";
+import { pageHead } from "../ui/cards";
 import { EFFORT_LABELS, EFFORT_NOT_TAKEN } from "./effort_select";
 import { TITLE_MAX_BYTES, titleProblem } from "./model";
 import {
@@ -75,7 +76,12 @@ export function createNewSessionDialog(
     }
   }
 
-  const heading = el("h2", { text: "New session", attrs: { id: "new-session-title" } });
+  // A page header like the other windows' (ADR-0137): an eyebrow, then the dialog's title.
+  const heading = pageHead(
+    "Sessions",
+    el("h2", { class: "page-title", text: "New session", attrs: { id: "new-session-title" } }),
+    null,
+  );
 
   function showMessage(message: string, ...actions: HTMLButtonElement[]): void {
     replaceChildren(

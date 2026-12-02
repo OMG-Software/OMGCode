@@ -1,4 +1,5 @@
 @import "./tokens.css";
+@import "./cards.css";
 
 /* The page never scrolls: the queue and the review pane scroll on their own. */
 #app {
@@ -20,19 +21,30 @@ body {
   min-height: 0;
 }
 
+/* The window's brand, as the settings navigation leads with it (ADR-0137), then the help line. */
 .approvals-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
-  padding: 8px 16px;
+  gap: 4px 12px;
+  padding: 14px 20px;
   border-bottom: 1px solid var(--border);
+}
+
+.approvals-header > h1 {
+  gap: 10px;
+  font-size: 16px;
+}
+
+.approvals-header .brand-mark {
+  width: 24px;
+  height: 24px;
 }
 
 .intro {
   flex: 1 1 280px;
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--muted);
 }
 
@@ -44,7 +56,7 @@ body {
 .approvals > .error,
 .approvals > .notice {
   margin: 0;
-  padding: 6px 16px;
+  padding: 8px 20px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -54,52 +66,69 @@ body {
   min-height: 0;
 }
 
-/* Queue column. Its width is set by its splitter (ADR-0101), which is the line beside it. */
+/* Queue column, drawn like the settings navigation: a panel of rounded rows, each led by its
+   operation's icon tile (ADR-0137). Its width is set by its splitter (ADR-0101), which is the
+   line beside it. */
 .queue {
   display: flex;
   flex: 0 0 var(--queue-width, 300px);
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  background: var(--surface);
+}
+
+.queue > .tabs {
+  padding: 6px 10px 0;
 }
 
 .queue-panel {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
+  padding: 8px;
 }
 
 .approvals-ul {
+  display: grid;
+  gap: 2px;
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.approval {
-  border-bottom: 1px solid var(--border);
-}
-
+/* A queue row wraps: see `.row-text`. */
 .approval-button {
   display: flex;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 10px;
   width: 100%;
-  padding: 8px 12px;
+  padding: 8px 10px;
   text-align: left;
   border: 0;
-  border-radius: 0;
+  border-radius: 8px;
   background: transparent;
 }
 
-.approval-button[aria-pressed="true"] {
-  box-shadow: inset 3px 0 0 var(--accent);
+.approval-button:hover:not(:disabled) {
   background: var(--surface-2);
 }
 
+/* The request under review: a navigation row's current page, with an orange edge and tile. */
+.approval-button[aria-pressed="true"] {
+  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--surface-3);
+}
+
+/* The request text needs 110 pixels before the countdown or state shares its line. Below that,
+   as at the queue's 200-pixel minimum, the countdown or state wraps onto a line of its own, at
+   the right, and the operation and summary keep the room the tile leaves. The 300-pixel default
+   still fits one line. */
 .row-text {
   display: grid;
-  flex: 1 1 auto;
+  flex: 1 1 110px;
   gap: 2px;
   min-width: 0;
 }
@@ -129,6 +158,8 @@ body {
 
 .countdown {
   flex: none;
+  align-self: flex-start;
+  margin-left: auto;
   white-space: nowrap;
 }
 
@@ -140,12 +171,18 @@ body {
   color: var(--danger);
 }
 
+/* A decided row wraps like a pending one: see `.row-text`. */
 .approval.decided {
   display: flex;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: 4px 10px;
+  padding: 8px 10px;
+}
+
+.approval.decided > .chip {
+  margin-left: auto;
 }
 
 .approval.decided .op,
@@ -167,6 +204,15 @@ body {
   flex: 1 1 auto;
 }
 
+/* An empty list or review: a large tile over one line. */
+.empty-state {
+  gap: 12px;
+}
+
+.empty-state > p {
+  margin: 0;
+}
+
 .review {
   display: flex;
   flex: 1 1 auto;
@@ -174,33 +220,31 @@ body {
   min-height: 0;
 }
 
+/* The review: a page header, then cards on the window background (ADR-0137). Each column keeps
+   to the pane's width, so nothing scrolls sideways at the narrowest pane. */
 .review-body {
   flex: 1 0 auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 12px;
-  padding: 12px 16px;
+  gap: 16px;
+  padding: 22px 24px;
 }
 
 .review-head {
-  display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.review-heading {
-  min-width: 0;
-}
-
-.review-title {
-  font-size: 15px;
 }
 
 .tool {
   margin: 2px 0 0;
   font: 12px / 1.4 var(--mono);
   overflow-wrap: anywhere;
+}
+
+.review-body > .banner {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--inset-radius);
 }
 
 .fields,
@@ -223,9 +267,9 @@ body {
 }
 
 .fields pre {
-  background: var(--surface-2);
-  padding: 6px 8px;
-  border-radius: var(--radius);
+  background: var(--bg);
+  padding: 8px 10px;
+  border-radius: var(--radius-lg);
 }
 
 .tech-list code {
@@ -233,40 +277,38 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* Technical details: a card whose heading opens it. */
+.technical {
+  padding: 14px 22px;
+  border-radius: var(--card-radius);
+  background: var(--surface);
+}
+
 .technical > summary {
   cursor: pointer;
-  color: var(--muted);
 }
 
 .technical[open] > summary {
-  margin-bottom: 6px;
+  margin-bottom: 10px;
 }
 
-/* Changes as a line diff. */
-.change {
-  display: grid;
-  gap: 6px;
-}
-
-.change-title {
-  color: var(--muted);
-}
-
+/* Each change is a card (`.block`) holding a line diff in a darker inset panel. */
 .text-block h4 {
-  margin: 0 0 2px;
+  margin: 0 0 4px;
   font-size: 12px;
   color: var(--muted);
 }
 
 .text-block pre {
-  background: var(--surface-2);
-  padding: 6px 8px;
-  border-radius: var(--radius);
+  background: var(--bg);
+  padding: 8px 10px;
+  border-radius: var(--radius-lg);
 }
 
 .diff {
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  padding: 4px 0;
+  border-radius: var(--inset-radius);
+  background: var(--bg);
   font: 12px / 1.4 var(--mono);
   overflow-x: auto;
 }
@@ -310,21 +352,24 @@ body {
 
 .diff-gap {
   padding: 2px 8px;
-  background: var(--surface-2);
+  background: var(--surface);
   color: var(--muted);
   font-size: 12px;
   text-align: center;
 }
 
-/* The decision row stays at the bottom of the pane. */
+/* The decision row stays at the bottom of the pane, as a card whose top corners are rounded. */
 .review-actions {
   position: sticky;
   bottom: 0;
   display: grid;
-  gap: 6px;
-  padding: 10px 16px;
+  gap: 8px;
+  margin: 0 16px;
+  padding: 14px 22px 16px;
   background: var(--surface);
-  border-top: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: var(--card-radius) var(--card-radius) 0 0;
 }
 
 .review-actions p {
@@ -343,6 +388,7 @@ body {
 
 .decision {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -360,6 +406,11 @@ body {
 
 [hidden] {
   display: none;
+}
+
+/* Last, so it follows the tile rules in cards.css: the request under review has an orange tile. */
+.approval-button[aria-pressed="true"] .tile {
+  color: var(--accent);
 }
 
 /* `STACKED_QUERY` in src/approvals/app.ts names the same width: the splitter turns horizontal

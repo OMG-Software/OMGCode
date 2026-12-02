@@ -1,7 +1,7 @@
 import { append, el, neutralise, replaceChildren, text } from "../dom";
 import { formatAbsolute, formatTimeAgo } from "../format";
 import type { SearchHit, SessionSummary, SessionTree, SnippetPart } from "../ipc/types";
-import { iconButton } from "../ui/icons";
+import { icon, iconButton } from "../ui/icons";
 import { statusLabel } from "./model";
 
 export interface TreeOptions {
@@ -94,7 +94,8 @@ export function renderTree(
     const header = el(
       "div",
       { class: "row group-row" },
-      el("span", { class: "caret", text: collapsed ? "+" : "-" }),
+      // A chevron that turns while the group is collapsed (main.css reads `aria-expanded`).
+      el("span", { class: "caret" }, icon("chevronDown")),
       el("span", { class: "tree-title clamp-1", text: group.folder_display }),
       options.onNewSession === undefined
         ? null

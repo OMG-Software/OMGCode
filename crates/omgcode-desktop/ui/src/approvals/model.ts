@@ -5,6 +5,7 @@ import type {
   ApprovalView,
   IpcError,
 } from "../ipc/types";
+import type { IconName } from "../ui/icons";
 
 export const REVIEW_DELAY_MS = 1000;
 export const WRITERS_STOPPED_TEXT =
@@ -17,6 +18,16 @@ const OPERATION_LABELS: Record<ApprovalOperation, string> = {
   git_push: "Git push",
   git_write: "Git change",
   network: "Web fetch",
+};
+
+/** The decorative icon in each operation's tile in the queue (ADR-0137). */
+const OPERATION_ICONS: Record<ApprovalOperation, IconName> = {
+  command: "terminal",
+  file_read: "eye",
+  file_write: "pencil",
+  git_push: "gitStatus",
+  git_write: "gitStatus",
+  network: "web",
 };
 
 /** The fixed caution for a web fetch approval: what approving sends, and to whom. */
@@ -86,6 +97,10 @@ export function networkNotes(detail: ApprovalDetail): string[] {
 
 export function operationLabel(operation: ApprovalOperation): string {
   return OPERATION_LABELS[operation];
+}
+
+export function operationIcon(operation: ApprovalOperation): IconName {
+  return OPERATION_ICONS[operation];
 }
 
 /** Pending approvals first (soonest expiry first), then decided ones (newest first). */

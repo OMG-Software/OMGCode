@@ -6,6 +6,48 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- The `settings` window is redesigned as six pages of cards (ADR-0136). The
+  sidebar groups **Connections** and **Chat defaults** under **Chat**, each
+  workspace and **All workspaces** under **Workspaces**, and **Toolchains**,
+  **Skills**, and **Sandbox grants** under **System**, replacing the
+  **Model**, **Workspaces**, and **Advanced** sections. Each page opens with an
+  eyebrow, a title, and one line of help, and **All workspaces** and **Skills**
+  put their main button beside it. Opening a workspace from **All workspaces**
+  moves keyboard focus to its page's title. A workspace's page
+  puts the **Model tools** switch beside its folder, gives each preference an
+  icon and a one-line summary in a **Permissions** card with its tool limits,
+  profiles, and web hosts beneath it, and ends with **Remove workspace…** in a
+  card with a dim red edge. Workspace on/off settings draw as the brand's
+  outlined switch over the unchanged checkbox. The sidebar starts 220 pixels
+  wide (it was 190). No control, request, confirmation, or draft rule changes,
+  and no colour token is added. `advanced_section.ts` is renamed
+  `system_section.ts`. The workspace **Git** preference (ADR-0134) is a
+  seventh row of the **Permissions** card, and the Git commit identity,
+  which ADR-0134 put under **Model**, is a **Git** card on **Chat
+  defaults** after the global instructions.
+- The `main` and `approvals` windows use the same "Cards" design (ADR-0137).
+  In `main`, **Approvals** and **Settings** are navigation rows with icons, a
+  workspace group shows a turning chevron instead of `+` or `-`, an orange
+  **Session** eyebrow sits over the open session's title, **Auto-compact**
+  and **Enter to send** draw as the outlined switch, the new-session dialog
+  opens with a page header, and messages, replies, tool cards, and the
+  right-hand panel's lists are rounder, with uppercase card titles and darker
+  inset panels. In `approvals`, each queue row is led by its operation's icon
+  tile; when a row's text would be narrower than 110 pixels, its countdown or
+  state moves to a line of its own, so the operation and summary stay
+  readable at the queue's 200-pixel minimum. The review opens with a **Review** eyebrow, the operation as its
+  title, and the status chip, then a **Request** card, a card for each
+  change, and a decision bar drawn as a card. The segmented control is a
+  darker tray in every window. The shared builders move to
+  `src/ui/cards.ts` and their rules to `src/styles/cards.css`, which every
+  window stylesheet imports; the `settings` window looks the same. At its
+  200-pixel minimum the sessions panel's **View** menu now stays inside the
+  panel instead of reaching 47 pixels past it. A prompt's and a reply's three
+  copy buttons move from under the text into the card's header, left of the
+  time, and show only while the pointer is over the card or focus is inside
+  it, except on a device that cannot hover, which always shows them; they
+  stay in the tab order, and a tool call card keeps its buttons in its body. No control, command, request, confirmation, or keyboard behaviour
+  changes, and no colour token is added.
 - Version 0.86.0: a Linux confined run grants a folder that its caller
   checked only while it is still that folder (ADR-0135). `Confinement` has a
   new `checked` list of listed paths with the identity (device and inode) and

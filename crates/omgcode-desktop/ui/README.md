@@ -54,10 +54,10 @@ npm run tauri -- dev -- -- --data-dir <an empty scratch directory>
   `approval_detail`. It renders no transcript text.
 - `settings.html` is the settings window: the trusted configuration, and controls that change
   the development root, workspaces, their preferences, and package cache roots (ADR-0059,
-  ADR-0060). Its **Model**, **Workspaces**, and **Advanced** sections also hold the model
-  connections, chat budgets and custom instructions, each workspace's web fetch hosts, toolchain
-  and package-network profiles with toolchain discovery, Windows container grants, and skills
-  (ADR-0064, ADR-0080, ADR-0082, ADR-0088, ADR-0098, ADR-0103). Rust opens every folder dialog and
+  ADR-0060). Its pages, grouped under Chat, Workspaces, and System and drawn as cards (ADR-0136),
+  also hold the model connections, chat budgets and custom instructions, each workspace's web
+  fetch hosts, toolchain and package-network profiles with toolchain discovery, Windows container
+  grants, and skills (ADR-0064, ADR-0080, ADR-0082, ADR-0088, ADR-0098, ADR-0103). Rust opens every folder dialog and
   confirmation; the window sends only identifiers
   and the revision. Only this entry imports `src/ipc/settings_client.ts`, so no other bundle
   contains a settings-window command. It renders no transcript text, tool output, or skill text,
@@ -70,8 +70,16 @@ Software palette (ADR-0095). Keep each
 colour token a six-digit hex value on its own line: `tests/tokens.test.ts` reads them and
 checks their contrast. Window stylesheets use the tokens and add no colours of their own.
 `src/ui/` holds DOM-only components shared by the windows: `icons.ts`, `segmented.ts`,
-`tabs.ts`, `popover.ts`, `splitter.ts`, and `size_property.ts`. They import no IPC code, so any
-bundle may use them.
+`tabs.ts`, `popover.ts`, `splitter.ts`, `size_property.ts`, and `cards.ts`. They import no IPC
+code, so any bundle may use them.
+
+All three windows draw in the settings window's "Cards" design (ADR-0136, ADR-0137).
+`src/ui/cards.ts` builds its page headers (an orange eyebrow over the title), icon tiles, cards,
+and navigation rows, and `src/styles/cards.css` holds their rules, the darker `inset` panel, and
+the outlined switch, which is a native checkbox with the `switch` class. Each window stylesheet
+imports `tokens.css`, then `cards.css`, then its own rules, so a window's rule wins at equal
+specificity and its own `[hidden]` rule still hides a card or row. `tests/cards.test.ts` checks
+that order. Put a rule in `cards.css` only when more than one window uses it.
 
 ## Rules
 

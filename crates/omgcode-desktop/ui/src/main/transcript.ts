@@ -23,12 +23,22 @@ function entryShell(entry: TranscriptEntry, className: string): HTMLElement {
   return el("article", { class: `entry ${className}`, attrs: { "data-seq": String(entry.seq) } });
 }
 
-function head(label: string, entry: TranscriptEntry, extra?: string): HTMLElement {
+/**
+ * A card's header: its label, any extra note, the card's copy actions when it has them (left of
+ * the time since ADR-0137, shown while the card is hovered or holds focus), and the time.
+ */
+function head(
+  label: string,
+  entry: TranscriptEntry,
+  extra?: string,
+  actions: HTMLElement | null = null,
+): HTMLElement {
   return el(
     "div",
     { class: "entry-head" },
     el("span", { class: "entry-label", text: label, attrs: { title: neutralise(label) } }),
     extra === undefined ? null : el("span", { class: "entry-extra", text: extra }),
+    actions,
     el("span", { class: "entry-time", text: formatAbsolute(entry.timestamp) }),
   );
 }
@@ -251,17 +261,25 @@ export function renderEntry(entry: TranscriptEntry, context?: EntryContext): HTM
       if (entry.role !== "assistant") {
         append(
           node,
-          head(ROLE_LABELS[entry.role], entry, entry.source),
+          head(
+            ROLE_LABELS[entry.role],
+            entry,
+            entry.source,
+            entry.role === "user" ? promptActions(entry, node, body) : null,
+          ),
           body,
-          entry.role === "user" ? promptActions(entry, node, body) : null,
         );
         return node;
       }
       append(
         node,
-        head(replyLabel(context?.model ?? null), entry, entry.source),
+        head(
+          replyLabel(context?.model ?? null),
+          entry,
+          entry.source,
+          replyActions(entry, node, body),
+        ),
         body,
-        replyActions(entry, node, body),
       );
       return node;
     }

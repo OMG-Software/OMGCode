@@ -81,7 +81,8 @@ merged to `main` at the time of writing):
 - Since version 0.45.0 (ADR-0065), all three windows use one dark theme and
   new layouts. The `approvals` window shows its queue beside a fixed review
   pane, the `settings` window is split into Model, Workspaces, and Advanced
-  sections, and the `main` window moves its view options, skills, and chat
+  sections (six pages under Chat, Workspaces, and System since ADR-0136), and
+  the `main` window moves its view options, skills, and chat
   settings into menus. No command, IPC shape, or permission changed. See
   [appearance](#appearance).
 - Since version 0.51.0 (ADR-0072), the `main` window's sessions panel and a
@@ -436,9 +437,11 @@ its page paints. Native folder and confirmation dialogs follow the operating
 system's theme.
 
 - **Brand.** The sessions panel, the `settings` navigation, and the
-  `approvals` header lead their heading with the OMGCode knob, an 18-pixel
-  SVG built through the DOM from one fixed path and hidden from assistive
-  technology. The app icons in `crates/omgcode-desktop/icons/` are the
+  `approvals` header lead their heading with the OMGCode knob, an SVG built
+  through the DOM from one fixed path and hidden from assistive technology.
+  It is 18 pixels in the sessions panel, where **New session** must fit
+  beside it at the default width, and 24 pixels in the other two windows
+  (ADR-0136, ADR-0137). The app icons in `crates/omgcode-desktop/icons/` are the
   OMGCode project icons.
 
 - **Orange marks action.** It is used for primary buttons, focus, selection,
@@ -457,6 +460,20 @@ system's theme.
   [section dividers](#section-dividers)). They import no IPC code, so every
   bundle can use them. The segmented control never changes itself; its window
   draws it again from the state the core returns.
+- **Cards design.** Since ADR-0137 the `main` and `approvals` windows use the
+  `settings` window's "Cards" design (ADR-0136): rounded cards on the window
+  background with uppercase grey headings, an orange uppercase eyebrow over a
+  page title, decorative icon tiles, darker inset panels, navigation rows led
+  by an icon, and the outlined switch, a native checkbox with
+  `appearance: none` whose label, keys, and change event are unchanged. The
+  segmented control is a darker tray of separate rounded choices in every
+  window. Uppercase applies only to fixed text the window writes: a workspace
+  folder, a session title, and other recorded text keep their case.
+  `ui/src/ui/cards.ts` builds the headers, tiles, cards, and navigation rows
+  from elements and text nodes, and `ui/src/styles/cards.css` holds their
+  rules; each window stylesheet imports it after `tokens.css` and before its
+  own rules. The design adds no colour token and no style write, and changes
+  no control, command, request field, confirmation, or keyboard behaviour.
 - **Window sizes.** `main` opens at 1200 by 800 pixels with a minimum of 800
   by 560. `approvals` and `settings` open at 960 by 720 with a minimum of 600
   by 480, wide enough for their two columns.
@@ -480,9 +497,11 @@ The `main` window is laid out as follows.
   states last until the window closes. The shell's two width properties are
   written through `ui/src/ui/size_property.ts`, the frontend's only style
   write (ADR-0101).
-- **Conversation header.** The title clamps to two lines and the workspace
-  folder to one. Each carries its full text, neutralised, as a `title`
-  tooltip; there is no separate disclosure that repeats them.
+- **Conversation header.** An orange **Session** eyebrow sits over the title
+  (ADR-0137). The title clamps to two lines and the workspace folder to one.
+  Each carries its full text, neutralised, as a `title` tooltip; there is no
+  separate disclosure that repeats them. With no session open, the pane shows
+  a large sessions tile over its one line of text.
 - **Session header actions.** **Archive** and **Restore** are icon buttons
   named in their tooltip and accessible name; **Interrupt**, **Confirm
   interrupt**, **Keep**, and **Cancel** stay text buttons.
@@ -499,8 +518,9 @@ The `main` window is laid out as follows.
 - **Sidebar.** A title row with **New session** and a collapse button, then
   the search field with a **View** menu beside it. The menu holds Active or
   Archived as a segmented control, the sort field, and the direction toggle.
-  The session tree follows, with quiet group labels and an accent bar on the
-  open session. Each session row is one line: the title, shortened with an
+  The session tree follows, with quiet group labels, a chevron that turns
+  when a group is collapsed (ADR-0137; it was a `+` or `-` sign), and an
+  accent bar on the open session. Each session row is one line: the title, shortened with an
   ellipsis when it does not fit, then any status chip, then a muted age of the
   last update at the right ("now", "5m", "3h", "2d", "4w", then a short date;
   a missing or unreadable time reads "unknown"). The ages are drawn again in
@@ -511,7 +531,9 @@ The `main` window is laid out as follows.
   that folder selected, or says that the folder is not a registered workspace
   or that more than one workspace shows its text (ADR-0130). An unreadable session adds its reason as a second
   line. Search hits keep their own layout. **Approvals**, with the pending-count badge, and **Settings**
-  are rows at the bottom.
+  are navigation rows at the bottom, each led by an icon, drawn like the
+  `settings` navigation (ADR-0137). At the panel's 200-pixel minimum the
+  search field narrows so that the **View** menu stays inside the panel.
 - **Status bar.** The workspace, the branch, and an approvals segment.
   It has no model or provider control and shows no connection message
   (ADR-0084). The segment reads "N approvals waiting" with a
@@ -533,7 +555,8 @@ The `main` window is laid out as follows.
   the clipboard. Links and images are inert text that show their destination.
   A reply over 100,000 UTF-16 code units is shown as plain text. A reply is
   labelled with the model id from its turn's request manifest, or "Assistant"
-  when none is loaded (ADR-0068). Under it are three icon buttons, each named
+  when none is loaded (ADR-0068). Its header holds three icon buttons, left of
+  the time (ADR-0137; they were under the reply before), each named
   in its tooltip and accessible name (ADR-0080): **Copy Markdown** copies the
   recorded text, **Copy text** copies the rendered reply without Markdown
   symbols, and **Copy image** copies a PNG of the whole reply without its
@@ -541,9 +564,12 @@ The `main` window is laid out as follows.
   tooltip says "Copied" or "Copy failed", for 1.5 seconds. The image is repainted on a canvas from the computed layout and bounded at
   8,192 pixels on a side, 4096 × 4096 in area, and 50,000 text runs. Each
   writes to the clipboard on a click and nothing reads it. Your prompt has the
-  same three buttons under its text, in a group named **Prompt actions**
+  same three buttons in its header, in a group named **Prompt actions**
   (ADR-0117); it is shown as typed, not as Markdown, so its first two buttons
-  copy the same text. Each tool call card has them at the end of its body, in a
+  copy the same text. A prompt's or a reply's buttons show only while the
+  pointer is over its card or focus is inside it; they are hidden by opacity
+  alone, so they stay in the tab order and tabbing to one shows them, and a
+  device that cannot hover shows them always. Each tool call card has them at the end of its body, in a
   group named **Tool call actions**, so they show while the card is open (a
   click on the summary only opens or closes it). **Copy Markdown** writes a
   heading with the tool, the arguments and the output each in a code fence
@@ -592,7 +618,9 @@ The `main` window is laid out as follows.
   button then (hidden from assistive technology). The gear is distinct from the
   three-slider **Settings** icon. The chat settings menu holds the read-only
   endpoint, **Auto-compact**, the compaction slider, **Enter to send**, and
-  **Save as defaults**. Panels open upward and end at the toolbar's right edge.
+  **Save as defaults**; **Auto-compact** and **Enter to send** draw as the
+  outlined switch (ADR-0137). Panels open upward and end at the toolbar's
+  right edge.
   The counter appears only above 80% of the
   message limit or when the message is over it. The composer holds no
   provider or model control since ADR-0089: a send reads the chosen model
@@ -615,7 +643,7 @@ never collapses either:
 | --- | --- | --- | --- | --- | --- |
 | `approvals` | Queue width | Review pane | 200 to 640 | 300 | 280 |
 | `approvals`, under 720 wide | Queue height | Review pane | 96 to 640 | 240 | 160 |
-| `settings` | Section list width | Content | 150 to 420 | 190 | 320 |
+| `settings` | Section list width | Content | 150 to 420 | 220 (190 before ADR-0136) | 320 |
 | `main` | Message box height | Transcript | 64 to 1200 | three rows | 120 |
 | `main` | Right-hand panel footer height | Tab content | 48 to 720 | its content | 96 |
 
@@ -899,8 +927,8 @@ context size must match what the server loaded. A context of
 8,192 tokens was too small for a tool-enabled turn in testing, because the
 estimate reached the compaction trigger. A context of 32,768 tokens worked.
 
-**Tool calls per turn**, under **Chat defaults** in the settings window's
-**Model** section (ADR-0080), accepts a whole number from 1 to 1000 and
+**Tool calls per turn**, on the settings window's **Chat defaults** page
+(ADR-0080, ADR-0136), accepts a whole number from 1 to 1000 and
 defaults to 1000 (ADR-0129; it was 1 to 256 and 128). **Save chat defaults** keeps the value.
 If the next batch would exceed the cap, the turn stops and reports the cap,
 calls used, and calls requested. Calls from that batch are skipped.
@@ -1514,25 +1542,37 @@ no settings store exists, that call creates an empty one, as the CLI's
 `workspace status` does (ADR-0060). The window loads hidden at launch, so the
 store exists from the first launch.
 
-Since 0.45.0 (ADR-0065) a sidebar chooses one of three sections: **Model**,
-**Workspaces** (shown first), and **Advanced**. Since 0.66.0 (ADR-0101) the
+Since 0.45.0 (ADR-0065) a sidebar chooses the page. Since ADR-0136 it lists
+six pages with icons under three uppercase group labels, after the OMGCode
+mark and **Settings**: **Chat** (**Connections**, **Chat defaults**),
+**Workspaces** (one entry per registered workspace, then **All workspaces**,
+shown first), and **System** (**Toolchains**, **Skills**, **Sandbox
+grants**). The group labels are text, not controls. Each page opens with a
+header: its group as an orange eyebrow, its title, and one line of help.
+**All workspaces** and **Skills** also put their main button, **Register
+workspace…** or **Import skill…**, on the right; the other pages keep their
+buttons in their cards. Its contents are rounded cards on the window
+background, each with an uppercase heading; longer help sits behind each
+card's information button. Since 0.66.0 (ADR-0101) the
 line beside the sidebar moves, so a long workspace path can be read in full
-(see [section dividers](#section-dividers)). **Refresh** and the settings
-revision sit at the bottom of the sidebar, and errors and notices at the top
-of the section. **Workspaces** is a collapsible group: a chevron button
-beside it (`aria-expanded`, named "Workspaces list") opens or closes a list
-with one entry for each registered workspace, each showing its folder with an
-ellipsis and the full text as a tooltip. The group starts open and is hidden
-when no workspace is registered. The chosen section, the chosen workspace,
-whether the group is open, and which disclosures are open are kept in memory
+(see [section dividers](#section-dividers)). The settings revision and
+**Refresh** sit at the bottom of the sidebar, and errors and notices above
+the page. The workspace list is collapsible: a chevron button beside the
+**Workspaces** label (`aria-expanded`, named "Workspaces list") opens or
+closes it, each entry showing a folder icon and its folder with an ellipsis
+and the full text as a tooltip. The list starts open and is hidden
+when no workspace is registered. The chosen page, the chosen workspace,
+whether the list is open, and which disclosures are open are kept in memory
 only and survive a refresh and every change. The sidebar, the chevron, and
 the workspace entries are disabled with every other control while a change
 waits. The window shows:
 
-- **Model.** The connection the next turn uses, with a **Model provider**
+- **Connections.** An **Active connection** card outlined in orange: the
+  connection the next turn uses, with a **Model provider**
   dropdown, and its provider, endpoint, and source. The dropdown lists the
   default LM Studio endpoint and every selectable profile; when a launch
-  argument fixed the connection, it is disabled and says so. Then one row per
+  argument fixed the connection, it is disabled and says so. Then an **All
+  connections** card with one row per
   provider profile, with its name, an **Active** chip, its provider,
   endpoint, and authentication, whether a credential is bound, and
   **Remove**. A hosted profile also has a **Hosted** chip and a line saying
@@ -1553,38 +1593,53 @@ waits. The window shows:
   empty with the hint `https://llm.example.org/v1`. Every hosted kind shows a
   labelled **API key** password field (`autocomplete="off"`) and a line that
   names the host prompts go to, or "the address you enter".
-  Between the active connection and the connection list, **Chat defaults**
-  (ADR-0080) holds number fields for **Context tokens** (at most 2,000,000,
+- **Chat defaults.** Its own page since ADR-0136, beside the model
+  connection until then (ADR-0080). A **Budgets** card holds number fields
+  for **Context tokens** (at most 2,000,000,
   which `chat_defaults` reports as `context_tokens_max`; ADR-0126), **Max output
   tokens**, **Tool calls per turn**, and **Tool-enabled turn timeout
-  (seconds)**, a **Global custom instructions** box with a UTF-8 byte
+  (seconds)** and the line on what holds compaction down; a **Global
+  instructions** card holds the **Global custom instructions** box with a UTF-8 byte
   counter against the room left beside the longest workspace text, and **Save chat defaults**, which calls
   `settings_save_chat_defaults` with no native dialog and no settings
   revision, because none of it is a permission. What the operator types is
   kept in window memory until a save succeeds, so a redraw or a section
   change keeps it. A note says when the saved file could not be read.
-  Under **Chat defaults**, a **Git** group (ADR-0134) holds **Commit name** and
-  **Commit email** fields with **Save Git identity** and **Clear**. They call
+  A **Git** card (ADR-0134) follows the **Global instructions** card and
+  holds **Commit name** and **Commit email** fields with **Save Git
+  identity** and **Clear**. They call
   `settings_set_git_identity` and `settings_clear_git_identity` with the
   settings revision and no native dialog, because the identity grants
   nothing. The window checks the length, `<`, `>`, control-character, and
   edge-space rules before it calls, and shows core's refusal if it still
   differs. What is typed stays in window memory until a save or clear
   succeeds.
-- **Workspaces.** The meaning of **Deny**, **Ask**, and **Allow**, stated once. The
-  development root, with **Choose folder…** or **Change…**, and
-  **Register workspace…**, which is disabled until a root is set, and a line
-  saying when no workspace is registered. That overview is what the
-  **Workspaces** entry shows. Choosing a workspace's entry under it shows that
-  workspace instead and marks only that entry as the current page; choosing
+- **Workspaces.** **All workspaces** has **Register workspace…** in its
+  header, disabled until a root is set; a **Development root** card with
+  **Choose folder…** or **Change…**; and a **Registered workspaces** card
+  with one line per workspace, showing whether its model tools are on, that
+  opens its page, or a line saying when no workspace is registered. Each
+  line's accessible name is its folder and that state, such as
+  `/home/dev/a, Model tools on`, so a screen reader hears both. Opening
+  a workspace from that list moves keyboard focus to its page's title, which
+  is not in the tab order; its sidebar entry keeps focus when chosen there.
+  Choosing a workspace's entry in the sidebar or that list shows that
+  workspace instead and marks only its sidebar entry as the current page; choosing
   sends nothing, and the window shows the first workspace when the chosen one
-  is gone, or the overview when none is left. The shown workspace has its folder, a **Model tools** checkbox for
-  `model_tools`, and one row each for `read`, `write`, `execute`,
-  `host_services`, `task_network`, `web_fetch`, and `git`. Each permission has a
-  **Deny**, **Ask**, or **Allow** control. **Git** (ADR-0134) is for the model
-  Git write tool and says "Lets the model stage, commit, and create or delete
-  branches with the Git tool. Reading Git history follows Read." A new
-  registration shows **Ask**, and its confirmation names it. Information buttons expand help
+  is gone, or the overview when none is left. A workspace's page opens with its folder and, on the
+  right, a **Model tools** switch for `model_tools` with its state in words,
+  then the meaning of **Deny**, **Ask**, and **Allow**, stated once. A
+  **Permissions** card has one row each for `read`, `write`, `execute`,
+  `host_services`, `task_network`, `web_fetch`, and `git`, with an icon and
+  one line saying what it covers. Each permission has a
+  **Deny**, **Ask**, or **Allow** control. **Git** (ADR-0134) is for the
+  model Git write tool, and its information button says "Lets the model
+  stage, commit, and create or delete branches with the Git tool. Reading
+  Git history follows Read." A new registration shows **Ask**, and its
+  confirmation names it. What narrows or extends a
+  permission sits in a darker panel under its row. **Granted folders** and
+  **Details** (the identifier and package cache) share a row of cards, then
+  the workspace's instructions have a card of their own. Information buttons expand help
   beside workspace options, including tool limits and assigned toolchains.
   Under Web fetch, **Allowed web hosts** lists the workspace's host
   patterns, each with a remove button, and a field and **Add** button add one,
@@ -1607,7 +1662,7 @@ waits. The window shows:
   profile's information button shows its read-only roots and PATH folders,
   with one path on each line.
   With no profile of this platform
-  it says to add one under **Advanced**. Turning a switch on calls
+  it says to add one on the **Toolchains** page. Turning a switch on calls
   `settings_assign_toolchain_profile` with the revision, the workspace
   identifier, and the profile name. Rust plans the grants and shows a native
   confirmation that names the workspace folder, the profile, each folder the
@@ -1695,8 +1750,8 @@ waits. The window shows:
   until its save succeeds. A note says when the saved file could not be
   read; until it is saved again, that workspace's sessions cannot send.
 
-  **Remove workspace…** (ADR-0081) ends each workspace's page under
-  **Workspaces**; the scoped view has none. It calls
+  **Remove workspace…** (ADR-0081) ends each workspace's page, in a card
+  with a dim red edge; the scoped view has none. It calls
   `settings_unregister_workspace` with the workspace identifier and the
   revision the window read, never a path. Rust refuses an unknown workspace, a
   stale revision, and a workspace in which a chat turn is running, all
@@ -1728,7 +1783,11 @@ waits. The window shows:
   starts in the instant after that loses its tools, because every tool call
   reads the live settings. A `settings` window opened for the removed
   workspace shows the full view with the existing notice.
-- **Advanced.** Four groups, each with controls (ADR-0082, ADR-0088). The
+- **System.** Four groups, each with controls (ADR-0082, ADR-0088), on three
+  pages since ADR-0136: **Toolchains** holds the toolchain and
+  package-network profiles, **Skills** the skills with **Import skill…** in
+  its header, and **Sandbox grants** the container grants. Where grants are
+  unsupported, that page says so and its card has no control. The
   window sends identifiers, counts, typed names, origins, and variables, and
   never a path; Rust opens every folder dialog and composes every
   confirmation. Core has no edit operation for a toolchain profile, a
@@ -1859,15 +1918,15 @@ waits. The window shows:
   message. Otherwise Rust records that workspace as the window's scope in
   memory, one short mutex-protected write, and shows the `settings` window.
   Every overview carries `scope`, either `{ workspace_id }` or `null`. While
-  the scope names a registered workspace, the window hides the section
-  sidebar and shows only **Workspace settings** for that workspace: the
-  Deny, Prompt, and Allow help, its folder, **Model tools**, the permission
-  rows, **File-write tool limits** with **Set all**, its identifier, its
+  the scope names a registered workspace, the window hides the
+  sidebar and shows only that workspace's page under a bar that says so
+  (ADR-0136): its folder, **Model tools**, the Deny, Ask, and Allow help, the
+  permission rows, **File-write tool limits** with **Set all**, its identifier, its
   package cache, and
   its **Custom instructions**.
   It shows no development root or **Register workspace…**, and the hidden
   sidebar lists only that workspace. **All settings** calls `settings_clear_scope`, a `settings`
-  command, and the window then shows the sections as before. **Settings** in
+  command, and the window then shows the pages as before. **Settings** in
   the sidebar calls `settings_show_window`, which clears the scope first. If
   the scoped workspace is no longer registered, the window shows the full
   view with a note. The window also reads the overview when it gains focus,
@@ -2324,7 +2383,16 @@ The flow:
    **Pending (n)**, the pending records soonest-expiring first as selectable
    rows with a countdown, and **History (n)**, the 50 most recent decided
    records as rows with a state chip and no control. Decided records
-   therefore never push the review or its buttons down.
+   therefore never push the review or its buttons down. Since ADR-0137 the
+   queue is drawn like the `settings` navigation: rounded rows on a panel,
+   each led by a decorative tile with its operation's icon (a terminal for a
+   command, an eye for a read, a pencil for a file change, a branch for a Git
+   push or a Git change, and a globe for a web fetch), and the row under
+   review has an orange edge and tile. When a row's text would be narrower
+   than 110 pixels, its countdown or state moves to a line of its own at the
+   right, so at the queue's 200-pixel minimum the operation and the start of
+   the summary stay visible. An empty tab shows a large tile over its one
+   line.
 4. The window selects a record: the soonest-expiring pending one when it
    opens, and the next one whenever the selected record stops being pending
    (decided, expired, or gone). A poll that only adds a record keeps the
@@ -2354,7 +2422,12 @@ The flow:
    focus goes to the review heading. No key approves or denies. The effect
    line, the checkbox, and **Deny** and **Approve** stay in a bar at the
    bottom of the review pane; the request digest, tool identifier, and
-   binding are in a collapsed **Technical details** section.
+   binding are in a collapsed **Technical details** section. Since ADR-0137
+   the review opens with a page header: a **Review** eyebrow, the operation
+   as the title, the tool under it, and the status chip on the right. The
+   request fields are one **Request** card, each change is a card with its
+   line difference in a darker panel, **Technical details** is a card, and
+   the bar at the bottom is a card whose top corners are rounded.
 7. `approval_decide` redeems the token against the record's current digest in
    the same critical section as the decision, then calls core to approve. A
    token is random, single use, bound to the approval identifier and digest,
@@ -2847,9 +2920,9 @@ ACLs the private store refuses, see the notes in
   `ui/tests/approvals_flow.test.ts` the queue, automatic selection, the fresh
   delay and checkbox for every shown review, focus, the absence of a decision
   key, and that a late detail answer is dropped;
-  `ui/tests/settings_sections.test.ts` the sections, the workspace field, the
+  `ui/tests/settings_sections.test.ts` the pages and their groups, the workspace field, the
   workspace scope (one workspace, no sidebar, **All settings**, a focus read),
-  permission rows, the Advanced groups, and the workspace page's toolchain
+  permission rows, the System pages' groups, and the workspace page's toolchain
   profile switches (ADR-0107); `ui/tests/settings_skills.test.ts`
   the Skills controls and the mock skill commands (ADR-0082);
   `ui/tests/settings_execution.test.ts` the profile and grant controls and

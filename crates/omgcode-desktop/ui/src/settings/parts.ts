@@ -36,11 +36,6 @@ export function facts(pairs: Array<[string, string]>): HTMLElement {
   return list;
 }
 
-/** The heading and one line of help that open a section. */
-export function sectionHead(title: string, help: string): HTMLElement[] {
-  return [el("h2", { text: title }), el("p", { class: "section-help", text: help })];
-}
-
 /** One row of a list: a title and its details. */
 export function row(title: string, ...children: HTMLElement[]): HTMLElement {
   return el(

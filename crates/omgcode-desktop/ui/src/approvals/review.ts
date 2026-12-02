@@ -2,6 +2,7 @@ import { append, el, replaceChildren } from "../dom";
 import { approvalsApi } from "../ipc/approvals_client";
 import { toIpcError } from "../ipc/errors";
 import type { ApprovalDecision, ApprovalDetail, ApprovalView } from "../ipc/types";
+import { card, pageHead, tile } from "../ui/cards";
 import { changeViews, splitChanges } from "./changes";
 import {
   ALLOW_HOST_LABEL,
@@ -78,11 +79,31 @@ function statusChip(detail: ApprovalDetail): HTMLElement {
     : el("span", { class: "chip", text: "No turn waiting" });
 }
 
+/**
+ * The review's page header (ADR-0137): the "Review" eyebrow, the operation as the title, the tool
+ * on the line under it, and the status chip on the right.
+ */
+function reviewHead(heading: HTMLElement, tool: string | null, chip: HTMLElement): HTMLElement {
+  const head = pageHead(
+    "Review",
+    heading,
+    tool === null ? null : el("p", { class: "tool muted", text: tool }),
+    chip,
+  );
+  head.classList.add("review-head");
+  return head;
+}
+
 /** Builds the review panel. It renders approval fields as text and gates Approve. */
 export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
   const element = el("section", { class: "review", attrs: { "aria-label": "Review" } });
   element.hidden = true;
-  const empty = el("div", { class: "empty-state review-empty" }, "Select a request to review it.");
+  const empty = el(
+    "div",
+    { class: "empty-state review-empty" },
+    tile("approvals", "large"),
+    el("p", { text: "Select a request to review it." }),
+  );
   const pane = el("div", { class: "review-pane" }, empty, element);
   let timer: ReturnType<typeof setTimeout> | null = null;
   // Counts shown reviews. The timer belongs to the newest one, so a decision that finishes
@@ -200,14 +221,14 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
     const explain = explanation(detail);
     const effect = approvalEffect(detail);
     const heading = el("h2", {
-      class: "review-title",
+      class: "page-title review-title",
       text: operationLabel(detail.approval.operation),
       attrs: { tabindex: "-1" },
     });
     const technical = el(
       "details",
       { class: "technical" },
-      el("summary", { text: "Technical details" }),
+      el("summary", { class: "card-title", text: "Technical details" }),
       el(
         "dl",
         { class: "tech-list" },
@@ -228,24 +249,12 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
       el(
         "div",
         { class: "review-body" },
-        el(
-          "header",
-          { class: "review-head" },
-          el(
-            "div",
-            { class: "review-heading" },
-            heading,
-            exact && detail.tool !== null
-              ? el("p", { class: "tool muted", text: detail.tool })
-              : null,
-          ),
-          statusChip(detail),
-        ),
+        reviewHead(heading, exact ? detail.tool : null, statusChip(detail)),
         explain === null ? null : el("p", { class: "banner", text: explain }),
         ...networkNotes(detail).map((note) =>
           el("p", { class: "banner network-note", text: note }),
         ),
-        exact && fields.childElementCount > 0 ? fields : null,
+        exact && fields.childElementCount > 0 ? card("Request", fields) : null,
         ...(exact ? changeViews(split) : []),
         technical,
       ),

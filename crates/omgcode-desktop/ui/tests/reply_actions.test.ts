@@ -195,6 +195,9 @@ describe("reply actions", () => {
     }
     // The reply's row is named for replies; a prompt and a tool call have their own (below).
     expect(row?.getAttribute("aria-label")).toBe("Reply actions");
+    // It sits in the header, left of the time (ADR-0137).
+    expect(row?.parentElement?.className).toBe("entry-head");
+    expect(row?.nextElementSibling?.className).toBe("entry-time");
     // A reply that is still generating has no recorded text to copy.
     expect(createLiveEntry("m").element.querySelector(".reply-actions")).toBeNull();
   });
@@ -667,8 +670,43 @@ describe("prompt and tool call actions", () => {
       expect(button.querySelector("svg.icon")).not.toBeNull();
       expect(button.title).toBe(nameOf(button));
     }
-    // The row follows the text, so it is the last thing in the card.
-    expect(node.lastElementChild).toBe(row);
+    // The row sits in the header, left of the time, and the text ends the card (ADR-0137).
+    expect(row?.parentElement?.className).toBe("entry-head");
+    expect(row?.nextElementSibling?.className).toBe("entry-time");
+    expect(node.lastElementChild?.className).toBe("bubble-text");
+  });
+
+  // jsdom has no pointer, so the hover rule is checked as text; focus is checked computed.
+  it("shows a card's header actions only while it is hovered or holds focus", () => {
+    const style = document.createElement("style");
+    style.textContent = mainCss.replace(/@import[^;]*;/g, "");
+    document.head.append(style);
+    const transcript = document.createElement("div");
+    transcript.className = "transcript";
+    document.body.append(transcript);
+    try {
+      for (const node of [renderEntry(userMessage(2, "hi")), renderEntry(reply(3, "ok"))]) {
+        transcript.append(node);
+        const row = node.querySelector(".entry-head > .reply-actions") as HTMLElement;
+        expect(getComputedStyle(row).opacity).toBe("0");
+        // Hidden by opacity only, so every button stays in the tab order.
+        const first = row.querySelector("button") as HTMLButtonElement;
+        first.focus();
+        expect(document.activeElement).toBe(first);
+        expect(getComputedStyle(row).opacity).toBe("1");
+        first.blur();
+      }
+    } finally {
+      transcript.remove();
+      style.remove();
+    }
+    const rules = mainCss.replace(/\s+/g, " ");
+    expect(rules).toContain(
+      ".bubble:hover .entry-head > .reply-actions, .bubble:focus-within .entry-head > .reply-actions { opacity: 1; }",
+    );
+    expect(rules).toMatch(
+      /@media \(hover: none\) \{ \.entry-head > \.reply-actions \{ opacity: 1; \} \}/,
+    );
   });
 
   it("copies your prompt as typed, with overrides as their visible markers", async () => {

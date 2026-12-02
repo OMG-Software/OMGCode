@@ -141,7 +141,11 @@ export function scopedWorkspace(overview: SettingsOverview): WorkspaceSettingsVi
 /** A skill's setting at one scope. `inherit` applies only to a workspace. */
 export type SkillState = "enabled" | "disabled" | "inherit";
 
-export type SectionId = "model" | "workspaces" | "advanced";
+/**
+ * The window's pages, grouped in the navigation under Chat, Workspaces, and System (ADR-0136).
+ * `workspaces` is both the All workspaces page and, with `workspacePage`, one workspace's page.
+ */
+export type SectionId = "connections" | "chat" | "workspaces" | "toolchains" | "skills" | "grants";
 
 /** What the window remembers between renders. It lives in memory only; nothing is stored. */
 export interface ViewState {
@@ -166,7 +170,7 @@ export interface ViewState {
   webHostDrafts: Map<string, string>;
   /** The operations ticked for the next granted folder, by workspace identifier. */
   folderDrafts: Map<string, FolderFlags>;
-  /** The Advanced section's three add forms, kept until an add succeeds (ADR-0088). */
+  /** The System pages' three add forms, kept until an add succeeds (ADR-0088). */
   executionForms: ExecutionForms;
 }
 
@@ -193,6 +197,11 @@ export interface SectionContext {
   actions: Actions;
   /** Draws the current overview again, for a choice that sends nothing to the core. */
   rerender(): void;
+  /**
+   * Shows another page, as its navigation entry does: with `workspaceId`, that workspace's page.
+   * It sends nothing to the core.
+   */
+  open(section: SectionId, workspaceId?: string): void;
 }
 
 /** What a container grant gives. */

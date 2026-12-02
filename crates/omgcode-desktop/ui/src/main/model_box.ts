@@ -115,7 +115,7 @@ export function createModelBox(connection: ConnectionModel): ModelBox {
   const element = el(
     "section",
     { class: "model-box", attrs: { "aria-label": "Provider and model" } },
-    el("h3", { class: "model-box-title", text: "Model" }),
+    el("h3", { class: "model-box-title card-title", text: "Model" }),
     el(
       "label",
       { class: "model-box-field" },

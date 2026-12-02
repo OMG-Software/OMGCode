@@ -1,7 +1,8 @@
 import { button, el, neutralise } from "../dom";
+import { tile } from "../ui/cards";
 import type { ContainerAccess, SectionContext } from "./context";
 import { discoveryPanel } from "./discovery_panel";
-import { emptyLine, facts, row } from "./parts";
+import { emptyLine, facts, row, settingInfo } from "./parts";
 
 /** The buttons that ask Rust to open its folder dialogs and confirmations (ADR-0088). */
 export const ADD_TOOLCHAIN_LABEL = "Add profile…";
@@ -211,6 +212,7 @@ function toolchainRows(ctx: SectionContext): HTMLElement[] {
         ["Variables", profile.environment_names.join(", ") || "none"],
       ]),
     );
+    item.prepend(tile("tool"));
     // Rust names the profile in a system Yes/No first.
     const remove = button("Remove", () => submit(actions.removeToolchainProfile(profile.name)));
     remove.setAttribute("aria-label", neutralise(`Remove toolchain profile ${profile.name}`));
@@ -229,6 +231,7 @@ function packageRows(ctx: SectionContext): HTMLElement[] {
         ["Credentials", String(profile.credentials_bound)],
       ]),
     );
+    item.prepend(tile("package"));
     const remove = button("Remove", () => submit(actions.removePackageProfile(profile.name)));
     remove.setAttribute("aria-label", neutralise(`Remove package-network profile ${profile.name}`));
     item.append(remove);
@@ -249,6 +252,7 @@ function grantRows(ctx: SectionContext): HTMLElement[] {
         ["Grant", grant.grant_id],
       ]),
     );
+    item.prepend(tile("lock"));
     if (overview.container_grants_supported) {
       const revoke = button("Revoke", () => submit(actions.revokeContainerGrant(grant.grant_id)));
       revoke.setAttribute("aria-label", neutralise(`Revoke the grant on ${grant.directory}`));
@@ -312,8 +316,18 @@ function grantForm(ctx: SectionContext): HTMLElement {
   );
 }
 
-function block(title: string, ...children: HTMLElement[]): HTMLElement {
-  return el("section", { class: "block" }, el("h3", { text: title }), ...children);
+/**
+ * A card whose heading carries its help behind an info button (ADR-0136). Without help the
+ * heading stands alone, so a card that offers nothing to change has no control at all.
+ */
+function block(title: string, help: string | null, ...children: HTMLElement[]): HTMLElement {
+  const heading = el("h3", { text: title });
+  return el(
+    "section",
+    { class: "block" },
+    help === null ? heading : settingInfo(title, help, heading),
+    ...children,
+  );
 }
 
 function list(rows: HTMLElement[], emptyText: string): HTMLElement {
@@ -332,7 +346,7 @@ export function toolchainGroup(ctx: SectionContext): HTMLElement {
   form.append(toolchainForm(ctx));
   return block(
     "Toolchain profiles",
-    el("p", { class: "section-help", text: TOOLCHAIN_HELP }),
+    TOOLCHAIN_HELP,
     discoveryPanel(ctx),
     form,
     list(toolchainRows(ctx), "No toolchain profile is recorded."),
@@ -348,7 +362,7 @@ export function packageGroup(ctx: SectionContext): HTMLElement {
   form.append(packageForm(ctx));
   return block(
     "Package-network profiles",
-    el("p", { class: "section-help", text: PACKAGE_HELP }),
+    PACKAGE_HELP,
     form,
     list(packageRows(ctx), "No package-network profile is recorded."),
   );
@@ -360,6 +374,7 @@ export function grantsGroup(ctx: SectionContext): HTMLElement {
   if (!overview.container_grants_supported) {
     return block(
       "Container grants",
+      null,
       el("p", { class: "section-help", text: GRANTS_UNSUPPORTED }),
       list(grantRows(ctx), "No container grant is recorded."),
     );
@@ -371,7 +386,7 @@ export function grantsGroup(ctx: SectionContext): HTMLElement {
   form.append(grantForm(ctx));
   return block(
     "Container grants",
-    el("p", { class: "section-help", text: GRANT_HELP }),
+    GRANT_HELP,
     form,
     list(grantRows(ctx), "No container grant is recorded."),
   );

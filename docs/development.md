@@ -536,7 +536,7 @@ launch argument refuse the profile with `claude_code_cli_only`, and core's
 selectable check keeps it from being the active selection.
 
 Since ADR-0111 the desktop shell can use the connection too. In the
-`settings` window's **Model** section, choose **Claude Code** in the add
+`settings` window's **Connections** page, choose **Claude Code** in the add
 dropdown and press **Add connection**. Rust finds `claude` on your `PATH`
 or in the native installer's `~/.local/bin` (it asks for the program only
 when neither has it, and never takes one inside a workspace, the

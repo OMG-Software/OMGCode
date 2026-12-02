@@ -53,7 +53,7 @@ export function createFilesTab(): FilesTab {
     el(
       "div",
       { class: "files-toolbar" },
-      el("span", { class: "files-title", text: "Workspace" }),
+      el("span", { class: "files-title card-title", text: "Workspace" }),
       refreshButton,
     ),
     message,

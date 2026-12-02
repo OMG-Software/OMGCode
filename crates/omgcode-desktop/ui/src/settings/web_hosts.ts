@@ -100,7 +100,7 @@ export function webHostsBlock(workspace: WorkspaceSettingsView, ctx: SectionCont
   });
   return el(
     "div",
-    { class: "web-hosts" },
+    { class: "web-hosts inset" },
     el(
       "div",
       { class: "setting-summary" },
