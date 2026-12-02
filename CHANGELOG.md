@@ -360,6 +360,15 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.87.0 has toolchain discovery propose a **GitHub CLI** profile,
+  `gh` (ADR-0138). On Windows it finds the installer's `Program Files\GitHub
+  CLI` and any `PATH` folder that holds `gh.exe`; on Linux, `/usr/bin`,
+  `/usr/local/bin`, and a `gh` on `PATH`. A folder named `shims`, such as
+  Scoop's or asdf's, is skipped. The one root and `PATH` entry is the folder
+  that holds `gh`. Each proposal sets `GH_PROMPT_DISABLED=1` and
+  `GH_NO_UPDATE_NOTIFIER=1`, records no token, and is marked not qualified,
+  since no confined run was made with it. Model runs have no network, so
+  commands that call GitHub, such as `gh pr view`, fail; a new note says so.
 - Each workspace row in the sessions panel has a **New session** icon button
   before its session count. It opens the dialog with that workspace selected,
   or says that the folder is not a registered workspace (ADR-0130).

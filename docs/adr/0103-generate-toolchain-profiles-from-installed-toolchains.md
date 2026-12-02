@@ -213,4 +213,6 @@ confirmed settings revision.
   [ADR-0060](0060-change-workspace-settings-from-the-desktop-with-native-dialogs.md),
   [ADR-0088](0088-change-execution-settings-in-the-settings-window.md)
 - Extended by [ADR-0122](0122-add-git-to-the-generated-toolchain-profiles.md),
-  which adds Git as a tenth family.
+  which adds Git as a tenth family, and
+  [ADR-0138](0138-add-the-github-cli-to-the-generated-toolchain-profiles.md),
+  which adds the GitHub CLI as an eleventh.
