@@ -28,6 +28,7 @@ mod claude_code;
 mod container;
 mod credential;
 mod folders;
+mod git_identity;
 mod package;
 mod profile;
 mod provider;
@@ -65,8 +66,12 @@ pub use credential::{
     ProviderCredentialUseError, ProviderProfileRemoval, Secret, Zeroizing,
     delete_unbound_credential, probe_credential_store,
 };
-/// Whether this platform can record and apply container grants.
 pub use folders::{FolderAccess, GrantedFolder, MAX_FOLDER_NAME_BYTES, MAX_GRANTED_FOLDERS};
+/// Whether this platform can record and apply container grants.
+pub use git_identity::{
+    GitIdentity, MAX_GIT_IDENTITY_EMAIL_CHARS, MAX_GIT_IDENTITY_NAME_CHARS,
+    MIN_GIT_IDENTITY_EMAIL_CHARS,
+};
 pub use omgcode_platform::container::CONTAINER_GRANTS_SUPPORTED;
 /// Operator-confirmed removal of extra grants from the data folder (ADR-0073).
 pub use omgcode_platform::private_store::{
@@ -185,6 +190,9 @@ pub enum ControlError {
     /// The requested package-network profile is invalid.
     #[error("package-network profile refused: {0}")]
     PackageProfileRefused(&'static str),
+    /// The commit identity was refused. The reason is fixed text.
+    #[error("Git commit identity refused: {0}")]
+    GitIdentity(&'static str),
     /// The requested package cache root is invalid or overlaps protected data.
     #[error("package cache root refused: {0}")]
     PackageCacheRefused(&'static str),
@@ -370,6 +378,9 @@ pub struct ControlSnapshot {
     /// (ADR-0093), recorded by the first sign-in.
     #[serde(skip_serializing_if = "Option::is_none")]
     subscription_host: Option<String>,
+    /// The application's Git commit identity (ADR-0134). Configuration only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    git_identity: Option<GitIdentity>,
     /// Imported skills. A record is configuration, never authority.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     skills: Vec<SkillRecord>,
@@ -437,6 +448,7 @@ struct PermissionView<'a> {
     host_services: Access,
     web_fetch: Access,
     web_fetch_hosts: &'a [WebHostPattern],
+    git: Access,
     write_tools: WriteToolAccess,
 }
 
@@ -458,6 +470,7 @@ fn serialize_workspace_views<S: serde::Serializer>(
                 host_services: permissions.host_services,
                 web_fetch: permissions.web_fetch,
                 web_fetch_hosts: &workspace.web_fetch_hosts,
+                git: permissions.git,
                 write_tools: permissions.write_tools,
             },
             assigned_profiles: &workspace.profiles,
@@ -647,6 +660,13 @@ enum Action {
     ActiveProviderSelected {
         profile_id: Option<Uuid>,
     },
+    /// The application's Git commit identity was set (ADR-0134).
+    GitIdentitySet {
+        name: String,
+        email: String,
+    },
+    /// The application's Git commit identity was removed.
+    GitIdentityCleared,
     ProviderCredentialBound {
         profile_id: Uuid,
         binding: CredentialBinding,
@@ -991,6 +1011,7 @@ impl ControlStore {
                 provider_profiles: Vec::new(),
                 active_provider: None,
                 subscription_host: None,
+                git_identity: None,
                 skills: Vec::new(),
                 skill_enablement: Vec::new(),
                 approvals: Vec::new(),
@@ -1752,12 +1773,13 @@ impl ControlStore {
                 state.development_root = Some(directory.clone());
             }
             Action::WorkspaceRegistered { registration } => {
-                // Earlier builds recorded either the conservative default
-                // (before ADR-0119) or ADR-0119's initial set here.
+                // Earlier builds recorded the conservative default (before
+                // ADR-0119), ADR-0119's initial set, or ADR-0129's here.
                 if state.development_root.is_none()
                     || state.workspaces.len() >= MAX_WORKSPACES
                     || !registration.directory.validate_shape()
                     || (registration.permissions != PermissionSet::new_workspace()
+                        && registration.permissions != PermissionSet::new_workspace_0129()
                         && registration.permissions != PermissionSet::new_workspace_0119()
                         && registration.permissions != PermissionSet::default())
                     || state.workspaces.iter().any(|existing| {
@@ -1962,6 +1984,9 @@ impl ControlStore {
             | Action::ProviderProfileRemoved { .. }
             | Action::ActiveProviderSelected { .. } => {
                 provider::apply(state, &entry.action, revision)?;
+            }
+            Action::GitIdentitySet { .. } | Action::GitIdentityCleared => {
+                git_identity::apply(state, &entry.action)?;
             }
             Action::ProviderCredentialBound { .. } | Action::ProviderCredentialRemoved { .. } => {
                 credential::apply(state, &entry.action)?;

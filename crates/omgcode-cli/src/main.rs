@@ -7,6 +7,7 @@ mod approvals_cli;
 mod control_cli;
 mod credential_cli;
 mod file_cli;
+mod git_identity_cli;
 mod packages_cli;
 mod run_cli;
 mod skills_cli;
@@ -91,6 +92,12 @@ enum Command {
     Packages {
         #[command(subcommand)]
         action: packages_cli::PackagesCommand,
+    },
+    /// Set, clear, or show the commit identity of the model Git tool
+    /// (ADR-0134). It grants nothing.
+    GitIdentity {
+        #[command(subcommand)]
+        action: git_identity_cli::GitIdentityCommand,
     },
     /// Import, register, enable, inspect, and remove operator-selected skills.
     Skills {
@@ -533,6 +540,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
         Command::Run(args) => run_cli::run(args, &data_root(cli.data_dir)?),
         Command::Runs { action } => run_cli::runs(action, &data_root(cli.data_dir)?),
         Command::Packages { action } => packages_cli::run(action, &data_root(cli.data_dir)?),
+        Command::GitIdentity { action } => git_identity_cli::run(action, &data_root(cli.data_dir)?),
         Command::Skills { action } => skills_cli::run(action, &data_root(cli.data_dir)?),
         Command::Approvals { action } => approvals_cli::run(action, &data_root(cli.data_dir)?),
         Command::Actions { action } => actions_cli::run(action, &data_root(cli.data_dir)?),

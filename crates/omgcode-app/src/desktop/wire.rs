@@ -1014,6 +1014,8 @@ pub struct WorkspaceSettingsView {
     pub host_services: Access,
     /// The `web_fetch` preference.
     pub web_fetch: Access,
+    /// The Git preference: the model Git write tool (ADR-0134).
+    pub git: Access,
     /// The workspace's `web_fetch` host allowlist, canonical pattern text in
     /// the order added. Configuration only: it grants nothing while
     /// `web_fetch` is `deny`.
@@ -1069,6 +1071,28 @@ pub struct SettingsRevisionRequest {
     pub revision: u64,
 }
 
+/// Arguments of `settings_set_git_identity`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitIdentityRequest {
+    /// The settings revision the window last read.
+    pub revision: u64,
+    /// The commit name, exactly as typed. Core validates it.
+    pub name: String,
+    /// The commit email, exactly as typed. Core validates it.
+    pub email: String,
+}
+
+/// The application's Git commit identity (ADR-0134). Configuration only: it
+/// grants nothing.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct GitIdentityView {
+    /// The author and committer name.
+    pub name: String,
+    /// The author and committer email.
+    pub email: String,
+}
+
 /// Arguments of a settings change for one registered workspace
 /// (`settings_choose_package_cache`, `settings_clear_package_cache`).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -1099,6 +1123,8 @@ pub struct PermissionFlags {
     pub host_services: Access,
     /// How the model `web_fetch` tool is treated.
     pub web_fetch: Access,
+    /// How the model Git write tool is treated (ADR-0134).
+    pub git: Access,
     /// Per-tool limits that can only narrow `write`.
     pub write_tools: WriteToolAccess,
 }
@@ -1779,6 +1805,8 @@ pub struct SettingsOverview {
     pub skills: Vec<SkillSettingView>,
     /// The chat defaults shown beside the model connection (ADR-0080).
     pub chat: ChatDefaultsView,
+    /// The Git commit identity, or `null` when none is recorded (ADR-0134).
+    pub git_identity: Option<GitIdentityView>,
     /// The workspace the window is scoped to, or `null` for the full view. It
     /// is display state only: it grants and removes nothing.
     pub scope: Option<SettingsScope>,

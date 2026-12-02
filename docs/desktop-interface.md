@@ -324,7 +324,7 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 80 commands (37 in `main`, 3 in `approvals`, and 40 in `settings`). No other command exists.
+The shell has three webview windows and 82 commands (37 in `main`, 3 in `approvals`, and 42 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -372,6 +372,8 @@ their registered identifier, and approvals by identifier.
 | `approval_decide` | approvals | Approve or deny one approval, or, with `allow_host`, approve a web fetch and add its exact host to the workspace's allowlist after a native confirmation (ADR-0110) |
 | `settings_overview` | settings | Return the trusted configuration, creating an empty settings store when none exists |
 | `settings_save_chat_defaults` | settings | Save the chat budgets and the global custom instructions; no dialog (ADR-0080) |
+| `settings_set_git_identity` | settings | Record the application's Git commit identity, a name and an email that core validates, with the revision the window read; no dialog, because it grants nothing (ADR-0134) |
+| `settings_clear_git_identity` | settings | Remove the Git commit identity; no dialog (ADR-0134) |
 | `settings_set_workspace_instructions` | settings | Replace one registered workspace's custom instructions; empty removes them; no dialog (ADR-0080) |
 | `settings_choose_root` | settings | Choose the development root in a native folder dialog, after a native confirmation |
 | `settings_register_workspace` | settings | Register a folder below the root, chosen in a native dialog, after a native confirmation; on Windows the confirmation also says the workspace's sandbox gets read and write on the folder, which registering grants (ADR-0107) |
@@ -1556,6 +1558,14 @@ waits. The window shows:
   revision, because none of it is a permission. What the operator types is
   kept in window memory until a save succeeds, so a redraw or a section
   change keeps it. A note says when the saved file could not be read.
+  Under **Chat defaults**, a **Git** group (ADR-0134) holds **Commit name** and
+  **Commit email** fields with **Save Git identity** and **Clear**. They call
+  `settings_set_git_identity` and `settings_clear_git_identity` with the
+  settings revision and no native dialog, because the identity grants
+  nothing. The window checks the length, `<`, `>`, control-character, and
+  edge-space rules before it calls, and shows core's refusal if it still
+  differs. What is typed stays in window memory until a save or clear
+  succeeds.
 - **Workspaces.** The meaning of **Deny**, **Ask**, and **Allow**, stated once. The
   development root, with **Choose folder…** or **Change…**, and
   **Register workspace…**, which is disabled until a root is set, and a line
@@ -1565,8 +1575,11 @@ waits. The window shows:
   sends nothing, and the window shows the first workspace when the chosen one
   is gone, or the overview when none is left. The shown workspace has its folder, a **Model tools** checkbox for
   `model_tools`, and one row each for `read`, `write`, `execute`,
-  `host_services`, `task_network`, and `web_fetch`. Each permission has a
-  **Deny**, **Ask**, or **Allow** control. Information buttons expand help
+  `host_services`, `task_network`, `web_fetch`, and `git`. Each permission has a
+  **Deny**, **Ask**, or **Allow** control. **Git** (ADR-0134) is for the model
+  Git write tool and says "Lets the model stage, commit, and create or delete
+  branches with the Git tool. Reading Git history follows Read." A new
+  registration shows **Ask**, and its confirmation names it. Information buttons expand help
   beside workspace options, including tool limits and assigned toolchains.
   Under Web fetch, **Allowed web hosts** lists the workspace's host
   patterns, each with a remove button, and a field and **Add** button add one,

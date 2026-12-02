@@ -14,7 +14,7 @@ use omgcode_app::desktop::{
     ChatGptSignInAddress, ChatGptSignOutResult, ClaudeCodeAddRequest, ClaudeCodeConnectionRequest,
     ConnectionAddRequest, ConnectionRemoveRequest, ConnectionSelectRequest, ContainerAccessChoice,
     ContainerGrantRequest, ContainerRevokeRequest, DiscoveredProfilesRequest, EnvironmentEntry,
-    FolderAddRequest, FolderRemoveRequest, FolderSetRequest, NewConnectionKind,
+    FolderAddRequest, FolderRemoveRequest, FolderSetRequest, GitIdentityRequest, NewConnectionKind,
     PackageProfileAddRequest, PermissionFlags, PermissionsChangeRequest, ProfileAssignmentRequest,
     ProfileRemoveRequest, SettingsOverview, SettingsRevisionRequest, SkillChoice,
     SkillRemoveRequest, SkillStateRequest, ToolchainDiscovery, ToolchainDiscoveryRequest,
@@ -1082,6 +1082,54 @@ pub async fn settings_remove_granted_folder(
     let request = FolderRemoveRequest { revision, grant_id };
     blocking(&state, move |service| {
         service.settings_remove_granted_folder(request)
+    })
+    .await
+}
+
+/// `settings` only. Records the application's Git commit identity, the name
+/// and email the model Git tool commits with (ADR-0134). The identity grants
+/// nothing, so no native confirmation is shown.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`control` for a name or email
+/// that core refuses, `stale_revision`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_set_git_identity(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    name: String,
+    email: String,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsSetGitIdentity, webview.label())?;
+    let request = GitIdentityRequest {
+        revision,
+        name,
+        email,
+    };
+    blocking(&state, move |service| {
+        service.settings_set_git_identity(request)
+    })
+    .await
+}
+
+/// `settings` only. Removes the Git commit identity. It shows no dialog.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`control` when none is
+/// recorded, `stale_revision`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_clear_git_identity(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsClearGitIdentity, webview.label())?;
+    let request = SettingsRevisionRequest { revision };
+    blocking(&state, move |service| {
+        service.settings_clear_git_identity(request)
     })
     .await
 }

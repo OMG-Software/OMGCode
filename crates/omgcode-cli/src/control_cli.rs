@@ -524,6 +524,11 @@ pub(crate) struct PermissionsArgs {
     /// has no effect unless `--model-tools true`.
     #[arg(long = "web-fetch", value_parser = parse_tool_limit)]
     web_fetch: Option<Access>,
+    /// `deny`, `prompt`, or `allow` for the model Git write tool (stage,
+    /// commit, and branches). Reading Git history follows `--read`. It has no
+    /// effect unless `--model-tools true`.
+    #[arg(long = "git", value_parser = parse_tool_limit)]
+    git: Option<Access>,
     /// Limit on the model edit tool; it can only narrow `--write`.
     #[arg(long = "edit-tool", value_parser = parse_tool_limit)]
     edit_tool: Option<Access>,
@@ -555,7 +560,7 @@ fn parse_read_access(value: &str) -> Result<Access, String> {
 }
 
 /// Parse a state that has no legacy boolean form: `deny`, `prompt`, or
-/// `allow` only. Used for per-tool limits and `--web-fetch`.
+/// `allow` only. Used for per-tool limits, `--web-fetch`, and `--git`.
 fn parse_tool_limit(value: &str) -> Result<Access, String> {
     value.parse::<Access>().map_err(|error| error.to_string())
 }
@@ -789,6 +794,7 @@ pub(crate) fn run(action: WorkspaceCommand, data_root: &Path) -> Result<(), CliE
             print_json(&json!({
                 "workspace_id": workspace_id,
                 "web_fetch": registration.permissions().web_fetch,
+                "git": registration.permissions().git,
                 "web_fetch_hosts": store.web_fetch_hosts(workspace_id),
                 "revision": store.revision(),
             }))
@@ -1606,6 +1612,7 @@ fn set_permissions(args: PermissionsArgs, data_root: &Path) -> Result<(), CliErr
         && args.model_tools.is_none()
         && args.host_services.is_none()
         && args.web_fetch.is_none()
+        && args.git.is_none()
         && args.edit_tool.is_none()
         && args.multi_edit_tool.is_none()
         && args.create_tool.is_none()
@@ -1645,6 +1652,7 @@ fn set_permissions(args: PermissionsArgs, data_root: &Path) -> Result<(), CliErr
         model_tools: args.model_tools.unwrap_or(current.model_tools),
         host_services: args.host_services.unwrap_or(current.host_services),
         web_fetch: args.web_fetch.unwrap_or(current.web_fetch),
+        git: args.git.unwrap_or(current.git),
         write_tools,
     };
     store
@@ -1759,7 +1767,7 @@ fn audit(limit: usize, data_root: &Path) -> Result<(), CliError> {
 const CONTROL_WAIT: Duration = Duration::from_secs(10);
 const CONTROL_POLL: Duration = Duration::from_millis(20);
 
-fn open(data_root: &Path) -> Result<ControlStore, CliError> {
+pub(crate) fn open(data_root: &Path) -> Result<ControlStore, CliError> {
     waiting(|| ControlStore::open(data_root))
 }
 

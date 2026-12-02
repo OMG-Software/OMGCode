@@ -246,6 +246,8 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::terminal::terminal_resize,
             commands::terminal::terminal_ack,
             commands::terminal::terminal_close,
+            commands::settings::settings_set_git_identity,
+            commands::settings::settings_clear_git_identity,
             commands::settings::settings_revoke_container_grant,
             commands::settings::settings_add_web_fetch_host,
             commands::settings::settings_remove_web_fetch_host,

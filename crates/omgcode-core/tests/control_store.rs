@@ -121,6 +121,7 @@ fn workspace_ids_and_default_flags_survive_reopen_and_reregistration_is_idempote
         task_network: Access::Prompt,
         host_services: Access::Prompt,
         web_fetch: Access::Allow,
+        git: Access::Prompt,
         model_tools: true,
         ..PermissionSet::default()
     };
@@ -716,4 +717,157 @@ fn package_cache_root_is_recorded_replayed_cleared_and_scoped() {
         .clear_package_cache_root(workspace_id, revision)
         .expect("idempotent clear");
     assert_eq!(store.revision(), revision);
+}
+
+/// A journal written under ADR-0129 holds a registration without a `git`
+/// preference. This build replays it as `deny` and records its own
+/// registration, which asks for Git (ADR-0134).
+#[test]
+fn the_adr_0129_initial_preferences_survive_replay_beside_a_new_registration() {
+    let adr_0129 = PermissionSet::new_workspace_0129();
+    assert_ne!(adr_0129, PermissionSet::new_workspace());
+    assert_eq!(adr_0129.git, Access::Deny);
+    assert_eq!(PermissionSet::new_workspace().git, Access::Prompt);
+    assert!(adr_0129.model_tools);
+
+    let fixture = fixture();
+    let mut store = open_store(&fixture);
+    let old_id = register(&mut store, &fixture.workspace).id();
+    drop(store);
+
+    let path = control_path(&fixture.data);
+    let journal = fs::read_to_string(&path).expect("read fixture journal");
+    let mut entries: Vec<serde_json::Value> = journal
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("control event"))
+        .collect();
+    let registration = &mut entries.last_mut().expect("registration event")["action"];
+    assert_eq!(registration["type"], "workspace_registered");
+    let encoded = serde_json::to_value(adr_0129).expect("encode the ADR-0129 preferences");
+    assert!(encoded.get("git").is_none());
+    registration["payload"]["registration"]["permissions"] = encoded;
+    let earlier = entries
+        .iter()
+        .map(|event| serde_json::to_string(event).expect("encode control event") + "\n")
+        .collect::<String>();
+    fs::write(&path, &earlier).expect("write the ADR-0129 registration fixture");
+
+    let mut store = ControlStore::open_existing(&fixture.data)
+        .expect("open the ADR-0129 journal")
+        .expect("journal exists");
+    let old_workspace = register(&mut store, &fixture.workspace);
+    assert_eq!(old_workspace.id(), old_id);
+    assert_eq!(old_workspace.permissions(), adr_0129);
+    let new_workspace = register(&mut store, &fixture.second_workspace);
+    assert_eq!(new_workspace.permissions(), PermissionSet::new_workspace());
+    drop(store);
+
+    let reopened = ControlStore::open_existing(&fixture.data)
+        .expect("replay the mixed journal")
+        .expect("journal exists");
+    assert_eq!(reopened.workspace(old_id), Some(&old_workspace));
+    assert_eq!(reopened.workspace(new_workspace.id()), Some(&new_workspace));
+    drop(reopened);
+    assert!(
+        fs::read_to_string(path)
+            .expect("read journal")
+            .starts_with(&earlier)
+    );
+}
+
+/// The commit identity is optional, validated, journaled, and replayed.
+#[test]
+fn the_git_commit_identity_is_set_cleared_and_replayed() {
+    let fixture = fixture();
+    let mut store = open_store(&fixture);
+    assert!(store.git_identity().is_none());
+    assert!(matches!(
+        store.clear_git_identity(store.revision()),
+        Err(ControlError::GitIdentity(_))
+    ));
+
+    let revision = store.revision();
+    store
+        .set_git_identity("Ada Lovelace", "ada@example.com", revision)
+        .expect("set the identity");
+    assert_eq!(store.revision(), revision + 1);
+    let identity = store.git_identity().expect("identity recorded");
+    assert_eq!(identity.name(), "Ada Lovelace");
+    assert_eq!(identity.email(), "ada@example.com");
+    // A stale revision is refused.
+    assert!(matches!(
+        store.set_git_identity("Ada", "ada@example.com", revision),
+        Err(ControlError::Conflict { .. })
+    ));
+    drop(store);
+
+    let mut reopened = ControlStore::open_existing(&fixture.data)
+        .expect("replay the identity")
+        .expect("journal exists");
+    assert_eq!(reopened.git_identity(), Some(identity));
+    let revision = reopened.revision();
+    reopened
+        .set_git_identity("Grace Hopper", "grace@example.com", revision)
+        .expect("replace the identity");
+    let revision = reopened.revision();
+    reopened.clear_git_identity(revision).expect("clear");
+    assert!(reopened.git_identity().is_none());
+    drop(reopened);
+
+    let reopened = ControlStore::open_existing(&fixture.data)
+        .expect("replay the cleared identity")
+        .expect("journal exists");
+    assert!(reopened.git_identity().is_none());
+}
+
+/// A value outside the identity rules is refused and records nothing, and a
+/// journal that holds one is rejected on replay.
+#[test]
+fn the_git_commit_identity_refuses_invalid_values() {
+    let fixture = fixture();
+    let mut store = open_store(&fixture);
+    let revision = store.revision();
+    let long_name = "n".repeat(129);
+    let long_email = format!("{}@x.io", "a".repeat(250));
+    let cases = [
+        ("", "ada@example.com"),
+        (long_name.as_str(), "ada@example.com"),
+        ("Ada", "ab"),
+        ("Ada", long_email.as_str()),
+        ("Ada <x>", "ada@example.com"),
+        ("Ada", "ada@example.com>"),
+        ("Ada\nLovelace", "ada@example.com"),
+        ("Ada", "ada@exa\u{7f}mple.com"),
+        (" Ada", "ada@example.com"),
+        ("Ada ", "ada@example.com"),
+        ("Ada", " ada@example.com"),
+        ("Ada", "ada@example.com\t"),
+    ];
+    for (name, email) in cases {
+        assert!(
+            matches!(
+                store.set_git_identity(name, email, revision),
+                Err(ControlError::GitIdentity(_))
+            ),
+            "{name:?} {email:?}"
+        );
+    }
+    assert_eq!(store.revision(), revision);
+    assert!(store.git_identity().is_none());
+    // The limits themselves are accepted.
+    store
+        .set_git_identity(
+            &"n".repeat(128),
+            &format!("{}@x.io", "a".repeat(248)),
+            revision,
+        )
+        .expect("limits accepted");
+    drop(store);
+
+    let path = control_path(&fixture.data);
+    let journal = fs::read_to_string(&path).expect("read journal");
+    let bad_name = journal.replacen("\"name\":\"n", "\"name\":\" n", 1);
+    assert_ne!(bad_name, journal);
+    fs::write(&path, bad_name).expect("write tampered journal");
+    assert!(ControlStore::open_existing(&fixture.data).is_err());
 }

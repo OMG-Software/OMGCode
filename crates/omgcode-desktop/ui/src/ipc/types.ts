@@ -402,6 +402,8 @@ export interface WorkspaceSettingsView {
   host_services: Access;
   /** The model `web_fetch` tool: one HTTPS GET of a public page. */
   web_fetch: Access;
+  /** The model Git write tool: stage, commit, and branches (ADR-0134). Reading follows `read`. */
+  git: Access;
   /**
    * The workspace's allowed web hosts, canonical pattern text in the order added: an exact name
    * or `*.` and a name for its subdomains. Configuration only; it grants nothing while
@@ -435,6 +437,7 @@ export interface PermissionFlags {
   task_network: Access;
   host_services: Access;
   web_fetch: Access;
+  git: Access;
   write_tools: WriteToolAccess;
 }
 
@@ -881,6 +884,12 @@ export interface ChatDefaultsView {
   instructions_max_bytes: number | null;
 }
 
+/** The name and email the model Git tool commits with. Configuration only; it grants nothing. */
+export interface GitIdentityView {
+  name: string;
+  email: string;
+}
+
 export interface SettingsOverview {
   revision: number;
   development_root: string | null;
@@ -900,6 +909,8 @@ export interface SettingsOverview {
   skills: SkillSettingView[];
   /** The chat defaults shown beside the model connection (ADR-0080). */
   chat: ChatDefaultsView;
+  /** The application's Git commit identity (ADR-0134), or `null` when none is recorded. */
+  git_identity: GitIdentityView | null;
   /** The workspace the window is scoped to (ADR-0071), or `null` for the full view. Display only. */
   scope: { workspace_id: string } | null;
 }

@@ -32,15 +32,17 @@ Select an existing development root explicitly. Register an existing workspace
 beneath it, including the root itself. Each workspace gets a random UUIDv4.
 Each preference except `model_tools` is `deny`, `prompt`, or `allow`. A new
 registration starts with file reads, writes, execution, web fetch, and all
-file-write tool limits at `allow`, and model tools on. Host services and task
-networking start at `prompt`, labelled **Ask** in desktop workspace settings.
+file-write tool limits at `allow`, and model tools on. Host services, task
+networking, and Git start at `prompt`, labelled **Ask** in desktop workspace
+settings.
 Existing workspace registrations keep their recorded preferences. Provider
 connections remain separate from task networking. See
 [permission states](#deny-prompt-or-allow-adr-0063),
 [ADR-0119](adr/0119-set-default-permissions-for-new-workspaces.md), and
 [ADR-0129](adr/0129-raise-the-chat-budget-defaults-and-start-new-workspaces-with-model-tools-on.md).
 Before ADR-0129, execution and web fetch started at `prompt` and model tools
-off.
+off. Before ADR-0134 there was no `git` preference and a new registration
+started without one.
 
 Registration stores the canonical native path, volume/filesystem ID, 128-bit
 file ID, and directory creation timestamp. Canonicalization resolves a trusted
@@ -133,6 +135,8 @@ zero-based sequence, UTC timestamp, global revision, and tagged `action`:
 | `permissions_changed` | Existing ID and complete preference set; increment revision |
 | `web_fetch_host_added` | Add one host pattern to a workspace's `web_fetch` allowlist (ADR-0098); increment revision |
 | `web_fetch_host_removed` | Remove one host pattern from that allowlist; increment revision |
+| `git_identity_set` | Set the application's Git commit identity, a validated name and email (ADR-0134); increment revision |
+| `git_identity_cleared` | Remove that identity; increment revision |
 | `policy_checked` | Explicit diagnostic binding/request check and decision; preserve revision |
 | `container_grant_requested` | Windows container grant intent; increment revision |
 | `container_grant_applied` | Grant applied to the access list; preserve revision |
@@ -842,8 +846,9 @@ arguments are optional: `revision` (for `log` and `show`; at most 256 bytes,
 no control characters, not starting with `-`), `path` (a repository-relative
 filter of at most 1,024 bytes that is never opened), `staged` (for `diff`,
 compare the index with `HEAD`), and `limit` (for `log`, 1 to 100 commits,
-default 20). No write, worktree, or network Git operation exists, and there is
-no `git` preference.
+default 20). No worktree or network Git operation exists. The `git`
+preference ([below](#git-preference-and-commit-identity-adr-0134)) never
+changes this tool: it follows `read`.
 
 The tool is offered only when all of these hold at the start of a turn:
 
@@ -877,6 +882,40 @@ instructions.
 Not verified: no real model has used the tool; the worker's mid-run cancel,
 deadline, and resource-limit kill paths are untested; and the desktop on Linux
 was not run.
+
+## Git preference and commit identity (ADR-0134)
+
+Each workspace has a `git` preference of `deny`, `prompt`, or `allow`, shown as
+**Git** in desktop workspace settings and set with
+`workspace permissions <id> --git <state> --revision <n>`. It is for the model
+Git write tool of
+[ADR-0134](adr/0134-write-git-changes-for-the-model-behind-a-git-preference.md),
+which stages, commits, and creates or deletes branches. It does not change
+`workspace_git_read`, which follows `read`. Its effective state is `deny`
+unless `model_tools` is on (`model_git`), and the tool also needs `read` and
+`write` to permit the call. Changing it needs no confirmation (ADR-0115).
+
+- **Storage.** The preference is stored by name and omitted while `deny`, like
+  `web_fetch`, so every earlier settings record keeps its bytes and an existing
+  registration reads as `deny`. A stored `deny` is refused as a second form.
+- **Defaults.** A new registration starts at `prompt` (**Ask**), and the
+  registration confirmation names it. Replay accepts a registration recorded
+  with the defaults of an earlier build: the conservative default, ADR-0119's
+  set, and ADR-0129's set, which has no `git` preference and so reads `deny`.
+- **Not yet wired.** The write tool, its worker, approvals, and journal records
+  are not part of this change; the preference alone grants nothing.
+
+The application keeps one optional **commit identity**, a name of 1 to 128
+characters and an email of 3 to 254 characters. Neither contains `<`, `>`, or a
+control character, and neither starts or ends with whitespace; nothing is
+trimmed. It is recorded by `git_identity_set` and `git_identity_cleared`,
+replayed on open, and refused on replay when it breaks these rules. The trusted
+CLI sets it with `git-identity set --name <name> --email <email>`, removes it
+with `git-identity clear`, and prints it with `git-identity show`; each takes an
+optional `--revision <n>`, which defaults to the revision read under the
+settings lock. The desktop `settings` window sets it under **Git** in the
+**Model** section. It needs no confirmation: it grants nothing, and the
+repository's and the user's Git configuration are never read for it.
 
 ## Session compatibility
 
