@@ -296,6 +296,8 @@ struct OfferScene {
     _temp: tempfile::TempDir,
     store: crate::control::ControlStore,
     workspace: WorkspaceId,
+    /// Granted read-write by the Windows tests only.
+    #[cfg_attr(not(windows), allow(dead_code))]
     workspace_dir: PathBuf,
     tools: PathBuf,
     program: PathBuf,
