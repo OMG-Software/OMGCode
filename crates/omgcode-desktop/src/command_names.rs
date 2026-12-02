@@ -84,4 +84,6 @@ pub const COMMAND_NAMES: &[&str] = &[
     "terminal_resize",
     "terminal_ack",
     "terminal_close",
+    "settings_set_git_identity",
+    "settings_clear_git_identity",
 ];

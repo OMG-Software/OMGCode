@@ -66,6 +66,7 @@ function workspace(id: string, folder: string, extra: Partial<WorkspaceSettingsV
     task_network: "deny",
     host_services: "deny",
     web_fetch: "deny",
+    git: "deny",
     web_fetch_hosts: [],
     granted_folders: [],
     profiles: [],
@@ -111,6 +112,7 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
     container_grants_supported: true,
     skills: [],
     chat: chatDefaultsView(),
+    git_identity: null,
     scope: null,
     ...overrides,
   };
@@ -523,6 +525,7 @@ describe("permission controls", () => {
         task_network: "prompt",
         host_services: "deny",
         web_fetch: "deny",
+        git: "deny",
         write_tools: ALL_TOOLS,
       },
     });
@@ -576,6 +579,7 @@ describe("permission controls", () => {
       "Host services",
       "Task network",
       "Web fetch",
+      "Git",
     ]);
   });
 
@@ -682,6 +686,7 @@ describe("permission controls", () => {
         task_network: "deny",
         host_services: "deny",
         web_fetch: "deny",
+        git: "deny",
         write_tools: {
           edit: "deny",
           multi_edit: "deny",
@@ -1153,10 +1158,11 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
     });
     go("Chat defaults");
     const block = root.querySelector(".chat-defaults") as HTMLElement;
-    // Its own page (ADR-0136): the budgets, then the global instructions.
+    // Its own page (ADR-0136): the budgets, the global instructions, then the Git identity
+    // (ADR-0134).
     expect(root.querySelector("h2")?.textContent).toBe("Chat defaults");
     const blocks = Array.from(root.querySelectorAll(".block > h3")).map((h) => h.textContent);
-    expect(blocks).toEqual(["Budgets", "Global instructions"]);
+    expect(blocks).toEqual(["Budgets", "Global instructions", "Git"]);
     expect(field<HTMLInputElement>("chat-context-tokens").value).toBe("8192");
     expect(field<HTMLInputElement>("chat-max-tool-calls").max).toBe("1000");
     expect(field<HTMLInputElement>("chat-turn-timeout-seconds").max).toBe("3600");
@@ -1419,9 +1425,131 @@ describe("web fetch", () => {
         task_network: "deny",
         host_services: "deny",
         web_fetch: "allow",
+        git: "deny",
         write_tools: ALL_TOOLS,
       },
     });
+  });
+
+  it("shows a Git selector with its help text and sends git with the whole preference set", async () => {
+    await start(() => overview({ workspaces: [workspace(A, "/home/dev/a", { git: "prompt" })] }), {
+      settings_set_permissions: () => overview({ revision: 4 }),
+    });
+    expect(PERMISSION_LABELS.map(([, label]) => label)).toContain("Git");
+    expect(root.textContent).toContain(
+      "Lets the model stage, commit, and create or delete branches with the Git tool. Reading Git history follows Read.",
+    );
+    const checked = root.querySelector('[role=radiogroup][aria-label="Git"] [aria-checked="true"]');
+    expect(checked?.getAttribute("data-value")).toBe("prompt");
+    choose("Git", "allow");
+    await settle();
+    expect(ipc.callsTo("settings_set_permissions")[0]?.args).toEqual({
+      workspace_id: A,
+      revision: 3,
+      permissions: {
+        model_tools: true,
+        read: "allow",
+        write: "prompt",
+        execute: "deny",
+        task_network: "deny",
+        host_services: "deny",
+        web_fetch: "deny",
+        git: "allow",
+        write_tools: ALL_TOOLS,
+      },
+    });
+  });
+
+  it("saves and clears the Git identity without a confirmation, and keeps a refusal's draft", async () => {
+    const field = (id: string): HTMLInputElement => {
+      const found = root.querySelector<HTMLInputElement>(`#${id}`);
+      if (found === null) throw new Error(`No field ${id}`);
+      return found;
+    };
+    const type = (control: HTMLInputElement, value: string): void => {
+      control.value = value;
+      control.dispatchEvent(new Event("input"));
+    };
+    const saved = { name: "Ada Lovelace", email: "ada@example.com" };
+    await start(() => overview(), {
+      settings_set_git_identity: () => overview({ revision: 4, git_identity: saved }),
+      settings_clear_git_identity: () => overview({ revision: 5 }),
+    });
+    go("Chat defaults");
+    expect(buttonByText(root, "Clear").disabled).toBe(true);
+    type(field("git-identity-name"), "Ada Lovelace");
+    type(field("git-identity-email"), "ada@example.com");
+    buttonByText(root, "Save Git identity").click();
+    await settle();
+    expect(ipc.callsTo("settings_set_git_identity")).toEqual([
+      {
+        command: "settings_set_git_identity",
+        args: { revision: 3, name: "Ada Lovelace", email: "ada@example.com" },
+      },
+    ]);
+    expect(field("git-identity-name").value).toBe("Ada Lovelace");
+    expect(buttonByText(root, "Clear").disabled).toBe(false);
+    buttonByText(root, "Clear").click();
+    await settle();
+    expect(ipc.callsTo("settings_clear_git_identity")).toEqual([
+      { command: "settings_clear_git_identity", args: { revision: 4 } },
+    ]);
+  });
+
+  it("refuses an invalid Git identity in the window before any call", async () => {
+    const field = (id: string): HTMLInputElement => {
+      const found = root.querySelector<HTMLInputElement>(`#${id}`);
+      if (found === null) throw new Error(`No field ${id}`);
+      return found;
+    };
+    const type = (control: HTMLInputElement, value: string): void => {
+      control.value = value;
+      control.dispatchEvent(new Event("input"));
+    };
+    await start(() => overview());
+    go("Chat defaults");
+    for (const [name, email] of [
+      ["", "ada@example.com"],
+      ["Ada <x>", "ada@example.com"],
+      ["Ada", "ab"],
+      [" Ada", "ada@example.com"],
+      ["Ada", "ada@example.com "],
+      ["\u{FEFF}Ada", "ada@example.com"],
+      ["Ada", "ada@example.com\u{FEFF}"],
+      ["Ada", "ada@exa\u0007mple.com"],
+    ]) {
+      type(field("git-identity-name"), name as string);
+      type(field("git-identity-email"), email as string);
+      buttonByText(root, "Save Git identity").click();
+      await settle();
+      expect(
+        root.querySelector(".git-identity .error:not([hidden])"),
+        `${name}|${email}`,
+      ).not.toBeNull();
+    }
+    expect(ipc.callsTo("settings_set_git_identity")).toHaveLength(0);
+  });
+
+  it("accepts a 128-character name with a character outside the basic plane", async () => {
+    await start(() => overview(), {
+      settings_set_git_identity: () => overview({ revision: 4 }),
+    });
+    go("Chat defaults");
+    const name = `${"a".repeat(127)}${String.fromCodePoint(0x20000)}`;
+    const field = root.querySelector<HTMLInputElement>("#git-identity-name");
+    if (field === null) throw new Error("No name field");
+    // The native limit counts UTF-16 units, so it must leave room for the
+    // character's two; the window's own check counts characters.
+    expect(Number(field.maxLength)).toBeGreaterThanOrEqual(name.length);
+    field.value = name;
+    field.dispatchEvent(new Event("input"));
+    const email = root.querySelector<HTMLInputElement>("#git-identity-email");
+    if (email === null) throw new Error("No email field");
+    email.value = "ada@example.com";
+    email.dispatchEvent(new Event("input"));
+    buttonByText(root, "Save Git identity").click();
+    await settle();
+    expect(ipc.callsTo("settings_set_git_identity")).toHaveLength(1);
   });
 
   it("lists each host with a remove button named for it and shows the limit", async () => {

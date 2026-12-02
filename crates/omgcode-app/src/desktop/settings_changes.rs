@@ -67,9 +67,9 @@ use super::settings::overview_of;
 use super::state::folder_of_directory;
 use super::wire::{
     ApiKeySetRequest, ConnectionAddRequest, ConnectionChooseRequest, ConnectionRemoveRequest,
-    ConnectionSelectRequest, ConnectionStatus, ConnectionStatusRequest, PermissionFlags,
-    PermissionsChangeRequest, SessionEffortSelectRequest, SessionModelSelectRequest,
-    SettingsOverview, SettingsRevisionRequest, WorkspaceRevisionRequest,
+    ConnectionSelectRequest, ConnectionStatus, ConnectionStatusRequest, GitIdentityRequest,
+    PermissionFlags, PermissionsChangeRequest, SessionEffortSelectRequest,
+    SessionModelSelectRequest, SettingsOverview, SettingsRevisionRequest, WorkspaceRevisionRequest,
 };
 
 /// What the operator is asked to choose a folder for. The shell uses it for
@@ -210,6 +210,7 @@ const fn permission_set(flags: PermissionFlags) -> PermissionSet {
         model_tools: flags.model_tools,
         host_services: flags.host_services,
         web_fetch: flags.web_fetch,
+        git: flags.git,
         write_tools: flags.write_tools,
     }
 }
@@ -630,6 +631,36 @@ impl DesktopService {
                 request.revision,
             )
         })
+    }
+
+    /// `settings` only. Record the application's Git commit identity
+    /// (ADR-0134). It shows no dialog: the identity grants nothing, and a
+    /// model Git call still needs the workspace `git` preference.
+    ///
+    /// # Errors
+    ///
+    /// `stale_revision`, `settings_change_running`, `busy`, and `control` for
+    /// a name or email that core refuses.
+    pub fn settings_set_git_identity(
+        &self,
+        request: GitIdentityRequest,
+    ) -> Result<SettingsOverview, DesktopError> {
+        let _guard = ChangeGuard::take(&self.inner.settings_change)?;
+        self.apply(|store| store.set_git_identity(&request.name, &request.email, request.revision))
+    }
+
+    /// `settings` only. Remove the Git commit identity. It shows no dialog.
+    ///
+    /// # Errors
+    ///
+    /// `stale_revision`, `settings_change_running`, `busy`, and `control`
+    /// when none is recorded.
+    pub fn settings_clear_git_identity(
+        &self,
+        request: SettingsRevisionRequest,
+    ) -> Result<SettingsOverview, DesktopError> {
+        let _guard = ChangeGuard::take(&self.inner.settings_change)?;
+        self.apply(|store| store.clear_git_identity(request.revision))
     }
 
     /// `settings` only. Ask the operator for a folder and, after a native
@@ -1557,13 +1588,14 @@ fn register_confirmation(folder: &str) -> Confirmation {
     Confirmation {
         title: "Register a workspace",
         message: format!(
-            "Register this folder as a workspace?\n\n{folder}\n\nA new workspace starts with these permissions:\nRead: {}\nWrite: {}\nExecute: {}\nHost services: {}\nTask network: {}\nWeb fetch: {}\nModel tools: {}{sandbox}",
+            "Register this folder as a workspace?\n\n{folder}\n\nA new workspace starts with these permissions:\nRead: {}\nWrite: {}\nExecute: {}\nHost services: {}\nTask network: {}\nWeb fetch: {}\nGit: {}\nModel tools: {}{sandbox}",
             label(defaults.read),
             label(defaults.write),
             label(defaults.execute),
             label(defaults.host_services),
             label(defaults.task_network),
             label(defaults.web_fetch),
+            label(defaults.git),
             if defaults.model_tools { "On" } else { "Off" },
         ),
     }

@@ -41,10 +41,10 @@ use super::state::folder_of_directory;
 use super::wire::{
     BranchState, BranchView, ClaudeCodeGrantView, ClaudeCodeView, ConnectionChoice,
     ConnectionOrigin, ConnectionSourceView, ConnectionStatus, ConnectionStatusRequest,
-    ConnectionView, ContainerGrantView, GitIndexState, GitPathView, GitStatusState, GitStatusView,
-    GitWorktreeState, GrantedFolderView, PackageProfileView, ProviderProfileView, SessionContext,
-    SessionRequest, SessionSkills, SettingsOverview, SkillOverrideView, SkillSettingView,
-    ToolchainProfileView, WorkspaceSettingsView,
+    ConnectionView, ContainerGrantView, GitIdentityView, GitIndexState, GitPathView,
+    GitStatusState, GitStatusView, GitWorktreeState, GrantedFolderView, PackageProfileView,
+    ProviderProfileView, SessionContext, SessionRequest, SessionSkills, SettingsOverview,
+    SkillOverrideView, SkillSettingView, ToolchainProfileView, WorkspaceSettingsView,
 };
 use super::{DesktopService, Inner, TokenResolver};
 use crate::TokenSource;
@@ -100,6 +100,7 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
                 task_network: permissions.task_network,
                 host_services: permissions.host_services,
                 web_fetch: permissions.web_fetch,
+                git: permissions.git,
                 web_fetch_hosts: store
                     .web_fetch_hosts(workspace.id())
                     .iter()
@@ -236,6 +237,10 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
         container_grants_supported: omgcode_core::control::CONTAINER_GRANTS_SUPPORTED,
         skills,
         chat,
+        git_identity: store.git_identity().map(|identity| GitIdentityView {
+            name: identity.name().to_owned(),
+            email: identity.email().to_owned(),
+        }),
         scope: inner.settings_scope(),
     };
     drop(store);

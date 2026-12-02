@@ -1271,6 +1271,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             task_network: "prompt",
             host_services: "prompt",
             web_fetch: "allow",
+            git: "prompt",
             web_fetch_hosts: [],
             granted_folders: [],
             write_tools: {
@@ -1300,6 +1301,30 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
               });
             }
           }
+        });
+      // Like core (ADR-0134): the identity is validated and grants nothing, so no confirmation.
+      case "settings_set_git_identity":
+        return changeSettings(args, () => {
+          const name = str(args, "name");
+          const email = str(args, "email");
+          const length = (text: string): number => [...text].length;
+          const bad = (text: string): boolean =>
+            // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are refused.
+            /[<>\u0000-\u001f\u007f-\u009f]/u.test(text) || /^\s|\s$/u.test(text);
+          if (length(name) < 1 || length(name) > 128 || bad(name)) {
+            fail("control", "Git commit identity refused: the name must have 1 to 128 characters");
+          }
+          if (length(email) < 3 || length(email) > 254 || bad(email)) {
+            fail("control", "Git commit identity refused: the email must have 3 to 254 characters");
+          }
+          settings.git_identity = { name, email };
+        });
+      case "settings_clear_git_identity":
+        return changeSettings(args, () => {
+          if (settings.git_identity === null) {
+            fail("control", "Git commit identity refused: no commit identity is recorded");
+          }
+          settings.git_identity = null;
         });
       case "settings_set_permissions":
         return changeSettings(args, () => {
@@ -2532,6 +2557,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           task_network: "deny",
           host_services: "deny",
           web_fetch: "prompt",
+          git: "prompt",
           web_fetch_hosts: ["docs.example.com", "*.example.org"],
           granted_folders: [
             {
@@ -2566,6 +2592,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           task_network: "deny",
           host_services: "deny",
           web_fetch: "deny",
+          git: "deny",
           web_fetch_hosts: [],
           granted_folders: [],
           write_tools: {
@@ -2632,6 +2659,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         },
       ],
       chat: chatView(),
+      git_identity: null,
       scope: null,
     };
   }

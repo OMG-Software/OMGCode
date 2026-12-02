@@ -30,6 +30,7 @@ function workspace(id: string, folder: string): SettingsOverview["workspaces"][n
     task_network: "deny",
     host_services: "deny",
     web_fetch: "deny",
+    git: "deny",
     web_fetch_hosts: [],
     granted_folders: [],
     profiles: [],
@@ -70,6 +71,7 @@ function overview(
     container_grants_supported: true,
     skills,
     chat: chatDefaultsView(),
+    git_identity: null,
     scope: null,
     ...overrides,
   };

@@ -15,6 +15,7 @@ const OPERATION_LABELS: Record<ApprovalOperation, string> = {
   file_read: "File read",
   file_write: "File change",
   git_push: "Git push",
+  git_write: "Git change",
   network: "Web fetch",
 };
 

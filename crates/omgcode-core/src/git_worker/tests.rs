@@ -67,7 +67,7 @@ fn a_request_survives_encoding_and_reading() {
     assert!(text.contains(&format!("\"version\":{WIRE_VERSION}")));
     let back = WireRequest::read(bytes.as_slice()).expect("read");
     assert_eq!(back, request);
-    assert_eq!(back.read_request(), read);
+    assert_eq!(back.read_request(), Some(read));
     back.check().expect("valid");
 }
 
@@ -93,7 +93,7 @@ fn a_request_with_an_unknown_field_or_version_is_refused() {
 }
 
 #[test]
-fn a_request_over_eight_kib_is_refused() {
+fn a_request_over_the_size_limit_is_refused() {
     let temp = tempfile::tempdir().expect("temp");
     let request = request_for(temp.path(), GitReadOperation::Status, 100);
     let mut big = request.encode().expect("encode");
@@ -323,3 +323,5 @@ fn the_host_handles_every_kind_of_bad_reply_without_a_panic() {
     };
     assert_eq!(ok.text, "a\u{FFFD}[2Jb\u{FFFD}c\nd");
 }
+
+mod writes;

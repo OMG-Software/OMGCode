@@ -62,8 +62,10 @@ control never marks Allow in the accent colour.
    ends the page in a card with a dim red edge.
 4. **Connections** outlines the active connection's card in the accent
    colour. **Chat defaults** splits into a **Budgets** card and a **Global
-   instructions** card. **All workspaces** lists each workspace on a line
-   that opens its page.
+   instructions** card, followed by the **Git** commit identity card that
+   ADR-0134 added under **Model**. The workspace **Git** preference is one
+   more **Permissions** row. **All workspaces** lists each workspace on a
+   line that opens its page.
 5. On/off settings of a workspace draw as the brand's outlined switch: a
    native checkbox with `appearance: none`, an outlined track, and a knob
    that turns orange when on. The checkbox, its label, and its change
