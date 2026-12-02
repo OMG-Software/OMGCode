@@ -32,10 +32,14 @@ over the old one drops it without notice.
 
 1. **Core reports a worker state.** `git_worker::worker_state` returns
    `Ready`, `NoProgram`, `Unavailable` (the workspace is not registered or its
-   scope cannot be used), `FolderNotGranted` with the program's canonical
-   folder, or `WorkspaceNotGranted`. It checks the program folder's grant
-   before the workspace folder's, because registration normally records the
-   second. `worker_offerable` is now `worker_state == Ready`, so when the tools
+   scope cannot be used), `GrantsUnsettled`, `FolderNotGranted` with the
+   program's canonical folder, or `WorkspaceNotGranted`. On Windows it checks
+   first for a grant of the workspace, on any folder, that is pending or being
+   revoked, with `ControlStore::has_unsettled_grant`, the same predicate a run
+   and a profile assignment are refused by: such a grant refuses every run, a
+   new grant cannot help, and revoking it can. It checks the program folder's
+   grant before the workspace folder's, because registration normally records
+   the second. `worker_offerable` is now `worker_state == Ready`, so when the tools
    are offered is unchanged. The state reads recorded grants and the program's
    file only and starts nothing; it says nothing about the preferences.
 2. **The workspace page shows it.** Each workspace in the settings overview
@@ -52,12 +56,17 @@ over the old one drops it without notice.
    - refuses with `invalid_request` before any dialog unless the state is
      still `folder_not_granted`, or when the folder is a filesystem or drive
      root or the home folder or one of its ancestors
-     (`git_worker::too_broad_to_grant`);
+     (`git_worker::too_broad_to_grant`). That is `control::broad_folder`, the
+     one check that granted folders (ADR-0118) and Claude Code folders
+     (ADR-0109) also make; it compares the folder and the home folder in the
+     drive-letter form on Windows;
    - captures the folder's identity (`git_worker::WorkerFolder`) before it
      shows one native confirmation that names the workspace and the folder,
      says the workspace's commands can then read and execute everything in it
-     and that OMGCode belongs in a folder of its own, and says a copy
-     extracted again at the same path needs the grant again;
+     and that OMGCode belongs in a folder of its own, and says the grant
+     belongs to the folder: a copy extracted over the files in it keeps the
+     grant, a folder deleted and extracted again needs a new one, and the
+     grant on the deleted folder cannot be revoked and should be left listed;
    - records the grant through `git_worker::grant_worker_folder`, with the
      revision the operator confirmed. It applies core's scope, identity,
      overlap, and limit checks as any read-execute grant does, and refuses
@@ -97,13 +106,36 @@ over the old one drops it without notice.
   folder could be confirmed without the operator having picked it. Those are
   refused; a narrower folder such as Downloads is allowed, and the
   confirmation says that everything in it becomes readable.
+- **Record a grant as revoked when its folder is no longer at its path.** It
+  would let a stale worker grant be cleared, but core cannot tell a deleted
+  folder from a moved one by its path, and a moved folder keeps the
+  container's entry: recording that grant revoked would leave access on disk
+  that OMGCode no longer lists or can revoke. Opening the recorded folder by
+  its identity instead of its path could tell the two apart and revoke a
+  moved folder too; that changes the documented revocation rule and needs its
+  own decision.
+- **Report an unsettled grant as a missing workspace grant.** The first
+  version did, because the run check refuses both. Its advice, to register
+  the folder again or grant the workspace folder, cannot work while a grant is
+  stuck, and it never names the revocation that can.
 
 ## Consequences
 
 - The operator sees why the Git tools are missing, and on Windows one
   button and one confirmation fix the usual case.
-- A release extracted again at the same path shows **Not offered** with the
-  folder again. The earlier grant stays listed under **Sandbox grants**.
+- A release extracted again at the same path, after its folder was deleted,
+  shows **Not offered** with the folder again; one extracted over the files of
+  the kept folder keeps its grant. The grant on the deleted folder stays
+  listed under **Sandbox grants** and counts toward the container's 32 grants.
+  It cannot be revoked: core opens the recorded folder to remove its entry
+  ([execution contract](../execution.md), container grants), and a revocation
+  that fails leaves the grant `revoking`, which refuses every run of the
+  workspace, blocks profile assignment, and stops an unregistration. The
+  confirmation and the `folder_not_granted` sentence say to leave it listed,
+  and the `grants_unsettled` sentence says a moved folder's grant can be
+  revoked once the folder is back and a deleted one's cannot. The rolling
+  `latest` build makes a deleted and re-extracted folder a routine path; this
+  decision states the limit rather than change core's revocation.
 - The settings overview now reads the worker program's file and, on Windows,
   each workspace's grants and program folder identity on every read. It starts
   nothing.

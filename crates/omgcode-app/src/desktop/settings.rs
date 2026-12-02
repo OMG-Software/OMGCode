@@ -78,6 +78,7 @@ fn git_worker_view(store: &ControlStore, workspace: WorkspaceId, inner: &Inner) 
             WorkerState::NoProgram => (GitWorkerState::NoProgram, None),
             WorkerState::Unavailable => (GitWorkerState::Unavailable, None),
             WorkerState::WorkspaceNotGranted => (GitWorkerState::WorkspaceNotGranted, None),
+            WorkerState::GrantsUnsettled => (GitWorkerState::GrantsUnsettled, None),
             WorkerState::FolderNotGranted { folder } => (
                 GitWorkerState::FolderNotGranted,
                 Some(display_safe_line(&folder.display().to_string())),

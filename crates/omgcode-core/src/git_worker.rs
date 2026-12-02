@@ -211,11 +211,17 @@ pub enum WorkerState {
     /// Windows: the workspace's sandbox has no active read-write grant on
     /// the workspace folder. Every run needs it (ADR-0104).
     WorkspaceNotGranted,
+    /// Windows: a grant of the workspace, on any folder, is pending or being
+    /// revoked, so every run of the workspace is refused until it settles.
+    /// Granting again cannot help; revoking that grant can.
+    GrantsUnsettled,
 }
 
 /// The worker's state for a workspace now: see [`WorkerState`]. On Windows
-/// the program folder's grant is checked before the workspace folder's, since
-/// every registered workspace normally holds the second (ADR-0107).
+/// an unsettled grant is checked first, since it refuses every run whatever
+/// else is granted; then the program folder's grant before the workspace
+/// folder's, since every registered workspace normally holds the second
+/// (ADR-0107).
 #[must_use]
 pub fn worker_state(
     control: &ControlStore,
@@ -235,6 +241,7 @@ pub fn worker_state(
         Ok(None) => WorkerState::Ready,
         Ok(Some(MissingGrant::ProgramFolder(folder))) => WorkerState::FolderNotGranted { folder },
         Ok(Some(MissingGrant::Workspace)) => WorkerState::WorkspaceNotGranted,
+        Ok(Some(MissingGrant::Unsettled)) => WorkerState::GrantsUnsettled,
         Err(_) => WorkerState::NoProgram,
     }
 }
@@ -251,36 +258,16 @@ pub fn worker_offerable(
     worker_state(control, workspace, program) == WorkerState::Ready
 }
 
-/// The folder that holds the worker program, in the canonical form the grant
-/// check uses: on Windows, the folder a workspace's sandbox needs read and
-/// execute on (ADR-0139).
-///
-/// # Errors
-///
-/// [`GitWorkerError::NoProgram`] for a program that is not an absolute
-/// regular file.
-pub fn worker_program_folder(program: &Path) -> Result<PathBuf, GitWorkerError> {
-    checked_program(program)?
-        .parent()
-        .map(Path::to_path_buf)
-        .ok_or(GitWorkerError::NoProgram)
-}
-
 /// Whether granting `folder` for the worker would hand a workspace's sandbox
 /// a whole drive or the operator's home: a filesystem or drive root, or the
 /// home folder or one of its ancestors. The `settings` window picks the
 /// worker's folder itself, so it refuses such a folder rather than ask
-/// (ADR-0139). `folder` is in the form [`worker_program_folder`] returns.
+/// (ADR-0139). It is the check every grant of a folder outside a workspace
+/// makes, so `folder` may be in either Windows form; the window passes the
+/// one [`WorkerState::FolderNotGranted`] names.
 #[must_use]
 pub fn too_broad_to_grant(folder: &Path) -> bool {
-    if folder.parent().is_none() {
-        return true;
-    }
-    let home_variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(home_variable)
-        .and_then(|home| fs::canonicalize(home).ok())
-        .and_then(|home| native_form(home).ok())
-        .is_some_and(|home| home.starts_with(folder))
+    crate::control::broad_folder(folder).is_some()
 }
 
 /// The worker's folder, held from the confirmation that names it to its
@@ -294,8 +281,8 @@ pub struct WorkerFolder {
 }
 
 impl WorkerFolder {
-    /// Capture the identity of the folder at `path`, in the form
-    /// [`worker_program_folder`] returns.
+    /// Capture the identity of the folder at `path`, the one
+    /// [`WorkerState::FolderNotGranted`] names.
     ///
     /// # Errors
     ///
@@ -748,6 +735,8 @@ enum MissingGrant {
     ProgramFolder(PathBuf),
     /// The workspace folder has no active read-write grant.
     Workspace,
+    /// A grant of the workspace is pending or being revoked.
+    Unsettled,
 }
 
 /// Fail with [`GitWorkerError::NotGranted`] unless the worker has every
@@ -764,10 +753,11 @@ fn check_grants(
     }
 }
 
-/// The first Windows grant the worker lacks, read from the control store: an
-/// active grant of at least read-execute on a folder that holds the
-/// program's, then the workspace's own read-write grant (the check a run
-/// makes).
+/// The first Windows grant the worker lacks, read from the control store:
+/// none of the workspace's grants pending or being revoked, an active grant
+/// of at least read-execute on a folder that holds the program's, then the
+/// workspace's own read-write grant. The first and last are the checks a run
+/// makes before it starts.
 ///
 /// # Errors
 ///
@@ -781,6 +771,9 @@ fn missing_grant(
 ) -> Result<Option<MissingGrant>, GitWorkerError> {
     use crate::control::ContainerGrantState;
 
+    if control.has_unsettled_grant(workspace) {
+        return Ok(Some(MissingGrant::Unsettled));
+    }
     let folder = program.parent().ok_or(GitWorkerError::NoProgram)?;
     let record = DirectoryRecord::capture(folder).map_err(|_| GitWorkerError::NoProgram)?;
     // Every grant is at least read-execute; a read-write grant is only ever on

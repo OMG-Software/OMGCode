@@ -365,10 +365,12 @@ Changes are recorded here before a release version is assigned.
   worker's folder from there (ADR-0139). A **Git worker** line under the
   **Git** row says **Ready** or **Not offered** and why: no `omgcode`
   executable beside the desktop application, a workspace folder that cannot
-  be used, a sandbox that cannot read the worker's folder (named), or one
-  without its read-write grant on the workspace folder. Before this, both Git
-  tools were withheld without a word when the worker's folder had no grant,
-  including after a release was extracted again over the old one. **Grant the
+  be used, a grant of the workspace that is pending or being revoked (named
+  first, since it refuses every run; revoking it is the fix), a sandbox that
+  cannot read the worker's folder (named), or one without its read-write
+  grant on the workspace folder. Before this, both Git tools were withheld
+  without a word when the worker's folder had no grant, including after a
+  release folder was deleted and extracted again. **Grant the
   Git worker's folder…** calls the new `settings_grant_git_worker_folder`
   command with the revision and the workspace only. Rust finds the folder
   from the `omgcode` executable, refuses it unless it is the missing piece or
@@ -376,11 +378,18 @@ Changes are recorded here before a release version is assigned.
   grants read and execute after one native confirmation that names the
   workspace and the folder and says everything in it becomes readable. The
   folder's identity is captured before the confirmation, and the grant is
-  refused when another folder was put at the same path meanwhile. Core adds
-  `git_worker::worker_state`, `worker_program_folder`, `too_broad_to_grant`,
-  `WorkerFolder`, and `grant_worker_folder`; `worker_offerable` keeps its
-  result. The desktop has 83 commands, 43 in `settings`. No native
-  dialog was observed and the running application was not driven.
+  refused when another folder was put at the same path meanwhile. A grant on
+  a deleted folder cannot be revoked, and a failed revocation refuses every
+  run of the workspace, so the confirmation and the line say to leave that
+  grant listed; a copy extracted over the kept folder's files keeps its grant.
+  Core adds `git_worker::worker_state`, `too_broad_to_grant`, `WorkerFolder`,
+  and `grant_worker_folder`; `worker_offerable` keeps its result. Granted
+  folders, Claude Code folders, and the worker's folder now share one root and
+  home check, which compares both paths in the drive-letter form on Windows,
+  and the run check, profile assignment, and the worker state share one rule
+  for an unsettled grant; neither changes what was refused before. The
+  desktop has 83 commands, 43 in `settings`. No native dialog was observed and
+  the running application was not driven.
 - Version 0.87.0 has toolchain discovery propose a **GitHub CLI** profile,
   `gh` (ADR-0138). On Windows it finds the installer's `Program Files\GitHub
   CLI` and any `PATH` folder that holds `gh.exe`; on Linux, `/usr/bin`,

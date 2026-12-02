@@ -1076,6 +1076,9 @@ pub enum GitWorkerState {
     /// Windows: the workspace's sandbox has no read-write grant on the
     /// workspace folder.
     WorkspaceNotGranted,
+    /// Windows: a grant of the workspace is pending or being revoked, which
+    /// refuses every run in it until that grant is revoked.
+    GrantsUnsettled,
 }
 
 /// One folder outside a workspace that the operator granted to it, as the

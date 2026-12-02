@@ -974,10 +974,17 @@ through `spawn_confined_streaming` with:
 The workspace's page in the `settings` window shows whether the worker can
 start, from `git_worker::worker_state`: **Ready**, or **Not offered** with the
 first missing piece (no worker program beside the desktop application, a
-workspace folder that cannot be used, on Windows the program's folder, which
-it names, or the workspace's own read-write grant). The program folder is
-checked first. A grant is bound to the folder's identity, so a release
-extracted again at the same path shows the folder as not granted. The grant
+workspace folder that cannot be used, and on Windows a grant of the workspace
+that is pending or being revoked, the program's folder, which it names, or the
+workspace's own read-write grant). On Windows an unsettled grant is checked
+first, with the same `ControlStore::has_unsettled_grant` a run uses, then the
+program folder. A grant is bound to the folder's identity, so a release
+extracted again at the same path, after the folder was deleted, shows the
+folder as not granted, and one extracted over the files of the kept folder
+keeps its grant. The grant on a deleted folder cannot be revoked (see the
+container grant rules above); a revocation of it fails, is left `revoking`,
+and refuses every run of the workspace, so the confirmation says to leave it
+listed. It still counts toward the container's grants. The grant
 button sends only the settings revision and the workspace. Rust finds the
 folder again from the `omgcode` executable beside the desktop application,
 refuses it unless it is the missing piece, refuses a filesystem or drive root

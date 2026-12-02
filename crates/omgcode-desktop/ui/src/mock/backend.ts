@@ -1274,10 +1274,9 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             host_services: "prompt",
             web_fetch: "allow",
             git: "prompt",
-            // Like Rust (ADR-0139): registering grants the workspace folder, not the worker's.
-            git_worker: settings.container_grants_supported
-              ? { state: "folder_not_granted", folder_display: MOCK_WORKER_FOLDER }
-              : { state: "ready", folder_display: null },
+            // A worker program is present; the grants decide the rest (`mockGitWorker`). Like Rust
+            // (ADR-0139), registering grants the workspace folder, not the worker's.
+            git_worker: { state: "ready", folder_display: null },
             web_fetch_hosts: [],
             granted_folders: [],
             write_tools: {
@@ -1923,7 +1922,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           if (!settings.container_grants_supported) {
             fail("unsupported_platform", "Container grants exist only on Windows.");
           }
-          if (workspace.git_worker.state !== "folder_not_granted") {
+          if (mockGitWorker(workspace).state !== "folder_not_granted") {
             fail(
               "invalid_request",
               "The workspace's sandbox can already read the Git worker's folder.",
@@ -1936,7 +1935,6 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             access: "read_execute",
             state: "active",
           });
-          workspace.git_worker = mockWorkerAfterGrant(workspace.workspace_id);
         });
       case "settings_revoke_container_grant":
         return changeSettings(args, () => {
@@ -1948,17 +1946,6 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             fail("control", "unknown container grant");
           }
           settings.container_grants.splice(index, 1);
-          const workspace = settings.workspaces.find(
-            (w) => w.workspace_id === revoked.workspace_id,
-          );
-          if (workspace !== undefined && revoked.directory === MOCK_WORKER_FOLDER) {
-            workspace.git_worker = {
-              state: "folder_not_granted",
-              folder_display: MOCK_WORKER_FOLDER,
-            };
-          } else if (workspace !== undefined && workspace.git_worker.state === "ready") {
-            workspace.git_worker = mockWorkerAfterGrant(workspace.workspace_id);
-          }
         });
       // The mock stands in for toolchain discovery (ADR-0103): a fixed list of sample proposals,
       // checked against the recorded names. Every confirmation is accepted.
@@ -2196,6 +2183,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     for (const workspace of view.workspaces) {
       const used = global === 0 ? WORKSPACE_HEADING_BYTES : BOTH_HEADINGS_BYTES + global;
       workspace.instructions_max_bytes = Math.max(0, INSTRUCTIONS_MAX_BYTES - used);
+      workspace.git_worker = mockGitWorker(workspace);
     }
     const longest = Math.max(0, ...view.workspaces.map((w) => bytes(w.instructions ?? "")));
     view.chat.instructions_max_bytes =
@@ -2574,17 +2562,29 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
   }
 
   /**
-   * The Git worker's state once its folder is granted: ready when the workspace's own read-write
-   * grant is active, as core checks second (ADR-0139).
+   * The Git worker's state for a workspace, derived from the recorded grants on every read, as
+   * core does (ADR-0139): an unsettled grant first, then the worker's folder, then the workspace's
+   * own read-write grant. The stored `git_worker` says only what the grants cannot: that there is
+   * no worker program (`no_program`) or no usable folder (`unavailable`).
    */
-  function mockWorkerAfterGrant(workspaceId: string): WorkspaceSettingsView["git_worker"] {
-    const own = settings.container_grants.some(
-      (grant) =>
-        grant.workspace_id === workspaceId &&
-        grant.access === "read_write" &&
-        grant.state === "active",
+  function mockGitWorker(workspace: WorkspaceSettingsView): WorkspaceSettingsView["git_worker"] {
+    const stored = workspace.git_worker;
+    if (stored.state === "no_program" || stored.state === "unavailable") {
+      return { state: stored.state, folder_display: null };
+    }
+    if (!settings.container_grants_supported) {
+      return { state: "ready", folder_display: null };
+    }
+    const grants = settings.container_grants.filter(
+      (grant) => grant.workspace_id === workspace.workspace_id,
     );
-    return own
+    if (grants.some((grant) => grant.state !== "active")) {
+      return { state: "grants_unsettled", folder_display: null };
+    }
+    if (!grants.some((grant) => grant.directory === MOCK_WORKER_FOLDER)) {
+      return { state: "folder_not_granted", folder_display: MOCK_WORKER_FOLDER };
+    }
+    return grants.some((grant) => grant.access === "read_write")
       ? { state: "ready", folder_display: null }
       : { state: "workspace_not_granted", folder_display: null };
   }
@@ -2615,8 +2615,9 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           host_services: "deny",
           web_fetch: "prompt",
           git: "prompt",
-          // The case ADR-0139 fixes: the sandbox cannot read the worker's folder yet.
-          git_worker: { state: "folder_not_granted", folder_display: MOCK_WORKER_FOLDER },
+          // A worker program is present, and no grant is recorded, so `mockGitWorker` shows the
+          // case ADR-0139 fixes: the sandbox cannot read the worker's folder yet.
+          git_worker: { state: "ready", folder_display: null },
           web_fetch_hosts: ["docs.example.com", "*.example.org"],
           granted_folders: [
             {

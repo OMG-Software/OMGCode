@@ -141,17 +141,19 @@ describe("the Git worker line", () => {
     expect(buttonByText(line, GIT_WORKER_GRANT_LABEL)).toBeTruthy();
   });
 
-  it.each<GitWorkerState>(["no_program", "unavailable", "workspace_not_granted"])(
-    "explains %s and offers no grant",
-    async (state) => {
-      await start(() => overview({ state, folder_display: null }));
-      const line = workerBlock();
-      expect(line.textContent).toContain("Not offered");
-      expect(line.textContent).toContain(gitWorkerMessage(state));
-      expect(line.querySelector(".git-worker-folder")).toBeNull();
-      expect(() => buttonByText(line, GIT_WORKER_GRANT_LABEL)).toThrow();
-    },
-  );
+  it.each<GitWorkerState>([
+    "no_program",
+    "unavailable",
+    "grants_unsettled",
+    "workspace_not_granted",
+  ])("explains %s and offers no grant", async (state) => {
+    await start(() => overview({ state, folder_display: null }));
+    const line = workerBlock();
+    expect(line.textContent).toContain("Not offered");
+    expect(line.textContent).toContain(gitWorkerMessage(state));
+    expect(line.querySelector(".git-worker-folder")).toBeNull();
+    expect(() => buttonByText(line, GIT_WORKER_GRANT_LABEL)).toThrow();
+  });
 
   it("sends the revision and the workspace only, and shows the state Rust returns", async () => {
     await start(() => overview(NOT_GRANTED), {
@@ -229,5 +231,34 @@ describe("the mock backend", () => {
       grant_id: grant?.grant_id,
     })) as SettingsOverview;
     expect(revoked.workspaces[0]?.git_worker.state).toBe("folder_not_granted");
+  });
+
+  it("derives the state from the grants, so following the line's advice makes it ready", async () => {
+    const { invoke } = createMockBackend();
+    const before = await overviewOf(invoke);
+    const workspaceId = before.workspaces[0]?.workspace_id;
+    const granted = (await invoke("settings_grant_git_worker_folder", {
+      revision: before.revision,
+      workspace_id: workspaceId,
+    })) as SettingsOverview;
+    expect(granted.workspaces[0]?.git_worker.state).toBe("workspace_not_granted");
+    expect(gitWorkerMessage("workspace_not_granted")).toContain("Grant the workspace folder…");
+
+    // The generic grant the sentence names, not the worker's own command.
+    const own = (await invoke("settings_grant_container_folder", {
+      revision: granted.revision,
+      workspace_id: workspaceId,
+      access: "read_write",
+    })) as SettingsOverview;
+    expect(own.workspaces[0]?.git_worker.state).toBe("ready");
+    expect((await overviewOf(invoke)).workspaces[0]?.git_worker.state).toBe("ready");
+
+    // Revoking the workspace grant takes the worker back to the missing piece.
+    const workspaceGrant = own.container_grants.find((g) => g.access === "read_write");
+    const revoked = (await invoke("settings_revoke_container_grant", {
+      revision: own.revision,
+      grant_id: workspaceGrant?.grant_id,
+    })) as SettingsOverview;
+    expect(revoked.workspaces[0]?.git_worker.state).toBe("workspace_not_granted");
   });
 });

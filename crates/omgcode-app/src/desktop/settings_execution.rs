@@ -406,7 +406,9 @@ read and execute the folder
 {folder}
 and everything beneath it?
 
-The model's Git tools run in a helper, omgcode.exe from that folder, inside the workspace's AppContainer, the Windows sandbox its commands run in. The sandbox cannot start it until it can read the folder. This adds the sandbox to the folder's access-control list on disk, and it stays until you revoke it. Every file in the folder becomes readable by the workspace's commands, so keep OMGCode in a folder of its own. A new copy of OMGCode extracted to the same path needs this grant again."
+The model's Git tools run in a helper, omgcode.exe from that folder, inside the workspace's AppContainer, the Windows sandbox its commands run in. The sandbox cannot start it until it can read the folder. This adds the sandbox to the folder's access-control list on disk, and it stays until you revoke it. Every file in the folder becomes readable by the workspace's commands, so keep OMGCode in a folder of its own.
+
+The grant belongs to this folder, not its path. Extract a new copy of OMGCode over the files in it and the grant stays. A folder deleted and extracted again needs a new grant, and the grant on the deleted folder cannot be revoked: leave it listed, because revoking it fails and stops every run in the workspace."
         ),
     }
 }
@@ -1050,8 +1052,9 @@ impl DesktopService {
     ///
     /// `unsupported_platform` outside Windows; `unknown_workspace`;
     /// `invalid_request` when there is no worker program, the workspace's
-    /// folder cannot be used, the worker's folder is already granted, cannot
-    /// be opened, or is too broad to grant; `cancelled`; `stale_revision`;
+    /// folder cannot be used, a grant of the workspace is pending or being
+    /// revoked, the worker's folder is already granted, cannot be opened, or
+    /// is too broad to grant; `cancelled`; `stale_revision`;
     /// `settings_change_running`; `busy`; `control` with core's reason (for
     /// example a folder under the development root, a full grant list, or a
     /// worker folder replaced while the confirmation was open);
@@ -1088,6 +1091,11 @@ impl DesktopService {
                 WorkerState::Ready | WorkerState::WorkspaceNotGranted => {
                     return Err(DesktopError::execution_request(
                         "The workspace's sandbox can already read the Git worker's folder.",
+                    ));
+                }
+                WorkerState::GrantsUnsettled => {
+                    return Err(DesktopError::execution_request(
+                        "A sandbox grant of this workspace is pending or being revoked. Revoke it on the Sandbox grants page first.",
                     ));
                 }
             };

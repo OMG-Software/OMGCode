@@ -411,7 +411,7 @@ their registered identifier, and approvals by identifier.
 | `settings_remove_package_profile` | settings | Remove a package-network profile, which also unbinds and deletes the credentials bound to its origins, after a native confirmation (ADR-0088) |
 | `settings_grant_container_folder` | settings | Windows only. Open a native folder dialog and, after a native confirmation that names the workspace, folder, and access and says the folder's access-control list changes, grant it to the workspace's container (ADR-0088) |
 | `settings_revoke_container_grant` | settings | Windows only. Revoke one recorded grant after a native confirmation and stop the workspace's earlier runs (ADR-0088) |
-| `settings_grant_git_worker_folder` | settings | Windows only. Open no folder dialog: while the workspace's sandbox cannot read the folder of the `omgcode` executable beside the desktop application, and unless that folder is a drive root or the home folder or one of its ancestors, grant it read and execute to the workspace's container after a native confirmation that names the workspace and the folder and says everything in it becomes readable, so the Git worker can start; the grant is bound to the folder's identity captured before the confirmation, and a folder put at the same path meanwhile is refused (ADR-0139) |
+| `settings_grant_git_worker_folder` | settings | Windows only. Open no folder dialog: while the workspace's sandbox cannot read the folder of the `omgcode` executable beside the desktop application, and unless that folder is a drive root or the home folder or one of its ancestors, grant it read and execute to the workspace's container after a native confirmation that names the workspace and the folder and says everything in it becomes readable and that a grant on a deleted folder cannot be revoked, so the Git worker can start; the grant is bound to the folder's identity captured before the confirmation, and a folder put at the same path meanwhile is refused (ADR-0139) |
 | `settings_discover_toolchains` | settings | Read the standard install folders and the operator's `PATH` and return toolchain profile proposals with core's refusal reason for each; with a workspace, on Windows, each root's container access. Runs no program and records nothing (ADR-0103) |
 | `settings_add_discovered_profiles` | settings | Discover again and, after one native confirmation that lists every root, `PATH` entry, and variable, record the proposals whose digests the window sent as `workspace profile-add` does; with a workspace, also assign them to it, granting on Windows the folders its container needs, named in the same confirmation (ADR-0103, ADR-0107) |
 
@@ -1640,8 +1640,10 @@ waits. The window shows:
   confirmation names it. Under Git, a **Git worker** line (ADR-0139) says
   **Ready** or **Not offered** and, in one sentence, why: no `omgcode`
   executable beside the desktop application, a workspace folder that cannot
-  be used, on Windows a sandbox that cannot read the worker's folder, which it
-  names, or one without its read-write grant on the workspace folder. For the
+  be used, and on Windows a grant of the workspace that is pending or being
+  revoked (`grants_unsettled`, named first, since it refuses every run), a
+  sandbox that cannot read the worker's folder, which it names, or one without
+  its read-write grant on the workspace folder. For the
   folder case, **Grant the Git worker's folder…** calls
   `settings_grant_git_worker_folder` with the revision and the workspace only.
   What narrows or extends a

@@ -339,9 +339,14 @@ impl OfferScene {
         worker_state(&self.store, self.workspace, program)
     }
 
-    /// The folder core checks: the program's canonical folder.
+    /// The folder core checks: the program's canonical folder, the one
+    /// `WorkerState::FolderNotGranted` names.
     fn program_folder(&self) -> PathBuf {
-        worker_program_folder(&self.program).expect("program folder")
+        checked_program(&self.program)
+            .expect("program")
+            .parent()
+            .expect("program folder")
+            .to_path_buf()
     }
 }
 
@@ -353,25 +358,12 @@ fn without_a_usable_program_the_state_says_so_and_nothing_is_offered() {
         assert_eq!(scene.state(program), WorkerState::NoProgram, "{program:?}");
         assert!(!worker_offerable(&scene.store, scene.workspace, program));
     }
-    assert_eq!(
-        worker_program_folder(&missing),
-        Err(GitWorkerError::NoProgram)
-    );
 }
 
+/// The shared check behind every folder grant outside a workspace. On Windows
+/// both forms of a path, `\\?\C:\…` and `C:\…`, are compared alike.
 #[test]
-fn the_program_folder_is_the_folder_that_holds_the_program() {
-    let scene = OfferScene::new();
-    let folder = scene.program_folder();
-    assert!(folder.is_absolute());
-    assert_eq!(
-        fs::canonicalize(&folder).expect("folder"),
-        fs::canonicalize(&scene.tools).expect("tools")
-    );
-}
-
-#[test]
-fn a_root_or_the_home_folder_is_too_broad_to_grant_but_a_release_folder_is_not() {
+fn a_root_or_the_home_folder_is_too_broad_to_grant_in_either_form_but_a_release_folder_is_not() {
     let scene = OfferScene::new();
     let folder = scene.program_folder();
     assert!(!too_broad_to_grant(&folder));
@@ -379,17 +371,22 @@ fn a_root_or_the_home_folder_is_too_broad_to_grant_but_a_release_folder_is_not()
         .ancestors()
         .last()
         .expect("a filesystem or drive root");
-    assert!(too_broad_to_grant(root), "{root:?}");
+    let canonical_root = fs::canonicalize(root).expect("root");
+    for root in [root, canonical_root.as_path()] {
+        assert!(too_broad_to_grant(root), "{root:?}");
+    }
     let home_variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     if let Some(home) = std::env::var_os(home_variable)
-        && let Ok(home) = fs::canonicalize(home)
-        && let Ok(home) = native_form(home)
+        && let Ok(canonical) = fs::canonicalize(home)
+        && let Ok(plain) = native_form(canonical.clone())
     {
-        assert!(too_broad_to_grant(&home), "{home:?}");
-        if let Some(parent) = home.parent() {
-            assert!(too_broad_to_grant(parent), "{parent:?}");
+        for home in [&canonical, &plain] {
+            assert!(too_broad_to_grant(home), "{home:?}");
+            if let Some(parent) = home.parent() {
+                assert!(too_broad_to_grant(parent), "{parent:?}");
+            }
+            assert!(!too_broad_to_grant(&home.join("omgcode-release")));
         }
-        assert!(!too_broad_to_grant(&home.join("omgcode-release")));
     }
 }
 
@@ -480,6 +477,60 @@ fn on_windows_the_state_names_the_program_folder_until_it_is_granted() {
         scene.state(Some(&program)),
         WorkerState::FolderNotGranted { folder }
     );
+    let last = scene
+        .store
+        .revoke_container_grant(own.id())
+        .expect("revoke workspace");
+    assert!(last.profile_deleted);
+}
+
+/// A grant left revoking, here on a folder moved away from its recorded path,
+/// refuses every run of the workspace, so the state names it rather than a
+/// missing grant, even though both grants the worker needs are active. Real
+/// grants on temporary folders; the folder is put back and every grant
+/// revoked at the end.
+#[cfg(windows)]
+#[test]
+fn on_windows_a_grant_left_revoking_is_named_before_any_missing_grant() {
+    use crate::control::ContainerGrantAccess;
+
+    let mut scene = OfferScene::new();
+    let program = scene.program.clone();
+    let folder = scene.program_folder();
+    let old = scene.tools.with_file_name("old-release");
+    fs::create_dir(&old).expect("old release");
+    let mut grant = |path: &Path, access| {
+        let revision = scene.store.revision();
+        scene
+            .store
+            .grant_container_access(scene.workspace, path, access, revision)
+            .expect("grant")
+    };
+    let tools = grant(&folder, ContainerGrantAccess::ReadExecute);
+    let own = grant(&scene.workspace_dir, ContainerGrantAccess::ReadWrite);
+    let stale = grant(&old, ContainerGrantAccess::ReadExecute);
+    assert_eq!(scene.state(Some(&program)), WorkerState::Ready);
+
+    let moved = old.with_file_name("moved-release");
+    fs::rename(&old, &moved).expect("move");
+    assert!(scene.store.revoke_container_grant(stale.id()).is_err());
+    assert_eq!(scene.state(Some(&program)), WorkerState::GrantsUnsettled);
+    assert!(!worker_offerable(
+        &scene.store,
+        scene.workspace,
+        Some(&program)
+    ));
+
+    fs::rename(&moved, &old).expect("restore");
+    scene
+        .store
+        .revoke_container_grant(stale.id())
+        .expect("retry the revocation");
+    assert_eq!(scene.state(Some(&program)), WorkerState::Ready);
+    scene
+        .store
+        .revoke_container_grant(tools.id())
+        .expect("revoke program folder");
     let last = scene
         .store
         .revoke_container_grant(own.id())

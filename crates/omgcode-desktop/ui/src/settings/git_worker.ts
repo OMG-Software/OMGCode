@@ -19,9 +19,16 @@ const GIT_WORKER_MESSAGES: Readonly<Record<GitWorkerState, string>> = {
     "The Git tools are not offered: no omgcode executable sits beside the desktop application. " +
     "Keep the two in the same folder.",
   unavailable: "The Git tools are not offered: the workspace's folder cannot be used now.",
+  grants_unsettled:
+    "The Git tools are not offered: a sandbox grant of this workspace is pending or being " +
+    "revoked, and nothing runs in the sandbox until it settles. Revoke it on the Sandbox grants " +
+    "page. A grant on a folder that was moved can be revoked once the folder is back at its " +
+    "path; one on a folder that was deleted cannot be.",
   folder_not_granted:
     "The Git tools are not offered: this workspace's sandbox cannot read the folder that holds " +
-    "the Git worker. A copy of OMGCode extracted again to the same path needs the grant again.",
+    "the Git worker. A copy of OMGCode extracted again after its folder was deleted needs the " +
+    "grant again. If an earlier copy's folder was deleted, leave its grant listed: it cannot be " +
+    "revoked, and trying stops every run in this workspace.",
   workspace_not_granted:
     "The Git tools are not offered: this workspace's sandbox has no read-write grant on the " +
     "workspace folder, which every run in it needs. Register the folder again to grant it, or " +
