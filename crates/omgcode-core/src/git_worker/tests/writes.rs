@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 
 use super::super::wire::{WRITE_REPLY_BYTES, WireAction};
 use super::*;
+use crate::git_read::MAX_PATH_BYTES;
 use crate::git_write::{
-    Applied, EntryState, Expectations, GitIdentity, GitWriteError, GitWriteRequest, Prepared,
-    Review, StageChange, StageExpectation, StageReview,
+    Applied, EntryState, Expectations, GitIdentity, GitWriteError, GitWriteRequest, MAX_PATHS,
+    Prepared, Review, StageChange, StageExpectation, StageReview,
 };
 
 fn identity() -> GitIdentity {
@@ -109,19 +110,20 @@ fn a_write_request_names_its_own_byte_limit() {
 fn the_largest_write_request_fits_the_request_limit() {
     let temp = tempfile::tempdir().expect("temp");
     let folder = canonical(temp.path());
-    // 64 paths of 1,024 bytes, each with a quote that doubles in JSON, in the
-    // request and again in its expectations.
-    let paths: Vec<String> = (0..64)
-        .map(|index| format!("{index:02}\"{}x", "d/".repeat(509)))
+    // The most paths of the most bytes, in the request and again in its
+    // expectations. The validator refuses control characters and backslashes,
+    // so a quote is the character JSON doubles, and a path may be all quotes
+    // after its two-digit prefix that keeps the paths distinct.
+    let paths: Vec<String> = (0..MAX_PATHS)
+        .map(|index| format!("{index:02}{}", "\"".repeat(MAX_PATH_BYTES - 2)))
         .collect();
-    assert!(
-        paths.iter().all(|path| path.len() <= 1024),
-        "{}",
-        paths[0].len()
-    );
+    assert_eq!(paths.len(), 64);
+    assert!(paths.iter().all(|path| path.len() == MAX_PATH_BYTES));
+    assert_eq!(MAX_PATH_BYTES, 1024);
     let request = GitWriteRequest::Stage {
         paths: paths.clone(),
     };
+    request.validate().expect("the validator accepts the paths");
     let expectations = Expectations::Stage {
         paths: paths
             .iter()
@@ -385,6 +387,35 @@ fn a_hostile_write_reply_is_refused_or_cleaned() {
         WireReply::decode(br#"{"write_error":"git_locked"}"#, cap).expect("code"),
         WireReply::WriteError(GitWriteError::Locked)
     );
+}
+
+#[test]
+fn a_commit_on_a_branch_with_a_bidirectional_character_answers_its_request() {
+    // The expectation keeps the branch byte for byte for the apply; the
+    // review copy is cleaned for display. The two still answer one request.
+    let branch = "refs/heads/a\u{202E}b";
+    let commit = GitWriteRequest::Commit {
+        message: "second".to_owned(),
+    };
+    let prepared = |reviewed: &str| Prepared {
+        expectations: Expectations::Commit {
+            head: Some(id('a')),
+            branch: branch.to_owned(),
+            index_tree: id('b'),
+        },
+        review: Review::Commit {
+            parent: Some(id('a')),
+            branch: reviewed.to_owned(),
+            staged: vec!["a.txt".to_owned()],
+            staged_count: 1,
+            message: "second".to_owned(),
+        },
+    };
+    assert!(prepared_matches(
+        &commit,
+        &prepared(&wire::clean(branch, false))
+    ));
+    assert!(!prepared_matches(&commit, &prepared("refs/heads/other")));
 }
 
 #[test]

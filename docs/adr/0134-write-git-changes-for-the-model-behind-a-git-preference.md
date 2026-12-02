@@ -106,7 +106,7 @@ content.
 7. **An OMGCode commit identity.** The control store keeps one application
    commit identity: a name of 1 to 128 characters and an email of 3 to 254
    characters, with no `<`, `>`, control character, or leading or trailing
-   whitespace. The `settings` window sets it under **Git**, and the trusted
+   whitespace or U+FEFF. The `settings` window sets it under **Git**, and the trusted
    CLI with `git-identity set` and `git-identity clear`, each at an expected
    settings revision. It needs no confirmation: it grants nothing. Core
    passes it to the worker as both author and committer, and the worker
@@ -122,9 +122,13 @@ content.
    approval digest. An apply that finished is `succeeded` even when the
    settings changed after it; one stopped by a timeout, cancellation, or
    settings change is `uncertain`, and the model is told to read the
-   repository before it retries. An uncertain apply ends the turn with
+   repository before it retries. An uncertain apply that a timeout, settings
+   change, worker stop, or engine failure caused ends the turn with
    `tool_failed`, as other tools' uncertain outcomes do, so no later call of
-   the same model response runs first. The new commit, index tree, or reference id
+   the same model response runs first. One that the operator's cancellation
+   stopped keeps the cancellation: the turn is recorded as cancelled, not
+   `tool_failed`, and the action is still journaled `uncertain`. After a
+   cancellation, check the action journal and the repository. The new commit, index tree, or reference id
    is in the tool result that the session journal records, not in the action
    journal.
 9. **Limits.** The tool schema version rises to 0.12.0 and the schema

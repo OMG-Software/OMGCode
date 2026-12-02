@@ -220,10 +220,33 @@ fn edit_reference(
         })
 }
 
-/// The branch names `HEAD` files below `common_dir` name: the main one and
-/// each linked worktree's.
+/// Whether the rebase folder `folder` below a Git folder, if there is one,
+/// names `wanted` as the branch being rebased. A folder whose `head-name`
+/// cannot be read, or is neither `detached HEAD` nor a full reference name,
+/// is refused: the question stays unanswered.
+fn rebasing_branch(folder: &Path, wanted: &str) -> Result<bool, GitWriteError> {
+    match fs::symlink_metadata(folder) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(GitWriteError::Unreadable),
+    }
+    let text = read_pointer(&folder.join("head-name"))?;
+    let first = text.lines().next().unwrap_or_default().trim();
+    if first == "detached HEAD" {
+        return Ok(false);
+    }
+    if !first.starts_with("refs/") {
+        return Err(GitWriteError::Unreadable);
+    }
+    Ok(first == wanted)
+}
+
+/// Whether a branch is checked out, or being rebased, in the main worktree or
+/// in a linked one: the `HEAD` of each Git folder below `common_dir`, and its
+/// `rebase-merge` and `rebase-apply` folders, which name the branch of a
+/// rebase whose `HEAD` is detached.
 fn checked_out_elsewhere(common_dir: &Path, name: &FullName) -> Result<bool, GitWriteError> {
-    let mut files = vec![common_dir.join("HEAD")];
+    let mut folders = vec![common_dir.to_path_buf()];
     let worktrees = common_dir.join("worktrees");
     match fs::read_dir(&worktrees) {
         Ok(entries) => {
@@ -235,14 +258,15 @@ fn checked_out_elsewhere(common_dir: &Path, name: &FullName) -> Result<bool, Git
                     return Err(GitWriteError::TooLarge);
                 }
                 let entry = entry.map_err(unreadable)?;
-                files.push(entry.path().join("HEAD"));
+                folders.push(entry.path());
             }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return Err(GitWriteError::Unreadable),
     }
     let wanted = name.as_bstr().to_string();
-    for file in files {
+    for folder in folders {
+        let file = folder.join("HEAD");
         match fs::symlink_metadata(&file) {
             Ok(_) => {}
             // A linked worktree whose folder has no `HEAD` is being made or
@@ -254,6 +278,11 @@ fn checked_out_elsewhere(common_dir: &Path, name: &FullName) -> Result<bool, Git
         let first = text.lines().next().unwrap_or_default();
         if first.strip_prefix("ref:").map(str::trim) == Some(wanted.as_str()) {
             return Ok(true);
+        }
+        for rebase in ["rebase-merge", "rebase-apply"] {
+            if rebasing_branch(&folder.join(rebase), &wanted)? {
+                return Ok(true);
+            }
         }
     }
     Ok(false)

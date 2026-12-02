@@ -84,19 +84,38 @@ pub(super) fn load_index(opened: &Opened) -> Result<LoadedIndex, GitWriteError> 
     })
 }
 
-/// Write the index through its lock file. Nothing waits for a held lock.
-/// The file must still be the one that was read.
-fn write_index(mut loaded: LoadedIndex) -> Result<(), GitWriteError> {
-    let path: PathBuf = loaded.file.path().to_path_buf();
-    if index_digest(&path)? != loaded.digest {
+/// Write the index through its lock file. Nothing waits for a held lock
+/// ([`GitWriteError::Locked`]).
+///
+/// The lock is taken first, and the file on disk is compared with the one that
+/// was read only while it is held, so no other client can publish an index
+/// between the comparison and the write; a changed file is
+/// [`GitWriteError::Changed`], and the lock is released with nothing
+/// published. The write is that of `gix::index::File::write` (default options,
+/// default sharing permissions, the lock committed after a flush), in this
+/// order.
+pub(super) fn write_index(loaded: LoadedIndex) -> Result<(), GitWriteError> {
+    let LoadedIndex { mut file, digest } = loaded;
+    let path: PathBuf = file.path().to_path_buf();
+    let lock = gix::lock::File::acquire_to_update_resource(
+        &path,
+        gix::lock::acquire::Fail::Immediately,
+        None,
+        Default::default(),
+    )
+    .map_err(|error| classify(&error))?;
+    // Dropping `lock` on an early return removes the lock file.
+    if index_digest(&path)? != digest {
         return Err(GitWriteError::Changed);
     }
     // The cached tree would describe entries that no longer exist.
-    loaded.file.remove_tree();
-    loaded
-        .file
-        .write(gix::index::write::Options::default(), Default::default())
-        .map_err(|error| classify(&error))
+    file.remove_tree();
+    let mut writer = std::io::BufWriter::with_capacity(64 * 1024, lock);
+    file.write_to(&mut writer, gix::index::write::Options::default())
+        .map_err(|error| classify(&error))?;
+    let lock = writer.into_inner().map_err(|_| GitWriteError::Unreadable)?;
+    lock.commit().map_err(|_| GitWriteError::Unreadable)?;
+    Ok(())
 }
 
 /// A failure of a `gix` write: a held lock is [`GitWriteError::Locked`],
@@ -254,8 +273,26 @@ impl<'a> Context<'a> {
                     stat,
                 } = *file;
                 self.refuse_aliases(path)?;
-                self.refuse_filters(path)?;
                 let size_before = bytes.len();
+                // Without `core.symlinks` a link is checked out as a plain
+                // file holding its target. The entry stays a link, and the
+                // bytes are its target, never converted or filtered.
+                if existing.is_some_and(|flat| flat.mode == Mode::SYMLINK)
+                    && !self.opened.settings.symlinks()
+                {
+                    self.take_budget(u64::try_from(size_before).unwrap_or(u64::MAX))?;
+                    let id = blob_id(self.opened.repository(), &bytes)?;
+                    return Ok(Evaluated {
+                        new: Some(Flat {
+                            mode: Mode::SYMLINK,
+                            id,
+                        }),
+                        stat,
+                        size: Some(u64::try_from(bytes.len()).unwrap_or(u64::MAX)),
+                        content: bytes,
+                    });
+                }
+                self.refuse_filters(path)?;
                 self.take_budget(u64::try_from(size_before).unwrap_or(u64::MAX))?;
                 let content = self.convert(path, bytes)?;
                 if u64::try_from(content.len()).map_or(true, |size| size > MAX_STAGE_FILE_BYTES) {
@@ -718,13 +755,47 @@ pub(super) fn head_tree(repository: &gix::Repository) -> Result<Option<ObjectId>
     }
 }
 
+/// What `HEAD` holds at a path an unstage resets.
+enum Target {
+    /// Nothing: the entry is removed.
+    Absent,
+    /// One file, link, or executable: the entry is set to it.
+    Entry(Flat),
+    /// A directory: the entry is replaced by every entry beneath it, with
+    /// full paths.
+    Directory(BTreeMap<Vec<u8>, Flat>),
+}
+
 /// What unstaging one path finds.
 struct Unstaged {
     index: Option<EntryState>,
-    head: Option<Flat>,
+    /// The entry in `HEAD`'s tree; for a directory its tree id and mode.
+    head: Option<EntryState>,
+    target: Target,
+}
+
+impl Unstaged {
+    /// The entries a reset sets, which a directory multiplies.
+    fn restored(&self) -> usize {
+        match &self.target {
+            Target::Directory(below) => below.len(),
+            _ => 0,
+        }
+    }
+}
+
+/// Add `found`'s restored entries to `total`, refusing more than the entries
+/// a stored tree may hold.
+fn count_restored(total: &mut usize, found: &Unstaged) -> Result<(), GitWriteError> {
+    *total = total.saturating_add(found.restored());
+    if *total > tree::MAX_ENTRIES {
+        return Err(GitWriteError::TooLarge);
+    }
+    Ok(())
 }
 
 fn find_unstaged(
+    repository: &gix::Repository,
     state: &gix::index::State,
     entries: &IndexEntries,
     head: Option<&gix::Tree<'_>>,
@@ -740,33 +811,61 @@ fn find_unstaged(
         }
     }
     let index = entries.entries.get(key);
-    let head = match head {
+    let found = match head {
         None => None,
         Some(tree) => tree
             .lookup_entry(path.split('/').map(str::as_bytes))
             .map_err(unreadable)?,
     };
-    let head = match head {
-        None => None,
+    let (head, target) = match found {
+        None => (None, Target::Absent),
         Some(entry) => match tree::mode_of(entry.mode().kind()) {
-            None => return Err(GitWriteError::PathRefused),
-            Some(mode) => Some(Flat {
-                mode,
-                id: entry.object_id(),
-            }),
+            Some(mode) => {
+                let flat = Flat {
+                    mode,
+                    id: entry.object_id(),
+                };
+                (Some(tree::state_of(&flat)), Target::Entry(flat))
+            }
+            // A directory in `HEAD` where the index has a file: the file is
+            // replaced by what `HEAD` holds beneath the path. Without an
+            // index entry there is nothing bound to replace.
+            None => {
+                if index.is_none() {
+                    return Err(GitWriteError::PathRefused);
+                }
+                let below = tree::flatten(repository, entry.object_id())?
+                    .into_iter()
+                    .map(|(name, flat)| {
+                        let mut full = key.to_vec();
+                        full.push(b'/');
+                        full.extend_from_slice(&name);
+                        (full, flat)
+                    })
+                    .collect::<BTreeMap<_, _>>();
+                if below.values().any(|flat| flat.mode == Mode::COMMIT) {
+                    return Err(GitWriteError::PathRefused);
+                }
+                let state = EntryState {
+                    id: entry.object_id().to_string(),
+                    mode: Mode::DIR.bits(),
+                };
+                (Some(state), Target::Directory(below))
+            }
         },
     };
     if index.is_none() && head.is_none() {
         return Err(GitWriteError::PathRefused);
     }
     if index.is_some_and(|flat| flat.mode == Mode::COMMIT)
-        || head.as_ref().is_some_and(|flat| flat.mode == Mode::COMMIT)
+        || matches!(&target, Target::Entry(flat) if flat.mode == Mode::COMMIT)
     {
         return Err(GitWriteError::PathRefused);
     }
     Ok(Unstaged {
         index: index.map(tree::state_of),
         head,
+        target,
     })
 }
 
@@ -790,12 +889,20 @@ pub(super) fn prepare_unstage(
     let entries = tree::index_entries(&loaded.file);
     let root = head_root(opened.repository())?;
     let mut expectations = Vec::new();
+    let mut restored = 0_usize;
     for path in paths {
-        let found = find_unstaged(&loaded.file, &entries, root.as_ref(), path)?;
+        let found = find_unstaged(
+            opened.repository(),
+            &loaded.file,
+            &entries,
+            root.as_ref(),
+            path,
+        )?;
+        count_restored(&mut restored, &found)?;
         expectations.push(UnstageExpectation {
             path: path.clone(),
             index: found.index,
-            head: found.head.as_ref().map(tree::state_of),
+            head: found.head,
         });
     }
     Ok(Prepared {
@@ -821,25 +928,44 @@ pub(super) fn apply_unstage(
     let entries = tree::index_entries(&loaded.file);
     let root = head_root(opened.repository())?;
     let mut updates = Vec::new();
+    let mut restored = 0_usize;
     for (path, expectation) in paths.iter().zip(expected) {
-        let found = find_unstaged(&loaded.file, &entries, root.as_ref(), path)?;
+        let found = find_unstaged(
+            opened.repository(),
+            &loaded.file,
+            &entries,
+            root.as_ref(),
+            path,
+        )?;
+        count_restored(&mut restored, &found)?;
         let now = UnstageExpectation {
             path: path.clone(),
             index: found.index,
-            head: found.head.as_ref().map(tree::state_of),
+            head: found.head,
         };
         if now != *expectation {
             return Err(GitWriteError::Changed);
         }
-        updates.push(match found.head {
-            None => Update::Remove(path.as_bytes().to_vec()),
-            Some(flat) => Update::Set {
+        match found.target {
+            Target::Absent => updates.push(Update::Remove(path.as_bytes().to_vec())),
+            Target::Entry(flat) => updates.push(Update::Set {
                 path: path.as_bytes().to_vec(),
                 id: flat.id,
                 mode: flat.mode,
                 stat: Stat::default(),
-            },
-        });
+            }),
+            Target::Directory(below) => {
+                updates.push(Update::Remove(path.as_bytes().to_vec()));
+                for (full, flat) in below {
+                    updates.push(Update::Set {
+                        path: full,
+                        id: flat.id,
+                        mode: flat.mode,
+                        stat: Stat::default(),
+                    });
+                }
+            }
+        }
     }
     update_index(&mut loaded.file, updates);
     let index_tree = index_tree_of(opened, &loaded.file)?;

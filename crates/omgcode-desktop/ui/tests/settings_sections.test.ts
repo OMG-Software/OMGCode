@@ -1444,6 +1444,8 @@ describe("web fetch", () => {
       ["Ada", "ab"],
       [" Ada", "ada@example.com"],
       ["Ada", "ada@example.com "],
+      ["\u{FEFF}Ada", "ada@example.com"],
+      ["Ada", "ada@example.com\u{FEFF}"],
       ["Ada", "ada@exa\u0007mple.com"],
     ]) {
       type(field("git-identity-name"), name as string);

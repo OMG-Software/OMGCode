@@ -127,11 +127,14 @@ pub const MAX_TOTAL_TOOL_BYTES: u64 = 256 * 1024;
 /// Maximum call-identifier bytes accepted from a model response.
 pub const MAX_TOOL_CALL_ID_BYTES: usize = 128;
 /// Maximum argument JSON bytes accepted from a model response for every tool
-/// except the three that carry file text (ADR-0099).
+/// except the three that carry file text and the Git write tool (ADR-0099,
+/// ADR-0134).
 pub const MAX_TOOL_ARGUMENT_BYTES: usize = 4 * 1024;
 /// Maximum argument JSON bytes accepted for `workspace_create_file`,
 /// `workspace_edit_file`, and `workspace_multi_edit_file`, which carry file
-/// text (ADR-0099). The file content limit stays [`MAX_EDIT_FILE_BYTES`].
+/// text (ADR-0099), and for `workspace_git_write`, whose 4,000-character
+/// message and up to 64 paths need more than 4 KiB (ADR-0134). It equals the
+/// session journal's cap, so it cannot be larger. The file content limit stays [`MAX_EDIT_FILE_BYTES`].
 pub const MAX_WRITE_TOOL_ARGUMENT_BYTES: usize = 32 * 1024;
 /// Maximum listing entries requested by a model call.
 pub const MAX_LIST_ENTRIES: usize = 512;
@@ -593,7 +596,8 @@ pub fn git_write_tool_definition() -> ToolDefinition {
                       unstage worktree files, commit the index on the current branch, \
                       create a branch, or delete a merged branch. There is no switch, \
                       checkout, reset, or merge. A commit or branch change needs the \
-                      operator's commit identity.",
+                      operator's commit identity. Arguments are limited to 32 KiB of \
+                      JSON in all.",
         parameters: json!({
             "type": "object",
             "properties": {
@@ -793,7 +797,7 @@ impl ToolName {
     /// The most argument JSON bytes a call to this tool may carry.
     pub const fn max_argument_bytes(self) -> usize {
         match self {
-            Self::CreateFile | Self::EditFile | Self::MultiEditFile => {
+            Self::CreateFile | Self::EditFile | Self::MultiEditFile | Self::GitWrite => {
                 MAX_WRITE_TOOL_ARGUMENT_BYTES
             }
             _ => MAX_TOOL_ARGUMENT_BYTES,

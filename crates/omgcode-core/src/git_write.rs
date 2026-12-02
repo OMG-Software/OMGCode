@@ -52,6 +52,8 @@ mod stage;
 mod tree;
 
 #[cfg(test)]
+mod index_tests;
+#[cfg(test)]
 mod tests;
 
 use std::path::Path;
@@ -176,8 +178,8 @@ pub enum GitWriteError {
     #[error("the branch is checked out")]
     #[serde(rename = "git_branch_checked_out")]
     BranchCheckedOut,
-    /// The index has an unmerged path.
-    #[error("the index has an unmerged path")]
+    /// The index has an unmerged path, or a merge is in progress.
+    #[error("the index has an unmerged path or a merge is in progress")]
     #[serde(rename = "git_conflicted_index")]
     ConflictedIndex,
     /// The index holds nothing to commit.
