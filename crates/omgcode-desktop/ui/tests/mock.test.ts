@@ -990,6 +990,52 @@ describe("mock backend", () => {
       expect(cleared.revision).toBe(start.revision + 4);
     });
 
+    it("sets, refuses, and clears the commit identity like core (ADR-0134)", async () => {
+      const { invoke } = createMockBackend();
+      const start = (await invoke("settings_overview", {})) as SettingsOverview;
+      expect(start.git_identity).toBeNull();
+      await expect(
+        invoke("settings_clear_git_identity", { revision: start.revision }),
+      ).rejects.toMatchObject({ code: "control" });
+
+      const set = (await invoke("settings_set_git_identity", {
+        revision: start.revision,
+        name: "Ada Lovelace",
+        email: "ada@example.com",
+      })) as SettingsOverview;
+      expect(set.git_identity).toEqual({ name: "Ada Lovelace", email: "ada@example.com" });
+      expect(set.revision).toBe(start.revision + 1);
+
+      for (const [name, email] of [
+        ["", "ada@example.com"],
+        ["n".repeat(129), "ada@example.com"],
+        ["Ada <x>", "ada@example.com"],
+        [" Ada", "ada@example.com"],
+        ["Ada\u0007", "ada@example.com"],
+        ["Ada", "ab"],
+        ["Ada", `${"e".repeat(255)}`],
+        ["Ada", "ada@example.com "],
+        ["Ada", "a>b@example.com"],
+      ]) {
+        await expect(
+          invoke("settings_set_git_identity", { revision: set.revision, name, email }),
+        ).rejects.toMatchObject({ code: "control" });
+      }
+      await expect(
+        invoke("settings_set_git_identity", {
+          revision: start.revision,
+          name: "Grace",
+          email: "grace@example.com",
+        }),
+      ).rejects.toMatchObject({ code: "stale_revision" });
+
+      const cleared = (await invoke("settings_clear_git_identity", {
+        revision: set.revision,
+      })) as SettingsOverview;
+      expect(cleared.git_identity).toBeNull();
+      expect(cleared.revision).toBe(set.revision + 1);
+    });
+
     it("keeps a web host allowlist like core: canonical, unique, validated, revisioned", async () => {
       const { invoke } = createMockBackend();
       const hosts = async (): Promise<[number, string[]]> => {
