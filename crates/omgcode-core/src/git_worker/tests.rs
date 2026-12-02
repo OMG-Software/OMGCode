@@ -390,6 +390,21 @@ fn a_root_or_the_home_folder_is_too_broad_to_grant_in_either_form_but_a_release_
     }
 }
 
+/// The grant check fails only when the program's folder cannot be opened.
+/// The program was found, so that is not reported as a missing program.
+#[test]
+fn a_program_folder_that_cannot_be_opened_is_not_a_missing_program() {
+    assert_eq!(
+        state_of_grants(Err(GitWorkerError::NoProgram)),
+        WorkerState::FolderUnavailable
+    );
+    assert_eq!(state_of_grants(Ok(None)), WorkerState::Ready);
+    assert_eq!(
+        state_of_grants(Ok(Some(MissingGrant::Unsettled))),
+        WorkerState::GrantsUnsettled
+    );
+}
+
 /// A link at the worker's path is followed when the folder is captured, and
 /// the captured folder is named by its target: the breadth check and the
 /// confirmation see the folder that would be granted, not the link's name.

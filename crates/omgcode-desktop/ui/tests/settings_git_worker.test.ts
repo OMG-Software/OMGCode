@@ -145,6 +145,7 @@ describe("the Git worker line", () => {
     "no_program",
     "unavailable",
     "grants_unsettled",
+    "folder_unavailable",
     "workspace_not_granted",
   ])("explains %s and offers no grant", async (state) => {
     await start(() => overview({ state, folder_display: null }));

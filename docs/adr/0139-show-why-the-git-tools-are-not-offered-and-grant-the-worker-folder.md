@@ -35,7 +35,9 @@ over the old one drops it without notice.
 
 1. **Core reports a worker state.** `git_worker::worker_state` returns
    `Ready`, `NoProgram`, `Unavailable` (the workspace is not registered or its
-   scope cannot be used), `GrantsUnsettled`, `FolderNotGranted` with the
+   scope cannot be used), `GrantsUnsettled`, `FolderUnavailable` (the
+   program is there but its folder cannot be opened, so no grant can be
+   checked; never reported as a missing program), `FolderNotGranted` with the
    program's canonical folder, or `WorkspaceNotGranted`. On Windows it checks
    first for a grant of the workspace, on any folder, that is pending or being
    revoked, with `ControlStore::has_unsettled_grant`, the same predicate a run

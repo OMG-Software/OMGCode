@@ -1079,6 +1079,9 @@ pub enum GitWorkerState {
     /// Windows: a grant of the workspace is pending or being revoked, which
     /// refuses every run in it until that grant is revoked.
     GrantsUnsettled,
+    /// Windows: the folder that holds the worker program cannot be opened
+    /// now, so its grant cannot be checked.
+    FolderUnavailable,
 }
 
 /// One folder outside a workspace that the operator granted to it, as the

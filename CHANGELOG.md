@@ -366,9 +366,10 @@ Changes are recorded here before a release version is assigned.
   **Git** row says **Ready** or **Not offered** and why: no `omgcode`
   executable beside the desktop application, a workspace folder that cannot
   be used, a grant of the workspace that is pending or being revoked (named
-  first, since it refuses every run; revoking it is the fix), a sandbox that
-  cannot read the worker's folder (named), or one without its read-write
-  grant on the workspace folder. Before this, both Git tools were withheld
+  first, since it refuses every run; revoking it is the fix), a worker's
+  folder that cannot be opened now, a sandbox that cannot read the worker's
+  folder (named), or one without its read-write grant on the workspace
+  folder. Before this, both Git tools were withheld
   without a word when the worker's folder had no grant, including after a
   release folder was deleted and extracted again. **Grant the
   Git worker's folder…** calls the new `settings_grant_git_worker_folder`

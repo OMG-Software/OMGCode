@@ -24,6 +24,9 @@ const GIT_WORKER_MESSAGES: Readonly<Record<GitWorkerState, string>> = {
     "revoked, and nothing runs in the sandbox until it settles. Revoke it on the Sandbox grants " +
     "page. A grant on a folder that was moved can be revoked once the folder is back at its " +
     "path; one on a folder that was deleted cannot be.",
+  folder_unavailable:
+    "The Git tools are not offered: the folder that holds the Git worker cannot be opened now, " +
+    "so whether this workspace's sandbox can read it cannot be checked.",
   folder_not_granted:
     "The Git tools are not offered: this workspace's sandbox cannot read the folder that holds " +
     "the Git worker. A copy of OMGCode extracted again after its folder was deleted needs the " +

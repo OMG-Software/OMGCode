@@ -1642,6 +1642,7 @@ waits. The window shows:
   executable beside the desktop application, a workspace folder that cannot
   be used, and on Windows a grant of the workspace that is pending or being
   revoked (`grants_unsettled`, named first, since it refuses every run), a
+  worker's folder that cannot be opened now (`folder_unavailable`), a
   sandbox that cannot read the worker's folder, which it names, or one without
   its read-write grant on the workspace folder. For the
   folder case, **Grant the Git worker's folder…** calls

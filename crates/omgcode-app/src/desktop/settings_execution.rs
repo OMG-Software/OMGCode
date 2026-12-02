@@ -1093,6 +1093,11 @@ impl DesktopService {
                         "The workspace's sandbox can already read the Git worker's folder.",
                     ));
                 }
+                WorkerState::FolderUnavailable => {
+                    return Err(DesktopError::execution_request(
+                        "The Git worker's folder cannot be opened now.",
+                    ));
+                }
                 WorkerState::GrantsUnsettled => {
                     return Err(DesktopError::execution_request(
                         "A sandbox grant of this workspace is pending or being revoked. Revoke it on the Sandbox grants page first.",

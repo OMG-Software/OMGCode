@@ -216,6 +216,9 @@ pub enum WorkerState {
     /// revoked, so every run of the workspace is refused until it settles.
     /// Granting again cannot help; revoking that grant can.
     GrantsUnsettled,
+    /// Windows: the program is there, but the folder that holds it cannot be
+    /// opened now, so whether a grant covers it cannot be told.
+    FolderUnavailable,
 }
 
 /// The worker's state for a workspace now: see [`WorkerState`]. On Windows
@@ -238,12 +241,19 @@ pub fn worker_state(
     let Ok(file) = registered_scope(control, workspace) else {
         return WorkerState::Unavailable;
     };
-    match missing_grant(control, workspace, &file, &program) {
+    state_of_grants(missing_grant(control, workspace, &file, &program))
+}
+
+/// The state for what [`missing_grant`] found about a program that exists.
+/// Its only failure is a program folder that cannot be opened, which is not
+/// a missing program.
+fn state_of_grants(missing: Result<Option<MissingGrant>, GitWorkerError>) -> WorkerState {
+    match missing {
         Ok(None) => WorkerState::Ready,
         Ok(Some(MissingGrant::ProgramFolder(folder))) => WorkerState::FolderNotGranted { folder },
         Ok(Some(MissingGrant::Workspace)) => WorkerState::WorkspaceNotGranted,
         Ok(Some(MissingGrant::Unsettled)) => WorkerState::GrantsUnsettled,
-        Err(_) => WorkerState::NoProgram,
+        Err(_) => WorkerState::FolderUnavailable,
     }
 }
 

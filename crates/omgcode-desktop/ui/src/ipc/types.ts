@@ -392,14 +392,15 @@ export interface GrantedFolderView {
 
 /**
  * Whether the model Git tools, which run in the Git worker, are offered for a workspace, and
- * if not, the first missing piece (ADR-0139). `grants_unsettled`, `folder_not_granted`, and
- * `workspace_not_granted` occur on Windows only.
+ * if not, the first missing piece (ADR-0139). `grants_unsettled`, `folder_unavailable`,
+ * `folder_not_granted`, and `workspace_not_granted` occur on Windows only.
  */
 export type GitWorkerState =
   | "ready"
   | "no_program"
   | "unavailable"
   | "grants_unsettled"
+  | "folder_unavailable"
   | "folder_not_granted"
   | "workspace_not_granted";
 

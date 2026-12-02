@@ -977,8 +977,9 @@ the first missing piece. **Ready** is the offer check, not a start: the worker
 can still fail to start, for example on Linux outside a delegated cgroup v2
 (above). The missing pieces are no worker program beside the desktop
 application, a workspace folder that cannot be used, and on Windows a grant of
-the workspace that is pending or being revoked, the program's folder, which it
-names, or the workspace's own read-write grant. On Windows an unsettled grant is checked
+the workspace that is pending or being revoked, a program folder that cannot
+be opened now, the program's folder, which it names, or the workspace's own
+read-write grant. On Windows an unsettled grant is checked
 first, with the same `ControlStore::has_unsettled_grant` a run uses, then the
 program folder. A grant is bound to the folder's identity, so a release
 extracted again at the same path, after the folder was deleted, shows the
