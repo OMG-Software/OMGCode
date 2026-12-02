@@ -971,6 +971,29 @@ fn a_linux_path_gh_roots_only_its_own_folder_and_skips_shims() {
     assert_eq!(gh.path_entries()[0], tree.path("opt/gh/bin"));
 }
 
+/// A `gh` found through `PATH` that links to a file of another name gives
+/// no proposal, whether the folder is also a standard one or not: the
+/// target's folder holds no `gh` for the profile's `PATH` to find.
+#[cfg(unix)]
+#[test]
+fn a_path_gh_that_links_to_another_name_is_not_proposed() {
+    let tree = Tree::new();
+    tree.file("opt/gh/bin/gh-2.40");
+    for folder in ["usr/local/bin", "home/operator/bin"] {
+        tree.dir(folder);
+        std::os::unix::fs::symlink(
+            tree.path("opt/gh/bin/gh-2.40"),
+            tree.path(&format!("{folder}/gh")),
+        )
+        .expect("link");
+    }
+    let host = tree.linux().with_search_path(vec![
+        tree.path("usr/local/bin"),
+        tree.path("home/operator/bin"),
+    ]);
+    assert!(of_family(&discover(&host), ToolchainFamily::GithubCli).is_empty());
+}
+
 /// The `shims` folder is checked as `PATH` names it, before its `gh` is
 /// followed, so a shim that links to a real installation is still skipped.
 #[cfg(unix)]
