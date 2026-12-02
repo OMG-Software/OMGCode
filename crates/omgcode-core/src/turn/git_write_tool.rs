@@ -317,7 +317,8 @@ impl WorkspaceToolDispatcher<'_> {
         let ToolArguments::GitWrite { request } = &call.arguments else {
             return ToolExecution::recoverable("invalid_request", call);
         };
-        // Step 1.
+        // Refuse a commit or branch change with no identity before any
+        // worker runs or any approval is asked for.
         if request.needs_identity() && control.git_identity().is_none() {
             return ToolExecution::recoverable("git_identity_missing", call);
         }
@@ -329,7 +330,8 @@ impl WorkspaceToolDispatcher<'_> {
             Err(error) => return git_tool::failure(call, &error, self.cancel.is_cancelled()),
         };
 
-        // Step 2.
+        // Prepare with no settings lock held. A settings change while the
+        // worker runs stops it.
         let (prepared, revoked) = watch_git_read(
             self.data_directory,
             admitted,
@@ -350,7 +352,8 @@ impl WorkspaceToolDispatcher<'_> {
             Err(error) => return git_tool::failure(call, &error, self.cancel.is_cancelled()),
         };
 
-        // Step 3.
+        // Take the lock again. The settings must be those that admitted the
+        // prepare, so the live preferences below are the ones it ran under.
         let mut control = match open_control(self.data_directory) {
             Ok(Some(control)) if control.revision() == admitted => control,
             _ => return ToolExecution::recoverable("settings_changed", call),
@@ -382,7 +385,8 @@ impl WorkspaceToolDispatcher<'_> {
             return ToolExecution::recoverable("git_identity_missing", call);
         }
 
-        // Steps 4 (digest, gate, start record).
+        // The digest binds the prepared state, so an approval covers exactly
+        // what the operator reviewed (ADR-0134).
         let digest = digest(
             self.session_id,
             self.workspace_id,
@@ -408,7 +412,8 @@ impl WorkspaceToolDispatcher<'_> {
             Err(refused) => return *refused,
         };
 
-        // Step 4 (scope, identity, apply).
+        // Apply with no lock held. The worker refuses with `git_changed`
+        // when the repository no longer matches the expectations.
         let identity = control.git_identity();
         let leased = self.capture_git_scope(&control);
         drop(control);
