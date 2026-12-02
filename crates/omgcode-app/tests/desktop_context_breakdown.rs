@@ -20,7 +20,7 @@ use common::{Fixture, json_of, read_tools, session_request, text_of, text_only, 
 
 const NO_ENDPOINT: &str = "http://127.0.0.1:1/v1";
 /// The allowance for the tool definitions, in estimated tokens (12 KiB).
-const TOOL_ALLOWANCE: u64 = 12 * 1024;
+const TOOL_ALLOWANCE: u64 = 14 * 1024;
 /// The overhead of one message in the estimate.
 const MESSAGE_OVERHEAD: u64 = 256;
 const SUMMARY: &str = "Earlier the user asked about parsing.";

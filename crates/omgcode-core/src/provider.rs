@@ -2703,15 +2703,15 @@ Connection: close
 mod web_fetch_tool_tests {
     use super::*;
     use crate::turn::{
-        ToolDefinition, command_tool_definition, create_directory_tool_definition,
-        create_tool_definition, delete_tool_definition, edit_tool_definition,
-        git_read_tool_definition, longest_profile_names, multi_edit_tool_definition,
+        command_tool_definition, create_directory_tool_definition, create_tool_definition,
+        delete_tool_definition, edit_tool_definition, git_read_tool_definition,
+        git_write_tool_definition, longest_profile_names, multi_edit_tool_definition,
         rename_tool_definition, tool_definitions, web_fetch_tool_definition,
     };
 
-    /// ADR-0098 and ADR-0133: the Chat Completions request builder accepts the
-    /// eleven tools the runtime can advertise and a twelfth, which stands in
-    /// for the planned Git write tool, and still refuses a thirteenth.
+    /// ADR-0098, ADR-0133, and ADR-0134: the Chat Completions request builder
+    /// accepts the twelve tools the runtime can advertise, the Git write tool
+    /// among them, and still refuses a thirteenth.
     #[test]
     fn the_chat_completions_builder_accepts_twelve_tool_definitions_and_refuses_thirteen() {
         let mut tools = tool_definitions();
@@ -2725,10 +2725,7 @@ mod web_fetch_tool_tests {
         tools.push(web_fetch_tool_definition());
         tools.push(git_read_tool_definition());
         assert_eq!(tools.len(), 11);
-        tools.push(ToolDefinition {
-            name: "workspace_git_write",
-            ..git_read_tool_definition()
-        });
+        tools.push(git_write_tool_definition());
         assert_eq!(tools.len(), 12);
         let client = LocalModelClient::new(
             LocalModelConfig {
@@ -2756,6 +2753,7 @@ mod web_fetch_tool_tests {
         assert_eq!(wire.len(), 12);
         assert_eq!(wire[9]["function"]["name"], "web_fetch");
         assert_eq!(wire[10]["function"]["name"], "workspace_git_read");
+        assert_eq!(wire[11]["function"]["name"], "workspace_git_write");
 
         tools.push(web_fetch_tool_definition());
         assert_eq!(

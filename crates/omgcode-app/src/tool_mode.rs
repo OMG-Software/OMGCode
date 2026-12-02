@@ -25,14 +25,15 @@ pub const MODEL_TOOLS_SUPPORTED: bool = cfg!(any(target_os = "linux", target_os 
 /// Conservative byte allowance for the advertised tool definitions.
 ///
 /// The largest set (read, list, edit, multi-edit, create, create directory,
-/// rename, delete, command, web fetch, and Git read), with the command tool
-/// listing 32 profiles of 64-character names (ADR-0100), serializes to 11,695
-/// bytes in the adapter's wire shape (ADR-0114 added the read tool's
-/// `offset`; ADR-0133 added the 826-byte Git read tool); a unit test keeps
-/// this allowance above it. The names of a workspace's granted
+/// rename, delete, command, web fetch, Git read, and Git write), with the
+/// command tool listing 32 profiles of 64-character names (ADR-0100),
+/// serializes to 12,701 bytes in the adapter's wire shape (ADR-0114 added the
+/// read tool's `offset`; ADR-0133 added the 826-byte Git read tool; ADR-0134
+/// added the 1,006-byte Git write tool); a unit test keeps this allowance
+/// above it. The names of a workspace's granted
 /// folders (ADR-0118) are counted on top of it, exactly, by
 /// [`ToolMode::schema_bytes`]; a workspace with none pays nothing.
-pub(crate) const TOOL_SCHEMA_ESTIMATE_BYTES: usize = 12 * 1024;
+pub(crate) const TOOL_SCHEMA_ESTIMATE_BYTES: usize = 14 * 1024;
 
 /// Whether this chat turn offers the model the workspace tools.
 #[derive(Debug)]
@@ -175,8 +176,8 @@ mod tests {
     use omgcode_core::turn::{
         advertise_folders, command_tool_definition, create_directory_tool_definition,
         create_tool_definition, delete_tool_definition, edit_tool_definition, folder_schema_bytes,
-        git_read_tool_definition, multi_edit_tool_definition, rename_tool_definition,
-        tool_definitions, web_fetch_tool_definition,
+        git_read_tool_definition, git_write_tool_definition, multi_edit_tool_definition,
+        rename_tool_definition, tool_definitions, web_fetch_tool_definition,
     };
     use serde_json::{Value, json};
 
@@ -240,10 +241,11 @@ mod tests {
         definitions.push(command_tool_definition(&profiles));
         definitions.push(web_fetch_tool_definition());
         definitions.push(git_read_tool_definition());
+        definitions.push(git_write_tool_definition());
         assert_eq!(
             definitions.len(),
-            11,
-            "the eleven tools offered today; the cap of twelve leaves room for the Git write tool"
+            12,
+            "the twelve tools offered today, which is the cap"
         );
         let wire: Vec<Value> = definitions
             .iter()
