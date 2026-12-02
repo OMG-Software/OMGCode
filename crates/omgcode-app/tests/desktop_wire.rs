@@ -745,12 +745,14 @@ fn every_serialized_interface_has_exactly_the_fields_types_ts_declares() {
 fn closed_unions_serialize_to_the_values_types_ts_declares() {
     let ts = fs::read_to_string(TYPES_TS).expect("types.ts");
     let union = |name: &str| -> BTreeSet<String> {
-        let header = format!("export type {name} = ");
+        // Biome may break a long union over lines with a leading `|`.
+        let header = format!("export type {name} =");
         let start = ts.find(&header).expect("type alias") + header.len();
         let end = start + ts[start..].find(';').expect("semicolon");
         ts[start..end]
             .split('|')
             .map(|part| part.trim().trim_matches('"').to_owned())
+            .filter(|part| !part.is_empty())
             .collect()
     };
     let strings = |values: Vec<Value>| -> BTreeSet<String> {
