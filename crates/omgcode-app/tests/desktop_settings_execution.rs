@@ -1489,6 +1489,45 @@ mod windows {
         fixture.revoke_grants().expect("revoke the grant");
     }
 
+    /// A worker folder replaced at the same path while the confirmation is
+    /// open is not granted: the grant is bound to the folder's identity,
+    /// captured before the confirmation (ADR-0139).
+    #[test]
+    fn a_git_worker_folder_replaced_while_the_confirmation_is_open_is_not_granted() {
+        let fixture = Fixture::new();
+        let workspace = with_workspace(&fixture);
+        let now = current_revision(&fixture.data);
+        let program = worker_program(&fixture);
+        let desktop = service_with_worker(&fixture.data, Some(&program));
+        let folder = program.parent().expect("release folder").to_path_buf();
+        let earlier = folder.with_file_name("omgcode-release-earlier");
+        let replacement = program.clone();
+        let prompt = ScriptedPrompt::new().answer(true).meanwhile(move || {
+            fs::rename(&folder, &earlier).expect("move the confirmed folder aside");
+            fs::create_dir(&folder).expect("a new folder at the same path");
+            fs::write(&replacement, b"other").expect("another program");
+        });
+
+        let error = error_of(
+            desktop.settings_grant_git_worker_folder(worker_grant(now, workspace), &prompt),
+        );
+
+        assert_eq!(error.code(), "control");
+        assert!(
+            error
+                .message()
+                .contains("changed after its grant was confirmed"),
+            "{error}"
+        );
+        assert_eq!(prompt.confirmations().len(), 1);
+        assert!(recorded_grants(&fixture.data).is_empty());
+        assert_eq!(current_revision(&fixture.data), now);
+        assert_eq!(
+            worker_view(&desktop, workspace).state,
+            GitWorkerState::FolderNotGranted
+        );
+    }
+
     /// Without a worker program, with a stale revision, or for an unknown
     /// workspace, nothing is asked and nothing is recorded.
     #[test]

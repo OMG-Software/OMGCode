@@ -563,6 +563,52 @@ fn on_windows_a_grant_on_a_replaced_program_folder_no_longer_counts() {
     assert!(last.profile_deleted);
 }
 
+/// The grant is bound to the folder captured before the confirmation: a
+/// folder put at the same path meanwhile is refused before anything is
+/// recorded, and a folder captured again is granted (ADR-0139).
+#[cfg(windows)]
+#[test]
+fn on_windows_a_worker_folder_grant_reaches_only_the_captured_folder() {
+    use crate::control::ContainerGrantAccess;
+
+    let mut scene = OfferScene::new();
+    let program = scene.program.clone();
+    let folder = scene.program_folder();
+    let captured = WorkerFolder::capture(&folder).expect("capture");
+    assert_eq!(captured.path(), folder);
+
+    // Replaced at the same path while the confirmation was open.
+    let earlier = scene.tools.with_file_name("omgcode-release-earlier");
+    fs::rename(&scene.tools, &earlier).expect("move the captured folder aside");
+    fs::create_dir(&scene.tools).expect("new folder");
+    fs::write(&program, b"y").expect("new program");
+    let revision = scene.store.revision();
+    let refused = grant_worker_folder(&mut scene.store, scene.workspace, &captured, revision);
+    assert!(
+        matches!(
+            refused,
+            Err(ControlError::GrantRefused(reason)) if reason.contains("changed after")
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(scene.store.revision(), revision);
+    assert!(scene.store.container_grants().is_empty());
+
+    // Captured again, the folder now at the path is granted.
+    let current = WorkerFolder::capture(&folder).expect("capture again");
+    let grant = grant_worker_folder(&mut scene.store, scene.workspace, &current, revision)
+        .expect("grant the folder captured again");
+    assert_eq!(grant.access(), ContainerGrantAccess::ReadExecute);
+    assert_eq!(
+        scene.state(Some(&program)),
+        WorkerState::WorkspaceNotGranted
+    );
+    scene
+        .store
+        .revoke_container_grant(grant.id())
+        .expect("revoke the grant");
+}
+
 #[test]
 fn the_host_handles_every_kind_of_bad_reply_without_a_panic() {
     let max = 100;

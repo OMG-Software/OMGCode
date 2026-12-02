@@ -46,7 +46,9 @@ use omgcode_core::control::{
     MAX_VARIABLE_VALUE_BYTES, PackageProfileDeclaration, PlannedFolder, ProfileAccessPlan,
     ProfileDeclaration, delete_unbound_credential, parse_origin,
 };
-use omgcode_core::git_worker::{WorkerState, too_broad_to_grant, worker_state};
+use omgcode_core::git_worker::{
+    WorkerFolder, WorkerState, grant_worker_folder, too_broad_to_grant, worker_state,
+};
 use omgcode_core::run;
 use omgcode_core::turn::display_safe_line;
 use serde::Deserialize;
@@ -1041,16 +1043,18 @@ impl DesktopService {
     /// grant is made only while that folder is the first missing piece, only
     /// for a folder that is not a drive root or the home folder or one of its
     /// ancestors, and only after a native confirmation that names it. Core
-    /// records it with the same call and checks as any read-execute grant.
+    /// records it with the same checks as any read-execute grant, bound to
+    /// the folder's identity captured before the confirmation.
     ///
     /// # Errors
     ///
     /// `unsupported_platform` outside Windows; `unknown_workspace`;
     /// `invalid_request` when there is no worker program, the workspace's
-    /// folder cannot be used, the worker's folder is already granted, or it
-    /// is too broad to grant; `cancelled`; `stale_revision`;
+    /// folder cannot be used, the worker's folder is already granted, cannot
+    /// be opened, or is too broad to grant; `cancelled`; `stale_revision`;
     /// `settings_change_running`; `busy`; `control` with core's reason (for
-    /// example a folder under the development root, or a full grant list);
+    /// example a folder under the development root, a full grant list, or a
+    /// worker folder replaced while the confirmation was open);
     /// `container_access_failed` when the grant was recorded but the list
     /// could not be changed (it stays `pending`; revoke it).
     pub fn settings_grant_git_worker_folder(
@@ -1092,20 +1096,20 @@ impl DesktopService {
                     "The Git worker's folder is a drive root, your home folder, or one of its ancestors. Move OMGCode into a folder of its own, then grant that folder.",
                 ));
             }
+            // The folder's identity is captured before the confirmation, so a
+            // folder put at the same path while it is open is not granted.
+            let folder = WorkerFolder::capture(&folder).map_err(|_| {
+                DesktopError::execution_request("The Git worker's folder cannot be opened now.")
+            })?;
             let confirmation = git_worker_grant_confirmation(
                 &folder_of_directory(workspace.directory_path()),
-                &shown(&folder),
+                &shown(folder.path()),
             );
             (workspace.id(), folder, confirmation)
         };
         confirm(prompt, &confirmation)?;
         let mut store = self.inner.open_or_create_control()?;
-        let outcome = store.grant_container_access(
-            workspace_id,
-            &folder,
-            ContainerGrantAccess::ReadExecute,
-            request.revision,
-        );
+        let outcome = grant_worker_folder(&mut store, workspace_id, &folder, request.revision);
         match outcome {
             Ok(_) => Ok(overview_of(&self.inner, store)),
             Err(error) => Err(DesktopError::from_grant(&error)),

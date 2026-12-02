@@ -53,13 +53,18 @@ over the old one drops it without notice.
      still `folder_not_granted`, or when the folder is a filesystem or drive
      root or the home folder or one of its ancestors
      (`git_worker::too_broad_to_grant`);
-   - shows one native confirmation that names the workspace and the folder,
+   - captures the folder's identity (`git_worker::WorkerFolder`) before it
+     shows one native confirmation that names the workspace and the folder,
      says the workspace's commands can then read and execute everything in it
      and that OMGCode belongs in a folder of its own, and says a copy
      extracted again at the same path needs the grant again;
-   - records the grant with the core call any read-execute grant uses
-     (`grant_container_access`), with the revision the operator confirmed, so
-     core's scope, identity, overlap, and limit checks apply unchanged.
+   - records the grant through `git_worker::grant_worker_folder`, with the
+     revision the operator confirmed. It applies core's scope, identity,
+     overlap, and limit checks as any read-execute grant does, and refuses
+     before anything is recorded when the folder at the path is no longer the
+     one captured, so a folder put there while the confirmation was open is
+     never granted, as a profile assignment's grants are bound
+     ([ADR-0107](0107-assign-toolchain-profiles-to-workspaces-and-grant-on-assignment.md)).
 
    No folder dialog opens: the folder has one right answer, as for the
    workspace folder's own grant
@@ -106,9 +111,10 @@ over the old one drops it without notice.
   `unsupported_platform`.
 - The desktop has 83 commands, 43 of them in `settings`.
 - Core tests make real grants on temporary folders on Windows to check each
-  state, including a grant on a folder since replaced at the same path. App
-  tests drive the command with a scripted prompt, including one real grant
-  that the fixture revokes. The broad-folder refusal is tested in core only,
+  state, including a grant on a folder since replaced at the same path, and
+  that a captured folder replaced before its grant is refused. App tests
+  drive the command with a scripted prompt, including one real grant that the
+  fixture revokes and a folder replaced while the confirmation is open. The broad-folder refusal is tested in core only,
   because the app tests cannot place the program in a root or the home folder.
   No native dialog was observed, and the running desktop application was not
   driven.

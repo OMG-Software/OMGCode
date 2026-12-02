@@ -56,7 +56,7 @@ use omgcode_platform::broker::RelativePath;
 use omgcode_platform::process::CheckedFolder;
 use thiserror::Error;
 
-use crate::control::{ControlStore, FileScope};
+use crate::control::{ContainerGrant, ContainerGrantAccess, ControlError, ControlStore, FileScope};
 use crate::git_head::open_scope;
 use crate::git_read::layout::writable_folders;
 use crate::git_read::{GitReadError, GitReadOutput, GitReadRequest};
@@ -65,6 +65,7 @@ use crate::git_write::{
 };
 use crate::policy::WorkspaceId;
 use crate::turn::MAX_READ_BYTES;
+use crate::workspace::DirectoryRecord;
 
 mod serve;
 mod spawn;
@@ -280,6 +281,63 @@ pub fn too_broad_to_grant(folder: &Path) -> bool {
         .and_then(|home| fs::canonicalize(home).ok())
         .and_then(|home| native_form(home).ok())
         .is_some_and(|home| home.starts_with(folder))
+}
+
+/// The worker's folder, held from the confirmation that names it to its
+/// grant (ADR-0139). Its identity is captured before the confirmation, so
+/// [`grant_worker_folder`] reaches only the folder the operator confirmed,
+/// never one put at the same path while the confirmation was open.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorkerFolder {
+    path: PathBuf,
+    directory: DirectoryRecord,
+}
+
+impl WorkerFolder {
+    /// Capture the identity of the folder at `path`, in the form
+    /// [`worker_program_folder`] returns.
+    ///
+    /// # Errors
+    ///
+    /// [`GitWorkerError::NoProgram`] when the folder cannot be opened.
+    pub fn capture(path: &Path) -> Result<Self, GitWorkerError> {
+        let directory = DirectoryRecord::capture(path).map_err(|_| GitWorkerError::NoProgram)?;
+        Ok(Self {
+            path: path.to_path_buf(),
+            directory,
+        })
+    }
+
+    /// The folder's path, as the confirmation names it.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Grant `workspace`'s container read and execute on the worker folder the
+/// operator confirmed, as [`ControlStore::grant_container_access`] does, but
+/// refused before anything is recorded when the folder at its path is no
+/// longer the one [`WorkerFolder::capture`] saw (ADR-0139).
+///
+/// # Errors
+///
+/// As [`ControlStore::grant_container_access`];
+/// [`ControlError::GrantRefused`] when the folder changed after it was
+/// captured.
+pub fn grant_worker_folder(
+    control: &mut ControlStore,
+    workspace: WorkspaceId,
+    folder: &WorkerFolder,
+    expected_revision: u64,
+) -> Result<ContainerGrant, ControlError> {
+    control.grant_confirmed_container_access(
+        workspace,
+        &folder.path,
+        Some(&folder.directory),
+        ContainerGrantAccess::ReadExecute,
+        expected_revision,
+    )
 }
 
 /// Read a repository in a confined worker.
@@ -722,7 +780,6 @@ fn missing_grant(
     program: &Path,
 ) -> Result<Option<MissingGrant>, GitWorkerError> {
     use crate::control::ContainerGrantState;
-    use crate::workspace::DirectoryRecord;
 
     let folder = program.parent().ok_or(GitWorkerError::NoProgram)?;
     let record = DirectoryRecord::capture(folder).map_err(|_| GitWorkerError::NoProgram)?;

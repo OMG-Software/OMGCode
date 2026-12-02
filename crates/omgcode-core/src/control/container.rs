@@ -325,7 +325,7 @@ impl ControlStore {
     /// recorded when the folder at `path` is no longer that directory, so the
     /// access-control change, which is bound to the directory captured here,
     /// reaches only the confirmed one.
-    pub(super) fn grant_confirmed_container_access(
+    pub(crate) fn grant_confirmed_container_access(
         &mut self,
         workspace_id: WorkspaceId,
         path: &Path,

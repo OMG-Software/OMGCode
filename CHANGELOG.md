@@ -373,11 +373,13 @@ Changes are recorded here before a release version is assigned.
   command with the revision and the workspace only. Rust finds the folder
   from the `omgcode` executable, refuses it unless it is the missing piece or
   when it is a drive root or the home folder or one of its ancestors, and
-  grants read and execute through core's usual grant call after one native
-  confirmation that names the workspace and the folder and says everything in
-  it becomes readable. Core adds `git_worker::worker_state`,
-  `worker_program_folder`, and `too_broad_to_grant`; `worker_offerable`
-  keeps its result. The desktop has 83 commands, 43 in `settings`. No native
+  grants read and execute after one native confirmation that names the
+  workspace and the folder and says everything in it becomes readable. The
+  folder's identity is captured before the confirmation, and the grant is
+  refused when another folder was put at the same path meanwhile. Core adds
+  `git_worker::worker_state`, `worker_program_folder`, `too_broad_to_grant`,
+  `WorkerFolder`, and `grant_worker_folder`; `worker_offerable` keeps its
+  result. The desktop has 83 commands, 43 in `settings`. No native
   dialog was observed and the running application was not driven.
 - Each workspace row in the sessions panel has a **New session** icon button
   before its session count. It opens the dialog with that workspace selected,
