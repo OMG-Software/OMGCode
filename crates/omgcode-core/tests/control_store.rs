@@ -842,6 +842,10 @@ fn the_git_commit_identity_refuses_invalid_values() {
         ("Ada ", "ada@example.com"),
         ("Ada", " ada@example.com"),
         ("Ada", "ada@example.com\t"),
+        ("\u{FEFF}Ada", "ada@example.com"),
+        ("Ada\u{FEFF}", "ada@example.com"),
+        ("Ada", "\u{FEFF}ada@example.com"),
+        ("Ada", "ada@example.com\u{FEFF}"),
     ];
     for (name, email) in cases {
         assert!(

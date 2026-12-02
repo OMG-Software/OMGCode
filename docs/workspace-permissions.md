@@ -913,7 +913,8 @@ unless `model_tools` is on (`model_git`), and the tool also needs `read` and
 
 The application keeps one optional **commit identity**, a name of 1 to 128
 characters and an email of 3 to 254 characters. Neither contains `<`, `>`, or a
-control character, and neither starts or ends with whitespace; nothing is
+control character, and neither starts or ends with whitespace or U+FEFF (the
+byte order mark, which Rust does not count as whitespace); nothing is
 trimmed. It is recorded by `git_identity_set` and `git_identity_cleared`,
 replayed on open, and refused on replay when it breaks these rules. The trusted
 CLI sets it with `git-identity set --name <name> --email <email> --revision <n>`,
@@ -936,19 +937,23 @@ It changes the repository without a shell and without a `git` process. Its
   spellings of the same entry), and a submodule entry are refused with
   `git_path_refused`.
 - `unstage`: 1 to 64 `paths`, each reset to its `HEAD` entry or removed from
-  the index when `HEAD` has none.
+  the index when `HEAD` has none. Where `HEAD` has a directory and the index a
+  file, the file is replaced by every entry `HEAD` holds beneath the path.
 - `commit`: a `message` of 1 to 4,000 characters, committing the index on the
   current branch, or as the first commit of an unborn branch. A detached `HEAD`
-  is refused with `git_detached_head`, and an index with nothing to commit with
-  `git_nothing_to_commit`.
+  is refused with `git_detached_head`, an index with nothing to commit with
+  `git_nothing_to_commit`, and a merge in progress (`MERGE_HEAD` in the
+  worktree's Git folder) with `git_conflicted_index`.
 - `branch_create`: a `branch` name valid under Git's reference rules (at most
   200 bytes) and an optional `revision` (at most 256 bytes, `HEAD` by default).
   An existing branch is refused.
-- `branch_delete`: a `branch` that is not checked out and whose tip is
-  reachable from `HEAD`, like `git branch -d`.
+- `branch_delete`: a `branch` that is not checked out or being rebased in any
+  worktree and whose tip is reachable from `HEAD`, like `git branch -d`.
 
 There is no switch, checkout, reset, merge, rebase, tag, stash, worktree, or
-network operation. The tool's arguments are limited to 4 KiB, and a call with
+network operation. The tool's arguments are limited to 32 KiB of JSON in all
+(the session journal's cap, which a 4,000-character message fits; 64 paths of
+the longest length do not), and a call with
 malformed arguments or an unknown field is answered with the recoverable
 `invalid_arguments` result and recorded as refused (ADR-0099). With it, the
 tools offered reach twelve, the most any request lists.
@@ -1005,8 +1010,10 @@ any `filter` driver or a `working-tree-encoding` is refused with
 `git_filter_unsupported` rather than stored unconverted. The worker reads only
 `core.autocrlf`, `core.eol`, `core.filemode`, `core.symlinks`, and
 `core.ignorecase` from the repository's own `config` (and `config.worktree`
-when `extensions.worktreeConfig` is set), as plain values, with no include. It
-runs no hook, signs nothing, and starts no program. A rejected `apply` may leave
+when `extensions.worktreeConfig` is set), as plain values, with no include. A
+configuration entry that is not a regular file is refused with `git_refused`
+before the repository is opened. The index is compared with the one that was
+read only while its lock is held. It runs no hook, signs nothing, and starts no program. A rejected `apply` may leave
 blobs that nothing references, which Git's own garbage collection removes.
 The commit's author and committer are both the application's identity.
 
@@ -1053,8 +1060,11 @@ unconfirmed worker stop, or a failure inside the engine stopped is `uncertain`:
 the change may or may not have happened, the result carries that code with a
 message that tells the model to read the repository with `workspace_git_read`
 before any retry, and a stopped run leaves either the old or the new index or
-reference file. The turn then ends with `tool_failed`, so no later call of the
-same model response runs before the model has read the repository. A `settings_changed` during the `apply` is reported this way. A
+reference file. Unless the operator cancelled the turn, it then ends with
+`tool_failed`, so no later call of the same model response runs before the
+model has read the repository. A cancellation keeps its own end: the turn is
+recorded as cancelled while the action stays `uncertain`, so check the action
+journal and the repository after a cancellation too. A `settings_changed` during the `apply` is reported this way. A
 `prepare` stopped by a settings change is answered with `settings_changed`, and
 nothing was written.
 

@@ -145,11 +145,19 @@ pub(crate) fn config_oversized(worktree: &Path, boundary: &Path) -> Result<bool,
 }
 
 /// Whether `config` in the common folder or `config.worktree` in the Git
-/// folder is larger than [`CONFIG_LIMIT`]. A missing file is fine. The size
-/// is the entry's own: a link at `config` is refused by the layout checks.
+/// folder is larger than [`CONFIG_LIMIT`]. A missing file is fine. An entry
+/// that is not a regular file (a FIFO, socket, device, or link) is refused
+/// before its size is read. The size is the entry's own.
 fn oversized_config(git_dir: &Path, common: &Path) -> Result<bool, GitReadError> {
     for path in [common.join("config"), git_dir.join("config.worktree")] {
         match fs::symlink_metadata(&path) {
+            // A FIFO, socket, device, or link has length 0 and would pass the
+            // size check, and `gix` would open it (a FIFO blocks).
+            Ok(metadata) if !metadata.file_type().is_file() => {
+                return Err(GitReadError::Refused(
+                    "a Git configuration file is not a regular file",
+                ));
+            }
             Ok(metadata) if metadata.len() > CONFIG_LIMIT => return Ok(true),
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

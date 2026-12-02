@@ -443,7 +443,8 @@ fn body_of_a_confined_worker_stages_commits_and_creates_a_branch() {
         .expect("b.txt is committed");
     assert_eq!(repo.find_object(entry.oid()).expect("blob").data, b"bee\n");
 
-    // The same approval cannot be used twice: the index is now committed.
+    // The same approval cannot be used twice: `HEAD` has moved, which apply
+    // finds before it looks at the now-committed index.
     assert_eq!(
         git_worker::apply_in_worker(
             &scope,
@@ -452,7 +453,7 @@ fn body_of_a_confined_worker_stages_commits_and_creates_a_branch() {
             Some(&identity),
             &cancel
         ),
-        Err(GitWorkerError::Write(GitWriteError::NothingToCommit))
+        Err(GitWorkerError::Write(GitWriteError::Changed))
     );
 
     // A branch is created and deleted through the same two-step path.

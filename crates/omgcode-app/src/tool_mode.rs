@@ -27,9 +27,9 @@ pub const MODEL_TOOLS_SUPPORTED: bool = cfg!(any(target_os = "linux", target_os 
 /// The largest set (read, list, edit, multi-edit, create, create directory,
 /// rename, delete, command, web fetch, Git read, and Git write), with the
 /// command tool listing 32 profiles of 64-character names (ADR-0100),
-/// serializes to 12,701 bytes in the adapter's wire shape (ADR-0114 added the
+/// serializes to 12,749 bytes in the adapter's wire shape (ADR-0114 added the
 /// read tool's `offset`; ADR-0133 added the 826-byte Git read tool; ADR-0134
-/// added the 1,006-byte Git write tool); a unit test keeps this allowance
+/// added the 1,054-byte Git write tool); a unit test keeps this allowance
 /// above it. The names of a workspace's granted
 /// folders (ADR-0118) are counted on top of it, exactly, by
 /// [`ToolMode::schema_bytes`]; a workspace with none pays nothing.

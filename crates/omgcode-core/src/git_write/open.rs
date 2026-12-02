@@ -49,7 +49,7 @@ impl Settings {
 
     /// The `key=value` overrides that give `gix` these values. The three
     /// filesystem settings are always given, so `gix` probes nothing.
-    fn overrides(&self) -> Vec<String> {
+    pub(super) fn overrides(&self) -> Vec<String> {
         let mut overrides = vec![
             format!("core.filemode={}", self.filemode()),
             format!("core.symlinks={}", self.symlinks()),
@@ -134,14 +134,27 @@ fn read_settings(contained: &Contained) -> Result<Settings, GitWriteError> {
         }
         Ok(None)
     };
-    let autocrlf = match text("core.autocrlf") {
-        None => None,
-        Some(value) if value.eq_ignore_ascii_case("input") => Some(AutoCrlf::Input),
-        Some(_) => {
-            // `core.autocrlf` may be spelled as any Git boolean.
-            boolean("core.autocrlf")?.map(|on| if on { AutoCrlf::True } else { AutoCrlf::False })
+    // The first file that sets the key wins, the worktree file first. The
+    // value is `input`, or any Git boolean, and a bare key (no `=`) is `true`,
+    // which `string` does not see.
+    let mut autocrlf = None;
+    for file in &files {
+        let input = file
+            .string("core.autocrlf")
+            .is_some_and(|value| value.eq_ignore_ascii_case(b"input"));
+        if input {
+            autocrlf = Some(AutoCrlf::Input);
+            break;
         }
-    };
+        match file.boolean("core.autocrlf") {
+            Ok(Some(on)) => {
+                autocrlf = Some(if on { AutoCrlf::True } else { AutoCrlf::False });
+                break;
+            }
+            Ok(None) => {}
+            Err(_) => return Err(GitWriteError::Unreadable),
+        }
+    }
     let eol = match text("core.eol") {
         None => None,
         Some(value) => match value.to_ascii_lowercase().as_str() {

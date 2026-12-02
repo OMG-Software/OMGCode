@@ -15,9 +15,9 @@ use gix::objs::tree::{Entry as TreeEntry, EntryKind};
 use super::{EntryState, GitWriteError, unreadable};
 
 /// The most entries read from a stored tree.
-const MAX_ENTRIES: usize = 500_000;
+pub(super) const MAX_ENTRIES: usize = 500_000;
 /// The most trees read from a stored tree.
-const MAX_TREES: usize = 100_000;
+pub(super) const MAX_TREES: usize = 100_000;
 /// The deepest directory nesting read from a stored tree.
 const MAX_DEPTH: usize = 256;
 
@@ -160,11 +160,22 @@ enum Node {
 
 /// The id of the tree `entries` make. With `write` set every tree object is
 /// written; without it nothing is, and the id is computed from the encoding.
+///
+/// The tree must be one [`flatten`] reads back: at most [`MAX_ENTRIES`]
+/// entries and [`MAX_TREES`] trees, the root counted, and [`MAX_DEPTH`]
+/// nested directories. Every limit is checked while the nodes are built, so a
+/// tree that is too large is [`GitWriteError::TooLarge`] before any object is
+/// written.
 pub(super) fn root_tree(
     repository: &gix::Repository,
     entries: &BTreeMap<Vec<u8>, Flat>,
     write: bool,
 ) -> Result<ObjectId, GitWriteError> {
+    if entries.len() > MAX_ENTRIES {
+        return Err(GitWriteError::TooLarge);
+    }
+    // The root counts, as it does in `flatten`.
+    let mut trees = 1_usize;
     let mut root: BTreeMap<Vec<u8>, Node> = BTreeMap::new();
     for (path, flat) in entries {
         let kind = kind_of(flat.mode)?;
@@ -182,6 +193,12 @@ pub(super) fn root_tree(
         }
         let mut level = &mut root;
         for part in parts {
+            if !level.contains_key(part) {
+                if trees >= MAX_TREES {
+                    return Err(GitWriteError::TooLarge);
+                }
+                trees = trees.saturating_add(1);
+            }
             let node = level
                 .entry(part.to_vec())
                 .or_insert_with(|| Node::Dir(BTreeMap::new()));

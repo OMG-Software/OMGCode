@@ -76,10 +76,26 @@ struct Snapshot {
     parent_tree: BTreeMap<Vec<u8>, Flat>,
     parent_tree_id: Option<ObjectId>,
     head: HeadState,
+    /// The index records what the parent's tree already has.
+    empty: bool,
+}
+
+/// Refuse a commit while a merge is in progress: `MERGE_HEAD` in this
+/// worktree's own Git folder (the admin folder of a linked worktree, not the
+/// common folder). A plain commit would drop the second parent and leave the
+/// merge state behind. The state is [`GitWriteError::ConflictedIndex`]: the
+/// merge is not finished.
+fn refuse_merge_in_progress(opened: &Opened) -> Result<(), GitWriteError> {
+    match std::fs::symlink_metadata(opened.contained.git_dir.join("MERGE_HEAD")) {
+        Ok(_) => Err(GitWriteError::ConflictedIndex),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(GitWriteError::Unreadable),
+    }
 }
 
 fn snapshot(opened: &Opened) -> Result<Snapshot, GitWriteError> {
     let repository = opened.repository();
+    refuse_merge_in_progress(opened)?;
     let head = head_state(repository)?;
     let loaded = load_index(opened)?;
     let entries = tree::index_entries(&loaded.file);
@@ -101,10 +117,9 @@ fn snapshot(opened: &Opened) -> Result<Snapshot, GitWriteError> {
         }
     };
     let empty = repository.empty_tree().id;
-    if index_tree == parent_tree_id.unwrap_or(empty) {
-        return Err(GitWriteError::NothingToCommit);
-    }
+    let empty = index_tree == parent_tree_id.unwrap_or(empty);
     Ok(Snapshot {
+        empty,
         expectations: Expectations::Commit {
             head: head.commit.map(|id| id.to_string()),
             branch: head.branch.clone(),
@@ -142,6 +157,9 @@ fn review_name(path: &[u8]) -> String {
 /// Read what a commit depends on.
 pub(super) fn prepare(opened: &Opened, message: &str) -> Result<Prepared, GitWriteError> {
     let snapshot = snapshot(opened)?;
+    if snapshot.empty {
+        return Err(GitWriteError::NothingToCommit);
+    }
     let changed = changed_paths(&snapshot.parent_tree, &snapshot.entries);
     let staged_count = changed.len();
     let staged = changed
@@ -171,6 +189,11 @@ pub(super) fn apply(
     let snapshot = snapshot(opened)?;
     if snapshot.expectations != *expectations {
         return Err(GitWriteError::Changed);
+    }
+    // The expectation came from a prepare that found something to commit; a
+    // hand-made one that matches an empty index still commits nothing.
+    if snapshot.empty {
+        return Err(GitWriteError::NothingToCommit);
     }
     let repository = opened.repository();
     let written = tree::root_tree(repository, &snapshot.entries, true)?;

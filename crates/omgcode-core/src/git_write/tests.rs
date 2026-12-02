@@ -195,11 +195,11 @@ fn git(directory: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+/// A shell command that writes `marker`. The path is one single-quoted word,
+/// with each apostrophe closed, escaped, and reopened.
 fn marker_command(marker: &Path) -> String {
-    format!(
-        "echo executed > '{}'",
-        marker.display().to_string().replace('\\', "/")
-    )
+    let path = marker.display().to_string().replace('\\', "/");
+    format!("echo executed > '{}'", path.replace('\'', "'\\''"))
 }
 
 // ---- stage -------------------------------------------------------------
@@ -236,6 +236,7 @@ fn staging_a_new_a_modified_and_a_deleted_file() {
     let (id, _) = index_entry(&work, "a.txt").expect("entry");
     assert_eq!(blob(&work, id), b"one\nTWO\n");
 
+    let other_before = index_entry(&work, "b.txt").expect("b.txt entry");
     fs::remove_file(work.join("a.txt")).expect("remove");
     let prepared = prepare_in(&work, &stage_request(&["a.txt"])).expect("prepare");
     assert!(matches!(
@@ -246,6 +247,8 @@ fn staging_a_new_a_modified_and_a_deleted_file() {
     // The index still exists, so a missing entry means the removal happened.
     assert!(open(&work).index_path().is_file());
     assert!(index_entry(&work, "a.txt").is_none());
+    // Removing one path left another's entry exactly as it was.
+    assert_eq!(index_entry(&work, "b.txt"), Some(other_before));
 }
 
 #[test]
@@ -1245,7 +1248,10 @@ fn a_held_reference_lock_fails_without_waiting() {
 #[test]
 fn no_hook_and_no_filter_runs_for_any_operation() {
     let (temp, work) = with_commit();
-    let marker = temp.path().join("marker-executed");
+    // An apostrophe in the folder name must not break the command's quoting.
+    let marker_folder = temp.path().join("it's here");
+    fs::create_dir(&marker_folder).expect("marker folder");
+    let marker = marker_folder.join("marker-executed");
     let command = marker_command(&marker);
     let hooks = temp.path().join("hooks");
     fs::create_dir(&hooks).expect("hooks");
@@ -1271,6 +1277,8 @@ fn no_hook_and_no_filter_runs_for_any_operation() {
             }
         }
     }
+    // In a configuration value a backslash starts an escape, so each is doubled.
+    let command = command.replace('\\', "\\\\");
     append_config(
         &work,
         &format!(
@@ -1280,6 +1288,16 @@ fn no_hook_and_no_filter_runs_for_any_operation() {
             hooks = hooks.display().to_string().replace('\\', "/"),
         ),
     );
+    // Positive control: with Git itself, the same hook writes the marker. An
+    // absent marker below then means the engine ran nothing, not that the
+    // fixture could not write it.
+    if git_available() {
+        git(&work, &["hook", "run", "--ignore-missing", "pre-commit"]);
+        assert!(marker.exists(), "the fixture cannot write its marker");
+        fs::remove_file(&marker).expect("reset marker");
+    } else {
+        eprintln!("skipped the positive control: git is not available");
+    }
     // The filter driver is configured, but no path names it.
     write(&work, "b.txt", b"b\n");
     stage(&work, &["b.txt"]);
@@ -1461,6 +1479,12 @@ fn a_commit_or_a_branch_change_without_an_identity_reports_it_missing() {
         apply(&work, &work, &request, &prepared.expectations, None),
         Err(GitWriteError::IdentityMissing)
     );
+    // Unstage needs none either, and the refused commit left the index alone.
+    assert!(index_entry(&work, "b.txt").is_some());
+    let request = unstage_request(&["b.txt"]);
+    let prepared = prepare_in(&work, &request).expect("prepare");
+    apply(&work, &work, &request, &prepared.expectations, None).expect("unstage needs none");
+    assert!(index_entry(&work, "b.txt").is_none());
     let request = create_request("topic", None);
     let prepared = prepare_in(&work, &request).expect("prepare");
     assert_eq!(
@@ -1738,4 +1762,199 @@ fn an_index_path_deeper_than_a_stored_tree_may_be_is_too_large() {
     };
     assert_eq!(deep(256), Ok(()));
     assert_eq!(deep(257), Err(GitWriteError::TooLarge));
+}
+
+// ---- merge, reset, and rebase ---------------------------------------------
+
+fn head_id(directory: &Path) -> gix::ObjectId {
+    open(directory).head_commit().expect("head").id
+}
+
+fn parent_count(directory: &Path, commit: &str) -> usize {
+    let id = gix::ObjectId::from_hex(commit.as_bytes()).expect("commit id");
+    open(directory)
+        .find_commit(id)
+        .expect("commit")
+        .parent_ids()
+        .count()
+}
+
+#[test]
+fn a_commit_is_refused_while_a_merge_is_in_progress() {
+    let (_temp, work) = with_commit();
+    write(&work, "b.txt", b"b\n");
+    stage(&work, &["b.txt"]);
+    let request = commit_request("merge");
+    let prepared = prepare_in(&work, &request).expect("prepare without a merge");
+    let head = head_id(&work);
+
+    // Every conflict resolved and staged: the index has no higher stage.
+    fs::write(work.join(".git/MERGE_HEAD"), format!("{head}\n")).expect("merge head");
+    assert_eq!(
+        prepare_in(&work, &request),
+        Err(GitWriteError::ConflictedIndex)
+    );
+    assert_eq!(
+        apply_in(&work, &request, &prepared),
+        Err(GitWriteError::ConflictedIndex)
+    );
+    assert_eq!(head_id(&work), head, "nothing was committed");
+
+    // An ordinary single-parent commit works once no merge is in progress.
+    fs::remove_file(work.join(".git/MERGE_HEAD")).expect("remove");
+    let Applied::Commit { commit } = apply_in(&work, &request, &prepared).expect("apply") else {
+        panic!("not a commit");
+    };
+    assert_eq!(parent_count(&work, &commit), 1);
+}
+
+#[test]
+fn a_linked_worktrees_merge_is_read_from_its_own_git_folder() {
+    if !git_available() {
+        eprintln!("skipped: git is not available");
+        return;
+    }
+    let (temp, work) = with_commit();
+    let linked = temp.path().join("linked");
+    git(
+        &work,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "side",
+            linked.to_str().expect("utf-8"),
+        ],
+    );
+    let boundary = temp.path();
+    write(&linked, "b.txt", b"b\n");
+    let request = stage_request(&["b.txt"]);
+    let prepared = prepare(&linked, boundary, &request).expect("prepare stage");
+    apply(&linked, boundary, &request, &prepared.expectations, None).expect("stage");
+
+    let request = commit_request("in the linked worktree");
+    let prepared = prepare(&linked, boundary, &request).expect("prepare commit");
+    // A merge in the main worktree is not this worktree's merge.
+    let head = head_id(&work);
+    fs::write(work.join(".git/MERGE_HEAD"), format!("{head}\n")).expect("main merge head");
+    prepare(&linked, boundary, &request).expect("the common folder's MERGE_HEAD is not ours");
+    fs::remove_file(work.join(".git/MERGE_HEAD")).expect("remove");
+
+    let admin = work.join(".git/worktrees/linked");
+    fs::write(admin.join("MERGE_HEAD"), format!("{head}\n")).expect("own merge head");
+    assert_eq!(
+        prepare(&linked, boundary, &request),
+        Err(GitWriteError::ConflictedIndex)
+    );
+    assert_eq!(
+        apply(
+            &linked,
+            boundary,
+            &request,
+            &prepared.expectations,
+            Some(&identity())
+        ),
+        Err(GitWriteError::ConflictedIndex)
+    );
+    fs::remove_file(admin.join("MERGE_HEAD")).expect("remove");
+    apply(
+        &linked,
+        boundary,
+        &request,
+        &prepared.expectations,
+        Some(&identity()),
+    )
+    .expect("commit without a merge");
+}
+
+#[test]
+fn an_index_reset_since_prepare_is_changed_and_a_clean_index_has_nothing_to_commit() {
+    let (_temp, work) = with_commit();
+    write(&work, "b.txt", b"b\n");
+    stage(&work, &["b.txt"]);
+    let request = commit_request("second");
+    let prepared = prepare_in(&work, &request).expect("prepare");
+    // The index is reset to `HEAD`, so a fresh commit would be empty.
+    run(&work, &unstage_request(&["b.txt"])).expect("unstage");
+    assert_eq!(
+        apply_in(&work, &request, &prepared),
+        Err(GitWriteError::Changed)
+    );
+    assert_eq!(
+        prepare_in(&work, &request),
+        Err(GitWriteError::NothingToCommit)
+    );
+}
+
+/// A fake linked worktree's Git folder at `.git/worktrees/other`, detached at
+/// `HEAD`, with the rebase folder `rebase` holding `head_name` when it is set.
+fn rebasing_worktree(work: &Path, rebase: &str, head_name: Option<&str>) {
+    let admin = work.join(".git/worktrees/other");
+    fs::create_dir_all(admin.join(rebase)).expect("rebase folder");
+    fs::write(admin.join("HEAD"), format!("{}\n", head_id(work))).expect("detached head");
+    if let Some(text) = head_name {
+        fs::write(admin.join(rebase).join("head-name"), text).expect("head-name");
+    }
+}
+
+#[test]
+fn a_branch_a_linked_worktree_is_rebasing_cannot_be_deleted() {
+    for rebase in ["rebase-merge", "rebase-apply"] {
+        let (_temp, work) = with_commit();
+        run(&work, &create_request("topic", None)).expect("create");
+        rebasing_worktree(&work, rebase, Some("refs/heads/topic\n"));
+        assert_eq!(
+            prepare_in(&work, &delete_request("topic")),
+            Err(GitWriteError::BranchCheckedOut),
+            "{rebase}"
+        );
+        // A branch the rebase does not name is free.
+        run(&work, &create_request("other-topic", None)).expect("create");
+        prepare_in(&work, &delete_request("other-topic")).expect("another branch");
+    }
+}
+
+#[test]
+fn a_branch_the_main_worktree_is_rebasing_cannot_be_deleted() {
+    let (_temp, work) = with_commit();
+    run(&work, &create_request("topic", None)).expect("create");
+    let folder = work.join(".git/rebase-merge");
+    fs::create_dir(&folder).expect("rebase folder");
+    fs::write(folder.join("head-name"), "refs/heads/topic\n").expect("head-name");
+    assert_eq!(
+        prepare_in(&work, &delete_request("topic")),
+        Err(GitWriteError::BranchCheckedOut)
+    );
+}
+
+#[test]
+fn a_rebase_whose_branch_cannot_be_read_blocks_a_branch_delete() {
+    for rebase in ["rebase-merge", "rebase-apply"] {
+        for head_name in [None, Some("garbage\n"), Some("\n")] {
+            let (_temp, work) = with_commit();
+            run(&work, &create_request("topic", None)).expect("create");
+            rebasing_worktree(&work, rebase, head_name);
+            assert_eq!(
+                prepare_in(&work, &delete_request("topic")),
+                Err(GitWriteError::Unreadable),
+                "{rebase} {head_name:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_merged_branch_is_deleted_beside_a_detached_worktree_with_no_operation() {
+    let (_temp, work) = with_commit();
+    run(&work, &create_request("topic", None)).expect("create");
+    // Detached, with no rebase folder, as an ordinary detached checkout.
+    let admin = work.join(".git/worktrees/other");
+    fs::create_dir_all(&admin).expect("admin");
+    fs::write(admin.join("HEAD"), format!("{}\n", head_id(&work))).expect("head");
+    run(&work, &delete_request("topic")).expect("delete");
+
+    // A rebase of a detached `HEAD` names no branch.
+    run(&work, &create_request("again", None)).expect("create");
+    rebasing_worktree(&work, "rebase-merge", Some("detached HEAD\n"));
+    run(&work, &delete_request("again")).expect("delete beside a detached rebase");
 }

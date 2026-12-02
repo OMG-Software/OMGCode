@@ -8,7 +8,7 @@ Changes are recorded here before a release version is assigned.
 
 - Version 0.85.0: chat offers a `workspace_git_write` tool (ADR-0134), and
   the tool schema version is `0.12.0` with a 14 KiB schema allowance (the
-  largest set of 12 tools measures 12,701 bytes). Its `operation` is `stage`
+  largest set of 12 tools measures 12,749 bytes). Its `operation` is `stage`
   or `unstage` (1 to 64 workspace-relative `paths`), `commit` (a `message` of
   1 to 4,000 characters, on the current branch or as the first commit of an
   unborn one), `branch_create` (a `branch` and an optional `revision`), or
@@ -24,8 +24,9 @@ Changes are recorded here before a release version is assigned.
   row. Each call runs the confined `omgcode git-worker` twice: `prepare` reads
   the state the operation depends on (blob ids and index entries, `HEAD` and
   the index tree, or a branch target), and `apply` writes only when that state
-  is unchanged, otherwise `git_changed`. The approval digest binds the
-  arguments and that state; under `prompt` a single-use approval of the new
+  is unchanged, otherwise a stale-state refusal such as `git_changed` (or
+  `git_branch_exists` when another writer created the branch). The approval
+  digest binds the arguments and that state; under `prompt` a single-use approval of the new
   operation `git_write` ("Git change", no writers-stopped acknowledgement) is
   needed, and its review runs `prepare` again in the confined worker, for at
   most four candidates. No settings lock is held while the worker runs, and a
@@ -35,7 +36,10 @@ Changes are recorded here before a release version is assigned.
   workspace's read-write grant applies. Writes use `gix` lock files and
   renames (`git_locked`, no waiting), no hook, filter driver, or signing runs,
   and only `core.autocrlf`, `core.eol`, `core.filemode`, `core.symlinks`, and
-  `core.ignorecase` are read from the repository's `config`, with no include.
+  `core.ignorecase` are read from the repository's `config`, with no include;
+  `extensions.worktreeConfig` is read there only to decide whether a linked
+  or main worktree's `config.worktree` is read for those same five keys, and
+  that file wins when it sets one.
   A path whose attributes name a `filter` or `working-tree-encoding` is
   refused with `git_filter_unsupported`, and a staged file is at most 32 MiB
   (128 MiB per call). Commits and branch changes use one application commit
@@ -51,7 +55,8 @@ Changes are recorded here before a release version is assigned.
   stale-review paths. Not observed: a real model's write calls, or a write run
   stopped mid-run by a settings change.
 - Version 0.85.0 review fixes (ADR-0134). An apply that may have changed the
-  repository ends the turn with `tool_failed`, so no later call of the same
+  repository ends the turn with `tool_failed` (a cancelled turn stays
+  cancelled), so no later call of the same
   model response runs before the model reads the repository. A cancelled turn
   no longer consumes a matching approval of any write tool. A branch can be
   deleted from a detached `HEAD`; a delete is refused with `git_too_large`
@@ -71,6 +76,29 @@ Changes are recorded here before a release version is assigned.
   a linked worktree whose Git folder is not `<common>/.git/worktrees/<id>` is
   refused before the worker's sandbox is built. The approval review counts
   Git-write candidates by their parsed request, not their JSON spelling.
+- Version 0.85.0 review fixes (ADR-0134), limits and identity. The Git write
+  tool accepts 32 KiB of argument JSON, as the file-write tools do, because
+  its schema allows a 4,000-character message and 64 paths; its description
+  says so, and the largest set of 12 tools now measures 12,749 bytes.
+  A commit on a branch whose name holds a bidirectional character now matches
+  its reviewed copy and is no longer refused on an unchanged repository. A
+  commit name or email that starts or ends with U+FEFF is refused, as the
+  settings window already did. An uncertain apply that the operator's
+  cancellation stopped keeps the turn's cancellation rather than
+  `tool_failed`; check the action journal after a cancellation too.
+- Version 0.85.0 review fixes (ADR-0134), index and commit. An index write
+  takes the lock before it compares the file with the one that was read, so
+  no other writer can publish in between. A commit during a merge
+  (`MERGE_HEAD`) is refused with `git_conflicted_index`, and apply refuses an
+  index with nothing to commit after comparing the expectations. A branch
+  being rebased in any worktree is refused for deletion, and a rebase folder
+  whose branch cannot be read refuses rather than allows. Unstaging a file
+  where `HEAD` has a directory restores the directory's entries. Staging a
+  link without `core.symlinks` keeps it a link. `core.autocrlf` follows the
+  worktree file first and treats a bare key as true. A tree with more entries
+  or folders than the worker reads back is `git_too_large` before anything is
+  written. A Git configuration entry that is not a regular file, such as a
+  FIFO, is refused before the repository is opened.
 - Version 0.84.0: chat offers a read-only `workspace_git_read` tool
   (ADR-0133), and the tool schema version is `0.11.0`. Its `operation` is `status`, `diff`, `log`,
   `show`, or `branches`, with an optional `revision` (at most 256 bytes, not

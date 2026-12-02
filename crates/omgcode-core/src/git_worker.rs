@@ -389,7 +389,9 @@ fn write_folders(workspace: &Path) -> Result<Vec<PathBuf>, GitWorkerError> {
 }
 
 /// Whether a prepared write answers `request`: the same operation, and the
-/// paths and names it carries are the ones that were asked for.
+/// paths and names it carries are the ones that were asked for. An
+/// expectation stays byte-exact for apply while its review copy is cleaned
+/// for display, so names are compared in their cleaned form.
 fn prepared_matches(request: &GitWriteRequest, prepared: &Prepared) -> bool {
     match (request, &prepared.expectations, &prepared.review) {
         (
@@ -416,7 +418,7 @@ fn prepared_matches(request: &GitWriteRequest, prepared: &Prepared) -> bool {
                 message: shown,
                 ..
             },
-        ) => branch == reviewed && same_text(message, shown),
+        ) => wire::clean(branch, false) == *reviewed && same_text(message, shown),
         (
             GitWriteRequest::BranchCreate { branch, .. },
             Expectations::BranchCreate { target },

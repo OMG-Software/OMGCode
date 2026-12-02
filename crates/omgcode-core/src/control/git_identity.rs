@@ -31,7 +31,8 @@ impl GitIdentity {
     ///
     /// The name has 1 to 128 characters and the email 3 to 254. Neither
     /// contains `<`, `>`, or a control character, and neither starts or ends
-    /// with whitespace; nothing is trimmed.
+    /// with whitespace or with U+FEFF (the byte order mark, which Rust does not
+    /// count as whitespace and a browser does); nothing is trimmed.
     ///
     /// # Errors
     ///
@@ -92,9 +93,10 @@ fn check_text(
             "the name and email must not contain `<`, `>`, or a control character",
         ));
     }
-    if text.starts_with(char::is_whitespace) || text.ends_with(char::is_whitespace) {
+    let blank = |c: char| c.is_whitespace() || c == '\u{FEFF}';
+    if text.starts_with(blank) || text.ends_with(blank) {
         return Err(ControlError::GitIdentity(
-            "the name and email must not start or end with whitespace",
+            "the name and email must not start or end with whitespace or U+FEFF",
         ));
     }
     Ok(())

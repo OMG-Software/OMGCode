@@ -395,17 +395,43 @@ fn malformed_arguments_are_refused_with_invalid_arguments() {
 }
 
 #[test]
-fn the_argument_size_limit_is_the_small_one() {
-    // 4,000 characters of message fit the 4 KiB limit; a larger JSON text is
-    // refused as too large before its fields are read.
-    let at_limit = json!({"operation": "commit", "message": "m".repeat(4000)}).to_string();
-    assert!(at_limit.len() <= 4096, "{}", at_limit.len());
-    assert!(parse(&at_limit).is_ok());
+fn the_argument_size_limit_admits_the_largest_valid_commit_and_refuses_more_than_32_kib() {
+    // The schema advertises a 4,000-character message. The validator accepts
+    // quotes, backslashes, and line breaks, which JSON writes as two bytes,
+    // and any non-control character, which a provider may write as a
+    // six-byte escape. The worst accepted message is 4,000 characters of the
+    // six-byte kind.
+    let escaped = format!("{}u20ac", char::from(b'\\')).repeat(4000);
+    let worst = format!(r#"{{"operation":"commit","message":"{escaped}"}}"#);
+    assert!(
+        worst.len() > 4096 && worst.len() <= 32 * 1024,
+        "{}",
+        worst.len()
+    );
+    let call = parse(&worst).expect("the largest valid commit parses");
+    assert!(matches!(call.arguments, ToolArguments::GitWrite { .. }));
+    let quotes = json!({"operation": "commit", "message": "\"".repeat(4000)}).to_string();
+    assert!(
+        quotes.len() > 8000 && parse(&quotes).is_ok(),
+        "{}",
+        quotes.len()
+    );
+    // More than 32 KiB of JSON is refused as too large before its fields are
+    // read.
     let large = format!(
         r#"{{"operation":"commit","message":"{}"}}"#,
-        "m".repeat(5000)
+        "m".repeat(32 * 1024)
     );
     assert_eq!(parse(&large).err(), Some(ToolCallError::ArgumentsTooLarge));
+}
+
+#[test]
+fn the_description_states_the_argument_limit() {
+    assert!(
+        git_write_tool_definition()
+            .description
+            .contains("32 KiB of JSON in all")
+    );
 }
 
 // ------------------------------------------------------------------ the offer
