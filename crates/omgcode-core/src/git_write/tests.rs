@@ -734,6 +734,21 @@ fn a_detached_head_is_refused() {
 }
 
 #[test]
+fn a_branch_can_start_at_a_detached_head() {
+    let (_temp, work) = with_commit();
+    let head = open(&work).head_commit().expect("head").id;
+    fs::write(work.join(".git/HEAD"), format!("{head}\n")).expect("head");
+    let applied = run(&work, &create_request("from-detached", None)).expect("create");
+    assert_eq!(
+        applied,
+        Applied::Branch {
+            reference: "refs/heads/from-detached".into(),
+            id: head.to_string(),
+        }
+    );
+}
+
+#[test]
 fn an_index_with_an_unmerged_path_is_refused() {
     let (_temp, work) = with_commit();
     let repo = open(&work);

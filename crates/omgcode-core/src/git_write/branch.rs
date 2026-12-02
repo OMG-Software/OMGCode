@@ -122,10 +122,14 @@ fn target_commit(
     revision: Option<&str>,
 ) -> Result<ObjectId, GitWriteError> {
     match revision {
-        None => {
-            let head = head_state(repository)?;
-            head.commit.ok_or(GitWriteError::UnbornHead)
-        }
+        // A detached `HEAD` is a fine place to start a branch.
+        None => match repository.head_commit() {
+            Ok(commit) => Ok(commit.id),
+            Err(_) => match repository.head() {
+                Ok(head) if head.is_unborn() => Err(GitWriteError::UnbornHead),
+                _ => Err(GitWriteError::Unreadable),
+            },
+        },
         Some(revision) => {
             let id = repository
                 .rev_parse_single(revision)

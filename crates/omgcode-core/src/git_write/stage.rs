@@ -658,7 +658,6 @@ struct Unstaged {
 }
 
 fn find_unstaged(
-    opened: &Opened,
     state: &gix::index::State,
     entries: &IndexEntries,
     head: Option<&gix::Tree<'_>>,
@@ -690,7 +689,6 @@ fn find_unstaged(
             }),
         },
     };
-    let _ = opened;
     if index.is_none() && head.is_none() {
         return Err(GitWriteError::PathRefused);
     }
@@ -726,7 +724,7 @@ pub(super) fn prepare_unstage(
     let root = head_root(opened.repository())?;
     let mut expectations = Vec::new();
     for path in paths {
-        let found = find_unstaged(opened, &loaded.file, &entries, root.as_ref(), path)?;
+        let found = find_unstaged(&loaded.file, &entries, root.as_ref(), path)?;
         expectations.push(UnstageExpectation {
             path: path.clone(),
             index: found.index,
@@ -757,7 +755,7 @@ pub(super) fn apply_unstage(
     let root = head_root(opened.repository())?;
     let mut updates = Vec::new();
     for (path, expectation) in paths.iter().zip(expected) {
-        let found = find_unstaged(opened, &loaded.file, &entries, root.as_ref(), path)?;
+        let found = find_unstaged(&loaded.file, &entries, root.as_ref(), path)?;
         let now = UnstageExpectation {
             path: path.clone(),
             index: found.index,
