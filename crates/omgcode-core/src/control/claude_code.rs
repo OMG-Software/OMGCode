@@ -1212,6 +1212,9 @@ fn check_not_broad(directory: &DirectoryRecord) -> Result<(), ControlError> {
         Some(BroadFolder::Home) => Err(ControlError::GrantRefused(
             "a Claude Code folder must not be the home folder or one of its ancestors",
         )),
+        Some(BroadFolder::HomeUnknown) => Err(ControlError::GrantRefused(
+            "the home folder cannot be found, so a Claude Code folder cannot be checked against it",
+        )),
     }
 }
 

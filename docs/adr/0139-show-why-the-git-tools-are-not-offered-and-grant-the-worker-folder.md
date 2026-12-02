@@ -3,7 +3,10 @@
 - Status: Accepted
 - Date: 2026-12-02
 - Amends: [ADR-0133](0133-read-git-history-for-the-model-in-a-confined-worker.md)
-  decision 3
+  decision 3, and the root and home check of
+  [ADR-0118](0118-grant-a-workspace-access-to-folders-outside-it.md) and
+  [ADR-0109](0109-drive-the-signed-in-claude-code-cli-as-a-model-connection.md),
+  which now refuses when the home folder cannot be found (decision 3)
 
 ## Context
 
@@ -54,14 +57,20 @@ over the old one drops it without notice.
    - finds the folder again from the `omgcode` executable beside the desktop
      application, the program a desktop turn starts as the worker;
    - refuses with `invalid_request` before any dialog unless the state is
-     still `folder_not_granted`, or when the folder is a filesystem or drive
-     root or the home folder or one of its ancestors
-     (`git_worker::too_broad_to_grant`). That is `control::broad_folder`, the
-     one check that granted folders (ADR-0118) and Claude Code folders
-     (ADR-0109) also make; it compares the folder and the home folder in the
-     drive-letter form on Windows;
-   - captures the folder's identity (`git_worker::WorkerFolder`) before it
-     shows one native confirmation that names the workspace and the folder,
+     still `folder_not_granted`;
+   - captures the folder's identity (`git_worker::WorkerFolder`) first and
+     names it by its own canonical path, not the path it was given, so a link
+     put at the path is checked, named, and granted as the folder it leads
+     to;
+   - refuses with `invalid_request` before any dialog when that folder is a
+     filesystem or drive root or the home folder or one of its ancestors, or
+     when the home folder cannot be found (`git_worker::too_broad_to_grant`).
+     That is `control::broad_folder`, the one check that granted folders
+     (ADR-0118) and Claude Code folders (ADR-0109) also make. It compares the
+     folder and the home folder in the drive-letter form on Windows, and it
+     refuses rather than allows when `USERPROFILE` or `HOME` is unset or
+     cannot be opened, which those two grants now do as well;
+   - shows one native confirmation that names the workspace and the folder,
      says the workspace's commands can then read and execute everything in it
      and that OMGCode belongs in a folder of its own, and says the grant
      belongs to the folder: a copy extracted over the files in it keeps the

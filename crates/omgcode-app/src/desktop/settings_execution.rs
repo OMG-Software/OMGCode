@@ -1099,16 +1099,19 @@ impl DesktopService {
                     ));
                 }
             };
-            if too_broad_to_grant(&folder) {
-                return Err(DesktopError::execution_request(
-                    "The Git worker's folder is a drive root, your home folder, or one of its ancestors. Move OMGCode into a folder of its own, then grant that folder.",
-                ));
-            }
-            // The folder's identity is captured before the confirmation, so a
-            // folder put at the same path while it is open is not granted.
+            // The folder's identity is captured before the breadth check and
+            // the confirmation, which both use its captured canonical path, so
+            // the folder checked, named, and granted is one folder, and a
+            // folder put at the same path while the confirmation is open is
+            // not granted.
             let folder = WorkerFolder::capture(&folder).map_err(|_| {
                 DesktopError::execution_request("The Git worker's folder cannot be opened now.")
             })?;
+            if too_broad_to_grant(folder.path()) {
+                return Err(DesktopError::execution_request(
+                    "The Git worker's folder is a drive root, your home folder, or one of its ancestors, or your home folder cannot be found. Move OMGCode into a folder of its own, then grant that folder.",
+                ));
+            }
             let confirmation = git_worker_grant_confirmation(
                 &folder_of_directory(workspace.directory_path()),
                 &shown(folder.path()),

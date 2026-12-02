@@ -1019,7 +1019,7 @@ pub struct WorkspaceSettingsView {
     pub web_fetch: Access,
     /// The Git preference: the model Git write tool (ADR-0134).
     pub git: Access,
-    /// Whether the Git worker that both Git tools run in can start for this
+    /// Whether the Git tools, which run in the Git worker, are offered for this
     /// workspace, and if not, the first missing piece (ADR-0139).
     pub git_worker: GitWorkerView,
     /// The workspace's `web_fetch` host allowlist, canonical pattern text in
@@ -1047,7 +1047,7 @@ pub struct WorkspaceSettingsView {
     pub instructions_max_bytes: Option<usize>,
 }
 
-/// Whether the Git worker can start for a workspace, as the `settings` window
+/// Whether the Git tools are offered for a workspace, as the `settings` window
 /// shows it (ADR-0139). Read from recorded grants and the program's file; it
 /// says nothing about the workspace's preferences, and starts nothing.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -1064,7 +1064,7 @@ pub struct GitWorkerView {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GitWorkerState {
-    /// The worker can start.
+    /// The tools are offered; the worker can still fail to start.
     Ready,
     /// No `omgcode` executable sits beside the desktop application.
     NoProgram,

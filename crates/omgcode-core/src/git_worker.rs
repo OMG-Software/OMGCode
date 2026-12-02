@@ -187,14 +187,15 @@ impl GitWorkerScope {
     }
 }
 
-/// Whether the Git worker can start for a workspace, and if not, the first
+/// Whether the Git tools are offered for a workspace, and if not, the first
 /// missing piece, which the `settings` window shows (ADR-0139). It reads
 /// recorded state and the program's file only and starts nothing, so a later
 /// read can still fail. It says nothing about the workspace's preferences.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorkerState {
-    /// The worker can start: there is a program, and on Windows both grants
-    /// are recorded and active.
+    /// The tools are offered: there is a program, and on Windows both grants
+    /// are recorded and active. The worker can still fail to start, for
+    /// example on Linux outside a delegated cgroup v2.
     Ready,
     /// No worker program was given, or it is not an absolute regular file.
     NoProgram,
@@ -260,11 +261,12 @@ pub fn worker_offerable(
 
 /// Whether granting `folder` for the worker would hand a workspace's sandbox
 /// a whole drive or the operator's home: a filesystem or drive root, or the
-/// home folder or one of its ancestors. The `settings` window picks the
+/// home folder or one of its ancestors. When the home folder cannot be found,
+/// every folder but a root is refused. The `settings` window picks the
 /// worker's folder itself, so it refuses such a folder rather than ask
 /// (ADR-0139). It is the check every grant of a folder outside a workspace
-/// makes, so `folder` may be in either Windows form; the window passes the
-/// one [`WorkerState::FolderNotGranted`] names.
+/// makes, so `folder` may be in either Windows form; the window passes
+/// [`WorkerFolder::path`].
 #[must_use]
 pub fn too_broad_to_grant(folder: &Path) -> bool {
     crate::control::broad_folder(folder).is_some()
@@ -282,20 +284,27 @@ pub struct WorkerFolder {
 
 impl WorkerFolder {
     /// Capture the identity of the folder at `path`, the one
-    /// [`WorkerState::FolderNotGranted`] names.
+    /// [`WorkerState::FolderNotGranted`] names, and name it by its own
+    /// canonical path, not `path`. A link put at `path` before the capture is
+    /// followed here, so the breadth check and the confirmation, which use
+    /// [`Self::path`], see the folder that is granted.
     ///
     /// # Errors
     ///
-    /// [`GitWorkerError::NoProgram`] when the folder cannot be opened.
+    /// [`GitWorkerError::NoProgram`] when the folder cannot be opened or its
+    /// canonical path is not on a local drive letter.
     pub fn capture(path: &Path) -> Result<Self, GitWorkerError> {
         let directory = DirectoryRecord::capture(path).map_err(|_| GitWorkerError::NoProgram)?;
-        Ok(Self {
-            path: path.to_path_buf(),
-            directory,
-        })
+        let path = directory
+            .live_path()
+            .ok()
+            .and_then(|canonical| native_form(canonical).ok())
+            .ok_or(GitWorkerError::NoProgram)?;
+        Ok(Self { path, directory })
     }
 
-    /// The folder's path, as the confirmation names it.
+    /// The captured folder's canonical path, as the breadth check and the
+    /// confirmation use it.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path

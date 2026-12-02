@@ -971,12 +971,14 @@ through `spawn_confined_streaming` with:
   `settings` window. The workspace grant is read-write, so the sandbox does
   not make the workspace read-only there; the worker's code never writes.
 
-The workspace's page in the `settings` window shows whether the worker can
-start, from `git_worker::worker_state`: **Ready**, or **Not offered** with the
-first missing piece (no worker program beside the desktop application, a
-workspace folder that cannot be used, and on Windows a grant of the workspace
-that is pending or being revoked, the program's folder, which it names, or the
-workspace's own read-write grant). On Windows an unsettled grant is checked
+The workspace's page in the `settings` window shows whether the Git tools are
+offered, from `git_worker::worker_state`: **Ready**, or **Not offered** with
+the first missing piece. **Ready** is the offer check, not a start: the worker
+can still fail to start, for example on Linux outside a delegated cgroup v2
+(above). The missing pieces are no worker program beside the desktop
+application, a workspace folder that cannot be used, and on Windows a grant of
+the workspace that is pending or being revoked, the program's folder, which it
+names, or the workspace's own read-write grant. On Windows an unsettled grant is checked
 first, with the same `ControlStore::has_unsettled_grant` a run uses, then the
 program folder. A grant is bound to the folder's identity, so a release
 extracted again at the same path, after the folder was deleted, shows the
@@ -987,10 +989,12 @@ and refuses every run of the workspace, so the confirmation says to leave it
 listed. It still counts toward the container's grants. The grant
 button sends only the settings revision and the workspace. Rust finds the
 folder again from the `omgcode` executable beside the desktop application,
-refuses it unless it is the missing piece, refuses a filesystem or drive root
-and the home folder or one of its ancestors, and records the grant through the
-same core call as any read-execute grant after one native confirmation that
-names the workspace and the folder. Every file in that folder becomes readable
+refuses it unless it is the missing piece, captures its identity and names it
+by its own canonical path, so a link put at the path is checked and named as
+its target, refuses a filesystem or drive root and the home folder or one of
+its ancestors, and any other folder when the home folder cannot be found, and
+records the grant through the same core call as any read-execute grant after
+one native confirmation that names the workspace and the folder. Every file in that folder becomes readable
 by the workspace's commands, so OMGCode belongs in a folder of its own.
 
 The host writes one JSON request of at most 512 KiB (wire version 2; a read

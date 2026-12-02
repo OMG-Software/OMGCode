@@ -391,7 +391,7 @@ export interface GrantedFolderView {
 }
 
 /**
- * Whether the Git worker, the helper both model Git tools run in, can start for a workspace, and
+ * Whether the model Git tools, which run in the Git worker, are offered for a workspace, and
  * if not, the first missing piece (ADR-0139). `grants_unsettled`, `folder_not_granted`, and
  * `workspace_not_granted` occur on Windows only.
  */
@@ -429,7 +429,7 @@ export interface WorkspaceSettingsView {
   web_fetch: Access;
   /** The model Git write tool: stage, commit, and branches (ADR-0134). Reading follows `read`. */
   git: Access;
-  /** Whether the Git worker both Git tools run in can start (ADR-0139). */
+  /** Whether the Git tools, which run in the Git worker, are offered (ADR-0139). */
   git_worker: GitWorkerView;
   /**
    * The workspace's allowed web hosts, canonical pattern text in the order added: an exact name

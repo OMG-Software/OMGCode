@@ -390,6 +390,48 @@ fn a_root_or_the_home_folder_is_too_broad_to_grant_in_either_form_but_a_release_
     }
 }
 
+/// A link at the worker's path is followed when the folder is captured, and
+/// the captured folder is named by its target: the breadth check and the
+/// confirmation see the folder that would be granted, not the link's name.
+#[test]
+fn a_captured_worker_folder_is_named_by_the_folder_a_link_leads_to() {
+    let temp = tempfile::tempdir().expect("temp");
+    let target = temp.path().join("release");
+    fs::create_dir(&target).expect("target");
+    let link = temp.path().join("linked-release");
+    folder_link(&link, &target);
+
+    let captured = WorkerFolder::capture(&link).expect("capture");
+    let expected = native_form(fs::canonicalize(&target).expect("target")).expect("native");
+    assert_eq!(captured.path(), expected);
+    assert_ne!(captured.path(), link);
+    assert_eq!(
+        WorkerFolder::capture(&target).expect("capture target"),
+        captured
+    );
+}
+
+#[cfg(unix)]
+fn folder_link(link: &Path, target: &Path) {
+    std::os::unix::fs::symlink(target, link).expect("symlink");
+}
+
+/// A directory junction, which needs no privilege, unlike a symbolic link.
+#[cfg(windows)]
+fn folder_link(link: &Path, target: &Path) {
+    use std::process::{Command, Stdio};
+    let status = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("run mklink");
+    assert!(status.success(), "create the junction");
+}
+
 #[test]
 fn an_unregistered_workspace_is_unavailable() {
     let scene = OfferScene::new();

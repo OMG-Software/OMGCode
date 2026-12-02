@@ -361,7 +361,7 @@ Changes are recorded here before a release version is assigned.
 ### Added
 
 - Version 0.88.0 shows on each workspace's page in the `settings` window
-  whether the model's Git tools can start, and on Windows grants the Git
+  whether the model's Git tools are offered, and on Windows grants the Git
   worker's folder from there (ADR-0139). A **Git worker** line under the
   **Git** row says **Ready** or **Not offered** and why: no `omgcode`
   executable beside the desktop application, a workspace folder that cannot
@@ -383,11 +383,15 @@ Changes are recorded here before a release version is assigned.
   run of the workspace, so the confirmation and the line say to leave that
   grant listed; a copy extracted over the kept folder's files keeps its grant.
   Core adds `git_worker::worker_state`, `too_broad_to_grant`, `WorkerFolder`,
-  and `grant_worker_folder`; `worker_offerable` keeps its result. Granted
-  folders, Claude Code folders, and the worker's folder now share one root and
-  home check, which compares both paths in the drive-letter form on Windows,
-  and the run check, profile assignment, and the worker state share one rule
-  for an unsettled grant; neither changes what was refused before. The
+  and `grant_worker_folder`; `worker_offerable` keeps its result. The
+  worker's folder is captured first and named by its own canonical path, so a
+  link put at its path is checked and named as the folder it leads to.
+  Granted folders, Claude Code folders, and the worker's folder now share one
+  root and home check, which compares both paths in the drive-letter form on
+  Windows and, where it allowed them before, refuses every folder but a root
+  when `USERPROFILE` or `HOME` is unset or cannot be opened. The run check,
+  profile assignment, and the worker state share one rule for an unsettled
+  grant, which refuses what it did before. The
   desktop has 83 commands, 43 in `settings`. No native dialog was observed and
   the running application was not driven.
 - Version 0.87.0 has toolchain discovery propose a **GitHub CLI** profile,
