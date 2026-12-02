@@ -664,6 +664,8 @@ pub enum ApprovalOperationDto {
     FileRead,
     /// A Git operation with remote access.
     GitPush,
+    /// A model Git write: stage, unstage, commit, or a branch (ADR-0134).
+    GitWrite,
     /// One model `web_fetch` of an exact URL (ADR-0098).
     Network,
 }
@@ -675,6 +677,7 @@ impl From<ApprovalOperation> for ApprovalOperationDto {
             ApprovalOperation::FileWrite => Self::FileWrite,
             ApprovalOperation::FileRead => Self::FileRead,
             ApprovalOperation::GitPush => Self::GitPush,
+            ApprovalOperation::GitWrite => Self::GitWrite,
             ApprovalOperation::Network => Self::Network,
         }
     }

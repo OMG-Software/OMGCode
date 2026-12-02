@@ -197,7 +197,7 @@ pub fn review_approval(
             ToolName::GitRead,
         ],
         ApprovalOperation::Network => &[ToolName::WebFetch],
-        ApprovalOperation::GitPush => {
+        ApprovalOperation::GitPush | ApprovalOperation::GitWrite => {
             return Ok(ApprovalReview::NotFound);
         }
     };

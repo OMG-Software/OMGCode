@@ -43,6 +43,11 @@ pub enum ApprovalOperation {
     FileRead,
     /// Perform a Git operation with remote access.
     GitPush,
+    /// Stage, unstage, commit, or create or delete a branch with the model
+    /// `workspace_git_write` tool (ADR-0134). The digest binds the arguments
+    /// and the state its prepare step found. No writers-stopped
+    /// acknowledgement applies. Older readers refuse the spelling.
+    GitWrite,
     /// Fetch one URL for the model `web_fetch` tool (ADR-0098). The digest
     /// binds the exact URL, offset, and size. No writers-stopped
     /// acknowledgement applies.
@@ -57,6 +62,7 @@ impl ApprovalOperation {
             Self::FileWrite => "file_write",
             Self::FileRead => "file_read",
             Self::GitPush => "git_push",
+            Self::GitWrite => "git_write",
             Self::Network => "network",
         }
     }
@@ -68,6 +74,7 @@ impl ApprovalOperation {
             "file_write" | "file-write" => Some(Self::FileWrite),
             "file_read" | "file-read" => Some(Self::FileRead),
             "git_push" | "git-push" => Some(Self::GitPush),
+            "git_write" | "git-write" => Some(Self::GitWrite),
             "network" => Some(Self::Network),
             _ => None,
         }
