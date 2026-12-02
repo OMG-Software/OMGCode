@@ -398,6 +398,34 @@ fn a_name_that_differs_only_by_case_is_refused_when_case_is_ignored() {
         prepare_in(&work, &stage_request(&["readme"])),
         Err(GitWriteError::PathRefused)
     );
+
+    // A folder spelled differently from an indexed one would put both
+    // spellings in the tree.
+    write(&work, "Docs/a.md", b"a\n");
+    stage(&work, &["Docs/a.md"]);
+    write(&work, "docs/b.md", b"b\n");
+    assert_eq!(
+        prepare_in(&work, &stage_request(&["docs/b.md"])),
+        Err(GitWriteError::PathRefused)
+    );
+    // So would a file named like an indexed folder, and two new paths of one
+    // request whose folders differ only by case.
+    write(&work, "docs.md", b"c\n");
+    write(&work, "dOCS", b"d\n");
+    assert_eq!(
+        prepare_in(&work, &stage_request(&["dOCS"])),
+        Err(GitWriteError::PathRefused)
+    );
+    write(&work, "New/x.md", b"x\n");
+    write(&work, "new/y.md", b"y\n");
+    assert_eq!(
+        prepare_in(&work, &stage_request(&["New/x.md", "new/y.md"])),
+        Err(GitWriteError::PathRefused)
+    );
+    // The indexed spelling is accepted, and so is a name that only starts
+    // like a folder.
+    write(&work, "Docs/c.md", b"c\n");
+    stage(&work, &["Docs/c.md", "docs.md"]);
 }
 
 // ---- unstage -----------------------------------------------------------
@@ -768,6 +796,7 @@ fn branch_names_are_checked() {
         ".a",
         "a.",
         "a.lock",
+        "a./b",
         "a@{b",
         "@",
         "con",
@@ -787,6 +816,100 @@ fn branch_names_are_checked() {
             &create_request(&"x".repeat(MAX_BRANCH_BYTES + 1), None)
         ),
         Err(GitWriteError::InvalidArgument)
+    );
+}
+
+/// Where names are compared without case, a branch spelled otherwise is the
+/// same loose file, and a new loose file would shadow a packed branch, so
+/// such names clash, and a delete must name one stored branch exactly.
+#[test]
+fn branch_names_that_differ_only_by_case_clash_when_case_is_ignored() {
+    let (_temp, work) = with_commit();
+    append_config(
+        &work,
+        "[core]
+	ignorecase = true
+",
+    );
+    let head = head_id(&work);
+    run(&work, &create_request("develop", None)).expect("create");
+    run(&work, &create_request("feature/x", None)).expect("create");
+    fs::write(
+        work.join(".git/packed-refs"),
+        format!(
+            "# pack-refs with: peeled fully-peeled sorted 
+{head} refs/heads/Packed
+"
+        ),
+    )
+    .expect("packed-refs");
+    for (name, why) in [
+        ("Develop", "a loose branch"),
+        ("packed", "a packed branch"),
+        ("Feature", "a folder of branches"),
+        ("FEATURE/x/y", "a branch as a folder"),
+    ] {
+        assert_eq!(
+            prepare_in(&work, &create_request(name, None)),
+            Err(GitWriteError::BranchExists),
+            "{why}"
+        );
+    }
+
+    // A delete names a stored branch exactly.
+    assert_eq!(
+        prepare_in(&work, &delete_request("DEVELOP")),
+        Err(GitWriteError::BranchMissing)
+    );
+    prepare_in(&work, &delete_request("develop")).expect("the stored spelling");
+    // A worktree that checked the branch out under another spelling has it.
+    let admin = work.join(".git/worktrees/other");
+    fs::create_dir_all(&admin).expect("admin");
+    fs::write(
+        admin.join("HEAD"),
+        "ref: refs/heads/DEVELOP
+",
+    )
+    .expect("head");
+    assert_eq!(
+        prepare_in(&work, &delete_request("develop")),
+        Err(GitWriteError::BranchCheckedOut)
+    );
+    fs::remove_dir_all(work.join(".git/worktrees")).expect("remove");
+    // Two stored spellings cannot be told apart.
+    fs::write(
+        work.join(".git/refs/heads/packed"),
+        format!(
+            "{head}
+"
+        ),
+    )
+    .expect("loose");
+    assert_eq!(
+        prepare_in(&work, &delete_request("packed")),
+        Err(GitWriteError::Refused)
+    );
+}
+
+/// Where case is significant, names that differ only by case are distinct.
+#[cfg(unix)]
+#[test]
+fn branch_names_that_differ_by_case_are_distinct_when_case_is_kept() {
+    let (_temp, work) = with_commit();
+    append_config(
+        &work,
+        "[core]
+	ignorecase = false
+",
+    );
+    run(&work, &create_request("develop", None)).expect("create");
+    run(&work, &create_request("Develop", None)).expect("another branch");
+    run(&work, &delete_request("Develop")).expect("delete");
+    assert!(
+        open_repo(&work)
+            .try_find_reference("refs/heads/develop")
+            .expect("find")
+            .is_some()
     );
 }
 

@@ -20,6 +20,9 @@ use super::{
 /// The most linked worktrees whose `HEAD` is read for a checked-out branch.
 pub(super) const MAX_WORKTREES: usize = 256;
 
+/// The most local branches read to compare names without case.
+pub(super) const MAX_BRANCHES: usize = 65_536;
+
 /// Windows device names, which name a device in any folder and with any
 /// extension.
 const RESERVED: [&str; 22] = [
@@ -29,7 +32,9 @@ const RESERVED: [&str; 22] = [
 
 /// Check a branch name without any I/O: valid under Git's reference rules as
 /// `refs/heads/<name>`, at most [`MAX_BRANCH_BYTES`], not `HEAD`, not
-/// starting with `-`, and with no component that is a Windows device name.
+/// starting with `-`, and with no component that is a Windows device name or
+/// ends with `.`, which Windows drops, so that `a./b` and `a/b` would name
+/// one loose reference file.
 pub(super) fn validate_name(branch: &str) -> Result<(), GitWriteError> {
     if branch.is_empty()
         || branch.len() > MAX_BRANCH_BYTES
@@ -42,7 +47,7 @@ pub(super) fn validate_name(branch: &str) -> Result<(), GitWriteError> {
     }
     let reserved = branch.split('/').any(|component| {
         let stem = component.split('.').next().unwrap_or_default();
-        RESERVED.iter().any(|name| stem.eq_ignore_ascii_case(name))
+        component.ends_with('.') || RESERVED.iter().any(|name| stem.eq_ignore_ascii_case(name))
     });
     if reserved {
         return Err(GitWriteError::InvalidArgument);
@@ -78,9 +83,68 @@ fn reference_id(
     }
 }
 
+/// Every local branch's full name, at most [`MAX_BRANCHES`]; more is
+/// [`GitWriteError::TooLarge`]. Loose and packed branches are both listed,
+/// each by the name it is stored under.
+fn branch_names(repository: &gix::Repository) -> Result<Vec<Vec<u8>>, GitWriteError> {
+    let references = repository.references().map_err(unreadable)?;
+    let mut names = Vec::new();
+    for (seen, reference) in references
+        .prefixed("refs/heads/")
+        .map_err(unreadable)?
+        .enumerate()
+    {
+        if seen >= MAX_BRANCHES {
+            return Err(GitWriteError::TooLarge);
+        }
+        let reference = reference.map_err(|_| GitWriteError::Unreadable)?;
+        names.push(reference.name().as_bstr().to_vec());
+    }
+    Ok(names)
+}
+
+/// Whether two full reference names name one loose reference file, or a file
+/// and a folder of one name, on a filesystem that ignores ASCII case.
+fn folded_clash(existing: &[u8], wanted: &[u8]) -> bool {
+    let existing = existing.to_ascii_lowercase();
+    let wanted = wanted.to_ascii_lowercase();
+    let below = |longer: &[u8], shorter: &[u8]| {
+        longer.len() > shorter.len()
+            && longer.starts_with(shorter)
+            && longer.get(shorter.len()) == Some(&b'/')
+    };
+    existing == wanted || below(&existing, &wanted) || below(&wanted, &existing)
+}
+
+/// Whether `one` and `other` name one branch: byte for byte, or without
+/// ASCII case when `fold` is set because the repository's filesystem ignores
+/// case.
+fn same_branch(one: &str, other: &str, fold: bool) -> bool {
+    if fold {
+        one.eq_ignore_ascii_case(other)
+    } else {
+        one == other
+    }
+}
+
 /// Refuse a name that exists, or that a directory-and-file clash with an
-/// existing reference would make impossible.
-fn refuse_taken(repository: &gix::Repository, name: &FullName) -> Result<(), GitWriteError> {
+/// existing reference would make impossible. With `fold`, a branch whose name
+/// differs only by case also clashes: its loose file is the same file, and a
+/// new loose file would shadow a packed one.
+fn refuse_taken(
+    repository: &gix::Repository,
+    name: &FullName,
+    fold: bool,
+) -> Result<(), GitWriteError> {
+    if fold {
+        let wanted: &[u8] = name.as_bstr().as_ref();
+        if branch_names(repository)?
+            .iter()
+            .any(|existing| folded_clash(existing, wanted))
+        {
+            return Err(GitWriteError::BranchExists);
+        }
+    }
     if repository
         .try_find_reference(name.as_ref())
         .map_err(unreadable)?
@@ -151,7 +215,7 @@ pub(super) fn prepare_create(
 ) -> Result<Prepared, GitWriteError> {
     let repository = opened.repository();
     let name = full_name(branch)?;
-    refuse_taken(repository, &name)?;
+    refuse_taken(repository, &name, opened.settings.ignorecase())?;
     let target = target_commit(repository, revision)?;
     Ok(Prepared {
         review: Review::BranchCreate {
@@ -175,7 +239,7 @@ pub(super) fn apply_create(
 ) -> Result<Applied, GitWriteError> {
     let repository = opened.repository();
     let name = full_name(branch)?;
-    refuse_taken(repository, &name)?;
+    refuse_taken(repository, &name, opened.settings.ignorecase())?;
     let now = target_commit(repository, revision)?;
     if !matches_id(now, target) {
         return Err(GitWriteError::Changed);
@@ -223,8 +287,9 @@ fn edit_reference(
 /// Whether the rebase folder `folder` below a Git folder, if there is one,
 /// names `wanted` as the branch being rebased. A folder whose `head-name`
 /// cannot be read, or is neither `detached HEAD` nor a full reference name,
-/// is refused: the question stays unanswered.
-fn rebasing_branch(folder: &Path, wanted: &str) -> Result<bool, GitWriteError> {
+/// is refused: the question stays unanswered. With `fold` the names are
+/// compared without ASCII case.
+fn rebasing_branch(folder: &Path, wanted: &str, fold: bool) -> Result<bool, GitWriteError> {
     match fs::symlink_metadata(folder) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -240,14 +305,19 @@ fn rebasing_branch(folder: &Path, wanted: &str) -> Result<bool, GitWriteError> {
     if !first.starts_with("refs/") || FullName::try_from(first).is_err() {
         return Err(GitWriteError::Unreadable);
     }
-    Ok(first == wanted)
+    Ok(same_branch(first, wanted, fold))
 }
 
 /// Whether a branch is checked out, or being rebased, in the main worktree or
 /// in a linked one: the `HEAD` of each Git folder below `common_dir`, and its
 /// `rebase-merge` and `rebase-apply` folders, which name the branch of a
-/// rebase whose `HEAD` is detached.
-fn checked_out_elsewhere(common_dir: &Path, name: &FullName) -> Result<bool, GitWriteError> {
+/// rebase whose `HEAD` is detached. With `fold` the names are compared
+/// without ASCII case.
+fn checked_out_elsewhere(
+    common_dir: &Path,
+    name: &FullName,
+    fold: bool,
+) -> Result<bool, GitWriteError> {
     let mut folders = vec![common_dir.to_path_buf()];
     let worktrees = common_dir.join("worktrees");
     match fs::read_dir(&worktrees) {
@@ -278,11 +348,15 @@ fn checked_out_elsewhere(common_dir: &Path, name: &FullName) -> Result<bool, Git
         }
         let text = read_pointer(&file)?;
         let first = text.lines().next().unwrap_or_default();
-        if first.strip_prefix("ref:").map(str::trim) == Some(wanted.as_str()) {
+        if first
+            .strip_prefix("ref:")
+            .map(str::trim)
+            .is_some_and(|named| same_branch(named, &wanted, fold))
+        {
             return Ok(true);
         }
         for rebase in ["rebase-merge", "rebase-apply"] {
-            if rebasing_branch(&folder.join(rebase), &wanted)? {
+            if rebasing_branch(&folder.join(rebase), &wanted, fold)? {
                 return Ok(true);
             }
         }
@@ -324,6 +398,27 @@ fn head_for_delete(repository: &gix::Repository) -> Result<DeleteHead, GitWriteE
     })
 }
 
+/// Refuse a delete, when names are compared without case, unless exactly one
+/// stored branch has the name, spelled as asked. A loose lookup of `Topic`
+/// opens the file of `topic` there, so the delete would remove a branch
+/// spelled otherwise, and two stored names that differ only by case cannot
+/// be told apart.
+fn refuse_folded_name(repository: &gix::Repository, name: &FullName) -> Result<(), GitWriteError> {
+    let wanted: &[u8] = name.as_bstr().as_ref();
+    let names = branch_names(repository)?;
+    if !names.iter().any(|existing| existing.as_slice() == wanted) {
+        return Err(GitWriteError::BranchMissing);
+    }
+    let same = names
+        .iter()
+        .filter(|existing| existing.eq_ignore_ascii_case(wanted))
+        .count();
+    if same > 1 {
+        return Err(GitWriteError::Refused);
+    }
+    Ok(())
+}
+
 /// What deleting a branch finds: the tip, after every check. With
 /// `expected_tip` set, a tip that differs is [`GitWriteError::Changed`], and
 /// is reported before the merge check, which a moved tip may also fail.
@@ -334,13 +429,18 @@ fn find_deletable(
 ) -> Result<(FullName, ObjectId), GitWriteError> {
     let repository = opened.repository();
     let name = full_name(branch)?;
+    let fold = opened.settings.ignorecase();
     let tip = reference_id(repository, &name)?.ok_or(GitWriteError::BranchMissing)?;
+    if fold {
+        refuse_folded_name(repository, &name)?;
+    }
     let head = head_for_delete(repository)?;
+    let wanted = name.as_bstr().to_string();
     if head
         .branch
         .as_deref()
-        .is_some_and(|branch| name.as_bstr() == branch)
-        || checked_out_elsewhere(&opened.contained.common_dir, &name)?
+        .is_some_and(|branch| same_branch(branch, &wanted, fold))
+        || checked_out_elsewhere(&opened.contained.common_dir, &name, fold)?
     {
         return Err(GitWriteError::BranchCheckedOut);
     }

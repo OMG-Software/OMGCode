@@ -80,22 +80,38 @@ struct Snapshot {
     empty: bool,
 }
 
-/// Refuse a commit while a merge is in progress: `MERGE_HEAD` in this
-/// worktree's own Git folder (the admin folder of a linked worktree, not the
-/// common folder). A plain commit would drop the second parent and leave the
-/// merge state behind. The state is [`GitWriteError::ConflictedIndex`]: the
-/// merge is not finished.
-fn refuse_merge_in_progress(opened: &Opened) -> Result<(), GitWriteError> {
-    match std::fs::symlink_metadata(opened.contained.git_dir.join("MERGE_HEAD")) {
-        Ok(_) => Err(GitWriteError::ConflictedIndex),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err(GitWriteError::Unreadable),
+/// What a merge, cherry-pick, revert, sequence, rebase, or `git am` leaves in
+/// a worktree's own Git folder while it is unfinished. Each of these can stop
+/// with `HEAD` still on a branch.
+const IN_PROGRESS: [&str; 6] = [
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "sequencer",
+    "rebase-merge",
+    "rebase-apply",
+];
+
+/// Refuse a commit while another Git operation is unfinished: any entry of
+/// [`IN_PROGRESS`] in this worktree's own Git folder (the admin folder of a
+/// linked worktree, not the common folder). A plain commit would drop the
+/// operation's second parent or authorship and leave its state behind. The
+/// state is [`GitWriteError::ConflictedIndex`]: the operation is not finished.
+/// An entry that cannot be checked refuses as unreadable.
+fn refuse_operation_in_progress(opened: &Opened) -> Result<(), GitWriteError> {
+    for name in IN_PROGRESS {
+        match std::fs::symlink_metadata(opened.contained.git_dir.join(name)) {
+            Ok(_) => return Err(GitWriteError::ConflictedIndex),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(GitWriteError::Unreadable),
+        }
     }
+    Ok(())
 }
 
 fn snapshot(opened: &Opened) -> Result<Snapshot, GitWriteError> {
     let repository = opened.repository();
-    refuse_merge_in_progress(opened)?;
+    refuse_operation_in_progress(opened)?;
     let head = head_state(repository)?;
     let loaded = load_index(opened)?;
     let entries = tree::index_entries(&loaded.file);
@@ -144,9 +160,12 @@ fn changed_paths(old: &BTreeMap<Vec<u8>, Flat>, new: &BTreeMap<Vec<u8>, Flat>) -
     changed
 }
 
-/// A path name for a review: lossy text, cut to [`MAX_REVIEW_NAME_BYTES`].
+/// A path name for a review: lossy text with control and bidirectional
+/// characters replaced, then cut to [`MAX_REVIEW_NAME_BYTES`]. Cleaning first
+/// keeps the host's own clean-and-measure check true for any staged path: a
+/// replacement character is longer than the byte it replaces.
 fn review_name(path: &[u8]) -> String {
-    let text = String::from_utf8_lossy(path);
+    let text = crate::git_worker::wire::clean(&String::from_utf8_lossy(path), false);
     let mut end = text.len().min(MAX_REVIEW_NAME_BYTES);
     while end > 0 && !text.is_char_boundary(end) {
         end = end.saturating_sub(1);

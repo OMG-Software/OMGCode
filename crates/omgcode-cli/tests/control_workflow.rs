@@ -1608,8 +1608,8 @@ fn unregister_revokes_the_workspace_grants_first() {
     assert!(removed["snapshot"].get("container_grants").is_none());
 }
 
-/// The Git preference is set by `--git`, shown by `web-host-list`'s sibling
-/// status output, and refuses the legacy boolean words (ADR-0134).
+/// The Git preference is set by `--git`, shown in the permissions output, and
+/// refuses the legacy boolean words (ADR-0134).
 #[test]
 fn the_git_preference_is_revisioned_and_takes_only_the_three_state_words() {
     let temporary = TempDir::new().expect("temporary directory");
@@ -1654,9 +1654,10 @@ fn the_git_preference_is_revisioned_and_takes_only_the_three_state_words() {
     assert_eq!(set["revision"], 3);
     assert_eq!(set["workspaces"][0]["permissions"]["git"], "deny");
     assert_eq!(set["workspaces"][0]["permissions"]["web_fetch"], "allow");
+    // The web-fetch listing describes only web fetch.
     let listed = run_cli(&data_root, &["workspace", "web-host-list", &id]);
     assert_success(&listed);
-    assert_eq!(json_output(&listed)["git"], "deny");
+    assert!(json_output(&listed).get("git").is_none());
 }
 
 /// The commit identity is set, shown, replaced, validated, and cleared, each

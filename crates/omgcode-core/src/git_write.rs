@@ -144,8 +144,10 @@ pub enum GitWriteError {
     #[error("the repository changed since the request was reviewed")]
     #[serde(rename = "git_changed")]
     Changed,
-    /// A lock file is held; nothing waits.
-    #[error("another process holds a Git lock")]
+    /// A lock file is present; nothing waits. Another Git process holds it,
+    /// or a write stopped while holding it left it behind: a stop that kills
+    /// the worker skips the code that removes it.
+    #[error("a Git lock file is present")]
     #[serde(rename = "git_locked")]
     Locked,
     /// A path names a filter driver or a working-tree encoding.

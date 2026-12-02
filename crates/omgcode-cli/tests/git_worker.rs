@@ -215,7 +215,7 @@ fn body_of_a_confined_worker_reads_the_log_of_the_workspace_repository() {
             MAX_BYTES,
             &AtomicBool::new(true),
         ),
-        Err(GitWorkerError::Cancelled)
+        Err(GitWorkerError::NotStarted(reason)) if *reason == GitWorkerError::Cancelled
     ));
     scene.close();
 }
@@ -502,7 +502,9 @@ fn body_of_a_confined_worker_stages_commits_and_creates_a_branch() {
     // A flag that is already set stops the write before any process starts.
     assert_eq!(
         git_worker::prepare_in_worker(&scope, &stage, &AtomicBool::new(true)),
-        Err(GitWorkerError::Cancelled)
+        Err(GitWorkerError::NotStarted(Box::new(
+            GitWorkerError::Cancelled
+        )))
     );
 
     // The worker never changed the worktree: only the Git folder was writable.

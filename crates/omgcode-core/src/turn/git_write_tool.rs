@@ -38,6 +38,10 @@ have.";
 const CHANGED_MESSAGE: &str = "The repository changed after this call was prepared. Nothing \
 was changed. Read the repository again with workspace_git_read, then decide what to do.";
 
+/// The text of a `git_locked` refusal. A write stopped while it held a lock
+/// cannot remove it, so the lock may outlive every Git process.
+const LOCKED_MESSAGE: &str = "A Git lock file is present: the index's index.lock, or a .lock file beside a branch reference. Another Git process may hold it, or a stopped write may have left it behind. Nothing was changed. Do not retry until the operator has checked that no Git process is running and removed a lock that was left behind.";
+
 /// The operation's fixed wire spelling.
 pub(super) const fn operation_name(request: &GitWriteRequest) -> &'static str {
     match request {
@@ -209,10 +213,12 @@ fn applied_result(
 /// Whether an apply that failed with `error` certainly changed nothing: the
 /// worker never started, or the engine refused. A timeout, a cancellation, a
 /// protocol failure, an unconfirmed stop, and an I/O failure inside the
-/// engine can all leave the change applied.
+/// engine can all leave the change applied once the worker has started.
 const fn definitely_not_applied(error: &GitWorkerError) -> bool {
     match error {
-        GitWorkerError::NoProgram | GitWorkerError::NotGranted => true,
+        GitWorkerError::NotStarted(_) | GitWorkerError::NoProgram | GitWorkerError::NotGranted => {
+            true
+        }
         GitWorkerError::Write(write) => !matches!(write, GitWriteError::Unreadable),
         GitWorkerError::Read { kind, .. } => !matches!(
             kind,
@@ -243,9 +249,18 @@ fn apply_failure(
     token_cancelled: bool,
 ) -> (ToolExecution, ActionOutcome) {
     if definitely_not_applied(error) {
-        if matches!(error, GitWorkerError::Write(GitWriteError::Changed)) {
+        if matches!(
+            error.reason(),
+            GitWorkerError::Write(GitWriteError::Changed)
+        ) {
             return (
                 with_message(call, "git_changed", CHANGED_MESSAGE),
+                ActionOutcome::Failed,
+            );
+        }
+        if matches!(error.reason(), GitWorkerError::Write(GitWriteError::Locked)) {
+            return (
+                with_message(call, "git_locked", LOCKED_MESSAGE),
                 ActionOutcome::Failed,
             );
         }
@@ -686,6 +701,7 @@ mod tests {
         );
         assert_eq!(locked.code, Some("git_locked"));
         assert_eq!(outcome, ActionOutcome::Failed);
+        assert!(locked.text.contains("left it behind"), "{}", locked.text);
 
         for error in [
             GitWorkerError::TimedOut,
@@ -717,6 +733,37 @@ mod tests {
 
         let (stopped, outcome) = apply_failure(&call, &GitWorkerError::Cancelled, false, true);
         assert_eq!(outcome, ActionOutcome::Uncertain);
+        assert!(matches!(
+            stopped.terminal,
+            Some(TerminalToolError::Cancelled)
+        ));
+
+        // The same failures before any worker started changed nothing: the
+        // turn goes on and the call is recorded as failed, under its own code.
+        for (reason, code) in [
+            (
+                GitWorkerError::Unavailable("no cgroup"),
+                "git_worker_unavailable",
+            ),
+            (GitWorkerError::Failed("protocol"), "git_worker_unavailable"),
+            (
+                GitWorkerError::Write(GitWriteError::Unreadable),
+                "git_unreadable",
+            ),
+            (GitWorkerError::Cancelled, "cancelled"),
+        ] {
+            let error = GitWorkerError::NotStarted(Box::new(reason));
+            let (execution, outcome) = apply_failure(&call, &error, false, false);
+            assert_eq!(outcome, ActionOutcome::Failed, "{error:?}");
+            assert_eq!(execution.code, Some(code), "{error:?}");
+            assert!(execution.terminal.is_none(), "{error:?}");
+            assert!(!execution.text.contains("may or may not"), "{error:?}");
+        }
+        // A turn cancelled before its worker started ends as cancelled, with
+        // the call recorded as failed, not uncertain.
+        let early = GitWorkerError::NotStarted(Box::new(GitWorkerError::Cancelled));
+        let (stopped, outcome) = apply_failure(&call, &early, false, true);
+        assert_eq!(outcome, ActionOutcome::Failed);
         assert!(matches!(
             stopped.terminal,
             Some(TerminalToolError::Cancelled)
