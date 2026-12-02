@@ -419,17 +419,16 @@ function developmentRoot(overview: SettingsOverview, { submit, actions }: Sectio
 
 /** One registered workspace on the All workspaces page; choosing it opens its page. */
 function workspaceLink(workspace: WorkspaceSettingsView, ctx: SectionContext): HTMLElement {
+  const state = workspace.model_tools ? "Model tools on" : "Model tools off";
+  // The name repeats the visible text, folder first, so a screen reader hears the state too.
   const open = button("", () => ctx.open("workspaces", workspace.workspace_id), {
     class: "workspace-link",
-    attrs: { "aria-label": `Open ${workspace.folder_display}` },
+    attrs: { "aria-label": `${workspace.folder_display}, ${state}` },
   });
   open.append(
     icon("folder"),
     el("span", { class: "workspace-link-name", text: workspace.folder_display }),
-    el("span", {
-      class: "muted",
-      text: workspace.model_tools ? "Model tools on" : "Model tools off",
-    }),
+    el("span", { class: "muted", text: state }),
     icon("chevronRight"),
   );
   return el("li", {}, open);

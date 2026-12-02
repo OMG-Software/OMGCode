@@ -114,12 +114,14 @@
   gap: 20px;
 }
 
-/* A darker panel for what sits under a row: what narrows or extends it, or what it holds. */
+/* A darker panel for what sits under a row: what narrows or extends it, or what it holds. Its
+   side padding is 14px on a wide card and shrinks with a narrow card's column (a percentage of
+   it), so a three-choice control still fits at the narrowest width a splitter allows. */
 .inset {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
-  padding: 10px 14px;
+  padding: 10px min(14px, 4%);
   border-radius: var(--inset-radius);
   background: var(--bg);
 }

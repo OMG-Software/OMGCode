@@ -411,7 +411,7 @@ describe("workspaces in the navigation", () => {
   it("opens a workspace from its All workspaces line and moves focus to its title", async () => {
     await startOverview(() => overview());
     go("All workspaces");
-    const link = buttonByLabel(root, "Open /home/dev/b");
+    const link = buttonByLabel(root, "/home/dev/b, Model tools on");
     link.focus();
     link.click();
     expect(heading()).toBe("/home/dev/b");
@@ -422,6 +422,23 @@ describe("workspaces in the navigation", () => {
     expect(title).not.toBeNull();
     expect(document.activeElement).toBe(title);
     expect(title?.getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("names each All workspaces line by its folder and its model tools state", async () => {
+    await startOverview(() =>
+      overview({
+        workspaces: [
+          workspace(A, "/home/dev/a", { model_tools: false }),
+          workspace(B, "/home/dev/b"),
+        ],
+      }),
+    );
+    go("All workspaces");
+    const names = Array.from(root.querySelectorAll(".workspace-link")).map((link) =>
+      link.getAttribute("aria-label"),
+    );
+    // The accessible name replaces the visible text, so it must carry the state as well.
+    expect(names).toEqual(["/home/dev/a, Model tools off", "/home/dev/b, Model tools on"]);
   });
 
   it("leaves focus alone when a page opens from outside it", async () => {

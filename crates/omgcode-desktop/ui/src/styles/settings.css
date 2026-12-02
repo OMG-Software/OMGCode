@@ -595,7 +595,12 @@
 .workspace-profiles,
 .web-hosts,
 .discovery {
-  margin: 0 0 12px 50px;
+  /*
+   * Indented under the row's 36px tile and 14px gap on a wide card. On a card as narrow as the
+   * splitter allows, the indent shrinks with it (a percentage of the card's column), and so does
+   * the panel's padding in cards.css, so a three-choice limit (162px) still fits inside the panel.
+   */
+  margin: 0 0 12px min(50px, 10%);
 }
 
 .discovery {
