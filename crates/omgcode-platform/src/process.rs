@@ -39,8 +39,8 @@ mod tests;
 #[cfg(target_os = "linux")]
 pub use confinement::network_support_paths;
 pub use confinement::{
-    AppliedConfinement, Confinement, ConfinementEntry, MAX_CONFINEMENT_PATHS, NetworkAccess,
-    UngrantedPath, UnixSocketAccess,
+    AppliedConfinement, CheckedFolder, Confinement, ConfinementEntry, MAX_CONFINEMENT_PATHS,
+    NetworkAccess, UngrantedPath, UnixSocketAccess,
 };
 pub use streaming::{ChildInput, ChildOutput, StreamingChild, StreamingOutcome, TreeEnd};
 

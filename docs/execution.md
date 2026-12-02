@@ -126,6 +126,7 @@ specification and limits as `run`, plus a `Confinement`:
 | `unix_sockets` | `PairsOnly` (default) or `HostServices`; see below. Windows refuses `HostServices`. |
 | `network` | `Denied` (default) or `Internet`; see [network access](#network-access). |
 | `container` | The workspace container name. Windows requires it; Linux ignores it. |
+| `checked` | Folders the caller checked before listing them, each with the identity (device and inode on Linux) and creation time it saw. Each must also be listed in `read_only` or `read_write`; at most 64. On Linux the rule for one is added only when the folder opened for it is a directory with that identity and creation time (one that cannot be read is refused). Windows validates the list and otherwise ignores it ([ADR-0135](adr/0135-bind-linux-landlock-rules-to-the-checked-folders.md)). |
 
 On Windows the paths are not applied at start: access comes from the
 persistent [container grants](#container-grants), and the paths are checked
@@ -144,7 +145,8 @@ Linux rules:
   accepted.
 - With `network: Denied`, IP sockets are refused in every Unix-socket mode,
   including loopback. With `Internet`, see [network access](#network-access).
-- Setup fails closed. A missing path, a link, an unsupported type, a missing
+- Setup fails closed. A missing path, a link, an unsupported type, a
+  checked folder that is no longer the folder its caller checked, a missing
   primitive, or an old kernel starts nothing. A program that the rules do not
   let the kernel execute fails as `Spawn` with `EACCES`.
 - The outcome's `confinement` field records what applied:
@@ -1566,13 +1568,42 @@ For `run_confined`, the parent prepares everything that can fail before
    after ABI 6 are not handled. No network rule is added, so a handled right
    is denied for every port.
 3. It opens each path with `openat2(O_PATH, RESOLVE_NO_SYMLINKS |
-   RESOLVE_NO_MAGICLINKS)`, checks its type, and adds a path-beneath rule.
+   RESOLVE_NO_MAGICLINKS)`, checks its type and, for a path in `checked`,
+   that the opened object is a directory with the checked identity and
+   creation time, read from that descriptor, and adds
+   a path-beneath rule through that same descriptor. A mismatch returns
+   `Confinement` with `InvalidData` and starts nothing.
    Read-only rules grant execute, read, and list. Read-write rules grant every
    handled right except creating device nodes, and except creating socket
    files in `PairsOnly` mode. File rules keep only the rights that apply to
    files.
 
 Rules bind to the opened objects, so a later rename does not change the grant.
+The identity and creation-time check closes the gap before that: a folder
+renamed into a checked position, or a new folder that reuses a deleted
+folder's inode, between the caller's check and the open is refused rather than
+granted. The callers bind these folders
+([ADR-0135](adr/0135-bind-linux-landlock-rules-to-the-checked-folders.md)):
+
+- **`run`:** the workspace, each toolchain-profile root, each granted folder
+  with `execute`, and a configured package-cache root, each to its recorded
+  identity and creation time, which the run has just checked is current.
+- **Git worker:** the workspace to its recorded identity and creation time,
+  and, for a write run, the Git folder and common folder to the identity and
+  creation time of the folder opened
+  beneath the workspace's retained handle with `RESOLVE_BENEATH |
+  RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV`. A Git folder on another mount, behind
+  a link, or that is not a folder is therefore refused (`git_refused`). Any
+  other failure to open it is `git_unreadable`. A worker whose sandbox folder
+  was replaced before the start reports that it cannot run because "a sandbox
+  folder is no longer the folder that was checked".
+- **Claude Code connection:** the program, sign-in, and relay folders, each
+  to its recorded identity and creation time.
+
+System paths (`/usr`, `/lib`, devices, network support files), the program's
+own folder for the Git worker, and folders the runner itself creates in
+application storage (run scratch, the Claude Code per-turn folder) are not
+bound: no earlier check produced an identity for them.
 The ruleset descriptor is close-on-exec. The child then runs C1's steps and, after
 `no_new_privs`, calls `landlock_restrict_self` before installing the seccomp
 filter. The confined filter adds these refusals, each with `EPERM`:

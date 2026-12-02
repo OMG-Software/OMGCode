@@ -10,8 +10,10 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use super::{ProcessError, contains_nul};
+use crate::DirectoryIdentity;
 use crate::container::{ContainerAccess, ContainerName};
 
 /// Largest number of paths, read-only and read-write together, in one confinement.
@@ -26,7 +28,8 @@ pub const MAX_CONFINEMENT_PATHS: usize = 64;
 ///
 /// Each path must be absolute and name an existing directory, regular file,
 /// or character device. On Linux no component of the path may be a symbolic
-/// link, so a rule always names the object the caller checked. A directory
+/// link, and a folder listed in [`Confinement::checked`] must still be the
+/// folder its caller checked, so its rule never names another. A directory
 /// rule covers everything beneath it. Rules are additive: a read-only entry
 /// inside a read-write directory is still writable.
 ///
@@ -55,6 +58,32 @@ pub struct Confinement {
     /// The AppContainer identity for the run. Windows requires it; Linux
     /// ignores it.
     pub container: Option<ContainerName>,
+    /// Folders the caller checked before listing them, each with the identity
+    /// and creation time it saw. Every path here must also be listed in
+    /// [`Confinement::read_only`] or [`Confinement::read_write`]. On Linux the
+    /// rule for that path is added only when the folder opened for it is a
+    /// directory with this identity and creation time, so a folder moved into
+    /// the checked position afterwards, or a new folder that reuses a deleted
+    /// folder's inode, is refused, not granted (ADR-0135). Windows
+    /// ignores it: its access comes from grants on the objects themselves.
+    pub checked: Vec<CheckedFolder>,
+}
+
+/// A listed folder and the identity and creation time its caller checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedFolder {
+    /// The path exactly as listed in the confinement.
+    pub path: PathBuf,
+    /// The identity the caller saw, from a retained handle or a recorded
+    /// folder.
+    pub identity: DirectoryIdentity,
+    /// The creation time the caller saw, from the same handle or record as
+    /// [`CheckedFolder::identity`]. Elsewhere "the same folder" also needs the
+    /// same creation time, because a file system can reuse the inode of a
+    /// deleted folder for a new one. On Linux the rule is refused when the
+    /// opened folder's creation time differs or cannot be read. Windows
+    /// ignores it with the rest of the entry.
+    pub created: SystemTime,
 }
 
 /// Whether a confined tree may use IP networking.
@@ -151,7 +180,33 @@ impl Confinement {
         for path in self.read_only.iter().chain(&self.read_write) {
             validate_path(path)?;
         }
+        if self.checked.len() > MAX_CONFINEMENT_PATHS {
+            return Err(ProcessError::InvalidSpec("too many checked folders"));
+        }
+        for folder in &self.checked {
+            if !self.read_only.contains(&folder.path) && !self.read_write.contains(&folder.path) {
+                return Err(ProcessError::InvalidSpec(
+                    "a checked folder is not a confinement path",
+                ));
+            }
+        }
         Ok(())
+    }
+
+    /// Whether the folder opened for `path` may be granted: every checked
+    /// entry for `path` names `opened`, the identity and the creation time
+    /// read from the opened folder. A creation time that could not be read
+    /// (`None`) matches no entry. A path with no entry was not checked.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(super) fn matches_checked(
+        &self,
+        path: &Path,
+        opened: Option<(DirectoryIdentity, Option<SystemTime>)>,
+    ) -> bool {
+        self.checked
+            .iter()
+            .filter(|folder| folder.path == path)
+            .all(|folder| opened == Some((folder.identity, Some(folder.created))))
     }
 }
 

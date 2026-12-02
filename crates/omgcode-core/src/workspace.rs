@@ -8,10 +8,9 @@ use std::fs::OpenOptions;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-#[cfg(test)]
-use std::time::Duration;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use omgcode_platform::process::CheckedFolder;
 use serde::{Deserialize, Serialize};
 
 use crate::session::NativePath;
@@ -68,6 +67,29 @@ impl DirectoryRecord {
                 self.creation_seconds,
                 self.creation_nanos,
             )
+    }
+
+    /// The recorded creation time as a `SystemTime`, or an error when the
+    /// record holds a value the host cannot represent.
+    fn created(&self) -> io::Result<SystemTime> {
+        let duration = Duration::new(self.creation_seconds, self.creation_nanos);
+        let time = if self.creation_pre_epoch {
+            UNIX_EPOCH.checked_sub(duration)
+        } else {
+            UNIX_EPOCH.checked_add(duration)
+        };
+        time.ok_or_else(|| invalid_input("recorded creation time is out of range"))
+    }
+
+    /// A sandbox entry that binds `path` to this record's identity and
+    /// creation time, so a folder moved or recreated into the position
+    /// since is refused (ADR-0135).
+    pub(crate) fn checked_folder(&self, path: PathBuf) -> io::Result<CheckedFolder> {
+        Ok(CheckedFolder {
+            path,
+            identity: self.native_identity(),
+            created: self.created()?,
+        })
     }
 
     /// Capture canonical path, live directory identity, and creation time.

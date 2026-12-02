@@ -51,6 +51,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+#[cfg(target_os = "linux")]
+use omgcode_platform::broker::RelativePath;
+use omgcode_platform::process::CheckedFolder;
 use thiserror::Error;
 
 use crate::control::{ControlStore, FileScope};
@@ -364,12 +367,13 @@ fn dispatch(
     action: &Action<'_>,
     cancel: &AtomicBool,
 ) -> Result<WireReply, GitWorkerError> {
-    let (workspace, wire, writable) =
+    let (workspace, wire, writable, checked) =
         stage_run(scope, action).map_err(GitWorkerError::not_started)?;
     let setup = spawn::Setup {
         program: &scope.program,
         workspace: &workspace,
         writable: &writable,
+        checked: &checked,
         #[cfg(windows)]
         container: crate::control::container_name(scope.workspace_id).map_err(|_| {
             GitWorkerError::Failed("the workspace container name is invalid").not_started()
@@ -378,18 +382,19 @@ fn dispatch(
     spawn::run(&setup, &wire, cancel)
 }
 
-/// The workspace folder, the request, and the writable folders for one run,
-/// all read before any worker starts.
+/// The workspace folder, the request, the writable folders, and the folders
+/// the sandbox binds to what was checked, for one run, all read before any
+/// worker starts.
 fn stage_run(
     scope: &GitWorkerScope,
     action: &Action<'_>,
-) -> Result<(PathBuf, WireRequest, Vec<PathBuf>), GitWorkerError> {
+) -> Result<(PathBuf, WireRequest, Vec<PathBuf>, Vec<CheckedFolder>), GitWorkerError> {
     // The program must still be the file captured.
     if checked_program(&scope.program).ok().as_deref() != Some(scope.program.as_path()) {
         return Err(GitWorkerError::NoProgram);
     }
     let opened = open_scope(&scope.file).map_err(GitWorkerError::Failed)?;
-    let workspace = native_form(opened.workspace_path)?;
+    let workspace = native_form(opened.workspace_path.clone())?;
     let (wire, writable) = match action {
         Action::Read { request, max_bytes } => (
             WireRequest::new(&workspace, &workspace, request, *max_bytes)?,
@@ -408,7 +413,8 @@ fn stage_run(
             write_folders(&workspace)?,
         ),
     };
-    Ok((workspace, wire, writable))
+    let checked = checked_folders(scope, &opened, &workspace, &writable)?;
+    Ok((workspace, wire, writable, checked))
 }
 
 /// The Git folder and common folder of the repository at `workspace`, in the
@@ -423,6 +429,71 @@ fn write_folders(workspace: &Path) -> Result<Vec<PathBuf>, GitWorkerError> {
         | GitReadError::Unreadable(_) => GitWorkerError::Write(GitWriteError::Unreadable),
     })?;
     folders.into_iter().map(native_form).collect()
+}
+
+/// The workspace, with its recorded identity, and each writable folder, with
+/// the identity of the folder opened beneath the workspace's retained handle
+/// without following a link or crossing a mount. The sandbox grants a listed
+/// folder only while it is still that folder, so a folder moved into the Git
+/// folder's place after the layout check is refused (ADR-0135). Windows
+/// lists none: its access comes from the container's recorded grants.
+#[cfg(target_os = "linux")]
+fn checked_folders(
+    scope: &GitWorkerScope,
+    opened: &crate::git_head::OpenedScope,
+    workspace: &Path,
+    writable: &[PathBuf],
+) -> Result<Vec<CheckedFolder>, GitWorkerError> {
+    let mut checked = vec![
+        scope
+            .file
+            .workspace
+            .checked_folder(workspace.to_path_buf())
+            .map_err(|_| GitWorkerError::Write(GitWriteError::Unreadable))?,
+    ];
+    for folder in writable {
+        // The layout checks put each folder inside the workspace, so a path
+        // that is not beneath it, or not a valid broker path, is refused as
+        // the layout would be.
+        let relative = folder
+            .strip_prefix(workspace)
+            .ok()
+            .and_then(|relative| RelativePath::new(relative).ok())
+            .ok_or(GitWorkerError::Write(GitWriteError::Refused))?;
+        let (identity, created) = opened
+            .workspace
+            .folder_identity_and_created(&relative)
+            .map_err(|error| GitWorkerError::Write(folder_identity_error(&error)))?;
+        checked.push(CheckedFolder {
+            path: folder.clone(),
+            identity,
+            created,
+        });
+    }
+    Ok(checked)
+}
+
+/// What a failed open of a Git folder beneath the workspace means. A folder
+/// on another mount (`EXDEV`), reached through a link (`ELOOP`), or that is
+/// not a folder (`ENOTDIR`) is refused, as the layout checks refuse such a
+/// folder. Anything else is a failure to read it, not a refusal.
+#[cfg(target_os = "linux")]
+fn folder_identity_error(error: &std::io::Error) -> GitWriteError {
+    match error.raw_os_error() {
+        Some(libc::EXDEV | libc::ELOOP | libc::ENOTDIR) => GitWriteError::Refused,
+        _ => GitWriteError::Unreadable,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+#[allow(clippy::unnecessary_wraps)]
+fn checked_folders(
+    _scope: &GitWorkerScope,
+    _opened: &crate::git_head::OpenedScope,
+    _workspace: &Path,
+    _writable: &[PathBuf],
+) -> Result<Vec<CheckedFolder>, GitWorkerError> {
+    Ok(Vec::new())
 }
 
 /// Whether a prepared write answers `request`: the same operation, and the

@@ -196,6 +196,24 @@ impl NativeWorkspace {
         })
     }
 
+    /// The identity and creation time of a folder opened beneath the retained
+    /// workspace handle without following a link or crossing a mount, both
+    /// read from that one handle.
+    pub(super) fn folder_identity_and_created(
+        &self,
+        path: &RelativePath,
+    ) -> io::Result<(DirectoryIdentity, SystemTime)> {
+        let workspace = self.workspace_handle()?;
+        let folder = open_confined(
+            &workspace,
+            &path_or_dot(path),
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+            workspace_resolve(),
+        )?;
+        Ok((directory_identity(&folder)?, folder.metadata()?.created()?))
+    }
+
     /// Enumerate native names from an opened directory with bounded output.
     pub(super) fn list(
         &self,
