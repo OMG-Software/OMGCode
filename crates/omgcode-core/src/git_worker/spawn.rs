@@ -17,8 +17,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use omgcode_platform::process::{
-    Confinement, NetworkAccess, ProcessError, ProcessLimits, ProcessSpec, StreamingChild,
-    Termination, TreeLimits, UnixSocketAccess, check_tree_limits, spawn_confined_streaming,
+    CheckedFolder, Confinement, NetworkAccess, ProcessError, ProcessLimits, ProcessSpec,
+    StreamingChild, Termination, TreeLimits, UnixSocketAccess, check_tree_limits,
+    spawn_confined_streaming,
 };
 
 use super::GitWorkerError;
@@ -52,6 +53,9 @@ pub(super) struct Setup<'a> {
     /// The folders a write run may change: the repository's Git folder and
     /// common folder, both inside the workspace. A read run has none.
     pub(super) writable: &'a [std::path::PathBuf],
+    /// The workspace and each writable folder with the identity that was
+    /// checked, on Linux. Windows lists none (ADR-0135).
+    pub(super) checked: &'a [CheckedFolder],
     /// The workspace container, on Windows.
     #[cfg(windows)]
     pub(super) container: omgcode_platform::container::ContainerName,
@@ -251,6 +255,10 @@ fn abandon(child: StreamingChild, error: GitWorkerError) -> GitWorkerError {
     }
 }
 
+/// Why a worker did not start when a sandbox folder was replaced after it
+/// was checked.
+const FOLDER_REPLACED: &str = "a sandbox folder is no longer the folder that was checked";
+
 /// What a start that the runner refused means here. The runner promises that
 /// nothing was started for every error except a supervision failure after
 /// the start and an unconfirmed cleanup, so the rest are
@@ -258,6 +266,12 @@ fn abandon(child: StreamingChild, error: GitWorkerError) -> GitWorkerError {
 fn start_error(error: ProcessError) -> GitWorkerError {
     match error {
         ProcessError::Ungranted(_) => GitWorkerError::NotGranted,
+        // The only `InvalidData` the confinement setup returns: a listed
+        // folder is no longer the folder that was checked (ADR-0135). Its
+        // remedy is the folder, not the runner, so it is named.
+        ProcessError::Confinement(cause) if cause.kind() == std::io::ErrorKind::InvalidData => {
+            GitWorkerError::Unavailable(FOLDER_REPLACED).not_started()
+        }
         ProcessError::Unsupported(_)
         | ProcessError::InvalidLimits(_)
         | ProcessError::Confinement(_)
@@ -289,6 +303,7 @@ fn confinement(setup: &Setup<'_>) -> Result<Confinement, GitWorkerError> {
     Ok(Confinement {
         read_only,
         read_write: setup.writable.to_vec(),
+        checked: setup.checked.to_vec(),
         unix_sockets: UnixSocketAccess::PairsOnly,
         network: NetworkAccess::Denied,
         #[cfg(windows)]
@@ -357,11 +372,39 @@ mod tests {
 
     use super::*;
 
+    /// A replaced sandbox folder is named; every other confinement failure
+    /// still reads as a runner that cannot start the worker. Both happen
+    /// before any process exists, so a write they stop changed nothing.
+    #[test]
+    fn a_replaced_sandbox_folder_is_named_in_the_start_error() {
+        let replaced = start_error(ProcessError::Confinement(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "a confinement folder is not the folder that was checked",
+        )));
+        assert_eq!(
+            replaced,
+            GitWorkerError::NotStarted(Box::new(GitWorkerError::Unavailable(FOLDER_REPLACED)))
+        );
+        let missing = start_error(ProcessError::Confinement(std::io::Error::from(
+            std::io::ErrorKind::NotFound,
+        )));
+        assert_eq!(
+            missing,
+            GitWorkerError::NotStarted(Box::new(GitWorkerError::Unavailable(
+                "the confined runner cannot start the worker"
+            )))
+        );
+        // A failure after the start may have let the worker write.
+        let supervised = start_error(ProcessError::Supervision(std::io::Error::other("x")));
+        assert!(!matches!(supervised, GitWorkerError::NotStarted(_)));
+    }
+
     fn setup<'a>(program: &'a Path, workspace: &'a Path, writable: &'a [PathBuf]) -> Setup<'a> {
         Setup {
             program,
             workspace,
             writable,
+            checked: &[],
             #[cfg(windows)]
             container: crate::control::container_name(
                 crate::policy::WorkspaceId::from_uuid(uuid::Uuid::new_v4()).expect("id"),
@@ -404,10 +447,25 @@ mod tests {
         std::fs::create_dir_all(&git_dir).expect("git folder");
         let shell = std::fs::canonicalize("/bin/sh").expect("shell");
         let folders = [git_dir.clone()];
+        // Both folders are bound to their identities, as `dispatch` does.
+        let checked_folder = |path: &Path| {
+            let folder = std::fs::File::open(path).expect("folder");
+            CheckedFolder {
+                path: path.to_path_buf(),
+                identity: omgcode_platform::directory_identity(&folder).expect("identity"),
+                created: folder
+                    .metadata()
+                    .expect("metadata")
+                    .created()
+                    .expect("created"),
+            }
+        };
+        let checked = [checked_folder(&workspace), checked_folder(&git_dir)];
         let write = Setup {
             program: &shell,
             workspace: &workspace,
             writable: &folders,
+            checked: &checked,
         };
         let confinement = confinement(&write).expect("confinement");
         let script = "if echo x > \"$0/worktree-file\" 2>/dev/null; then exit 3; fi; \

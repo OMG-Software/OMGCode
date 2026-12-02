@@ -708,6 +708,39 @@ fn malformed_confinement_is_refused_before_start() {
                 ..Confinement::default()
             },
         ),
+        (
+            "a checked folder that is not listed",
+            Confinement {
+                read_write: vec![absolute.clone()],
+                checked: vec![super::CheckedFolder {
+                    path: absolute.join("other"),
+                    identity: crate::DirectoryIdentity {
+                        volume: 1,
+                        file_id: [1; 16],
+                    },
+                    created: std::time::UNIX_EPOCH,
+                }],
+                ..Confinement::default()
+            },
+        ),
+        (
+            "too many checked folders",
+            Confinement {
+                read_write: vec![absolute.clone()],
+                checked: vec![
+                    super::CheckedFolder {
+                        path: absolute.clone(),
+                        identity: crate::DirectoryIdentity {
+                            volume: 1,
+                            file_id: [1; 16],
+                        },
+                        created: std::time::UNIX_EPOCH,
+                    };
+                    MAX_CONFINEMENT_PATHS + 1
+                ],
+                ..Confinement::default()
+            },
+        ),
     ];
     for (name, confinement) in cases {
         let error = run_confined(&spec("echo"), &confinement, &limits(), &CancelSignal::new())

@@ -234,6 +234,7 @@ impl Scene {
             unix_sockets: UnixSocketAccess::PairsOnly,
             network: NetworkAccess::Denied,
             container: Some(container.clone()),
+            checked: Vec::new(),
         };
         let limits = ProcessLimits {
             deadline: LONG,

@@ -23,8 +23,8 @@ use std::time::{Duration, Instant};
 
 use omgcode_platform::container::ContainerName;
 use omgcode_platform::process::{
-    self as platform, CancelSignal, Confinement, NetworkAccess, ProcessError, ProcessLimits,
-    ProcessSpec, StreamingChild, TreeLimits, UnixSocketAccess,
+    self as platform, CancelSignal, CheckedFolder, Confinement, NetworkAccess, ProcessError,
+    ProcessLimits, ProcessSpec, StreamingChild, TreeLimits, UnixSocketAccess,
 };
 use serde_json::json;
 
@@ -102,6 +102,11 @@ pub struct ClaudeCodeConfig {
     /// The settings the connection was resolved from. Each process holds
     /// the connection's turn lock and ends when a later state withdraws it.
     pub watch: ClaudeCodeWatch,
+    /// Folders of the confinement with the identity the caller checked, from
+    /// [`ClaudeCodePaths::checked`](crate::control::ClaudeCodePaths). On
+    /// Linux a listed folder that is no longer that folder stops the turn
+    /// before anything starts (ADR-0135).
+    pub checked: Vec<CheckedFolder>,
 }
 
 /// A validated Claude Code connection for chat, tool turns, and summaries.
@@ -497,6 +502,7 @@ impl ClaudeCodeClient {
             },
             network: NetworkAccess::Internet,
             container: self.config.container.clone(),
+            checked: self.config.checked.clone(),
         })
     }
 }
