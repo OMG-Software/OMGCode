@@ -23,14 +23,16 @@
 //! - **Bounds.** A JSON body is at most [`MAX_JSON_BYTES`]; a file download
 //!   stops after [`MAX_FILE_BYTES`] and one byte; connecting times out after
 //!   [`CONNECT_TIMEOUT`] and a request after [`REQUEST_DEADLINE`]; at most
-//!   [`MAX_IN_FLIGHT`] requests run at once per client.
+//!   [`MAX_IN_FLIGHT`] requests run at once per client, and at most
+//!   [`MAX_IN_FLIGHT`] name lookups run at once in the whole process, counted
+//!   until the system call returns, whichever client started them.
 //! - **Methods.** Only `GET`. Posting is a later increment.
 //! - **Errors.** An error carries a stable code and no text from the server,
 //!   no URL, and no token.
 
 use std::future::Future;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use reqwest::header::{
@@ -528,7 +530,20 @@ pub struct ReviewHostClient {
     policy: ClientPolicy,
     slots: ConcurrencyLimit,
     /// The name lookups still running, including those of cancelled requests.
+    /// Every production client shares one limit (see [`process_lookups`]).
     lookups: Arc<LookupLimit>,
+}
+
+/// The name-lookup limit that every review-host client of this process shares.
+///
+/// A lookup runs the operating system's resolver on a blocking thread that
+/// cannot be stopped, and it keeps running after its request was cancelled and
+/// its client was dropped. A limit that lived and died with one client would
+/// let each replacement client start [`MAX_IN_FLIGHT`] more lookups while the
+/// stuck ones still hold their threads, so the limit outlives every client.
+fn process_lookups() -> Arc<LookupLimit> {
+    static LOOKUPS: OnceLock<Arc<LookupLimit>> = OnceLock::new();
+    Arc::clone(LOOKUPS.get_or_init(|| Arc::new(LookupLimit::new(MAX_IN_FLIGHT))))
 }
 
 impl ReviewHostClient {
@@ -549,6 +564,7 @@ impl ReviewHostClient {
             endpoint.fixed_query(),
             scope_for(endpoint.kind()),
             ClientPolicy::production(),
+            process_lookups(),
             token,
         )
     }
@@ -559,6 +575,7 @@ impl ReviewHostClient {
         fixed_query: Option<(&'static str, &'static str)>,
         scope: AddressScope,
         policy: ClientPolicy,
+        lookups: Arc<LookupLimit>,
         token: &Secret,
     ) -> Result<Self, ReviewHostError> {
         validate_review_token(token).map_err(|_| ReviewHostError::TokenUnusable)?;
@@ -571,18 +588,40 @@ impl ReviewHostClient {
             token,
             policy,
             slots: ConcurrencyLimit::new(MAX_IN_FLIGHT),
-            lookups: Arc::new(LookupLimit::new(MAX_IN_FLIGHT)),
+            lookups,
         })
     }
 
     /// A client for a loopback fixture: plain HTTP, any address, a short
-    /// deadline. Tests only.
+    /// deadline, and a name-lookup limit of its own, so parallel tests do not
+    /// share the process's. Tests only.
     #[cfg(test)]
     pub(crate) fn loopback(
         kind: ReviewHostKind,
         rest_base: Url,
         scope: AddressScope,
         deadline: Duration,
+        token: &Secret,
+    ) -> Result<Self, ReviewHostError> {
+        Self::loopback_sharing(
+            kind,
+            rest_base,
+            scope,
+            deadline,
+            Arc::new(LookupLimit::new(MAX_IN_FLIGHT)),
+            token,
+        )
+    }
+
+    /// [`Self::loopback`] with a name-lookup limit the caller supplies, to
+    /// stand for the process's limit that production clients share. Tests only.
+    #[cfg(test)]
+    pub(crate) fn loopback_sharing(
+        kind: ReviewHostKind,
+        rest_base: Url,
+        scope: AddressScope,
+        deadline: Duration,
+        lookups: Arc<LookupLimit>,
         token: &Secret,
     ) -> Result<Self, ReviewHostError> {
         let fixed_query = match kind {
@@ -597,6 +636,7 @@ impl ReviewHostClient {
             fixed_query,
             scope,
             ClientPolicy::loopback(deadline),
+            lookups,
             token,
         )
     }

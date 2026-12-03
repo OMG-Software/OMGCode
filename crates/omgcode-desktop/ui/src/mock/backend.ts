@@ -3018,36 +3018,55 @@ const REVIEW_HOST_LABELS: Readonly<Record<string, string>> = {
 };
 
 /**
- * The mock's copy of core's self-hosted base URL rule: `https`, a DNS name of two or more labels
- * that is not an IP literal, `localhost`, or a `.local` name, an optional port and path, and no
- * trailing slash, user information, query, or fragment.
+ * The mock's copy of core's self-hosted base URL rule. It accepts `https` in any case, a DNS name of
+ * two or more labels that is not an IP literal, `localhost`, or a `.local` name, an optional port,
+ * and up to eight plain path segments, and refuses a trailing slash, user information, a query, or
+ * a fragment. It returns the text core records, with a lower-case scheme and host and the default
+ * port 443 dropped, or `null` when core would refuse it.
  */
-function isReviewBaseUrl(text: string): boolean {
+function reviewBaseUrl(text: string): string | null {
+  const scheme = "https://";
   if (
     new TextEncoder().encode(text).length > 256 ||
-    !text.startsWith("https://") ||
+    text.slice(0, scheme.length).toLowerCase() !== scheme ||
     text.endsWith("/") ||
-    /[\p{Cc}\s%@?#\\]/u.test(text)
+    /[^\x21-\x7e]|[%@?#\\]/.test(text)
   ) {
-    return false;
+    return null;
+  }
+  const rest = text.slice(scheme.length);
+  const slash = rest.indexOf("/");
+  const authority = slash === -1 ? rest : rest.slice(0, slash);
+  const path = slash === -1 ? "" : rest.slice(slash);
+  const segments = path === "" ? [] : path.slice(1).split("/");
+  if (
+    authority.startsWith("[") ||
+    authority.endsWith(":") ||
+    segments.length > 8 ||
+    segments.some((segment) => !/^[A-Za-z0-9._-]+$/.test(segment) || /^\.{1,2}$/.test(segment))
+  ) {
+    return null;
   }
   let url: URL;
   try {
-    url = new URL(text);
+    url = new URL(`${scheme}${authority}`);
   } catch {
-    return false;
+    return null;
   }
-  const labels = url.hostname.split(".");
-  // A bare origin gains a "/" when serialised; an address with a path keeps the
-  // text as typed. Any other change means the text was not in normal form.
-  return (
-    (url.href === text || url.href === `${text}/`) &&
-    labels.length >= 2 &&
-    !/^[\d.]+$/.test(url.hostname) &&
-    !url.hostname.startsWith("[") &&
-    url.hostname !== "localhost" &&
-    !url.hostname.endsWith(".local")
-  );
+  const host = url.hostname;
+  const labels = host.split(".");
+  if (
+    labels.length < 2 ||
+    !labels.every((label) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label)) ||
+    /^[\d.]+$/.test(host) ||
+    host === "localhost" ||
+    host.endsWith(".local") ||
+    url.port === "0"
+  ) {
+    return null;
+  }
+  // The URL parser drops the default port, as core does.
+  return `${scheme}${host}${url.port === "" ? "" : `:${url.port}`}${path}`;
 }
 
 /** Builds the view of a new review host from an add request, refusing what core would. */
@@ -3083,7 +3102,8 @@ function reviewHostFor(args: Record<string, unknown>): ReviewHostView {
         : "review host refused: this kind takes no organization",
     );
   }
-  if (baseUrl !== null && !isReviewBaseUrl(baseUrl)) {
+  const recordedBase = baseUrl === null ? null : reviewBaseUrl(baseUrl);
+  if (baseUrl !== null && recordedBase === null) {
     fail("control", "review host refused: the base URL is not a valid https:// address");
   }
   if (organization !== null && !/^[a-z0-9][a-z0-9-]{0,49}$/i.test(organization)) {
@@ -3093,9 +3113,10 @@ function reviewHostFor(args: Record<string, unknown>): ReviewHostView {
     name,
     kind: kind as ReviewHostKind,
     kind_label: label,
-    base_url: baseUrl,
+    base_url: recordedBase,
     organization: organization === null ? null : organization.toLowerCase(),
-    rest_origin: baseUrl === null ? (FIXED_REVIEW_ORIGINS[kind] ?? "") : new URL(baseUrl).origin,
+    rest_origin:
+      recordedBase === null ? (FIXED_REVIEW_ORIGINS[kind] ?? "") : new URL(recordedBase).origin,
     token_readable: true,
   };
 }

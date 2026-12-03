@@ -284,16 +284,18 @@ where
     }
 }
 
-/// How many name lookups one client may have running at once.
+/// How many name lookups may run at once under one limit.
 ///
 /// A lookup runs the operating system's resolver on a blocking thread that
 /// cannot be stopped. A cancelled or timed-out request returns at once, but
 /// its lookup keeps running, so a client that counted only requests could
 /// start new lookups while the old ones still hold their threads. The permit
 /// moves into the blocking closure and is released only when the system call
-/// returns, so the threads one client has outstanding never exceed the limit,
-/// whatever its callers do. A lookup that finds the limit reached fails as an
-/// ordinary lookup failure.
+/// returns, so the threads outstanding under one limit never exceed it,
+/// whatever its callers do. A limit that a client owns ends with the client,
+/// so a caller that builds a client per operation shares one limit among them
+/// (the review-host client does). A lookup that finds the limit reached fails
+/// as an ordinary lookup failure.
 #[derive(Debug)]
 pub(crate) struct LookupLimit {
     running: AtomicUsize,
@@ -310,7 +312,7 @@ impl LookupLimit {
     }
 
     /// Take a permit, or `None` when `max` lookups are already running.
-    fn try_start(self: &Arc<Self>) -> Option<LookupPermit> {
+    pub(crate) fn try_start(self: &Arc<Self>) -> Option<LookupPermit> {
         self.running
             .try_update(Ordering::AcqRel, Ordering::Acquire, |running| {
                 (running < self.max).then(|| running.saturating_add(1))
@@ -329,7 +331,7 @@ impl LookupLimit {
 }
 
 /// One running lookup. Dropping it frees the slot.
-struct LookupPermit {
+pub(crate) struct LookupPermit {
     limit: Arc<LookupLimit>,
 }
 

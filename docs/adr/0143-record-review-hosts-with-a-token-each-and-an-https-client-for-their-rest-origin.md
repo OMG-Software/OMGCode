@@ -100,9 +100,12 @@ The contract leaves these choices open:
      cancelled. Responses are requested with `Accept-Encoding: identity`, and
      any other encoding is refused with `review_host_unsupported_encoding`.
    - The system resolver runs on a blocking thread that cannot be stopped, so
-     a client also allows four name lookups at once, counted until the system
-     call returns and not until the request gives up. A fifth fails as a
-     lookup failure and starts nothing.
+     the process allows four name lookups at once, shared by every client and
+     counted until the system call returns, not until the request gives up and
+     not until its client is dropped. A fifth fails as a lookup failure and
+     starts nothing. A limit that each client owned would end with the client,
+     and a replacement built for the next operation could start four more
+     lookups while the stuck ones still held their threads.
    - An error has a fixed `review_host_*` code and no server text, URL, or
      token. The client gives an adapter only eight response headers for
      media type, paging, and pacing, each at most 1,024 bytes. `Link` may

@@ -419,8 +419,9 @@ Changes are recorded here before a release version is assigned.
     one byte, connecting times out at 10 seconds and a request at 60, and an
     error carries a fixed code and no server text, URL, or token. A request
     that waits for one of the four slots ends at its deadline or when it is
-    cancelled, a client allows four name lookups at once, counted until the
-    system call returns, a redirect keeps a fixed `api-version` and the
+    cancelled, the process allows four name lookups at once, shared by every
+    client and counted until the system call returns, a redirect keeps a
+    fixed `api-version` and the
     16 KiB URL limit, a file read ends at its one extra byte, and a `Link`
     header sent as several lines is joined.
   - Removing a host records the removal first, then runs one hook, then

@@ -21,7 +21,8 @@ const REGISTRY: &str = "https://registry.example.com/api/";
 struct Fixture {
     data: PathBuf,
     credentials: CredentialStore,
-    /// Native items a test keeps on purpose, which no recorded binding names.
+    /// Every native item the test stored, tracked when it was created, so the
+    /// cleanup never depends on replaying the journal.
     tracked: RefCell<Vec<CredentialId>>,
     _directory: tempfile::TempDir,
 }
@@ -37,11 +38,11 @@ impl Fixture {
     }
 }
 
-/// A test deletes the native items it stored, and only those: every item this
-/// fixture's own journal ever named, including one a rotation or a removal
-/// ended whose deletion failed, and every item the test tracked because no
-/// record names it. Another test or a real profile may hold items in the same
-/// native store, so nothing else is touched.
+/// A test deletes the native items it stored, and only those: every item the
+/// test tracked when it was created, and every item this fixture's own journal
+/// ever named, including one a rotation or a removal ended whose deletion
+/// failed. Another test or a real profile may hold items in the same native
+/// store, so nothing else is touched.
 impl Drop for Fixture {
     fn drop(&mut self) {
         let mut ids = std::mem::take(self.tracked.get_mut());
@@ -109,16 +110,20 @@ fn enterprise<'a>(name: &'a str, base_url: &'a str) -> NewReviewHost<'a> {
     }
 }
 
+/// Add a host, and track its native item before anything else can fail, so a
+/// later assertion cannot leave the item in the native store.
 fn add(
+    fixture: &Fixture,
     store: &mut ControlStore,
-    credentials: &CredentialStore,
     host: &NewReviewHost<'_>,
     token: &[u8],
 ) -> ReviewHostAdded {
     let revision = store.revision();
-    store
-        .add_review_host(credentials, host, &secret(token), revision)
-        .expect("add review host")
+    let added = store
+        .add_review_host(&fixture.credentials, host, &secret(token), revision)
+        .expect("add review host");
+    fixture.track(added.binding.id());
+    added
 }
 
 fn record(
@@ -170,7 +175,7 @@ fn hosts_are_recorded_replayed_and_removed_without_token_bytes() {
     let (data, credentials) = (&fixture.data, &fixture.credentials);
     let mut store = fixture.store();
     let revision = store.revision();
-    let host = add(&mut store, credentials, &github("acme-github"), SENTINEL);
+    let host = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
     assert_eq!(store.revision(), revision + 1);
     assert_eq!(
         credentials
@@ -253,9 +258,7 @@ fn an_unfinished_removal_leaves_an_unnamed_item_and_no_usable_host() {
     let fixture = fixture();
     let credentials = &fixture.credentials;
     let mut store = fixture.store();
-    let host = add(&mut store, credentials, &github("acme-github"), SENTINEL);
-    // No binding names the item once the removal is recorded.
-    fixture.track(host.binding.id());
+    let host = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
     let revision = store.revision();
     drop(
         store
@@ -279,7 +282,7 @@ fn the_journal_history_names_items_that_a_rotation_and_a_removal_ended() {
     let fixture = fixture();
     let credentials = &fixture.credentials;
     let mut store = fixture.store();
-    let first = add(&mut store, credentials, &github("acme-github"), SENTINEL);
+    let first = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
     let revision = store.revision();
     let rotated = store
         .set_review_host_token(
@@ -289,6 +292,7 @@ fn the_journal_history_names_items_that_a_rotation_and_a_removal_ended() {
             revision,
         )
         .expect("rotate");
+    fixture.track(rotated.binding.id());
     let revision = store.revision();
     let removal = store
         .unbind_review_host("acme-github", revision)
@@ -317,7 +321,7 @@ fn removing_an_unknown_host_or_with_a_stale_revision_is_refused() {
             ControlError::UnknownReviewHost
         ))
     ));
-    let host = add(&mut store, credentials, &github("acme-github"), SENTINEL);
+    let host = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
     assert!(matches!(
         store.unbind_review_host("acme-github", revision),
         Err(ReviewHostCredentialError::Control(
@@ -336,9 +340,7 @@ fn an_uncertain_removal_names_the_token_it_keeps() {
     let fixture = fixture();
     let credentials = &fixture.credentials;
     let mut store = fixture.store();
-    let host = add(&mut store, credentials, &github("acme-github"), SENTINEL);
-    // Replay removes the host, so no binding will name the item.
-    fixture.track(host.binding.id());
+    let host = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
     store.fail_next_sync = true;
     let revision = store.revision();
     let error = store
@@ -370,15 +372,10 @@ fn invalid_requests_are_refused_before_anything_is_recorded() {
     let fixture = fixture();
     let credentials = &fixture.credentials;
     let mut store = fixture.store();
+    drop(add(&fixture, &mut store, &github("acme-github"), SENTINEL));
     drop(add(
+        &fixture,
         &mut store,
-        credentials,
-        &github("acme-github"),
-        SENTINEL,
-    ));
-    drop(add(
-        &mut store,
-        credentials,
         &enterprise("corp-ghe", "https://ghe.example.com"),
         SENTINEL,
     ));
@@ -491,7 +488,7 @@ fn setting_a_token_binds_a_new_item_and_deletes_the_old_one() {
     let fixture = fixture();
     let (data, credentials) = (&fixture.data, &fixture.credentials);
     let mut store = fixture.store();
-    let host = add(&mut store, credentials, &github("acme-github"), SENTINEL);
+    let host = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
     let revision = store.revision();
     let set = store
         .set_review_host_token(
@@ -501,6 +498,7 @@ fn setting_a_token_binds_a_new_item_and_deletes_the_old_one() {
             revision,
         )
         .expect("set token");
+    fixture.track(set.binding.id());
     assert_eq!(set.host_id, host.host_id);
     assert_eq!(set.replaced, *host.binding.id());
     assert!(set.orphan.is_none());
@@ -537,7 +535,7 @@ fn setting_a_token_refuses_what_it_cannot_bind() {
     let fixture = fixture();
     let credentials = &fixture.credentials;
     let mut store = fixture.store();
-    let host = add(&mut store, credentials, &github("acme-github"), SENTINEL);
+    let host = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
     let revision = store.revision();
     assert!(matches!(
         store.set_review_host_token(credentials, "missing", &secret(OTHER_SENTINEL), revision),
@@ -593,6 +591,7 @@ fn an_uncertain_registration_keeps_the_token_it_may_name() {
     else {
         panic!("expected an uncertain binding, got {error:?}");
     };
+    fixture.track(credential_id);
     assert!(replaced.is_none());
     let text = error.to_string();
     assert!(text.contains(credential_id.as_str()));
@@ -617,9 +616,7 @@ fn an_uncertain_rebinding_keeps_both_tokens() {
     let fixture = fixture();
     let credentials = &fixture.credentials;
     let mut store = fixture.store();
-    let host = add(&mut store, credentials, &github("acme-github"), SENTINEL);
-    // The uncertain rebinding is recorded, so the first item loses its binding.
-    fixture.track(host.binding.id());
+    let host = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
     store.fail_next_sync = true;
     let revision = store.revision();
     let error = store
@@ -638,6 +635,7 @@ fn an_uncertain_rebinding_keeps_both_tokens() {
     else {
         panic!("expected an uncertain binding, got {error:?}");
     };
+    fixture.track(credential_id);
     assert_eq!(replaced.as_ref(), Some(host.binding.id()));
     credentials.load(credential_id).expect("new item kept");
     credentials.load(host.binding.id()).expect("old item kept");
@@ -650,7 +648,7 @@ fn loading_checks_the_host_and_its_recorded_origin() {
     let fixture = fixture();
     let credentials = &fixture.credentials;
     let mut store = fixture.store();
-    let host = add(&mut store, credentials, &github("acme-github"), SENTINEL);
+    let host = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
 
     let loaded = store
         .load_review_host(credentials, host.host_id, "https://api.github.com")
@@ -715,19 +713,14 @@ fn a_host_added_again_is_not_the_host_a_review_bound() {
     let fixture = fixture();
     let credentials = &fixture.credentials;
     let mut store = fixture.store();
-    let old = add(&mut store, credentials, &github("acme-github"), SENTINEL);
+    let old = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
     let revision = store.revision();
     let removal = store
         .unbind_review_host("acme-github", revision)
         .expect("unbind")
         .finish(credentials);
     assert!(removal.orphan.is_none());
-    let new = add(
-        &mut store,
-        credentials,
-        &github("acme-github"),
-        OTHER_SENTINEL,
-    );
+    let new = add(&fixture, &mut store, &github("acme-github"), OTHER_SENTINEL);
     assert_ne!(old.host_id, new.host_id);
     assert!(matches!(
         store.load_review_host(credentials, old.host_id, "https://api.github.com"),
@@ -829,19 +822,13 @@ fn every_kind_is_recorded_with_its_rest_origin() {
 #[test]
 fn planning_a_host_validates_without_recording() {
     let fixture = fixture();
-    let credentials = &fixture.credentials;
     let mut store = fixture.store();
     let planned = store
         .plan_review_host(&enterprise("corp-ghe", "https://ghe.example.com:8443/git"))
         .expect("plan");
     assert_eq!(planned.rest_origin(), "https://ghe.example.com:8443");
     assert!(store.review_hosts().is_empty());
-    drop(add(
-        &mut store,
-        credentials,
-        &github("acme-github"),
-        SENTINEL,
-    ));
+    drop(add(&fixture, &mut store, &github("acme-github"), SENTINEL));
     assert!(matches!(
         store.plan_review_host(&github("acme-github")),
         Err(ControlError::ReviewHostRefused(_))
@@ -1162,7 +1149,7 @@ fn a_full_journal_still_removes_a_review_host() {
     let fixture = fixture();
     let credentials = &fixture.credentials;
     let mut store = fixture.store();
-    let host = add(&mut store, credentials, &github("acme-github"), SENTINEL);
+    let host = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
     // Leave the removal reserve for the one host plus a little.
     store.bytes = MAX_BYTES - REVIEW_HOST_REMOVAL_RESERVE_BYTES - 64;
     let revision = store.revision();

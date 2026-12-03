@@ -5,7 +5,7 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
@@ -1251,6 +1251,32 @@ fn wait_for(what: &str, condition: impl Fn() -> bool) {
     }
 }
 
+/// Run `work` on its own thread and return the channel its result arrives on.
+///
+/// The thread is never joined. A worker that cannot finish must fail its test
+/// through [`finished`], and joining it would hang the test instead; the
+/// process ends a thread that is left behind.
+fn spawn_reporting<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+    let (sender, receiver) = channel();
+    drop(thread::spawn(move || {
+        // A receiver that has gone ended the test already.
+        let _ = sender.send(work());
+    }));
+    receiver
+}
+
+/// The result of a worker. The test fails when it does not arrive within
+/// [`FIXTURE_WAIT`], and when the worker ended without one, as a panic does.
+fn finished<T>(what: &str, receiver: &Receiver<T>) -> T {
+    match receiver.recv_timeout(FIXTURE_WAIT) {
+        Ok(value) => value,
+        Err(RecvTimeoutError::Timeout) => panic!("timed out waiting for {what}"),
+        Err(RecvTimeoutError::Disconnected) => {
+            panic!("the worker for {what} ended without a result")
+        }
+    }
+}
+
 #[test]
 fn no_more_than_the_limit_run_at_once() {
     const WORKERS: usize = 12;
@@ -1266,7 +1292,7 @@ fn no_more_than_the_limit_run_at_once() {
                 Arc::clone(&peak),
                 Arc::clone(&release),
             );
-            thread::spawn(move || {
+            spawn_reporting(move || {
                 let _slot = limit.acquire(&CancelToken::new(), soon()).expect("slot");
                 let now = running.fetch_add(1, Ordering::SeqCst) + 1;
                 peak.fetch_max(now, Ordering::SeqCst);
@@ -1284,8 +1310,8 @@ fn no_more_than_the_limit_run_at_once() {
     assert_eq!(*limit.busy.lock().expect("busy"), MAX_IN_FLIGHT);
     assert_eq!(peak.load(Ordering::SeqCst), MAX_IN_FLIGHT);
     release.store(true, Ordering::SeqCst);
-    for worker in workers {
-        worker.join().expect("worker");
+    for worker in &workers {
+        finished("a worker to finish", worker);
     }
     assert_eq!(peak.load(Ordering::SeqCst), MAX_IN_FLIGHT);
     assert_eq!(running.load(Ordering::SeqCst), 0);
@@ -1295,29 +1321,31 @@ fn no_more_than_the_limit_run_at_once() {
 
 #[test]
 fn a_waiting_request_takes_a_slot_when_one_is_released() {
-    let limit = ConcurrencyLimit::new(2);
+    let limit = Arc::new(ConcurrencyLimit::new(2));
     let cancel = CancelToken::new();
     let first = limit.acquire(&cancel, soon()).expect("first");
     let second = limit.acquire(&cancel, soon()).expect("second");
-    let (sender, receiver) = channel();
-    thread::scope(|scope| {
-        scope.spawn(|| {
-            let slot = limit
+    let waiter = {
+        let limit = Arc::clone(&limit);
+        spawn_reporting(move || {
+            // The slot is released in the thread, so the result is only that it
+            // was taken.
+            limit
                 .acquire(&CancelToken::new(), soon())
-                .expect("the waiting request took the released slot");
-            sender.send(()).expect("send");
-            drop(slot);
-        });
-        wait_for("the third request to queue", || limit.waiting() == 1);
-        assert!(
-            receiver.try_recv().is_err(),
-            "a third request ran while two held the slots"
-        );
-        drop(first);
-        receiver
-            .recv_timeout(FIXTURE_WAIT)
-            .expect("the waiting request took the released slot");
-    });
+                .map(drop)
+                .map_err(|error| error.code())
+        })
+    };
+    wait_for("the third request to queue", || limit.waiting() == 1);
+    assert!(
+        waiter.try_recv().is_err(),
+        "a third request ran while two held the slots"
+    );
+    drop(first);
+    assert_eq!(
+        finished("the waiting request to take the released slot", &waiter),
+        Ok(())
+    );
     drop(second);
     assert_eq!(*limit.busy.lock().expect("busy"), 0);
     assert_eq!(limit.waiting(), 0);
@@ -1325,15 +1353,19 @@ fn a_waiting_request_takes_a_slot_when_one_is_released() {
 
 #[test]
 fn cancelling_ends_the_wait_for_a_slot() {
-    let limit = ConcurrencyLimit::new(1);
+    let limit = Arc::new(ConcurrencyLimit::new(1));
     let held = limit.acquire(&CancelToken::new(), soon()).expect("slot");
     let cancel = CancelToken::new();
-    let error = thread::scope(|scope| {
-        let waiter = scope.spawn(|| limit.acquire(&cancel, soon()).err());
-        wait_for("the waiter to queue", || limit.waiting() == 1);
-        cancel.cancel();
-        waiter.join().expect("waiter")
-    });
+    let waiter = {
+        let (limit, cancel) = (Arc::clone(&limit), cancel.clone());
+        spawn_reporting(move || limit.acquire(&cancel, soon()).err())
+    };
+    wait_for("the waiter to queue", || limit.waiting() == 1);
+    cancel.cancel();
+    // The slot is still held: only the cancellation can end the wait. The
+    // result comes through a bounded receive, so a wait that ignores the
+    // cancellation fails here and is not joined.
+    let error = finished("the cancelled waiter to give up", &waiter);
     assert_eq!(error, Some(ReviewHostError::Cancelled));
     drop(held);
     assert_eq!(*limit.busy.lock().expect("busy"), 0);
@@ -1342,17 +1374,21 @@ fn cancelling_ends_the_wait_for_a_slot() {
 
 #[test]
 fn a_queued_request_stops_waiting_at_its_deadline() {
-    let limit = ConcurrencyLimit::new(1);
+    let limit = Arc::new(ConcurrencyLimit::new(1));
     let held = limit.acquire(&CancelToken::new(), soon()).expect("slot");
-    let started = Instant::now();
-    let error = limit
-        .acquire(
-            &CancelToken::new(),
-            Instant::now() + Duration::from_millis(100),
-        )
-        .err();
+    let waiter = {
+        let limit = Arc::clone(&limit);
+        spawn_reporting(move || {
+            limit
+                .acquire(
+                    &CancelToken::new(),
+                    Instant::now() + Duration::from_millis(100),
+                )
+                .err()
+        })
+    };
+    let error = finished("the queued request to reach its deadline", &waiter);
     assert_eq!(error, Some(ReviewHostError::Timeout));
-    assert!(started.elapsed() < FIXTURE_WAIT);
     drop(held);
     assert_eq!(limit.waiting(), 0);
 }
@@ -1363,20 +1399,102 @@ fn a_queued_request_stops_waiting_at_its_deadline() {
 fn a_request_queued_behind_a_full_client_times_out_without_sending() {
     // Nothing listens here, so a request that were sent would fail another way.
     let base = Url::parse("http://127.0.0.1:9/api").expect("url");
-    let client = client_with(
+    let client = Arc::new(client_with(
         ReviewHostKind::GitHub,
         &base,
         AddressScope::Any,
         Duration::from_millis(300),
-    );
+    ));
     let cancel = CancelToken::new();
     let held: Vec<_> = (0..MAX_IN_FLIGHT)
         .map(|_| client.slots.acquire(&cancel, soon()).expect("slot"))
         .collect();
-    let started = Instant::now();
-    let error = fetch(&client, &request(&["a"])).expect_err("queued");
-    assert_eq!(error, ReviewHostError::Timeout);
-    assert!(started.elapsed() < FIXTURE_WAIT);
+    let queued = {
+        let client = Arc::clone(&client);
+        spawn_reporting(move || fetch(&client, &request(&["a"])).err())
+    };
+    let error = finished("the queued request to give up", &queued);
+    assert_eq!(error, Some(ReviewHostError::Timeout));
     drop(held);
     assert_eq!(client.slots.waiting(), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Name-lookup limit
+// ---------------------------------------------------------------------------
+
+/// A lookup of a cancelled request keeps its blocking thread after the client
+/// is dropped, so the limit that counts it must outlive the client.
+#[test]
+fn every_production_client_shares_the_processs_name_lookup_limit() {
+    let process = process_lookups();
+    assert!(Arc::ptr_eq(&process, &process_lookups()));
+    for kind in ReviewHostKind::ALL {
+        let endpoint = match kind {
+            ReviewHostKind::AzureDevOps => ReviewHostEndpoint::new(kind, None, Some("org")),
+            other if other.is_self_hosted() => {
+                ReviewHostEndpoint::new(other, Some("https://host.example.com/coll"), None)
+            }
+            other => ReviewHostEndpoint::new(other, None, None),
+        }
+        .expect("endpoint");
+        let client = ReviewHostClient::new(&endpoint, &secret(TOKEN)).expect("client");
+        assert!(Arc::ptr_eq(&client.lookups, &process), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_lookup_one_client_left_running_counts_against_the_client_that_replaces_it() {
+    let endpoint = ReviewHostEndpoint::new(ReviewHostKind::GitHub, None, None).expect("endpoint");
+    let first = ReviewHostClient::new(&endpoint, &secret(TOKEN)).expect("first");
+    let before = first.lookups.running();
+    // Stands for the lookup of a request that was cancelled: it holds its
+    // permit until the system call returns, and the client is dropped first.
+    let stuck = first.lookups.try_start().expect("permit");
+    drop(first);
+    let replacement = ReviewHostClient::new(&endpoint, &secret(TOKEN)).expect("replacement");
+    assert_eq!(replacement.lookups.running(), before + 1);
+    drop(stuck);
+    assert_eq!(replacement.lookups.running(), before);
+}
+
+/// The limit is reached, so a client sharing it starts no lookup and sends
+/// nothing, however many clients are built in turn; a freed slot works again.
+#[test]
+fn a_replacement_client_starts_no_lookup_while_the_shared_limit_is_full() {
+    let fixture = Fixture::start(1, |_, _, _| json(b"{}"));
+    let port = fixture.address.port();
+    let base = Url::parse(&format!("http://localhost:{port}/api")).expect("url");
+    let shared = Arc::new(LookupLimit::new(1));
+    let stuck = shared.try_start().expect("permit");
+    let build = || {
+        ReviewHostClient::loopback_sharing(
+            ReviewHostKind::GitHub,
+            base.clone(),
+            AddressScope::Any,
+            CEILING,
+            Arc::clone(&shared),
+            &secret(TOKEN),
+        )
+        .expect("client")
+    };
+    // The second client replaces the first, as one built for the next
+    // operation does after a cancelled one.
+    for round in 0..2 {
+        let client = build();
+        let error = fetch(&client, &request(&["a"])).expect_err("the limit is reached");
+        assert_eq!(error, ReviewHostError::DnsFailed, "round {round}");
+        drop(client);
+        assert_eq!(shared.running(), 1, "a refusal takes no permit");
+    }
+    drop(stuck);
+    let response = fetch(&build(), &request(&["a"])).expect("a freed slot resolves again");
+    assert_eq!(response.status(), 200);
+    assert_eq!(shared.running(), 0);
+    let seen = fixture.finish();
+    assert_eq!(
+        seen.heads.len(),
+        1,
+        "only the request after the release connected"
+    );
 }

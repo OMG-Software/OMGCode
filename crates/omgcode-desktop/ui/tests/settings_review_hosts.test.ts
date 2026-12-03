@@ -567,6 +567,10 @@ describe("the mock backend", () => {
     expect(cardOf("tfs").textContent).toContain("https://tfs.example.com/tfs/DefaultCollection");
     await add("prefixed", "github_enterprise", { base: "https://ghe.example.com/prefix" });
     expect(cardOf("prefixed").textContent).toContain("https://ghe.example.com/prefix");
+    // Core records a lower-case scheme and host and drops the default port, so the mock does too.
+    await add("upper", "github_enterprise", { base: "HTTPS://GHE.Example.com:443/Upper" });
+    expect(cardOf("upper").textContent).toContain("https://ghe.example.com/Upper");
+    expect(cardOf("upper").textContent).not.toContain("GHE.Example");
 
     const input = cardOf("work").querySelector<HTMLInputElement>("input[type=password]");
     if (input === null) {
@@ -595,6 +599,15 @@ describe("the mock backend", () => {
     expect(root.textContent).toContain("the base URL is not a valid https:// address");
     await add("lab", "gitlab_self_managed", { base: "https://127.0.0.1" });
     expect(root.textContent).toContain("the base URL is not a valid https:// address");
+    for (const base of [
+      "https://gitlab.example.com/a/../b",
+      "https://gitlab.example.com:0",
+      "https://gitlab.example.com:",
+      "https://gitlab.example.com/a%2Fb",
+    ]) {
+      await add("lab", "gitlab_self_managed", { base });
+      expect(root.textContent).toContain("the base URL is not a valid https:// address");
+    }
     await add("lab", "gitlab", { token: "has a space" });
     expect(root.textContent).toContain("visible ASCII without spaces or line breaks");
     await add("same", "github");
