@@ -495,13 +495,21 @@ that implement the [pull request reviews](reviews.md) contract.
 - Store fetched files only through the file broker's anchored exclusive
   create. Refuse a path that is not portable, names `.git` or `.OMGCode`, or
   collides with a stored path when case is ignored.
+- Keep each review folder apart from operator workspaces. Never register it
+  as an ordinary workspace or record a container grant on it. Refuse to
+  register a workspace or grant a folder that contains a review folder or
+  lies inside one, and apply only the review workspace's fixed rules to it.
 - Give the model no tool that posts, approves, votes, or fetches an address of
   its choosing. Its writes reach only the review's `scratch/` folder, and its
   on-demand fetch only a path already listed in the reviewed head tree.
 - Bind a review to its host record's immutable identifier and REST origin,
   never to the host's name, and check the binding before every request.
   Removing or replacing the host closes the review: refuse new work, stop and
-  join its turns, then delete its downloaded files.
+  join its turns, then delete its downloaded files. Report a deletion that
+  cannot be completed as `review_removal_incomplete`, never as success, and
+  keep the review closed until a retry deletes them. Check that the review is
+  open at every tool dispatch, under the lock that closes it, so a running
+  turn cannot make another call after the close.
 - Post only recorded drafts, after the operator's own action and a native
   confirmation, against the head commit that was reviewed, checked again
   after the confirmation. Never use a host call that can publish anything but

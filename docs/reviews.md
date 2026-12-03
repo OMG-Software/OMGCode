@@ -79,8 +79,12 @@ A token that can read but not post still reviews; **Post** then fails with
   field; the trusted CLI reads it from standard input. It is kept in protected
   OS storage (DPAPI on Windows, the Secret Service on Linux) and bound to the
   host record.
-- The token never enters webview state, model context, a journal, process
-  arguments, logs, or error text. An adapter loads it only through core's
+- The token crosses the `settings` webview once, as a hosted connection's API
+  key does ([desktop interface](desktop-interface.md)): it is in that
+  webview's memory while it is typed and in one IPC message, the field is
+  emptied when the button is pressed, and the window keeps it in no state
+  object, storage, log, or message. It never enters model context, a journal,
+  process arguments, logs, or error text. An adapter loads it only through core's
   checked load, as the [security rules](security-coding-rules.md#git-and-credentials)
   require for every stored credential.
 - The token is sent only to the host's REST origin. A request to any other
@@ -259,6 +263,15 @@ host reports one. The session header, the **Drafts** tab, and the **Post**
 confirmation say "Partial: N of M changed files". A host's own cap can make a
 review partial sooner (GitLab's default is 1,000 diff files).
 
+**Content left out.** A changed file whose status calls for a base or head
+version that was not `stored`, for any outcome in the table above, has no
+stored diff either. The review is then marked incomplete, and the manifest
+counts those files by outcome. The session header, the **Drafts** tab, and
+the **Post** confirmation say "Incomplete: K changed files without stored
+content" with the counts by outcome. `pr/files.txt` gives each file's
+outcomes. A review can be both partial and incomplete, and each surface shows
+both notes.
+
 A review is fixed to the head commit it fetched. When the PR moves, the
 operator starts a new review.
 
@@ -282,8 +295,12 @@ privacy checks as checkpoint storage:
   .OMGCode/                checkpoints of scratch edits, never visible to the model
 ```
 
-- The folder is outside every workspace and is never granted to a sandbox.
-  Nothing runs in it.
+- The folder lies outside every workspace the operator registers and every
+  folder the operator grants: core refuses to register a workspace or grant a
+  folder that contains a review folder or lies inside one. It is itself the
+  root of one application-owned review workspace, whose fixed rules
+  ([The review workspace](#the-review-workspace)) decide what reaches it. It
+  is never granted to a sandbox, and nothing runs in it.
 - Repository paths are untrusted. A path is stored only when every component
   passes the file broker's portable-name rule, none is `.git`, `.OMGCode`, or
   a Windows device name, and it does not collide, ignoring case, with a path
@@ -306,12 +323,23 @@ new work, stop work that holds the access, and observe cleanup before
 reporting success.
 
 1. Core records the closing in the control journal, in the same record that
-   removes the host when that is the cause. From then on no turn, on-demand
-   fetch, or post starts. The **Files** and **Context** tabs show nothing from
-   the folder, and **Post review…** is withdrawn. The session journal gains
-   `review.closed` once its turn has ended.
+   removes the host when that is the cause. That record also ends the review
+   workspace record (see [The review workspace](#the-review-workspace)).
+   Starting a turn or a post, and dispatching any tool call of a review
+   session (read, list, the file-write tools, `review_fetch_file`, and
+   `review_draft_comment`), first checks that the review workspace record is
+   active, under the same lock that writes the closing record. Once that
+   record is written, nothing starts or dispatches. That includes the next
+   call of a turn that began before the closing. Such a call is refused with
+   `review_closed`, recorded as refused, and ends its turn. The **Files** and
+   **Context** tabs show nothing from the folder, and **Post review…** is
+   withdrawn. The session journal gains `review.closed` once its turn has
+   ended.
 2. A running turn is cancelled, which also ends a fetch it started, and core
-   waits for it to end. A running post is not cancelled, because a cancelled
+   waits for it to end. A tool call dispatched before the closing record
+   finishes first, because read, list, and file-write calls cannot be
+   interrupted. Closing never reports success before the turn has ended. A
+   running post is not cancelled, because a cancelled
    request could leave its outcome unknown; **Remove review…** refuses with
    `post_running`, and removing the host waits for the post to finish.
 3. After cleanup is observed, core deletes the folder. When cleanup is not
@@ -336,15 +364,44 @@ is a record: a closed review runs no turn, and its drafts cannot be posted.
 ### The review workspace
 
 Every session records a workspace in `session.started`
-([session storage](session-storage.md)). Each review therefore registers its
-folder as an application-owned workspace of kind `review`, and the existing
-session, broker, action-journal, and checkpoint rules apply unchanged.
+([session storage](session-storage.md)). A review folder cannot be an ordinary
+registration. A registered workspace must lie beneath the development root,
+which must not overlap application storage
+([workspace settings](workspace-permissions.md)). On Windows, registering one
+also grants its container read-write on the folder, and no grant may overlap
+application storage ([execution](execution.md)). Each review therefore gets a
+**review workspace record** of its own kind in the control journal, created by
+core when the review starts and ended by the record that closes it.
+
+It keeps these rules of a registration:
+
+- a random UUIDv4, which `session.started` records;
+- the folder's canonical path and identity (volume, file ID, and creation
+  time), checked again at every binding;
+- the file broker's anchored access, scoped to the folder;
+- the model action journal;
+- checkpoints in the folder's own `.OMGCode`.
+
+It differs in these ways:
+
+- **Creation.** Only core creates it. `workspace register` and the `settings`
+  window cannot.
+- **Root.** A binding checks membership in `<data_root>/reviews-v1/`, not in
+  the development root.
+- **Containers.** It has no container. No grant is recorded for it, because
+  nothing runs in it and no sandbox reaches it.
+- **Preferences.** Its preferences are the fixed values below, not saved
+  settings.
+- **Operator workspaces.** It shares no grant, profile, folder, or setting
+  with an operator workspace.
+
+Its fixed rules:
 
 - **Fixed preferences.** `model_tools` on; `read` at `allow`; `write` at
   `allow`, with every file-write tool limited to `scratch/`; `execute`, `git`,
   `web_fetch`, `host_services`, and task networking at `deny`. No granted
   folders, toolchain profiles, container grants, web hosts, or workspace
-  instructions. Registering it records no container grant.
+  instructions.
 - **Not configurable.** Every settings command that names a review workspace
   is refused with `review_workspace_fixed`. It is not listed on the workspace
   pages or in the **New session** dialog.
@@ -415,7 +472,7 @@ recorded tool message ([session storage](session-storage.md)). It is built in
 a fixed order, so the same review always gives the same text:
 
 1. The host kind, repository, PR number, base and head commits, author, state,
-   any partial note, and the folder layout.
+   any partial or incomplete note, and the folder layout.
 2. The title, and the description's first 4 KiB.
 3. One line per changed file, in the host's order, with its number and review
    path, while the message stays within 16 KiB, then one line saying how many
@@ -455,7 +512,7 @@ refuse in the same way.
 
 | Event | Records |
 | --- | --- |
-| `review.started` | Review identifier; the host record's identifier, name, kind, and REST origin; the target and source repositories; the PR number; base and head commits; the counts and partial flag; and the manifest's SHA-256 |
+| `review.started` | Review identifier; the host record's identifier, name, kind, and REST origin; the target and source repositories; the PR number; base and head commits; the counts, the partial flag, and the incomplete counts by outcome; and the manifest's SHA-256 |
 | `review.context` | The PR context text (at most 16 KiB), its SHA-256, and the `complete` flag |
 | `review.draft_set` | Draft identifier and revision, author (`model` or `operator`), kind, path, side, lines, and body |
 | `review.draft_deleted` | Draft identifier, revision, and author |
@@ -487,7 +544,8 @@ screen, never bodies, URLs, or tokens. Then:
    again. If it moved, nothing is posted and the result is `pr_head_moved`.
 2. Rust shows a native confirmation that names the host, repository, PR
    number, head commit (12 hexadecimal characters), the numbers of inline and
-   summary comments, and any partial note. It says the comments are posted as
+   summary comments, and any partial or incomplete note. It says the comments
+   are posted as
    the account that owns the token and that OMGCode cannot remove them.
 3. After the confirmation, immediately before the first posting request, core
    checks the binding, the drafts revision, and the head commit again. A
@@ -604,13 +662,19 @@ The **Skills** page lists only general skills.
    post, approve, request changes, or vote. Its only network effect is a fetch
    of a listed path of the reviewed head, through the review's own host.
 3. A host token goes only to that host's REST origin, follows no redirect to
-   another origin, and never reaches the webview, the model, a journal, or a
-   log.
-4. The review folder is outside every workspace, is never granted to a
-   sandbox, and the model writes only in `scratch/` and never sees `.OMGCode`.
+   another origin, and never reaches the model, a journal, or a log. It
+   crosses the `settings` webview only once, as it is typed, and is kept in
+   no webview state.
+4. The review folder is outside every operator workspace and granted folder,
+   is the root of its own fixed review workspace record, not an ordinary
+   registration, has no container and is never granted to a sandbox, and the
+   model writes only in `scratch/` and never sees `.OMGCode`.
 5. A review is bound to its host record's identifier, never its name. Removing
-   or changing that host closes the review: its turns are stopped and joined,
-   and its folder is deleted once cleanup is observed.
+   or changing that host closes the review: no tool call dispatches after the
+   closing record, and its turns are stopped and joined. Only then is its
+   folder deleted. When that cannot be completed, the review stays closed with
+   its folder left on disk, and the result is `review_removal_incomplete` until
+   a retry deletes it.
 6. Only a self-hosted host that the operator recorded may resolve to a private
    address, and never to a loopback or link-local one.
 7. Posting needs the operator's click, a native confirmation, and an unchanged
