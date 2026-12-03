@@ -360,6 +360,19 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Pull request reviews are defined as a contract only, in `docs/reviews.md`
+  and ADR-0141. A **New Review** button will open a session that reviews one
+  pull request on a registered GitHub, GitHub Enterprise Server, GitLab, Azure
+  DevOps, or Bitbucket host. Core, not the model, will fetch the whole base and
+  head versions of up to 1,000 changed files into an isolated review folder in
+  application storage. The model will read and list them, write only in
+  `scratch/`, fetch other listed files of the head, and draft comments that the
+  operator posts after a native confirmation. Review hosts and review skills
+  get their own pages in the `settings` window, and review sessions a
+  collapsible **Reviews** sidebar section. The security rules gain a **Pull
+  request reviews** section for the implementing changes. Nothing is
+  implemented. Documentation only; no application version is bumped.
+
 - Version 0.88.0 shows on each workspace's page in the `settings` window
   whether the model's Git tools are offered, and on Windows grants the Git
   worker's folder from there (ADR-0139). A **Git worker** line under the
