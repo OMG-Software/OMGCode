@@ -191,7 +191,11 @@ removes its folder and creates no session.
 3. **Changed files.** For each file, in the host's order, until 1,000 files or
    the end of the list: its status, its `old_path` (absent for an added file),
    and its `new_path` (absent for a deleted file). A rename has both, and they
-   differ. Core writes one line per file to `pr/files.txt`.
+   differ. Core also keeps, apart from these, the path fields exactly as the
+   host reported them, because the posting adapters send those: a GitLab
+   `text` position requires both `old_path` and `new_path`, even for an added
+   or deleted file. Core writes one line per file to `pr/files.txt`, numbered
+   from 1 in that order.
 4. **Head tree.** Names and kinds only, up to 100,000 entries.
 5. **Whole files.** The base version of each changed file that has one, read
    at `old_path` from the target repository, and the head version, read at
@@ -211,11 +215,15 @@ removes its folder and creates no session.
    start.
 
 A file's **review path** is its `new_path`, or its `old_path` when the file was
-deleted. The base version is stored under `pr/base/<old_path>`, the head
-version under `pr/head/<new_path>`, and the diff under
-`pr/diff/<review path>.diff`. Drafts name a file by its review path, and the
-posting adapters send both paths wherever the host takes them (GitLab's
-`old_path` and `new_path`, Bitbucket Data Center's `srcPath`).
+deleted. The base version is stored under `pr/base/<old_path>` and the head
+version under `pr/head/<new_path>`; each set comes from one commit's tree,
+where no path is both a file and a folder. The diff is stored by the file's
+number in `pr/files.txt`, as `pr/diff/<number>.diff` with four digits (`0001`
+to `1000`), never by its path: changed files `a` and `a.diff/x` would
+otherwise need `pr/diff/a.diff` to be both a file and a folder. Drafts name a
+file by its review path, and the posting adapters send the host's own path
+fields wherever the host takes them (GitLab's `old_path` and `new_path`,
+Bitbucket Data Center's `srcPath`).
 
 ### Binding a review to its host
 
@@ -260,11 +268,11 @@ privacy checks as checkpoint storage:
   review.json              manifest written by OMGCode
   pr/
     description.md         title and description, untrusted
-    files.txt              changed files: status, old path, new path, outcomes
+    files.txt              changed files: number, status, paths, outcomes
     tree.txt               the head tree, one path per line
     base/<path>            whole file at the base commit
     head/<path>            whole file at the head commit
-    diff/<path>.diff       unified diff, 3 lines of context
+    diff/<number>.diff     unified diff, 3 lines of context
   fetched/<path>           files fetched on demand, at the head commit
   scratch/                 the model's only writable folder
   .OMGCode/                checkpoints of scratch edits, never visible to the model
@@ -382,9 +390,17 @@ listed files are fetched.
 The tool's argument JSON may be up to 32 KiB, the limit the create, edit,
 multi-edit, and Git write tools already have
 ([session storage](session-storage.md)); every other tool keeps 4 KiB. The
-body limit makes any valid call fit: even if every character of an 8 KiB body
-were escaped, including a 4-byte character written as two `\u` escapes, the
-body would take at most 24 KiB of JSON. The result names the draft and its
+limit applies to the JSON as received, not to the decoded body. In the
+shortest form, where each character JSON requires to be escaped takes its
+two-byte escape and only non-ASCII characters may also be written as `\u`
+escapes, an 8 KiB body takes at most 24 KiB of JSON: three bytes for each
+byte of a 2-byte character, or of a 4-byte one written as two `\u` escapes.
+JSON also allows any ASCII character as a six-byte `\u` escape, so a call
+that escapes plain text can exceed 32 KiB with a body under 8 KiB. That call
+is answered with the recoverable `arguments_too_large` result, which names
+the limit
+([ADR-0099](adr/0099-recover-from-rejected-tool-calls-and-raise-write-tool-argument-limits.md)),
+and the turn continues. The result of a valid call names the draft and its
 revision. The tool posts nothing.
 
 ### PR context
@@ -397,9 +413,9 @@ a fixed order, so the same review always gives the same text:
 1. The host kind, repository, PR number, base and head commits, author, state,
    any partial note, and the folder layout.
 2. The title, and the description's first 4 KiB.
-3. One line per changed file, in the host's order, while the message stays
-   within 16 KiB, then one line saying how many more files `pr/files.txt`
-   lists.
+3. One line per changed file, in the host's order, with its number and review
+   path, while the message stays within 16 KiB, then one line saying how many
+   more files `pr/files.txt` lists.
 
 It is recorded once as a `review.context` event, with a `complete` flag that
 says whether every changed file fit. Replay places it before the first user
@@ -472,7 +488,7 @@ then land on a newer diff, and the host may mark it outdated.
 | Kind | Requests | Atomic |
 | --- | --- | --- |
 | GitHub | One `POST pulls/<n>/reviews` with `event: COMMENT`, `commit_id` set to the reviewed head, the summary as `body`, and inline drafts as `comments[]` (`path`, `line`, `side` `LEFT` or `RIGHT`, `start_line`, `start_side`) | Yes |
-| GitLab | One `POST merge_requests/<iid>/discussions` per inline draft, with a `position` built from `diff_refs` (`position_type: text`, `base_sha`, `start_sha`, `head_sha`, `old_path`, `new_path`, and `old_line`, `new_line`, or both); then the summary, if there is one, as `POST merge_requests/<iid>/notes` | No |
+| GitLab | One `POST merge_requests/<iid>/discussions` per inline draft, with a `position` built from `diff_refs` (`position_type: text`, `base_sha`, `start_sha`, `head_sha`), the `old_path` and `new_path` GitLab reported, and `new_line` for an added line, `old_line` for a removed one, or both, from the stored diff, for a context line; then the summary, if there is one, as `POST merge_requests/<iid>/notes` | No |
 | Azure DevOps | One `POST pullRequests/<id>/threads` per draft; inline threads carry `threadContext` and `pullRequestThreadContext` (iteration and `changeTrackingId`) | No |
 | Bitbucket Cloud | One `POST pullrequests/<id>/comments` per draft; inline comments carry `inline` (`path`, `to` or `from`) | No |
 | Bitbucket Data Center | One `POST pull-requests/<id>/comments` per draft; inline comments carry an `anchor` (`diffType: EFFECTIVE`, `path`, `line`, `lineType`, `fileType`) | No |
@@ -624,8 +640,9 @@ confirmed, or are left to the implementing increment:
   base repository serves a fork's head commit (the source repository is used).
 - **GitLab.** Whether the target project serves a fork's head commit (the
   source project is used); a size limit for raw files; the exact scopes for
-  posting (`api` is assumed); whether a discussion's line must lie in a diff
-  hunk.
+  posting (`api` is assumed); what `old_path` the diff list reports for an
+  added file and what `new_path` for a deleted one (the adapter sends the
+  pair as reported); whether a discussion's line must lie in a diff hunk.
 - **Azure DevOps.** The REST base for a legacy `visualstudio.com` URL; which
   inline-thread fields are required besides `changeTrackingId`; whether a line
   must lie in the diff; Azure DevOps Server rate limiting. Microsoft's PAT page
