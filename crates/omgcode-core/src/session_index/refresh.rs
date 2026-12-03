@@ -124,6 +124,8 @@ struct Metadata {
     event_count: i64,
     schema_version: i64,
     incomplete_tail: bool,
+    /// The name of the review skill `session.started` bound, if any.
+    review_skill: Option<String>,
 }
 
 struct TextRow {
@@ -446,6 +448,10 @@ fn build_indexed(inspection: &SessionInspection) -> Option<Indexed> {
         event_count: i64::try_from(inspection.event_count).ok()?,
         schema_version: i64::from(inspection.schema_version),
         incomplete_tail: inspection.incomplete_tail,
+        review_skill: inspection
+            .review_skill
+            .as_ref()
+            .map(|binding| binding.name().as_str().to_owned()),
     };
     let mut rows = Vec::new();
     if !inspection.title.is_empty() {
@@ -644,12 +650,14 @@ fn write_row(connection: &Connection, row: &JournalRow<'_>) -> Result<(), IndexE
              session_id, relative_path, size, modified_ns, state, invalid_code,
              title, title_key, workspace_id, workspace_encoding, workspace_units,
              folder_display, created_ns, updated_ns, archived, active_turn,
-             event_count, schema_version, incomplete_tail, fts_first, fts_last
+             event_count, schema_version, incomplete_tail, fts_first, fts_last,
+             review_skill
          ) VALUES (
              :session_id, :relative_path, :size, :modified_ns, :state, :invalid_code,
              :title, :title_key, :workspace_id, :workspace_encoding, :workspace_units,
              :folder_display, :created_ns, :updated_ns, :archived, :active_turn,
-             :event_count, :schema_version, :incomplete_tail, :fts_first, :fts_last
+             :event_count, :schema_version, :incomplete_tail, :fts_first, :fts_last,
+             :review_skill
          ) ON CONFLICT (session_id) DO UPDATE SET
              relative_path = excluded.relative_path, size = excluded.size,
              modified_ns = excluded.modified_ns, state = excluded.state,
@@ -662,7 +670,8 @@ fn write_row(connection: &Connection, row: &JournalRow<'_>) -> Result<(), IndexE
              active_turn = excluded.active_turn, event_count = excluded.event_count,
              schema_version = excluded.schema_version,
              incomplete_tail = excluded.incomplete_tail,
-             fts_first = excluded.fts_first, fts_last = excluded.fts_last",
+             fts_first = excluded.fts_first, fts_last = excluded.fts_last,
+             review_skill = excluded.review_skill",
         named_params! {
             ":session_id": row.session_id,
             ":relative_path": row.relative_path,
@@ -685,6 +694,7 @@ fn write_row(connection: &Connection, row: &JournalRow<'_>) -> Result<(), IndexE
             ":incomplete_tail": metadata.is_some_and(|m| m.incomplete_tail),
             ":fts_first": first,
             ":fts_last": last,
+            ":review_skill": metadata.and_then(|m| m.review_skill.as_deref()),
         },
     )?;
     Ok(())

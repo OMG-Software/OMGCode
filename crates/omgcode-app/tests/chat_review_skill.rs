@@ -234,6 +234,35 @@ fn given_a_bound_session_when_a_skill_is_selected_then_the_turn_is_refused_befor
 }
 
 #[test]
+fn given_a_bound_session_when_a_malformed_selection_is_sent_then_the_shape_check_refuses_it_first()
+{
+    // Given a bound session. Every entry point checks a selection's shape
+    // before it reads the session, so a bound session gets the same shape
+    // refusal as any other, and nothing is sent or recorded.
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("review", text_only());
+    install(&fixture, SKILL, SkillPurpose::Review);
+    let mut journal = bound_session(&fixture, &workspace);
+    let server = NoCallServer::start();
+    let five: Vec<SkillName> = ["a", "b", "c", "d", "e"].map(skill_name).to_vec();
+    let repeated = [skill_name(SKILL), skill_name(SKILL)];
+
+    for selection in [five.as_slice(), repeated.as_slice()] {
+        let error = turn(
+            &mut journal,
+            &fixture.data,
+            &settings(&server.endpoint),
+            "look",
+            selection,
+        )
+        .expect_err("a malformed selection");
+        assert_eq!(error.code(), "skill_selection_invalid");
+    }
+    server.assert_untouched();
+    assert!(no_turn_started(&close_and_read(journal)));
+}
+
+#[test]
 fn given_a_bound_skill_disabled_or_replaced_when_a_turn_runs_then_it_is_skill_withdrawn() {
     let fixture = Fixture::new();
     let workspace = fixture.workspace("review", text_only());

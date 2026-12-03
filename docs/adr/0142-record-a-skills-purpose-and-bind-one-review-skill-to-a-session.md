@@ -70,8 +70,11 @@ The contract leaves three choices open:
      before anything is recorded.
    - The per-turn recheck ends a running turn the same way when the skill is
      disabled, removed, or replaced.
-   - A non-empty per-turn selection in such a session is refused with
-     `skill_selection_not_offered`.
+   - A per-turn selection in such a session is refused with
+     `skill_selection_not_offered`. The selection's shape is checked first
+     in every session: the desktop, the CLI, and the chat turn check it
+     before they read the session, so a malformed selection gets the usual
+     shape error everywhere.
    - Disabling and enabling the skill again between turns keeps the binding,
      because the identifier and digest are unchanged. Removing and importing it
      again does not, because the identifier is new.
@@ -86,14 +89,19 @@ The contract leaves three choices open:
 
    The **Skills** page lists only general skills. **Review hosts** joins the
    group in increment 3.
+7. **Index and composer.** The derived session index records the bound
+   skill's name (index migration 2). The desktop's `session_skills` reads it
+   there and lists no skill for a bound session, so the composer offers none.
+   Reading the journal instead would fail while a turn holds its lock, and
+   the composer treats a failed read as "offer none" until the session is
+   opened again, which would also hide skills in ordinary sessions. Migration
+   2 drops the cached rows so that every journal is inspected again, which
+   also re-reads a bound journal that an older build had marked `invalid`.
 
 Not yet provided:
 
 - No review session can be created, so the binding is exercised only through
-  core and app tests.
-- The main window does not hide its skill selection for a bound session,
-  because the derived session index does not record the binding. Core refuses
-  the selection instead. Increment 4 adds both.
+  core and app tests. Increment 4 creates them.
 
 ## Alternatives considered
 
@@ -129,6 +137,10 @@ Not yet provided:
   has run a turn with a bound review skill, and no native dialog for the new
   command was observed.
 - The settings window now has 44 commands, and the policy 84.
+- The first open of the session index after the upgrade drops its cached rows
+  and re-inspects every journal, which can take seconds for many sessions.
+  An older build that opens the version 2 index rebuilds it from scratch, as
+  for any index version it does not know.
 
 ## References
 

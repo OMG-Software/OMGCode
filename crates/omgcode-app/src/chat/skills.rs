@@ -58,9 +58,12 @@ pub fn validate_selection(names: &[SkillName]) -> Result<(), AppError> {
 
 /// Load the skills for one turn of the session.
 ///
-/// A session that bound a review skill at creation loads that skill in every
-/// turn and accepts no selection: a selected name refuses the turn with
-/// `skill_selection_not_offered` (ADR-0142). Any other session loads the
+/// The selection's shape is checked first in every session, as the desktop,
+/// the CLI, and [`super::run_chat_turn_with_clients`] already did before the
+/// session was read. A session that bound a review skill at creation then
+/// loads that skill in every turn and accepts no selection: any well-formed,
+/// non-empty selection refuses the turn with `skill_selection_not_offered`
+/// (ADR-0142). Any other session loads the
 /// selected general skills, each registered, effectively enabled for the
 /// workspace, and unchanged on disk; a review skill among them is refused
 /// with `review_skill_not_selectable`. Any failure refuses the whole turn

@@ -57,13 +57,25 @@ CREATE VIRTUAL TABLE entry_text USING fts5(
 );
 ";
 
+/// Version 2 records the name of the review skill a session bound at
+/// creation (ADR-0142). Rows written before it were never inspected for that
+/// field, and a journal that an older build marked `invalid` for having one
+/// would keep that state until it changed, so the cached rows are dropped and
+/// the next refresh inspects every journal again. `entry_text` goes with them,
+/// because each row bounds its own full-text range.
+pub(super) const MIGRATION_2: &str = "
+DELETE FROM entry_text;
+DELETE FROM journal;
+ALTER TABLE journal ADD COLUMN review_skill TEXT;
+";
+
 /// Ordered migrations. Migration `n` is `MIGRATIONS[n - 1]`.
-const MIGRATIONS: [&str; 1] = [MIGRATION_1];
+const MIGRATIONS: [&str; 2] = [MIGRATION_1, MIGRATION_2];
 
 /// The `user_version` after every migration has run.
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const _: () = assert!(
-    MIGRATIONS.len() == 1,
+    MIGRATIONS.len() == 2,
     "update SCHEMA_VERSION with MIGRATIONS"
 );
 
@@ -223,7 +235,7 @@ fn prepare(connection: &mut Connection) -> rusqlite::Result<bool> {
         return Ok(false);
     }
     if user_version < SCHEMA_VERSION {
-        migrate(connection, user_version)?;
+        migrate(connection)?;
     }
     has_expected_tables(connection)
 }
@@ -269,9 +281,17 @@ fn initialize(connection: &mut Connection) -> rusqlite::Result<bool> {
 }
 
 /// Bring an older supported version up to date in one transaction.
-fn migrate(connection: &mut Connection, from: i64) -> rusqlite::Result<()> {
+///
+/// Another process may have migrated the file while this one waited for the
+/// lock, so the version is read again inside the transaction and only the
+/// migrations after it run.
+fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    migrate_in(&transaction, from)?;
+    let (_, current) = read_header(&transaction)?;
+    if current >= SCHEMA_VERSION {
+        return Ok(());
+    }
+    migrate_in(&transaction, current)?;
     transaction.commit()
 }
 

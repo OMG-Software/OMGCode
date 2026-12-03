@@ -116,8 +116,13 @@ permission grants or trusted application extensions.
     review skill with the bound identifier and digest; otherwise the turn
     fails with `skill_withdrawn` before anything is recorded. Disabling and
     enabling it again between turns keeps the binding; removing and adding it
-    again does not. A bound session refuses any per-turn selection with
-    `skill_selection_not_offered`.
+    again does not. A bound session accepts no per-turn selection. The
+    selection's shape is checked first in every session, so a malformed
+    selection gets the same `skill_selection_invalid` or `invalid_request`
+    as anywhere else, and a well-formed one is then refused with
+    `skill_selection_not_offered`. The desktop's `session_skills` lists no
+    skill for a bound session, read from the session index, so the composer
+    offers none.
   - The `settings` window's **Review skills** page, under **Reviews**,
     imports with purpose `review` through its own command, shows only the
     application select (natively confirmed before it enables) and **Remove**,

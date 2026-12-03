@@ -440,10 +440,11 @@ reads the rest through the read tool.
   describes for `chat --skill`. A withdrawn skill ends the turn with
   `skill_withdrawn`. The first version cannot bind another skill to the same
   review.
-- The composer's per-turn skill selection is not offered in a review session.
-  Core already refuses a selection in a bound session with
-  `skill_selection_not_offered`. Hiding the composer's selection waits for
-  increment 4, because the session index does not record the binding.
+- The composer's per-turn skill selection is not offered in a review session:
+  `session_skills` lists none for a bound session, read from the session
+  index, which records the bound skill's name (ADR-0142, implemented). Core
+  refuses a well-formed selection in a bound session with
+  `skill_selection_not_offered`, after the shape checks every session gets.
 
 ### Journal
 

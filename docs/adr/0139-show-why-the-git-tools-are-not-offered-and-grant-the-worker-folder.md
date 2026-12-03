@@ -153,7 +153,10 @@ Extracting over the files of the kept folder does not.
   nothing.
 - On Linux the state is `ready` or `no_program`, and the command is refused as
   `unsupported_platform`.
-- The desktop has 83 commands, 43 of them in `settings`.
+- With this change the desktop has 83 commands, 43 of them in `settings`.
+  Later records change the count; the
+  [desktop interface](../desktop-interface.md#windows-and-commands) has the
+  current one.
 - Core tests make real grants on temporary folders on Windows to check each
   state, including a grant on a folder since replaced at the same path, and
   that a captured folder replaced before its grant is refused. App tests

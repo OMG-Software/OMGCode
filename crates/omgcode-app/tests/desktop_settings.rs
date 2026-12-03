@@ -15,7 +15,8 @@ use omgcode_app::desktop::{
 };
 use omgcode_core::control::{ControlStore, SkillScope, SkillSetting};
 use omgcode_core::policy::Access;
-use omgcode_core::skills::SkillName;
+use omgcode_core::session::SessionJournal;
+use omgcode_core::skills::{SkillName, SkillPurpose};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -37,6 +38,37 @@ fn new_session(service: &DesktopService, workspace: &Workspace) -> Uuid {
 }
 
 /// Import a skill named `name`, optionally enabled for the whole application.
+/// Import a review skill named `name` and enable it for the application
+/// (ADR-0142).
+fn install_review_skill(fixture: &Fixture, name: &str) -> SkillName {
+    let source = fixture
+        .data
+        .parent()
+        .expect("temporary root")
+        .join("skill-source")
+        .join(name);
+    fs::create_dir_all(&source).expect("skill source");
+    fs::write(
+        source.join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: {SKILL_DESCRIPTION}\n---\n{SKILL_BODY}\n"),
+    )
+    .expect("SKILL.md");
+    let parsed = SkillName::new(name).expect("name");
+    let mut control = ControlStore::open(&fixture.data).expect("control store");
+    control
+        .import_skill(&source, SkillPurpose::Review, control.revision())
+        .expect("import review skill");
+    control
+        .set_skill_enablement(
+            &parsed,
+            SkillScope::Application,
+            SkillSetting::Enabled,
+            control.revision(),
+        )
+        .expect("enable review skill");
+    parsed
+}
+
 fn install_skill(fixture: &Fixture, name: &str, enabled: bool) -> SkillName {
     let source = fixture
         .data
@@ -183,6 +215,51 @@ fn the_overview_escapes_hidden_characters_in_recorded_paths() {
 }
 
 #[test]
+fn session_skills_offers_none_in_a_session_that_bound_a_review_skill() {
+    // Given an enabled general skill, and a session that bound an enabled
+    // review skill at creation, as a review's creation will (ADR-0142).
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("project", text_only());
+    let general = install_skill(&fixture, "enabled-skill", true);
+    let review = install_review_skill(&fixture, "pr-review");
+    let bound = {
+        let control = ControlStore::open(&fixture.data).expect("control store");
+        let workspace_id = control
+            .registered_workspace(workspace.id)
+            .expect("registered")
+            .id();
+        let binding = control.review_skill_binding(&review).expect("binding");
+        drop(control);
+        let journal = SessionJournal::create_with_review_skill(
+            &fixture.data,
+            &workspace.path,
+            "owner/repo#1",
+            workspace_id,
+            binding,
+        )
+        .expect("bound session");
+        journal.snapshot().session_id
+    };
+    let service = fixture.service("http://127.0.0.1:1234/v1");
+    let ordinary = new_session(&service, &workspace);
+
+    // When the main window asks what each session offers.
+    let in_bound = service
+        .session_skills(wire(session_request(bound)))
+        .expect("bound session skills");
+    let in_ordinary = service
+        .session_skills(wire(session_request(ordinary)))
+        .expect("ordinary session skills");
+
+    // Then the bound session offers nothing, read from the session index,
+    // while an ordinary session in the same workspace still offers the
+    // general skill.
+    assert!(in_bound.workspace_registered);
+    assert!(in_bound.skills.is_empty());
+    assert_eq!(in_ordinary.skills, [general.as_str()]);
+}
+
+#[test]
 fn session_skills_lists_only_skills_enabled_for_the_sessions_workspace() {
     let fixture = Fixture::new();
     let workspace = fixture.workspace("project", text_only());
@@ -190,36 +267,7 @@ fn session_skills_lists_only_skills_enabled_for_the_sessions_workspace() {
     install_skill(&fixture, "disabled-skill", false);
     // A review skill that the application setting enables is never offered
     // for a turn (ADR-0142).
-    {
-        let source = fixture
-            .data
-            .parent()
-            .expect("temporary root")
-            .join("skill-source")
-            .join("pr-review");
-        fs::create_dir_all(&source).expect("skill source");
-        fs::write(
-            source.join("SKILL.md"),
-            format!("---\nname: pr-review\ndescription: {SKILL_DESCRIPTION}\n---\n{SKILL_BODY}\n"),
-        )
-        .expect("SKILL.md");
-        let mut control = ControlStore::open(&fixture.data).expect("control store");
-        control
-            .import_skill(
-                &source,
-                omgcode_core::skills::SkillPurpose::Review,
-                control.revision(),
-            )
-            .expect("import review skill");
-        control
-            .set_skill_enablement(
-                &SkillName::new("pr-review").expect("name"),
-                SkillScope::Application,
-                SkillSetting::Enabled,
-                control.revision(),
-            )
-            .expect("enable review skill");
-    }
+    install_review_skill(&fixture, "pr-review");
     let service = fixture.service("http://127.0.0.1:1234/v1");
     let session = new_session(&service, &workspace);
 

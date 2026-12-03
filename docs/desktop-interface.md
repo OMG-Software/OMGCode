@@ -344,7 +344,7 @@ their registered identifier, and approvals by identifier.
 | `chat_defaults` | main | Return the endpoint the next turn uses and the saved or built-in chat preferences |
 | `chat_models` | main | List the model ids a session's connection reports, for the composer's model choice; takes the session id |
 | `chat_preferences_save` | main | Save the composer's own chat defaults: compaction threshold, auto-compact, and the send key (ADR-0080) |
-| `session_skills` | main | List the names of the general skills enabled for a session's workspace; review skills are never listed (ADR-0142) |
+| `session_skills` | main | List the names of the general skills enabled for a session's workspace; review skills are never listed, and a session that bound a review skill lists none (ADR-0142) |
 | `session_context_breakdown` | main | Estimate each part of the session's next request and report recorded usage totals; takes the session id and reads the journal without sending or recording anything (ADR-0087, ADR-0121) |
 | `session_context` | main | Report whether a session's workspace is registered and the Git branch it has checked out, for display |
 | `workspace_entries` | main | List the names and kinds in one directory of a session's registered workspace, for the Files tab; takes the session id and relative name components (ADR-0083) |
@@ -1131,9 +1131,14 @@ untouched controls take the returned values.
   untrusted message, and is never journaled. The window shows names only.
   A review skill is never listed, and naming one is refused with
   `review_skill_not_selectable`. A session whose `session.started` binds a
-  review skill loads it in every turn and refuses any selection with
-  `skill_selection_not_offered` (ADR-0142); the composer does not yet hide
-  its menu for such a session, and no desktop control creates one.
+  review skill loads it in every turn and accepts no selection (ADR-0142):
+  `session_skills` lists none for it, read from the session index rather
+  than the journal, so a running turn's lock does not change the answer, and
+  the composer offers none. A well-formed selection sent anyway is refused
+  with `skill_selection_not_offered` after the usual shape checks. An index
+  row that has not inspected the journal yet names no binding, so the list
+  can briefly include general skills, which core still refuses. No desktop
+  control creates a bound session yet.
 - **Endpoint.** `chat_defaults` returns the endpoint the next turn would
   use, and the composer shows it as text, not as an input. A launch argument
   fixes it. A request whose endpoint is not byte for byte the launch endpoint

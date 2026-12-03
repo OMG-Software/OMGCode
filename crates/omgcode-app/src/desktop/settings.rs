@@ -303,22 +303,36 @@ impl DesktopService {
         self.inner.set_settings_scope(None)
     }
 
-    /// The skills the operator may select for one turn in this session: those
-    /// effectively enabled for the session's recorded workspace.
+    /// The skills the operator may select for one turn in this session: the
+    /// general skills effectively enabled for the session's recorded
+    /// workspace.
     ///
     /// A session whose workspace is not registered here, or with no settings
-    /// store, has none.
+    /// store, has none. So does a session that bound a review skill at
+    /// creation, which accepts no selection (ADR-0142). Whether it is bound is
+    /// read from the session index, never from the journal, so the answer
+    /// does not depend on a running turn's lock. An index row that has not
+    /// inspected the journal yet names no binding; core still refuses a
+    /// selection in a bound session with `skill_selection_not_offered`.
     ///
     /// # Errors
     ///
     /// `not_found` for an unknown session, `busy`, `control`, or `internal`.
     pub fn session_skills(&self, request: SessionRequest) -> Result<SessionSkills, DesktopError> {
-        let Some((store, workspace_id)) = self.session_workspace(request)? else {
+        let Some((store, workspace_id, bound)) = self.session_workspace_and_binding(request)?
+        else {
             return Ok(SessionSkills {
                 workspace_registered: false,
                 skills: Vec::new(),
             });
         };
+        if bound {
+            drop(store);
+            return Ok(SessionSkills {
+                workspace_registered: true,
+                skills: Vec::new(),
+            });
+        }
         let skills = store
             .skill_statuses(Some(workspace_id))
             .into_iter()
@@ -534,6 +548,17 @@ impl DesktopService {
         &self,
         request: SessionRequest,
     ) -> Result<Option<(ControlStore, WorkspaceId)>, DesktopError> {
+        Ok(self
+            .session_workspace_and_binding(request)?
+            .map(|(store, workspace_id, _)| (store, workspace_id)))
+    }
+
+    /// As [`Self::session_workspace`], with whether the session index records
+    /// a review skill binding for the session (ADR-0142).
+    fn session_workspace_and_binding(
+        &self,
+        request: SessionRequest,
+    ) -> Result<Option<(ControlStore, WorkspaceId, bool)>, DesktopError> {
         let inner = &self.inner;
         let recorded = inner.with_index(|state| {
             let lookup = |state: &super::state::IndexState| {
@@ -542,15 +567,18 @@ impl DesktopService {
                     .session(request.session_id)
                     .map_err(|error| DesktopError::from_index(&error))
             };
-            if let Some(session) = lookup(state)? {
-                return Ok(session.workspace_id);
-            }
-            state.refresh_bounded(true)?;
-            lookup(state)?
-                .map(|session| session.workspace_id)
-                .ok_or_else(|| DesktopError::not_found("session"))
+            let session = match lookup(state)? {
+                Some(session) => session,
+                None => {
+                    state.refresh_bounded(true)?;
+                    lookup(state)?.ok_or_else(|| DesktopError::not_found("session"))?
+                }
+            };
+            Ok(session
+                .workspace_id
+                .map(|workspace| (workspace, session.review_skill.is_some())))
         })?;
-        let Some(recorded) = recorded else {
+        let Some((recorded, bound)) = recorded else {
             return Ok(None);
         };
         let Some(store) = inner.open_control()? else {
@@ -562,7 +590,7 @@ impl DesktopService {
         else {
             return Ok(None);
         };
-        Ok(Some((store, workspace_id)))
+        Ok(Some((store, workspace_id, bound)))
     }
 }
 

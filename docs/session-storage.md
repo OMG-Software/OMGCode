@@ -70,7 +70,7 @@ The version-1 subset is:
 
 | Event type | Payload in v1 | State rule |
 | --- | --- | --- |
-| `session.started` | `title`, `workspace`, `workspace_id`, `app_version`, optional `review_skill` | First event, sequence 0. `workspace_id` is the stable registry ID for new sessions with configured workspace settings; legacy/unconfigured sessions use a per-session association ID. `app_version` is the package version. `review_skill` (ADR-0142) binds one review skill to the session at creation: exactly `skill_id` (a version 4 UUID), `name`, and `skill_md_sha256` (64 lowercase hex digits). It is omitted when absent, needs schema version 3, and is refused when malformed or when it has another field. Versions without it refuse a journal that has one. The snapshot carries the same `review_skill`. Every turn of such a session loads that skill ([skills](skills.md)). |
+| `session.started` | `title`, `workspace`, `workspace_id`, `app_version` | First event, sequence 0. `workspace_id` is the stable registry ID for new sessions with configured workspace settings; legacy/unconfigured sessions use a per-session association ID. `app_version` is the package version. |
 | `message.recorded` | `role`, `source`, `text` | `user` must pair with `user_cli`; `assistant` must pair with `provider`. The source label is metadata and grants no authority. |
 | `turn.started` | `request_id` | Requires an active, unarchived session with no active turn. |
 | `request.manifest` | `request_id`, `manifest` | Must match the active turn. The manifest has `base_prompt`, `prompt_version`, `prompt_sha256`, `custom_instructions`, `model`, `base_url`, `context_tokens`, and `max_output_tokens`. It is historical metadata, not policy or permission. |
@@ -167,6 +167,18 @@ journal that has it; the schema version did not change. A version-1 or
 version-2 journal refuses the field, so a turn in one loads and sends no project
 instructions. A turn that ends because the workspace no longer allows the read
 records the failure code `project_instructions_withdrawn`.
+
+Since 0.90.0 a version-3 `session.started` may also carry `review_skill`
+(ADR-0142), which binds one review skill to the session when it is created:
+exactly `skill_id` (a version 4 UUID), `name`, and `skill_md_sha256` (64
+lowercase hex digits). It is written only for a session created with a
+binding, so other journals keep their bytes, and 0.89.0 and earlier refuse a
+journal that has it; the schema version did not change. A version-1 or
+version-2 journal refuses the field, as does a malformed binding or one with
+another field. The snapshot and the lock-free inspection carry the same
+`review_skill`, and the session index records its name. Every turn of such a
+session loads that skill and accepts no per-turn selection
+([skills](skills.md)).
 
 Since 0.67.0 a version-3 `request.manifest` may also carry `reasoning_effort`:
 one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`, the
@@ -399,7 +411,8 @@ validates with the same `replay` function as `SessionJournal::open`.
   never modified. A file with no line feed at all is `InvalidJournal`.
   `SessionJournal::open` still rejects an incomplete tail.
 - **Result.** The session and workspace identifiers, the recorded workspace
-  path, title, archive state, active turn, schema version, event count,
+  path, title, archive state, active turn, schema version, the bound review
+  skill if any (ADR-0142), event count,
   `created_at` (from `session.started`), `updated_at` (the last complete
   event), the tail flag, and an ordered entry list. Entry kinds are message,
   turn started, turn completed, turn failed, tool requested, tool completed,
@@ -426,17 +439,24 @@ truth, and the index authorizes nothing.
 - **Storage.** `rusqlite` 0.43.0 with bundled SQLite 3.54.1. A rollback journal
   (no WAL), `foreign_keys=ON`, `trusted_schema=OFF`, `secure_delete=ON`,
   defensive mode, SQL extension loading disabled, and a 2 second busy timeout.
-  `application_id` is `0x4F4D4749` and `user_version` is 1. The file is opened
+  `application_id` is `0x4F4D4749` and `user_version` is 2. The file is opened
   without following links. An index directory or file that is a link or
   reparse point is refused. That check is a `symlink_metadata` call before the
   open; a race between the check and the open is not excluded.
 - **Rebuild.** The index deletes and recreates only its own two files
   (`index.sqlite3` and `index.sqlite3-journal`) when the file is not SQLite or
   is corrupt at open, when `application_id` differs, when `user_version` is not
-  1, or when the header is valid but the tables are missing.
+  1 or 2, or when the header is valid but the tables are missing.
+- **Migration.** A version 1 index is migrated in place, in one immediate
+  transaction that reads the version again first, so a second process that
+  waited does not migrate twice. Migration 2 (0.90.0, ADR-0142) adds the
+  `review_skill` column and drops the cached rows and their text, so the next
+  refresh inspects every journal again. That also re-reads a bound journal
+  that an older build had marked `invalid`.
 - **Content.** One `journal` row per session (path, size, modification time,
   state `ok`, `busy`, or `invalid`, title, workspace, times, archive state,
-  active turn, event count, schema version, tail flag) and an FTS5 table of
+  active turn, event count, schema version, tail flag, and the name of the
+  review skill `session.started` bound, if any) and an FTS5 table of
   searchable text with the `unicode61 remove_diacritics 2` tokenizer. Indexed
   text is the title, user, assistant, and tool messages, and compaction
   summaries. Tool-call arguments, request manifests, custom instructions,
