@@ -63,7 +63,9 @@ Facts that constrain the design:
    host record has an immutable identifier, and a review binds that identifier,
    not the name. Removing a host records the unbinding before deleting its
    token, as provider credentials do. It closes the host's reviews: their
-   turns are stopped and joined, then their folders are deleted.
+   turns are stopped and joined, then their folders are deleted. A folder that
+   cannot be fully deleted is left, closed, and reported until a retry
+   deletes it.
 2. **Core fetches; the model does not.** When the operator starts a review,
    core reads the pull request through the host's REST API. It stores the
    whole base and head versions of up to 1,000 changed files, their diffs, and
@@ -178,7 +180,9 @@ Facts that constrain the design:
   journal that has them. A `review_draft_comment` call can record up to 32 KiB
   of arguments, as create and edit calls already can.
 - A review whose host is removed loses its downloaded files, and with them the
-  model's scratch notes. Its journal stays as a record.
+  model's scratch notes, once its folder is deleted. Until a failed deletion
+  is retried, they stay on disk in the closed review's folder. Its journal
+  stays as a record.
 - The skills registry gains a field, and the control journal gains review
   workspace records. Older versions refuse a control journal that records
   either.

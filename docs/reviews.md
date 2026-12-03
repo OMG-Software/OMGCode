@@ -641,8 +641,10 @@ The **Skills** page lists only general skills.
    model writes only in `scratch/` and never sees `.OMGCode`.
 5. A review is bound to its host record's identifier, never its name. Removing
    or changing that host closes the review: no tool call dispatches after the
-   closing record, its turns are stopped and joined, and its folder is deleted
-   once cleanup is observed.
+   closing record, and its turns are stopped and joined. Only then is its
+   folder deleted. When that cannot be completed, the review stays closed with
+   its folder left on disk, and the result is `review_removal_incomplete` until
+   a retry deletes it.
 6. Only a self-hosted host that the operator recorded may resolve to a private
    address, and never to a loopback or link-local one.
 7. Posting needs the operator's click, a native confirmation, and an unchanged
