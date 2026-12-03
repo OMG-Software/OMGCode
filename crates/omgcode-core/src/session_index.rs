@@ -25,10 +25,11 @@
 //! A database that is not SQLite, is corrupt at open, or carries another
 //! `application_id` or a `user_version` other than 1 or 2 is deleted together
 //! with its `-journal` file, and an empty index is created. Nothing outside
-//! `session-index-v1/` is touched. A file whose header is current but whose
-//! tables lack an expected column is rebuilt the same way. Version 1 is
-//! migrated in place: migration 2 adds the bound review skill's name, keeps
-//! every row, and marks each `invalid` row to be inspected again (ADR-0142).
+//! `session-index-v1/` is touched. A file whose tables do not have exactly
+//! the columns of its version is rebuilt the same way; an older file is
+//! checked before it is migrated. Version 1 is migrated in place: migration 2
+//! adds the bound review skill's name, keeps every row, and marks each
+//! `invalid` row to be inspected again (ADR-0142).
 //!
 //! # What is indexed
 //!

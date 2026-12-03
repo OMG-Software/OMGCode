@@ -543,6 +543,7 @@ fn a_review_skill_refuses_a_workspace_setting_before_any_dialog() {
     }
     assert!(silent.asked().is_empty());
     assert_eq!(current_revision(&fixture.data), now);
+    fixture.revoke_grants().expect("revoke test grants");
 }
 
 #[test]

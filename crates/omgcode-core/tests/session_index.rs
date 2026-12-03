@@ -1221,7 +1221,7 @@ fn a_malformed_review_skill_name_in_the_index_is_refused_as_an_invalid_entry() {
 }
 
 #[test]
-fn a_bound_journal_held_by_a_writer_keeps_its_review_skill_name() {
+fn a_bound_journal_held_by_a_writer_keeps_its_review_skill_name_on_every_platform() {
     // Given an indexed session that bound a review skill.
     let (_temp, root, workspace) = setup();
     let (bound, path) = bound_session(&root, &workspace, "pull-request-review");
@@ -1235,16 +1235,42 @@ fn a_bound_journal_held_by_a_writer_keeps_its_review_skill_name() {
         .expect("append");
     let held = index.refresh(1000).expect("refresh beside writer");
 
-    // Then the busy row still names the binding, which never changes after
+    // Then the row still names the binding, which never changes after
     // creation, so a running turn does not make the session look unbound.
-    assert_eq!(held.busy, 1);
+    // Windows cannot read a held journal, so its row is busy and keeps the
+    // earlier name; Linux reads beside the writer.
+    assert_eq!(held.busy, u64::from(cfg!(windows)));
     let row = index.session(bound).expect("lookup").expect("row");
-    assert_eq!(row.state, IndexedState::Busy);
+    let expected = if cfg!(windows) {
+        IndexedState::Busy
+    } else {
+        IndexedState::Ok
+    };
+    assert_eq!(row.state, expected);
     assert_eq!(
         row.review_skill.as_ref().map(SkillName::as_str),
         Some("pull-request-review")
     );
     drop(writer);
+}
+
+#[test]
+fn a_version_1_index_missing_a_table_is_rebuilt_rather_than_migrated() {
+    // Given a version 1 index that lost its journal table.
+    let (_temp, root, workspace) = setup();
+    let (plain, _) = session(&root, &workspace, "Plain", &["plainword"]);
+    drop(refreshed(&root));
+    raw(&root)
+        .execute_batch("DROP TABLE journal; PRAGMA user_version = 1;")
+        .expect("a damaged version 1 index");
+
+    // When it is opened and refreshed.
+    let mut index = SessionIndex::open(&root).expect("open rebuilds");
+    index.refresh(1000).expect("refresh");
+
+    // Then it was rebuilt, not migrated: the session is listed and found.
+    assert!(index.session(plain).expect("query").is_some());
+    assert_eq!(find(&index, "plainword", ArchiveView::Active).hits.len(), 1);
 }
 
 #[test]

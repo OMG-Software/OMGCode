@@ -235,8 +235,8 @@ fn prepare(connection: &mut Connection) -> rusqlite::Result<bool> {
     if application_id != APPLICATION_ID || !(1..=SCHEMA_VERSION).contains(&user_version) {
         return Ok(false);
     }
-    if user_version < SCHEMA_VERSION {
-        migrate(connection)?;
+    if user_version < SCHEMA_VERSION && !migrate(connection)? {
+        return Ok(false);
     }
     has_expected_tables(connection)
 }
@@ -282,17 +282,27 @@ const JOURNAL_COLUMNS: [&str; 22] = [
 /// The visible `entry_text` columns, in order.
 const ENTRY_TEXT_COLUMNS: [&str; 4] = ["text", "session_id", "seq", "role"];
 
+/// How many of the leading `JOURNAL_COLUMNS` the table has at `version`.
+const fn journal_columns_at(version: i64) -> usize {
+    if version >= 2 { 22 } else { 21 }
+}
+
 /// Whether both tables exist with exactly the columns that the queries use. A
 /// file whose header is current but whose tables are not is rebuilt, because
 /// every later statement would fail on it.
 fn has_expected_tables(connection: &Connection) -> rusqlite::Result<bool> {
+    has_tables_at(connection, SCHEMA_VERSION)
+}
+
+/// Whether both tables exist with exactly the columns of `version`.
+fn has_tables_at(connection: &Connection, version: i64) -> rusqlite::Result<bool> {
     let tables: i64 = connection.query_row(
         "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('journal', 'entry_text')",
         [],
         |row| row.get(0),
     )?;
     Ok(tables == 2
-        && column_names(connection, "journal")? == JOURNAL_COLUMNS
+        && column_names(connection, "journal")? == JOURNAL_COLUMNS[..journal_columns_at(version)]
         && column_names(connection, "entry_text")? == ENTRY_TEXT_COLUMNS)
 }
 
@@ -326,16 +336,22 @@ fn initialize(connection: &mut Connection) -> rusqlite::Result<bool> {
 /// Bring an older supported version up to date in one transaction.
 ///
 /// Another process may have migrated the file while this one waited for the
-/// lock, so the version is read again inside the transaction and only the
-/// migrations after it run.
-fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
+/// lock, so the version is read again inside the transaction, its tables are
+/// checked against that version, and only the migrations after it run.
+/// Returns `false` when the tables are not that version's, so the caller
+/// rebuilds the file instead of failing the migration on every open.
+fn migrate(connection: &mut Connection) -> rusqlite::Result<bool> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let (_, current) = read_header(&transaction)?;
     if current >= SCHEMA_VERSION {
-        return Ok(());
+        return Ok(true);
+    }
+    if !has_tables_at(&transaction, current)? {
+        return Ok(false);
     }
     migrate_in(&transaction, current)?;
-    transaction.commit()
+    transaction.commit()?;
+    Ok(true)
 }
 
 /// Run every migration after version `from` and record the new version.

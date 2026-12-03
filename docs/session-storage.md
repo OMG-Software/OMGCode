@@ -447,7 +447,9 @@ truth, and the index authorizes nothing.
   (`index.sqlite3` and `index.sqlite3-journal`) when the file is not SQLite or
   is corrupt at open, when `application_id` differs, when `user_version` is not
   1 or 2, or when the header is valid but a table or an expected column
-  is missing.
+  is missing. An older file is checked against its own version's tables
+  inside the migration's transaction, so a damaged one is rebuilt rather
+  than failing its migration on every open.
 - **Migration.** A version 1 index is migrated in place, in one immediate
   transaction that reads the version again first, so a second process that
   waited does not migrate twice. Migration 2 (0.90.0, ADR-0142) adds the
