@@ -73,8 +73,10 @@ Rules:
   than one call and cannot bind the exact request.
 - **A separate approvals journal.** Deferred: the control journal already
   provides durable single-writer authorization state with a settings
-  revision, and approvals preserve that revision. (Adopted later by ADR-0140,
-  because the retained records filled the control journal.)
+  revision, and approvals preserve that revision. (Adopted later by ADR-0140:
+  the 256-record cap refused new approval requests once reached, even while
+  the settings log had room, and sharing that log reduced the room left for
+  settings changes.)
 - **Automatic approval after a timeout.** Rejected: silence is not consent.
 
 ## Consequences
