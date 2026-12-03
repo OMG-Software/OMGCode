@@ -1,0 +1,756 @@
+# Pull request reviews
+
+This document defines review sessions. A review session reviews one pull
+request on a registered review host. It reads the change's whole files in an
+isolated review folder, follows one review skill, and drafts comments that the
+operator posts.
+[ADR-0141](adr/0141-review-pull-requests-from-registered-hosts-in-an-isolated-review-folder.md)
+records the decision and the rejected alternatives.
+
+**Nothing in this document is implemented.** It is the contract for the
+increments listed under [Delivery](#delivery). Each increment updates this
+document, the owning guides, and the changelog, and records an ADR for the
+choices this contract leaves open. The term *pull request* (PR) also covers a
+GitLab merge request.
+
+## Summary
+
+- **New Review**, beside **New session** in the `main` window, opens a dialog
+  for the provider, model, effort, PR URL, and one review skill.
+- OMGCode, not the model, reads the PR through the host's REST API with a
+  token the operator stored for that host. It stores the whole base and head
+  versions of up to 1,000 changed files, their diffs, and a names-only listing
+  of the head tree in a review folder in application storage.
+- The model can read and list that folder, write only in its `scratch/`
+  folder, fetch another file of the head tree, and draft comments. It cannot
+  build, run, use Git, fetch any other address, approve, request changes, or
+  post.
+- The operator edits the drafts and posts them after a native confirmation.
+- Review sessions are listed in a collapsible **Reviews** section of the
+  session sidebar. Review hosts and review skills have their own pages in the
+  `settings` window.
+
+## Review hosts
+
+A review host is an operator-recorded connection to one code host: a name, a
+kind, its endpoint, and one token in protected OS storage.
+
+### Kinds
+
+| Kind | Web origin | REST base | Token sent as |
+| --- | --- | --- | --- |
+| `github` | `https://github.com` | `https://api.github.com` | `Authorization: Bearer` |
+| `github_enterprise` | Operator base URL | `<base>/api/v3` | `Authorization: Bearer` |
+| `gitlab` | `https://gitlab.com` | `https://gitlab.com/api/v4` | `PRIVATE-TOKEN` |
+| `gitlab_self_managed` | Operator base URL, with any relative URL root | `<base>/api/v4` | `PRIVATE-TOKEN` |
+| `azure_devops` | `https://dev.azure.com/<organization>`, and the legacy `https://<organization>.visualstudio.com` | `https://dev.azure.com/<organization>`, `api-version=7.1` | `Authorization: Basic` with an empty user name |
+| `azure_devops_server` | Operator base URL up to and including the collection | `<base>`, `api-version=7.1` | `Authorization: Basic` with an empty user name |
+| `bitbucket_cloud` | `https://bitbucket.org` | `https://api.bitbucket.org/2.0` | `Authorization: Bearer` |
+| `bitbucket_data_center` | Operator base URL, with any context path | `<base>/rest/api/1.0` | `Authorization: Bearer` |
+
+An `azure_devops` host records its organization, because organization-scoped
+personal access tokens replace the retired global ones. An
+`azure_devops_server` host needs Azure DevOps Server 2022.1 or later, the
+first release that serves `api-version=7.1`; on that server IIS Basic
+authentication must stay disabled, or a personal access token is refused.
+
+### Tokens
+
+The credentials below are those each host's documentation recommended when it
+was read on 2026-12-03. The `settings` window shows them as guidance. OMGCode
+cannot check a token's scopes before it uses them.
+
+| Kind | Credential | To read | To post |
+| --- | --- | --- | --- |
+| `github`, `github_enterprise` | Fine-grained personal access token; a classic `repo` token where a server does not support fine-grained tokens | Pull requests: read; Contents: read | Pull requests: write |
+| `gitlab`, `gitlab_self_managed` | Personal, project, or group access token | `read_api` | `api` |
+| `azure_devops`, `azure_devops_server` | Organization-scoped personal access token | Code (read), `vso.code` | PR threads, `vso.threads_full` |
+| `bitbucket_cloud` | API token with scopes; Atlassian announced that app passwords would be permanently disabled on 2026-06-09 | `read:pullrequest:bitbucket`, `read:repository:bitbucket` | `write:pullrequest:bitbucket` (unconfirmed) |
+| `bitbucket_data_center` | HTTP access token | Repository read | Repository read |
+
+A token that can read but not post still reviews; **Post** then fails with
+`review_host_forbidden`.
+
+- One token per host. The `settings` window takes it once in a write-only
+  field; the trusted CLI reads it from standard input. It is kept in protected
+  OS storage (DPAPI on Windows, the Secret Service on Linux) and bound to the
+  host record.
+- The token crosses the `settings` webview once, as a hosted connection's API
+  key does ([desktop interface](desktop-interface.md)): it is in that
+  webview's memory while it is typed and in one IPC message, the field is
+  emptied when the button is pressed, and the window keeps it in no state
+  object, storage, log, or message. It never enters model context, a journal,
+  process arguments, logs, or error text. An adapter loads it only through core's
+  checked load, as the [security rules](security-coding-rules.md#git-and-credentials)
+  require for every stored credential.
+- The token is sent only to the host's REST origin. A request to any other
+  origin never carries it.
+- A token that cannot be read stops the operation. There is no fallback to
+  another token or to no token, and a host without a token cannot be used.
+
+### Registration
+
+- **Trusted CLI.** `omgcode review-host add <name> --kind <kind>
+  [--base-url <url>] [--organization <organization>] --revision <n>` reads the
+  token from standard input. `review-host list` prints the hosts without
+  tokens. `review-host remove <name> --revision <n>` removes the record and
+  its token.
+- **`settings` window.** **Reviews → Review hosts** has **Add host…**. Rust
+  shows a native confirmation that names the kind, the REST origin, and that
+  the token will be sent there and PR files downloaded from there. **Remove…**
+  is confirmed natively too, and its confirmation names how many reviews it
+  closes.
+- **Identity.** Each host record gets an immutable identifier when it is
+  added. A review binds that identifier, not the name (see
+  [the review's binding](#binding-a-review-to-its-host)). A name is 1 to 32
+  characters of `[a-z0-9-]`, starting with a letter or digit, and can be
+  reused after a removal; the new record gets a new identifier. At most 16
+  hosts exist. Two hosts cannot share a kind and endpoint (and organization).
+- **Adding** follows the provider credentials' order
+  ([provider authentication](provider-authentication.md)): the token is stored
+  in the native store first, then one control-journal record adds the host and
+  its binding. A write whose outcome is uncertain keeps the stored item and
+  reports `credential_binding_uncertain`, so a binding never names an item
+  OMGCode deleted.
+- **Removing** follows `provider-profile-remove`. One control-journal record
+  removes the host and ends its binding; it also closes every review bound to
+  the host ([closing a review](#closing-a-review)). Only then is the native
+  item deleted. An item that cannot be deleted is reported with
+  `credential_orphaned` and its identifier, and stays inert: no record names
+  it, so nothing sends it.
+- A recorded endpoint is never edited. Replacing it means removing the host,
+  which removes its token and closes its reviews, and adding it again.
+- A self-hosted base URL passes one core rule, both when it is recorded and
+  when it is used: the `https` scheme; a DNS name with at least two labels,
+  not an IP literal, `localhost`, or a `.local` name; an optional port; an
+  optional path prefix of portable segments; no user information, query, or
+  fragment; no trailing slash.
+
+### Network policy
+
+- **HTTPS only.** Certificate validation is never disabled. The existing
+  `reqwest` client is built with `native-tls`, which uses the platform's trust
+  store, so a server whose certificate chains to an organization's own CA
+  installed there is accepted.
+- **Addresses.** For the cloud kinds every resolved address must be global
+  unicast, as for web fetch
+  ([ADR-0098](adr/0098-add-a-model-web-fetch-tool-behind-a-host-allowlist.md)).
+  A self-hosted host was recorded by the operator, so its addresses may also be
+  private (RFC 1918, IPv6 unique local, and `100.64.0.0/10`). Loopback,
+  link-local (including `169.254.169.254`), unspecified, multicast, broadcast,
+  documentation, and benchmarking addresses are always refused. The connection
+  is pinned to the checked addresses.
+- **Redirects.** A redirect to another origin is never followed and fails the
+  request with `review_host_redirect`. A redirect within the REST origin is
+  followed at most twice, because Bitbucket Cloud's PR diffstat answers with
+  one. The token therefore reaches no other origin.
+- **Methods.** Fetching uses `GET` only. Posting uses only the requests listed
+  under [Posting](#posting). No request deletes, approves, votes, merges, or
+  changes a PR's state.
+- **Bounds.** A JSON response is at most 8 MiB. A file download stops after
+  1 MiB and one byte. Connecting times out after 10 seconds and a request after
+  60 seconds.
+- **Pacing.** A review keeps at most 4 requests in flight. Adapters honour
+  `Retry-After` and the hosts' rate-limit headers, keep GitLab raw-file
+  requests below 250 a minute per project (GitLab.com documents 300, and a
+  self-managed instance sets its own), and
+  retry one request at most 5 times before failing it with
+  `review_host_rate_limited`.
+
+## PR URL
+
+The operator types the URL in the **New Review** dialog. A URL found in PR
+text, a skill, or model output is never opened. Core matches the URL against
+the registered hosts' web origins (scheme, host, port, and path prefix), then
+parses the rest by the kind's form. Parsing sends no request.
+
+| Kind | Accepted form after the web origin |
+| --- | --- |
+| `github`, `github_enterprise` | `/<owner>/<repo>/pull/<number>` |
+| `gitlab`, `gitlab_self_managed` | `/<group>[/<subgroup>…]/<project>/-/merge_requests/<iid>` |
+| `azure_devops` | `/<project>/_git/<repo>/pullrequest/<id>` on either web origin |
+| `azure_devops_server` | `/<project>/_git/<repo>/pullrequest/<id>` |
+| `bitbucket_cloud` | `/<workspace>/<repo>/pull-requests/<id>` |
+| `bitbucket_data_center` | `/projects/<KEY>/repos/<slug>/pull-requests/<id>` or `/users/<user>/repos/<slug>/pull-requests/<id>` |
+
+One trailing view segment (`files`, `commits`, `diffs`, `overview`, or `diff`)
+and a fragment are ignored. Any other URL is refused with
+`review_url_unrecognised`. No host documents its web URL grammar: these forms
+come from observed URLs, and each must be checked against a real PR before its
+adapter merges.
+
+## Fetching a review
+
+Core fetches a review when the operator starts it, before the first turn. The
+dialog shows progress and can cancel. A fetch that fails or is cancelled
+removes its folder and creates no session.
+
+1. **PR metadata.** Title, description, author, state, the target repository,
+   the source repository (a fork when it differs), and the head commit.
+2. **Base commit.** The commit the host's own PR diff compares the head with,
+   normally the merge base: GitLab's `diff_refs.base_sha`, Azure DevOps
+   iteration changes compared with the merge base (`$compareTo=0`), and the
+   Bitbucket Data Center merge-base resource. The GitHub and Bitbucket Cloud
+   adapters choose theirs in their own ADR.
+3. **Changed files.** For each file, in the host's order, until 1,000 files or
+   the end of the list: its status, its `old_path` (absent for an added file),
+   and its `new_path` (absent for a deleted file). A rename has both, and they
+   differ. Core also keeps, apart from these, the path fields exactly as the
+   host reported them, because the posting adapters send those: a GitLab
+   `text` position requires both `old_path` and `new_path`, even for an added
+   or deleted file. Core writes one line per file to `pr/files.txt`, numbered
+   from 1 in that order.
+4. **Head tree.** Names and kinds only, up to 100,000 entries.
+5. **Whole files.** The base version of each changed file that has one, read
+   at `old_path` from the target repository, and the head version, read at
+   `new_path` from the source repository, each at its recorded commit:
+
+   | Kind | Request |
+   | --- | --- |
+   | GitHub | `git/blobs/<blob sha>` with `application/vnd.github.raw+json`, the blob found in the commit's tree; not the contents API, which may redirect |
+   | GitLab | `repository/files/<path>/raw?ref=<commit>` |
+   | Azure DevOps | `items?path=<path>&versionDescriptor.version=<commit>&versionDescriptor.versionType=commit&download=true` |
+   | Bitbucket Cloud | `src/<commit>/<path>` |
+   | Bitbucket Data Center | `raw/<path>?at=<commit>` |
+
+6. **Diffs.** Core computes a unified diff with 3 lines of context for each
+   changed file, in process, from the stored versions.
+7. **Manifest.** `review.json` is written last. A review without it cannot
+   start.
+
+A file's **review path** is its `new_path`, or its `old_path` when the file was
+deleted. The base version is stored under `pr/base/<old_path>` and the head
+version under `pr/head/<new_path>`; each set comes from one commit's tree,
+where no path is both a file and a folder. The diff is stored by the file's
+number in `pr/files.txt`, as `pr/diff/<number>.diff` with four digits (`0001`
+to `1000`), never by its path: changed files `a` and `a.diff/x` would
+otherwise need `pr/diff/a.diff` to be both a file and a folder. Drafts name a
+file by its review path, and the posting adapters send the host's own path
+fields wherever the host takes them (GitLab's `old_path` and `new_path`,
+Bitbucket Data Center's `srcPath`).
+
+### Binding a review to its host
+
+`review.json` and the `review.started` event record the host record's
+identifier, its REST origin, the repository identity (target and source), and
+the PR number. Every on-demand fetch and every post first requires that a
+host record with that identifier still exists and that its REST origin is
+unchanged. Otherwise nothing is sent and the result is `review_host_changed`.
+A name is never resolved again, so a host removed and added again under the
+same name cannot receive another review's drafts or requests.
+
+Each file version has one outcome:
+
+| Outcome | Meaning |
+| --- | --- |
+| `stored` | Written under `pr/base/` or `pr/head/` |
+| `too_large` | Over 1 MiB |
+| `binary` | A NUL byte in the first 8 KiB, or the host marks it binary |
+| `unportable_path` | The path cannot be stored safely (see [Review folder](#review-folder)) |
+| `link` | A symbolic link; its target is recorded, nothing is stored |
+| `submodule` | A submodule entry; its commit is recorded |
+| `lfs` | A Git LFS object that the host would serve from another origin |
+| `budget_exhausted` | The review's byte or request budget ran out |
+| `fetch_failed` | The host refused or failed; the code is recorded |
+
+**More than 1,000 changed files.** The review keeps the first 1,000 in the
+host's order and is marked partial. The manifest records the total when the
+host reports one. The session header, the **Drafts** tab, and the **Post**
+confirmation say "Partial: N of M changed files". A host's own cap can make a
+review partial sooner (GitLab's default is 1,000 diff files).
+
+**Content left out.** A changed file whose status calls for a base or head
+version that was not `stored`, for any outcome in the table above, has no
+stored diff either. The review is then marked incomplete, and the manifest
+counts those files by outcome. The session header, the **Drafts** tab, and
+the **Post** confirmation say "Incomplete: K changed files without stored
+content" with the counts by outcome. `pr/files.txt` gives each file's
+outcomes. A review can be both partial and incomplete, and each surface shows
+both notes.
+
+A review is fixed to the head commit it fetched. When the PR moves, the
+operator starts a new review.
+
+## Review folder
+
+Each review has a folder under the private data root, which must pass the same
+privacy checks as checkpoint storage:
+
+```text
+<data_root>/reviews-v1/<review_id>/
+  review.json              manifest written by OMGCode
+  pr/
+    description.md         title and description, untrusted
+    files.txt              changed files: number, status, paths, outcomes
+    tree.txt               the head tree, one path per line
+    base/<path>            whole file at the base commit
+    head/<path>            whole file at the head commit
+    diff/<number>.diff     unified diff, 3 lines of context
+  fetched/<path>           files fetched on demand, at the head commit
+  scratch/                 the model's only writable folder
+  .OMGCode/                checkpoints of scratch edits, never visible to the model
+```
+
+- The folder lies outside every workspace the operator registers and every
+  folder the operator grants: core refuses to register a workspace or grant a
+  folder that contains a review folder or lies inside one. It is itself the
+  root of one application-owned review workspace, whose fixed rules
+  ([The review workspace](#the-review-workspace)) decide what reaches it. It
+  is never granted to a sandbox, and nothing runs in it.
+- Repository paths are untrusted. A path is stored only when every component
+  passes the file broker's portable-name rule, none is `.git`, `.OMGCode`, or
+  a Windows device name, and it does not collide, ignoring case, with a path
+  already stored for the same version. Otherwise its outcome is
+  `unportable_path`. Files are written through the broker's anchored exclusive
+  create, never by joining text onto a host path.
+- Only core writes `review.json`, `pr/`, and `fetched/`. The model's write
+  tools reach only `scratch/`; core enforces that as a path limit, not only as
+  a preference.
+- `.OMGCode` keeps the checkpoints of scratch edits. The file broker refuses
+  it as a path at any depth and a listing shows it as blocked
+  ([file access](file-access.md)), so the model can neither read nor list it.
+
+### Closing a review
+
+A review closes when the operator chooses **Remove review…** (after a native
+confirmation), when its host is removed, or when its bound host record no
+longer matches. Closing follows the security rule for narrowed access: block
+new work, stop work that holds the access, and observe cleanup before
+reporting success.
+
+1. Core records the closing in the control journal, in the same record that
+   removes the host when that is the cause. That record also ends the review
+   workspace record (see [The review workspace](#the-review-workspace)).
+   Starting a turn or a post, and dispatching any tool call of a review
+   session (read, list, the file-write tools, `review_fetch_file`, and
+   `review_draft_comment`), first checks that the review workspace record is
+   active, under the same lock that writes the closing record. Once that
+   record is written, nothing starts or dispatches. That includes the next
+   call of a turn that began before the closing. Such a call is refused with
+   `review_closed`, recorded as refused, and ends its turn. The **Files** and
+   **Context** tabs show nothing from the folder, and **Post review…** is
+   withdrawn. The session journal gains `review.closed` once its turn has
+   ended.
+2. A running turn is cancelled, which also ends a fetch it started, and core
+   waits for it to end. A tool call dispatched before the closing record
+   finishes first, because read, list, and file-write calls cannot be
+   interrupted. Closing never reports success before the turn has ended. A
+   running post is not cancelled, because a cancelled
+   request could leave its outcome unknown; **Remove review…** refuses with
+   `post_running`, and removing the host waits for the post to finish.
+3. After cleanup is observed, core deletes the folder. When cleanup is not
+   observed within 60 seconds, or the folder cannot be fully deleted, the
+   review stays closed, the folder is left, and the result is
+   `review_removal_incomplete`, which the operator can retry.
+
+The session journal stays, like any session's history, and can be archived. It
+is a record: a closed review runs no turn, and its drafts cannot be posted.
+
+| Budget | Limit |
+| --- | --- |
+| Changed files | 1,000 |
+| One file version | 1 MiB |
+| `pr/` in total | 128 MiB |
+| Head tree | 100,000 entries |
+| Requests for one fetch | 6,000 |
+| On-demand fetches | 500 calls and 64 MiB |
+
+## Review sessions
+
+### The review workspace
+
+Every session records a workspace in `session.started`
+([session storage](session-storage.md)). A review folder cannot be an ordinary
+registration. A registered workspace must lie beneath the development root,
+which must not overlap application storage
+([workspace settings](workspace-permissions.md)). On Windows, registering one
+also grants its container read-write on the folder, and no grant may overlap
+application storage ([execution](execution.md)). Each review therefore gets a
+**review workspace record** of its own kind in the control journal, created by
+core when the review starts and ended by the record that closes it.
+
+It keeps these rules of a registration:
+
+- a random UUIDv4, which `session.started` records;
+- the folder's canonical path and identity (volume, file ID, and creation
+  time), checked again at every binding;
+- the file broker's anchored access, scoped to the folder;
+- the model action journal;
+- checkpoints in the folder's own `.OMGCode`.
+
+It differs in these ways:
+
+- **Creation.** Only core creates it. `workspace register` and the `settings`
+  window cannot.
+- **Root.** A binding checks membership in `<data_root>/reviews-v1/`, not in
+  the development root.
+- **Containers.** It has no container. No grant is recorded for it, because
+  nothing runs in it and no sandbox reaches it.
+- **Preferences.** Its preferences are the fixed values below, not saved
+  settings.
+- **Operator workspaces.** It shares no grant, profile, folder, or setting
+  with an operator workspace.
+
+Its fixed rules:
+
+- **Fixed preferences.** `model_tools` on; `read` at `allow`; `write` at
+  `allow`, with every file-write tool limited to `scratch/`; `execute`, `git`,
+  `web_fetch`, `host_services`, and task networking at `deny`. No granted
+  folders, toolchain profiles, container grants, web hosts, or workspace
+  instructions.
+- **Not configurable.** Every settings command that names a review workspace
+  is refused with `review_workspace_fixed`. It is not listed on the workspace
+  pages or in the **New session** dialog.
+- **Instructions.** Global custom instructions apply as in any session.
+  Project instructions are never loaded: the folder root has no `AGENTS.md`,
+  and the PR's own `AGENTS.md` under `pr/head/` is untrusted PR content.
+
+### Tools
+
+A review session offers 10 tools, within the limit of 12 tool definitions:
+
+| Tool | Reaches | Approval |
+| --- | --- | --- |
+| Read, list | The review folder, except `.OMGCode` | None |
+| Create, edit, multi-edit, rename, delete, directory | `scratch/` only | None |
+| `review_fetch_file` | One path listed in `pr/tree.txt` | None |
+| `review_draft_comment` | The review's drafts | None |
+
+The command, web fetch, and Git read and write tools are not offered.
+
+**`review_fetch_file`** takes `{"path": "<path>"}`. The path must equal a file
+line of `pr/tree.txt`; otherwise the recoverable result is `path_not_in_tree`.
+Core downloads the whole file at the head commit from the source repository
+into `fetched/<path>`, with the same outcomes as a fetch, and answers as the
+read tool would. A review allows 500 calls and 64 MiB; after that the result is
+`review_fetch_limit`. A host record that no longer matches the review's
+binding gives `review_host_changed`, and an unreadable token
+`review_host_unavailable`. Because the path must already be listed, the model
+cannot put text of its choosing into a request URL. The host still sees which
+listed files are fetched.
+
+**`review_draft_comment`** takes an `operation` of `add`, `replace`, or
+`delete`, a `draft_id` for the last two, and for `add` and `replace`:
+
+- `kind`: `summary` or `inline`. A review has at most one summary and 100
+  drafts.
+- For `inline`: `path` (a changed file's review path), `side` (`head` or
+  `base`), `line`, and an optional `start_line` in the same hunk. A `head` line
+  is numbered in the head version, at `new_path`, and a `base` line in the
+  base version, at `old_path`. Every line must be one that the file's stored
+  diff shows: added or context lines on `head`, removed lines on `base`.
+  Otherwise the recoverable result is `line_not_in_diff`. Requiring a diff
+  line on every host is deliberately narrower than some hosts need.
+- `body`: 1 byte to 8 KiB of UTF-8, with no control character other than tab
+  and line feed.
+
+The tool's argument JSON may be up to 32 KiB, the limit the create, edit,
+multi-edit, and Git write tools already have
+([session storage](session-storage.md)); every other tool keeps 4 KiB. The
+limit applies to the JSON as received, not to the decoded body. In the
+shortest form, where each character JSON requires to be escaped takes its
+two-byte escape and only non-ASCII characters may also be written as `\u`
+escapes, an 8 KiB body takes at most 24 KiB of JSON: three bytes for each
+byte of a 2-byte character, or of a 4-byte one written as two `\u` escapes.
+JSON also allows any ASCII character as a six-byte `\u` escape, so a call
+that escapes plain text can exceed 32 KiB with a body under 8 KiB. That call
+is answered with the recoverable `arguments_too_large` result, which names
+the limit
+([ADR-0099](adr/0099-recover-from-rejected-tool-calls-and-raise-write-tool-argument-limits.md)),
+and the turn continues. The result of a valid call names the draft and its
+revision. The tool posts nothing.
+
+### PR context
+
+At the first turn core adds one labelled untrusted message, built from
+`review.json`, of at most 16 KiB, the bound the journal already sets for a
+recorded tool message ([session storage](session-storage.md)). It is built in
+a fixed order, so the same review always gives the same text:
+
+1. The host kind, repository, PR number, base and head commits, author, state,
+   any partial or incomplete note, and the folder layout.
+2. The title, and the description's first 4 KiB.
+3. One line per changed file, in the host's order, with its number and review
+   path, while the message stays within 16 KiB, then one line saying how many
+   more files `pr/files.txt` lists.
+
+It is recorded once as a `review.context` event, with a `complete` flag that
+says whether every changed file fit. Replay places it before the first user
+message as the same labelled untrusted text, and compaction keeps it as
+untrusted evidence ([context management](context-management.md)). The model
+reads the rest through the read tool.
+
+### Review skill
+
+- The skill chosen in the dialog is bound when the review is created:
+  `review.started` records its identifier, name, and `SKILL.md` digest.
+- Each turn loads it as a labelled untrusted message that is never journaled
+  and rechecks it, as [skills](skills.md#implemented-subset-phase-f1)
+  describes for `chat --skill`. A withdrawn skill ends the turn with
+  `skill_withdrawn`. The first version cannot bind another skill to the same
+  review.
+- The composer's per-turn skill selection is not offered in a review session.
+
+### Journal
+
+These session events are added. Session schema version 3 is unchanged; older
+versions refuse a journal that has them.
+
+| Event | Records |
+| --- | --- |
+| `review.started` | Review identifier; the host record's identifier, name, kind, and REST origin; the target and source repositories; the PR number; base and head commits; the skill binding; the counts, the partial flag, and the incomplete counts by outcome; and the manifest's SHA-256 |
+| `review.context` | The PR context text (at most 16 KiB), its SHA-256, and the `complete` flag |
+| `review.draft_set` | Draft identifier and revision, author (`model` or `operator`), kind, path, side, lines, and body |
+| `review.draft_deleted` | Draft identifier, revision, and author |
+| `review.post_started` | The drafts revision posted and the head commit checked |
+| `review.post_result` | Per draft: `posted` with the host's comment identifier, `failed` with a code, or `uncertain` |
+| `review.closed` | Why the review closed (`removed`, `host_removed`, or `host_changed`) and whether its folder was deleted |
+
+The model action journal records each review-session call with the review
+identifier, and `actions list --review <review_id>` lists them. Every such call
+follows untrusted PR content.
+
+## Drafts and posting
+
+### Drafts tab
+
+A review session's right-hand panel adds a **Drafts** tab. It lists the
+summary, then inline drafts by path and line, with the author. Bodies render
+through the inert Markdown subset of
+[ADR-0067](adr/0067-render-recorded-replies-as-inert-markdown.md). The operator
+can edit or delete any draft; an edit is saved as a new revision with the
+author `operator`.
+
+### Posting
+
+**Post review…** sends the review identifier and the drafts revision on
+screen, never bodies, URLs, or tokens. Then:
+
+1. Core checks the review's host binding, then reads the PR's head commit
+   again. If it moved, nothing is posted and the result is `pr_head_moved`.
+2. Rust shows a native confirmation that names the host, repository, PR
+   number, head commit (12 hexadecimal characters), the numbers of inline and
+   summary comments, and any partial or incomplete note. It says the comments
+   are posted as
+   the account that owns the token and that OMGCode cannot remove them.
+3. After the confirmation, immediately before the first posting request, core
+   checks the binding, the drafts revision, and the head commit again. A
+   changed draft fails the post with `drafts_changed`, and a moved head with
+   `pr_head_moved`; either way nothing is sent.
+4. Core posts the drafts recorded at that revision.
+
+A commit pushed after the last check is not detected. GitHub's `commit_id`
+keeps that review on the reviewed commit; on the other hosts a comment can
+then land on a newer diff, and the host may mark it outdated.
+
+| Kind | Requests | Atomic |
+| --- | --- | --- |
+| GitHub | One `POST pulls/<n>/reviews` with `event: COMMENT`, `commit_id` set to the reviewed head, the summary as `body`, and inline drafts as `comments[]` (`path`, `line`, `side` `LEFT` or `RIGHT`, `start_line`, `start_side`) | Yes |
+| GitLab | One `POST merge_requests/<iid>/discussions` per inline draft, with a `position` built from `diff_refs` (`position_type: text`, `base_sha`, `start_sha`, `head_sha`), the `old_path` and `new_path` GitLab reported, and `new_line` for an added line, `old_line` for a removed one, or both, from the stored diff, for a context line; then the summary, if there is one, as `POST merge_requests/<iid>/notes` | No |
+| Azure DevOps | One `POST pullRequests/<id>/threads` per draft; inline threads carry `threadContext` and `pullRequestThreadContext` (iteration and `changeTrackingId`) | No |
+| Bitbucket Cloud | One `POST pullrequests/<id>/comments` per draft; inline comments carry `inline` (`path`, `to` or `from`) | No |
+| Bitbucket Data Center | One `POST pull-requests/<id>/comments` per draft; inline comments carry an `anchor` (`diffType: EFFECTIVE`, `path`, `line`, `lineType`, `fileType`) | No |
+
+**GitLab draft notes are not used.** `draft_notes/bulk_publish` publishes
+every pending draft note of the token's user on the merge request, not only
+the ones a post created. A draft note that the same user starts in GitLab or
+another client after any check OMGCode makes would be published with the
+review: text the operator never confirmed here. Publishing draft notes one at
+a time would avoid that, but it is no more atomic than discussions and leaves
+pending notes on the host when a post stops part way. Each inline draft is
+therefore its own discussion, so a post publishes only the text it sends. Each
+discussion is visible, and may notify the merge request's participants, as
+soon as it is created.
+
+- Where posting is not atomic, each draft's outcome is recorded before the next
+  request.
+- A request whose outcome is unknown (a timeout or a lost connection after the
+  body was sent) is recorded `uncertain` and is never retried automatically,
+  because a retry could post it twice. The operator marks it posted or failed
+  after looking at the PR. **Post review…** again sends only drafts never sent
+  or `failed`.
+- Posting never approves, requests changes, votes, sets a reviewer state,
+  resolves a thread, edits or deletes a host comment, changes labels, or
+  merges.
+
+## Desktop
+
+### New Review
+
+- **New Review** sits beside **New session**. Its dialog has **Provider**,
+  **Model**, and **Effort** as in **New session**, where an explicit provider
+  choice needs a native confirmation
+  ([ADR-0120](adr/0120-choose-the-model-connection-when-creating-a-desktop-session.md)),
+  then **Pull request URL** and **Review skill**.
+- **Review skill** lists the effectively enabled review skills. When there is
+  none, the dialog says so and names **Settings → Reviews → Review skills**.
+- The session title is `<repository>#<number>`. The PR's own title is shown as
+  inert text in the session header, never used as the title.
+- **Start review** parses the URL (a refusal is shown in the dialog), creates
+  the review, and fetches it with progress and **Cancel**.
+
+### Reviews section
+
+The session sidebar gains a collapsible **Reviews** section that lists each
+review session as a one-line row with the time since its last update, like a
+session under a workspace. Its collapsed state is kept with the other groups. A
+review session is recognised by its review workspace and never appears under a
+workspace group. Archive and restore work as for other sessions.
+
+### Right-hand panel
+
+A review session offers **Files** (the review folder), **Drafts**, and
+**Context**. **Processes**, **Web**, and **Git** have nothing to show and are
+not offered. **Terminal** is not offered: the folder holds untrusted code, and
+the operator's shell runs outside the sandbox
+([ADR-0124](adr/0124-add-an-operator-terminal-to-the-desktop-terminal-tab.md)).
+
+### Settings window
+
+A fourth sidebar group, **Reviews**, follows the six pages of
+[ADR-0136](adr/0136-group-the-settings-window-into-six-pages-of-cards.md) with
+two pages:
+
+- **Review hosts**: **Add host…** in the page header and one card per host with
+  its name, kind, REST origin, organization, whether its token is readable, the
+  recommended scopes behind the information button, and **Remove…**.
+- **Review skills**: **Import review skill…** in the page header, which opens a
+  native folder dialog and imports with the `review` purpose, disabled. Each
+  skill has the application enablement select, confirmed natively before it
+  enables, and **Remove**. Workspace overrides are not shown: review
+  workspaces have none.
+
+The **Skills** page lists only general skills.
+
+## Review skills
+
+- Review skills use the [skills](skills.md) registry, import bounds, digests,
+  enablement, and withdrawal rules unchanged.
+- A skill records a `purpose` at import: `general` (the default) or `review`.
+  The operator chooses it with `skills add --purpose review` or the **Review
+  skills** page. It is never read from the package. Changing it means removing
+  and importing the skill again. `skills list` shows it.
+- A review skill is offered only in **New Review**, and a general skill only in
+  the per-turn selection.
+- Only the application setting enables a review skill. The 64-skill limit is
+  shared by both purposes.
+- The bundled [`pull-request-review`](../skills/pull-request-review/SKILL.md)
+  package can be imported with `--purpose review`. Nothing imports it
+  automatically.
+
+## Security properties
+
+1. PR content (title, description, paths, file content, diffs, and the host's
+   responses) is untrusted. It is labelled, it grants nothing, and it is never
+   loaded as project or custom instructions.
+2. The model cannot build, run, use Git, fetch an address of its choosing,
+   post, approve, request changes, or vote. Its only network effect is a fetch
+   of a listed path of the reviewed head, through the review's own host.
+3. A host token goes only to that host's REST origin, follows no redirect to
+   another origin, and never reaches the model, a journal, or a log. It
+   crosses the `settings` webview only once, as it is typed, and is kept in
+   no webview state.
+4. The review folder is outside every operator workspace and granted folder,
+   is the root of its own fixed review workspace record, not an ordinary
+   registration, has no container and is never granted to a sandbox, and the
+   model writes only in `scratch/` and never sees `.OMGCode`.
+5. A review is bound to its host record's identifier, never its name. Removing
+   or changing that host closes the review: no tool call dispatches after the
+   closing record, and its turns are stopped and joined. Only then is its
+   folder deleted. When that cannot be completed, the review stays closed with
+   its folder left on disk, and the result is `review_removal_incomplete` until
+   a retry deletes it.
+6. Only a self-hosted host that the operator recorded may resolve to a private
+   address, and never to a loopback or link-local one.
+7. Posting needs the operator's click, a native confirmation, and an unchanged
+   head commit, checked again after the confirmation. It is recorded per
+   draft, it never uses a host call that can publish anything but the text it
+   sends, and an uncertain post is never retried automatically.
+
+Not provided:
+
+- Protection from a host or a host operator that is itself hostile.
+- Hiding which listed files the model fetched from the host.
+- Withdrawing a posted comment. OMGCode never deletes host comments.
+- Protection from a misleading draft. The operator's reading of each draft
+  before **Post** is the control.
+
+## Delivery
+
+1. **This contract.** Documentation only.
+2. **Review skills.** The `purpose` field, the **Review skills** page, and the
+   per-session skill binding.
+3. **Review hosts.** Host records, tokens, the network policy, the **Review
+   hosts** page, and the `review-host` commands.
+4. **Review folders and sessions.** The five fetch adapters (GitHub and GitHub
+   Enterprise Server, GitLab, Azure DevOps, Bitbucket Cloud, Bitbucket Data
+   Center), the review workspace, the tools, **New Review**, and the
+   **Reviews** section.
+5. **Drafts and posting.** The **Drafts** tab, the posting adapters, and the
+   post journal.
+
+Each increment records its own ADR and its tests. No increment may claim a
+host works until an adapter has run against that host with a real token.
+
+## Unverified facts and open questions
+
+These were read from host documentation on 2026-12-03 and could not be
+confirmed, or are left to the implementing increment:
+
+- **All hosts.** No host documents its PR web URL grammar.
+- **GitHub.** The source of the merge-base commit; which GitHub Enterprise
+  Server releases accept fine-grained tokens; whether an inline comment's line
+  must lie in a diff hunk (assumed, since the API answers 422); whether the
+  base repository serves a fork's head commit (the source repository is used).
+- **GitLab.** Whether the target project serves a fork's head commit (the
+  source project is used); a size limit for raw files; the exact scopes for
+  posting (`api` is assumed); what `old_path` the diff list reports for an
+  added file and what `new_path` for a deleted one (the adapter sends the
+  pair as reported); whether a discussion's line must lie in a diff hunk.
+- **Azure DevOps.** The REST base for a legacy `visualstudio.com` URL; which
+  inline-thread fields are required besides `changeTrackingId`; whether a line
+  must lie in the diff; Azure DevOps Server rate limiting. Microsoft's PAT page
+  gives both 2026-12-01 and 2027-01-27 as the end of global PATs.
+- **Bitbucket Cloud.** The scope needed to post comments (the API
+  specification lists only `read:pullrequest:bitbucket`); what `pending` means
+  on a comment; the diffstat page size; the base commit.
+- **Bitbucket Data Center.** Whether completing a review publishes pending
+  comments (so comments are posted one at a time); the internal maximum of the
+  `/changes` resource; the newest long-term support release.
+- **Instances.** The project has no Azure DevOps Server or Bitbucket Data
+  Center instance to test against.
+
+## References
+
+- GitHub: [REST authentication](https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api),
+  [fine-grained token permissions](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens),
+  [pulls](https://docs.github.com/en/rest/pulls/pulls),
+  [reviews](https://docs.github.com/en/rest/pulls/reviews),
+  [review comments](https://docs.github.com/en/rest/pulls/comments),
+  [blobs](https://docs.github.com/en/rest/git/blobs),
+  [trees](https://docs.github.com/en/rest/git/trees),
+  [contents](https://docs.github.com/en/rest/repos/contents),
+  [rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
+- GitLab: [REST API](https://docs.gitlab.com/api/rest/),
+  [authentication](https://docs.gitlab.com/api/rest/authentication/),
+  [merge requests](https://docs.gitlab.com/api/merge_requests/),
+  [repository files](https://docs.gitlab.com/api/repository_files/),
+  [repositories](https://docs.gitlab.com/api/repositories/),
+  [discussions](https://docs.gitlab.com/api/discussions/),
+  [notes](https://docs.gitlab.com/api/notes/),
+  [draft notes](https://docs.gitlab.com/api/draft_notes/) (not used),
+  [diff limits](https://docs.gitlab.com/administration/diff_limits/),
+  [GitLab.com rate limits](https://docs.gitlab.com/user/gitlab_com/rate_limits/)
+- Azure DevOps: [personal access tokens](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops),
+  [scopes](https://learn.microsoft.com/en-us/azure/devops/integrate/get-started/authentication/oauth?view=azure-devops),
+  [get pull request](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-requests/get-pull-request?view=azure-devops-rest-7.1),
+  [iteration changes](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-iteration-changes/get?view=azure-devops-rest-7.1),
+  [items](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/items/get?view=azure-devops-rest-7.1),
+  [threads](https://learn.microsoft.com/en-us/rest/api/azure/devops/git/pull-request-threads/create?view=azure-devops-rest-7.1),
+  [rate limits](https://learn.microsoft.com/en-us/azure/devops/integrate/concepts/rate-limits?view=azure-devops)
+- Bitbucket: [Cloud API specification](https://api.bitbucket.org/swagger.json),
+  [API tokens](https://support.atlassian.com/bitbucket-cloud/docs/using-api-tokens/),
+  [app password deprecation](https://www.atlassian.com/blog/bitbucket/bitbucket-cloud-enters-phase-2-of-app-password-deprecation),
+  [Cloud request limits](https://support.atlassian.com/bitbucket-cloud/docs/api-request-limits/),
+  [Data Center pull requests API](https://developer.atlassian.com/server/bitbucket/rest/v1005/api-group-pull-requests/),
+  [HTTP access tokens](https://confluence.atlassian.com/bitbucketserver/http-access-tokens-939515499.html)

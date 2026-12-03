@@ -478,6 +478,45 @@ crate.
 - Use established cryptographic and TLS libraries. Never disable certificate
   validation to make a connection work.
 
+## Pull request reviews
+
+Review sessions are planned, not implemented. These rules bind the changes
+that implement the [pull request reviews](reviews.md) contract.
+
+- Treat everything a review host returns as untrusted: titles, descriptions,
+  paths, file content, and diffs. Label it, and never load it as project or
+  custom instructions, even when a changed file is named `AGENTS.md`.
+- Send a review host's token only to that host's recorded REST origin. Never
+  follow a redirect to another origin, and never fall back to another token or
+  to no token.
+- Let only an operator-recorded self-hosted review host resolve to a private
+  address. Refuse loopback, link-local, unspecified, multicast, and broadcast
+  addresses for every host, and pin the connection to the checked addresses.
+- Store fetched files only through the file broker's anchored exclusive
+  create. Refuse a path that is not portable, names `.git` or `.OMGCode`, or
+  collides with a stored path when case is ignored.
+- Keep each review folder apart from operator workspaces. Never register it
+  as an ordinary workspace or record a container grant on it. Refuse to
+  register a workspace or grant a folder that contains a review folder or
+  lies inside one, and apply only the review workspace's fixed rules to it.
+- Give the model no tool that posts, approves, votes, or fetches an address of
+  its choosing. Its writes reach only the review's `scratch/` folder, and its
+  on-demand fetch only a path already listed in the reviewed head tree.
+- Bind a review to its host record's immutable identifier and REST origin,
+  never to the host's name, and check the binding before every request.
+  Removing or replacing the host closes the review: refuse new work, stop and
+  join its turns, then delete its downloaded files. Report a deletion that
+  cannot be completed as `review_removal_incomplete`, never as success, and
+  keep the review closed until a retry deletes them. Check that the review is
+  open at every tool dispatch, under the lock that closes it, so a running
+  turn cannot make another call after the close.
+- Post only recorded drafts, after the operator's own action and a native
+  confirmation, against the head commit that was reviewed, checked again
+  after the confirmation. Never use a host call that can publish anything but
+  the text it sends, such as GitLab's bulk publication of pending draft notes.
+  Record each draft's outcome, and never retry an uncertain post
+  automatically.
+
 ## Development toolchains
 
 - Follow the [development-tool contract](development-tools.md). Explicitly
