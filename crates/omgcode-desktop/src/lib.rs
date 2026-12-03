@@ -230,6 +230,7 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::settings::settings_save_chat_defaults,
             commands::settings::settings_set_workspace_instructions,
             commands::settings::settings_import_skill,
+            commands::settings::settings_import_review_skill,
             commands::settings::settings_set_skill_state,
             commands::settings::settings_remove_skill,
             commands::sessions::session_processes,

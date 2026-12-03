@@ -5,6 +5,7 @@ import type { SettingsOverview, SkillSettingView } from "../src/ipc/types";
 import { createMockBackend } from "../src/mock/backend";
 import { HOSTILE } from "../src/mock/fixtures";
 import { type SettingsApp, startSettings } from "../src/settings/app";
+import { IMPORT_REVIEW_SKILL_LABEL } from "../src/settings/review_section";
 import { IMPORT_SKILL_LABEL } from "../src/settings/system_section";
 import {
   buttonByText,
@@ -80,6 +81,7 @@ function overview(
 
 const REVIEW: SkillSettingView = {
   name: "review",
+  purpose: "general",
   application: true,
   workspace_overrides: [{ workspace_id: A, enabled: false }],
 };
@@ -163,7 +165,11 @@ describe("skills on the Skills page", () => {
   });
 
   it("shows an unset application setting as disabled", async () => {
-    await start(() => overview([{ name: "review", application: null, workspace_overrides: [] }]));
+    await start(() =>
+      overview([
+        { name: "review", purpose: "general", application: null, workspace_overrides: [] },
+      ]),
+    );
     const control = select("Application setting of review");
     expect(control.selectedOptions[0]?.textContent).toBe("Not set (disabled)");
   });
@@ -242,9 +248,15 @@ describe("skills on the Skills page", () => {
   });
 
   it("shows the recorded state again when the operator declines the confirmation", async () => {
-    await start(() => overview([{ name: "review", application: null, workspace_overrides: [] }]), {
-      settings_set_skill_state: () => rejection("cancelled", "No change was made."),
-    });
+    await start(
+      () =>
+        overview([
+          { name: "review", purpose: "general", application: null, workspace_overrides: [] },
+        ]),
+      {
+        settings_set_skill_state: () => rejection("cancelled", "No change was made."),
+      },
+    );
     choose(select("Application setting of review"), "enabled");
     await settle();
 
@@ -288,7 +300,9 @@ describe("skills on the Skills page", () => {
 
   it("renders a hostile skill name as text", async () => {
     await start(() =>
-      overview([{ name: HOSTILE.img, application: null, workspace_overrides: [] }]),
+      overview([
+        { name: HOSTILE.img, purpose: "general", application: null, workspace_overrides: [] },
+      ]),
     );
     expect(root.querySelector(".settings-body img")).toBeNull();
     expect(root.textContent).toContain(HOSTILE.img);
@@ -324,6 +338,7 @@ describe("mock skill commands", () => {
     expect(next.skills.map((skill) => skill.name)).toEqual(["review-checklist", "release-notes"]);
     expect(next.skills[1]).toEqual({
       name: "release-notes",
+      purpose: "general",
       application: null,
       workspace_overrides: [],
     });
@@ -415,5 +430,178 @@ describe("mock skill commands", () => {
     await expect(
       invoke("settings_remove_skill", { revision: removed.revision, name: "review-checklist" }),
     ).rejects.toMatchObject({ code: "skill_not_found" });
+  });
+});
+
+const PR_REVIEW: SkillSettingView = {
+  name: "pr-review",
+  purpose: "review",
+  application: null,
+  workspace_overrides: [],
+};
+
+/** Shows another settings page, as its navigation entry does. */
+function goTo(label: string): void {
+  Array.from(root.querySelectorAll<HTMLButtonElement>(".nav-item"))
+    .find((item) => item.textContent === label)
+    ?.click();
+}
+
+function rowTitles(): string[] {
+  return Array.from(root.querySelectorAll(".row .row-title")).map(
+    (title) => title.textContent ?? "",
+  );
+}
+
+describe("review skills on the Review skills page (ADR-0142)", () => {
+  it("lists only review skills, each with the application setting alone", async () => {
+    await start(() => overview([REVIEW, PR_REVIEW]));
+    goTo("Review skills");
+
+    expect(root.querySelector("h2")?.textContent).toBe("Review skills");
+    expect(rowTitles()).toEqual(["pr-review"]);
+    // No workspace is listed: a review skill has no workspace override.
+    expect(
+      Array.from(root.querySelectorAll("select")).map((s) => s.getAttribute("aria-label")),
+    ).toEqual(["Application setting of pr-review"]);
+    expect(root.querySelector(".settings-body")?.textContent).not.toContain("/home/dev/a");
+    const options = Array.from(select("Application setting of pr-review").options);
+    expect(options.map((option) => option.value)).toEqual(["", "enabled", "disabled"]);
+  });
+
+  it("keeps review skills off the Skills page", async () => {
+    await start(() => overview([REVIEW, PR_REVIEW]));
+
+    expect(rowTitles()).toEqual(["review"]);
+    expect(root.querySelector('select[aria-label="Application setting of pr-review"]')).toBeNull();
+  });
+
+  it("says the Skills page is empty when only review skills are imported", async () => {
+    await start(() => overview([PR_REVIEW]));
+
+    expect(root.textContent).toContain("No skill is imported.");
+    goTo("Review skills");
+    expect(rowTitles()).toEqual(["pr-review"]);
+  });
+
+  it("imports through its own command with only the revision, so no path or purpose crosses", async () => {
+    await start(() => overview([]), {
+      settings_import_review_skill: () => overview([PR_REVIEW], { revision: 6 }),
+    });
+    goTo("Review skills");
+    expect(root.textContent).toContain("No review skill is imported.");
+
+    buttonByText(root, IMPORT_REVIEW_SKILL_LABEL).click();
+    await settle();
+
+    expect(ipc.callsTo("settings_import_review_skill").map((call) => call.args)).toEqual([
+      { revision: 5 },
+    ]);
+    expect(ipc.callsTo("settings_import_skill")).toEqual([]);
+    expect(root.textContent).toContain("Revision 6");
+    expect(rowTitles()).toEqual(["pr-review"]);
+  });
+
+  it("sets the application setting and removes by name, staying on the page", async () => {
+    await start(() => overview([PR_REVIEW]), {
+      settings_set_skill_state: () =>
+        overview([{ ...PR_REVIEW, application: true }], { revision: 6 }),
+      settings_remove_skill: () => overview([], { revision: 7 }),
+    });
+    goTo("Review skills");
+
+    choose(select("Application setting of pr-review"), "enabled");
+    await settle();
+    expect(ipc.callsTo("settings_set_skill_state").map((call) => call.args)).toEqual([
+      { revision: 5, name: "pr-review", workspace_id: null, skill_state: "enabled" },
+    ]);
+    expect(select("Application setting of pr-review").value).toBe("enabled");
+
+    buttonByText(skillRow("pr-review"), "Remove").click();
+    await settle();
+    expect(ipc.callsTo("settings_remove_skill").map((call) => call.args)).toEqual([
+      { revision: 6, name: "pr-review" },
+    ]);
+    expect(root.querySelector("h2")?.textContent).toBe("Review skills");
+    expect(root.textContent).toContain("No review skill is imported.");
+  });
+
+  it("shows a refused import as a controlled error", async () => {
+    await start(() => overview([PR_REVIEW]), {
+      settings_import_review_skill: () =>
+        rejection("skill_name_taken", "A skill with this name is already registered."),
+    });
+    goTo("Review skills");
+    buttonByText(root, IMPORT_REVIEW_SKILL_LABEL).click();
+    await settle();
+
+    expect(root.querySelector(".change-error")?.textContent).toBe(
+      "A skill with this name is already registered. (skill_name_taken)",
+    );
+    expect(rowTitles()).toEqual(["pr-review"]);
+  });
+
+  it("renders a hostile review skill name as text", async () => {
+    await start(() => overview([{ ...PR_REVIEW, name: HOSTILE.img }]));
+    goTo("Review skills");
+
+    expect(root.querySelector(".settings-body img")).toBeNull();
+    expect(root.textContent).toContain(HOSTILE.img);
+  });
+});
+
+describe("mock review skill commands (ADR-0142)", () => {
+  async function revision(invoke: (c: string, a: Record<string, unknown>) => Promise<unknown>) {
+    return ((await invoke("settings_overview", {})) as SettingsOverview).revision;
+  }
+
+  it("imports review skills with their purpose and refuses a name any skill has", async () => {
+    const { invoke } = createMockBackend();
+    let next = (await invoke("settings_import_review_skill", {
+      revision: await revision(invoke),
+    })) as SettingsOverview;
+    expect(next.skills.map((skill) => [skill.name, skill.purpose])).toEqual([
+      ["review-checklist", "general"],
+      ["pr-review", "review"],
+    ]);
+    expect(next.skills[1]).toEqual(PR_REVIEW);
+    next = (await invoke("settings_import_review_skill", {
+      revision: next.revision,
+    })) as SettingsOverview;
+    // The third sample folder has the general skill's name: one registry holds both purposes.
+    await expect(
+      invoke("settings_import_review_skill", { revision: next.revision }),
+    ).rejects.toMatchObject({ code: "skill_name_taken" });
+    await expect(invoke("settings_import_review_skill", { revision: 1 })).rejects.toMatchObject({
+      code: "stale_revision",
+    });
+  });
+
+  it("sets a review skill's application setting and refuses a workspace one", async () => {
+    const { invoke } = createMockBackend();
+    let current = (await invoke("settings_import_review_skill", {
+      revision: await revision(invoke),
+    })) as SettingsOverview;
+    const workspaceId = current.workspaces[0]?.workspace_id as string;
+    for (const state of ["enabled", "disabled", "inherit"]) {
+      await expect(
+        invoke("settings_set_skill_state", {
+          name: "pr-review",
+          revision: current.revision,
+          workspace_id: workspaceId,
+          skill_state: state,
+        }),
+      ).rejects.toMatchObject({ code: "review_skill_application_only" });
+    }
+    current = (await invoke("settings_set_skill_state", {
+      name: "pr-review",
+      revision: current.revision,
+      workspace_id: null,
+      skill_state: "enabled",
+    })) as SettingsOverview;
+    expect(current.skills.find((skill) => skill.name === "pr-review")).toEqual({
+      ...PR_REVIEW,
+      application: true,
+    });
   });
 });

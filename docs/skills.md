@@ -11,10 +11,11 @@ permission grants or trusted application extensions.
 
 ## Implemented subset (Phase F1)
 
-- **Commands.** `omgcode skills add <folder> --revision N`, `list`, `show`,
-  `enable`, `disable`, `inherit`, and `remove`. All are trusted CLI commands
-  that print JSON. `show` prints the manifest, digests, sizes, source, settings,
-  and the `SKILL.md` body as a JSON string. The desktop `settings` window
+- **Commands.** `omgcode skills add <folder> [--purpose general|review]
+  --revision N`, `list`, `show`, `enable`, `disable`, `inherit`, and `remove`.
+  All are trusted CLI commands that print JSON, and each skill they print
+  names its `purpose`. `show` prints the manifest, digests, sizes, source,
+  settings, and the `SKILL.md` body as a JSON string. The desktop `settings` window
   imports, enables, disables, and removes skills through the same core calls
   (ADR-0082); it has no `show`, so it never displays a body.
 - **Import.** The folder is read through the native broker with a pinned
@@ -91,6 +92,44 @@ permission grants or trusted application extensions.
   identifiers, and the revision, never a path. It shows a skill's name, not
   its description or body. Selecting skills for a turn stays in the `main`
   window.
+- **Purpose and review skills** ([ADR-0142](adr/0142-record-a-skills-purpose-and-bind-one-review-skill-to-a-session.md)).
+  Each skill records a `purpose`, `general` (the default) or `review`, which
+  the operator chooses at import and which is never read from the package.
+  Changing it means removing the skill and adding it again. The `skill_added`
+  record carries `purpose` only for a review skill, so a version without the
+  field refuses a journal that has one; replay revalidates it. Both purposes
+  share the registry's names and its 64-skill limit.
+  - A review skill has only the application setting: a workspace `enable`,
+    `disable`, or `inherit` is refused with `review_skill_application_only`,
+    also on replay.
+  - The per-turn selection (`chat --skill` and the `main` window) offers and
+    loads only general skills. Naming a review skill there is refused with
+    `review_skill_not_selectable`.
+  - A session created with a review skill binding (core only; see
+    [reviews](reviews.md#review-skill)) records the skill's identifier, name,
+    and `SKILL.md` digest in `session.started`. Binding refuses a missing
+    skill (`skill_not_found`), a general one (`skill_not_review`), one that is
+    not enabled for the application (`skill_unavailable`), and a changed
+    stored copy (`package_tampered`).
+  - Every turn of a bound session loads the bound skill as the same labelled
+    untrusted message, with the same rechecks. It must still be the enabled
+    review skill with the bound identifier and digest; otherwise the turn
+    fails with `skill_withdrawn` before anything is recorded. Disabling it ends
+    a running turn and refuses later ones; enabling it again lets the next
+    turn run, because each turn loads it afresh with the current enablement
+    count. Removing and adding it again does not, because the identifier is
+    new. A bound session accepts no per-turn selection. The
+    selection's shape is checked first in every session, so a malformed
+    selection gets the same `skill_selection_invalid` or `invalid_request`
+    as anywhere else, and a well-formed one is then refused with
+    `skill_selection_not_offered`. The desktop's `session_skills` lists no
+    skill for a bound session, read from the session index, so the composer
+    offers none.
+  - The `settings` window's **Review skills** page, under **Reviews**,
+    imports with purpose `review` through its own command, shows only the
+    application select (natively confirmed before it enables) and **Remove**,
+    and lists no workspace. The **Skills** page lists only general skills. No
+    review session can be created yet.
 - **Not implemented:** Git sources, updates that keep the old version,
   session overrides, agent selection, resource loading, script execution,
   a skill description or body view in the desktop, cache invalidation beyond the
@@ -107,7 +146,7 @@ The [source catalog](../skills/README.md) includes the user-provided
 [pull-request-review package](../skills/pull-request-review/SKILL.md).
 Its instructions are preserved as package content. OMGCode does not register,
 enable, or load it automatically; an operator can import it with
-`skills add`. The catalog records provenance and a content digest; it does not
+`skills add --purpose review`. The catalog records provenance and a content digest; it does not
 replace the core-owned registry.
 
 ## Settings page and scope

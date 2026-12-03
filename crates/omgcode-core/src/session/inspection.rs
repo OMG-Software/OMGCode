@@ -14,8 +14,8 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
-    CompactionRecord, MessageRole, MessageSource, NativePath, Replayed, SessionError, ToolOutcome,
-    filename, map_storage_error, read_bounded, replay,
+    CompactionRecord, MessageRole, MessageSource, NativePath, Replayed, ReviewSkillBinding,
+    SessionError, ToolOutcome, filename, map_storage_error, read_bounded, replay,
 };
 use crate::storage;
 
@@ -40,6 +40,10 @@ pub struct SessionInspection {
     pub active_turn: Option<Uuid>,
     /// The journal schema version that every event shares.
     pub schema_version: u32,
+    /// The review skill `session.started` bound, if any (ADR-0142).
+    /// Descriptive only: a turn checks the binding against the registry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_skill: Option<ReviewSkillBinding>,
     /// Number of complete events, including `session.started`.
     pub event_count: u64,
     /// Timestamp of the `session.started` event.
@@ -209,6 +213,7 @@ impl SessionInspection {
             archived: snapshot.archived,
             active_turn: snapshot.active_turn,
             schema_version: snapshot.schema_version,
+            review_skill: snapshot.review_skill,
             event_count: snapshot.event_count,
             created_at,
             updated_at,

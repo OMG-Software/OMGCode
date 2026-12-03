@@ -56,6 +56,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "settings_save_chat_defaults",
     "settings_set_workspace_instructions",
     "settings_import_skill",
+    "settings_import_review_skill",
     "settings_set_skill_state",
     "settings_remove_skill",
     "settings_unregister_workspace",

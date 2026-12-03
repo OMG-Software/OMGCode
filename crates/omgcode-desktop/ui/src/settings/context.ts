@@ -72,7 +72,12 @@ export interface Actions {
   setWorkspaceInstructions(workspaceId: string, instructions: string): Change;
   /** Opens Rust's system folder dialog and imports the chosen skill folder, disabled (ADR-0082). */
   importSkill(): Change;
-  /** Sets a skill's application setting (`workspaceId` null) or one workspace's override. */
+  /** As `importSkill`, with purpose `review`: Rust picks the folder and the purpose (ADR-0142). */
+  importReviewSkill(): Change;
+  /**
+   * Sets a skill's application setting (`workspaceId` null) or one workspace's override. A review
+   * skill has only the application setting.
+   */
   setSkillState(name: string, workspaceId: string | null, state: SkillState): Change;
   /** Removes a skill and its stored copy after a system confirmation. */
   removeSkill(name: string): Change;
@@ -144,10 +149,18 @@ export function scopedWorkspace(overview: SettingsOverview): WorkspaceSettingsVi
 export type SkillState = "enabled" | "disabled" | "inherit";
 
 /**
- * The window's pages, grouped in the navigation under Chat, Workspaces, and System (ADR-0136).
- * `workspaces` is both the All workspaces page and, with `workspacePage`, one workspace's page.
+ * The window's pages, grouped in the navigation under Chat, Workspaces, System (ADR-0136), and
+ * Reviews (ADR-0142). `workspaces` is both the All workspaces page and, with `workspacePage`, one
+ * workspace's page.
  */
-export type SectionId = "connections" | "chat" | "workspaces" | "toolchains" | "skills" | "grants";
+export type SectionId =
+  | "connections"
+  | "chat"
+  | "workspaces"
+  | "toolchains"
+  | "skills"
+  | "grants"
+  | "review_skills";
 
 /** What the window remembers between renders. It lives in memory only; nothing is stored. */
 export interface ViewState {

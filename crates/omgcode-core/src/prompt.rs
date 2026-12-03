@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::skills::{MAX_BODY_BYTES, MAX_SELECTED_SKILLS, SkillName};
+use crate::skills::{MAX_BODY_BYTES, MAX_SELECTED_SKILLS, SkillName, SkillPurpose};
 
 /// The fixed application prompt compiled into this release.
 pub const BASE_PROMPT: &str = include_str!("../../../prompts/system.md");
@@ -90,6 +90,11 @@ pub struct SkillPrompt {
     pub skill_id: Uuid,
     /// The registered skill name.
     pub name: SkillName,
+    /// How the skill was loaded: `General` for a turn's explicit selection,
+    /// `Review` for a review session's binding (ADR-0142). Each recheck
+    /// applies that purpose's enablement rule, so a skill is never rechecked
+    /// under a rule other than the one that admitted it.
+    pub purpose: SkillPurpose,
     /// The lowercase SHA-256 of the stored `SKILL.md`.
     pub skill_md_sha256: String,
     /// The Markdown body after the frontmatter.
@@ -590,6 +595,7 @@ mod tests {
         SkillPrompt {
             skill_id: Uuid::nil(),
             name: SkillName::new(name).expect("skill name"),
+            purpose: SkillPurpose::General,
             skill_md_sha256: "a".repeat(64),
             body: body.to_owned(),
             enablement_changes: 0,

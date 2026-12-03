@@ -23,9 +23,11 @@ use crate::turn::ToolName;
 mod discovery;
 mod filename;
 mod inspection;
+mod review_skill;
 
 pub use discovery::{DiscoveredJournal, Discovery, discover, locate};
 pub use inspection::{SessionInspection, TranscriptEntry, TranscriptEntryKind};
+pub use review_skill::ReviewSkillBinding;
 
 /// Return the session UUID of a file name that matches the writer's exact
 /// journal name format, or `None`. The session index uses this to revalidate a
@@ -279,6 +281,10 @@ pub struct SessionSnapshot {
     /// Schema version 3 only; earlier sessions omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction: Option<CompactionRecord>,
+    /// The review skill `session.started` bound (ADR-0142). Every turn loads
+    /// it, and no other skill may be selected. Schema version 3 only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_skill: Option<ReviewSkillBinding>,
 }
 
 /// Turn-local tool-call bookkeeping used to reject malformed append sequences.
@@ -341,7 +347,14 @@ impl SessionJournal {
     /// access. A fresh per-session workspace ID is generated for legacy callers.
     /// The session event is synced before this function returns.
     pub fn create(data_root: &Path, workspace: &Path, title: &str) -> Result<Self, SessionError> {
-        Self::create_with_id(data_root, workspace, title, Uuid::new_v4(), |_| Ok(()))
+        Self::create_with_id(
+            data_root,
+            workspace,
+            title,
+            Uuid::new_v4(),
+            None,
+            |_| Ok(()),
+        )
     }
 
     /// Create a journal with a caller-validated workspace ID in its metadata.
@@ -357,9 +370,40 @@ impl SessionJournal {
         title: &str,
         workspace_id: crate::policy::WorkspaceId,
     ) -> Result<Self, SessionError> {
-        Self::create_with_id(data_root, workspace, title, *workspace_id.as_uuid(), |_| {
-            Ok(())
-        })
+        Self::create_with_id(
+            data_root,
+            workspace,
+            title,
+            *workspace_id.as_uuid(),
+            None,
+            |_| Ok(()),
+        )
+    }
+
+    /// Create a journal whose `session.started` binds one review skill
+    /// (ADR-0142). The binding is written in the same event as the session,
+    /// so no journal exists without it, and every turn of the session loads
+    /// that skill instead of a per-turn selection.
+    ///
+    /// The same trust and workspace requirements as
+    /// [`Self::create_with_workspace_id`] apply. `binding` must come from a
+    /// verified load of a registered, enabled review skill
+    /// (`ControlStore::review_skill_binding`); recording it grants nothing.
+    pub fn create_with_review_skill(
+        data_root: &Path,
+        workspace: &Path,
+        title: &str,
+        workspace_id: crate::policy::WorkspaceId,
+        binding: ReviewSkillBinding,
+    ) -> Result<Self, SessionError> {
+        Self::create_with_id(
+            data_root,
+            workspace,
+            title,
+            *workspace_id.as_uuid(),
+            Some(binding),
+            |_| Ok(()),
+        )
     }
 
     /// Create a journal with a registered workspace ID and prepare its related
@@ -382,19 +426,25 @@ impl SessionJournal {
             workspace,
             title,
             *workspace_id.as_uuid(),
+            None,
             prepare,
         )
     }
 
-    /// Create a journal after the public constructors select its metadata ID.
+    /// Create a journal after the public constructors select its metadata ID
+    /// and any review skill binding.
     fn create_with_id<E: From<SessionError>>(
         data_root: &Path,
         workspace: &Path,
         title: &str,
         workspace_id: Uuid,
+        review_skill: Option<ReviewSkillBinding>,
         prepare: impl FnOnce(Uuid) -> Result<(), E>,
     ) -> Result<Self, E> {
         validate_title(title)?;
+        if let Some(binding) = &review_skill {
+            binding.validate().map_err(SessionError::InvalidValue)?;
+        }
         let workspace = fs::canonicalize(workspace).map_err(SessionError::from)?;
         if !workspace.is_dir() {
             return Err(SessionError::InvalidValue("workspace must resolve to a directory").into());
@@ -413,6 +463,7 @@ impl SessionJournal {
             workspace,
             workspace_id,
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            review_skill,
         };
         let event = EventRecord {
             schema_version: SCHEMA_VERSION,
@@ -446,6 +497,7 @@ impl SessionJournal {
                 workspace: started.workspace,
                 event_count: 1,
                 compaction: None,
+                review_skill: started.review_skill,
             },
             schema_version: SCHEMA_VERSION,
             recorded_usage: RecordedTokenUsage::default(),
@@ -1252,6 +1304,10 @@ struct SessionStarted {
     workspace: NativePath,
     workspace_id: Uuid,
     app_version: String,
+    /// Omitted when the session binds no review skill, so other journals keep
+    /// their bytes; an older build refuses a journal that has it (ADR-0142).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review_skill: Option<ReviewSkillBinding>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1941,6 +1997,16 @@ fn replay(
                 let started: SessionStarted = decode_payload(envelope.payload)?;
                 validate_title(&started.title)
                     .map_err(|_| SessionError::InvalidJournal("initial title is invalid"))?;
+                // A binding arrived after version 3 journals; an older one
+                // must never carry it (ADR-0142).
+                if let Some(binding) = &started.review_skill {
+                    if envelope.schema_version < SCHEMA_VERSION {
+                        return Err(SessionError::InvalidJournal(
+                            "a review skill binding needs a version 3 session",
+                        ));
+                    }
+                    binding.validate().map_err(SessionError::InvalidJournal)?;
+                }
                 created_at = Some(at);
                 snapshot = Some(SessionSnapshot {
                     schema_version: envelope.schema_version,
@@ -1953,6 +2019,7 @@ fn replay(
                     workspace: started.workspace,
                     event_count: 0,
                     compaction: None,
+                    review_skill: started.review_skill,
                 });
             }
             "message.recorded" => {

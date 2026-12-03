@@ -27,6 +27,8 @@ use omgcode_core::git_status::{
 };
 use omgcode_core::git_worker::{WorkerState, worker_state};
 use omgcode_core::policy::WorkspaceId;
+use omgcode_core::session_index::IndexedState;
+use omgcode_core::skills::SkillPurpose;
 use omgcode_core::turn::display_safe_line;
 
 use super::error::DesktopError;
@@ -239,6 +241,7 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
         .into_iter()
         .map(|status| SkillSettingView {
             name: status.skill.name().as_str().to_owned(),
+            purpose: status.skill.purpose().as_str(),
             application: status.application,
             workspace_overrides: status
                 .workspace_overrides
@@ -301,26 +304,46 @@ impl DesktopService {
         self.inner.set_settings_scope(None)
     }
 
-    /// The skills the operator may select for one turn in this session: those
-    /// effectively enabled for the session's recorded workspace.
+    /// The skills the operator may select for one turn in this session: the
+    /// general skills effectively enabled for the session's recorded
+    /// workspace.
     ///
     /// A session whose workspace is not registered here, or with no settings
-    /// store, has none.
+    /// store, has none. So does a session that bound a review skill at
+    /// creation, which accepts no selection (ADR-0142). Whether it is bound is
+    /// read from the session index, never from the journal, so the answer
+    /// does not depend on a running turn's lock. A row that has not inspected
+    /// the journal has no workspace either, so nothing is offered for it. A
+    /// busy row of that kind is read again on each call, so the answer
+    /// follows the end of the turn that held the journal, whichever process
+    /// ran it. A busy row with earlier metadata keeps the binding, which never
+    /// changes after creation. Core still refuses a selection in a bound
+    /// session with `skill_selection_not_offered`.
     ///
     /// # Errors
     ///
     /// `not_found` for an unknown session, `busy`, `control`, or `internal`.
     pub fn session_skills(&self, request: SessionRequest) -> Result<SessionSkills, DesktopError> {
-        let Some((store, workspace_id)) = self.session_workspace(request)? else {
+        let Some((store, workspace_id, bound)) = self.session_workspace_and_binding(request)?
+        else {
             return Ok(SessionSkills {
                 workspace_registered: false,
                 skills: Vec::new(),
             });
         };
+        if bound {
+            drop(store);
+            return Ok(SessionSkills {
+                workspace_registered: true,
+                skills: Vec::new(),
+            });
+        }
         let skills = store
             .skill_statuses(Some(workspace_id))
             .into_iter()
-            .filter(|status| status.effective == Some(true))
+            .filter(|status| {
+                status.skill.purpose() == SkillPurpose::General && status.effective == Some(true)
+            })
             .map(|status| status.skill.name().as_str().to_owned())
             .collect();
         drop(store);
@@ -530,6 +553,17 @@ impl DesktopService {
         &self,
         request: SessionRequest,
     ) -> Result<Option<(ControlStore, WorkspaceId)>, DesktopError> {
+        Ok(self
+            .session_workspace_and_binding(request)?
+            .map(|(store, workspace_id, _)| (store, workspace_id)))
+    }
+
+    /// As [`Self::session_workspace`], with whether the session index records
+    /// a review skill binding for the session (ADR-0142).
+    fn session_workspace_and_binding(
+        &self,
+        request: SessionRequest,
+    ) -> Result<Option<(ControlStore, WorkspaceId, bool)>, DesktopError> {
         let inner = &self.inner;
         let recorded = inner.with_index(|state| {
             let lookup = |state: &super::state::IndexState| {
@@ -538,15 +572,30 @@ impl DesktopService {
                     .session(request.session_id)
                     .map_err(|error| DesktopError::from_index(&error))
             };
-            if let Some(session) = lookup(state)? {
-                return Ok(session.workspace_id);
-            }
-            state.refresh_bounded(true)?;
-            lookup(state)?
-                .map(|session| session.workspace_id)
-                .ok_or_else(|| DesktopError::not_found("session"))
+            let session = match lookup(state)? {
+                // A writer held the journal when the row was first written,
+                // so nothing was read from it. Read that one journal again:
+                // the writer may have finished, in this process or another.
+                Some(session)
+                    if session.state == IndexedState::Busy && session.workspace_id.is_none() =>
+                {
+                    state
+                        .index
+                        .refresh_session(request.session_id)
+                        .map_err(|error| DesktopError::from_index(&error))?
+                        .ok_or_else(|| DesktopError::not_found("session"))?
+                }
+                Some(session) => session,
+                None => {
+                    state.refresh_bounded(true)?;
+                    lookup(state)?.ok_or_else(|| DesktopError::not_found("session"))?
+                }
+            };
+            Ok(session
+                .workspace_id
+                .map(|workspace| (workspace, session.review_skill.is_some())))
         })?;
-        let Some(recorded) = recorded else {
+        let Some((recorded, bound)) = recorded else {
             return Ok(None);
         };
         let Some(store) = inner.open_control()? else {
@@ -558,7 +607,7 @@ impl DesktopService {
         else {
             return Ok(None);
         };
-        Ok(Some((store, workspace_id)))
+        Ok(Some((store, workspace_id, bound)))
     }
 }
 

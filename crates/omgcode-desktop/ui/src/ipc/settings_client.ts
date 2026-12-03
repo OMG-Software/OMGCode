@@ -141,6 +141,12 @@ export const settingsApi = {
   importSkill: (revision: number) =>
     invokeCommand<SettingsOverview>("settings_import_skill", { revision }),
   /**
+   * As `importSkill`, but Rust records the skill with purpose `review` (ADR-0142). The purpose is
+   * the command's, not an argument: the window sends only the revision.
+   */
+  importReviewSkill: (revision: number) =>
+    invokeCommand<SettingsOverview>("settings_import_review_skill", { revision }),
+  /**
    * Sets a skill's application setting (`workspaceId` null) or one workspace's override. Rust
    * confirms in a system dialog, naming the skill, before any change that leaves it enabled.
    */

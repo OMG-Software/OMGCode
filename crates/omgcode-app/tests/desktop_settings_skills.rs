@@ -14,7 +14,7 @@ use omgcode_app::desktop::{
     SettingsPrompt, SettingsRevisionRequest, SkillRemoveRequest, SkillStateRequest,
 };
 use omgcode_core::control::{ControlStore, SkillScope, SkillSetting};
-use omgcode_core::skills::SkillName;
+use omgcode_core::skills::{SkillName, SkillPurpose};
 use serde_json::json;
 
 use common::{Fixture, wire};
@@ -483,6 +483,98 @@ fn removing_is_confirmed_by_name_and_deletes_the_stored_copy_but_not_the_source(
         service(&fixture.data).settings_remove_skill(remove(removed.revision, "review"), &accepted),
     );
     assert_eq!(error.code(), "skill_not_found");
+}
+
+/// Import `name` through the **Review skills** page and return the overview.
+fn imported_review(fixture: &Fixture, name: &str) -> SettingsOverview {
+    let folder = skill_folder(fixture, name, "Reviews a pull request.");
+    let prompt = ScriptedPrompt::new().folder(Some(&folder));
+    let overview = service(&fixture.data)
+        .settings_import_review_skill(revision(current_revision(&fixture.data)), &prompt)
+        .expect("imported");
+    assert_eq!(prompt.asked(), [Asked::Folder(FolderPurpose::ReviewSkill)]);
+    overview
+}
+
+#[test]
+fn a_review_import_asks_for_a_review_skill_folder_and_records_the_review_purpose() {
+    let fixture = Fixture::new();
+    imported(&fixture, "planner");
+    let overview = imported_review(&fixture, "pr-review");
+
+    // Each skill's view names its purpose; the review skill arrives disabled.
+    assert_eq!(overview.skills.len(), 2);
+    let general = overview
+        .skills
+        .iter()
+        .find(|skill| skill.name == "planner")
+        .expect("general skill");
+    let review = overview
+        .skills
+        .iter()
+        .find(|skill| skill.name == "pr-review")
+        .expect("review skill");
+    assert_eq!(general.purpose, "general");
+    assert_eq!(review.purpose, "review");
+    assert_eq!(review.application, None);
+    assert!(FolderPurpose::ReviewSkill.title().contains("review skill"));
+    let store = ControlStore::open_existing(&fixture.data)
+        .expect("open")
+        .expect("exists");
+    let record = store
+        .skill(&SkillName::new("pr-review").expect("name"))
+        .expect("registered");
+    assert_eq!(record.purpose(), SkillPurpose::Review);
+}
+
+#[test]
+fn a_review_skill_refuses_a_workspace_setting_before_any_dialog() {
+    let fixture = Fixture::new();
+    let workspace = with_workspace(&fixture);
+    let now = imported_review(&fixture, "pr-review").revision;
+    let silent = ScriptedPrompt::new();
+    let svc = service(&fixture.data);
+
+    for choice in ["enabled", "disabled", "inherit"] {
+        let error = error_of(
+            svc.settings_set_skill_state(state(now, "pr-review", Some(workspace), choice), &silent),
+        );
+        assert_eq!(error.code(), "review_skill_application_only");
+    }
+    assert!(silent.asked().is_empty());
+    assert_eq!(current_revision(&fixture.data), now);
+    fixture.revoke_grants().expect("revoke test grants");
+}
+
+#[test]
+fn enabling_and_removing_a_review_skill_say_where_it_is_used() {
+    let fixture = Fixture::new();
+    let now = imported_review(&fixture, "pr-review").revision;
+
+    let accepted = ScriptedPrompt::new().answer(true);
+    let overview = service(&fixture.data)
+        .settings_set_skill_state(state(now, "pr-review", None, "enabled"), &accepted)
+        .expect("enabled");
+    let confirmation = accepted.confirmations().remove(0);
+    assert_eq!(confirmation.title, "Enable a review skill");
+    assert!(
+        confirmation.message.contains("when a review is created"),
+        "{}",
+        confirmation.message
+    );
+    assert!(confirmation.message.contains("untrusted"));
+    assert!(!confirmation.message.contains("for a chat turn"));
+    assert_eq!(overview.skills[0].application, Some(true));
+
+    let accepted = ScriptedPrompt::new().answer(true);
+    let removed = service(&fixture.data)
+        .settings_remove_skill(remove(overview.revision, "pr-review"), &accepted)
+        .expect("removed");
+    let confirmation = accepted.confirmations().remove(0);
+    assert_eq!(confirmation.title, "Remove a review skill");
+    assert!(confirmation.message.contains("not touched"));
+    assert!(confirmation.message.contains("review that bound it"));
+    assert!(removed.skills.is_empty());
 }
 
 #[test]

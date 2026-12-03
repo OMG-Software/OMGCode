@@ -218,7 +218,7 @@ afterEach(() => {
 });
 
 describe("settings navigation", () => {
-  it("lists six pages in three groups, starts on All workspaces, and marks the shown one", async () => {
+  it("lists seven pages in four groups, starts on All workspaces, and marks the shown one", async () => {
     await startOverview(() => overview());
     expect(navItems().map((item) => item.textContent)).toEqual([
       "Connections",
@@ -227,11 +227,12 @@ describe("settings navigation", () => {
       "Toolchains",
       "Skills",
       "Sandbox grants",
+      "Review skills",
     ]);
-    // The group labels are text, not controls (ADR-0136).
+    // The group labels are text, not controls (ADR-0136); Reviews follows System (ADR-0142).
     expect(
       Array.from(root.querySelectorAll(".nav-group-label")).map((label) => label.textContent),
-    ).toEqual(["Chat", "Workspaces", "System"]);
+    ).toEqual(["Chat", "Workspaces", "System", "Reviews"]);
     expect(root.querySelector(".nav-group-label")?.closest("button")).toBeNull();
     expect(current()).toBe("All workspaces");
     expect(root.querySelector("h2")?.textContent).toBe("All workspaces");
@@ -451,7 +452,7 @@ describe("workspaces in the navigation", () => {
     expect(document.activeElement).not.toBe(root.querySelector(".workspace-title"));
   });
 
-  it("uses real buttons in tab order: Chat, toggle, entries, All workspaces, System", async () => {
+  it("uses real buttons in tab order: Chat, toggle, entries, All workspaces, System, Reviews", async () => {
     await startOverview(() => overview());
     const order = Array.from(root.querySelectorAll<HTMLElement>(".settings-nav button")).map(
       (node) => node.getAttribute("aria-label") ?? node.textContent,
@@ -466,6 +467,7 @@ describe("workspaces in the navigation", () => {
       "Toolchains",
       "Skills",
       "Sandbox grants",
+      "Review skills",
       "Refresh",
     ]);
   });
@@ -758,7 +760,9 @@ describe("advanced section", () => {
             state: "active",
           },
         ],
-        skills: [{ name: "review", application: null, workspace_overrides: [] }],
+        skills: [
+          { name: "review", purpose: "general", application: null, workspace_overrides: [] },
+        ],
       }),
     );
     // Each System page shows its cards; each recorded row has one button and none types a path.
@@ -1105,9 +1109,12 @@ describe("hostile configuration text", () => {
         skills: [
           {
             name: hostile,
+            purpose: "general",
             application: true,
             workspace_overrides: [{ workspace_id: A, enabled: true }],
           },
+          // A review skill is listed on its own page (ADR-0142).
+          { name: hostile, purpose: "review", application: true, workspace_overrides: [] },
         ],
       }),
     );
@@ -1118,6 +1125,7 @@ describe("hostile configuration text", () => {
       "Toolchains",
       "Skills",
       "Sandbox grants",
+      "Review skills",
     ]) {
       go(section);
       expect(root.querySelector("img, script, b"), section).toBeNull();

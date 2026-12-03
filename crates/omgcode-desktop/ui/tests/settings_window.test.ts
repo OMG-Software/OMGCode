@@ -151,6 +151,7 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
     skills: [
       {
         name: "review",
+        purpose: "general",
         application: true,
         workspace_overrides: [{ workspace_id: WORKSPACE, enabled: false }],
       },
@@ -344,6 +345,7 @@ describe("settings window", () => {
       "Toolchains",
       "Skills",
       "Sandbox grants",
+      "Review skills",
     ]) {
       go(section);
       if (section === "All workspaces") {
@@ -644,7 +646,7 @@ describe("settings window", () => {
 
     // Every control is disabled, the navigation included.
     const items = Array.from(root.querySelectorAll<HTMLButtonElement>(".nav-item"));
-    expect(items).toHaveLength(6);
+    expect(items).toHaveLength(7);
     expect(items.every((item) => item.disabled)).toBe(true);
     // The workspace entries and the group toggle are disabled too.
     const group = Array.from(root.querySelectorAll<HTMLButtonElement>(".nav-child, .nav-toggle"));

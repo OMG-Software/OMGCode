@@ -18,9 +18,10 @@ export const GRANTS_PAGE_HELP =
 /** The button that asks Rust to open its system folder dialog for a skill (ADR-0082). */
 export const IMPORT_SKILL_LABEL = "Import skill…";
 export const SKILLS_HELP =
-  "A skill is a folder with a SKILL.md file. Importing copies it, disabled. Enabling a skill lets you select it for a chat turn, which sends its text to the model as an untrusted message; it grants no permission and runs nothing. A system dialog asks before a skill is enabled or removed.";
+  "A skill is a folder with a SKILL.md file. Importing copies it, disabled. Enabling a skill lets you select it for a chat turn, which sends its text to the model as an untrusted message; it grants no permission and runs nothing. A system dialog asks before a skill is enabled or removed. Review skills have their own page under Reviews.";
 
-const APPLICATION_OPTIONS: ReadonlyArray<[SkillState, string]> = [
+/** A skill's application setting: there is no inherit, since nothing is above it. */
+export const APPLICATION_OPTIONS: ReadonlyArray<[SkillState, string]> = [
   ["enabled", "Enabled"],
   ["disabled", "Disabled"],
 ];
@@ -35,7 +36,7 @@ const WORKSPACE_OPTIONS: ReadonlyArray<[SkillState, string]> = [
  * and Rust confirms in a system dialog before any change that enables the skill. The control
  * shows the recorded state again after every change, so a declined dialog leaves it unchanged.
  */
-function stateSelect(
+export function stateSelect(
   label: string,
   options: ReadonlyArray<[SkillState, string]>,
   value: SkillState | null,
@@ -118,11 +119,12 @@ export function renderToolchains(ctx: SectionContext): HTMLElement[] {
 }
 
 /**
- * The Skills page (ADR-0082): the import button beside the title and, for each skill, its
- * settings and a remove button.
+ * The Skills page (ADR-0082): the import button beside the title and, for each general skill, its
+ * settings and a remove button. Review skills are listed on their own page (ADR-0142).
  */
 export function renderSkills(ctx: SectionContext): HTMLElement[] {
   const { overview, submit, actions } = ctx;
+  const general = overview.skills.filter((skill) => skill.purpose === "general");
   const importButton = button(IMPORT_SKILL_LABEL, () => submit(actions.importSkill()), {
     class: "primary",
   });
@@ -130,9 +132,9 @@ export function renderSkills(ctx: SectionContext): HTMLElement[] {
     pageHead("System", "Skills", SKILLS_HELP, importButton),
     card(
       "Imported skills",
-      overview.skills.length === 0
+      general.length === 0
         ? emptyLine("No skill is imported.")
-        : el("ul", { class: "row-list" }, ...overview.skills.map((skill) => skillRow(skill, ctx))),
+        : el("ul", { class: "row-list" }, ...general.map((skill) => skillRow(skill, ctx))),
     ),
   ];
 }

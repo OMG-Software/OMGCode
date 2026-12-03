@@ -9,9 +9,15 @@
 //! recorded and again when the journal is replayed, so a hand-edited line
 //! cannot introduce a record the commands would refuse. Enablement is a
 //! per-skill setting at the application scope, with an optional override for
-//! each registered workspace. A skill is effectively enabled for a workspace
-//! when the workspace override says so; without an override the application
-//! setting applies; without either the skill is disabled.
+//! each registered workspace. A general skill is effectively enabled for a
+//! workspace when the workspace override says so; without an override the
+//! application setting applies; without either the skill is disabled.
+//!
+//! Each record also carries the purpose the operator chose at import
+//! (ADR-0142). A review skill has only the application setting: a workspace
+//! override is refused when it is requested and when it is replayed. It is
+//! never effectively enabled for a workspace's per-turn selection; a review
+//! session binds it instead.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -23,7 +29,7 @@ use super::{
     Action, ControlError, ControlSnapshot, ControlStore, deserialize_workspace_id, valid_uuid,
 };
 use crate::policy::WorkspaceId;
-use crate::skills::{MAX_PACKAGE_FILE_BYTES, MAX_REGISTERED_SKILLS, SkillName};
+use crate::skills::{MAX_PACKAGE_FILE_BYTES, MAX_REGISTERED_SKILLS, SkillName, SkillPurpose};
 
 /// Most characters of a skill description.
 pub const MAX_SKILL_DESCRIPTION_CHARS: usize = 1024;
@@ -69,6 +75,13 @@ pub enum SkillRefusal {
     InheritNeedsWorkspace,
     /// A workspace scope must name a registered workspace.
     UnknownWorkspace,
+    /// A review skill has only the application setting (ADR-0142).
+    ReviewSkillApplicationOnly,
+    /// A review skill was named in a turn's skill selection. Only a review
+    /// session loads one, through its binding (ADR-0142).
+    ReviewSkillNotSelectable,
+    /// A general skill was named where a review skill is required.
+    NotReviewSkill,
 }
 
 impl SkillRefusal {
@@ -83,6 +96,9 @@ impl SkillRefusal {
             Self::InvalidField(_) => "skill_invalid_field",
             Self::InheritNeedsWorkspace => "skill_inherit_needs_workspace",
             Self::UnknownWorkspace => "skill_workspace_unknown",
+            Self::ReviewSkillApplicationOnly => "review_skill_application_only",
+            Self::ReviewSkillNotSelectable => "review_skill_not_selectable",
+            Self::NotReviewSkill => "skill_not_review",
         }
     }
 
@@ -95,6 +111,13 @@ impl SkillRefusal {
             Self::InvalidField(reason) => reason,
             Self::InheritNeedsWorkspace => "inherit applies only to a workspace scope",
             Self::UnknownWorkspace => "the workspace is not registered",
+            Self::ReviewSkillApplicationOnly => {
+                "a review skill has only the application setting; it has no workspace override"
+            }
+            Self::ReviewSkillNotSelectable => {
+                "a review skill cannot be selected for a turn; only a review session loads it"
+            }
+            Self::NotReviewSkill => "the skill is not a review skill",
         }
     }
 }
@@ -170,6 +193,10 @@ impl SkillEnablement {
 pub struct SkillRecord {
     skill_id: Uuid,
     name: SkillName,
+    /// Omitted when `general`, so a journal without review skills keeps the
+    /// shape earlier versions read; they refuse a record that has it.
+    #[serde(default, skip_serializing_if = "SkillPurpose::is_general")]
+    purpose: SkillPurpose,
     description: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     license: Option<String>,
@@ -196,6 +223,11 @@ impl SkillRecord {
     /// The skill name, which equals its package directory name.
     pub const fn name(&self) -> &SkillName {
         &self.name
+    }
+
+    /// The purpose the operator chose at import, never read from the package.
+    pub const fn purpose(&self) -> SkillPurpose {
+        self.purpose
     }
 
     /// The manifest description. May contain line feeds.
@@ -259,6 +291,8 @@ impl SkillRecord {
 pub struct SkillRegistration {
     pub skill_id: Uuid,
     pub name: SkillName,
+    /// The operator's choice, never a package field.
+    pub purpose: SkillPurpose,
     pub description: String,
     pub license: Option<String>,
     pub compatibility: Option<String>,
@@ -277,6 +311,7 @@ impl From<&SkillRegistration> for SkillRecord {
         Self {
             skill_id: value.skill_id,
             name: value.name.clone(),
+            purpose: value.purpose,
             description: value.description.clone(),
             license: value.license.clone(),
             compatibility: value.compatibility.clone(),
@@ -303,7 +338,9 @@ pub struct SkillStatus {
     /// Workspace overrides: workspace and whether it enables the skill.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub workspace_overrides: Vec<SkillWorkspaceOverride>,
-    /// Effective enablement for the requested workspace, if one was named.
+    /// Whether the requested workspace's per-turn selection may load the
+    /// skill, if a workspace was named. Always `false` for a review skill,
+    /// which only a review session loads (ADR-0142).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effective: Option<bool>,
 }
@@ -326,17 +363,31 @@ impl ControlSnapshot {
         self.skills.iter().find(|record| record.name == *name)
     }
 
-    /// The skill, only when it is registered and effectively enabled for this
-    /// workspace. A workspace override wins over the application setting, and
-    /// an unset skill is disabled. Enabling a skill grants no permission.
+    /// The skill, only when it is a registered general skill effectively
+    /// enabled for this workspace. A workspace override wins over the
+    /// application setting, and an unset skill is disabled. A review skill is
+    /// never returned: a turn's selection cannot load one (ADR-0142).
+    /// Enabling a skill grants no permission.
     pub fn effective_skill(
         &self,
         workspace_id: WorkspaceId,
         name: &SkillName,
     ) -> Option<&SkillRecord> {
         let record = self.skill(name)?;
-        self.effective_enabled(record.skill_id, workspace_id)
+        (record.purpose.is_general() && self.effective_enabled(record.skill_id, workspace_id))
             .then_some(record)
+    }
+
+    /// The skill, only when it is a registered review skill that the
+    /// application setting enables. This is the only enablement a review skill
+    /// has (ADR-0142). Enabling it grants no permission.
+    pub fn enabled_review_skill(&self, name: &SkillName) -> Option<&SkillRecord> {
+        let record = self.skill(name)?;
+        (record.purpose == SkillPurpose::Review
+            && self
+                .setting(record.skill_id, SkillScope::Application)
+                .unwrap_or(false))
+        .then_some(record)
     }
 
     /// Every skill with its application setting and workspace overrides. With
@@ -366,8 +417,10 @@ impl ControlSnapshot {
                     skill: record.clone(),
                     application,
                     workspace_overrides,
-                    effective: workspace_id
-                        .map(|workspace| self.effective_enabled(record.skill_id, workspace)),
+                    effective: workspace_id.map(|workspace| {
+                        record.purpose.is_general()
+                            && self.effective_enabled(record.skill_id, workspace)
+                    }),
                 }
             })
             .collect()
@@ -406,6 +459,12 @@ impl ControlStore {
         name: &SkillName,
     ) -> Option<&SkillRecord> {
         self.snapshot.effective_skill(workspace_id, name)
+    }
+
+    /// The review skill when the application setting enables it. See
+    /// [`ControlSnapshot::enabled_review_skill`].
+    pub fn enabled_review_skill(&self, name: &SkillName) -> Option<&SkillRecord> {
+        self.snapshot.enabled_review_skill(name)
     }
 
     /// Every skill with its settings. See [`ControlSnapshot::skill_statuses`].
@@ -456,7 +515,7 @@ impl ControlStore {
     ) -> Result<SkillRecord, ControlError> {
         self.check_revision(expected_revision)?;
         let record = self.skill(name).ok_or(SkillRefusal::NotFound)?.clone();
-        check_scope(&self.snapshot, scope, setting)?;
+        check_scope(&self.snapshot, record.purpose, scope, setting)?;
         self.append(
             Action::SkillEnablementSet {
                 skill_id: record.skill_id,
@@ -492,14 +551,13 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
             scope,
             setting,
         } => {
-            if !state
+            let purpose = state
                 .skills
                 .iter()
-                .any(|record| record.skill_id == *skill_id)
-            {
-                return Err(ControlError::Invalid("enablement of an unknown skill"));
-            }
-            check_scope(state, *scope, *setting).map_err(replay_error)?;
+                .find(|record| record.skill_id == *skill_id)
+                .map(|record| record.purpose)
+                .ok_or(ControlError::Invalid("enablement of an unknown skill"))?;
+            check_scope(state, purpose, *scope, *setting).map_err(replay_error)?;
             let existing = state
                 .skill_enablement
                 .iter()
@@ -547,8 +605,12 @@ fn replay_error(refusal: SkillRefusal) -> ControlError {
     ControlError::Invalid(refusal.message())
 }
 
+/// Check a setting's scope for a skill of this purpose. A review skill has
+/// only the application setting, so any workspace scope, `inherit` included,
+/// is refused for it before the workspace is looked up.
 fn check_scope(
     state: &ControlSnapshot,
+    purpose: SkillPurpose,
     scope: SkillScope,
     setting: SkillSetting,
 ) -> Result<(), SkillRefusal> {
@@ -557,6 +619,9 @@ fn check_scope(
             if setting == SkillSetting::Inherit {
                 return Err(SkillRefusal::InheritNeedsWorkspace);
             }
+        }
+        SkillScope::Workspace { .. } if purpose == SkillPurpose::Review => {
+            return Err(SkillRefusal::ReviewSkillApplicationOnly);
         }
         SkillScope::Workspace { workspace_id } => {
             if !state
@@ -715,5 +780,7 @@ fn validate_record(record: &SkillRecord) -> Result<(), SkillRefusal> {
     Ok(())
 }
 
+#[cfg(test)]
+mod purpose_tests;
 #[cfg(test)]
 mod tests;

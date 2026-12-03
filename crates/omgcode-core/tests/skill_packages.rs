@@ -711,6 +711,7 @@ fn registration_with_sizes(
     omgcode_core::control::SkillRegistration {
         skill_id: Uuid::new_v4(),
         name: omgcode_core::skills::SkillName::new(name).expect("name"),
+        purpose: omgcode_core::skills::SkillPurpose::General,
         description: "A demo skill.".to_owned(),
         license: None,
         compatibility: None,

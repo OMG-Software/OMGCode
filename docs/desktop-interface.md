@@ -325,7 +325,7 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 83 commands (37 in `main`, 3 in `approvals`, and 43 in `settings`). No other command exists.
+The shell has three webview windows and 84 commands (37 in `main`, 3 in `approvals`, and 44 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -344,7 +344,7 @@ their registered identifier, and approvals by identifier.
 | `chat_defaults` | main | Return the endpoint the next turn uses and the saved or built-in chat preferences |
 | `chat_models` | main | List the model ids a session's connection reports, for the composer's model choice; takes the session id |
 | `chat_preferences_save` | main | Save the composer's own chat defaults: compaction threshold, auto-compact, and the send key (ADR-0080) |
-| `session_skills` | main | List the names of the skills enabled for a session's workspace |
+| `session_skills` | main | List the names of the general skills enabled for a session's workspace; review skills are never listed, and a session that bound a review skill lists none (ADR-0142) |
 | `session_context_breakdown` | main | Estimate each part of the session's next request and report recorded usage totals; takes the session id and reads the journal without sending or recording anything (ADR-0087, ADR-0121) |
 | `session_context` | main | Report whether a session's workspace is registered and the Git branch it has checked out, for display |
 | `workspace_entries` | main | List the names and kinds in one directory of a session's registered workspace, for the Files tab; takes the session id and relative name components (ADR-0083) |
@@ -401,7 +401,8 @@ their registered identifier, and approvals by identifier.
 | `settings_clear_scope` | settings | Clear the window's workspace scope and return the unscoped overview |
 | `settings_repair_data_folder` | settings | Remove the data folder's extra grants, listed by Rust, after a native confirmation that names each account (ADR-0073) |
 | `settings_import_skill` | settings | Import a skill folder, chosen in a native dialog, through core as `omgcode skills add` does; the skill arrives disabled and no confirmation follows (ADR-0082) |
-| `settings_set_skill_state` | settings | Set a skill's application setting or one workspace's override (`enabled`, `disabled`, `inherit`); a change that leaves it enabled needs a native confirmation that names it (ADR-0082) |
+| `settings_import_review_skill` | settings | Import a review skill folder, chosen in a native dialog, with purpose `review`, as `omgcode skills add --purpose review` does; it arrives disabled and no confirmation follows (ADR-0142) |
+| `settings_set_skill_state` | settings | Set a skill's application setting or one workspace's override (`enabled`, `disabled`, `inherit`); a change that leaves it enabled needs a native confirmation that names it (ADR-0082); a review skill takes only the application setting (`review_skill_application_only`, ADR-0142) |
 | `settings_remove_skill` | settings | Remove a skill and delete its stored copy after a native confirmation that names it; the source folder is kept (ADR-0082) |
 | `settings_add_toolchain_profile` | settings | Open a native folder dialog for each read-only root and `PATH` entry, then, after a native confirmation that lists them and the variable names, record a toolchain profile as `workspace profile-add` does (ADR-0088) |
 | `settings_remove_toolchain_profile` | settings | Remove a toolchain profile after a native confirmation that names each workspace it is assigned to and the grants revoked there; the runs the settings then withdraw are stopped (ADR-0088, ADR-0107) |
@@ -1117,8 +1118,8 @@ untouched controls take the returned values.
   `preferences`, since its fields are unknown, and the operator must close the
   program, remove the entry, or correct its access before saving again.
 - **Skills.** When a session opens, `main` calls `session_skills`. It returns
-  the names of the skills effectively enabled for the session's registered
-  workspace, and nothing for a workspace that is not registered here or when
+  the names of the general skills effectively enabled for the session's
+  registered workspace, and nothing for a workspace that is not registered here or when
   no settings store exists. The composer lists them as check boxes in its
   **Skills** menu and allows at most four. `chat_send` carries the selected names in `skills`, and the
   composer clears them after a send. The service refuses more than four, or
@@ -1128,6 +1129,18 @@ untouched controls take the returned values.
   that is no longer enabled fails the turn before any model request. A
   selected skill reaches only that turn's first request, as a labelled
   untrusted message, and is never journaled. The window shows names only.
+  A review skill is never listed, and naming one is refused with
+  `review_skill_not_selectable`. A session whose `session.started` binds a
+  review skill loads it in every turn and accepts no selection (ADR-0142):
+  `session_skills` lists none for it, read from the session index rather
+  than the journal, so a running turn's lock does not change the answer, and
+  the composer offers none. A well-formed selection sent anyway is refused
+  with `skill_selection_not_offered` after the usual shape checks. A row that
+  has not inspected the journal has no workspace either, so nothing is
+  offered for it, and a busy one is read again on each call until its
+  journal is free. A busy row with earlier metadata keeps the binding, which
+  never changes after creation. No desktop
+  control creates a bound session yet.
 - **Endpoint.** `chat_defaults` returns the endpoint the next turn would
   use, and the composer shows it as text, not as an input. A launch argument
   fixes it. A request whose endpoint is not byte for byte the launch endpoint
@@ -1548,10 +1561,12 @@ six pages with icons under three uppercase group labels, after the OMGCode
 mark and **Settings**: **Chat** (**Connections**, **Chat defaults**),
 **Workspaces** (one entry per registered workspace, then **All workspaces**,
 shown first), and **System** (**Toolchains**, **Skills**, **Sandbox
-grants**). The group labels are text, not controls. Each page opens with a
+grants**). Since ADR-0142 a fourth group, **Reviews**, follows with one page,
+**Review skills**. The group labels are text, not controls. Each page opens with a
 header: its group as an orange eyebrow, its title, and one line of help.
-**All workspaces** and **Skills** also put their main button, **Register
-workspace…** or **Import skill…**, on the right; the other pages keep their
+**All workspaces**, **Skills**, and **Review skills** also put their main
+button, **Register workspace…**, **Import skill…**, or **Import review
+skill…**, on the right; the other pages keep their
 buttons in their cards. Its contents are rounded cards on the window
 background, each with an uppercase heading; longer help sits behind each
 card's information button. Since 0.66.0 (ADR-0101) the
@@ -1918,7 +1933,20 @@ waits. The window shows:
   the copy is inert, and the window reads the settings again and shows the
   skill gone. Each select shows the recorded state again after a declined
   dialog or a refusal. The window shows a skill's name only; its description
-  and body stay unrendered.
+  and body stay unrendered. The group lists only general skills.
+
+  The **Review skills** page (ADR-0142), under **Reviews**, works the same way
+  for review skills. **Import review skill…** calls
+  `settings_import_review_skill` with only the revision; Rust opens the
+  native folder dialog and imports with purpose `review`, disabled. The
+  window never sends a purpose. Each review skill has only the **Application**
+  select and **Remove**, and no workspace is listed, because a review skill
+  has no workspace override: Rust refuses one with
+  `review_skill_application_only` before any dialog. The enable confirmation
+  says the skill can be chosen when a review is created and that its text is
+  then sent in every turn of that review as an untrusted message. The remove
+  confirmation says a review that bound it can no longer run a turn. The page
+  help says that creating a review is not available yet.
 - **Workspace scope** (ADR-0071). **Workspace settings**, an icon button
   with a folder beside **Send** (ADR-0080), calls `settings_show_workspace` with
   the open session's identifier and nothing else; it is disabled until a

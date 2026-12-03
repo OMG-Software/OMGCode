@@ -1,17 +1,17 @@
-//! Operator-selected skills for one chat turn (ADR-0057).
+//! Skills for one chat turn: the operator's selection (ADR-0057), or the
+//! review skill the session bound when it was created (ADR-0142).
 //!
-//! A skill is untrusted task text the operator chose for this turn. Loading
-//! one grants nothing: it cannot enable a tool, approve a call, or change a
-//! preference. The control store is opened for the load and released before
-//! any model request.
+//! A skill is untrusted task text. Loading one grants nothing: it cannot
+//! enable a tool, approve a call, or change a preference. The control store
+//! is opened for the load and released before any model request.
 
 use std::collections::HashSet;
 
 use omgcode_core::context::MESSAGE_OVERHEAD;
-use omgcode_core::control::{ControlStore, SkillOperationError};
+use omgcode_core::control::{ControlStore, EnabledSkill, SkillOperationError};
 use omgcode_core::prompt::{MAX_SKILL_BODIES_BYTES, SkillPrompt};
-use omgcode_core::session::SessionJournal;
-use omgcode_core::skills::{MAX_SELECTED_SKILLS, SkillName};
+use omgcode_core::session::{ReviewSkillBinding, SessionJournal};
+use omgcode_core::skills::{MAX_SELECTED_SKILLS, SkillName, SkillPurpose};
 use serde::Serialize;
 
 use crate::error::AppError;
@@ -56,12 +56,20 @@ pub fn validate_selection(names: &[SkillName]) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Load every selected skill for the session's workspace.
+/// Load the skills for one turn of the session.
 ///
-/// Each must be registered, effectively enabled for the workspace, and
-/// unchanged on disk. Any failure refuses the whole turn before a model
-/// request. The settings store is released before this returns. Known-token
-/// text is removed from each body, as from every other request text.
+/// The selection's shape is checked first in every session, as the desktop,
+/// the CLI, and [`super::run_chat_turn_with_clients`] already did before the
+/// session was read. A session that bound a review skill at creation then
+/// loads that skill in every turn and accepts no selection: any well-formed,
+/// non-empty selection refuses the turn with `skill_selection_not_offered`
+/// (ADR-0142). Any other session loads the
+/// selected general skills, each registered, effectively enabled for the
+/// workspace, and unchanged on disk; a review skill among them is refused
+/// with `review_skill_not_selectable`. Any failure refuses the whole turn
+/// before a model request. The settings store is released before this
+/// returns. Known-token text is removed from each body, as from every other
+/// request text.
 pub(super) fn load_selected(
     data_root: &std::path::Path,
     journal: &SessionJournal,
@@ -69,6 +77,15 @@ pub(super) fn load_selected(
     token: Option<&str>,
 ) -> Result<Vec<SkillPrompt>, AppError> {
     validate_selection(names)?;
+    if let Some(binding) = &journal.snapshot().review_skill {
+        if !names.is_empty() {
+            return Err(AppError::skill(
+                "skill_selection_not_offered",
+                "This session uses the review skill it bound when it was created; no other skill can be selected for its turns",
+            ));
+        }
+        return load_bound(data_root, journal, binding, token).map(|skill| vec![skill]);
+    }
     if names.is_empty() {
         return Ok(Vec::new());
     }
@@ -100,15 +117,54 @@ pub(super) fn load_selected(
                 "The selected skill bodies exceed 64 KiB together",
             ));
         }
-        skills.push(SkillPrompt {
-            skill_id: enabled.record.skill_id(),
-            name: name.clone(),
-            skill_md_sha256: enabled.loaded.skill_md_sha256.clone(),
-            body: redact_known_secret(&enabled.loaded.body, token),
-            enablement_changes: enabled.enablement_changes,
-        });
+        skills.push(prompt_of(enabled, SkillPurpose::General, token));
     }
     Ok(skills)
+}
+
+/// Load the review skill a session bound, for one of its turns (ADR-0142).
+///
+/// The registry must still hold it as an enabled review skill with the bound
+/// identifier and digest, and the session's workspace must still be
+/// registered; otherwise the turn is refused as `skill_withdrawn` before a
+/// model request. A changed stored copy is refused with its load code.
+fn load_bound(
+    data_root: &std::path::Path,
+    journal: &SessionJournal,
+    binding: &ReviewSkillBinding,
+    token: Option<&str>,
+) -> Result<SkillPrompt, AppError> {
+    let control = ControlStore::open_existing_waiting(data_root)
+        .map_err(|error| AppError::skill("control", error.to_string()))?
+        .ok_or_else(|| bound_withdrawn(binding))?;
+    if control
+        .registered_workspace(journal.snapshot().workspace_id)
+        .is_none()
+    {
+        return Err(bound_withdrawn(binding));
+    }
+    // A bound body is at most the 32 KiB package bound, within the 64 KiB
+    // that all of a turn's skill messages may hold.
+    let enabled = control
+        .load_bound_skill(binding)
+        .map_err(|error| operation_error(&error))?;
+    Ok(prompt_of(enabled, SkillPurpose::Review, token))
+}
+
+/// The request-only message for a verified skill, loaded under `purpose`.
+fn prompt_of(enabled: EnabledSkill, purpose: SkillPurpose, token: Option<&str>) -> SkillPrompt {
+    SkillPrompt {
+        skill_id: enabled.record.skill_id(),
+        name: enabled.record.name().clone(),
+        purpose,
+        skill_md_sha256: enabled.loaded.skill_md_sha256,
+        body: redact_known_secret(&enabled.loaded.body, token),
+        enablement_changes: enabled.enablement_changes,
+    }
+}
+
+fn bound_withdrawn(binding: &ReviewSkillBinding) -> AppError {
+    operation_error(&SkillOperationError::Withdrawn(binding.name().clone()))
 }
 
 /// Bytes the selected skill messages add to a request, counted as the

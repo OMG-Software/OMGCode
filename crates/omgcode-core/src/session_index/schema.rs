@@ -57,13 +57,26 @@ CREATE VIRTUAL TABLE entry_text USING fts5(
 );
 ";
 
+/// Version 2 records the name of the review skill a session bound at
+/// creation (ADR-0142). Every row is kept, so no session leaves the listing
+/// while refreshes catch up. A row with metadata was inspected by a build
+/// that refused any binding, so its journal has none, and a journal that
+/// changed since is inspected again anyway. A bound journal that such a build
+/// marked `invalid` would keep that state until it changed, so each `invalid`
+/// row's size becomes -1, which no file has, and later refreshes inspect it
+/// again within their usual budget.
+pub(super) const MIGRATION_2: &str = "
+ALTER TABLE journal ADD COLUMN review_skill TEXT;
+UPDATE journal SET size = -1 WHERE state = 'invalid';
+";
+
 /// Ordered migrations. Migration `n` is `MIGRATIONS[n - 1]`.
-const MIGRATIONS: [&str; 1] = [MIGRATION_1];
+const MIGRATIONS: [&str; 2] = [MIGRATION_1, MIGRATION_2];
 
 /// The `user_version` after every migration has run.
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 const _: () = assert!(
-    MIGRATIONS.len() == 1,
+    MIGRATIONS.len() == 2,
     "update SCHEMA_VERSION with MIGRATIONS"
 );
 
@@ -222,8 +235,8 @@ fn prepare(connection: &mut Connection) -> rusqlite::Result<bool> {
     if application_id != APPLICATION_ID || !(1..=SCHEMA_VERSION).contains(&user_version) {
         return Ok(false);
     }
-    if user_version < SCHEMA_VERSION {
-        migrate(connection, user_version)?;
+    if user_version < SCHEMA_VERSION && !migrate(connection)? {
+        return Ok(false);
     }
     has_expected_tables(connection)
 }
@@ -240,13 +253,65 @@ fn is_empty_database(connection: &Connection) -> rusqlite::Result<bool> {
     Ok(objects == 0)
 }
 
+/// The `journal` columns, in order, after every migration.
+const JOURNAL_COLUMNS: [&str; 22] = [
+    "session_id",
+    "relative_path",
+    "size",
+    "modified_ns",
+    "state",
+    "invalid_code",
+    "title",
+    "title_key",
+    "workspace_id",
+    "workspace_encoding",
+    "workspace_units",
+    "folder_display",
+    "created_ns",
+    "updated_ns",
+    "archived",
+    "active_turn",
+    "event_count",
+    "schema_version",
+    "incomplete_tail",
+    "fts_first",
+    "fts_last",
+    "review_skill",
+];
+
+/// The visible `entry_text` columns, in order.
+const ENTRY_TEXT_COLUMNS: [&str; 4] = ["text", "session_id", "seq", "role"];
+
+/// How many of the leading `JOURNAL_COLUMNS` the table has at `version`.
+const fn journal_columns_at(version: i64) -> usize {
+    if version >= 2 { 22 } else { 21 }
+}
+
+/// Whether both tables exist with exactly the columns that the queries use. A
+/// file whose header is current but whose tables are not is rebuilt, because
+/// every later statement would fail on it.
 fn has_expected_tables(connection: &Connection) -> rusqlite::Result<bool> {
+    has_tables_at(connection, SCHEMA_VERSION)
+}
+
+/// Whether both tables exist with exactly the columns of `version`.
+fn has_tables_at(connection: &Connection, version: i64) -> rusqlite::Result<bool> {
     let tables: i64 = connection.query_row(
         "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('journal', 'entry_text')",
         [],
         |row| row.get(0),
     )?;
-    Ok(tables == 2)
+    Ok(tables == 2
+        && column_names(connection, "journal")? == JOURNAL_COLUMNS[..journal_columns_at(version)]
+        && column_names(connection, "entry_text")? == ENTRY_TEXT_COLUMNS)
+}
+
+/// The visible column names of `table`, in declaration order.
+fn column_names(connection: &Connection, table: &str) -> rusqlite::Result<Vec<String>> {
+    let mut statement =
+        connection.prepare("SELECT name FROM pragma_table_info(?1) ORDER BY cid")?;
+    let names = statement.query_map([table], |row| row.get(0))?;
+    names.collect()
 }
 
 /// Create the schema in one immediate transaction. Another process may have
@@ -269,10 +334,24 @@ fn initialize(connection: &mut Connection) -> rusqlite::Result<bool> {
 }
 
 /// Bring an older supported version up to date in one transaction.
-fn migrate(connection: &mut Connection, from: i64) -> rusqlite::Result<()> {
+///
+/// Another process may have migrated the file while this one waited for the
+/// lock, so the version is read again inside the transaction, its tables are
+/// checked against that version, and only the migrations after it run.
+/// Returns `false` when the tables are not that version's, so the caller
+/// rebuilds the file instead of failing the migration on every open.
+fn migrate(connection: &mut Connection) -> rusqlite::Result<bool> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    migrate_in(&transaction, from)?;
-    transaction.commit()
+    let (_, current) = read_header(&transaction)?;
+    if current >= SCHEMA_VERSION {
+        return Ok(true);
+    }
+    if !has_tables_at(&transaction, current)? {
+        return Ok(false);
+    }
+    migrate_in(&transaction, current)?;
+    transaction.commit()?;
+    Ok(true)
 }
 
 /// Run every migration after version `from` and record the new version.

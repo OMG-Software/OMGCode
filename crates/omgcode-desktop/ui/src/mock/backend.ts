@@ -443,6 +443,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
   /** The saved chat defaults, as Rust keeps them in one file; `null` until something is saved. */
   let savedPreferences: MockPreferences | null = null;
   let nextSkillFolder = 0;
+  let nextReviewSkillFolder = 0;
   let mockFolders = 0;
   // Grant identifiers come from this counter, never from the list's length, so a revoked
   // grant's identifier is never reused (core gives each grant a new UUID).
@@ -1693,7 +1694,37 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           if (settings.skills.length >= MAX_SKILLS) {
             fail("too_many_skills", `at most ${MAX_SKILLS} skills may be registered`);
           }
-          settings.skills.push({ name, application: null, workspace_overrides: [] });
+          settings.skills.push({
+            name,
+            purpose: "general",
+            application: null,
+            workspace_overrides: [],
+          });
+        });
+      // As the general import, but each "chosen" folder is the next sample review skill folder and
+      // the skill is recorded with purpose `review` (ADR-0142). The names share one registry.
+      case "settings_import_review_skill":
+        return changeSettings(args, () => {
+          const name =
+            SAMPLE_REVIEW_SKILL_FOLDERS[
+              nextReviewSkillFolder % SAMPLE_REVIEW_SKILL_FOLDERS.length
+            ] ?? "";
+          nextReviewSkillFolder += 1;
+          if (settings.skills.some((skill) => skill.name === name)) {
+            fail(
+              "skill_name_taken",
+              "a skill with this name is already registered; remove it first",
+            );
+          }
+          if (settings.skills.length >= MAX_SKILLS) {
+            fail("too_many_skills", `at most ${MAX_SKILLS} skills may be registered`);
+          }
+          settings.skills.push({
+            name,
+            purpose: "review",
+            application: null,
+            workspace_overrides: [],
+          });
         });
       // Rust confirms in a native dialog before a change that enables the skill; the mock accepts.
       case "settings_set_skill_state":
@@ -1716,6 +1747,12 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           }
           if (typeof workspaceId !== "string") {
             fail("invalid_argument", "Bad workspace_id.");
+          }
+          if (skill.purpose === "review") {
+            fail(
+              "review_skill_application_only",
+              "a review skill has only the application setting; it has no workspace override",
+            );
           }
           mockWorkspace({ workspace_id: workspaceId });
           skill.workspace_overrides = skill.workspace_overrides.filter(
@@ -2715,6 +2752,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       skills: [
         {
           name: "review-checklist",
+          purpose: "general",
           application: true,
           workspace_overrides: [{ workspace_id: workspace, enabled: false }],
         },
@@ -2732,6 +2770,12 @@ export const mockInvoke: Invoker = createMockBackend().invoke;
 
 /** The sample folders the mock's skill import cycles through; the last is already registered. */
 const SAMPLE_SKILL_FOLDERS = ["release-notes", "api-docs", "review-checklist"];
+
+/**
+ * The sample folders the mock's review skill import cycles through; the last has a general skill's
+ * name, so the shared registry's refusal shows (ADR-0142).
+ */
+const SAMPLE_REVIEW_SKILL_FOLDERS = ["pr-review", "security-review", "review-checklist"];
 
 /** The most skills core registers. */
 const MAX_SKILLS = 64;

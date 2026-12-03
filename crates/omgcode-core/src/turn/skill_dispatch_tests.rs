@@ -52,7 +52,11 @@ fn scene() -> Scene {
         )
         .expect("permissions");
     control
-        .import_skill(&source, control.revision())
+        .import_skill(
+            &source,
+            crate::skills::SkillPurpose::General,
+            control.revision(),
+        )
         .expect("import");
     let name = SkillName::new("demo-skill").expect("name");
     set(&mut control, &name, SkillSetting::Enabled);
@@ -80,6 +84,7 @@ fn selection(scene: &Scene) -> SkillPrompt {
     SkillPrompt {
         skill_id: enabled.record.skill_id(),
         name: scene.name.clone(),
+        purpose: crate::skills::SkillPurpose::General,
         skill_md_sha256: enabled.loaded.skill_md_sha256,
         body: enabled.loaded.body,
         enablement_changes: enabled.enablement_changes,

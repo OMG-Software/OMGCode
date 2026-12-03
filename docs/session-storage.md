@@ -168,6 +168,18 @@ version-2 journal refuses the field, so a turn in one loads and sends no project
 instructions. A turn that ends because the workspace no longer allows the read
 records the failure code `project_instructions_withdrawn`.
 
+Since 0.90.0 a version-3 `session.started` may also carry `review_skill`
+(ADR-0142), which binds one review skill to the session when it is created:
+exactly `skill_id` (a version 4 UUID), `name`, and `skill_md_sha256` (64
+lowercase hex digits). It is written only for a session created with a
+binding, so other journals keep their bytes, and 0.89.0 and earlier refuse a
+journal that has it; the schema version did not change. A version-1 or
+version-2 journal refuses the field, as does a malformed binding or one with
+another field. The snapshot and the lock-free inspection carry the same
+`review_skill`, and the session index records its name. Every turn of such a
+session loads that skill and accepts no per-turn selection
+([skills](skills.md)).
+
 Since 0.67.0 a version-3 `request.manifest` may also carry `reasoning_effort`:
 one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`, the
 effort the chat client sent with the turn's requests (ADR-0102). It is written
@@ -399,7 +411,8 @@ validates with the same `replay` function as `SessionJournal::open`.
   never modified. A file with no line feed at all is `InvalidJournal`.
   `SessionJournal::open` still rejects an incomplete tail.
 - **Result.** The session and workspace identifiers, the recorded workspace
-  path, title, archive state, active turn, schema version, event count,
+  path, title, archive state, active turn, schema version, the bound review
+  skill if any (ADR-0142), event count,
   `created_at` (from `session.started`), `updated_at` (the last complete
   event), the tail flag, and an ordered entry list. Entry kinds are message,
   turn started, turn completed, turn failed, tool requested, tool completed,
@@ -426,17 +439,28 @@ truth, and the index authorizes nothing.
 - **Storage.** `rusqlite` 0.43.0 with bundled SQLite 3.54.1. A rollback journal
   (no WAL), `foreign_keys=ON`, `trusted_schema=OFF`, `secure_delete=ON`,
   defensive mode, SQL extension loading disabled, and a 2 second busy timeout.
-  `application_id` is `0x4F4D4749` and `user_version` is 1. The file is opened
+  `application_id` is `0x4F4D4749` and `user_version` is 2. The file is opened
   without following links. An index directory or file that is a link or
   reparse point is refused. That check is a `symlink_metadata` call before the
   open; a race between the check and the open is not excluded.
 - **Rebuild.** The index deletes and recreates only its own two files
   (`index.sqlite3` and `index.sqlite3-journal`) when the file is not SQLite or
   is corrupt at open, when `application_id` differs, when `user_version` is not
-  1, or when the header is valid but the tables are missing.
+  1 or 2, or when the header is valid but a table or an expected column
+  is missing. An older file is checked against its own version's tables
+  inside the migration's transaction, so a damaged one is rebuilt rather
+  than failing its migration on every open.
+- **Migration.** A version 1 index is migrated in place, in one immediate
+  transaction that reads the version again first, so a second process that
+  waited does not migrate twice. Migration 2 (0.90.0, ADR-0142) adds the
+  `review_skill` column and keeps every row. A row that an older build
+  inspected names no binding, because that build refused any. Each `invalid`
+  row is marked to be inspected again within the usual refresh budget, so a
+  bound journal that an older build refused is read again.
 - **Content.** One `journal` row per session (path, size, modification time,
   state `ok`, `busy`, or `invalid`, title, workspace, times, archive state,
-  active turn, event count, schema version, tail flag) and an FTS5 table of
+  active turn, event count, schema version, tail flag, and the name of the
+  review skill `session.started` bound, if any) and an FTS5 table of
   searchable text with the `unicode61 remove_diacritics 2` tokenizer. Indexed
   text is the title, user, assistant, and tool messages, and compaction
   summaries. Tool-call arguments, request manifests, custom instructions,
@@ -445,7 +469,8 @@ truth, and the index authorizes nothing.
 - **Refresh.** An unchanged `ok` row (same size, modification time, and path) is
   skipped without opening the journal. A call inspects at most 1,000 journals,
   one at a time, with one transaction each, and removes rows for vanished
-  journals. A `Busy` journal keeps its previous metadata and text and is
+  journals. A `Busy` journal keeps its previous metadata and text,
+  including the bound review skill's name, which never changes, and is
   retried. A journal that fails validation becomes `invalid` with a code and no
   text, and is not re-inspected until the file changes. `io_error` and
   `duplicate_session_id` are always re-evaluated. One bad journal never fails a
@@ -465,8 +490,12 @@ Known limits:
 
 - Corruption inside a table behind a valid header is found at query time, and
   nothing rebuilds the index automatically.
-- A binary with a different index version deletes and rebuilds the database, so
-  two versions that share a data root rebuild each other's index.
+- A binary that does not know the index's version deletes and rebuilds the
+  database: a build older than 0.90.0 rebuilds a version 2 index, and this
+  build rebuilds any version other than 1 or 2. This build migrates a version
+  1 index in place and keeps its rows. Two builds that share a data root
+  still alternate: the older one rebuilds from every journal, and this one
+  migrates and re-inspects the journals the older one marked `invalid`.
 - Rebuild fails on Windows while another process holds the database open.
 - Each indexed journal costs one synchronous commit, so a first build of many
   sessions can take seconds.

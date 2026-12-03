@@ -991,8 +991,10 @@ pub struct SessionSkills {
     /// Whether the session's recorded workspace is registered here. When it
     /// is not, no skill can be selected.
     pub workspace_registered: bool,
-    /// Names of the skills effectively enabled for that workspace, in
-    /// registration order. A name is a validated skill name, not a path.
+    /// Names of the general skills effectively enabled for that workspace,
+    /// in registration order. A review skill is never offered here, and a
+    /// session that bound one at creation offers none (ADR-0142). A name is
+    /// a validated skill name, not a path.
     pub skills: Vec<String>,
 }
 
@@ -1813,9 +1815,13 @@ pub struct SkillOverrideView {
 pub struct SkillSettingView {
     /// The validated skill name.
     pub name: String,
+    /// `general` (the **Skills** page, per-turn selection) or `review` (the
+    /// **Review skills** page, bound by a review session), chosen at import
+    /// (ADR-0142).
+    pub purpose: &'static str,
     /// The application setting, or `null` when unset (disabled).
     pub application: Option<bool>,
-    /// Workspace overrides.
+    /// Workspace overrides. A review skill has none.
     pub workspace_overrides: Vec<SkillOverrideView>,
 }
 

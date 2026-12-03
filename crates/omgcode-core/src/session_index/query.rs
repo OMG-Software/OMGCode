@@ -10,6 +10,7 @@ use uuid::Uuid;
 use super::snippet::{MARK_END, MARK_START, match_expression, parse_snippet};
 use super::{IndexError, IndexedSession, IndexedState, SessionIndex};
 use crate::session::{NativePath, strict_journal_session_id};
+use crate::skills::SkillName;
 
 /// The most sessions one listing returns.
 const MAX_LISTING: usize = 5000;
@@ -26,9 +27,14 @@ macro_rules! session_columns {
     () => {
         "j.session_id, j.state, j.invalid_code, j.title, j.workspace_id, \
          j.workspace_encoding, j.workspace_units, j.folder_display, j.created_ns, \
-         j.updated_ns, j.archived, j.active_turn, j.event_count, j.incomplete_tail"
+         j.updated_ns, j.archived, j.active_turn, j.event_count, j.incomplete_tail, \
+         j.review_skill"
     };
 }
+
+/// How many columns `session_columns!` selects. A statement that selects more
+/// after them reads its own from this position on.
+const SESSION_COLUMN_COUNT: usize = 15;
 
 /// A listing statement with a fixed `ORDER BY`. The order text is a literal at
 /// the call site, never caller input.
@@ -162,6 +168,7 @@ struct RawSession {
     active_turn: Option<String>,
     event_count: i64,
     incomplete_tail: i64,
+    review_skill: Option<String>,
 }
 
 impl RawSession {
@@ -181,6 +188,7 @@ impl RawSession {
             active_turn: row.get(11)?,
             event_count: row.get(12)?,
             incomplete_tail: row.get(13)?,
+            review_skill: row.get(SESSION_COLUMN_COUNT - 1)?,
         })
     }
 
@@ -208,6 +216,11 @@ impl RawSession {
             event_count: u64::try_from(self.event_count)
                 .map_err(|_| IndexError::InvalidIndexEntry("negative event count"))?,
             incomplete_tail: self.incomplete_tail != 0,
+            review_skill: self
+                .review_skill
+                .map(|name| SkillName::new(&name))
+                .transpose()
+                .map_err(|_| IndexError::InvalidIndexEntry("malformed review skill name"))?,
         })
     }
 }
@@ -395,9 +408,9 @@ impl SessionIndex {
                 |row| {
                     Ok((
                         RawSession::read(row)?,
-                        row.get::<_, Option<i64>>(14)?,
-                        row.get::<_, String>(15)?,
-                        row.get::<_, String>(16)?,
+                        row.get::<_, Option<i64>>(SESSION_COLUMN_COUNT)?,
+                        row.get::<_, String>(SESSION_COLUMN_COUNT + 1)?,
+                        row.get::<_, String>(SESSION_COLUMN_COUNT + 2)?,
                     ))
                 },
             )?

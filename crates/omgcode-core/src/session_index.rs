@@ -14,7 +14,7 @@
 //! The index is one SQLite database, `<data_root>/session-index-v1/index.sqlite3`,
 //! built with the bundled SQLite and its FTS5 extension. It uses the default
 //! rollback journal (not WAL) and these settings on every connection:
-//! `application_id` [`APPLICATION_ID`], `user_version` 1, `foreign_keys=ON`,
+//! `application_id` [`APPLICATION_ID`], `user_version` 2, `foreign_keys=ON`,
 //! `trusted_schema=OFF`, `secure_delete=ON` (the file holds transcript text),
 //! a two-second busy timeout, `SQLITE_OPEN_NOFOLLOW`, no URI filenames, no
 //! shared cache, and extension loading disabled. All statements are
@@ -23,10 +23,13 @@
 //! link or Windows reparse point ([`IndexError::UnsafeLocation`]).
 //!
 //! A database that is not SQLite, is corrupt at open, or carries another
-//! `application_id` or `user_version` is deleted together with its `-journal`
-//! file, and an empty index is created. Nothing outside `session-index-v1/` is
-//! touched. The schema is numbered as migration 1; a later migration can be
-//! appended to the migration list.
+//! `application_id` or a `user_version` other than 1 or 2 is deleted together
+//! with its `-journal` file, and an empty index is created. Nothing outside
+//! `session-index-v1/` is touched. A file whose tables do not have exactly
+//! the columns of its version is rebuilt the same way; an older file is
+//! checked before it is migrated. Version 1 is migrated in place: migration 2
+//! adds the bound review skill's name, keeps every row, and marks each
+//! `invalid` row to be inspected again (ADR-0142).
 //!
 //! # What is indexed
 //!
@@ -69,6 +72,7 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::session::{NativePath, SessionError};
+use crate::skills::SkillName;
 
 pub use query::{
     ArchiveView, SearchHit, SearchListing, SearchRole, SessionListing, SessionQuery, SessionSort,
@@ -180,6 +184,14 @@ pub struct IndexedSession {
     pub event_count: u64,
     /// Whether bytes followed the last complete record when inspected.
     pub incomplete_tail: bool,
+    /// The name of the review skill the session bound at creation (ADR-0142).
+    /// `session.started` never changes, so a `busy` row keeps the name from
+    /// its last inspection, as it keeps the rest. A row without inspected
+    /// metadata (never inspected, or `invalid`) has `None` here and in
+    /// `workspace_id`. With a `workspace_id`, `None` means the session has no
+    /// binding.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_skill: Option<SkillName>,
 }
 
 /// A handle to the derived session index. See the module documentation.

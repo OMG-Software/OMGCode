@@ -15,7 +15,8 @@ use omgcode_app::desktop::{
 };
 use omgcode_core::control::{ControlStore, SkillScope, SkillSetting};
 use omgcode_core::policy::Access;
-use omgcode_core::skills::SkillName;
+use omgcode_core::session::SessionJournal;
+use omgcode_core::skills::{SkillName, SkillPurpose};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -37,6 +38,37 @@ fn new_session(service: &DesktopService, workspace: &Workspace) -> Uuid {
 }
 
 /// Import a skill named `name`, optionally enabled for the whole application.
+/// Import a review skill named `name` and enable it for the application
+/// (ADR-0142).
+fn install_review_skill(fixture: &Fixture, name: &str) -> SkillName {
+    let source = fixture
+        .data
+        .parent()
+        .expect("temporary root")
+        .join("skill-source")
+        .join(name);
+    fs::create_dir_all(&source).expect("skill source");
+    fs::write(
+        source.join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: {SKILL_DESCRIPTION}\n---\n{SKILL_BODY}\n"),
+    )
+    .expect("SKILL.md");
+    let parsed = SkillName::new(name).expect("name");
+    let mut control = ControlStore::open(&fixture.data).expect("control store");
+    control
+        .import_skill(&source, SkillPurpose::Review, control.revision())
+        .expect("import review skill");
+    control
+        .set_skill_enablement(
+            &parsed,
+            SkillScope::Application,
+            SkillSetting::Enabled,
+            control.revision(),
+        )
+        .expect("enable review skill");
+    parsed
+}
+
 fn install_skill(fixture: &Fixture, name: &str, enabled: bool) -> SkillName {
     let source = fixture
         .data
@@ -52,7 +84,11 @@ fn install_skill(fixture: &Fixture, name: &str, enabled: bool) -> SkillName {
     .expect("SKILL.md");
     let mut control = ControlStore::open(&fixture.data).expect("control store");
     control
-        .import_skill(&source, control.revision())
+        .import_skill(
+            &source,
+            omgcode_core::skills::SkillPurpose::General,
+            control.revision(),
+        )
         .expect("import skill");
     let parsed = SkillName::new(name).expect("skill name");
     if enabled {
@@ -179,11 +215,108 @@ fn the_overview_escapes_hidden_characters_in_recorded_paths() {
 }
 
 #[test]
+fn session_skills_offers_none_in_a_session_that_bound_a_review_skill() {
+    // Given an enabled general skill, and a session that bound an enabled
+    // review skill at creation, as a review's creation will (ADR-0142).
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("project", text_only());
+    let general = install_skill(&fixture, "enabled-skill", true);
+    let review = install_review_skill(&fixture, "pr-review");
+    let bound = {
+        let control = ControlStore::open(&fixture.data).expect("control store");
+        let workspace_id = control
+            .registered_workspace(workspace.id)
+            .expect("registered")
+            .id();
+        let binding = control.review_skill_binding(&review).expect("binding");
+        drop(control);
+        let journal = SessionJournal::create_with_review_skill(
+            &fixture.data,
+            &workspace.path,
+            "owner/repo#1",
+            workspace_id,
+            binding,
+        )
+        .expect("bound session");
+        journal.snapshot().session_id
+    };
+    let service = fixture.service("http://127.0.0.1:1234/v1");
+    let ordinary = new_session(&service, &workspace);
+
+    // When the main window asks what each session offers.
+    let in_bound = service
+        .session_skills(wire(session_request(bound)))
+        .expect("bound session skills");
+    let in_ordinary = service
+        .session_skills(wire(session_request(ordinary)))
+        .expect("ordinary session skills");
+
+    // Then the bound session offers nothing, read from the session index,
+    // while an ordinary session in the same workspace still offers the
+    // general skill.
+    assert!(in_bound.workspace_registered);
+    assert!(in_bound.skills.is_empty());
+    assert_eq!(in_ordinary.skills, [general.as_str()]);
+}
+
+/// On Windows a held journal cannot be read, so the index records a row
+/// with no inspected metadata. Linux reads beside a writer.
+#[cfg(windows)]
+#[test]
+fn session_skills_offers_none_until_the_index_reads_the_session_and_then_reads_it_again() {
+    // Given an enabled general skill and a bound session whose journal is
+    // still held by its writer, so the index cannot inspect it yet.
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("project", text_only());
+    install_skill(&fixture, "enabled-skill", true);
+    let review = install_review_skill(&fixture, "pr-review");
+    let control = ControlStore::open(&fixture.data).expect("control store");
+    let workspace_id = control
+        .registered_workspace(workspace.id)
+        .expect("registered")
+        .id();
+    let binding = control.review_skill_binding(&review).expect("binding");
+    drop(control);
+    let held = SessionJournal::create_with_review_skill(
+        &fixture.data,
+        &workspace.path,
+        "owner/repo#1",
+        workspace_id,
+        binding,
+    )
+    .expect("bound session");
+    let service = fixture.service("http://127.0.0.1:1234/v1");
+
+    // When the main window asks what it offers.
+    let offered = service
+        .session_skills(wire(session_request(held.snapshot().session_id)))
+        .expect("session skills");
+
+    // Then its row has no workspace yet, so it offers nothing rather than
+    // reading the unknown binding as none.
+    assert!(!offered.workspace_registered);
+    assert!(offered.skills.is_empty());
+
+    // And once the writer lets go, the next call reads the journal again and
+    // finds the workspace and the binding, so it still offers nothing.
+    let session_id = held.snapshot().session_id;
+    drop(held);
+    let after = service
+        .session_skills(wire(session_request(session_id)))
+        .expect("session skills after the writer");
+    assert!(after.workspace_registered);
+    assert!(after.skills.is_empty());
+}
+
+#[test]
 fn session_skills_lists_only_skills_enabled_for_the_sessions_workspace() {
     let fixture = Fixture::new();
     let workspace = fixture.workspace("project", text_only());
     let enabled = install_skill(&fixture, "enabled-skill", true);
     install_skill(&fixture, "disabled-skill", false);
+    // A review skill that the application setting enables is never offered
+    // for a turn (ADR-0142).
+    install_review_skill(&fixture, "pr-review");
     let service = fixture.service("http://127.0.0.1:1234/v1");
     let session = new_session(&service, &workspace);
 
