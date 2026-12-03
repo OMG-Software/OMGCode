@@ -430,7 +430,7 @@ versions refuse a journal that has them.
 | `review.draft_set` | Draft identifier and revision, author (`model` or `operator`), kind, path, side, lines, and body |
 | `review.draft_deleted` | Draft identifier, revision, and author |
 | `review.post_started` | The drafts revision posted and the head commit checked |
-| `review.post_result` | Per draft: `posted` with the host's comment identifier, `pending_on_host` with a GitLab draft-note identifier, `failed` with a code, or `uncertain` |
+| `review.post_result` | Per draft: `posted` with the host's comment identifier, `failed` with a code, or `uncertain` |
 | `review.closed` | Why the review closed (`removed`, `host_removed`, or `host_changed`) and whether its folder was deleted |
 
 The model action journal records each review-session call with the review
@@ -472,37 +472,21 @@ then land on a newer diff, and the host may mark it outdated.
 | Kind | Requests | Atomic |
 | --- | --- | --- |
 | GitHub | One `POST pulls/<n>/reviews` with `event: COMMENT`, `commit_id` set to the reviewed head, the summary as `body`, and inline drafts as `comments[]` (`path`, `line`, `side` `LEFT` or `RIGHT`, `start_line`, `start_side`) | Yes |
-| GitLab | See below | Inline drafts at publish; the summary separately |
+| GitLab | One `POST merge_requests/<iid>/discussions` per inline draft, with a `position` built from `diff_refs` (`position_type: text`, `base_sha`, `start_sha`, `head_sha`, `old_path`, `new_path`, and `old_line`, `new_line`, or both); then the summary, if there is one, as `POST merge_requests/<iid>/notes` | No |
 | Azure DevOps | One `POST pullRequests/<id>/threads` per draft; inline threads carry `threadContext` and `pullRequestThreadContext` (iteration and `changeTrackingId`) | No |
 | Bitbucket Cloud | One `POST pullrequests/<id>/comments` per draft; inline comments carry `inline` (`path`, `to` or `from`) | No |
 | Bitbucket Data Center | One `POST pull-requests/<id>/comments` per draft; inline comments carry an `anchor` (`diffType: EFFECTIVE`, `path`, `line`, `lineType`, `fileType`) | No |
 
-**GitLab.** `draft_notes/bulk_publish` publishes every pending draft note of
-the token's user on that merge request, not only the ones this post created.
-So:
-
-1. `GET merge_requests/<iid>/draft_notes`. A pending draft note that this
-   review did not record refuses the post with `host_drafts_pending`, because
-   publishing would also post text the operator never confirmed here. The
-   operator publishes or deletes it in GitLab first.
-2. One `POST merge_requests/<iid>/draft_notes` per inline draft, with a
-   `position` built from `diff_refs` (`base_sha`, `start_sha`, `head_sha`,
-   `old_path`, `new_path`, and `old_line`, `new_line`, or both). Each created
-   draft note is recorded `pending_on_host` with its identifier before the
-   next request. If one fails, nothing is published: the created draft notes
-   stay pending, visible only to the token's user, and **Post review…** again
-   creates only the missing ones.
-3. `POST merge_requests/<iid>/draft_notes/bulk_publish` with no `note` and no
-   `reviewer_state`. On success every `pending_on_host` draft becomes
-   `posted`.
-4. The summary, if there is one, as `POST merge_requests/<iid>/notes`, only
-   after the publish succeeded. It is recorded on its own, so a failure here
-   leaves the inline comments posted and the summary `failed` or `uncertain`.
-
-GitLab's current documentation gives `bulk_publish` a `note` field for a
-summary, but not the release that added it. The separate notes request is
-used instead because it does not depend on the self-managed release, and
-because it gives the summary an outcome of its own.
+**GitLab draft notes are not used.** `draft_notes/bulk_publish` publishes
+every pending draft note of the token's user on the merge request, not only
+the ones a post created. A draft note that the same user starts in GitLab or
+another client after any check OMGCode makes would be published with the
+review: text the operator never confirmed here. Publishing draft notes one at
+a time would avoid that, but it is no more atomic than discussions and leaves
+pending notes on the host when a post stops part way. Each inline draft is
+therefore its own discussion, so a post publishes only the text it sends. Each
+discussion is visible, and may notify the merge request's participants, as
+soon as it is created.
 
 - Where posting is not atomic, each draft's outcome is recorded before the next
   request.
@@ -600,8 +584,8 @@ The **Skills** page lists only general skills.
    address, and never to a loopback or link-local one.
 7. Posting needs the operator's click, a native confirmation, and an unchanged
    head commit, checked again after the confirmation. It is recorded per
-   draft, it never publishes a GitLab draft note this review did not create,
-   and an uncertain post is never retried automatically.
+   draft, it never uses a host call that can publish anything but the text it
+   sends, and an uncertain post is never retried automatically.
 
 Not provided:
 
@@ -640,8 +624,8 @@ confirmed, or are left to the implementing increment:
   base repository serves a fork's head commit (the source repository is used).
 - **GitLab.** Whether the target project serves a fork's head commit (the
   source project is used); a size limit for raw files; the exact scopes for
-  posting (`api` is assumed); which release added `bulk_publish`'s `note`
-  field (not used).
+  posting (`api` is assumed); whether a discussion's line must lie in a diff
+  hunk.
 - **Azure DevOps.** The REST base for a legacy `visualstudio.com` URL; which
   inline-thread fields are required besides `changeTrackingId`; whether a line
   must lie in the diff; Azure DevOps Server rate limiting. Microsoft's PAT page
@@ -672,7 +656,8 @@ confirmed, or are left to the implementing increment:
   [repository files](https://docs.gitlab.com/api/repository_files/),
   [repositories](https://docs.gitlab.com/api/repositories/),
   [discussions](https://docs.gitlab.com/api/discussions/),
-  [draft notes](https://docs.gitlab.com/api/draft_notes/),
+  [notes](https://docs.gitlab.com/api/notes/),
+  [draft notes](https://docs.gitlab.com/api/draft_notes/) (not used),
   [diff limits](https://docs.gitlab.com/administration/diff_limits/),
   [GitLab.com rate limits](https://docs.gitlab.com/user/gitlab_com/rate_limits/)
 - Azure DevOps: [personal access tokens](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops),

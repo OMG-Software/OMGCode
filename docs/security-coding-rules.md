@@ -504,8 +504,9 @@ that implement the [pull request reviews](reviews.md) contract.
   join its turns, then delete its downloaded files.
 - Post only recorded drafts, after the operator's own action and a native
   confirmation, against the head commit that was reviewed, checked again
-  after the confirmation. Never publish host-side drafts that the review did
-  not create. Record each draft's outcome, and never retry an uncertain post
+  after the confirmation. Never use a host call that can publish anything but
+  the text it sends, such as GitLab's bulk publication of pending draft notes.
+  Record each draft's outcome, and never retry an uncertain post
   automatically.
 
 ## Development toolchains

@@ -86,11 +86,12 @@ Facts that constrain the design:
    drafts in a **Drafts** tab and selects **Post review…**. Core checks that
    the head commit has not moved, Rust shows a native confirmation, and core
    checks the head again just before the first request. Core then posts per
-   host: one GitHub review with `COMMENT`; on GitLab, draft notes and one bulk
-   publish, refused while the token's user has other pending draft notes
-   there, then the summary as a separate note; and one thread or comment per
-   draft on Azure DevOps and Bitbucket. An uncertain post is never retried
-   automatically. Nothing approves, votes, or requests changes.
+   host: one GitHub review with `COMMENT`; on GitLab, one discussion per
+   inline draft, then the summary as a note; and one thread or comment per
+   draft on Azure DevOps and Bitbucket. No host call that can publish other
+   text, such as GitLab's bulk publication of draft notes, is used. An
+   uncertain post is never retried automatically. Nothing approves, votes, or
+   requests changes.
 6. **Review skills.** The skills registry gains a `purpose` (`general` or
    `review`) that the operator sets at import. A review binds one review skill
    at creation and loads it every turn under the existing recheck rules.
@@ -123,6 +124,11 @@ Facts that constrain the design:
   request could drive the posting, and the operator would approve model-chosen
   text one call at a time. Drafts with one confirmation keep posting the
   operator's own act.
+- **GitLab draft notes, published in bulk.** This would publish the inline
+  comments together. But `bulk_publish` publishes every pending draft note of
+  the token's user on the merge request, so a draft note started in GitLab
+  after OMGCode's last check would be posted with the review. A discussion per
+  draft publishes only the text sent.
 - **Let the model write anywhere in the review folder.** It could change its
   copies of the pull request and mislead later turns and compaction about what
   the change contains.
@@ -154,8 +160,8 @@ Facts that constrain the design:
 - Self-hosted review hosts make a narrow exception to the rule that OMGCode
   connects only to global addresses. The exception holds because the operator,
   not the model or a pull request, chose the host.
-- Posting is not atomic on Azure DevOps or Bitbucket. A failure part way
-  leaves some comments posted, which the journal records per draft.
+- Posting is not atomic on GitLab, Azure DevOps, or Bitbucket. A failure part
+  way leaves some comments posted, which the journal records per draft.
 - Session journals gain review events, including the PR context as
   `review.context`, without a schema version change. Older versions refuse a
   journal that has them. A `review_draft_comment` call can record up to 32 KiB
