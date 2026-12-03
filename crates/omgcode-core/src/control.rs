@@ -66,6 +66,7 @@ pub use credential::{
     ProviderCredentialUseError, ProviderProfileRemoval, Secret, Zeroizing,
     delete_unbound_credential, probe_credential_store,
 };
+pub(crate) use folders::broad_folder;
 pub use folders::{FolderAccess, GrantedFolder, MAX_FOLDER_NAME_BYTES, MAX_GRANTED_FOLDERS};
 /// Whether this platform can record and apply container grants.
 pub use git_identity::{

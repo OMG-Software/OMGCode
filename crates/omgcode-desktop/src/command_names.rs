@@ -86,4 +86,5 @@ pub const COMMAND_NAMES: &[&str] = &[
     "terminal_close",
     "settings_set_git_identity",
     "settings_clear_git_identity",
+    "settings_grant_git_worker_folder",
 ];

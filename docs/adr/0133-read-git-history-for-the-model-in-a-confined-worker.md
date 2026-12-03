@@ -1,6 +1,7 @@
 # 0133: Read Git history for the model in a confined worker
 
-- Status: Accepted
+- Status: Accepted; decision 3 amended by
+  [ADR-0139](0139-show-why-the-git-tools-are-not-offered-and-grant-the-worker-folder.md)
 - Date: 2026-12-01
 - Builds on: [ADR-0085](0085-read-git-status-with-gix-without-running-programs.md)
   (isolated `gix` open, no repository-configured program)

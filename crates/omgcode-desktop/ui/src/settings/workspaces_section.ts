@@ -11,6 +11,7 @@ import { type IconName, icon } from "../ui/icons";
 import { segmented } from "../ui/segmented";
 import { workspaceInstructionsBlock } from "./chat_section";
 import { type SectionContext, scopedWorkspace } from "./context";
+import { gitWorkerBlock } from "./git_worker";
 import { grantedFoldersBlock } from "./granted_folders";
 import { emptyLine, facts, settingInfo } from "./parts";
 import { webHostsBlock } from "./web_hosts";
@@ -360,6 +361,9 @@ function permissionsCard(workspace: WorkspaceSettingsView, ctx: SectionContext):
       }
       if (key === "execute") {
         return [row, workspaceProfilesBlock(workspace, ctx)];
+      }
+      if (key === "git") {
+        return [row, gitWorkerBlock(workspace, ctx)];
       }
       return key === "web_fetch" ? [row, webHostsBlock(workspace, ctx)] : [row];
     }),

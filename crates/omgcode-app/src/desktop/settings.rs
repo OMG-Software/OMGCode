@@ -25,6 +25,7 @@ use omgcode_core::git_head::{WorkspaceHead, workspace_head};
 use omgcode_core::git_status::{
     IndexChange, WorkspaceStatus, WorktreeChange, status_scope, workspace_status,
 };
+use omgcode_core::git_worker::{WorkerState, worker_state};
 use omgcode_core::policy::WorkspaceId;
 use omgcode_core::turn::display_safe_line;
 
@@ -42,9 +43,10 @@ use super::wire::{
     BranchState, BranchView, ClaudeCodeGrantView, ClaudeCodeView, ConnectionChoice,
     ConnectionOrigin, ConnectionSourceView, ConnectionStatus, ConnectionStatusRequest,
     ConnectionView, ContainerGrantView, GitIdentityView, GitIndexState, GitPathView,
-    GitStatusState, GitStatusView, GitWorktreeState, GrantedFolderView, PackageProfileView,
-    ProviderProfileView, SessionContext, SessionRequest, SessionSkills, SettingsOverview,
-    SkillOverrideView, SkillSettingView, ToolchainProfileView, WorkspaceSettingsView,
+    GitStatusState, GitStatusView, GitWorkerState, GitWorkerView, GitWorktreeState,
+    GrantedFolderView, PackageProfileView, ProviderProfileView, SessionContext, SessionRequest,
+    SessionSkills, SettingsOverview, SkillOverrideView, SkillSettingView, ToolchainProfileView,
+    WorkspaceSettingsView,
 };
 use super::{DesktopService, Inner, TokenResolver};
 use crate::TokenSource;
@@ -63,6 +65,29 @@ impl DesktopService {
     pub fn settings_overview(&self) -> Result<SettingsOverview, DesktopError> {
         let store = self.inner.open_or_create_control()?;
         Ok(overview_of(&self.inner, store))
+    }
+}
+
+/// Whether the Git worker can start for `workspace` (ADR-0139). The program is
+/// the `omgcode` executable beside the desktop application, the same one a
+/// desktop turn offers the Git tools with.
+fn git_worker_view(store: &ControlStore, workspace: WorkspaceId, inner: &Inner) -> GitWorkerView {
+    let (state, folder_display) =
+        match worker_state(store, workspace, inner.claude_code.relay.as_deref()) {
+            WorkerState::Ready => (GitWorkerState::Ready, None),
+            WorkerState::NoProgram => (GitWorkerState::NoProgram, None),
+            WorkerState::Unavailable => (GitWorkerState::Unavailable, None),
+            WorkerState::WorkspaceNotGranted => (GitWorkerState::WorkspaceNotGranted, None),
+            WorkerState::GrantsUnsettled => (GitWorkerState::GrantsUnsettled, None),
+            WorkerState::FolderUnavailable => (GitWorkerState::FolderUnavailable, None),
+            WorkerState::FolderNotGranted { folder } => (
+                GitWorkerState::FolderNotGranted,
+                Some(display_safe_line(&folder.display().to_string())),
+            ),
+        };
+    GitWorkerView {
+        state,
+        folder_display,
     }
 }
 
@@ -101,6 +126,7 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
                 host_services: permissions.host_services,
                 web_fetch: permissions.web_fetch,
                 git: permissions.git,
+                git_worker: git_worker_view(&store, workspace.id(), inner),
                 web_fetch_hosts: store
                     .web_fetch_hosts(workspace.id())
                     .iter()

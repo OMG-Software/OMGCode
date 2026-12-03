@@ -866,10 +866,7 @@ impl ControlStore {
     /// leaves out a folder whose grant is recorded in any state, so an
     /// assignment would look complete while its runs stay refused.
     fn check_grants_settled(&self, workspace_id: WorkspaceId) -> Result<(), ControlError> {
-        if self.container_grants().iter().any(|status| {
-            status.grant().workspace_id() == workspace_id
-                && status.state() != ContainerGrantState::Active
-        }) {
+        if self.has_unsettled_grant(workspace_id) {
             return Err(ControlError::GrantRefused(
                 "a container grant of this workspace is pending or being revoked; revoke it under Settings, Advanced, Container grants, or with `omgcode workspace container-revoke`, then assign the profile again",
             ));

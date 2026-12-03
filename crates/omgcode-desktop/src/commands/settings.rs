@@ -14,12 +14,12 @@ use omgcode_app::desktop::{
     ChatGptSignInAddress, ChatGptSignOutResult, ClaudeCodeAddRequest, ClaudeCodeConnectionRequest,
     ConnectionAddRequest, ConnectionRemoveRequest, ConnectionSelectRequest, ContainerAccessChoice,
     ContainerGrantRequest, ContainerRevokeRequest, DiscoveredProfilesRequest, EnvironmentEntry,
-    FolderAddRequest, FolderRemoveRequest, FolderSetRequest, GitIdentityRequest, NewConnectionKind,
-    PackageProfileAddRequest, PermissionFlags, PermissionsChangeRequest, ProfileAssignmentRequest,
-    ProfileRemoveRequest, SettingsOverview, SettingsRevisionRequest, SkillChoice,
-    SkillRemoveRequest, SkillStateRequest, ToolchainDiscovery, ToolchainDiscoveryRequest,
-    ToolchainProfileAddRequest, WebHostChangeRequest, WorkspaceInstructionsRequest,
-    WorkspaceRevisionRequest, discovery_host,
+    FolderAddRequest, FolderRemoveRequest, FolderSetRequest, GitIdentityRequest,
+    GitWorkerGrantRequest, NewConnectionKind, PackageProfileAddRequest, PermissionFlags,
+    PermissionsChangeRequest, ProfileAssignmentRequest, ProfileRemoveRequest, SettingsOverview,
+    SettingsRevisionRequest, SkillChoice, SkillRemoveRequest, SkillStateRequest,
+    ToolchainDiscovery, ToolchainDiscoveryRequest, ToolchainProfileAddRequest,
+    WebHostChangeRequest, WorkspaceInstructionsRequest, WorkspaceRevisionRequest, discovery_host,
 };
 use tauri::Webview;
 use uuid::Uuid;
@@ -775,6 +775,36 @@ pub async fn settings_grant_container_folder(
     };
     blocking(&state, move |service| {
         service.settings_grant_container_folder(request, &prompt)
+    })
+    .await
+}
+
+/// `settings` only, Windows only. Opens no folder dialog: after a native
+/// confirmation that names the workspace and the folder that holds the
+/// `omgcode` executable beside the application, grants that folder read and
+/// execute to the workspace's container so the Git worker can start there
+/// (ADR-0139). The webview sends only the revision and the workspace.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`unsupported_platform`,
+/// `unknown_workspace`, `invalid_request`, `cancelled`, `stale_revision`,
+/// `container_access_failed`, or `control` with core's reason).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_grant_git_worker_folder(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    workspace_id: Uuid,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsGrantGitWorkerFolder, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    let request = GitWorkerGrantRequest {
+        revision,
+        workspace_id,
+    };
+    blocking(&state, move |service| {
+        service.settings_grant_git_worker_folder(request, &prompt)
     })
     .await
 }

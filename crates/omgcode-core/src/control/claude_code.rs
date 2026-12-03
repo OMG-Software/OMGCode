@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::container::{ContainerGrantAccess, ContainerGrantState, valid_sid};
+use super::folders::{BroadFolder, broad_folder};
 use super::provider::{MAX_PROVIDER_PROFILES, ProviderAuth, ProviderKind, ProviderProfile};
 use super::{Action, ControlError, ControlSnapshot, ControlStore, valid_profile_name, valid_uuid};
 use crate::session::NativePath;
@@ -1203,22 +1204,18 @@ fn create_private_folder(path: &Path) -> io::Result<()> {
 
 /// Refuse a filesystem or drive root and the home folder or its ancestors.
 fn check_not_broad(directory: &DirectoryRecord) -> Result<(), ControlError> {
-    let path = directory.live_path()?;
-    if path.parent().is_none() {
-        return Err(ControlError::GrantRefused(
+    match broad_folder(&directory.live_path()?) {
+        None => Ok(()),
+        Some(BroadFolder::Root) => Err(ControlError::GrantRefused(
             "a Claude Code folder must not be a filesystem or drive root",
-        ));
-    }
-    let home_variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    if let Some(home) = std::env::var_os(home_variable)
-        && let Ok(home) = std::fs::canonicalize(home)
-        && home.starts_with(&path)
-    {
-        return Err(ControlError::GrantRefused(
+        )),
+        Some(BroadFolder::Home) => Err(ControlError::GrantRefused(
             "a Claude Code folder must not be the home folder or one of its ancestors",
-        ));
+        )),
+        Some(BroadFolder::HomeUnknown) => Err(ControlError::GrantRefused(
+            "the home folder cannot be found, so a Claude Code folder cannot be checked against it",
+        )),
     }
-    Ok(())
 }
 
 fn invalid(message: &'static str) -> io::Error {

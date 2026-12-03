@@ -250,6 +250,16 @@ export const settingsApi = {
       workspace_id: workspaceId,
       access,
     }),
+  /**
+   * Windows only. Grants the workspace's container read and execute on the folder that holds the
+   * Git worker program, after a system confirmation (ADR-0139). Rust names the folder; no path is
+   * sent.
+   */
+  grantGitWorkerFolder: (revision: number, workspaceId: string) =>
+    invokeCommand<SettingsOverview>("settings_grant_git_worker_folder", {
+      revision,
+      workspace_id: workspaceId,
+    }),
   /** Windows only. Revokes one container grant after a system confirmation. */
   revokeContainerGrant: (revision: number, grantId: string) =>
     invokeCommand<SettingsOverview>("settings_revoke_container_grant", {

@@ -169,6 +169,8 @@ const ACTIONS: Omit<Actions, "signInChatGpt" | "signOutChatGpt"> = {
     settingsApi.removeGrantedFolder(revision, grantId),
   grantContainerFolder: (workspaceId, access) => (revision) =>
     settingsApi.grantContainerFolder(revision, workspaceId, access),
+  grantGitWorkerFolder: (workspaceId) => (revision) =>
+    settingsApi.grantGitWorkerFolder(revision, workspaceId),
   revokeContainerGrant: (grantId) => (revision) =>
     settingsApi.revokeContainerGrant(revision, grantId),
   // A read: it records nothing, so it names no revision.

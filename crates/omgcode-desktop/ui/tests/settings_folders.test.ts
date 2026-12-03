@@ -64,6 +64,7 @@ function workspace(folders: GrantedFolderView[]) {
     web_fetch: "deny",
     git: "deny",
     web_fetch_hosts: [],
+    git_worker: { state: "ready", folder_display: null },
     granted_folders: folders,
     profiles: [],
     write_tools: { ...ALL_TOOLS },

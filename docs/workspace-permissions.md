@@ -863,7 +863,11 @@ The tool is offered only when all of these hold at the start of a turn:
 - on Windows, the workspace's container holds its active read-write grant on
   the workspace folder and an active grant that covers the program's folder.
   The operator records the second with `omgcode workspace container-grant
-  <id> <folder> --access read-execute --revision <n>`; the model cannot.
+  <id> <folder> --access read-execute --revision <n>`, or with **Grant the
+  Git worker's folder…** on the workspace's page in the `settings` window,
+  which also shows which of these is missing
+  ([ADR-0139](adr/0139-show-why-the-git-tools-are-not-offered-and-grant-the-worker-folder.md));
+  the model cannot.
 
 Offering reads recorded state and starts nothing, so a later read can still
 fail. Under `read` at `prompt`, each call needs one single-use `file_read`

@@ -144,8 +144,8 @@ pub use self::settings_discovery::{
 };
 pub use self::settings_execution::{
     ContainerAccessChoice, ContainerGrantRequest, ContainerRevokeRequest, EnvironmentEntry,
-    PackageProfileAddRequest, ProfileAssignmentRequest, ProfileRemoveRequest,
-    ToolchainProfileAddRequest,
+    GitWorkerGrantRequest, PackageProfileAddRequest, ProfileAssignmentRequest,
+    ProfileRemoveRequest, ToolchainProfileAddRequest,
 };
 pub use self::settings_folders::{FolderAddRequest, FolderRemoveRequest, FolderSetRequest};
 pub use self::settings_skills::{SkillChoice, SkillRemoveRequest, SkillStateRequest};
@@ -177,16 +177,16 @@ pub use self::wire::{
     ConnectionStatus, ConnectionStatusRequest, ConnectionView, ContainerGrantView,
     ContextBreakdown, ContextMeterDto, ContextPartDto, ContextPartId, Decision, EntryKind,
     GitIdentityRequest, GitIdentityView, GitIndexState, GitPathView, GitStatusState, GitStatusView,
-    GitWorktreeState, GrantedFolderView, MessageRoleDto, ModelChoice, NewConnectionKind,
-    PackageProfileView, PermissionFlags, PermissionsChangeRequest, PreferencesSource,
-    ProviderProfileView, SearchHit, SearchRequest, SearchResult, SearchRoleDto, SessionContext,
-    SessionCreateRequest, SessionEffortSelectRequest, SessionModelSelectRequest, SessionRequest,
-    SessionSetup, SessionSetupChoice, SessionSetupProvider, SessionSkills, SessionStatus,
-    SessionSummary, SessionTree, SettingsOverview, SettingsRevisionRequest, SettingsScope,
-    SkillOverrideView, SkillSettingView, SnippetPart, ToolOutcomeDto, ToolchainProfileView,
-    ToolsMode, TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest, TreeSort, TreeView,
-    WorkspaceChoice, WorkspaceGroup, WorkspaceInstructionsRequest, WorkspaceList,
-    WorkspaceRevisionRequest, WorkspaceSettingsView,
+    GitWorkerState, GitWorkerView, GitWorktreeState, GrantedFolderView, MessageRoleDto,
+    ModelChoice, NewConnectionKind, PackageProfileView, PermissionFlags, PermissionsChangeRequest,
+    PreferencesSource, ProviderProfileView, SearchHit, SearchRequest, SearchResult, SearchRoleDto,
+    SessionContext, SessionCreateRequest, SessionEffortSelectRequest, SessionModelSelectRequest,
+    SessionRequest, SessionSetup, SessionSetupChoice, SessionSetupProvider, SessionSkills,
+    SessionStatus, SessionSummary, SessionTree, SettingsOverview, SettingsRevisionRequest,
+    SettingsScope, SkillOverrideView, SkillSettingView, SnippetPart, ToolOutcomeDto,
+    ToolchainProfileView, ToolsMode, TranscriptEntry, TranscriptPage, TranscriptRequest,
+    TreeRequest, TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup, WorkspaceInstructionsRequest,
+    WorkspaceList, WorkspaceRevisionRequest, WorkspaceSettingsView,
 };
 pub use self::workspace_entries::WorkspaceEntriesRequest;
 use crate::credential_source::resolve_connection_and_kind;

@@ -697,11 +697,14 @@ pub(crate) fn workspace_access(
         .iter()
         .filter(|status| status.grant().workspace_id() == workspace_id)
         .collect();
-    if grants.iter().any(|status| match status.state() {
-        ContainerGrantState::Active => false,
-        ContainerGrantState::Pending => !running,
-        ContainerGrantState::Revoking => true,
-    }) {
+    let unsettled = if running {
+        grants
+            .iter()
+            .any(|status| status.state() == ContainerGrantState::Revoking)
+    } else {
+        control.has_unsettled_grant(workspace_id)
+    };
+    if unsettled {
         return Err(if running {
             "a container grant of this workspace is being revoked"
         } else {
