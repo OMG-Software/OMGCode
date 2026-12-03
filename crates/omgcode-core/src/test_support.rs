@@ -103,25 +103,30 @@ pub(crate) fn private_data_root(data: &Path) {
 /// A fixture that stored real native items deletes these when it ends, also
 /// after a failed assertion, and only these: another test or a real profile may
 /// hold items in the same native store. An item whose deletion failed is no
-/// longer bound, so the current bindings alone would not name it. Nothing is
-/// returned when the journal cannot be opened, so a caller that still holds the
-/// store gets an empty list and a drop never panics.
+/// longer bound, so the current bindings alone would not name it.
+///
+/// The scan reads every line of the journal file itself. `ControlStore::audit`
+/// returns only the newest 100 entries, so a fixture that recorded more events
+/// than that before a failed assertion would lose its oldest identifiers.
+/// Nothing is returned when the file cannot be read, so a drop never panics.
 pub(crate) fn journal_credential_ids(data: &Path) -> Vec<crate::control::CredentialId> {
     let mut found = Vec::new();
-    let Ok(Some(store)) = crate::control::ControlStore::open_existing(data) else {
+    let Ok(text) = std::fs::read_to_string(data.join(JOURNAL_FILE)) else {
         return found;
     };
-    let Ok(entries) = store.audit(100) else {
-        return found;
-    };
-    for entry in entries {
-        if let Ok(value) = serde_json::to_value(&entry) {
+    for line in text.lines() {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
             collect_credential_ids(&value, &mut found);
         }
     }
     found
 }
 
+/// The settings journal's file name in a data root.
+const JOURNAL_FILE: &str = "control-v1.jsonl";
+
+/// Collect the identifiers a record names under `credential_id` and in the
+/// `credential_ids` arrays that a profile removal records.
 fn collect_credential_ids(
     value: &serde_json::Value,
     found: &mut Vec<crate::control::CredentialId>,
@@ -129,14 +134,14 @@ fn collect_credential_ids(
     match value {
         serde_json::Value::Object(map) => {
             for (key, inner) in map {
-                let id = (key == "credential_id")
-                    .then(|| inner.as_str())
-                    .flatten()
-                    .and_then(|text| crate::control::CredentialId::parse(text).ok());
-                match id {
-                    Some(id) if !found.contains(&id) => found.push(id),
-                    Some(_) => {}
-                    None => collect_credential_ids(inner, found),
+                match key.as_str() {
+                    "credential_id" => note_credential_id(inner, found),
+                    "credential_ids" => {
+                        for item in inner.as_array().into_iter().flatten() {
+                            note_credential_id(item, found);
+                        }
+                    }
+                    _ => collect_credential_ids(inner, found),
                 }
             }
         }
@@ -148,3 +153,18 @@ fn collect_credential_ids(
         _ => {}
     }
 }
+
+fn note_credential_id(value: &serde_json::Value, found: &mut Vec<crate::control::CredentialId>) {
+    let Some(id) = value
+        .as_str()
+        .and_then(|text| crate::control::CredentialId::parse(text).ok())
+    else {
+        return;
+    };
+    if !found.contains(&id) {
+        found.push(id);
+    }
+}
+
+#[cfg(test)]
+mod tests;

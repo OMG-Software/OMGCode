@@ -9,7 +9,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
-use omgcode_core::control::{ControlStore, CredentialError, CredentialId, CredentialStore};
+use omgcode_core::control::{CredentialError, CredentialId, CredentialStore};
 use serde_json::Value;
 use support::{
     CLI_DEADLINE, assert_control_error, assert_error_code, assert_success, cli_command,
@@ -53,36 +53,42 @@ impl Drop for Scene {
 }
 
 /// Every credential identifier the settings journal of `data` ever named, in
-/// order and without repeats. Nothing is returned when the journal cannot be
-/// opened, so a drop never panics.
+/// order and without repeats.
+///
+/// The scan reads every line of the journal file itself. `ControlStore::audit`
+/// returns only the newest 100 entries, so a scene that recorded more events
+/// than that before a failed assertion would lose its oldest identifiers.
+/// Nothing is returned when the file cannot be read, so a drop never panics.
 fn journal_credential_ids(data: &Path) -> Vec<CredentialId> {
     let mut found = Vec::new();
-    let Ok(Some(store)) = ControlStore::open_existing(data) else {
+    let Ok(text) = fs::read_to_string(data.join(JOURNAL_FILE)) else {
         return found;
     };
-    let Ok(entries) = store.audit(100) else {
-        return found;
-    };
-    for entry in entries {
-        if let Ok(value) = serde_json::to_value(&entry) {
+    for line in text.lines() {
+        if let Ok(value) = serde_json::from_str::<Value>(line) {
             collect_credential_ids(&value, &mut found);
         }
     }
     found
 }
 
+/// The settings journal's file name in a data root.
+const JOURNAL_FILE: &str = "control-v1.jsonl";
+
+/// Collect the identifiers a record names under `credential_id` and in the
+/// `credential_ids` arrays that a profile removal records.
 fn collect_credential_ids(value: &Value, found: &mut Vec<CredentialId>) {
     match value {
         Value::Object(map) => {
             for (key, inner) in map {
-                let id = (key == "credential_id")
-                    .then(|| inner.as_str())
-                    .flatten()
-                    .and_then(|text| CredentialId::parse(text).ok());
-                match id {
-                    Some(id) if !found.contains(&id) => found.push(id),
-                    Some(_) => {}
-                    None => collect_credential_ids(inner, found),
+                match key.as_str() {
+                    "credential_id" => note_credential_id(inner, found),
+                    "credential_ids" => {
+                        for item in inner.as_array().into_iter().flatten() {
+                            note_credential_id(item, found);
+                        }
+                    }
+                    _ => collect_credential_ids(inner, found),
                 }
             }
         }
@@ -92,6 +98,18 @@ fn collect_credential_ids(value: &Value, found: &mut Vec<CredentialId>) {
             }
         }
         _ => {}
+    }
+}
+
+fn note_credential_id(value: &Value, found: &mut Vec<CredentialId>) {
+    let Some(id) = value
+        .as_str()
+        .and_then(|text| CredentialId::parse(text).ok())
+    else {
+        return;
+    };
+    if !found.contains(&id) {
+        found.push(id);
     }
 }
 
@@ -480,4 +498,56 @@ fn capabilities_report_review_hosts_without_a_fetch() {
         cfg!(any(windows, target_os = "linux"))
     );
     assert_eq!(capabilities["review_fetch"], false);
+}
+
+// ---------------------------------------------------------------------------
+// The cleanup scan
+// ---------------------------------------------------------------------------
+
+fn new_id() -> CredentialId {
+    CredentialId::parse(&uuid::Uuid::new_v4().simple().to_string()).expect("id")
+}
+
+fn journal_with(lines: &[String]) -> TempDir {
+    let directory = TempDir::new().expect("temporary directory");
+    fs::write(directory.path().join(JOURNAL_FILE), lines.join("\n")).expect("journal");
+    directory
+}
+
+fn bound(id: &CredentialId) -> String {
+    format!(
+        r#"{{"revision":1,"action":{{"type":"review_host_added","binding":{{"credential_id":"{}"}}}}}}"#,
+        id.as_str()
+    )
+}
+
+/// `ControlStore::audit` returns the newest 100 entries, so an identifier named
+/// before them would be skipped by a scan that used it.
+#[test]
+fn the_cleanup_scan_finds_an_identifier_named_before_the_newest_hundred_entries() {
+    let (first, last) = (new_id(), new_id());
+    let mut lines = vec![bound(&first)];
+    lines.extend(
+        (2..=150).map(|revision| format!(r#"{{"revision":{revision},"action":{{"type":"x"}}}}"#)),
+    );
+    lines.push(bound(&last));
+    let directory = journal_with(&lines);
+    assert_eq!(journal_credential_ids(directory.path()), vec![first, last]);
+}
+
+/// A profile removal records the bindings it ended in an array.
+#[test]
+fn the_cleanup_scan_reads_credential_ids_arrays_once_in_order() {
+    let (first, second, third) = (new_id(), new_id(), new_id());
+    let removal = format!(
+        r#"{{"revision":2,"action":{{"type":"package_profile_removed","credential_ids":["{}","{}","{}"]}}}}"#,
+        second.as_str(),
+        first.as_str(),
+        second.as_str()
+    );
+    let directory = journal_with(&[bound(&first), removal, bound(&third)]);
+    assert_eq!(
+        journal_credential_ids(directory.path()),
+        vec![first, second, third]
+    );
 }
