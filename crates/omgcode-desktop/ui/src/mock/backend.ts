@@ -3019,10 +3019,11 @@ const REVIEW_HOST_LABELS: Readonly<Record<string, string>> = {
 
 /**
  * The mock's copy of core's self-hosted base URL rule. It accepts `https` in any case, a DNS name of
- * two or more labels that is not an IP literal, `localhost`, a `.localhost` name, or a `.local` name, an optional port,
- * and up to eight plain path segments, and refuses a trailing slash, user information, a query, or
- * a fragment. It returns the text core records, with a lower-case scheme and host and the default
- * port 443 dropped, or `null` when core would refuse it.
+ * two or more labels (each at most 63 bytes, the last not all digits), an optional port of one to
+ * five digits, and up to eight path segments of at most 64 plain characters each. It refuses an IP
+ * literal, `localhost`, a `.localhost` or `.local` name, a trailing slash, user information, a
+ * query, or a fragment. It returns the text core records, with a lower-case scheme and host and the
+ * default port 443 dropped, or `null` when core would refuse it.
  */
 function reviewBaseUrl(text: string): string | null {
   const scheme = "https://";
@@ -3041,33 +3042,52 @@ function reviewBaseUrl(text: string): string | null {
   const segments = path === "" ? [] : path.slice(1).split("/");
   if (
     authority.startsWith("[") ||
-    authority.endsWith(":") ||
     segments.length > 8 ||
-    segments.some((segment) => !/^[A-Za-z0-9._-]+$/.test(segment) || /^\.{1,2}$/.test(segment))
+    segments.some(
+      (segment) =>
+        segment.length > 64 || !/^[A-Za-z0-9._-]+$/.test(segment) || /^\.{1,2}$/.test(segment),
+    )
   ) {
     return null;
   }
-  let url: URL;
+  // The port is the text after the last colon: one to five digits that are a number from 1 to
+  // 65535, so `:000443` is refused and `:08080` is recorded as `:8080`. The default 443 is dropped.
+  const colon = authority.lastIndexOf(":");
+  const hostText = colon === -1 ? authority : authority.slice(0, colon);
+  const portText = colon === -1 ? null : authority.slice(colon + 1);
+  const port = portText === null ? null : Number(portText);
+  if (
+    portText !== null &&
+    (!/^\d{1,5}$/.test(portText) || port === null || port < 1 || port > 65535)
+  ) {
+    return null;
+  }
+  // Core's host rule on the host as typed. A host is at most 253 bytes (which the 256-byte limit
+  // on the whole URL never lets through; it is kept so the rule reads as core's does) and each label
+  // is 1 to 63 letters, digits and inner hyphens. A last label of only digits is an IPv4 form.
+  const host = hostText.toLowerCase();
+  const labels = host.split(".");
+  if (
+    host.length === 0 ||
+    host.length > 253 ||
+    !labels.every((label) => label.length <= 63 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label)) ||
+    /^\d+$/.test(labels[labels.length - 1] ?? "") ||
+    labels.length < 2 ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local")
+  ) {
+    return null;
+  }
+  // The URL parser must read the host as a domain name, not as an IP address, as core checks.
   try {
-    url = new URL(`${scheme}${authority}`);
+    if (new URL(`${scheme}${host}`).hostname !== host) {
+      return null;
+    }
   } catch {
     return null;
   }
-  const host = url.hostname;
-  const labels = host.split(".");
-  if (
-    labels.length < 2 ||
-    !labels.every((label) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label)) ||
-    /^[\d.]+$/.test(host) ||
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host.endsWith(".local") ||
-    url.port === "0"
-  ) {
-    return null;
-  }
-  // The URL parser drops the default port, as core does.
-  return `${scheme}${host}${url.port === "" ? "" : `:${url.port}`}${path}`;
+  return `${scheme}${host}${port === null || port === 443 ? "" : `:${port}`}${path}`;
 }
 
 /** Builds the view of a new review host from an add request, refusing what core would. */
@@ -3118,7 +3138,8 @@ function reviewHostFor(args: Record<string, unknown>): ReviewHostView {
       "review host refused: an Azure DevOps Server base URL must end with the collection",
     );
   }
-  if (organization !== null && !/^[a-z0-9][a-z0-9-]{0,49}$/i.test(organization)) {
+  // Core wants 1 to 50 letters, digits and hyphens that start and end with a letter or a digit.
+  if (organization !== null && !/^[a-z0-9]([a-z0-9-]{0,48}[a-z0-9])?$/i.test(organization)) {
     fail("control", "review host refused: the organization is not valid");
   }
   return {

@@ -571,6 +571,18 @@ describe("the mock backend", () => {
     await add("upper", "github_enterprise", { base: "HTTPS://GHE.Example.com:443/Upper" });
     expect(cardOf("upper").textContent).toContain("https://ghe.example.com/Upper");
     expect(cardOf("upper").textContent).not.toContain("GHE.Example");
+    // A port is read as a number, so leading zeros that fit in five digits are dropped.
+    await add("zeros", "github_enterprise", { base: "https://ghe.example.com:08080/p" });
+    expect(cardOf("zeros").textContent).toContain("https://ghe.example.com:8080/p");
+    // The limits are inclusive: a 63-byte label and a 64-byte path segment are accepted.
+    const label = "a".repeat(63);
+    const segment = "b".repeat(64);
+    await add("longest-label", "github_enterprise", { base: `https://${label}.example.com` });
+    expect(cardOf("longest-label").textContent).toContain(`https://${label}.example.com`);
+    await add("longest-segment", "github_enterprise", {
+      base: `https://ghe.example.org/${segment}`,
+    });
+    expect(cardOf("longest-segment").textContent).toContain(`https://ghe.example.org/${segment}`);
 
     const input = cardOf("work").querySelector<HTMLInputElement>("input[type=password]");
     if (input === null) {
@@ -608,6 +620,14 @@ describe("the mock backend", () => {
       "https://localhost",
       "https://git.localhost",
       "https://git.local",
+      // A last label of only digits is an IPv4 form, so core reads it as an IP literal.
+      "https://ghe.123",
+      "https://ghe.example.123",
+      // One byte past the limits: a 64-byte label, a 65-byte path segment, a port of six digits.
+      `https://${"a".repeat(64)}.example.com`,
+      `https://gitlab.example.com/${"b".repeat(65)}`,
+      "https://gitlab.example.com:000443",
+      "https://gitlab.example.com:65536",
     ]) {
       await add("lab", "gitlab_self_managed", { base });
       expect(root.textContent).toContain("the base URL is not a valid https:// address");
@@ -617,6 +637,11 @@ describe("the mock backend", () => {
     expect(root.textContent).toContain(
       "an Azure DevOps Server base URL must end with the collection",
     );
+    // An organization starts and ends with a letter or a digit, and has at most 50 characters.
+    for (const organization of ["acme-", "-acme", "a".repeat(51)]) {
+      await add("ado", "azure_devops", { organization });
+      expect(root.textContent).toContain("the organization is not valid");
+    }
     await add("lab", "gitlab", { token: "has a space" });
     expect(root.textContent).toContain("visible ASCII without spaces or line breaks");
     await add("same", "github");
