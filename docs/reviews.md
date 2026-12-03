@@ -307,13 +307,22 @@ reporting success.
 
 1. Core records the closing in the control journal, in the same record that
    removes the host when that is the cause. That record also ends the review
-   workspace record (see [The review workspace](#the-review-workspace)). From
-   then on no turn, on-demand
-   fetch, or post starts. The **Files** and **Context** tabs show nothing from
-   the folder, and **Post review…** is withdrawn. The session journal gains
-   `review.closed` once its turn has ended.
+   workspace record (see [The review workspace](#the-review-workspace)).
+   Starting a turn or a post, and dispatching any tool call of a review
+   session (read, list, the file-write tools, `review_fetch_file`, and
+   `review_draft_comment`), first checks that the review workspace record is
+   active, under the same lock that writes the closing record. Once that
+   record is written, nothing starts or dispatches. That includes the next
+   call of a turn that began before the closing. Such a call is refused with
+   `review_closed`, recorded as refused, and ends its turn. The **Files** and
+   **Context** tabs show nothing from the folder, and **Post review…** is
+   withdrawn. The session journal gains `review.closed` once its turn has
+   ended.
 2. A running turn is cancelled, which also ends a fetch it started, and core
-   waits for it to end. A running post is not cancelled, because a cancelled
+   waits for it to end. A tool call dispatched before the closing record
+   finishes first, because read, list, and file-write calls cannot be
+   interrupted. Closing never reports success before the turn has ended. A
+   running post is not cancelled, because a cancelled
    request could leave its outcome unknown; **Remove review…** refuses with
    `post_running`, and removing the host waits for the post to finish.
 3. After cleanup is observed, core deletes the folder. When cleanup is not
@@ -631,8 +640,9 @@ The **Skills** page lists only general skills.
    registration, has no container and is never granted to a sandbox, and the
    model writes only in `scratch/` and never sees `.OMGCode`.
 5. A review is bound to its host record's identifier, never its name. Removing
-   or changing that host closes the review: its turns are stopped and joined,
-   and its folder is deleted once cleanup is observed.
+   or changing that host closes the review: no tool call dispatches after the
+   closing record, its turns are stopped and joined, and its folder is deleted
+   once cleanup is observed.
 6. Only a self-hosted host that the operator recorded may resolve to a private
    address, and never to a loopback or link-local one.
 7. Posting needs the operator's click, a native confirmation, and an unchanged

@@ -505,7 +505,9 @@ that implement the [pull request reviews](reviews.md) contract.
 - Bind a review to its host record's immutable identifier and REST origin,
   never to the host's name, and check the binding before every request.
   Removing or replacing the host closes the review: refuse new work, stop and
-  join its turns, then delete its downloaded files.
+  join its turns, then delete its downloaded files. Check that the review is
+  open at every tool dispatch, under the lock that closes it, so a running
+  turn cannot make another call after the close.
 - Post only recorded drafts, after the operator's own action and a native
   confirmation, against the head commit that was reviewed, checked again
   after the confirmation. Never use a host call that can publish anything but
