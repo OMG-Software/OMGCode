@@ -39,10 +39,12 @@ once, which makes both limits easier to reach.
    and a rename that never replaces, and then emptied. At most four archives
    are kept, and the oldest is deleted. While an archive beyond the bound
    cannot be deleted, a request that needs a rotation fails and no archive is
-   made, so at most five exist. A failure from the rename on poisons the
-   writer, because the archive may already be in place. Opening completes an
-   interrupted rotation and removes a stale temporary file, as the model
-   action journal does (ADR-0063).
+   made, so at most five exist. A failed rename, or a failure after it,
+   poisons the writer, because the archive may already be in place. Opening
+   completes a rotation whose archive is in place and removes a stale
+   temporary file, as the model action journal does (ADR-0063); after a
+   rename that made no archive, the active file is unchanged and the next
+   request that needs room rotates again.
 4. **Live window.** A record can be listed, decided, or consumed only while it
    is in the active file or the newest archive. A record in an older archive
    is unknown, so it fails closed: a desktop turn waiting on it stops waiting

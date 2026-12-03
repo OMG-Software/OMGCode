@@ -502,9 +502,10 @@ on how many are recorded over time. An approved `file_write` decision must
 carry the writers-stopped acknowledgement.
 
 Opening removes a stale `approvals-v1.rotating.tmp` and completes a rotation
-whose archive holds the same bytes as the active file. A failure from a
-rotation's rename on poisons that writer, and the next opening completes the
-rotation. Opening reads only the newest archive and the active file; an older
+whose archive holds the same bytes as the active file. A failed rename, or a
+failure after it, poisons that writer. If the archive was renamed into place,
+the next opening completes the rotation; if not, the active file is unchanged
+and the next request that needs room rotates again. Opening reads only the newest archive and the active file; an older
 archive is never read, so damage to it is not detected and grants nothing. Any
 other malformed or inconsistent line, a missing active file beside archives,
 or a journal of another settings store fails every approval call with

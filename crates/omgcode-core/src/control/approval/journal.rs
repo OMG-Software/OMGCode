@@ -359,8 +359,10 @@ impl ApprovalJournal {
     /// be removed, no new archive is made, so at most `max_archives + 1` ever
     /// exist. A failure before the rename leaves the active file untouched
     /// and the writer usable. From the rename on, a failure poisons the
-    /// writer, because the archive may already be in place; reopening
-    /// completes the rotation. Pruning after the rotation is not fatal.
+    /// writer, because the archive may already be in place. Reopening
+    /// completes the rotation when it is; otherwise the active file is
+    /// unchanged and a later request rotates again. Pruning after the
+    /// rotation is not fatal.
     fn rotate(&mut self) -> Result<(), ControlError> {
         self.prune()?;
         let events = u64::try_from(self.events)

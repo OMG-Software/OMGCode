@@ -56,8 +56,9 @@ Changes are recorded here before a release version is assigned.
   4,096 events. A journal file holds at most 2,048 lines and 1 MiB. A request
   that does not fit rotates it into `approvals-v1.<first sequence>.jsonl`, and
   four archives are kept; while an older one cannot be deleted, no new one is
-  made, and a failure after the archive's rename stops that writer until the
-  journal is reopened. Records in the active file and the newest archive can
+  made, and a failed rename, or a failure after it, stops that writer until
+  the journal is reopened, which completes the rotation if the archive is in
+  place. Records in the active file and the newest archive can
   be listed, decided, and consumed; an older record is unknown, so the call
   asks again, and older archives are never read. Decisions and consumptions
   never rotate, because each request keeps room for them. The limit of 64
