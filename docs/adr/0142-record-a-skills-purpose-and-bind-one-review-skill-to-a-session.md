@@ -100,7 +100,8 @@ The contract leaves three choices open:
    opened again, which would also hide skills in ordinary sessions.
    - A busy row keeps the name, because the binding never changes after
      creation. A row without inspected metadata has no workspace either, so
-     nothing is offered for it.
+     nothing is offered for it, and `session_skills` reads a busy one again
+     on each call until its journal is free.
    - Migration 2 keeps every row. A row that an older build inspected names
      no binding, because that build refused any. Each `invalid` row is
      marked to be inspected again, so a bound journal that such a build

@@ -1137,8 +1137,9 @@ untouched controls take the returned values.
   the composer offers none. A well-formed selection sent anyway is refused
   with `skill_selection_not_offered` after the usual shape checks. A row that
   has not inspected the journal has no workspace either, so nothing is
-  offered for it, and a busy row keeps the binding, which never changes after
-  creation. No desktop
+  offered for it, and a busy one is read again on each call until its
+  journal is free. A busy row with earlier metadata keeps the binding, which
+  never changes after creation. No desktop
   control creates a bound session yet.
 - **Endpoint.** `chat_defaults` returns the endpoint the next turn would
   use, and the composer shows it as text, not as an input. A launch argument

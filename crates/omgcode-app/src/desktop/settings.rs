@@ -27,6 +27,7 @@ use omgcode_core::git_status::{
 };
 use omgcode_core::git_worker::{WorkerState, worker_state};
 use omgcode_core::policy::WorkspaceId;
+use omgcode_core::session_index::IndexedState;
 use omgcode_core::skills::SkillPurpose;
 use omgcode_core::turn::display_safe_line;
 
@@ -312,10 +313,12 @@ impl DesktopService {
     /// creation, which accepts no selection (ADR-0142). Whether it is bound is
     /// read from the session index, never from the journal, so the answer
     /// does not depend on a running turn's lock. A row that has not inspected
-    /// the journal has no workspace either, so nothing is offered for it, and
-    /// a busy row keeps the binding, which never changes after creation. Core
-    /// still refuses a selection in a bound session with
-    /// `skill_selection_not_offered`.
+    /// the journal has no workspace either, so nothing is offered for it. A
+    /// busy row of that kind is read again on each call, so the answer
+    /// follows the end of the turn that held the journal, whichever process
+    /// ran it. A busy row with earlier metadata keeps the binding, which never
+    /// changes after creation. Core still refuses a selection in a bound
+    /// session with `skill_selection_not_offered`.
     ///
     /// # Errors
     ///
@@ -570,6 +573,18 @@ impl DesktopService {
                     .map_err(|error| DesktopError::from_index(&error))
             };
             let session = match lookup(state)? {
+                // A writer held the journal when the row was first written,
+                // so nothing was read from it. Read that one journal again:
+                // the writer may have finished, in this process or another.
+                Some(session)
+                    if session.state == IndexedState::Busy && session.workspace_id.is_none() =>
+                {
+                    state
+                        .index
+                        .refresh_session(request.session_id)
+                        .map_err(|error| DesktopError::from_index(&error))?
+                        .ok_or_else(|| DesktopError::not_found("session"))?
+                }
                 Some(session) => session,
                 None => {
                     state.refresh_bounded(true)?;

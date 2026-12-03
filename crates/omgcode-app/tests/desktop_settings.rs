@@ -263,7 +263,7 @@ fn session_skills_offers_none_in_a_session_that_bound_a_review_skill() {
 /// with no inspected metadata. Linux reads beside a writer.
 #[cfg(windows)]
 #[test]
-fn session_skills_offers_none_while_the_index_has_not_inspected_the_session() {
+fn session_skills_offers_none_until_the_index_reads_the_session_and_then_reads_it_again() {
     // Given an enabled general skill and a bound session whose journal is
     // still held by its writer, so the index cannot inspect it yet.
     let fixture = Fixture::new();
@@ -296,7 +296,16 @@ fn session_skills_offers_none_while_the_index_has_not_inspected_the_session() {
     // reading the unknown binding as none.
     assert!(!offered.workspace_registered);
     assert!(offered.skills.is_empty());
+
+    // And once the writer lets go, the next call reads the journal again and
+    // finds the workspace and the binding, so it still offers nothing.
+    let session_id = held.snapshot().session_id;
     drop(held);
+    let after = service
+        .session_skills(wire(session_request(session_id)))
+        .expect("session skills after the writer");
+    assert!(after.workspace_registered);
+    assert!(after.skills.is_empty());
 }
 
 #[test]
