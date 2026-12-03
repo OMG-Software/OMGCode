@@ -83,6 +83,7 @@ fn registration(name: &str) -> SkillRegistration {
     SkillRegistration {
         skill_id: Uuid::new_v4(),
         name: skill_name(name),
+        purpose: SkillPurpose::General,
         description: "Reviews a change.\nReports findings.".into(),
         license: Some("MIT".into()),
         compatibility: None,

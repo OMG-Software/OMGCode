@@ -52,7 +52,11 @@ fn install_skill(fixture: &Fixture, name: &str, enabled: bool) -> SkillName {
     .expect("SKILL.md");
     let mut control = ControlStore::open(&fixture.data).expect("control store");
     control
-        .import_skill(&source, control.revision())
+        .import_skill(
+            &source,
+            omgcode_core::skills::SkillPurpose::General,
+            control.revision(),
+        )
         .expect("import skill");
     let parsed = SkillName::new(name).expect("skill name");
     if enabled {
@@ -184,6 +188,38 @@ fn session_skills_lists_only_skills_enabled_for_the_sessions_workspace() {
     let workspace = fixture.workspace("project", text_only());
     let enabled = install_skill(&fixture, "enabled-skill", true);
     install_skill(&fixture, "disabled-skill", false);
+    // A review skill that the application setting enables is never offered
+    // for a turn (ADR-0142).
+    {
+        let source = fixture
+            .data
+            .parent()
+            .expect("temporary root")
+            .join("skill-source")
+            .join("pr-review");
+        fs::create_dir_all(&source).expect("skill source");
+        fs::write(
+            source.join("SKILL.md"),
+            format!("---\nname: pr-review\ndescription: {SKILL_DESCRIPTION}\n---\n{SKILL_BODY}\n"),
+        )
+        .expect("SKILL.md");
+        let mut control = ControlStore::open(&fixture.data).expect("control store");
+        control
+            .import_skill(
+                &source,
+                omgcode_core::skills::SkillPurpose::Review,
+                control.revision(),
+            )
+            .expect("import review skill");
+        control
+            .set_skill_enablement(
+                &SkillName::new("pr-review").expect("name"),
+                SkillScope::Application,
+                SkillSetting::Enabled,
+                control.revision(),
+            )
+            .expect("enable review skill");
+    }
     let service = fixture.service("http://127.0.0.1:1234/v1");
     let session = new_session(&service, &workspace);
 

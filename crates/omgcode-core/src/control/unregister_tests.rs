@@ -60,6 +60,7 @@ fn skill_registration(name: &str) -> SkillRegistration {
     SkillRegistration {
         skill_id: Uuid::new_v4(),
         name: SkillName::new(name).expect("skill name"),
+        purpose: crate::skills::SkillPurpose::General,
         description: "Reviews a change.".into(),
         license: None,
         compatibility: None,

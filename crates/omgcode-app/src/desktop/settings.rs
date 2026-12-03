@@ -27,6 +27,7 @@ use omgcode_core::git_status::{
 };
 use omgcode_core::git_worker::{WorkerState, worker_state};
 use omgcode_core::policy::WorkspaceId;
+use omgcode_core::skills::SkillPurpose;
 use omgcode_core::turn::display_safe_line;
 
 use super::error::DesktopError;
@@ -239,6 +240,7 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
         .into_iter()
         .map(|status| SkillSettingView {
             name: status.skill.name().as_str().to_owned(),
+            purpose: status.skill.purpose().as_str(),
             application: status.application,
             workspace_overrides: status
                 .workspace_overrides
@@ -320,7 +322,9 @@ impl DesktopService {
         let skills = store
             .skill_statuses(Some(workspace_id))
             .into_iter()
-            .filter(|status| status.effective == Some(true))
+            .filter(|status| {
+                status.skill.purpose() == SkillPurpose::General && status.effective == Some(true)
+            })
             .map(|status| status.skill.name().as_str().to_owned())
             .collect();
         drop(store);

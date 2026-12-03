@@ -53,7 +53,11 @@ fn install(fixture: &Fixture, name: &str, body: &str, enabled: bool) -> Installe
     .expect("SKILL.md");
     let mut control = ControlStore::open(&fixture.data).expect("control store");
     let imported = control
-        .import_skill(&source, control.revision())
+        .import_skill(
+            &source,
+            omgcode_core::skills::SkillPurpose::General,
+            control.revision(),
+        )
         .expect("import skill");
     let parsed = skill_name(name);
     if enabled {

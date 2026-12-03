@@ -156,3 +156,4 @@ meaningful alternative does not need an ADR.
 | [0139: Show why the Git tools are not offered and grant the worker's folder](0139-show-why-the-git-tools-are-not-offered-and-grant-the-worker-folder.md) | Accepted | 2026-12-02 |
 | [0140: Keep approval records in their own rotating journal](0140-keep-approval-records-in-their-own-rotating-journal.md) | Accepted | 2026-12-02 |
 | [0141: Review pull requests from registered hosts in an isolated review folder](0141-review-pull-requests-from-registered-hosts-in-an-isolated-review-folder.md) | Accepted | 2026-12-03 |
+| [0142: Record a skill's purpose and bind one review skill to a session](0142-record-a-skills-purpose-and-bind-one-review-skill-to-a-session.md) | Accepted | 2026-12-03 |

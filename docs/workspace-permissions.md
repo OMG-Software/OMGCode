@@ -165,9 +165,9 @@ zero-based sequence, UTC timestamp, global revision, and tagged `action`:
 | `provider_credential_bound` | Bind a stored API key to a provider profile; increment revision |
 | `provider_credential_removed` | End a provider credential binding, including a ChatGPT sign-out; increment revision |
 | `provider_subscription_bound` | Record a completed ChatGPT sign-in (ADR-0093); increment revision |
-| `skill_added` | Import a skill into the private registry, disabled (ADR-0057); increment revision |
+| `skill_added` | Import a skill into the private registry, disabled (ADR-0057); a review skill also records `purpose` `review`, which older versions refuse (ADR-0142); increment revision |
 | `skill_removed` | Remove a skill; increment revision |
-| `skill_enablement_set` | Enable or disable a skill for the application or one workspace; increment revision |
+| `skill_enablement_set` | Enable or disable a skill for the application or one workspace; a review skill has the application scope only (ADR-0142); increment revision |
 | `approval_requested` | Written before 0.89.0 only: trusted approval request; preserve revision |
 | `approval_decided` | Written before 0.89.0 only: approval granted or denied; preserve revision |
 | `approval_consumed` | Written before 0.89.0 only: approval used once; preserve revision |

@@ -209,6 +209,98 @@ fn skills_lifecycle_adds_shows_enables_overrides_inherits_and_removes() {
 }
 
 #[test]
+fn review_skills_record_their_purpose_and_have_only_the_application_setting() {
+    // Given a general skill and a review skill folder (ADR-0142).
+    let mut scene = scene();
+    let general = write_skill(&scene.sources, "demo-skill", SKILL_MD);
+    let review = write_skill(
+        &scene.sources,
+        "pr-review",
+        "---\nname: pr-review\ndescription: Reviews a change.\n---\nReview it.\n",
+    );
+    let workspace = scene.workspace_id.clone();
+
+    // When each is added, every output names its purpose.
+    let added = scene.add(&general);
+    assert_eq!(added["skill"]["purpose"], "general");
+    let revision = scene.revision_arg();
+    let added = scene.ok(&[
+        "add",
+        path_arg(&review),
+        "--purpose",
+        "review",
+        "--revision",
+        &revision,
+    ]);
+    assert_eq!(added["skill"]["purpose"], "review");
+    let listed = scene.ok(&["list", "--workspace", &workspace]);
+    assert_eq!(find(&listed, "demo-skill")["purpose"], "general");
+    assert_eq!(find(&listed, "pr-review")["purpose"], "review");
+    let shown = scene.ok(&["show", "pr-review"]);
+    assert_eq!(shown["skill"]["purpose"], "review");
+    assert_eq!(shown["skill"]["body"], "Review it.\n");
+
+    // Then a workspace setting is refused for the review skill.
+    let revision = scene.revision_arg();
+    for verb in ["enable", "disable"] {
+        scene.fails(
+            &[
+                verb,
+                "pr-review",
+                "--workspace",
+                &workspace,
+                "--revision",
+                &revision,
+            ],
+            "review_skill_application_only",
+        );
+    }
+    scene.fails(
+        &[
+            "inherit",
+            "pr-review",
+            "--workspace",
+            &workspace,
+            "--revision",
+            &revision,
+        ],
+        "review_skill_application_only",
+    );
+
+    // And the application setting enables it without making it effective
+    // for a workspace's per-turn selection.
+    let enabled = scene.ok(&[
+        "enable",
+        "pr-review",
+        "--application",
+        "--revision",
+        &revision,
+    ]);
+    assert_eq!(enabled["skill"]["application"], true);
+    assert_eq!(enabled["skill"]["purpose"], "review");
+    let listed = scene.ok(&["list", "--workspace", &workspace]);
+    assert_eq!(find(&listed, "pr-review")["effective"], false);
+
+    // An unknown purpose is a usage error; removal names the purpose too.
+    let usage = run_cli(
+        &scene.data,
+        &[
+            "skills",
+            "add",
+            path_arg(&review),
+            "--purpose",
+            "admin",
+            "--revision",
+            &scene.revision_arg(),
+        ],
+    );
+    assert!(!usage.status.success());
+    let revision = scene.revision_arg();
+    let removed = scene.ok(&["remove", "pr-review", "--revision", &revision]);
+    assert_eq!(removed["removed"]["purpose"], "review");
+}
+
+#[test]
 fn skills_commands_refuse_with_stable_codes() {
     // Given a registered skill.
     let mut scene = scene();
@@ -368,5 +460,37 @@ fn capabilities_report_skill_import_and_registry_without_scripts() {
     assert_eq!(skills["import"], true);
     assert_eq!(skills["registry"], true);
     assert_eq!(skills["chat_loading"], serde_json::json!(["cli"]));
+    assert_eq!(skills["purposes"], serde_json::json!(["general", "review"]));
     assert_eq!(skills["scripts"], false);
+}
+
+#[test]
+fn the_bundled_pull_request_review_package_imports_as_a_disabled_review_skill() {
+    // Given the repository's bundled review package (docs/reviews.md).
+    let mut scene = scene();
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("repository root")
+        .join("skills")
+        .join("pull-request-review");
+
+    // When it is added with the review purpose.
+    let revision = scene.revision_arg();
+    let added = scene.ok(&[
+        "add",
+        path_arg(&bundled),
+        "--purpose",
+        "review",
+        "--revision",
+        &revision,
+    ]);
+
+    // Then it is a review skill under its folder's name, enabled nowhere.
+    assert_eq!(added["skill"]["name"], "pull-request-review");
+    assert_eq!(added["skill"]["purpose"], "review");
+    let listed = scene.ok(&["list", "--workspace", &scene.workspace_id.clone()]);
+    let skill = find(&listed, "pull-request-review");
+    assert_eq!(skill["purpose"], "review");
+    assert_eq!(skill["effective"], false);
 }

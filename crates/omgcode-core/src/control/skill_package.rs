@@ -15,9 +15,11 @@ use super::skill::{MAX_SKILL_SOURCE_BYTES, SkillRecord, SkillRefusal, SkillRegis
 use super::{ControlError, ControlStore};
 use crate::policy::WorkspaceId;
 use crate::prompt::SkillPrompt;
+use crate::session::ReviewSkillBinding;
 use crate::skills::store::{import_package_in, load_skill_body_in, remove_package_in};
 use crate::skills::{
-    ImportedPackage, LoadedSkill, SkillImportError, SkillLoadError, SkillName, SkillStoreError,
+    ImportedPackage, LoadedSkill, SkillImportError, SkillLoadError, SkillName, SkillPurpose,
+    SkillStoreError,
 };
 
 /// Why a skill operation that touches the package store failed.
@@ -51,6 +53,11 @@ pub enum SkillOperationError {
     /// workspace, so it may not be loaded.
     #[error("skill `{0}` is not registered or not enabled for this workspace")]
     Unavailable(SkillName),
+    /// A session's bound review skill is no longer the registered, enabled
+    /// review skill it bound: removed, replaced, changed, or disabled
+    /// (ADR-0142).
+    #[error("the review skill `{0}` bound to this session was removed, disabled, or changed")]
+    Withdrawn(SkillName),
     /// The registered package could not be read or failed verification.
     #[error(transparent)]
     Load(#[from] SkillLoadError),
@@ -75,6 +82,7 @@ impl SkillOperationError {
             Self::Registration { .. } => "control",
             Self::RegistrationUncertain { .. } => "registration_uncertain",
             Self::Unavailable(_) => "skill_unavailable",
+            Self::Withdrawn(_) => "skill_withdrawn",
             Self::Load(error) => error.code(),
         }
     }
@@ -114,11 +122,12 @@ pub struct EnabledSkill {
 
 impl ControlStore {
     /// Copy the operator-selected folder `source` into private storage and
-    /// register it disabled.
+    /// register it disabled, with the operator's `purpose` (ADR-0142).
     ///
     /// The expected revision is checked before anything is copied. Nothing in
-    /// the package is executed. When the registry refuses the import, the copy
-    /// is removed; if removal fails, the error names the inert leftover.
+    /// the package is executed, and nothing in it chooses the purpose. When
+    /// the registry refuses the import, the copy is removed; if removal fails,
+    /// the error names the inert leftover.
     ///
     /// # Errors
     ///
@@ -126,6 +135,7 @@ impl ControlStore {
     pub fn import_skill(
         &mut self,
         source: &Path,
+        purpose: SkillPurpose,
         expected_revision: u64,
     ) -> Result<ImportedSkill, SkillOperationError> {
         self.check_revision(expected_revision)?;
@@ -144,6 +154,7 @@ impl ControlStore {
         let registration = SkillRegistration {
             skill_id: package.skill_id,
             name: package.manifest.name.clone(),
+            purpose,
             description: package.manifest.description.clone(),
             license: package.manifest.license.clone(),
             compatibility: package.manifest.compatibility.clone(),
@@ -203,22 +214,103 @@ impl ControlStore {
         })
     }
 
-    /// Load the body of `name` when it is registered and effectively enabled
-    /// for `workspace_id`, verified against the recorded size and digest.
+    /// Load the body of `name` for a turn's explicit selection when it is a
+    /// registered general skill effectively enabled for `workspace_id`,
+    /// verified against the recorded size and digest.
     ///
     /// # Errors
     ///
-    /// Returns [`SkillOperationError::Unavailable`] for a skill that may not be
-    /// loaded and [`SkillOperationError::Load`] for a missing or changed copy.
+    /// Returns [`SkillRefusal::ReviewSkillNotSelectable`] for a review skill
+    /// (ADR-0142), [`SkillOperationError::Unavailable`] for any other skill
+    /// that may not be loaded, and [`SkillOperationError::Load`] for a
+    /// missing or changed copy.
     pub fn load_enabled_skill(
         &self,
         workspace_id: WorkspaceId,
         name: &SkillName,
     ) -> Result<EnabledSkill, SkillOperationError> {
+        if self
+            .skill(name)
+            .is_some_and(|record| record.purpose() == SkillPurpose::Review)
+        {
+            return Err(ControlError::Skill(SkillRefusal::ReviewSkillNotSelectable).into());
+        }
         let record = self
             .effective_skill(workspace_id, name)
             .ok_or_else(|| SkillOperationError::Unavailable(name.clone()))?
             .clone();
+        self.load_verified(record)
+    }
+
+    /// Bind the review skill `name` for a new review session: it must be a
+    /// registered review skill that the application setting enables, and its
+    /// stored `SKILL.md` must verify against the record (ADR-0142).
+    ///
+    /// The result is recorded in `session.started` by
+    /// `SessionJournal::create_with_review_skill`. Binding grants nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`SkillRefusal::NotFound`] for an unregistered name,
+    /// [`SkillRefusal::NotReviewSkill`] for a general skill,
+    /// [`SkillOperationError::Unavailable`] for a disabled review skill, and
+    /// [`SkillOperationError::Load`] for a missing or changed copy.
+    pub fn review_skill_binding(
+        &self,
+        name: &SkillName,
+    ) -> Result<ReviewSkillBinding, SkillOperationError> {
+        let record = self
+            .skill(name)
+            .ok_or(ControlError::Skill(SkillRefusal::NotFound))?;
+        if record.purpose() != SkillPurpose::Review {
+            return Err(ControlError::Skill(SkillRefusal::NotReviewSkill).into());
+        }
+        let record = self
+            .enabled_review_skill(name)
+            .ok_or_else(|| SkillOperationError::Unavailable(name.clone()))?
+            .clone();
+        let enabled = self.load_verified(record)?;
+        ReviewSkillBinding::new(
+            enabled.record.skill_id(),
+            enabled.record.name().clone(),
+            enabled.loaded.skill_md_sha256,
+        )
+        .map_err(|_| {
+            ControlError::Skill(SkillRefusal::InvalidField(
+                "the review skill's identifier or digest cannot be bound",
+            ))
+            .into()
+        })
+    }
+
+    /// Load the review skill a session bound, for one of its turns. The
+    /// registry must still hold it as a review skill under the same name,
+    /// identifier, and `SKILL.md` digest, and the application setting must
+    /// enable it; the body is then verified against that record (ADR-0142).
+    ///
+    /// # Errors
+    ///
+    /// [`SkillOperationError::Withdrawn`] (`skill_withdrawn`) when the bound
+    /// skill was removed, replaced, changed, or disabled, and
+    /// [`SkillOperationError::Load`] for a missing or changed copy.
+    pub fn load_bound_skill(
+        &self,
+        binding: &ReviewSkillBinding,
+    ) -> Result<EnabledSkill, SkillOperationError> {
+        let record = self
+            .enabled_review_skill(binding.name())
+            .filter(|record| {
+                record.skill_id() == binding.skill_id()
+                    && record.skill_md_sha256() == binding.skill_md_sha256()
+            })
+            .ok_or_else(|| SkillOperationError::Withdrawn(binding.name().clone()))?
+            .clone();
+        self.load_verified(record)
+    }
+
+    /// Read a record's stored `SKILL.md`, verified against its size and
+    /// digest, with the enablement-change count a later recheck compares.
+    fn load_verified(&self, record: SkillRecord) -> Result<EnabledSkill, SkillOperationError> {
         let (data_directory, _) = self.replacement_context()?;
         let loaded = load_skill_body_in(
             &data_directory,
@@ -234,10 +326,15 @@ impl ControlStore {
         })
     }
 
-    /// Whether every selected skill is still the one that was loaded: still
+    /// Whether every loaded skill is still the one that was loaded: still
     /// registered under its name with the same identifier and digest, still
-    /// effectively enabled for `workspace_id`, and with no enablement change
-    /// since it was loaded. Any difference withdraws the whole selection.
+    /// enabled, and with no enablement change since it was loaded. Any
+    /// difference withdraws the whole selection.
+    ///
+    /// Each skill is checked under the rule of the purpose it was loaded
+    /// with: a general skill must be effectively enabled for `workspace_id`,
+    /// and a review skill must be a review skill that the application setting
+    /// enables (ADR-0142).
     ///
     /// Callers check this under the same lock that admits the dependent
     /// request or operation (ADR-0057).
@@ -248,12 +345,16 @@ impl ControlStore {
         selection: &[SkillPrompt],
     ) -> bool {
         selection.iter().all(|skill| {
-            self.effective_skill(workspace_id, &skill.name)
-                .is_some_and(|record| {
-                    record.skill_id() == skill.skill_id
-                        && record.skill_md_sha256() == skill.skill_md_sha256
-                        && self.skill_enablement_changes(skill.skill_id) == skill.enablement_changes
-                })
+            let record = match skill.purpose {
+                SkillPurpose::General => self.effective_skill(workspace_id, &skill.name),
+                SkillPurpose::Review => self.enabled_review_skill(&skill.name),
+            };
+            record.is_some_and(|record| {
+                record.purpose() == skill.purpose
+                    && record.skill_id() == skill.skill_id
+                    && record.skill_md_sha256() == skill.skill_md_sha256
+                    && self.skill_enablement_changes(skill.skill_id) == skill.enablement_changes
+            })
         })
     }
 
@@ -298,6 +399,9 @@ fn source_display(source: &Path) -> Result<String, SkillImportError> {
     }
     Ok(text)
 }
+
+#[cfg(test)]
+mod review_binding_tests;
 
 #[cfg(test)]
 mod tests {
@@ -376,7 +480,7 @@ mod tests {
         let revision = fixture.store.revision();
         let imported = fixture
             .store
-            .import_skill(&fixture.source, revision)
+            .import_skill(&fixture.source, SkillPurpose::General, revision)
             .expect("import");
         assert_eq!(imported.record.name(), &name());
         assert_eq!(imported.record.file_count(), 2);
@@ -396,7 +500,7 @@ mod tests {
         let revision = fixture.store.revision();
         fixture
             .store
-            .import_skill(&fixture.source, revision)
+            .import_skill(&fixture.source, SkillPurpose::General, revision)
             .expect("import");
         let revision = fixture.store.revision();
         fixture
@@ -427,7 +531,7 @@ mod tests {
         let revision = fixture.store.revision();
         let imported = fixture
             .store
-            .import_skill(&fixture.source, revision)
+            .import_skill(&fixture.source, SkillPurpose::General, revision)
             .expect("import");
         let revision = fixture.store.revision();
         fixture
@@ -463,7 +567,7 @@ mod tests {
         let revision = fixture.store.revision();
         fixture
             .store
-            .import_skill(&fixture.source, revision)
+            .import_skill(&fixture.source, SkillPurpose::General, revision)
             .expect("import");
         let (record, loaded) = fixture.store.inspect_skill(&name()).expect("inspect");
         assert_eq!(
@@ -489,7 +593,7 @@ mod tests {
         let stale = fixture.store.revision().saturating_sub(1);
         let error = fixture
             .store
-            .import_skill(&fixture.source, stale)
+            .import_skill(&fixture.source, SkillPurpose::General, stale)
             .expect_err("stale revision");
         assert!(matches!(
             error,
@@ -504,12 +608,12 @@ mod tests {
         let revision = fixture.store.revision();
         fixture
             .store
-            .import_skill(&fixture.source, revision)
+            .import_skill(&fixture.source, SkillPurpose::General, revision)
             .expect("import");
         let revision = fixture.store.revision();
         let error = fixture
             .store
-            .import_skill(&fixture.source, revision)
+            .import_skill(&fixture.source, SkillPurpose::General, revision)
             .expect_err("duplicate");
         assert_eq!(error.code(), "skill_name_taken");
         assert_eq!(package_directories(&fixture).len(), 1);
@@ -521,7 +625,7 @@ mod tests {
         let revision = fixture.store.revision();
         fixture
             .store
-            .import_skill(&fixture.source, revision)
+            .import_skill(&fixture.source, SkillPurpose::General, revision)
             .expect("import");
         let revision = fixture.store.revision();
         let removed = fixture
@@ -541,7 +645,7 @@ mod tests {
         let revision = fixture.store.revision();
         let imported = fixture
             .store
-            .import_skill(&fixture.source, revision)
+            .import_skill(&fixture.source, SkillPurpose::General, revision)
             .expect("import");
         let revision = fixture.store.revision();
         fixture

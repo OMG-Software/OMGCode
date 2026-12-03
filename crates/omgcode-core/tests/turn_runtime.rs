@@ -4939,7 +4939,11 @@ fn install_skill(fixture: &mut Fixture, name: &str, body: &str) -> SkillPrompt {
     let workspace_id = fixture.workspace_id;
     let control = fixture.control_mut();
     control
-        .import_skill(&source, control.revision())
+        .import_skill(
+            &source,
+            omgcode_core::skills::SkillPurpose::General,
+            control.revision(),
+        )
         .expect("import skill");
     let skill = SkillName::new(name).expect("name");
     control
@@ -4956,6 +4960,7 @@ fn install_skill(fixture: &mut Fixture, name: &str, body: &str) -> SkillPrompt {
     SkillPrompt {
         skill_id: enabled.record.skill_id(),
         name: skill,
+        purpose: omgcode_core::skills::SkillPurpose::General,
         skill_md_sha256: enabled.loaded.skill_md_sha256,
         body: enabled.loaded.body,
         enablement_changes: enabled.enablement_changes,

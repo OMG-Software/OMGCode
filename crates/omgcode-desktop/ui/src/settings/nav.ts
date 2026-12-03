@@ -19,12 +19,18 @@ const SYSTEM_ENTRIES: ReadonlyArray<Entry> = [
   ["skills", "Skills", "skills"],
   ["grants", "Sandbox grants", "shield"],
 ];
+/**
+ * The Reviews group, after System (ADR-0142). Review hosts join it with their tokens in a later
+ * increment of the review contract.
+ */
+const REVIEW_ENTRIES: ReadonlyArray<Entry> = [["review_skills", "Review skills", "eye"]];
 
 /** Every page entry in the order the navigation lists them, workspaces aside. */
 export const SECTIONS: ReadonlyArray<readonly [SectionId, string]> = [
   ...CHAT_ENTRIES,
   ALL_WORKSPACES,
   ...SYSTEM_ENTRIES,
+  ...REVIEW_ENTRIES,
 ].map(([id, label]) => [id, label] as const);
 
 /** The heading that opens each page, by section: the group it belongs to. */
@@ -35,6 +41,7 @@ export const GROUP_OF: Readonly<Record<SectionId, string>> = {
   toolchains: "System",
   skills: "System",
   grants: "System",
+  review_skills: "Reviews",
 };
 
 /** What the navigation shows; the window keeps the state and passes it on every draw. */
@@ -72,8 +79,8 @@ function groupLabel(text: string): HTMLElement {
 }
 
 /**
- * The left column: the brand, three groups of page buttons with the workspaces as a collapsible
- * list in the middle one, then the settings revision and Refresh.
+ * The left column: the brand, four groups of page buttons with the workspaces as a collapsible
+ * list in the second, then the settings revision and Refresh.
  */
 export function createNav(handlers: NavHandlers): Nav {
   const buttons = new Map<SectionId, HTMLButtonElement>();
@@ -102,6 +109,7 @@ export function createNav(handlers: NavHandlers): Nav {
       entry(ALL_WORKSPACES),
     ),
     el("div", { class: "nav-group" }, groupLabel("System"), ...SYSTEM_ENTRIES.map(entry)),
+    el("div", { class: "nav-group" }, groupLabel("Reviews"), ...REVIEW_ENTRIES.map(entry)),
   );
   const refresh = navEntry("Refresh", "refresh", handlers.onRefresh, "nav-refresh");
   const revision = el("span", { class: "revision" });

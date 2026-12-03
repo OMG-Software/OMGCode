@@ -91,6 +91,7 @@ pub enum Command {
     SettingsSaveChatDefaults,
     SettingsSetWorkspaceInstructions,
     SettingsImportSkill,
+    SettingsImportReviewSkill,
     SettingsSetSkillState,
     SettingsRemoveSkill,
     SettingsUnregisterWorkspace,
@@ -126,7 +127,7 @@ pub enum Command {
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 83] = [
+    pub const ALL: [Self; 84] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -179,6 +180,7 @@ impl Command {
         Self::SettingsSaveChatDefaults,
         Self::SettingsSetWorkspaceInstructions,
         Self::SettingsImportSkill,
+        Self::SettingsImportReviewSkill,
         Self::SettingsSetSkillState,
         Self::SettingsRemoveSkill,
         Self::SettingsUnregisterWorkspace,
@@ -268,6 +270,7 @@ impl Command {
             Self::SettingsSaveChatDefaults => "settings_save_chat_defaults",
             Self::SettingsSetWorkspaceInstructions => "settings_set_workspace_instructions",
             Self::SettingsImportSkill => "settings_import_skill",
+            Self::SettingsImportReviewSkill => "settings_import_review_skill",
             Self::SettingsSetSkillState => "settings_set_skill_state",
             Self::SettingsRemoveSkill => "settings_remove_skill",
             Self::SettingsUnregisterWorkspace => "settings_unregister_workspace",
@@ -328,6 +331,7 @@ impl Command {
             | Self::SettingsSaveChatDefaults
             | Self::SettingsSetWorkspaceInstructions
             | Self::SettingsImportSkill
+            | Self::SettingsImportReviewSkill
             | Self::SettingsSetSkillState
             | Self::SettingsRemoveSkill
             | Self::SettingsUnregisterWorkspace
@@ -426,10 +430,10 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 83);
+        assert_eq!(Command::ALL.len(), 84);
         assert_eq!(with_window(WindowLabel::Main).len(), 37);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
-        assert_eq!(with_window(WindowLabel::Settings).len(), 43);
+        assert_eq!(with_window(WindowLabel::Settings).len(), 44);
     }
 
     #[test]
@@ -575,8 +579,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 83);
-        assert_eq!(shared.len(), 83);
+        assert_eq!(COMMAND_NAMES.len(), 84);
+        assert_eq!(shared.len(), 84);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

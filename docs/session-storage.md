@@ -70,7 +70,7 @@ The version-1 subset is:
 
 | Event type | Payload in v1 | State rule |
 | --- | --- | --- |
-| `session.started` | `title`, `workspace`, `workspace_id`, `app_version` | First event, sequence 0. `workspace_id` is the stable registry ID for new sessions with configured workspace settings; legacy/unconfigured sessions use a per-session association ID. `app_version` is the package version. |
+| `session.started` | `title`, `workspace`, `workspace_id`, `app_version`, optional `review_skill` | First event, sequence 0. `workspace_id` is the stable registry ID for new sessions with configured workspace settings; legacy/unconfigured sessions use a per-session association ID. `app_version` is the package version. `review_skill` (ADR-0142) binds one review skill to the session at creation: exactly `skill_id` (a version 4 UUID), `name`, and `skill_md_sha256` (64 lowercase hex digits). It is omitted when absent, needs schema version 3, and is refused when malformed or when it has another field. Versions without it refuse a journal that has one. The snapshot carries the same `review_skill`. Every turn of such a session loads that skill ([skills](skills.md)). |
 | `message.recorded` | `role`, `source`, `text` | `user` must pair with `user_cli`; `assistant` must pair with `provider`. The source label is metadata and grants no authority. |
 | `turn.started` | `request_id` | Requires an active, unarchived session with no active turn. |
 | `request.manifest` | `request_id`, `manifest` | Must match the active turn. The manifest has `base_prompt`, `prompt_version`, `prompt_sha256`, `custom_instructions`, `model`, `base_url`, `context_tokens`, and `max_output_tokens`. It is historical metadata, not policy or permission. |

@@ -84,6 +84,8 @@ pub enum FolderPurpose {
     PackageCache,
     /// A skill folder to import.
     Skill,
+    /// A review skill folder to import with the `review` purpose (ADR-0142).
+    ReviewSkill,
     /// A read-only root of a toolchain profile.
     ToolchainRoot,
     /// A `PATH` entry of a toolchain profile, inside one of its roots.
@@ -104,6 +106,7 @@ impl FolderPurpose {
             Self::Workspace => "Choose a workspace folder",
             Self::PackageCache => "Choose a package cache folder",
             Self::Skill => "Choose a skill folder",
+            Self::ReviewSkill => "Choose a review skill folder",
             Self::ToolchainRoot => "Choose a read-only root for the toolchain profile",
             Self::ToolchainPathEntry => "Choose a PATH entry inside a root of the profile",
             // The access goes to the workspace's AppContainer, not to the

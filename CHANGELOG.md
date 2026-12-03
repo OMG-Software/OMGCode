@@ -387,6 +387,35 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.90.0 implements increment 2 of the pull request review contract,
+  review skills (ADR-0142).
+  - A skill now records a `purpose`, `general` or `review`. The operator
+    chooses it at import with `skills add --purpose review` or the new
+    **Review skills** page, and it is never read from the package. `skills
+    list`, `show`, and every other skill output name it. The control
+    journal's `skill_added` record carries it only for a review skill, so an
+    older build refuses a data folder that has one.
+  - A review skill has only the application setting; a workspace setting is
+    refused with `review_skill_application_only`. The per-turn selection
+    (`chat --skill` and the `main` window) offers and loads only general
+    skills and refuses a review skill with `review_skill_not_selectable`.
+  - Core can bind one enabled review skill to a session when it is created.
+    The binding records the skill's identifier, name, and `SKILL.md` digest
+    as `review_skill` in `session.started`. Every turn loads the skill as a
+    labelled untrusted message that is never journaled, rechecks it before
+    each request and tool dispatch, and fails with `skill_withdrawn` when it
+    was disabled, removed, or replaced. Any per-turn selection is refused
+    with `skill_selection_not_offered`.
+  - The `settings` window gains a fourth sidebar group, **Reviews**, with a
+    **Review skills** page. **Import review skill…** is a new command,
+    `settings_import_review_skill`, that sends only the revision. Each review
+    skill has the application select, natively confirmed before it enables,
+    and **Remove**. No workspace is listed. The **Skills** page lists only
+    general skills.
+  - Not yet available: no review session can be created, so the binding is
+    exercised by core and app tests only. The composer does not yet hide its
+    selection for a bound session. No real model and no native dialog were
+    observed with this change.
 - Pull request reviews are defined as a contract only, in `docs/reviews.md`
   and ADR-0141. A **New Review** button will open a session that reviews one
   pull request on a registered GitHub, GitHub Enterprise Server, GitLab, Azure

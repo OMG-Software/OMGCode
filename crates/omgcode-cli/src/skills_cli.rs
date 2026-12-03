@@ -5,12 +5,13 @@
 //! text. Nothing here loads a skill into a model request or runs a file.
 #![forbid(unsafe_code)]
 
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use omgcode_core::control::{
     ControlError, ControlStore, SkillOperationError, SkillRefusal, SkillScope, SkillSetting,
 };
 use omgcode_core::policy::WorkspaceId;
-use omgcode_core::skills::SkillName;
+use omgcode_core::skills::{SkillName, SkillPurpose};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -18,12 +19,35 @@ use std::str::FromStr;
 use crate::control_cli::{control_error, open_existing};
 use crate::{CliError, print_json};
 
+/// What an imported skill is for (ADR-0142). The operator chooses it; it is
+/// never read from the package.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum PurposeArg {
+    /// Selectable for one chat turn with `chat --skill`.
+    General,
+    /// Bound by a review session when it is created; never selectable.
+    Review,
+}
+
+impl From<PurposeArg> for SkillPurpose {
+    fn from(value: PurposeArg) -> Self {
+        match value {
+            PurposeArg::General => Self::General,
+            PurposeArg::Review => Self::Review,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 pub(crate) enum SkillsCommand {
     /// Copy a skill folder into private storage and register it, disabled.
     /// The folder's name must equal the skill name. Nothing in it is run.
     Add {
         folder: PathBuf,
+        /// `general` (the default) or `review`. To change it, remove the
+        /// skill and add it again.
+        #[arg(long, value_enum, default_value_t = PurposeArg::General)]
+        purpose: PurposeArg,
         #[arg(long)]
         revision: u64,
     },
@@ -89,13 +113,18 @@ pub(crate) fn capability() -> Value {
         "import": true,
         "registry": true,
         "chat_loading": ["cli"],
+        "purposes": ["general", "review"],
         "scripts": false,
     })
 }
 
 pub(crate) fn run(command: SkillsCommand, data_root: &Path) -> Result<(), CliError> {
     match command {
-        SkillsCommand::Add { folder, revision } => add(&folder, revision, data_root),
+        SkillsCommand::Add {
+            folder,
+            purpose,
+            revision,
+        } => add(&folder, purpose.into(), revision, data_root),
         SkillsCommand::List { workspace } => list(workspace.as_deref(), data_root),
         SkillsCommand::Show { name, workspace } => show(&name, workspace.as_deref(), data_root),
         SkillsCommand::Enable {
@@ -168,14 +197,32 @@ fn operation_error(error: &SkillOperationError) -> CliError {
     CliError::new(error.code(), error.to_string())
 }
 
-fn add(folder: &Path, revision: u64, data_root: &Path) -> Result<(), CliError> {
+/// A skill record or status as output JSON that always names its purpose.
+/// The control journal omits a `general` purpose so that older versions
+/// still read it (ADR-0142); every command's output names it instead.
+fn skill_json(skill: &impl Serialize) -> Result<Value, CliError> {
+    let mut value = serde_json::to_value(skill)
+        .map_err(|_| CliError::new("output", "Could not render the skill"))?;
+    if let Value::Object(map) = &mut value {
+        map.entry("purpose")
+            .or_insert_with(|| Value::String(SkillPurpose::General.as_str().to_owned()));
+    }
+    Ok(value)
+}
+
+fn add(
+    folder: &Path,
+    purpose: SkillPurpose,
+    revision: u64,
+    data_root: &Path,
+) -> Result<(), CliError> {
     // The path is the trusted operator's. Make it absolute without resolving
     // links; core opens the final component without following a link.
     let source = std::path::absolute(folder)
         .map_err(|_| CliError::new("configuration", "Could not make the folder path absolute"))?;
     let mut store = open_store(data_root)?;
     let imported = store
-        .import_skill(&source, revision)
+        .import_skill(&source, purpose, revision)
         .map_err(|error| operation_error(&error))?;
     let files: Vec<Value> = imported
         .package
@@ -184,7 +231,7 @@ fn add(folder: &Path, revision: u64, data_root: &Path) -> Result<(), CliError> {
         .map(|file| json!({"path": file.path, "size": file.size, "sha256": file.sha256}))
         .collect();
     print_json(&json!({
-        "skill": imported.record,
+        "skill": skill_json(&imported.record)?,
         "files": files,
         "revision": store.revision(),
     }))
@@ -194,8 +241,13 @@ fn list(workspace: Option<&str>, data_root: &Path) -> Result<(), CliError> {
     let workspace = optional_workspace(workspace)?;
     let store = open_store(data_root)?;
     require_registered(&store, workspace)?;
+    let skills = store
+        .skill_statuses(workspace)
+        .iter()
+        .map(skill_json)
+        .collect::<Result<Vec<_>, _>>()?;
     print_json(&json!({
-        "skills": store.skill_statuses(workspace),
+        "skills": skills,
         "revision": store.revision(),
     }))
 }
@@ -215,8 +267,10 @@ fn show(name: &str, workspace: Option<&str>, data_root: &Path) -> Result<(), Cli
         .skill_statuses(workspace)
         .into_iter()
         .find(|status| status.skill.name() == &name);
-    let mut skill = serde_json::to_value(&status)
-        .map_err(|_| CliError::new("output", "Could not render the skill status"))?;
+    let mut skill = match &status {
+        Some(status) => skill_json(status)?,
+        None => Value::Null,
+    };
     if let Value::Object(map) = &mut skill {
         map.insert("body".to_owned(), Value::String(loaded.body));
     }
@@ -255,7 +309,11 @@ fn set(
         .skill_statuses(workspace)
         .into_iter()
         .find(|status| status.skill.name() == &name);
-    print_json(&json!({"skill": status, "revision": store.revision()}))
+    let skill = match &status {
+        Some(status) => skill_json(status)?,
+        None => Value::Null,
+    };
+    print_json(&json!({"skill": skill, "revision": store.revision()}))
 }
 
 fn remove(name: &str, revision: u64, data_root: &Path) -> Result<(), CliError> {
@@ -276,7 +334,7 @@ fn remove(name: &str, revision: u64, data_root: &Path) -> Result<(), CliError> {
         })
         .collect();
     print_json(&json!({
-        "removed": removed.record,
+        "removed": skill_json(&removed.record)?,
         "warnings": warnings,
         "revision": store.revision(),
     }))

@@ -20,12 +20,16 @@
 //! As for every settings change, the store is released before a dialog and the
 //! change is applied with the revision the operator confirmed, so a change made
 //! meanwhile is refused as `stale_revision`.
+//!
+//! The **Review skills** page (ADR-0142) uses the same calls. Its import
+//! records the `review` purpose; a review skill has only the application
+//! setting, so a workspace scope for one is refused before any dialog.
 
 use omgcode_core::control::{
     ControlError, ControlStore, SkillOperationError, SkillRecord, SkillRefusal, SkillScope,
     SkillSetting,
 };
-use omgcode_core::skills::SkillName;
+use omgcode_core::skills::{SkillName, SkillPurpose};
 use omgcode_core::turn::display_safe_line;
 use serde::Deserialize;
 use uuid::Uuid;
@@ -122,9 +126,9 @@ impl DesktopError {
                 code,
                 "The registration may or may not have been recorded. The settings are read again; if the skill is listed it is registered, and otherwise the stored copy is inert.",
             ),
-            SkillOperationError::Unavailable(_) | SkillOperationError::Load(_) => {
-                Self::skill(code, "The skill could not be used.")
-            }
+            SkillOperationError::Unavailable(_)
+            | SkillOperationError::Withdrawn(_)
+            | SkillOperationError::Load(_) => Self::skill(code, "The skill could not be used."),
         }
     }
 
@@ -198,29 +202,46 @@ fn enabled_after(
 }
 
 /// The native confirmation for enabling a skill. Every word is fixed text or a
-/// display-safe value; the description is bounded and untrusted.
+/// display-safe value; the description is bounded and untrusted. A review
+/// skill's text says where it is offered instead (ADR-0142).
 fn enable_confirmation(record: &SkillRecord, where_text: &str) -> Confirmation {
     let description: String = display_safe_line(record.description())
         .chars()
         .take(MAX_SHOWN_DESCRIPTION_CHARS)
         .collect();
-    Confirmation {
-        title: "Enable a skill",
-        message: format!(
-            "Enable the skill {} {where_text}?\n\n{description}\n\nWhere it is enabled, you can select it for a chat turn, and its text is then sent to the model as an untrusted message. Enabling grants no permission and runs nothing.",
-            display_safe_line(record.name().as_str()),
-        ),
+    let name = display_safe_line(record.name().as_str());
+    match record.purpose() {
+        SkillPurpose::General => Confirmation {
+            title: "Enable a skill",
+            message: format!(
+                "Enable the skill {name} {where_text}?\n\n{description}\n\nWhere it is enabled, you can select it for a chat turn, and its text is then sent to the model as an untrusted message. Enabling grants no permission and runs nothing.",
+            ),
+        },
+        SkillPurpose::Review => Confirmation {
+            title: "Enable a review skill",
+            message: format!(
+                "Enable the review skill {name}?\n\n{description}\n\nOnce it is enabled, it can be chosen when a review is created, and its text is then sent to the model in every turn of that review as an untrusted message. Enabling grants no permission and runs nothing.",
+            ),
+        },
     }
 }
 
 /// The native confirmation for removing a skill.
 fn remove_confirmation(record: &SkillRecord) -> Confirmation {
-    Confirmation {
-        title: "Remove a skill",
-        message: format!(
-            "Remove the skill {}?\n\nIts registration and its application and workspace settings are deleted, and so is its stored copy in OMGCode's private storage. The folder it was imported from is not touched. To use it again, import the folder again; it then starts disabled.\n\nA chat turn that already loaded it ends when it next checks the skill.",
-            display_safe_line(record.name().as_str()),
-        ),
+    let name = display_safe_line(record.name().as_str());
+    match record.purpose() {
+        SkillPurpose::General => Confirmation {
+            title: "Remove a skill",
+            message: format!(
+                "Remove the skill {name}?\n\nIts registration and its application and workspace settings are deleted, and so is its stored copy in OMGCode's private storage. The folder it was imported from is not touched. To use it again, import the folder again; it then starts disabled.\n\nA chat turn that already loaded it ends when it next checks the skill.",
+            ),
+        },
+        SkillPurpose::Review => Confirmation {
+            title: "Remove a review skill",
+            message: format!(
+                "Remove the review skill {name}?\n\nIts registration and its application setting are deleted, and so is its stored copy in OMGCode's private storage. The folder it was imported from is not touched. To use it again, import the folder again; it then starts disabled.\n\nA review that bound it can no longer run a turn: its next turn is refused, and a turn that already loaded it ends when it next checks the skill.",
+            ),
+        },
     }
 }
 
@@ -244,13 +265,43 @@ impl DesktopService {
         request: SettingsRevisionRequest,
         prompt: &dyn SettingsPrompt,
     ) -> Result<SettingsOverview, DesktopError> {
+        self.import_skill_folder(request, prompt, SkillPurpose::General)
+    }
+
+    /// `settings` only. Ask the operator for a review skill folder and import
+    /// it through core with the `review` purpose, disabled, as
+    /// `omgcode skills add --purpose review` does (ADR-0142).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::settings_import_skill`].
+    pub fn settings_import_review_skill(
+        &self,
+        request: SettingsRevisionRequest,
+        prompt: &dyn SettingsPrompt,
+    ) -> Result<SettingsOverview, DesktopError> {
+        self.import_skill_folder(request, prompt, SkillPurpose::Review)
+    }
+
+    /// Pick a folder in Rust's native dialog and import it with `purpose`.
+    /// The purpose is fixed by the command, never sent by the window.
+    fn import_skill_folder(
+        &self,
+        request: SettingsRevisionRequest,
+        prompt: &dyn SettingsPrompt,
+        purpose: SkillPurpose,
+    ) -> Result<SettingsOverview, DesktopError> {
         let _guard = ChangeGuard::take(&self.inner.settings_change)?;
         {
             let store = self.inner.open_or_create_control()?;
             check_revision(&store, request.revision)?;
         }
+        let folder_purpose = match purpose {
+            SkillPurpose::General => FolderPurpose::Skill,
+            SkillPurpose::Review => FolderPurpose::ReviewSkill,
+        };
         let folder = prompt
-            .pick_folder(FolderPurpose::Skill, None)
+            .pick_folder(folder_purpose, None)
             .ok_or_else(DesktopError::cancelled)?;
         // The folder is the operator's choice. Make it absolute without
         // resolving links; core opens the final component without following a
@@ -259,7 +310,7 @@ impl DesktopService {
             .map_err(|_| DesktopError::invalid_request("The skill folder is not usable."))?;
         let mut store = self.inner.open_or_create_control()?;
         store
-            .import_skill(&source, request.revision)
+            .import_skill(&source, purpose, request.revision)
             .map_err(|error| DesktopError::from_skill_operation(&error))?;
         Ok(overview_of(&self.inner, store))
     }
@@ -272,7 +323,9 @@ impl DesktopService {
     ///
     /// `invalid_request` for a malformed name; `skill_not_found`;
     /// `skill_workspace_unknown`; `skill_inherit_needs_workspace`;
-    /// `cancelled`; `stale_revision`; `settings_change_running`; `busy`.
+    /// `review_skill_application_only` for a workspace scope on a review
+    /// skill; `cancelled`; `stale_revision`; `settings_change_running`;
+    /// `busy`.
     pub fn settings_set_skill_state(
         &self,
         request: SkillStateRequest,
@@ -287,6 +340,13 @@ impl DesktopService {
             let record = store
                 .skill(&name)
                 .ok_or_else(|| DesktopError::from_skill_refusal(SkillRefusal::NotFound))?;
+            // A review skill has only the application setting; refuse a
+            // workspace scope here before any dialog, with core's own error.
+            if record.purpose() == SkillPurpose::Review && request.workspace_id.is_some() {
+                return Err(DesktopError::from_skill_refusal(
+                    SkillRefusal::ReviewSkillApplicationOnly,
+                ));
+            }
             let (scope, where_text) = match request.workspace_id {
                 None => (
                     SkillScope::Application,

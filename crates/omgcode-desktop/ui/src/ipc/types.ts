@@ -889,9 +889,18 @@ export interface ToolchainDiscovery {
   omitted: number;
 }
 
+/**
+ * What a skill is for, chosen by the operator at import and never read from the package
+ * (ADR-0142). A `general` skill is selected per chat turn; a `review` skill is bound when a review
+ * is created and is never offered for a turn.
+ */
+export type SkillPurpose = "general" | "review";
+
 export interface SkillSettingView {
   name: string;
+  purpose: SkillPurpose;
   application: boolean | null;
+  /** Always empty for a `review` skill, which has only the application setting. */
   workspace_overrides: Array<{ workspace_id: string; enabled: boolean }>;
 }
 

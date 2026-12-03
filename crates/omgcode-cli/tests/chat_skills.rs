@@ -195,9 +195,25 @@ impl NoCallServer {
     }
 }
 
-/// Import `name` and optionally enable it for the application. Returns its
-/// `SKILL.md` digest.
+/// Import `name` as a general skill and optionally enable it for the
+/// application. Returns its `SKILL.md` digest.
 fn install(fixture: &Fixture, name: &str, enabled: bool) -> String {
+    install_with(
+        fixture,
+        name,
+        enabled,
+        omgcode_core::skills::SkillPurpose::General,
+    )
+}
+
+/// Import `name` with `purpose` (ADR-0142) and optionally enable it for the
+/// application. Returns its `SKILL.md` digest.
+fn install_with(
+    fixture: &Fixture,
+    name: &str,
+    enabled: bool,
+    purpose: omgcode_core::skills::SkillPurpose,
+) -> String {
     let source = fixture
         .data
         .parent()
@@ -213,7 +229,7 @@ fn install(fixture: &Fixture, name: &str, enabled: bool) -> String {
     without_child_spawns(|| {
         let mut control = ControlStore::open(&fixture.data).expect("control store");
         let imported = control
-            .import_skill(&source, control.revision())
+            .import_skill(&source, purpose, control.revision())
             .expect("import skill");
         if enabled {
             control
@@ -338,6 +354,32 @@ fn given_a_disabled_skill_when_chat_selects_it_then_it_is_refused_before_any_req
     );
 
     assert_error_code(&output, "skill_unavailable");
+    server.assert_untouched();
+}
+
+#[test]
+fn given_an_enabled_review_skill_when_chat_selects_it_then_it_is_refused_before_any_request() {
+    // Given a review skill that the application setting enables (ADR-0142).
+    let fixture = Fixture::new(NOTE);
+    install_with(
+        &fixture,
+        "pr-review",
+        true,
+        omgcode_core::skills::SkillPurpose::Review,
+    );
+    let journal = session(&fixture);
+    let server = NoCallServer::start();
+
+    // When `chat --skill` names it.
+    let output = chat(
+        &fixture,
+        &journal,
+        &server.endpoint,
+        &["--skill", "pr-review"],
+    );
+
+    // Then only a review session could load it; this turn is refused.
+    assert_error_code(&output, "review_skill_not_selectable");
     server.assert_untouched();
 }
 

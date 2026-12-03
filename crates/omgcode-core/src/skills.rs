@@ -33,6 +33,49 @@ pub const MAX_REGISTERED_SKILLS: usize = 64;
 /// Maximum number of skills one chat turn may select.
 pub const MAX_SELECTED_SKILLS: usize = 4;
 
+/// What a skill is for. The operator chooses it at import; it is never read
+/// from the package, and changing it means removing and importing the skill
+/// again (ADR-0142).
+///
+/// A purpose grants nothing. It decides only where a skill may be loaded: a
+/// general skill in a turn's explicit selection, and a review skill as the
+/// skill a review session binds when it is created.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillPurpose {
+    /// Offered in the per-turn selection of every session (ADR-0057).
+    #[default]
+    General,
+    /// Offered only when a review session is created, then loaded in every
+    /// turn of that session. Only the application setting enables it.
+    Review,
+}
+
+impl SkillPurpose {
+    /// The recorded and displayed name: `general` or `review`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Review => "review",
+        }
+    }
+
+    /// Whether this is the default purpose. The control journal omits a
+    /// general purpose, so a journal without review skills stays readable by
+    /// versions that predate the field.
+    #[must_use]
+    pub const fn is_general(&self) -> bool {
+        matches!(self, Self::General)
+    }
+}
+
+impl fmt::Display for SkillPurpose {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 /// A validated skill name.
 ///
 /// The Agent Skills specification allows 1 to 64 characters from lowercase

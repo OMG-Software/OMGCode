@@ -513,6 +513,29 @@ pub async fn settings_import_skill(
     .await
 }
 
+/// Import a review skill folder that the operator picks in Rust's native
+/// folder dialog, disabled, with purpose `review` (ADR-0142). The webview
+/// sends only the revision; no path or purpose comes from the webview.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`cancelled`, `stale_revision`,
+/// and core's skill codes such as `skill_name_taken` or `skill_md_missing`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_import_review_skill(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsImportReviewSkill, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    let request = SettingsRevisionRequest { revision };
+    blocking(&state, move |service| {
+        service.settings_import_review_skill(request, &prompt)
+    })
+    .await
+}
+
 /// `settings` only. Sets a skill's application setting (`workspace_id` null)
 /// or one workspace's override (`enabled`, `disabled`, or `inherit`). A change
 /// that leaves the skill enabled there first needs a native confirmation that

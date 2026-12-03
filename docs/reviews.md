@@ -7,7 +7,11 @@ operator posts.
 [ADR-0141](adr/0141-review-pull-requests-from-registered-hosts-in-an-isolated-review-folder.md)
 records the decision and the rejected alternatives.
 
-**Nothing in this document is implemented.** It is the contract for the
+**Only increment 2, review skills, is implemented**
+([ADR-0142](adr/0142-record-a-skills-purpose-and-bind-one-review-skill-to-a-session.md)):
+the skill `purpose`, the **Review skills** settings page, and the per-session
+skill binding in core. No review host, review folder, or review session
+exists yet. The rest of this document is the contract for the remaining
 increments listed under [Delivery](#delivery). Each increment updates this
 document, the owning guides, and the changelog, and records an ADR for the
 choices this contract leaves open. The term *pull request* (PR) also covers a
@@ -425,23 +429,32 @@ reads the rest through the read tool.
 
 ### Review skill
 
-- The skill chosen in the dialog is bound when the review is created:
-  `review.started` records its identifier, name, and `SKILL.md` digest.
+- The skill chosen in the dialog is bound when the review is created: the
+  session's `session.started` event records its identifier, name, and
+  `SKILL.md` digest as `review_skill`, atomically with the session's creation
+  (ADR-0142). `review.started` refers to that binding and does not repeat it.
+  Core implements the binding (`create_with_review_skill`); no caller creates
+  one outside tests until increment 4.
 - Each turn loads it as a labelled untrusted message that is never journaled
   and rechecks it, as [skills](skills.md#implemented-subset-phase-f1)
   describes for `chat --skill`. A withdrawn skill ends the turn with
   `skill_withdrawn`. The first version cannot bind another skill to the same
   review.
 - The composer's per-turn skill selection is not offered in a review session.
+  Core already refuses a selection in a bound session with
+  `skill_selection_not_offered`. Hiding the composer's selection waits for
+  increment 4, because the session index does not record the binding.
 
 ### Journal
 
 These session events are added. Session schema version 3 is unchanged; older
-versions refuse a journal that has them.
+versions refuse a journal that has them. `session.started` also gains the
+optional `review_skill` binding (ADR-0142, implemented), which older versions
+refuse in the same way.
 
 | Event | Records |
 | --- | --- |
-| `review.started` | Review identifier; the host record's identifier, name, kind, and REST origin; the target and source repositories; the PR number; base and head commits; the skill binding; the counts and partial flag; and the manifest's SHA-256 |
+| `review.started` | Review identifier; the host record's identifier, name, kind, and REST origin; the target and source repositories; the PR number; base and head commits; the counts and partial flag; and the manifest's SHA-256 |
 | `review.context` | The PR context text (at most 16 KiB), its SHA-256, and the `complete` flag |
 | `review.draft_set` | Draft identifier and revision, author (`model` or `operator`), kind, path, side, lines, and body |
 | `review.draft_deleted` | Draft identifier, revision, and author |
@@ -551,7 +564,8 @@ the operator's shell runs outside the sandbox
 
 A fourth sidebar group, **Reviews**, follows the six pages of
 [ADR-0136](adr/0136-group-the-settings-window-into-six-pages-of-cards.md) with
-two pages:
+two pages. Increment 2 added the group with **Review skills**; increment 3
+adds **Review hosts** before it.
 
 - **Review hosts**: **Add host…** in the page header and one card per host with
   its name, kind, REST origin, organization, whether its token is readable, the
@@ -615,7 +629,7 @@ Not provided:
 
 1. **This contract.** Documentation only.
 2. **Review skills.** The `purpose` field, the **Review skills** page, and the
-   per-session skill binding.
+   per-session skill binding. Implemented (ADR-0142).
 3. **Review hosts.** Host records, tokens, the network policy, the **Review
    hosts** page, and the `review-host` commands.
 4. **Review folders and sessions.** The five fetch adapters (GitHub and GitHub

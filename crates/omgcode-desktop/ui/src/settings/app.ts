@@ -24,6 +24,7 @@ import {
 } from "./context";
 import { newConnectionDraft, renderConnections } from "./model_section";
 import { createNav } from "./nav";
+import { renderReviewSkills } from "./review_section";
 import { createStorageBanner } from "./storage_banner";
 import { renderGrants, renderSkills, renderToolchains } from "./system_section";
 import { webHostMessage } from "./web_hosts";
@@ -147,6 +148,7 @@ const ACTIONS: Omit<Actions, "signInChatGpt" | "signOutChatGpt"> = {
   setWorkspaceInstructions: (workspaceId, instructions) => () =>
     settingsApi.setWorkspaceInstructions(workspaceId, instructions),
   importSkill: () => (revision) => settingsApi.importSkill(revision),
+  importReviewSkill: () => (revision) => settingsApi.importReviewSkill(revision),
   setSkillState: (name, workspaceId, state) => (revision) =>
     settingsApi.setSkillState(revision, name, workspaceId, state),
   removeSkill: (name) => (revision) => settingsApi.removeSkill(revision, name),
@@ -411,6 +413,8 @@ export function startSettings(root: HTMLElement): SettingsApp {
         return renderSkills(context);
       case "grants":
         return renderGrants(context);
+      case "review_skills":
+        return renderReviewSkills(context);
     }
   }
 

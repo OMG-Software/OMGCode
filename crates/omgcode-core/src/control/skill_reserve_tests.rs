@@ -16,6 +16,7 @@ fn registration(name: &str) -> SkillRegistration {
     SkillRegistration {
         skill_id: Uuid::new_v4(),
         name: SkillName::new(name).expect("name"),
+        purpose: crate::skills::SkillPurpose::General,
         description: "Reviews a change.".into(),
         license: None,
         compatibility: None,
@@ -191,7 +192,11 @@ fn given_a_sync_failure_after_the_registration_write_when_importing_then_the_pac
     let revision = store.revision();
 
     let error = store
-        .import_skill(&scene.source, revision)
+        .import_skill(
+            &scene.source,
+            crate::skills::SkillPurpose::General,
+            revision,
+        )
         .expect_err("uncertain registration");
 
     let SkillOperationError::RegistrationUncertain { skill_id, .. } = &error else {
