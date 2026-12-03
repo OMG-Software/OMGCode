@@ -722,9 +722,15 @@ fn a_redirect_to_another_origin_is_refused_and_the_token_goes_nowhere_else() {
     let other = bind_fixture_listener();
     other.set_nonblocking(true).expect("non-blocking");
     let other_port = other.local_addr().expect("address").port();
-    let cases: [(&str, String); 7] = [
+    let cases: [(&str, String); 8] = [
         ("another port", format!("http://127.0.0.1:{other_port}/x")),
         ("another scheme", "https://127.0.0.1:{a}/x".to_owned()),
+        // `Url::origin` reads the origin of the URL inside a blob URL, so only
+        // the scheme tells this target from this origin.
+        (
+            "a blob URL that names this origin",
+            "blob:http://127.0.0.1:{a}/x".to_owned(),
+        ),
         ("another host", "http://localhost:{a}/x".to_owned()),
         ("another host, no scheme", "//localhost:{a}/x".to_owned()),
         (
@@ -758,6 +764,37 @@ fn a_redirect_to_another_origin_is_refused_and_the_token_goes_nowhere_else() {
         matches!(&attempt, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
         "the other origin received a connection"
     );
+}
+
+/// The origin ignores user information, so the same host and port pass the
+/// origin rule. The client must not follow a target that carries any: the
+/// transport would turn it into a second `Authorization` header.
+#[test]
+fn a_redirect_target_with_user_information_is_refused_on_the_same_origin() {
+    let cases = [
+        ("a username", "http://user@127.0.0.1:{a}/x"),
+        (
+            "a username and password",
+            "http://user:secret@127.0.0.1:{a}/x",
+        ),
+        ("a password only", "http://:secret@127.0.0.1:{a}/x"),
+    ];
+    for (name, target) in cases {
+        let fixture = Fixture::start(1, move |address, _, _| {
+            redirect(302, &target.replace("{a}", &address.port().to_string()))
+        });
+        let base = fixture.base("/api");
+        let error =
+            fetch(&client(ReviewHostKind::GitHub, &base), &request(&["a"])).expect_err(name);
+        let seen = fixture.finish();
+        assert_eq!(
+            error,
+            ReviewHostError::Redirect(RedirectRefusal::Credentials),
+            "{name}"
+        );
+        assert_eq!(seen.heads.len(), 1, "{name}");
+        assert_clean(&format!("{error} {error:?}"));
+    }
 }
 
 #[test]
@@ -1424,12 +1461,34 @@ fn a_queued_request_stops_waiting_at_its_deadline() {
     assert_eq!(limit.waiting(), 0);
 }
 
+/// A slot that is free does not extend a deadline that has passed: a waiter
+/// that wakes late must not be handed one, because the caller would go on to
+/// build a client for a request that has already run out of time.
+#[test]
+fn an_expired_deadline_is_a_timeout_even_when_a_slot_is_free() {
+    let limit = ConcurrencyLimit::new(1);
+    let error = limit.acquire(&CancelToken::new(), Instant::now()).err();
+    assert_eq!(error, Some(ReviewHostError::Timeout));
+    assert_eq!(busy_now(&limit), 0, "no slot was taken");
+    assert_eq!(limit.waiting(), 0);
+    // A cancelled request is still reported as cancelled.
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let error = limit.acquire(&cancel, Instant::now()).err();
+    assert_eq!(error, Some(ReviewHostError::Cancelled));
+}
+
 /// The request deadline covers the wait for a slot, not only the request:
 /// a call that queues behind four others gives up at its own deadline.
 #[test]
 fn a_request_queued_behind_a_full_client_times_out_without_sending() {
-    // Nothing listens here, so a request that were sent would fail another way.
-    let base = Url::parse("http://127.0.0.1:9/api").expect("url");
+    // A private listener that nothing else can be handed. A request that left
+    // the queue would connect to it, and the handshake completes without an
+    // `accept`, so the check at the end sees the attempt.
+    let listener = bind_fixture_listener();
+    listener.set_nonblocking(true).expect("non-blocking");
+    let port = listener.local_addr().expect("address").port();
+    let base = Url::parse(&format!("http://127.0.0.1:{port}/api")).expect("url");
     let client = Arc::new(client_with(
         ReviewHostKind::GitHub,
         &base,
@@ -1446,6 +1505,10 @@ fn a_request_queued_behind_a_full_client_times_out_without_sending() {
     };
     let error = finished("the queued request to give up", &queued);
     assert_eq!(error, Some(ReviewHostError::Timeout));
+    assert!(
+        matches!(listener.accept(), Err(ref refused) if refused.kind() == std::io::ErrorKind::WouldBlock),
+        "the queued request connected"
+    );
     drop(held);
     assert_eq!(client.slots.waiting(), 0);
 }

@@ -14,9 +14,11 @@
 //!   it is checked to stay on the REST origin. The token goes to that origin
 //!   only.
 //! - **Redirects.** A redirect to another origin (scheme, host, or port) is
-//!   never followed and fails with [`RedirectRefusal::CrossOrigin`]. A redirect
-//!   within the origin is followed at most [`MAX_REDIRECTS`] times, with the
-//!   token, because the contract needs it for Bitbucket Cloud's diffstat.
+//!   never followed and fails with [`RedirectRefusal::CrossOrigin`]; one that
+//!   carries a user name or a password fails with
+//!   [`RedirectRefusal::Credentials`]. A redirect within the origin is followed
+//!   at most [`MAX_REDIRECTS`] times, with the token, because the contract needs
+//!   it for Bitbucket Cloud's diffstat.
 //! - **Addresses.** Every resolved address must pass the host kind's scope
 //!   (global unicast for cloud kinds, plus private ranges for self-hosted
 //!   kinds), and the connection is pinned to the checked answer.
@@ -139,6 +141,10 @@ impl std::fmt::Display for RequestRefusal {
 pub enum RedirectRefusal {
     /// The target has another scheme, host, or port than the REST origin.
     CrossOrigin,
+    /// The target carries a user name or a password. The origin ignores them,
+    /// and the transport would turn them into a second `Authorization` header
+    /// beside the configured token.
+    Credentials,
     /// More than [`MAX_REDIRECTS`] redirects.
     TooMany,
     /// The `Location` value is not a usable URL.
@@ -150,6 +156,7 @@ impl RedirectRefusal {
     pub const fn reason(self) -> &'static str {
         match self {
             Self::CrossOrigin => "the target is another origin",
+            Self::Credentials => "the target carries credentials",
             Self::TooMany => "there were too many redirects",
             Self::Invalid => "the target is not a usable URL",
         }
@@ -452,15 +459,18 @@ impl ConcurrencyLimit {
             if cancel.is_cancelled() {
                 return Err(ReviewHostError::Cancelled);
             }
+            // Expiry comes before the slot check: a deadline that has passed is
+            // a timeout whether or not a slot is free, so a request never starts
+            // after the time it was given.
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(ReviewHostError::Timeout);
+            }
             if *busy < self.max {
                 *busy = busy.saturating_add(1);
                 return Ok(Slot { limit: self });
             }
             queued.get_or_insert_with(|| Queued::enter(&self.waiting));
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(ReviewHostError::Timeout);
-            }
             busy = self
                 .freed
                 .wait_timeout(busy, CANCEL_POLL.min(remaining))
@@ -864,7 +874,13 @@ async fn guarded<F: Future>(
 ///
 /// The origin comparison covers scheme, host, and port, so a redirect from
 /// `https` to `http`, to another port, or to another name is refused and the
-/// token never leaves.
+/// token never leaves. The scheme is compared as well: the origin of a
+/// `blob:` URL is the origin of the URL it wraps, so the origin alone would
+/// accept `blob:https://host/x` as this host.
+///
+/// A target with a user name or a password is refused. The origin ignores
+/// both, and the transport would add them as a second `Authorization` header
+/// beside the configured token.
 ///
 /// A host that fixes a query value (Azure DevOps's `api-version`) keeps it on
 /// every hop: a target that lacks it gains it, and one that repeats the key or
@@ -883,8 +899,11 @@ fn redirect_target(
     let mut target = current
         .join(location)
         .map_err(|_| RedirectRefusal::Invalid)?;
-    if target.origin() != rest_base.origin() {
+    if target.origin() != rest_base.origin() || target.scheme() != rest_base.scheme() {
         return Err(RedirectRefusal::CrossOrigin);
+    }
+    if !target.username().is_empty() || target.password().is_some() {
+        return Err(RedirectRefusal::Credentials);
     }
     if let Some((key, value)) = fixed_query {
         let missing = {

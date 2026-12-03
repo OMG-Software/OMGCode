@@ -160,10 +160,13 @@ A token that can read but not post still reviews; **Post** then fails with
   link-local (including `169.254.169.254`), unspecified, multicast, broadcast,
   documentation, and benchmarking addresses are always refused. The connection
   is pinned to the checked addresses.
-- **Redirects.** A redirect to another origin is never followed and fails the
-  request with `review_host_redirect`. A redirect within the REST origin is
-  followed at most twice, because Bitbucket Cloud's PR diffstat answers with
-  one. The token therefore reaches no other origin.
+- **Redirects.** A redirect to another origin, or to another scheme of the
+  same host, is never followed and fails the request with
+  `review_host_redirect`. So does a target that carries a user name or a
+  password, because the transport would send them as a second
+  `Authorization` header beside the token. A redirect within the REST origin
+  is followed at most twice, because Bitbucket Cloud's PR diffstat answers
+  with one. The token therefore reaches no other origin.
 - **Methods.** Fetching uses `GET` only. Posting uses only the requests listed
   under [Posting](#posting). No request deletes, approves, votes, merges, or
   changes a PR's state.

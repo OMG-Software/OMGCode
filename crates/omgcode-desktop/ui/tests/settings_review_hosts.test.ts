@@ -604,10 +604,19 @@ describe("the mock backend", () => {
       "https://gitlab.example.com:0",
       "https://gitlab.example.com:",
       "https://gitlab.example.com/a%2Fb",
+      // Core refuses a local name: `localhost`, a `.localhost` name, and a `.local` name.
+      "https://localhost",
+      "https://git.localhost",
+      "https://git.local",
     ]) {
       await add("lab", "gitlab_self_managed", { base });
       expect(root.textContent).toContain("the base URL is not a valid https:// address");
     }
+    // An Azure DevOps Server host is recorded at its collection, so a bare host has none.
+    await add("tfs", "azure_devops_server", { base: "https://tfs.example.com" });
+    expect(root.textContent).toContain(
+      "an Azure DevOps Server base URL must end with the collection",
+    );
     await add("lab", "gitlab", { token: "has a space" });
     expect(root.textContent).toContain("visible ASCII without spaces or line breaks");
     await add("same", "github");

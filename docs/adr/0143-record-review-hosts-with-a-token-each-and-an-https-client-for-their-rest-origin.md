@@ -87,9 +87,13 @@ The contract leaves these choices open:
      the checked answer, as for web fetch. The scope is a parameter of the
      shared resolver, not a second resolver.
    - A redirect to another scheme, host, or port is never followed and fails
-     with `review_host_redirect`. A redirect within the origin is followed at
-     most twice, with the token. A joined target obeys the 16 KiB URL limit
-     of a first request, and a query value the kind fixes (Azure DevOps's
+     with `review_host_redirect`. The scheme is compared as well as the
+     origin, because the origin of a `blob:` URL is the origin it wraps. A
+     target with a user name or a password is refused the same way: the origin
+     ignores both, and the transport would add them as a second
+     `Authorization` header beside the token. A redirect within the origin is
+     followed at most twice, with the token. A joined target obeys the 16 KiB
+     URL limit of a first request, and a query value the kind fixes (Azure DevOps's
      `api-version`) stays on every hop: a target without it gains it, and one
      that repeats the key or names another value is refused.
    - Only `GET`. A JSON body stops at 8 MiB and a file at 1 MiB and one byte,
@@ -97,7 +101,8 @@ The contract leaves these choices open:
      Connecting times out after 10 seconds and a request after 60, across
      redirect hops and the wait for a free slot. At most four requests run at
      once per client, and a waiting request ends at its deadline or when it is
-     cancelled. Responses are requested with `Accept-Encoding: identity`, and
+     cancelled. A deadline that has passed is a timeout even when a slot is
+     free, so no request starts after the time it was given. Responses are requested with `Accept-Encoding: identity`, and
      any other encoding is refused with `review_host_unsupported_encoding`.
    - The system resolver runs on a blocking thread that cannot be stopped, so
      the process allows four name lookups at once, shared by every client and

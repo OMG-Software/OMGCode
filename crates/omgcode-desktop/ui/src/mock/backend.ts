@@ -3019,7 +3019,7 @@ const REVIEW_HOST_LABELS: Readonly<Record<string, string>> = {
 
 /**
  * The mock's copy of core's self-hosted base URL rule. It accepts `https` in any case, a DNS name of
- * two or more labels that is not an IP literal, `localhost`, or a `.local` name, an optional port,
+ * two or more labels that is not an IP literal, `localhost`, a `.localhost` name, or a `.local` name, an optional port,
  * and up to eight plain path segments, and refuses a trailing slash, user information, a query, or
  * a fragment. It returns the text core records, with a lower-case scheme and host and the default
  * port 443 dropped, or `null` when core would refuse it.
@@ -3060,6 +3060,7 @@ function reviewBaseUrl(text: string): string | null {
     !labels.every((label) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label)) ||
     /^[\d.]+$/.test(host) ||
     host === "localhost" ||
+    host.endsWith(".localhost") ||
     host.endsWith(".local") ||
     url.port === "0"
   ) {
@@ -3105,6 +3106,17 @@ function reviewHostFor(args: Record<string, unknown>): ReviewHostView {
   const recordedBase = baseUrl === null ? null : reviewBaseUrl(baseUrl);
   if (baseUrl !== null && recordedBase === null) {
     fail("control", "review host refused: the base URL is not a valid https:// address");
+  }
+  // Core records an Azure DevOps Server host at its collection, which is the first path segment.
+  if (
+    kind === "azure_devops_server" &&
+    recordedBase !== null &&
+    new URL(recordedBase).pathname === "/"
+  ) {
+    fail(
+      "control",
+      "review host refused: an Azure DevOps Server base URL must end with the collection",
+    );
   }
   if (organization !== null && !/^[a-z0-9][a-z0-9-]{0,49}$/i.test(organization)) {
     fail("control", "review host refused: the organization is not valid");

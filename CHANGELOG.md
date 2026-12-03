@@ -410,8 +410,9 @@ Changes are recorded here before a release version is assigned.
   - Core has the HTTPS client that the later fetch adapters will send
     through. A caller gives path segments and query pairs, never a URL, and
     the token goes only to the host's REST origin. A redirect to another
-    origin is never followed (`review_host_redirect`); one within the origin
-    is followed twice at most. Cloud kinds need global unicast addresses, as
+    origin or scheme, or to a target with a user name or a password, is never
+    followed (`review_host_redirect`); one within the origin is followed twice
+    at most. Cloud kinds need global unicast addresses, as
     web fetch does. A self-hosted kind may also resolve to `10.0.0.0/8`,
     `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, and `fc00::/7`, never
     to loopback or link-local. The connection is pinned to the checked
@@ -419,7 +420,8 @@ Changes are recorded here before a release version is assigned.
     one byte, connecting times out at 10 seconds and a request at 60, and an
     error carries a fixed code and no server text, URL, or token. A request
     that waits for one of the four slots ends at its deadline or when it is
-    cancelled, the process allows four name lookups at once, shared by every
+    cancelled, and a deadline that has passed is a timeout even when a slot
+    is free, the process allows four name lookups at once, shared by every
     client and counted until the system call returns, a redirect keeps a
     fixed `api-version` and the
     16 KiB URL limit, a file read ends at its one extra byte, which
