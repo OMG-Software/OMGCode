@@ -692,6 +692,7 @@ fn approve_and_allow_appends_the_approval_then_the_host() {
     let approved = scene
         .store
         .approval_status(status.id, now_unix())
+        .expect("approval journal")
         .expect("status");
     assert_eq!(approved.state, ApprovalState::Approved);
     assert!(!approved.writers_stopped);
@@ -727,6 +728,7 @@ fn approve_and_allow_appends_the_approval_then_the_host() {
     assert_eq!(
         store
             .approval_status(status.id, now_unix())
+            .expect("approval journal")
             .expect("status")
             .state,
         ApprovalState::Approved
@@ -771,6 +773,7 @@ fn approve_and_allow_refuses_and_changes_nothing() {
         scene
             .store
             .approval_status(fetch.id, now)
+            .expect("approval journal")
             .expect("status")
             .state,
         ApprovalState::Pending

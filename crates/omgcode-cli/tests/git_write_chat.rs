@@ -475,7 +475,9 @@ fn approvals(scene: &Scene) -> Vec<omgcode_core::control::ApprovalStatus> {
     let control = omgcode_core::control::ControlStore::open_existing(&scene.data)
         .expect("open control")
         .expect("control store");
-    let mut statuses = control.approval_statuses(omgcode_core::control::now_unix());
+    let mut statuses = control
+        .approval_statuses(omgcode_core::control::now_unix())
+        .expect("approval journal");
     statuses.sort_by_key(|status| status.created_unix);
     statuses
 }

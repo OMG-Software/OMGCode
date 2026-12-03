@@ -524,7 +524,9 @@ fn a_command_tool_call_requires_an_operator_approval() {
     let control = ControlStore::open_existing(&fixture.data)
         .expect("open control")
         .expect("control store");
-    let statuses = control.approval_statuses(now_unix());
+    let statuses = control
+        .approval_statuses(now_unix())
+        .expect("approval journal");
     let pending = statuses
         .iter()
         .find(|status| {
@@ -592,6 +594,7 @@ fn an_approved_command_consumes_the_approval_and_attempts_the_run() {
         .expect("control store");
     let pending = control
         .approval_statuses(now_unix())
+        .expect("approval journal")
         .into_iter()
         .find(|status| status.state == ApprovalState::Pending)
         .expect("pending approval");
@@ -612,6 +615,7 @@ fn an_approved_command_consumes_the_approval_and_attempts_the_run() {
         .expect("control store");
     let status = control
         .approval_status(pending.id, now_unix())
+        .expect("approval journal")
         .expect("approval status");
     assert_eq!(status.state, ApprovalState::Consumed);
 }
@@ -717,7 +721,10 @@ fn a_command_naming_an_unrecorded_profile_is_refused_before_an_approval() {
         .expect("open control")
         .expect("control store");
     assert!(
-        control.approval_statuses(now_unix()).is_empty(),
+        control
+            .approval_statuses(now_unix())
+            .expect("approval journal")
+            .is_empty(),
         "an approval was requested for an unrecorded profile"
     );
     assert!(!fixture.data.join("runs-v1.jsonl").exists());
@@ -773,7 +780,12 @@ fn a_profile_not_assigned_to_the_workspace_is_not_offered() {
     let control = ControlStore::open_existing(&fixture.data)
         .expect("open control")
         .expect("control store");
-    assert!(control.approval_statuses(now_unix()).is_empty());
+    assert!(
+        control
+            .approval_statuses(now_unix())
+            .expect("approval journal")
+            .is_empty()
+    );
     assert!(!fixture.data.join("runs-v1.jsonl").exists());
 }
 
@@ -855,7 +867,10 @@ fn a_command_naming_the_other_platforms_profile_is_refused() {
         .expect("open control")
         .expect("control store");
     assert!(
-        control.approval_statuses(now_unix()).is_empty(),
+        control
+            .approval_statuses(now_unix())
+            .expect("approval journal")
+            .is_empty(),
         "an approval was requested for another platform's profile"
     );
 }
@@ -2900,6 +2915,7 @@ impl Fixture {
             .expect("open control")
             .expect("control store")
             .approval_statuses(now_unix())
+            .expect("approval journal")
             .into_iter()
             .filter(|status| status.operation == ApprovalOperation::FileWrite)
             .collect()
@@ -2927,6 +2943,7 @@ impl Fixture {
             .expect("open control")
             .expect("control store")
             .approval_status(id, now_unix())
+            .expect("approval journal")
             .expect("approval status")
             .state
     }
@@ -5334,6 +5351,7 @@ fn decide_when_waiting(
                     .expect("control store");
                 let status = control
                     .approval_status(waiting.approval_id, now_unix())
+                    .expect("approval journal")
                     .expect("the published approval exists");
                 assert_eq!(status.state, ApprovalState::Pending);
                 control
@@ -5383,6 +5401,7 @@ fn a_prompted_read_without_a_wait_records_a_file_read_approval_and_reads_nothing
         .expect("control store");
     let pending = control
         .approval_statuses(now_unix())
+        .expect("approval journal")
         .into_iter()
         .find(|status| status.state == ApprovalState::Pending)
         .expect("a pending approval");
@@ -5442,6 +5461,7 @@ fn a_prompted_read_waits_in_the_turn_and_reads_once_approved() {
         .expect("control store");
     let status = control
         .approval_status(waited.approval_id, now_unix())
+        .expect("approval journal")
         .expect("status");
     assert_eq!(status.state, ApprovalState::Consumed);
     let actions = fixture.actions();
@@ -5498,6 +5518,69 @@ fn a_denied_wait_ends_the_call_without_reading() {
         refused["payload"]["reason"]["payload"]["approval_id"],
         json!(waited.approval_id)
     );
+}
+
+/// A journal that becomes unreadable while a turn waits ends the call with
+/// `approval_failed` and the error, never with a second `approval_required`
+/// (ADR-0140).
+#[test]
+fn an_unreadable_approval_journal_ends_the_wait_with_approval_failed() {
+    let mut fixture = Fixture::new();
+    fs::write(fixture.workspace.join("notes.txt"), "unread notes").expect("file");
+    fixture.set_access(prompted_reads());
+    let slot = ApprovalWaitSlot::new();
+    let journal = fixture.data.join("approvals-v1.jsonl");
+    let waiting = slot.clone();
+    let operator = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while waiting.current().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the turn never waited"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // A malformed line. On Windows a poll holding the journal's lock
+        // refuses the write for a moment, so it is retried.
+        loop {
+            let appended =
+                fs::OpenOptions::new()
+                    .append(true)
+                    .open(&journal)
+                    .and_then(|mut file| {
+                        std::io::Write::write_all(
+                            &mut file,
+                            b"not json
+",
+                        )
+                    });
+            match appended {
+                Ok(()) => break,
+                Err(error) => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the journal could not be changed: {error}"
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+    });
+    let mut model = ScriptedModel::new(vec![read_notes(), text_reply("stopped")]);
+    fixture
+        .run_waiting(&mut model, slot.clone())
+        .expect("a failed approval does not fail the turn");
+    operator.join().expect("operator thread");
+    assert!(
+        !model.requests[1]
+            .messages
+            .iter()
+            .any(|message| message.content.contains("unread notes"))
+    );
+    assert_eq!(slot.current(), None);
+    fixture.close_journal();
+    assert_eq!(fixture.last_tool_code().as_deref(), Some("approval_failed"));
+    assert!(fixture.audit_events().is_empty(), "no broker operation ran");
 }
 
 #[test]
@@ -5561,7 +5644,12 @@ fn an_allowed_read_is_journaled_as_a_standing_allow() {
     let control = ControlStore::open_existing(&fixture.data)
         .expect("open control")
         .expect("control store");
-    assert!(control.approval_statuses(now_unix()).is_empty());
+    assert!(
+        control
+            .approval_statuses(now_unix())
+            .expect("approval journal")
+            .is_empty()
+    );
     drop(control);
     let actions = fixture.actions();
     let started = actions
@@ -5625,7 +5713,12 @@ fn an_allowed_write_runs_without_an_approval_and_a_denied_tool_limit_is_not_offe
     let control = ControlStore::open_existing(&fixture.data)
         .expect("open control")
         .expect("control store");
-    assert!(control.approval_statuses(now_unix()).is_empty());
+    assert!(
+        control
+            .approval_statuses(now_unix())
+            .expect("approval journal")
+            .is_empty()
+    );
 }
 
 #[test]
@@ -5692,7 +5785,12 @@ fn allowed_edits_renames_and_deletes_apply_without_approvals_and_are_journaled()
     let control = ControlStore::open_existing(&fixture.data)
         .expect("open control")
         .expect("control store");
-    assert!(control.approval_statuses(now_unix()).is_empty());
+    assert!(
+        control
+            .approval_statuses(now_unix())
+            .expect("approval journal")
+            .is_empty()
+    );
     drop(control);
     let actions = fixture.actions();
     let started: Vec<&Value> = actions

@@ -863,7 +863,10 @@ mod tests {
             panic!("a prompt state records a request");
         };
         assert_eq!(pending.code, Some("approval_required"));
-        let id = control.approval_statuses(now_unix())[0].id;
+        let id = control
+            .approval_statuses(now_unix())
+            .expect("approval journal")[0]
+            .id;
         control
             .decide_approval(id, true, now_unix())
             .expect("approve");
@@ -879,7 +882,10 @@ mod tests {
             cancelled.terminal,
             Some(TerminalToolError::Cancelled)
         ));
-        let state = control.approval_status(id, now_unix()).expect("status");
+        let state = control
+            .approval_status(id, now_unix())
+            .expect("approval journal")
+            .expect("status");
         assert_eq!(state.state, ApprovalState::Approved, "left unspent");
     }
 }

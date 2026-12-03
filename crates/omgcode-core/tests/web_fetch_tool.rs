@@ -227,6 +227,7 @@ impl Fixture {
             .expect("open control")
             .expect("control store")
             .approval_statuses(now_unix())
+            .expect("approval journal")
             .into_iter()
             .filter(|status| status.operation == ApprovalOperation::Network)
             .collect()
@@ -967,6 +968,7 @@ fn allow_host_when_waiting(
             .expect("open control")
             .expect("control store")
             .approval_status(waiting.approval_id, now_unix())
+            .expect("approval journal")
             .expect("the awaited approval");
         // The review opens the settings store without waiting, while the
         // waiting turn polls the same store, so a review can meet `Busy`.
