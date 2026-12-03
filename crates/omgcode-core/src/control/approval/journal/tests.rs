@@ -326,6 +326,34 @@ fn opening_completes_an_interrupted_rotation() {
     assert_eq!(journal.next_sequence, 3);
 }
 
+/// A recovery whose directory sync fails changes neither copy, and a later
+/// open completes it.
+#[test]
+fn a_recovery_whose_directory_sync_fails_changes_nothing() {
+    let directory = tempfile::tempdir().expect("directory");
+    let store_id = Uuid::new_v4();
+    let mut journal = ApprovalJournal::open(directory.path(), store_id, SMALL).expect("open");
+    let first = request(ApprovalOperation::Command);
+    journal.append(requested(&first), NOW).expect("request");
+    drop(journal);
+    let active = directory.path().join("approvals-v1.jsonl");
+    let archive = directory.path().join(archive_name(1));
+    fs::copy(&active, &archive).expect("archive");
+    let bytes = fs::read(&active).expect("active");
+
+    FAIL_RECOVERY_SYNC.with(|fail| fail.set(true));
+    assert!(matches!(
+        ApprovalJournal::open(directory.path(), store_id, SMALL),
+        Err(ControlError::Io(_))
+    ));
+    assert_eq!(fs::read(&active).expect("active"), bytes);
+    assert_eq!(fs::read(&archive).expect("archive"), bytes);
+
+    let journal = ApprovalJournal::open(directory.path(), store_id, SMALL).expect("reopen");
+    assert_eq!(fs::metadata(&active).expect("active").len(), 0);
+    assert!(journal.record(first.id).is_some(), "the archive is live");
+}
+
 /// An interrupted rotation is completed only after its records pass replay:
 /// identical copies that replay refuses are both left as they were.
 #[test]

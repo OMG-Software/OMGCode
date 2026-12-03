@@ -47,6 +47,13 @@ const MAX_EVENT_BYTES: usize = 4 * 1024;
 /// The largest such line is far smaller (`reserve_covers_the_largest_line`).
 const RESERVE_EVENT_BYTES: usize = 512;
 
+#[cfg(test)]
+thread_local! {
+    /// Fail the next recovery's directory sync on this thread. `open` runs
+    /// before any journal exists, so the failure cannot be a field.
+    static FAIL_RECOVERY_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Size bounds of one journal.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::control) struct Limits {
@@ -228,6 +235,12 @@ impl ApprovalJournal {
             // Nothing is changed until the records have passed replay. The
             // archive's name is made durable before its only other copy is
             // emptied, so a crash cannot lose both.
+            #[cfg(test)]
+            if FAIL_RECOVERY_SYNC.with(|fail| fail.replace(false)) {
+                return Err(ControlError::Io(io::Error::other(
+                    "injected failure of the recovery's directory sync",
+                )));
+            }
             storage::sync_parent_directory(directory)?;
             directory_durable = true;
             file.set_len(0)?;
