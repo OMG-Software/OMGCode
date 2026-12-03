@@ -490,8 +490,12 @@ Known limits:
 
 - Corruption inside a table behind a valid header is found at query time, and
   nothing rebuilds the index automatically.
-- A binary with a different index version deletes and rebuilds the database, so
-  two versions that share a data root rebuild each other's index.
+- A binary that does not know the index's version deletes and rebuilds the
+  database: a build older than 0.90.0 rebuilds a version 2 index, and this
+  build rebuilds any version other than 1 or 2. This build migrates a version
+  1 index in place and keeps its rows. Two builds that share a data root
+  still alternate: the older one rebuilds from every journal, and this one
+  migrates and re-inspects the journals the older one marked `invalid`.
 - Rebuild fails on Windows while another process holds the database open.
 - Each indexed journal costs one synchronous commit, so a first build of many
   sessions can take seconds.
