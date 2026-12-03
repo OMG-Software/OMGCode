@@ -12,7 +12,7 @@ use crate::control::{
     AuditEntry, FILE_NAME, MAX_BYTES, PackageAuth, PackageProfileDeclaration,
     ProviderProfileDeclaration, SubscriptionRegistration,
 };
-use crate::test_support::{journal_credential_ids, private_data_root};
+use crate::test_support::{error_credential_ids, journal_credential_ids, private_data_root};
 
 const SENTINEL: &[u8] = b"omgcode-review-host-sentinel-token-5f2a";
 const OTHER_SENTINEL: &[u8] = b"omgcode-review-host-other-token-91bc";
@@ -35,6 +35,21 @@ impl Fixture {
     /// Delete this item when the test ends, also after a failed assertion.
     fn track(&self, id: &CredentialId) {
         self.tracked.borrow_mut().push(id.clone());
+    }
+
+    /// The success of a store-and-bind call. A failure tracks every item the
+    /// error names before it panics, so the cleanup does not depend on the
+    /// journal having recorded a binding.
+    fn stored<T>(&self, what: &str, result: Result<T, ReviewHostCredentialError>) -> T {
+        match result {
+            Ok(value) => value,
+            Err(error) => {
+                for id in error_credential_ids(&error) {
+                    self.track(&id);
+                }
+                panic!("{what} failed: {error:?}");
+            }
+        }
     }
 }
 
@@ -119,9 +134,10 @@ fn add(
     token: &[u8],
 ) -> ReviewHostAdded {
     let revision = store.revision();
-    let added = store
-        .add_review_host(&fixture.credentials, host, &secret(token), revision)
-        .expect("add review host");
+    let added = fixture.stored(
+        "add review host",
+        store.add_review_host(&fixture.credentials, host, &secret(token), revision),
+    );
     fixture.track(added.binding.id());
     added
 }
@@ -284,14 +300,15 @@ fn the_journal_history_names_items_that_a_rotation_and_a_removal_ended() {
     let mut store = fixture.store();
     let first = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
     let revision = store.revision();
-    let rotated = store
-        .set_review_host_token(
+    let rotated = fixture.stored(
+        "rotate",
+        store.set_review_host_token(
             credentials,
             "acme-github",
             &secret(OTHER_SENTINEL),
             revision,
-        )
-        .expect("rotate");
+        ),
+    );
     fixture.track(rotated.binding.id());
     let revision = store.revision();
     let removal = store
@@ -490,14 +507,15 @@ fn setting_a_token_binds_a_new_item_and_deletes_the_old_one() {
     let mut store = fixture.store();
     let host = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
     let revision = store.revision();
-    let set = store
-        .set_review_host_token(
+    let set = fixture.stored(
+        "set token",
+        store.set_review_host_token(
             credentials,
             "acme-github",
             &secret(OTHER_SENTINEL),
             revision,
-        )
-        .expect("set token");
+        ),
+    );
     fixture.track(set.binding.id());
     assert_eq!(set.host_id, host.host_id);
     assert_eq!(set.replaced, *host.binding.id());
@@ -608,6 +626,34 @@ fn an_uncertain_registration_keeps_the_token_it_may_name() {
             .map(|status| status.binding().id().clone()),
         Some(credential_id.clone())
     );
+}
+
+/// A failed store-and-bind call tracks the item its error names before the
+/// test panics, so the cleanup does not depend on the journal.
+#[test]
+fn a_failed_call_tracks_the_item_its_error_names_before_it_panics() {
+    let fixture = fixture();
+    let mut store = fixture.store();
+    store.fail_next_sync = true;
+    let revision = store.revision();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        fixture.stored(
+            "add",
+            store.add_review_host(
+                &fixture.credentials,
+                &github("acme-github"),
+                &secret(SENTINEL),
+                revision,
+            ),
+        )
+    }));
+    assert!(outcome.is_err(), "the uncertain binding fails the call");
+    let tracked = fixture.tracked.borrow().clone();
+    assert_eq!(tracked.len(), 1, "the error names one item");
+    fixture
+        .credentials
+        .load(&tracked[0])
+        .expect("the item is kept until the fixture deletes it");
 }
 
 /// A token whose rebinding may have reached the file keeps both items.

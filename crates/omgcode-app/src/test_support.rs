@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use omgcode_core::control::CredentialId;
+use omgcode_core::control::{CredentialId, ReviewHostCredentialError};
 use serde_json::Value;
 
 /// Create `data` as a private data root. Windows temporary directories inherit
@@ -69,6 +69,55 @@ pub(crate) fn journal_credential_ids(data: &Path) -> Vec<CredentialId> {
 
 /// The settings journal's file name in a data root.
 const JOURNAL_FILE: &str = "control-v1.jsonl";
+
+/// The items a failed store-and-bind call names: the ones it may have left in
+/// the native store, which the journal may never record.
+///
+/// A fixture tracks these before it panics on the error, so its cleanup does
+/// not depend on a binding having been recorded.
+pub(crate) fn error_credential_ids(error: &ReviewHostCredentialError) -> Vec<CredentialId> {
+    use ReviewHostCredentialError as Failed;
+    match error {
+        Failed::Control(_) | Failed::Credential(_) => Vec::new(),
+        Failed::Unrecorded { credential_id, .. }
+        | Failed::Unstored { credential_id, .. }
+        | Failed::RemovalUncertain { credential_id, .. } => vec![credential_id.clone()],
+        Failed::BindingUncertain {
+            credential_id,
+            replaced,
+            ..
+        } => std::iter::once(credential_id)
+            .chain(replaced.as_ref())
+            .cloned()
+            .collect(),
+    }
+}
+
+/// The items a desktop error reports in its message, for a fixture that only
+/// sees the error that crossed the command boundary.
+///
+/// Only the codes that name an item that may remain are read, so a host
+/// identifier in another message is never taken for one. Each item is named
+/// once, in the order the message gives it.
+pub(crate) fn reported_credential_ids(code: &str, message: &str) -> Vec<CredentialId> {
+    if !matches!(
+        code,
+        "credential_orphaned" | "credential_binding_uncertain" | "credential_removal_uncertain"
+    ) {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for id in message
+        .split(|character: char| !character.is_ascii_hexdigit())
+        .filter(|word| word.len() == 32)
+        .filter_map(|word| CredentialId::parse(word).ok())
+    {
+        if !found.contains(&id) {
+            found.push(id);
+        }
+    }
+    found
+}
 
 /// Collect the identifiers a record names under `credential_id` and in the
 /// `credential_ids` arrays that a profile removal records.

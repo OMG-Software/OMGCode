@@ -422,8 +422,9 @@ Changes are recorded here before a release version is assigned.
     cancelled, the process allows four name lookups at once, shared by every
     client and counted until the system call returns, a redirect keeps a
     fixed `api-version` and the
-    16 KiB URL limit, a file read ends at its one extra byte, and a `Link`
-    header sent as several lines is joined.
+    16 KiB URL limit, a file read ends at its one extra byte, which
+    `exceeds_file_limit()` reports and an adapter must check (the read itself
+    is not an error), and a `Link` header sent as several lines is joined.
   - Removing a host records the removal first, then runs one hook, then
     deletes the token. The hook closes the host's reviews and is empty until
     review folders exist, so a later increment changes one place for the CLI

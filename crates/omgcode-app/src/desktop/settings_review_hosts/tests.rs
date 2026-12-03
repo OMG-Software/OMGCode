@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use omgcode_core::control::{
-    ControlStore, CredentialBinding, CredentialStore, NewReviewHost, Secret,
+    ControlStore, CredentialBinding, CredentialId, CredentialStore, NewReviewHost, Secret,
 };
 use omgcode_core::review_host::ReviewHostKind;
 use serde_json::json;
@@ -21,7 +21,7 @@ use super::super::wire::{
 };
 use super::super::{ClaudeCodeHost, DesktopConfig, DesktopService};
 use crate::TokenSource;
-use crate::test_support::{journal_credential_ids, private_data_root};
+use crate::test_support::{journal_credential_ids, private_data_root, reported_credential_ids};
 
 /// A made-up token. It never reaches a host.
 const TOKEN: &str = "rh_tok_0123456789abcdefABCDEF";
@@ -69,6 +69,9 @@ struct Fixture {
     _directory: tempfile::TempDir,
     data: PathBuf,
     service: DesktopService,
+    /// Items that a failed command reported in its error. The journal may
+    /// never name one, so the cleanup takes it from here.
+    reported: RefCell<Vec<CredentialId>>,
 }
 
 impl Fixture {
@@ -89,7 +92,21 @@ impl Fixture {
             _directory: directory,
             data,
             service,
+            reported: RefCell::default(),
         }
+    }
+
+    /// Keep what a failed command reports, then return the result unchanged.
+    fn noting(
+        &self,
+        result: Result<SettingsOverview, super::super::DesktopError>,
+    ) -> Result<SettingsOverview, super::super::DesktopError> {
+        if let Err(error) = &result {
+            self.reported
+                .borrow_mut()
+                .extend(reported_credential_ids(error.code(), error.message()));
+        }
+        result
     }
 
     fn store(&self) -> ControlStore {
@@ -121,7 +138,7 @@ impl Fixture {
         let mut body = body;
         body["revision"] = json!(self.revision());
         let request: ReviewHostAddRequest = serde_json::from_value(body).expect("a request");
-        self.service.settings_add_review_host(request, prompt)
+        self.noting(self.service.settings_add_review_host(request, prompt))
     }
 
     fn set_token(
@@ -135,7 +152,7 @@ impl Fixture {
             "token": token,
         }))
         .expect("a request");
-        self.service.settings_set_review_host_token(request)
+        self.noting(self.service.settings_set_review_host_token(request))
     }
 
     fn remove(
@@ -143,13 +160,13 @@ impl Fixture {
         name: &str,
         prompt: &dyn SettingsPrompt,
     ) -> Result<SettingsOverview, super::super::DesktopError> {
-        self.service.settings_remove_review_host(
+        self.noting(self.service.settings_remove_review_host(
             ReviewHostRemoveRequest {
                 revision: self.revision(),
                 name: name.to_owned(),
             },
             prompt,
-        )
+        ))
     }
 
     /// Whether a made-up token is readable under this binding.
@@ -158,17 +175,19 @@ impl Fixture {
     }
 }
 
-/// A test deletes the native items its own journal ever named, also after a
-/// failed assertion, and nothing else: another test or a real profile may hold
-/// items in the same native store. The history includes an item that a
-/// rotation or a removal ended and could not delete, which no current binding
-/// names.
+/// A test deletes the native items its own journal ever named, and the ones a
+/// failed command reported, also after a failed assertion, and nothing else:
+/// another test or a real profile may hold items in the same native store. The
+/// history includes an item that a rotation or a removal ended and could not
+/// delete, which no current binding names.
 impl Drop for Fixture {
     fn drop(&mut self) {
         let Ok(credentials) = CredentialStore::open(&self.data) else {
             return;
         };
-        for id in journal_credential_ids(&self.data) {
+        let mut ids = std::mem::take(self.reported.get_mut());
+        ids.extend(journal_credential_ids(&self.data));
+        for id in ids {
             // The service may already have deleted it, or a test may have
             // deleted it to show an unreadable token.
             let _ = credentials.delete(&id);

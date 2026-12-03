@@ -12,7 +12,7 @@ use omgcode_core::control::{
 use omgcode_core::review_host::ReviewHostKind;
 
 use super::remove_review_host;
-use crate::test_support::{journal_credential_ids, private_data_root};
+use crate::test_support::{error_credential_ids, journal_credential_ids, private_data_root};
 
 const TOKEN: &[u8] = b"omgcode-app-review-host-token-3e7d";
 
@@ -57,19 +57,28 @@ fn fixture() -> Fixture {
 fn add_github(fixture: &Fixture, name: &str) -> omgcode_core::control::ReviewHostAdded {
     let mut store = ControlStore::open(&fixture.data).expect("control store");
     let revision = store.revision();
-    let host = store
-        .add_review_host(
-            &fixture.credentials,
-            &NewReviewHost {
-                name,
-                kind: ReviewHostKind::GitHub,
-                base_url: None,
-                organization: None,
-            },
-            &Secret::new(TOKEN.to_vec()).expect("token"),
-            revision,
-        )
-        .expect("add host");
+    let added = store.add_review_host(
+        &fixture.credentials,
+        &NewReviewHost {
+            name,
+            kind: ReviewHostKind::GitHub,
+            base_url: None,
+            organization: None,
+        },
+        &Secret::new(TOKEN.to_vec()).expect("token"),
+        revision,
+    );
+    let host = match added {
+        Ok(host) => host,
+        Err(error) => {
+            // An item the failed call left may be named nowhere else.
+            fixture
+                .created
+                .borrow_mut()
+                .extend(error_credential_ids(&error));
+            panic!("add host failed: {error:?}");
+        }
+    };
     fixture.created.borrow_mut().push(host.binding.id().clone());
     host
 }

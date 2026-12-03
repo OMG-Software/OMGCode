@@ -125,6 +125,31 @@ pub(crate) fn journal_credential_ids(data: &Path) -> Vec<crate::control::Credent
 /// The settings journal's file name in a data root.
 const JOURNAL_FILE: &str = "control-v1.jsonl";
 
+/// The items a failed store-and-bind call names: the ones it may have left in
+/// the native store, which the journal may never record.
+///
+/// A fixture tracks these before it panics on the error, so its cleanup does
+/// not depend on a binding having been recorded.
+pub(crate) fn error_credential_ids(
+    error: &crate::control::ReviewHostCredentialError,
+) -> Vec<crate::control::CredentialId> {
+    use crate::control::ReviewHostCredentialError as Failed;
+    match error {
+        Failed::Control(_) | Failed::Credential(_) => Vec::new(),
+        Failed::Unrecorded { credential_id, .. }
+        | Failed::Unstored { credential_id, .. }
+        | Failed::RemovalUncertain { credential_id, .. } => vec![credential_id.clone()],
+        Failed::BindingUncertain {
+            credential_id,
+            replaced,
+            ..
+        } => std::iter::once(credential_id)
+            .chain(replaced.as_ref())
+            .cloned()
+            .collect(),
+    }
+}
+
 /// Collect the identifiers a record names under `credential_id` and in the
 /// `credential_ids` arrays that a profile removal records.
 fn collect_credential_ids(

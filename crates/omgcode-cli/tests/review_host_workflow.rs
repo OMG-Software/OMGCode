@@ -5,6 +5,7 @@
 
 mod support;
 
+use std::cell::RefCell;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -24,6 +25,9 @@ const OTHER: &str = "rh-omgcode-other-sentinel-27c8f0";
 struct Scene {
     temporary: TempDir,
     data: PathBuf,
+    /// Items that a failed command reported in its error. The journal may
+    /// never name one, so the cleanup takes it from here.
+    reported: RefCell<Vec<CredentialId>>,
 }
 
 /// A private data root that holds no settings yet.
@@ -32,20 +36,27 @@ fn scene() -> Scene {
     let data = temporary.path().join("application-data");
     #[cfg(windows)]
     support::workspace_fixture::restrict_to_current_user(&data);
-    Scene { temporary, data }
+    Scene {
+        temporary,
+        data,
+        reported: RefCell::default(),
+    }
 }
 
-/// A test deletes the native items its own journal ever named, also after a
-/// failed assertion, and nothing else: another test or a real profile may hold
-/// items in the same native store. The history includes an item that a
-/// rotation or a removal ended and could not delete, which no current binding
-/// names, so `assert_absent` failing cannot leave it behind.
+/// A test deletes the native items its own journal ever named, and the ones a
+/// failed command reported, also after a failed assertion, and nothing else:
+/// another test or a real profile may hold items in the same native store. The
+/// history includes an item that a rotation or a removal ended and could not
+/// delete, which no current binding names, so `assert_absent` failing cannot
+/// leave it behind.
 impl Drop for Scene {
     fn drop(&mut self) {
         let Ok(credentials) = CredentialStore::open(&self.data) else {
             return;
         };
-        for id in journal_credential_ids(&self.data) {
+        let mut ids = std::mem::take(self.reported.get_mut());
+        ids.extend(journal_credential_ids(&self.data));
+        for id in ids {
             // The CLI may already have deleted it.
             let _ = credentials.delete(&id);
         }
@@ -123,7 +134,46 @@ fn run_with_stdin(scene: &Scene, args: &[&str], input: &str) -> Output {
     let result = run_with_deadline(command, CLI_DEADLINE).expect("run CLI");
     assert!(!result.timed_out, "CLI timed out");
     fs::remove_file(&path).expect("remove stdin fixture");
+    scene
+        .reported
+        .borrow_mut()
+        .extend(reported_credential_ids(&result.output));
     result.output
+}
+
+/// The items a failed command reports in its error, for a scene that only sees
+/// what crossed the process boundary. The journal may never name one.
+fn reported_credential_ids(output: &Output) -> Vec<CredentialId> {
+    let Ok(shown) = serde_json::from_slice::<Value>(&output.stderr) else {
+        return Vec::new();
+    };
+    reported_in(
+        shown["error"]["code"].as_str().unwrap_or_default(),
+        shown["error"]["message"].as_str().unwrap_or_default(),
+    )
+}
+
+/// Only the codes that name an item that may remain are read, so an identifier
+/// in another message is never taken for one. Each item is named once, in the
+/// order the message gives it.
+fn reported_in(code: &str, message: &str) -> Vec<CredentialId> {
+    if !matches!(
+        code,
+        "credential_orphaned" | "credential_binding_uncertain" | "credential_removal_uncertain"
+    ) {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for id in message
+        .split(|character: char| !character.is_ascii_hexdigit())
+        .filter(|word| word.len() == 32)
+        .filter_map(|word| CredentialId::parse(word).ok())
+    {
+        if !found.contains(&id) {
+            found.push(id);
+        }
+    }
+    found
 }
 
 fn revision(data: &Path) -> u64 {
@@ -550,4 +600,37 @@ fn the_cleanup_scan_reads_credential_ids_arrays_once_in_order() {
         journal_credential_ids(directory.path()),
         vec![first, second, third]
     );
+}
+
+/// The CLI error names its items in the message, under three codes.
+#[test]
+fn the_cleanup_reads_the_items_a_failed_command_reports_once_in_order() {
+    let (new, old) = (new_id(), new_id());
+    let message = format!(
+        "The binding of {new} is uncertain; the replaced {old} was not deleted; {new} again."
+    );
+    assert_eq!(
+        reported_in("credential_binding_uncertain", &message),
+        vec![new.clone(), old]
+    );
+    for code in ["credential_orphaned", "credential_removal_uncertain"] {
+        assert_eq!(
+            reported_in(code, &format!("kept {new}")),
+            vec![new.clone()],
+            "{code}"
+        );
+    }
+    for code in ["control", "credential_not_found", ""] {
+        assert!(
+            reported_in(code, &format!("item {new}")).is_empty(),
+            "{code}"
+        );
+    }
+    let long = format!("{}0", new.as_str());
+    for message in ["", "no identifier here", &new.as_str()[..31], long.as_str()] {
+        assert!(
+            reported_in("credential_orphaned", message).is_empty(),
+            "{message}"
+        );
+    }
 }

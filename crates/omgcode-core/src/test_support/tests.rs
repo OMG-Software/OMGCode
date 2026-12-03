@@ -4,8 +4,10 @@ use std::fs;
 
 use uuid::Uuid;
 
-use super::{JOURNAL_FILE, journal_credential_ids};
-use crate::control::CredentialId;
+use super::{JOURNAL_FILE, error_credential_ids, journal_credential_ids};
+use crate::control::{
+    ControlError, CredentialError, CredentialId, ReviewHostCredentialError as Failed,
+};
 
 fn new_id() -> CredentialId {
     CredentialId::parse(&Uuid::new_v4().simple().to_string()).expect("id")
@@ -76,4 +78,43 @@ fn text_that_is_not_an_identifier_or_not_json_is_skipped() {
 fn a_data_root_without_a_journal_names_nothing() {
     let directory = tempfile::tempdir().expect("temporary directory");
     assert!(journal_credential_ids(directory.path()).is_empty());
+}
+
+/// An error that leaves an item behind names it, so a fixture can track it
+/// before it panics, whether or not the journal recorded a binding.
+#[test]
+fn a_failed_call_names_every_item_it_may_have_left() {
+    let (new, old) = (new_id(), new_id());
+    assert!(error_credential_ids(&Failed::Control(ControlError::UnknownReviewHost)).is_empty());
+    assert!(error_credential_ids(&Failed::Credential(CredentialError::NotFound)).is_empty());
+    let errors = [
+        Failed::Unrecorded {
+            error: ControlError::UnknownReviewHost,
+            credential_id: new.clone(),
+            cleanup: CredentialError::NotFound,
+        },
+        Failed::Unstored {
+            error: CredentialError::NotFound,
+            credential_id: new.clone(),
+            cleanup: CredentialError::NotFound,
+        },
+        Failed::RemovalUncertain {
+            error: ControlError::UnknownReviewHost,
+            credential_id: new.clone(),
+        },
+        Failed::BindingUncertain {
+            error: ControlError::UnknownReviewHost,
+            credential_id: new.clone(),
+            replaced: None,
+        },
+    ];
+    for error in &errors {
+        assert_eq!(error_credential_ids(error), vec![new.clone()], "{error:?}");
+    }
+    let rebinding = Failed::BindingUncertain {
+        error: ControlError::UnknownReviewHost,
+        credential_id: new.clone(),
+        replaced: Some(old.clone()),
+    };
+    assert_eq!(error_credential_ids(&rebinding), vec![new, old]);
 }

@@ -4,6 +4,7 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::TryLockError;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
@@ -1277,6 +1278,36 @@ fn finished<T>(what: &str, receiver: &Receiver<T>) -> T {
     }
 }
 
+/// The slots held now, read without waiting on the lock for more than
+/// `within`: a lock that stays held fails the test and does not hang it.
+fn busy_within(limit: &ConcurrencyLimit, within: Duration) -> usize {
+    let deadline = Instant::now() + within;
+    loop {
+        match limit.busy.try_lock() {
+            Ok(busy) => return *busy,
+            Err(TryLockError::Poisoned(poisoned)) => return *poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                assert!(Instant::now() < deadline, "the slot count stayed locked");
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+}
+
+fn busy_now(limit: &ConcurrencyLimit) -> usize {
+    busy_within(limit, FIXTURE_WAIT)
+}
+
+/// The failure path of the bounded read: a lock that nothing releases ends the
+/// test at the bound, with a message, where a blocking `lock` would not return.
+#[test]
+#[should_panic(expected = "the slot count stayed locked")]
+fn a_slot_count_that_stays_locked_fails_the_read_at_its_bound() {
+    let limit = ConcurrencyLimit::new(1);
+    let _held = limit.busy.lock().expect("busy");
+    let _ = busy_within(&limit, Duration::from_millis(50));
+}
+
 #[test]
 fn no_more_than_the_limit_run_at_once() {
     const WORKERS: usize = 12;
@@ -1307,7 +1338,7 @@ fn no_more_than_the_limit_run_at_once() {
         running.load(Ordering::SeqCst) == MAX_IN_FLIGHT
             && limit.waiting() == WORKERS - MAX_IN_FLIGHT
     });
-    assert_eq!(*limit.busy.lock().expect("busy"), MAX_IN_FLIGHT);
+    assert_eq!(busy_now(&limit), MAX_IN_FLIGHT);
     assert_eq!(peak.load(Ordering::SeqCst), MAX_IN_FLIGHT);
     release.store(true, Ordering::SeqCst);
     for worker in &workers {
@@ -1315,7 +1346,7 @@ fn no_more_than_the_limit_run_at_once() {
     }
     assert_eq!(peak.load(Ordering::SeqCst), MAX_IN_FLIGHT);
     assert_eq!(running.load(Ordering::SeqCst), 0);
-    assert_eq!(*limit.busy.lock().expect("busy"), 0);
+    assert_eq!(busy_now(&limit), 0);
     assert_eq!(limit.waiting(), 0);
 }
 
@@ -1347,7 +1378,7 @@ fn a_waiting_request_takes_a_slot_when_one_is_released() {
         Ok(())
     );
     drop(second);
-    assert_eq!(*limit.busy.lock().expect("busy"), 0);
+    assert_eq!(busy_now(&limit), 0);
     assert_eq!(limit.waiting(), 0);
 }
 
@@ -1368,7 +1399,7 @@ fn cancelling_ends_the_wait_for_a_slot() {
     let error = finished("the cancelled waiter to give up", &waiter);
     assert_eq!(error, Some(ReviewHostError::Cancelled));
     drop(held);
-    assert_eq!(*limit.busy.lock().expect("busy"), 0);
+    assert_eq!(busy_now(&limit), 0);
     assert_eq!(limit.waiting(), 0);
 }
 
