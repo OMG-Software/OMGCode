@@ -75,8 +75,12 @@ A token that can read but not post still reviews; **Post** then fails with
   field; the trusted CLI reads it from standard input. It is kept in protected
   OS storage (DPAPI on Windows, the Secret Service on Linux) and bound to the
   host record.
-- The token never enters webview state, model context, a journal, process
-  arguments, logs, or error text. An adapter loads it only through core's
+- The token crosses the `settings` webview once, as a hosted connection's API
+  key does ([desktop interface](desktop-interface.md)): it is in that
+  webview's memory while it is typed and in one IPC message, the field is
+  emptied when the button is pressed, and the window keeps it in no state
+  object, storage, log, or message. It never enters model context, a journal,
+  process arguments, logs, or error text. An adapter loads it only through core's
   checked load, as the [security rules](security-coding-rules.md#git-and-credentials)
   require for every stored credential.
 - The token is sent only to the host's REST origin. A request to any other
@@ -254,6 +258,15 @@ host's order and is marked partial. The manifest records the total when the
 host reports one. The session header, the **Drafts** tab, and the **Post**
 confirmation say "Partial: N of M changed files". A host's own cap can make a
 review partial sooner (GitLab's default is 1,000 diff files).
+
+**Content left out.** A changed file whose status calls for a base or head
+version that was not `stored`, for any outcome in the table above, has no
+stored diff either. The review is then marked incomplete, and the manifest
+counts those files by outcome. The session header, the **Drafts** tab, and
+the **Post** confirmation say "Incomplete: K changed files without stored
+content" with the counts by outcome. `pr/files.txt` gives each file's
+outcomes. A review can be both partial and incomplete, and each surface shows
+both notes.
 
 A review is fixed to the head commit it fetched. When the PR moves, the
 operator starts a new review.
@@ -455,7 +468,7 @@ recorded tool message ([session storage](session-storage.md)). It is built in
 a fixed order, so the same review always gives the same text:
 
 1. The host kind, repository, PR number, base and head commits, author, state,
-   any partial note, and the folder layout.
+   any partial or incomplete note, and the folder layout.
 2. The title, and the description's first 4 KiB.
 3. One line per changed file, in the host's order, with its number and review
    path, while the message stays within 16 KiB, then one line saying how many
@@ -485,7 +498,7 @@ versions refuse a journal that has them.
 
 | Event | Records |
 | --- | --- |
-| `review.started` | Review identifier; the host record's identifier, name, kind, and REST origin; the target and source repositories; the PR number; base and head commits; the skill binding; the counts and partial flag; and the manifest's SHA-256 |
+| `review.started` | Review identifier; the host record's identifier, name, kind, and REST origin; the target and source repositories; the PR number; base and head commits; the skill binding; the counts, the partial flag, and the incomplete counts by outcome; and the manifest's SHA-256 |
 | `review.context` | The PR context text (at most 16 KiB), its SHA-256, and the `complete` flag |
 | `review.draft_set` | Draft identifier and revision, author (`model` or `operator`), kind, path, side, lines, and body |
 | `review.draft_deleted` | Draft identifier, revision, and author |
@@ -517,7 +530,8 @@ screen, never bodies, URLs, or tokens. Then:
    again. If it moved, nothing is posted and the result is `pr_head_moved`.
 2. Rust shows a native confirmation that names the host, repository, PR
    number, head commit (12 hexadecimal characters), the numbers of inline and
-   summary comments, and any partial note. It says the comments are posted as
+   summary comments, and any partial or incomplete note. It says the comments
+   are posted as
    the account that owns the token and that OMGCode cannot remove them.
 3. After the confirmation, immediately before the first posting request, core
    checks the binding, the drafts revision, and the head commit again. A
@@ -633,8 +647,9 @@ The **Skills** page lists only general skills.
    post, approve, request changes, or vote. Its only network effect is a fetch
    of a listed path of the reviewed head, through the review's own host.
 3. A host token goes only to that host's REST origin, follows no redirect to
-   another origin, and never reaches the webview, the model, a journal, or a
-   log.
+   another origin, and never reaches the model, a journal, or a log. It
+   crosses the `settings` webview only once, as it is typed, and is kept in
+   no webview state.
 4. The review folder is outside every operator workspace and granted folder,
    is the root of its own fixed review workspace record, not an ordinary
    registration, has no container and is never granted to a sandbox, and the

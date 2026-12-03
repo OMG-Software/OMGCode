@@ -70,7 +70,9 @@ Facts that constrain the design:
    core reads the pull request through the host's REST API. It stores the
    whole base and head versions of up to 1,000 changed files, their diffs, and
    a names-only head tree in `<data_root>/reviews-v1/<review_id>/`. More files
-   make the review partial and labelled, not refused.
+   make the review partial and labelled, not refused. A changed file whose
+   content could not be stored, for any reason, makes it incomplete, labelled
+   the same way.
 3. **An application-owned review workspace.** The folder lies outside every
    operator workspace and granted folder. It gets a review workspace record of
    its own kind, not an ordinary registration. Core creates it, a binding
