@@ -5520,6 +5520,69 @@ fn a_denied_wait_ends_the_call_without_reading() {
     );
 }
 
+/// A journal that becomes unreadable while a turn waits ends the call with
+/// `approval_failed` and the error, never with a second `approval_required`
+/// (ADR-0140).
+#[test]
+fn an_unreadable_approval_journal_ends_the_wait_with_approval_failed() {
+    let mut fixture = Fixture::new();
+    fs::write(fixture.workspace.join("notes.txt"), "unread notes").expect("file");
+    fixture.set_access(prompted_reads());
+    let slot = ApprovalWaitSlot::new();
+    let journal = fixture.data.join("approvals-v1.jsonl");
+    let waiting = slot.clone();
+    let operator = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while waiting.current().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the turn never waited"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // A malformed line. On Windows a poll holding the journal's lock
+        // refuses the write for a moment, so it is retried.
+        loop {
+            let appended =
+                fs::OpenOptions::new()
+                    .append(true)
+                    .open(&journal)
+                    .and_then(|mut file| {
+                        std::io::Write::write_all(
+                            &mut file,
+                            b"not json
+",
+                        )
+                    });
+            match appended {
+                Ok(()) => break,
+                Err(error) => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "the journal could not be changed: {error}"
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+    });
+    let mut model = ScriptedModel::new(vec![read_notes(), text_reply("stopped")]);
+    fixture
+        .run_waiting(&mut model, slot.clone())
+        .expect("a failed approval does not fail the turn");
+    operator.join().expect("operator thread");
+    assert!(
+        !model.requests[1]
+            .messages
+            .iter()
+            .any(|message| message.content.contains("unread notes"))
+    );
+    assert_eq!(slot.current(), None);
+    fixture.close_journal();
+    assert_eq!(fixture.last_tool_code().as_deref(), Some("approval_failed"));
+    assert!(fixture.audit_events().is_empty(), "no broker operation ran");
+}
+
 #[test]
 fn cancelling_during_a_wait_ends_the_turn_as_cancelled() {
     let mut fixture = Fixture::new();

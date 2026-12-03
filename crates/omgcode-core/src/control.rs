@@ -741,6 +741,9 @@ pub struct ControlStore {
     /// The approval journal (ADR-0140), opened at the first approval call of
     /// this hold and kept until the store is dropped.
     approvals: std::sync::OnceLock<approval::ApprovalJournal>,
+    /// Serialises the first open of the approval journal, whose exclusive
+    /// lock a second concurrent open through this store would find busy.
+    approvals_opening: std::sync::Mutex<()>,
     /// The approval journal's bounds; tests shrink them to reach rotation.
     #[cfg(test)]
     approval_limits: approval::Limits,
@@ -1034,6 +1037,7 @@ impl ControlStore {
             bytes: 0,
             poisoned: false,
             approvals: std::sync::OnceLock::new(),
+            approvals_opening: std::sync::Mutex::new(()),
             #[cfg(test)]
             approval_limits: approval::DEFAULT_LIMITS,
             #[cfg(test)]

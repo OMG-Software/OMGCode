@@ -502,19 +502,21 @@ on how many are recorded over time. An approved `file_write` decision must
 carry the writers-stopped acknowledgement.
 
 Opening removes a stale `approvals-v1.rotating.tmp` and completes a rotation
-whose archive holds the same bytes as the active file. A failure of a
-rotation's rename, of its directory sync, or of emptying the active file
-poisons that writer; a failed deletion of an old archive does not. If the
-archive was renamed into place, the next opening completes the rotation; if
-not, the active file is unchanged and the next request that needs room rotates
-again. Opening reads only the newest archive and the active file; an older
-archive is never read, so damage to it is not detected and grants nothing. Any
-other malformed or inconsistent line, a missing active file beside archives, or
-a journal of another settings store fails every approval call with `approval
-journal unavailable` until the operator moves `approvals-v1.jsonl` and its
-archives aside. A new settings store starts its revisions at 0 again, so a
-journal from an earlier store is never reused. Nothing is repaired
-automatically.
+whose archive holds the same bytes as the active file, once both pass replay
+and the archive's name is durable; each open makes the active file's directory
+entry durable before its first write. A failure of a rotation's rename, of its
+directory sync, or of emptying the active file poisons that writer; a failed
+deletion of an old archive does not. If the archive was renamed into place, the
+next opening completes the rotation; if not, the active file is unchanged and
+the next request that needs room rotates again. Opening reads only the newest
+archive and the active file; an older archive is never read, so damage to it is
+not detected and grants nothing. Any other malformed or inconsistent line, a
+missing active file beside archives, or a journal of another settings store
+fails every approval call with `approval journal unavailable` until the
+operator moves `approvals-v1.jsonl` and its archives aside; a turn waiting on a
+decision ends that call with `approval_failed`. A new settings store starts its
+revisions at 0 again, so a journal from an earlier store is never reused.
+Nothing is repaired automatically.
 
 Approval events that a build before 0.88.0 wrote to the settings log still
 replay there with their earlier checks, as history only: they are not listed

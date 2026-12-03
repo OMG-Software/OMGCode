@@ -172,11 +172,16 @@ fn rotation_keeps_only_the_newest_archives() {
             .append(decided(&next, ApprovalDecision::Denied), NOW)
             .expect("deny");
     }
-    let archives = names(directory.path())
-        .into_iter()
-        .filter(|name| name != "approvals-v1.jsonl")
-        .count();
-    assert_eq!(archives, SMALL.max_archives);
+    // Each file holds three request-and-deny pairs before the fourth request
+    // rotates it, so archives start at 1, 7, and 13, and the oldest is gone.
+    assert_eq!(
+        names(directory.path()),
+        [
+            archive_name(7),
+            archive_name(13),
+            "approvals-v1.jsonl".to_owned()
+        ]
+    );
 }
 
 /// A decision or consumption never rotates: requests keep room for them.
@@ -319,6 +324,47 @@ fn opening_completes_an_interrupted_rotation() {
         .append(decided(&first, ApprovalDecision::Denied), NOW)
         .expect("decide");
     assert_eq!(journal.next_sequence, 3);
+}
+
+/// An interrupted rotation is completed only after its records pass replay:
+/// identical copies that replay refuses are both left as they were.
+#[test]
+fn an_interrupted_rotation_that_fails_replay_changes_nothing() {
+    let directory = tempfile::tempdir().expect("directory");
+    let store_id = Uuid::new_v4();
+    let mut journal = ApprovalJournal::open(directory.path(), store_id, SMALL).expect("open");
+    let first = request(ApprovalOperation::Command);
+    journal.append(requested(&first), NOW).expect("request");
+    journal
+        .append(decided(&first, ApprovalDecision::Denied), NOW)
+        .expect("deny");
+    drop(journal);
+    // A second decision for the same request parses but cannot replay.
+    let duplicate = encode_line(&JournalLine {
+        schema_version: SCHEMA_VERSION,
+        store_id,
+        sequence: 3,
+        time: "2026-12-03T00:00:00Z".into(),
+        event: decided(&first, ApprovalDecision::Approved),
+    })
+    .expect("encode");
+    let active = directory.path().join("approvals-v1.jsonl");
+    let mut bytes = fs::read(&active).expect("active");
+    bytes.extend_from_slice(&duplicate);
+    fs::write(&active, &bytes).expect("active");
+    fs::write(directory.path().join(archive_name(1)), &bytes).expect("archive");
+
+    assert!(matches!(
+        ApprovalJournal::open(directory.path(), store_id, SMALL),
+        Err(ControlError::ApprovalJournal(
+            "duplicate decision, or a writers-stopped acknowledgement that does not fit it"
+        ))
+    ));
+    assert_eq!(fs::read(&active).expect("active"), bytes);
+    assert_eq!(
+        fs::read(directory.path().join(archive_name(1))).expect("archive"),
+        bytes
+    );
 }
 
 /// Opening refuses, and never repairs, a journal it cannot trust.

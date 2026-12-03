@@ -187,7 +187,19 @@ pub fn now_unix() -> u64 {
 impl ControlStore {
     /// The approval journal, opened at the first approval call of this hold
     /// of the settings store and kept until the store is dropped.
+    ///
+    /// The open is serialised, so two readers sharing this store never open
+    /// the journal twice and find its lock busy. A failed open is retried by
+    /// the next call.
     fn approval_journal(&self) -> Result<&ApprovalJournal, ControlError> {
+        if let Some(journal) = self.approvals.get() {
+            return Ok(journal);
+        }
+        // The guard protects no data, so a poisoned lock is still usable.
+        let _opening = self
+            .approvals_opening
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(journal) = self.approvals.get() {
             return Ok(journal);
         }
@@ -354,15 +366,20 @@ impl ControlStore {
     /// current settings revision, and [`Self::allow_host_refusal`] must find
     /// nothing. The settings store does not record the URL itself.
     ///
-    /// Both events are appended in this one hold of the settings store, so no
-    /// other reader sees the approval without the host. The approval comes
-    /// first, in the approval journal (ADR-0140), and preserves the revision;
-    /// the host follows in the settings log and advances it. The approved
-    /// record is therefore bound to the revision before the host was listed
-    /// and can never be consumed: a waiting turn dispatches the call again,
-    /// and it runs under the standing allow of the listed host. If the host
-    /// cannot be appended after the approval was, the approval stands and the
-    /// error is returned.
+    /// Both events are appended in this one hold of the settings store. The
+    /// approval comes first, in the approval journal (ADR-0140), and preserves
+    /// the revision; the host follows in the settings log and advances it.
+    /// When both succeed, no other reader sees the approval without the host,
+    /// and the approved record is bound to the revision before the host was
+    /// listed, so it can never be consumed: a waiting turn dispatches the call
+    /// again, and it runs under the standing allow of the listed host.
+    ///
+    /// If the host cannot be appended after the approval was, for example
+    /// because the settings log is full, the approval stands without the host
+    /// and the error is returned. The record then still matches the current
+    /// revision, so it is an ordinary one-time approval that the waiting call
+    /// consumes; no host is allowed. Before ADR-0140 a full settings log
+    /// refused the approval itself.
     ///
     /// # Errors
     ///

@@ -87,8 +87,10 @@ Rules:
 - A settings change between approval and consumption invalidates the approval,
   even when the change is unrelated. This is conservative and visible.
 - Retained approval records consume control-journal capacity. Archiving or
-  compaction is a separate concern. (Resolved by ADR-0140: approvals no
-  longer use control-journal capacity.)
+  compaction is a separate concern. (Resolved by ADR-0140. The 256-record cap
+  refused every new approval request once reached, even while the settings log
+  had room, and sharing the settings log also reduced the room left for
+  settings changes. Approvals now have their own journal.)
 - A journal written by 0.24.0 cannot be read by 0.23.0.
 
 ## References

@@ -66,10 +66,12 @@ Changes are recorded here before a release version is assigned.
   limit of 64 pending records stays and counts the live records. Every line
   names the settings store. A journal of another store, a missing active file
   beside archives, or a malformed line fails approval calls with `approval
-  journal unavailable` until the operator moves the journal aside. Approval
-  events that earlier builds wrote to the settings log still replay there, as
-  history that cannot be listed, decided, or consumed. In the new journal an
-  approved `file_write` decision must carry the writers-stopped
+  journal unavailable` until the operator moves the journal aside, and ends an
+  in-turn wait with `approval_failed`. Opening completes an interrupted
+  rotation only after both copies pass replay and the archive's name is
+  durable. Approval events that earlier builds wrote to the settings log still
+  replay there, as history that cannot be listed, decided, or consumed. In the
+  new journal an approved `file_write` decision must carry the writers-stopped
   acknowledgement. `ControlStore::approval_status` and `approval_statuses` now
   return a `Result`, `ControlError` gains `ApprovalJournal`, and
   `MAX_APPROVALS` is removed. A build before 0.88.0 does not read the journal.

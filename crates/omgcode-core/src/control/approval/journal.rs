@@ -128,6 +128,10 @@ pub(in crate::control) struct ApprovalJournal {
     /// The newest archive's records, then the active file's, oldest first.
     records: Vec<Live>,
     poisoned: bool,
+    /// Whether this writer has made the active file's directory entry
+    /// durable. A file left by an earlier writer whose directory sync failed
+    /// may not be, so the first write of each open syncs the directory.
+    directory_durable: bool,
     #[cfg(test)]
     fail_next_write: bool,
     #[cfg(test)]
@@ -180,6 +184,7 @@ impl ApprovalJournal {
             }
             None => (Vec::new(), Vec::new()),
         };
+        let mut completes_rotation = false;
         if let (Some(newest), Some(first)) = (&newest, active_lines.first())
             && first.sequence <= newest.last_sequence
         {
@@ -188,11 +193,9 @@ impl ApprovalJournal {
                     "the active file overlaps an archive but differs from it",
                 ));
             }
-            // The archive is durable and identical: finish the rotation.
-            if let Some(file) = file.as_mut() {
-                file.set_len(0)?;
-                file.sync_all()?;
-            }
+            // The archive holds the same bytes: the rotation is finished below,
+            // once its records have been checked.
+            completes_rotation = true;
             active_bytes.clear();
             active_lines.clear();
         }
@@ -220,6 +223,16 @@ impl ApprovalJournal {
             None => after_archive,
         }
         .ok_or(ControlError::ApprovalJournal("the sequence is exhausted"))?;
+        let mut directory_durable = false;
+        if completes_rotation && let Some(file) = file.as_mut() {
+            // Nothing is changed until the records have passed replay. The
+            // archive's name is made durable before its only other copy is
+            // emptied, so a crash cannot lose both.
+            storage::sync_parent_directory(directory)?;
+            directory_durable = true;
+            file.set_len(0)?;
+            file.sync_all()?;
+        }
         let mut journal = Self {
             directory: directory.to_path_buf(),
             store_id,
@@ -231,6 +244,7 @@ impl ApprovalJournal {
             archives,
             records,
             poisoned: false,
+            directory_durable,
             #[cfg(test)]
             fail_next_write: false,
             #[cfg(test)]
@@ -329,8 +343,7 @@ impl ApprovalJournal {
     }
 
     fn write_and_sync(&mut self, encoded: &[u8]) -> Result<(), ControlError> {
-        let created = self.file.is_none();
-        if created {
+        if self.file.is_none() {
             let file = storage::open_locked_file(&self.directory.join(FILE_NAME), true)?;
             self.file = Some(file);
         }
@@ -347,8 +360,9 @@ impl ApprovalJournal {
         }
         file.write_all(encoded)?;
         file.sync_all()?;
-        if created {
+        if !self.directory_durable {
             storage::sync_parent_directory(&self.directory)?;
+            self.directory_durable = true;
         }
         Ok(())
     }
@@ -387,18 +401,20 @@ impl ApprovalJournal {
             }
             return Err(error);
         }
-        let renamed = rename_archive(
-            &self.directory,
+        let directory = &self.directory;
+        let renamed = omgcode_platform::journal::rename_noreplace(
             &temp,
-            &archive_path(&self.directory, first_sequence),
+            &archive_path(directory, first_sequence),
         )
+        .map_err(ControlError::from)
         .and_then(|()| {
             #[cfg(test)]
             if fail_after_rename {
                 return Err(ControlError::Io(io::Error::other(
-                    "injected failure after the archive rename",
+                    "injected failure of the directory sync after the archive rename",
                 )));
             }
+            storage::sync_parent_directory(directory)?;
             file.set_len(0)?;
             file.sync_all()?;
             Ok(())
@@ -446,8 +462,8 @@ impl ApprovalJournal {
         self.fail_next_write = true;
     }
 
-    /// Inject one failure just after the next rotation's rename, as a failed
-    /// directory sync or truncation would cause.
+    /// Inject one failure of the next rotation's directory sync, just after
+    /// its rename.
     #[cfg(test)]
     fn fail_after_rename_for_test(&mut self) {
         self.fail_after_rename = true;
@@ -726,14 +742,6 @@ fn stage_archive(temp: &Path, bytes: &[u8]) -> Result<(), ControlError> {
     staged.sync_all()?;
     // Windows denies renaming a file with an open handle; `staged` is closed
     // when this function returns, before the rename.
-    Ok(())
-}
-
-/// Rename the staged temporary file into place without replacing anything,
-/// then make the rename durable. A failure may leave the archive in place.
-fn rename_archive(directory: &Path, temp: &Path, final_path: &Path) -> Result<(), ControlError> {
-    omgcode_platform::journal::rename_noreplace(temp, final_path)?;
-    storage::sync_parent_directory(directory)?;
     Ok(())
 }
 

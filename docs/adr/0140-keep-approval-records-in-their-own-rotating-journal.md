@@ -42,10 +42,12 @@ once, which makes both limits easier to reach.
    made, so at most five exist. A failure of the rename, of its directory
    sync, or of emptying the active file poisons the writer, because the
    archive may already be in place; a failed deletion of an old archive does
-   not. Opening completes a rotation whose archive is in place and removes a
-   stale temporary file, as the model action journal does (ADR-0063); after a
-   rename that made no archive, the active file is unchanged and the next
-   request that needs room rotates again.
+   not. Opening completes a rotation whose archive is in place, only after
+   both copies pass replay and the archive's name is made durable, and removes
+   a stale temporary file, as the model action journal does (ADR-0063); after
+   a rename that made no archive, the active file is unchanged and the next
+   request that needs room rotates again. Each open makes the active file's
+   directory entry durable before its first write.
 4. **Live window.** A record can be listed, decided, or consumed only while it
    is in the active file or the newest archive. A record in an older archive
    is unknown, so it fails closed: a desktop turn waiting on it stops waiting
@@ -74,10 +76,13 @@ once, which makes both limits easier to reach.
    listed and cannot be decided or consumed. A call still waiting on one asks
    again.
 9. **Interface.** `ControlStore::approval_status` and `approval_statuses` now
-   return a `Result`, because reading the journal can fail. A turn treats the
-   failure as an unavailable approval, and the CLI and desktop report it.
-   **Allow host** (ADR-0110) writes its decision to the approval journal and
-   then its host to the settings log, in the same hold of the settings store.
+   return a `Result`, because reading the journal can fail. A turn waiting on
+   a decision ends the call with `approval_failed` and the error, and the CLI
+   and desktop report it. **Allow host** (ADR-0110) writes its decision to the
+   approval journal and then its host to the settings log, in the same hold of
+   the settings store. If the host cannot be added, the approval stands as an
+   ordinary one-time approval and no host is allowed; before, a full settings
+   log refused the approval itself.
 
 ## Alternatives considered
 
