@@ -12,7 +12,7 @@ use crate::control::{
     AuditEntry, FILE_NAME, MAX_BYTES, PackageAuth, PackageProfileDeclaration,
     ProviderProfileDeclaration, SubscriptionRegistration,
 };
-use crate::test_support::private_data_root;
+use crate::test_support::{journal_credential_ids, private_data_root};
 
 const SENTINEL: &[u8] = b"omgcode-review-host-sentinel-token-5f2a";
 const OTHER_SENTINEL: &[u8] = b"omgcode-review-host-other-token-91bc";
@@ -37,21 +37,15 @@ impl Fixture {
     }
 }
 
-/// A test deletes the native items it stored, and only those: every item a
-/// recorded binding of this fixture's own journal names, and every item the
-/// test tracked because no binding names it. Another test or a real profile
-/// may hold items in the same native store, so nothing else is touched.
+/// A test deletes the native items it stored, and only those: every item this
+/// fixture's own journal ever named, including one a rotation or a removal
+/// ended whose deletion failed, and every item the test tracked because no
+/// record names it. Another test or a real profile may hold items in the same
+/// native store, so nothing else is touched.
 impl Drop for Fixture {
     fn drop(&mut self) {
         let mut ids = std::mem::take(self.tracked.get_mut());
-        if let Ok(Some(store)) = ControlStore::open_existing(&self.data) {
-            ids.extend(
-                store
-                    .review_hosts()
-                    .iter()
-                    .map(|status| status.binding().id().clone()),
-            );
-        }
+        ids.extend(journal_credential_ids(&self.data));
         for id in ids {
             // The operation under test may already have deleted it.
             let _ = self.credentials.delete(&id);
@@ -276,6 +270,37 @@ fn an_unfinished_removal_leaves_an_unnamed_item_and_no_usable_host() {
     credentials
         .load(host.binding.id())
         .expect("the item is still there for the operator to delete");
+}
+
+/// The fixture's cleanup list names an item that a rotation or a removal ended,
+/// not only the current bindings, so a failed deletion cannot leave one behind.
+#[test]
+fn the_journal_history_names_items_that_a_rotation_and_a_removal_ended() {
+    let fixture = fixture();
+    let credentials = &fixture.credentials;
+    let mut store = fixture.store();
+    let first = add(&mut store, credentials, &github("acme-github"), SENTINEL);
+    let revision = store.revision();
+    let rotated = store
+        .set_review_host_token(
+            credentials,
+            "acme-github",
+            &secret(OTHER_SENTINEL),
+            revision,
+        )
+        .expect("rotate");
+    let revision = store.revision();
+    let removal = store
+        .unbind_review_host("acme-github", revision)
+        .expect("unbind")
+        .finish(credentials);
+    assert!(removal.orphan.is_none());
+    drop(store);
+    assert_eq!(
+        journal_credential_ids(&fixture.data),
+        vec![first.binding.id().clone(), rotated.binding.id().clone()],
+        "neither item is bound now, and both are named"
+    );
 }
 
 /// A removal names a stale revision or an unknown host before recording

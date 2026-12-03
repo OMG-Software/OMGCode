@@ -21,7 +21,7 @@ use super::super::wire::{
 };
 use super::super::{ClaudeCodeHost, DesktopConfig, DesktopService};
 use crate::TokenSource;
-use crate::test_support::private_data_root;
+use crate::test_support::{journal_credential_ids, private_data_root};
 
 /// A made-up token. It never reaches a host.
 const TOKEN: &str = "rh_tok_0123456789abcdefABCDEF";
@@ -158,21 +158,20 @@ impl Fixture {
     }
 }
 
-/// A test deletes the native items its own journal still names, also after a
+/// A test deletes the native items its own journal ever named, also after a
 /// failed assertion, and nothing else: another test or a real profile may hold
-/// items in the same native store. An item the service replaced or removed is
-/// already gone, and no test keeps an unnamed one.
+/// items in the same native store. The history includes an item that a
+/// rotation or a removal ended and could not delete, which no current binding
+/// names.
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let Ok(Some(store)) = ControlStore::open_existing(&self.data) else {
-            return;
-        };
         let Ok(credentials) = CredentialStore::open(&self.data) else {
             return;
         };
-        for status in store.review_hosts() {
-            // A test may have deleted it to show an unreadable token.
-            let _ = credentials.delete(status.binding().id());
+        for id in journal_credential_ids(&self.data) {
+            // The service may already have deleted it, or a test may have
+            // deleted it to show an unreadable token.
+            let _ = credentials.delete(&id);
         }
     }
 }

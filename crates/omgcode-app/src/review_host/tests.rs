@@ -12,7 +12,7 @@ use omgcode_core::control::{
 use omgcode_core::review_host::ReviewHostKind;
 
 use super::remove_review_host;
-use crate::test_support::private_data_root;
+use crate::test_support::{journal_credential_ids, private_data_root};
 
 const TOKEN: &[u8] = b"omgcode-app-review-host-token-3e7d";
 
@@ -28,7 +28,11 @@ struct Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        for id in self.created.get_mut().drain(..) {
+        // What the test stored, and what its journal ever named, so an item
+        // that a removal ended and could not delete is found too.
+        let mut ids = std::mem::take(self.created.get_mut());
+        ids.extend(journal_credential_ids(&self.data));
+        for id in ids {
             // The operation under test may already have deleted it.
             let _ = self.credentials.delete(&id);
         }

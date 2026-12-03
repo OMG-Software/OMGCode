@@ -35,21 +35,63 @@ fn scene() -> Scene {
     Scene { temporary, data }
 }
 
-/// A test deletes the native items its own journal still names, also after a
+/// A test deletes the native items its own journal ever named, also after a
 /// failed assertion, and nothing else: another test or a real profile may hold
-/// items in the same native store. The CLI deletes what a rotation or a removal
-/// replaces, so a named item is the only one that can remain.
+/// items in the same native store. The history includes an item that a
+/// rotation or a removal ended and could not delete, which no current binding
+/// names, so `assert_absent` failing cannot leave it behind.
 impl Drop for Scene {
     fn drop(&mut self) {
-        let Ok(Some(store)) = ControlStore::open_existing(&self.data) else {
-            return;
-        };
         let Ok(credentials) = CredentialStore::open(&self.data) else {
             return;
         };
-        for status in store.review_hosts() {
-            let _ = credentials.delete(status.binding().id());
+        for id in journal_credential_ids(&self.data) {
+            // The CLI may already have deleted it.
+            let _ = credentials.delete(&id);
         }
+    }
+}
+
+/// Every credential identifier the settings journal of `data` ever named, in
+/// order and without repeats. Nothing is returned when the journal cannot be
+/// opened, so a drop never panics.
+fn journal_credential_ids(data: &Path) -> Vec<CredentialId> {
+    let mut found = Vec::new();
+    let Ok(Some(store)) = ControlStore::open_existing(data) else {
+        return found;
+    };
+    let Ok(entries) = store.audit(100) else {
+        return found;
+    };
+    for entry in entries {
+        if let Ok(value) = serde_json::to_value(&entry) {
+            collect_credential_ids(&value, &mut found);
+        }
+    }
+    found
+}
+
+fn collect_credential_ids(value: &Value, found: &mut Vec<CredentialId>) {
+    match value {
+        Value::Object(map) => {
+            for (key, inner) in map {
+                let id = (key == "credential_id")
+                    .then(|| inner.as_str())
+                    .flatten()
+                    .and_then(|text| CredentialId::parse(text).ok());
+                match id {
+                    Some(id) if !found.contains(&id) => found.push(id),
+                    Some(_) => {}
+                    None => collect_credential_ids(inner, found),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_credential_ids(item, found);
+            }
+        }
+        _ => {}
     }
 }
 

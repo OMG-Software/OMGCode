@@ -95,3 +95,56 @@ pub(crate) fn private_data_root(data: &Path) {
         assert!(status.status.success(), "icacls failed");
     }
 }
+
+/// Every credential identifier the settings journal of `data` ever named, in
+/// order and without repeats: the current bindings and the ones a rotation or a
+/// removal ended.
+///
+/// A fixture that stored real native items deletes these when it ends, also
+/// after a failed assertion, and only these: another test or a real profile may
+/// hold items in the same native store. An item whose deletion failed is no
+/// longer bound, so the current bindings alone would not name it. Nothing is
+/// returned when the journal cannot be opened, so a caller that still holds the
+/// store gets an empty list and a drop never panics.
+pub(crate) fn journal_credential_ids(data: &Path) -> Vec<crate::control::CredentialId> {
+    let mut found = Vec::new();
+    let Ok(Some(store)) = crate::control::ControlStore::open_existing(data) else {
+        return found;
+    };
+    let Ok(entries) = store.audit(100) else {
+        return found;
+    };
+    for entry in entries {
+        if let Ok(value) = serde_json::to_value(&entry) {
+            collect_credential_ids(&value, &mut found);
+        }
+    }
+    found
+}
+
+fn collect_credential_ids(
+    value: &serde_json::Value,
+    found: &mut Vec<crate::control::CredentialId>,
+) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, inner) in map {
+                let id = (key == "credential_id")
+                    .then(|| inner.as_str())
+                    .flatten()
+                    .and_then(|text| crate::control::CredentialId::parse(text).ok());
+                match id {
+                    Some(id) if !found.contains(&id) => found.push(id),
+                    Some(_) => {}
+                    None => collect_credential_ids(inner, found),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_credential_ids(item, found);
+            }
+        }
+        _ => {}
+    }
+}
