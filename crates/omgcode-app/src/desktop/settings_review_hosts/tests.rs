@@ -10,7 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use omgcode_core::control::{
-    ControlStore, CredentialBinding, CredentialId, CredentialStore, NewReviewHost, Secret,
+    ControlStore, CredentialBinding, CredentialId, CredentialStore, NewReviewHost, ReviewHostAdded,
+    Secret,
 };
 use omgcode_core::review_host::ReviewHostKind;
 use serde_json::json;
@@ -21,7 +22,9 @@ use super::super::wire::{
 };
 use super::super::{ClaudeCodeHost, DesktopConfig, DesktopService};
 use crate::TokenSource;
-use crate::test_support::{journal_credential_ids, private_data_root, reported_credential_ids};
+use crate::test_support::{
+    error_credential_ids, journal_credential_ids, private_data_root, reported_credential_ids,
+};
 
 /// A made-up token. It never reaches a host.
 const TOKEN: &str = "rh_tok_0123456789abcdefABCDEF";
@@ -69,8 +72,9 @@ struct Fixture {
     _directory: tempfile::TempDir,
     data: PathBuf,
     service: DesktopService,
-    /// Items that a failed command reported in its error. The journal may
-    /// never name one, so the cleanup takes it from here.
+    /// Items that a failed command reported in its error, and items a test
+    /// added to the store directly. The journal may never name one, so the
+    /// cleanup takes it from here.
     reported: RefCell<Vec<CredentialId>>,
 }
 
@@ -93,6 +97,28 @@ impl Fixture {
             data,
             service,
             reported: RefCell::default(),
+        }
+    }
+
+    /// Add a host to the store directly, as another process would. The item
+    /// is tracked at once, and a failed call tracks the items its error names
+    /// before the test panics, so the cleanup does not wait for a journal
+    /// record.
+    fn add_directly(&self, host: &NewReviewHost<'_>) -> ReviewHostAdded {
+        let mut store = self.store();
+        let revision = store.revision();
+        let secret = Secret::new(TOKEN.as_bytes().to_vec()).expect("a secret");
+        match store.add_review_host(&self.credentials(), host, &secret, revision) {
+            Ok(added) => {
+                self.reported.borrow_mut().push(added.binding.id().clone());
+                added
+            }
+            Err(error) => {
+                self.reported
+                    .borrow_mut()
+                    .extend(error_credential_ids(&error));
+                panic!("a direct add failed: {error:?}");
+            }
         }
     }
 
@@ -441,24 +467,12 @@ fn a_stale_revision_is_refused_before_the_dialog_and_after_it() {
         fn confirm(&self, _confirmation: &Confirmation) -> bool {
             // The service holds its one-change flag but not the journal, so
             // another process (the trusted CLI) can change the settings now.
-            let mut store = self.0.store();
-            let revision = store.revision();
-            let secret = Secret::new(TOKEN.as_bytes().to_vec()).expect("a secret");
-            drop(
-                store
-                    .add_review_host(
-                        &self.0.credentials(),
-                        &NewReviewHost {
-                            name: "other",
-                            kind: ReviewHostKind::GitHub,
-                            base_url: None,
-                            organization: None,
-                        },
-                        &secret,
-                        revision,
-                    )
-                    .expect("a change during the dialog"),
-            );
+            drop(self.0.add_directly(&NewReviewHost {
+                name: "other",
+                kind: ReviewHostKind::GitHub,
+                base_url: None,
+                organization: None,
+            }));
             true
         }
     }
