@@ -48,7 +48,7 @@ Changes are recorded here before a release version is assigned.
   it, except on a device that cannot hover, which always shows them; they
   stay in the tab order, and a tool call card keeps its buttons in its body. No control, command, request, confirmation, or keyboard behaviour
   changes, and no colour token is added.
-- Version 0.87.0: approval records are kept in their own rotating journal,
+- Version 0.88.0: approval records are kept in their own rotating journal,
   `approvals-v1.jsonl`, beside the settings log (ADR-0140). Before, core kept
   at most 256 approval records in the settings log and never removed one, so
   after 256 approval requests every `prompt` call failed with
@@ -67,7 +67,7 @@ Changes are recorded here before a release version is assigned.
   journal an approved `file_write` decision must carry the writers-stopped
   acknowledgement. `ControlStore::approval_status` and `approval_statuses`
   now return a `Result`, `ControlError` gains `ApprovalJournal`, and
-  `MAX_APPROVALS` is removed. A build before 0.87.0 does not read the journal.
+  `MAX_APPROVALS` is removed. A build before 0.88.0 does not read the journal.
 - Version 0.86.0: a Linux confined run grants a folder that its caller
   checked only while it is still that folder (ADR-0135). `Confinement` has a
   new `checked` list of listed paths with the identity (device and inode) and
@@ -380,6 +380,21 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.87.0 has toolchain discovery propose a **GitHub CLI** profile,
+  `gh` (ADR-0138). On Windows it finds the installer's `Program Files\GitHub
+  CLI` and any `PATH` folder that holds `gh.exe`; on Linux, `/usr/bin`,
+  `/usr/local/bin`, and a `gh` on `PATH`. A folder named `shims`, such as
+  Scoop's or asdf's, is skipped, even when its `gh` is a link. The detector
+  adds one root and `PATH` entry: the folder that holds `gh`, or the folder
+  of the file that a linked `gh` points to. Windows folders are
+  compared ignoring case, so one installation gives one proposal. Like every
+  proposal, it also gets the system roots,
+  `System32` on Windows and `/usr` on Linux, so a `gh` in `/usr/bin` adds no
+  root of its own. A link to a file of another name, or into a `shims`
+  folder, is not proposed. Each proposal sets `GH_PROMPT_DISABLED=1` and
+  `GH_NO_UPDATE_NOTIFIER=1`, records no token, and is marked not qualified,
+  since no confined run was made with it. Model runs have no network, so
+  commands that call GitHub, such as `gh pr view`, fail; a new note says so.
 - Each workspace row in the sessions panel has a **New session** icon button
   before its session count. It opens the dialog with that workspace selected,
   or says that the folder is not a registered workspace (ADR-0130).

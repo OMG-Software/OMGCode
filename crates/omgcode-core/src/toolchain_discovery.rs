@@ -44,6 +44,7 @@ use crate::control::{MAX_PROFILE_NAME_CHARS, ProfileDeclaration, ProfilePlatform
 mod c_cpp;
 mod dotnet;
 mod git;
+mod github_cli;
 mod go;
 mod java;
 mod node;
@@ -72,7 +73,7 @@ const MAX_TEXT_BYTES: u64 = 64 * 1024;
 /// The detectors, one per family, in the order their proposals are listed.
 /// Each looks only at the host it is given and returns its candidates; the
 /// shared flow in [`discover`] does everything else.
-const DETECTORS: [fn(&DiscoveryHost) -> Vec<Candidate>; 10] = [
+const DETECTORS: [fn(&DiscoveryHost) -> Vec<Candidate>; 11] = [
     rust::detect,
     c_cpp::detect,
     java::detect,
@@ -83,6 +84,7 @@ const DETECTORS: [fn(&DiscoveryHost) -> Vec<Candidate>; 10] = [
     dotnet::detect,
     ruby::detect,
     git::detect,
+    github_cli::detect,
 ];
 
 /// A language family that discovery can propose a profile for.
@@ -109,6 +111,8 @@ pub enum ToolchainFamily {
     Ruby,
     /// Git (ADR-0122).
     Git,
+    /// The GitHub CLI, `gh` (ADR-0138).
+    GithubCli,
 }
 
 impl ToolchainFamily {
@@ -126,6 +130,7 @@ impl ToolchainFamily {
             Self::DotNet => ".NET",
             Self::Ruby => "Ruby",
             Self::Git => "Git",
+            Self::GithubCli => "GitHub CLI",
         }
     }
 }
@@ -149,6 +154,9 @@ pub enum ProposalNote {
     DotnetRuntimeOnly,
     /// Git without a network: commands that reach a remote fail.
     GitRemotes,
+    /// The GitHub CLI without a network or a token: commands that call GitHub
+    /// fail.
+    GithubOffline,
 }
 
 impl ProposalNote {
@@ -174,6 +182,9 @@ impl ProposalNote {
             }
             Self::GitRemotes => {
                 "Runs are offline unless the trusted CLI passes --network, and model runs never are. Commands that reach a remote, such as clone, fetch, pull, and push, fail. Git is told not to ask for a credential on a terminal; a credential helper or askpass program it is configured with can still run."
+            }
+            Self::GithubOffline => {
+                "Runs are offline unless the trusted CLI passes --network, and model runs never are, so gh commands that call GitHub, such as gh pr view, fail. The profile records no GitHub token."
             }
         }
     }
@@ -495,23 +506,11 @@ impl DiscoveryHost {
     /// the JDK it links to. Windows app execution aliases are skipped.
     fn search_directories(&self, program: &str) -> Vec<PathBuf> {
         let mut found: Vec<PathBuf> = Vec::new();
-        for directory in &self.search_path {
-            if directory.components().any(|component| {
-                component
-                    .as_os_str()
-                    .to_str()
-                    .is_some_and(|text| text.eq_ignore_ascii_case("WindowsApps"))
-            }) {
-                continue;
-            }
-            let file = directory.join(program);
-            if !is_file(&file) {
-                continue;
-            }
+        for directory in self.search_entries(program) {
             let resolved = if self.is_windows() {
-                Some(directory.clone())
+                Some(directory)
             } else {
-                fs::canonicalize(&file)
+                fs::canonicalize(directory.join(program))
                     .ok()
                     .and_then(|real| real.parent().map(Path::to_path_buf))
             };
@@ -522,6 +521,24 @@ impl DiscoveryHost {
             }
         }
         found
+    }
+
+    /// The operator's `PATH` entries that hold `program`, as written, in
+    /// `PATH` order. Windows app execution aliases are skipped.
+    fn search_entries(&self, program: &str) -> Vec<PathBuf> {
+        self.search_path
+            .iter()
+            .filter(|directory| {
+                !directory.components().any(|component| {
+                    component
+                        .as_os_str()
+                        .to_str()
+                        .is_some_and(|text| text.eq_ignore_ascii_case("WindowsApps"))
+                })
+            })
+            .filter(|directory| is_file(&directory.join(program)))
+            .cloned()
+            .collect()
     }
 
     /// The roots and `PATH` entries every profile on this host gets: the

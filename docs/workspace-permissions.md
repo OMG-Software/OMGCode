@@ -168,9 +168,9 @@ zero-based sequence, UTC timestamp, global revision, and tagged `action`:
 | `skill_added` | Import a skill into the private registry, disabled (ADR-0057); increment revision |
 | `skill_removed` | Remove a skill; increment revision |
 | `skill_enablement_set` | Enable or disable a skill for the application or one workspace; increment revision |
-| `approval_requested` | Written before 0.87.0 only: trusted approval request; preserve revision |
-| `approval_decided` | Written before 0.87.0 only: approval granted or denied; preserve revision |
-| `approval_consumed` | Written before 0.87.0 only: approval used once; preserve revision |
+| `approval_requested` | Written before 0.88.0 only: trusted approval request; preserve revision |
+| `approval_decided` | Written before 0.88.0 only: approval granted or denied; preserve revision |
+| `approval_consumed` | Written before 0.88.0 only: approval used once; preserve revision |
 
 Operational file checks do not append `policy_checked`. They use current
 settings and their separate [operation journal](file-access.md). This prevents
@@ -195,7 +195,7 @@ can still exist after an uncertain sync, so reopen validates without retrying
 work. There is no rotation, automatic repair, deletion, or directory-rebind
 command yet. Capacity exhaustion stops changes and checks; it never drops audit
 events. Keep the original log for future reviewed migration/recovery. Since
-0.87.0 approval records use none of this capacity: they are kept in their own
+0.88.0 approval records use none of this capacity: they are kept in their own
 rotating journal ([approval records](#approval-records), ADR-0140).
 
 New Unix directories request mode 0700 and files 0600. Existing permissions are
@@ -478,7 +478,7 @@ tool-side contract. See
 [ADR-0039](adr/0039-gate-future-model-tools-with-bound-single-use-approval-records.md)
 and [ADR-0040](adr/0040-gate-the-model-command-tool-with-approvals-and-the-trusted-runner.md).
 
-**Approval journal (ADR-0140).** Since 0.87.0 the three events are written to
+**Approval journal (ADR-0140).** Since 0.88.0 the three events are written to
 `<data-dir>/approvals-v1.jsonl`, never to the settings log. Each line holds
 `schema_version` 1, the settings store's `store_id`, a consecutive `sequence`
 starting at 1, a UTC `time`, and the tagged `event`. Only a holder of the
@@ -505,10 +505,10 @@ unavailable` until the operator moves `approvals-v1.jsonl` and its archives
 aside. A new settings store starts its revisions at 0 again, so a journal from
 an earlier store is never reused. Nothing is repaired automatically.
 
-Approval events that a build before 0.87.0 wrote to the settings log still
+Approval events that a build before 0.88.0 wrote to the settings log still
 replay there with their earlier checks, as history only: they are not listed
 and cannot be decided or consumed, so a call waiting on one asks again. A
-build before 0.87.0 does not read the approval journal.
+build before 0.88.0 does not read the approval journal.
 
 ## Task network
 

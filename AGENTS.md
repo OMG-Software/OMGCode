@@ -346,7 +346,7 @@ A read-write container grant uses the workspace's recorded folder and opens
 no folder dialog; core still checks that folder's identity
 ([ADR-0104](docs/adr/0104-grant-the-workspace-folder-read-write-without-a-folder-dialog.md)).
 It also proposes toolchain profiles for the installed Rust, C and C++, Java,
-Python, Perl, Go, Node.js, .NET, Ruby, and Git toolchains from a core service that
+Python, Perl, Go, Node.js, .NET, Ruby, Git, and GitHub CLI toolchains from a core service that
 reads install folders, the operator's `PATH`, and installer-written files,
 runs no program, and never reads repository configuration such as
 `rust-toolchain.toml`. The operator selects

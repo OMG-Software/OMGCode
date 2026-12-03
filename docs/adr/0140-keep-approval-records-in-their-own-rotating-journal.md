@@ -102,8 +102,8 @@ once, which makes both limits easier to reach.
   from another settings store fails every approval call until the operator
   moves `approvals-v1.jsonl` and its archives aside. Nothing repairs it
   automatically.
-- A build before 0.87.0 does not read the new journal. After a downgrade, an
-  approval recorded by 0.87.0 is unknown and the call asks again.
+- A build before 0.88.0 does not read the new journal. After a downgrade, an
+  approval recorded by 0.88.0 is unknown and the call asks again.
 
 ## References
 

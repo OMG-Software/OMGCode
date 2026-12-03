@@ -1544,7 +1544,7 @@ fn platform_setup(
 /// tools accept more widely than the `\\?\` form. Other prefixes, such as
 /// network shares, are refused.
 #[cfg(windows)]
-fn native_form(path: PathBuf) -> Result<PathBuf, RunError> {
+pub(crate) fn native_form(path: PathBuf) -> Result<PathBuf, RunError> {
     use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::Prefix;
     match path.components().next() {
@@ -1564,7 +1564,7 @@ fn native_form(path: PathBuf) -> Result<PathBuf, RunError> {
 
 #[cfg(not(windows))]
 #[allow(clippy::unnecessary_wraps)]
-fn native_form(path: PathBuf) -> Result<PathBuf, RunError> {
+pub(crate) fn native_form(path: PathBuf) -> Result<PathBuf, RunError> {
     Ok(path)
 }
 
