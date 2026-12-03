@@ -278,8 +278,12 @@ privacy checks as checkpoint storage:
   .OMGCode/                checkpoints of scratch edits, never visible to the model
 ```
 
-- The folder is outside every workspace and is never granted to a sandbox.
-  Nothing runs in it.
+- The folder lies outside every workspace the operator registers and every
+  folder the operator grants: core refuses to register a workspace or grant a
+  folder that contains a review folder or lies inside one. It is itself the
+  root of one application-owned review workspace, whose fixed rules
+  ([The review workspace](#the-review-workspace)) decide what reaches it. It
+  is never granted to a sandbox, and nothing runs in it.
 - Repository paths are untrusted. A path is stored only when every component
   passes the file broker's portable-name rule, none is `.git`, `.OMGCode`, or
   a Windows device name, and it does not collide, ignoring case, with a path
@@ -334,7 +338,11 @@ is a record: a closed review runs no turn, and its drafts cannot be posted.
 Every session records a workspace in `session.started`
 ([session storage](session-storage.md)). Each review therefore registers its
 folder as an application-owned workspace of kind `review`, and the existing
-session, broker, action-journal, and checkpoint rules apply unchanged.
+session, broker, action-journal, and checkpoint rules apply unchanged. Its
+identity is checked like any workspace's, and its read, list, and write scope
+is its own folder. It shares no grant, profile, folder, or setting with an
+operator workspace, and only the fixed rules below apply to it, never
+preferences the operator saved.
 
 - **Fixed preferences.** `model_tools` on; `read` at `allow`; `write` at
   `allow`, with every file-write tool limited to `scratch/`; `execute`, `git`,
@@ -591,7 +599,8 @@ The **Skills** page lists only general skills.
 3. A host token goes only to that host's REST origin, follows no redirect to
    another origin, and never reaches the webview, the model, a journal, or a
    log.
-4. The review folder is outside every workspace, is never granted to a
+4. The review folder is outside every operator workspace and granted folder,
+   is the root of its own fixed review workspace, is never granted to a
    sandbox, and the model writes only in `scratch/` and never sees `.OMGCode`.
 5. A review is bound to its host record's identifier, never its name. Removing
    or changing that host closes the review: its turns are stopped and joined,

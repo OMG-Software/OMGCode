@@ -69,7 +69,8 @@ Facts that constrain the design:
    whole base and head versions of up to 1,000 changed files, their diffs, and
    a names-only head tree in `<data_root>/reviews-v1/<review_id>/`. More files
    make the review partial and labelled, not refused.
-3. **An application-owned review workspace.** The folder is registered as a
+3. **An application-owned review workspace.** The folder lies outside every
+   operator workspace and granted folder, and is registered as its own
    workspace of kind `review` with fixed preferences. Read and list reach the
    whole folder. The six file-write tools reach only `scratch/`. Execute, Git,
    web fetch, host services, and task networking are denied. Settings commands
