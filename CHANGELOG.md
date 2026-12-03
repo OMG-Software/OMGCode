@@ -417,16 +417,24 @@ Changes are recorded here before a release version is assigned.
     to loopback or link-local. The connection is pinned to the checked
     addresses. Only `GET` is sent, JSON stops at 8 MiB, a file at 1 MiB and
     one byte, connecting times out at 10 seconds and a request at 60, and an
-    error carries a fixed code and no server text, URL, or token.
+    error carries a fixed code and no server text, URL, or token. A request
+    that waits for one of the four slots ends at its deadline or when it is
+    cancelled, a client allows four name lookups at once, counted until the
+    system call returns, a redirect keeps a fixed `api-version` and the
+    16 KiB URL limit, a file read ends at its one extra byte, and a `Link`
+    header sent as several lines is joined.
   - Removing a host records the removal first, then runs one hook, then
     deletes the token. The hook closes the host's reviews and is empty until
     review folders exist, so a later increment changes one place for the CLI
     and the desktop. An item that cannot be deleted is `credential_orphaned`.
+    A removal record whose write failed after it began may be on disk, so
+    the item may no longer be listed: that is `credential_removal_uncertain`,
+    which names the kept item and deletes nothing.
   - The trusted CLI gains `omgcode review-host add`, `list`, `set-token`, and
     `remove`. A token is read from standard input only. `set-token` replaces
-    a host's token and is not in the contract, because rotating a token would
-    otherwise mean removing the host. `capabilities` reports `review_hosts`
-    and `review_fetch: false`.
+    a host's token and is an intentional addition to the contract, because
+    rotating a token would otherwise mean removing the host. `capabilities`
+    reports `review_hosts` and `review_fetch: false`.
   - The `settings` window gains a **Review hosts** page, first under
     **Reviews**, with three commands (`settings_add_review_host`,
     `settings_set_review_host_token`, and `settings_remove_review_host`),
@@ -435,7 +443,9 @@ Changes are recorded here before a release version is assigned.
     documentation recommends. Rust checks every field before any dialog, and a
     native confirmation names the kind and the one REST origin the token is
     sent to. **Remove…** is confirmed natively and names how many reviews it
-    closes. **Set token…** shows no dialog.
+    closes. **Set token…** shows no dialog, and a token typed but not sent
+    stays only in the field of the same name, kind, and REST address, so a
+    host removed and added again at another address starts empty.
   - Not yet available: no fetch or posting adapter, review folder, review
     session, or **New Review** button exists, so nothing sends a request to a
     recorded host and no host has been shown to work. The client is tested

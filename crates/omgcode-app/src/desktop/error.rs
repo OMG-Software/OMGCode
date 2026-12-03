@@ -457,6 +457,12 @@ impl DesktopError {
                 replaced,
                 ..
             } => Self::review_host_binding_uncertain(credential_id, replaced.as_ref()),
+            ReviewHostCredentialError::RemovalUncertain { credential_id, .. } => Self::new(
+                "credential_removal_uncertain",
+                format!(
+                    "Whether the review host was removed is uncertain, and its token {credential_id} was kept. Run `review-host list` in the trusted CLI: if the host is still listed, remove it again; if it is gone, delete the item {credential_id} in the operating system's credential store."
+                ),
+            ),
         }
     }
 

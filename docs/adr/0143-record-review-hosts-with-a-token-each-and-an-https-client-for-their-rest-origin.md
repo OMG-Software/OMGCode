@@ -88,15 +88,26 @@ The contract leaves these choices open:
      shared resolver, not a second resolver.
    - A redirect to another scheme, host, or port is never followed and fails
      with `review_host_redirect`. A redirect within the origin is followed at
-     most twice, with the token.
-   - Only `GET`. A JSON body stops at 8 MiB and a file at 1 MiB and one byte.
+     most twice, with the token. A joined target obeys the 16 KiB URL limit
+     of a first request, and a query value the kind fixes (Azure DevOps's
+     `api-version`) stays on every hop: a target without it gains it, and one
+     that repeats the key or names another value is refused.
+   - Only `GET`. A JSON body stops at 8 MiB and a file at 1 MiB and one byte,
+     and a file read ends at that byte without waiting for the rest.
      Connecting times out after 10 seconds and a request after 60, across
-     redirect hops. At most four requests run at once per client. Responses
-     are requested with `Accept-Encoding: identity`, and any other encoding is
-     refused with `review_host_unsupported_encoding`.
+     redirect hops and the wait for a free slot. At most four requests run at
+     once per client, and a waiting request ends at its deadline or when it is
+     cancelled. Responses are requested with `Accept-Encoding: identity`, and
+     any other encoding is refused with `review_host_unsupported_encoding`.
+   - The system resolver runs on a blocking thread that cannot be stopped, so
+     a client also allows four name lookups at once, counted until the system
+     call returns and not until the request gives up. A fifth fails as a
+     lookup failure and starts nothing.
    - An error has a fixed `review_host_*` code and no server text, URL, or
      token. The client gives an adapter only eight response headers for
-     media type, paging, and pacing, each at most 1,024 bytes.
+     media type, paging, and pacing, each at most 1,024 bytes. `Link` may
+     arrive as several lines, which are joined in order with a comma; the
+     joined value is kept only if it fits.
    - Retrying, rate-limit pacing, and `review_host_rate_limited` are left to
      the adapters in increment 4. The client only gives them the headers.
 5. **Removal.** One shared function in `omgcode-app` removes a host for the
@@ -107,11 +118,19 @@ The contract leaves these choices open:
      debug builds. Increment 4 fills it, so it is the only code to change.
    - An item that cannot be deleted is reported with `credential_orphaned`
      and its identifier, and stays inert: no record names it.
+   - A removal record whose write or sync failed after it began may be on
+     disk, and replay then removes the host, so `review-host list` no longer
+     shows the item. That is reported with `credential_removal_uncertain`,
+     which names the kept item's identifier, and nothing is deleted. The
+     operator lists the hosts: a host still listed is removed again, and a
+     host that is gone leaves an item to delete by hand.
 6. **Trusted CLI.** `review-host add`, `list`, `set-token`, and `remove`.
    - A token is read from standard input only. Output names the host, its
      endpoint, the opaque credential identifier, and the backend, never a
      token.
-   - `set-token` is not in the contract (see below).
+   - `set-token` is an intentional addition to the contract, so that an
+     expiring token can be replaced without removing the host (see
+     Consequences).
 7. **Settings window.** **Review hosts** is the first page of the **Reviews**
    group, before **Review skills**. It has three commands, which makes 47 in
    the `settings` window and 87 in the policy.

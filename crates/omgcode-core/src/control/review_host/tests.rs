@@ -3,6 +3,7 @@
 //! collection and fail without one. Tests of the replay rules need neither.
 
 use super::*;
+use std::cell::RefCell;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -20,12 +21,41 @@ const REGISTRY: &str = "https://registry.example.com/api/";
 struct Fixture {
     data: PathBuf,
     credentials: CredentialStore,
+    /// Native items a test keeps on purpose, which no recorded binding names.
+    tracked: RefCell<Vec<CredentialId>>,
     _directory: tempfile::TempDir,
 }
 
 impl Fixture {
     fn store(&self) -> ControlStore {
         ControlStore::open(&self.data).expect("control store")
+    }
+
+    /// Delete this item when the test ends, also after a failed assertion.
+    fn track(&self, id: &CredentialId) {
+        self.tracked.borrow_mut().push(id.clone());
+    }
+}
+
+/// A test deletes the native items it stored, and only those: every item a
+/// recorded binding of this fixture's own journal names, and every item the
+/// test tracked because no binding names it. Another test or a real profile
+/// may hold items in the same native store, so nothing else is touched.
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let mut ids = std::mem::take(self.tracked.get_mut());
+        if let Ok(Some(store)) = ControlStore::open_existing(&self.data) {
+            ids.extend(
+                store
+                    .review_hosts()
+                    .iter()
+                    .map(|status| status.binding().id().clone()),
+            );
+        }
+        for id in ids {
+            // The operation under test may already have deleted it.
+            let _ = self.credentials.delete(&id);
+        }
     }
 }
 
@@ -40,6 +70,7 @@ fn fixture() -> Fixture {
     Fixture {
         data,
         credentials,
+        tracked: RefCell::new(Vec::new()),
         _directory: directory,
     }
 }
@@ -229,6 +260,8 @@ fn an_unfinished_removal_leaves_an_unnamed_item_and_no_usable_host() {
     let credentials = &fixture.credentials;
     let mut store = fixture.store();
     let host = add(&mut store, credentials, &github("acme-github"), SENTINEL);
+    // No binding names the item once the removal is recorded.
+    fixture.track(host.binding.id());
     let revision = store.revision();
     drop(
         store
@@ -243,7 +276,6 @@ fn an_unfinished_removal_leaves_an_unnamed_item_and_no_usable_host() {
     credentials
         .load(host.binding.id())
         .expect("the item is still there for the operator to delete");
-    credentials.delete(host.binding.id()).expect("cleanup");
 }
 
 /// A removal names a stale revision or an unknown host before recording
@@ -256,15 +288,54 @@ fn removing_an_unknown_host_or_with_a_stale_revision_is_refused() {
     let revision = store.revision();
     assert!(matches!(
         store.unbind_review_host("missing", revision),
-        Err(ControlError::UnknownReviewHost)
+        Err(ReviewHostCredentialError::Control(
+            ControlError::UnknownReviewHost
+        ))
     ));
     let host = add(&mut store, credentials, &github("acme-github"), SENTINEL);
     assert!(matches!(
         store.unbind_review_host("acme-github", revision),
-        Err(ControlError::Conflict { .. })
+        Err(ReviewHostCredentialError::Control(
+            ControlError::Conflict { .. }
+        ))
     ));
     assert!(store.review_host("acme-github").is_some());
     credentials.load(host.binding.id()).expect("untouched");
+}
+
+/// A removal whose journal write may have reached the file keeps the token's
+/// item and names it: replay then shows no host, so the error is the only
+/// record of the identifier.
+#[test]
+fn an_uncertain_removal_names_the_token_it_keeps() {
+    let fixture = fixture();
+    let credentials = &fixture.credentials;
+    let mut store = fixture.store();
+    let host = add(&mut store, credentials, &github("acme-github"), SENTINEL);
+    // Replay removes the host, so no binding will name the item.
+    fixture.track(host.binding.id());
+    store.fail_next_sync = true;
+    let revision = store.revision();
+    let error = store
+        .unbind_review_host("acme-github", revision)
+        .expect_err("uncertain");
+    let ReviewHostCredentialError::RemovalUncertain { credential_id, .. } = &error else {
+        panic!("expected an uncertain removal, got {error:?}");
+    };
+    assert_eq!(credential_id, host.binding.id());
+    let text = error.to_string();
+    assert!(text.contains(credential_id.as_str()), "{text}");
+    assert!(!text.contains("sentinel"), "no token text: {text}");
+    assert_eq!(
+        credentials.load(credential_id).expect("kept").expose(),
+        SENTINEL
+    );
+    drop(store);
+    // The event reached the file, so replay removes the host and the item has
+    // no record at all.
+    let reopened = fixture.store();
+    assert!(reopened.review_host("acme-github").is_none());
+    credentials.load(host.binding.id()).expect("still there");
 }
 
 /// Names, endpoints, tokens, uniqueness, and the limit are checked before any
@@ -522,6 +593,8 @@ fn an_uncertain_rebinding_keeps_both_tokens() {
     let credentials = &fixture.credentials;
     let mut store = fixture.store();
     let host = add(&mut store, credentials, &github("acme-github"), SENTINEL);
+    // The uncertain rebinding is recorded, so the first item loses its binding.
+    fixture.track(host.binding.id());
     store.fail_next_sync = true;
     let revision = store.revision();
     let error = store

@@ -10,11 +10,11 @@ const AZURE_SERVER: ReviewHostKind = ReviewHostKind::AzureDevOpsServer;
 const DATA_CENTER: ReviewHostKind = ReviewHostKind::BitbucketDataCenter;
 
 fn base(kind: ReviewHostKind, text: &str) -> ReviewHostEndpoint {
-    ReviewHostEndpoint::new(kind, Some(text), None).expect(text)
+    ReviewHostEndpoint::new(kind, Some(text), None).expect("the base URL is accepted")
 }
 
 fn refused_base(kind: ReviewHostKind, text: &str) -> EndpointRefusal {
-    ReviewHostEndpoint::new(kind, Some(text), None).expect_err(text)
+    ReviewHostEndpoint::new(kind, Some(text), None).expect_err("the base URL is refused")
 }
 
 // ---------------------------------------------------------------------------
@@ -324,6 +324,11 @@ fn a_base_url_that_breaks_a_rule_is_refused_with_that_reason() {
         ("https://2130706433", EndpointRefusal::IpLiteral),
         ("https://1.2.3.4.5", EndpointRefusal::IpLiteral),
         ("https://0x7f.1", EndpointRefusal::IpLiteral),
+        // A hexadecimal last label makes the parser read an IPv4 address even
+        // though every label passes the DNS character check.
+        ("https://192.168.0.0x1", EndpointRefusal::IpLiteral),
+        // The parser refuses a name that ends in a number but is no address.
+        ("https://ghe.0x7f.0x1", EndpointRefusal::InvalidHost),
         // Local names.
         ("https://localhost", EndpointRefusal::LocalName),
         ("https://LOCALHOST:8443", EndpointRefusal::LocalName),

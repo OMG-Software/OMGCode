@@ -29,6 +29,7 @@
 //!   no URL, and no token.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -43,7 +44,9 @@ use super::authorization::{token_header, validate_review_token};
 use super::{ReviewHostEndpoint, ReviewHostKind};
 use crate::control::Secret;
 use crate::turn::CancelToken;
-use crate::web_fetch::address::{AddressScope, PinningResolver, ResolveError, ResolveState};
+use crate::web_fetch::address::{
+    AddressScope, LookupLimit, PinningResolver, ResolveError, ResolveState,
+};
 use crate::web_fetch::client::{chain_has_io_error, chain_resolve_error};
 
 /// How long connecting may take.
@@ -75,6 +78,9 @@ const MAX_QUERY_VALUE_BYTES: usize = 4096;
 const MAX_ACCEPT_BYTES: usize = 128;
 /// The longest response header value an adapter can read, in bytes.
 const MAX_KEPT_HEADER_BYTES: usize = 1024;
+/// The kept headers whose value is a list that a host may split over several
+/// field lines.
+const LIST_HEADERS: [&str; 1] = ["link"];
 /// The response headers an adapter can read, in lower case: paging, pacing,
 /// and the media type.
 const KEPT_HEADERS: [&str; 8] = [
@@ -386,11 +392,31 @@ struct ConcurrencyLimit {
     busy: Mutex<usize>,
     freed: Condvar,
     max: usize,
+    /// The requests waiting for a slot now.
+    waiting: AtomicUsize,
 }
 
 /// One slot held for the length of a request.
 struct Slot<'limit> {
     limit: &'limit ConcurrencyLimit,
+}
+
+/// A request's place in the queue for a slot, for as long as it waits.
+struct Queued<'limit> {
+    waiting: &'limit AtomicUsize,
+}
+
+impl<'limit> Queued<'limit> {
+    fn enter(waiting: &'limit AtomicUsize) -> Self {
+        waiting.fetch_add(1, Ordering::AcqRel);
+        Self { waiting }
+    }
+}
+
+impl Drop for Queued<'_> {
+    fn drop(&mut self) {
+        self.waiting.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl ConcurrencyLimit {
@@ -399,12 +425,27 @@ impl ConcurrencyLimit {
             busy: Mutex::new(0),
             freed: Condvar::new(),
             max,
+            waiting: AtomicUsize::new(0),
         }
     }
 
-    /// Wait for a free slot, checking `cancel` between short waits.
-    fn acquire(&self, cancel: &CancelToken) -> Result<Slot<'_>, ReviewHostError> {
+    /// The requests waiting for a slot. A test that needs a waiter to be
+    /// queued before it acts waits for this count instead of sleeping.
+    #[cfg(test)]
+    fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::Acquire)
+    }
+
+    /// Wait for a free slot, checking `cancel` between short waits. A wait
+    /// that outlasts `deadline` fails with [`ReviewHostError::Timeout`], so a
+    /// queued request does not run past the one deadline every request has.
+    fn acquire(
+        &self,
+        cancel: &CancelToken,
+        deadline: Instant,
+    ) -> Result<Slot<'_>, ReviewHostError> {
         let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut queued = None;
         loop {
             if cancel.is_cancelled() {
                 return Err(ReviewHostError::Cancelled);
@@ -413,9 +454,14 @@ impl ConcurrencyLimit {
                 *busy = busy.saturating_add(1);
                 return Ok(Slot { limit: self });
             }
+            queued.get_or_insert_with(|| Queued::enter(&self.waiting));
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(ReviewHostError::Timeout);
+            }
             busy = self
                 .freed
-                .wait_timeout(busy, CANCEL_POLL)
+                .wait_timeout(busy, CANCEL_POLL.min(remaining))
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
@@ -481,6 +527,8 @@ pub struct ReviewHostClient {
     token: (HeaderName, HeaderValue),
     policy: ClientPolicy,
     slots: ConcurrencyLimit,
+    /// The name lookups still running, including those of cancelled requests.
+    lookups: Arc<LookupLimit>,
 }
 
 impl ReviewHostClient {
@@ -523,6 +571,7 @@ impl ReviewHostClient {
             token,
             policy,
             slots: ConcurrencyLimit::new(MAX_IN_FLIGHT),
+            lookups: Arc::new(LookupLimit::new(MAX_IN_FLIGHT)),
         })
     }
 
@@ -575,13 +624,17 @@ impl ReviewHostClient {
             return Err(ReviewHostError::Cancelled);
         }
         let url = self.url_for(request)?;
-        let _slot = self.slots.acquire(cancel)?;
+        // One deadline covers the wait for a slot as well as the request.
+        let deadline = Instant::now()
+            .checked_add(self.policy.deadline)
+            .ok_or(ReviewHostError::Internal)?;
+        let _slot = self.slots.acquire(cancel, deadline)?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_io()
             .enable_time()
             .build()
             .map_err(|_| ReviewHostError::Internal)?;
-        let result = runtime.block_on(self.run(url, request, cancel));
+        let result = runtime.block_on(self.run(url, request, cancel, deadline));
         // A name lookup runs on a blocking thread that cannot be stopped.
         // Dropping the runtime would wait for it, so detach it instead.
         runtime.shutdown_background();
@@ -631,10 +684,8 @@ impl ReviewHostClient {
         start: Url,
         request: &ReviewRequest,
         cancel: &CancelToken,
+        deadline: Instant,
     ) -> Result<ReviewResponse, ReviewHostError> {
-        let deadline = Instant::now()
-            .checked_add(self.policy.deadline)
-            .ok_or(ReviewHostError::Internal)?;
         let state = Arc::new(ResolveState::default());
         let client = self.http_client(&state)?;
         let user_agent = HeaderValue::from_str(&format!(
@@ -658,7 +709,7 @@ impl ReviewHostClient {
             if matches!(status, 301 | 302 | 303 | 307 | 308)
                 && let Some(location) = response.headers().get(LOCATION)
             {
-                let target = redirect_target(&current, location, &self.rest_base);
+                let target = redirect_target(&current, location, &self.rest_base, self.fixed_query);
                 // The redirect body is never read; dropping the response
                 // closes the connection.
                 drop(response);
@@ -684,7 +735,11 @@ impl ReviewHostClient {
             .tls_version_min(reqwest::tls::Version::TLS_1_2)
             .connect_timeout(self.policy.connect_timeout.min(self.policy.deadline))
             .pool_max_idle_per_host(0)
-            .dns_resolver(PinningResolver::with_scope(Arc::clone(state), self.scope))
+            .dns_resolver(PinningResolver::with_limit(
+                Arc::clone(state),
+                self.scope,
+                Arc::clone(&self.lookups),
+            ))
             .build()
             .map_err(|_| ReviewHostError::Internal)
     }
@@ -770,20 +825,42 @@ async fn guarded<F: Future>(
 /// The origin comparison covers scheme, host, and port, so a redirect from
 /// `https` to `http`, to another port, or to another name is refused and the
 /// token never leaves.
+///
+/// A host that fixes a query value (Azure DevOps's `api-version`) keeps it on
+/// every hop: a target that lacks it gains it, and one that repeats the key or
+/// names another value is refused. The joined target obeys the same length
+/// bound as a first request, however short its `Location` was.
 fn redirect_target(
     current: &Url,
     location: &HeaderValue,
     rest_base: &Url,
+    fixed_query: Option<(&str, &str)>,
 ) -> Result<Url, RedirectRefusal> {
     let location = location.to_str().map_err(|_| RedirectRefusal::Invalid)?;
     if location.len() > MAX_LOCATION_BYTES {
         return Err(RedirectRefusal::Invalid);
     }
-    let target = current
+    let mut target = current
         .join(location)
         .map_err(|_| RedirectRefusal::Invalid)?;
     if target.origin() != rest_base.origin() {
         return Err(RedirectRefusal::CrossOrigin);
+    }
+    if let Some((key, value)) = fixed_query {
+        let missing = {
+            let mut found = target.query_pairs().filter(|(name, _)| name == key);
+            match (found.next(), found.next()) {
+                (None, _) => true,
+                (Some((_, kept)), None) if kept == value => false,
+                _ => return Err(RedirectRefusal::Invalid),
+            }
+        };
+        if missing {
+            target.query_pairs_mut().append_pair(key, value);
+        }
+    }
+    if target.as_str().len() > MAX_URL_BYTES {
+        return Err(RedirectRefusal::Invalid);
     }
     Ok(target)
 }
@@ -825,12 +902,30 @@ fn encoding_is_identity(headers: &HeaderMap) -> bool {
 }
 
 /// The response headers an adapter may read.
+///
+/// A header that lists values (`Link`) may arrive as several field lines, so
+/// its lines are joined in order with a comma, which is what one line would
+/// hold. Every other header keeps its first line. A value over
+/// [`MAX_KEPT_HEADER_BYTES`], joined or not, or one that is not text, is left
+/// out whole.
 fn kept_headers(headers: &HeaderMap) -> Vec<(&'static str, String)> {
     KEPT_HEADERS
         .iter()
         .filter_map(|name| {
-            let value = headers.get(*name)?.to_str().ok()?;
-            (value.len() <= MAX_KEPT_HEADER_BYTES).then(|| (*name, value.trim().to_owned()))
+            let value = if LIST_HEADERS.contains(name) {
+                let lines = headers
+                    .get_all(*name)
+                    .iter()
+                    .map(|line| line.to_str().ok().map(str::trim))
+                    .collect::<Option<Vec<_>>>()?;
+                if lines.is_empty() {
+                    return None;
+                }
+                lines.join(", ")
+            } else {
+                headers.get(*name)?.to_str().ok()?.trim().to_owned()
+            };
+            (value.len() <= MAX_KEPT_HEADER_BYTES).then_some((*name, value))
         })
         .collect()
 }
@@ -878,6 +973,11 @@ async fn read_response(
             }
         }
         body.extend_from_slice(&chunk);
+        // The one byte past the limit proves a file is too large. Waiting for
+        // the end of the stream could turn a stalled server into a timeout.
+        if limit == BodyLimit::File && body.len() >= max {
+            break;
+        }
     }
     // Dropping the response closes the connection, including after a cut.
     drop(response);

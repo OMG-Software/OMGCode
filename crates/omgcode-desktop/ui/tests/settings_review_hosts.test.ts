@@ -449,6 +449,52 @@ describe("a recorded review host", () => {
     );
   });
 
+  /** Types a token into the open "Set token…" field of a card, as the operator does. */
+  function typeCardToken(name: string, value: string): void {
+    const disclosure = cardOf(name).querySelector<HTMLDetailsElement>("details");
+    const input = cardOf(name).querySelector<HTMLInputElement>("input[type=password]");
+    if (disclosure === null || input === null) {
+      throw new Error(`No token field on ${name}`);
+    }
+    disclosure.open = true;
+    input.value = value;
+  }
+
+  function cardTokenValue(name: string): string {
+    return cardOf(name).querySelector<HTMLInputElement>("input[type=password]")?.value ?? "<none>";
+  }
+
+  it("keeps an unsent token on the same host across a redraw", async () => {
+    await start(() => overview([host(), host({ name: "other", kind: "gitlab" })]), {
+      settings_remove_review_host: () => overview([host()], { revision: 6 }),
+    });
+    typeCardToken("work", TOKEN);
+    buttonByLabel(cardOf("other"), "Remove other").click();
+    await settle();
+    expect(root.textContent).toContain("Revision 6");
+    expect(cardTokenValue("work")).toBe(TOKEN);
+  });
+
+  it("never moves an unsent token to a host of the same name at another address", async () => {
+    // The CLI removed `work` and added another `work` that names a different server.
+    const replacement = host({
+      kind: "gitlab_self_managed",
+      kind_label: "GitLab (self-managed)",
+      base_url: "https://git.example.org",
+      rest_origin: "https://git.example.org",
+    });
+    await start(() => overview([host(), host({ name: "other", kind: "gitlab" })]), {
+      settings_remove_review_host: () => overview([replacement], { revision: 6 }),
+    });
+    typeCardToken("work", TOKEN);
+    buttonByLabel(cardOf("other"), "Remove other").click();
+    await settle();
+    expect(root.textContent).toContain("Revision 6");
+    expect(cardOf("work").textContent).toContain("https://git.example.org");
+    expect(cardTokenValue("work")).toBe("");
+    expect(pageHolds(TOKEN)).toBe(false);
+  });
+
   it("shows a declined removal as no change and keeps the host", async () => {
     await start(() => overview([host()]), {
       settings_remove_review_host: () => rejection("cancelled", "The change was cancelled."),
@@ -513,6 +559,14 @@ describe("the mock backend", () => {
 
     await add("ghe", "github_enterprise", { base: "https://ghe.example.com" });
     expect(cardOf("ghe").textContent).toContain("https://ghe.example.com");
+
+    // A path prefix is part of the address core records, so the mock keeps it.
+    await add("tfs", "azure_devops_server", {
+      base: "https://tfs.example.com/tfs/DefaultCollection",
+    });
+    expect(cardOf("tfs").textContent).toContain("https://tfs.example.com/tfs/DefaultCollection");
+    await add("prefixed", "github_enterprise", { base: "https://ghe.example.com/prefix" });
+    expect(cardOf("prefixed").textContent).toContain("https://ghe.example.com/prefix");
 
     const input = cardOf("work").querySelector<HTMLInputElement>("input[type=password]");
     if (input === null) {

@@ -1955,8 +1955,9 @@ waits. The window shows:
   The **Review hosts** page (ADR-0143), first under **Reviews**, records the
   code hosts a review will read from. **Add host…** opens a form in the page:
   a kind select, a name, the field the kind needs (a base URL for a self-hosted
-  kind, an organization for Azure DevOps, nothing for the others, whose fixed
-  address the form shows), and a write-only password field for the token. The
+  kind, an organization for Azure DevOps, nothing for the others), and a
+  write-only password field for the token. The form does not show a fixed
+  cloud address: the native confirmation names the derived REST origin. The
   scopes the kind's documentation recommends sit behind an information button,
   and say OMGCode cannot check them. **Add host** sends
   `settings_add_review_host`. Rust checks every field's shape and length and
@@ -1970,7 +1971,10 @@ waits. The window shows:
   base URL, organization, and whether its token can be read. A host whose token
   cannot be read says so. **Set token…** sends `settings_set_review_host_token`
   and shows no dialog, because the token goes only to the origin the host
-  already records. **Remove…** calls `settings_remove_review_host` after a
+  already records. A token typed but not sent survives a redraw only in the
+  field of the same name, kind, and REST address, so a host that the CLI
+  removed and added again under that name at another address starts empty.
+  **Remove…** calls `settings_remove_review_host` after a
   native confirmation that says the token is deleted and, when reviews would
   close, how many. The record is removed first, the hook that closes the
   host's reviews runs next (none exist yet), and the native item is deleted

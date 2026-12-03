@@ -276,6 +276,21 @@ pub enum ReviewHostCredentialError {
         /// recorded, it is no longer bound and was not deleted.
         replaced: Option<CredentialId>,
     },
+    /// The removal's journal write or sync failed after it began, so the host
+    /// may or may not be removed. The token's item was not touched. If replay
+    /// removes the host, nothing names the item any more and `review-host list`
+    /// no longer shows its identifier, so this error is the only place that
+    /// does.
+    #[error(
+        "the removal of the review host that names credential {credential_id} may or may not be recorded ({error}); the credential was kept. Run review-host list: if the host is still listed, remove it again; if it is gone, delete the item {credential_id} by hand"
+    )]
+    RemovalUncertain {
+        /// Why the removal write is uncertain.
+        #[source]
+        error: ControlError,
+        /// The identifier of the token the removed host named.
+        credential_id: CredentialId,
+    },
 }
 
 impl From<ProviderCredentialError> for ReviewHostCredentialError {
@@ -627,26 +642,40 @@ impl ControlStore {
     /// # Errors
     ///
     /// Refuses a stale revision or an unknown host before anything is
-    /// recorded.
+    /// recorded, as [`ReviewHostCredentialError::Control`]. A journal write or
+    /// sync that failed after it began may have recorded the removal, and is
+    /// [`ReviewHostCredentialError::RemovalUncertain`], which names the token's
+    /// item so the operator can still find it.
     pub fn unbind_review_host(
         &mut self,
         name: &str,
         expected_revision: u64,
-    ) -> Result<ReviewHostUnbinding, ControlError> {
+    ) -> Result<ReviewHostUnbinding, ReviewHostCredentialError> {
         self.check_revision(expected_revision)?;
         let status = self
             .review_host(name)
             .ok_or(ControlError::UnknownReviewHost)?;
         let (host_id, binding) = (status.id(), status.binding.clone());
         let closed_reviews = self.reviews_bound_to_review_host(host_id);
-        self.append(
+        let revision = self.next_revision()?;
+        let appended = self.append(
             Action::ReviewHostRemoved {
                 host_id,
                 credential_id: binding.id().clone(),
                 closed_reviews: closed_reviews.clone(),
             },
-            self.next_revision()?,
-        )?;
+            revision,
+        );
+        if let Err(error) = appended {
+            return Err(if binding_write_uncertain(&error) {
+                ReviewHostCredentialError::RemovalUncertain {
+                    error,
+                    credential_id: binding.id().clone(),
+                }
+            } else {
+                ReviewHostCredentialError::Control(error)
+            });
+        }
         Ok(ReviewHostUnbinding {
             host_id,
             name: name.to_owned(),

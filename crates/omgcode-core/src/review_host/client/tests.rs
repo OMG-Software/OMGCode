@@ -4,7 +4,7 @@
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
@@ -39,6 +39,11 @@ enum Reply {
     Unframed { body: Vec<u8> },
     /// The head of a 100-byte response and 3 bytes of it, then silence.
     StallBody,
+    /// A file response one byte past the file limit, declared a byte longer
+    /// than that, then silence: the sentinel byte alone proves it too large.
+    StallFile,
+    /// The connection is accepted and read, then closed with no reply.
+    Close,
 }
 
 fn json(body: &[u8]) -> Reply {
@@ -64,6 +69,10 @@ fn redirect(code: u16, location: &str) -> Reply {
 /// What the fixture saw once it finished.
 struct Seen {
     heads: Vec<String>,
+    /// Replies after which the client's close was not observed. The close
+    /// order is what keeps TIME_WAIT on the client side (ADR-0078), so a
+    /// fixture that cannot see it fails the test instead of passing it.
+    unobserved_closes: usize,
 }
 
 struct Fixture {
@@ -85,7 +94,10 @@ impl Fixture {
         let address = listener.local_addr().expect("fixture address");
         let (sender, replied) = channel();
         let task = thread::spawn(move || {
-            let mut seen = Seen { heads: Vec::new() };
+            let mut seen = Seen {
+                heads: Vec::new(),
+                unobserved_closes: 0,
+            };
             for index in 0..connections {
                 let Some(mut stream) = accept_bounded(&listener) else {
                     break;
@@ -93,7 +105,9 @@ impl Fixture {
                 let head = read_head(&mut stream);
                 let planned = reply(address, index, &head);
                 seen.heads.push(head);
-                answer(&mut stream, planned, &sender);
+                if !answer(&mut stream, planned, &sender) {
+                    seen.unobserved_closes += 1;
+                }
             }
             seen
         });
@@ -110,7 +124,12 @@ impl Fixture {
     }
 
     fn finish(self) -> Seen {
-        self.task.join().expect("fixture thread")
+        let seen = self.task.join().expect("fixture thread");
+        assert_eq!(
+            seen.unobserved_closes, 0,
+            "the fixture never saw the client close its side"
+        );
+        seen
     }
 }
 
@@ -153,7 +172,9 @@ fn read_head(stream: &mut TcpStream) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn answer(stream: &mut TcpStream, reply: Reply, replied: &Sender<()>) {
+/// Write one reply. Returns `false` when the reply was written in full and the
+/// client's close was then not observed.
+fn answer(stream: &mut TcpStream, reply: Reply, replied: &Sender<()>) -> bool {
     match reply {
         Reply::Full {
             status,
@@ -175,9 +196,8 @@ fn answer(stream: &mut TcpStream, reply: Reply, replied: &Sender<()>) {
                 .and_then(|()| stream.write_all(&body))
                 .and_then(|()| stream.flush());
             let _ = replied.send(());
-            if written.is_ok() {
-                await_client_close(stream);
-            }
+            // A failed write is a client that cut a large body short.
+            written.is_err() || await_client_close(stream)
         }
         Reply::Unframed { body } => {
             let head = "HTTP/1.1 200 X\r\nContent-Type: application/octet-stream\r\n\
@@ -187,14 +207,38 @@ fn answer(stream: &mut TcpStream, reply: Reply, replied: &Sender<()>) {
                 .and_then(|()| stream.write_all(&body))
                 .and_then(|()| stream.flush());
             let _ = replied.send(());
+            true
         }
         Reply::StallBody => {
             let head = "HTTP/1.1 200 X\r\nContent-Length: 100\r\nContent-Type: text/plain\r\n\
                         Connection: close\r\n\r\nabc";
             if stream.write_all(head.as_bytes()).is_ok() {
                 let _ = replied.send(());
-                await_client_close(stream);
+                await_client_close(stream)
+            } else {
+                true
             }
+        }
+        Reply::StallFile => {
+            let head = format!(
+                "HTTP/1.1 200 X\r\nContent-Length: {}\r\nContent-Type: text/plain\r\n\
+                 Connection: close\r\n\r\n",
+                MAX_FILE_BYTES + 2
+            );
+            let sent = stream
+                .write_all(head.as_bytes())
+                .and_then(|()| stream.write_all(&vec![b'f'; MAX_FILE_BYTES + 1]))
+                .and_then(|()| stream.flush());
+            if sent.is_ok() {
+                let _ = replied.send(());
+                await_client_close(stream)
+            } else {
+                true
+            }
+        }
+        Reply::Close => {
+            let _ = replied.send(());
+            true
         }
     }
 }
@@ -575,6 +619,101 @@ fn a_third_redirect_is_refused() {
     assert_eq!(seen.heads.len(), 3);
 }
 
+/// An Azure request carries its fixed `api-version` on every hop, wherever the
+/// host sends it.
+#[test]
+fn a_redirect_keeps_the_fixed_azure_api_version() {
+    let fixture = Fixture::start(3, |_, index, _| match index {
+        0 => redirect(302, "/b"),
+        1 => redirect(302, "/c?x=1&api-version=7.1"),
+        _ => json(b"done"),
+    });
+    let base = fixture.base("/org");
+    let response = fetch(
+        &client(ReviewHostKind::AzureDevOps, &base),
+        &request(&["a"]),
+    )
+    .expect("response");
+    let seen = fixture.finish();
+    assert_eq!(response.body(), b"done");
+    let lines: Vec<&str> = seen.heads.iter().map(|head| request_line(head)).collect();
+    assert_eq!(
+        lines,
+        [
+            "GET /org/a?api-version=7.1 HTTP/1.1",
+            "GET /b?api-version=7.1 HTTP/1.1",
+            "GET /c?x=1&api-version=7.1 HTTP/1.1"
+        ]
+    );
+}
+
+#[test]
+fn a_redirect_that_changes_or_repeats_the_azure_api_version_is_refused() {
+    for target in [
+        "/b?api-version=6.0",
+        "/b?api-version=7.1&api-version=7.1",
+        "/b?api-version=7.1&api-version=6.0",
+    ] {
+        // One connection: the refusal comes before a second request is sent,
+        // and a fixture waiting for another would only run out its accept wait.
+        let fixture = Fixture::start(1, move |_, _, _| redirect(302, target));
+        let base = fixture.base("/org");
+        let error = fetch(
+            &client(ReviewHostKind::AzureDevOps, &base),
+            &request(&["a"]),
+        )
+        .expect_err(target);
+        let seen = fixture.finish();
+        assert_eq!(
+            error,
+            ReviewHostError::Redirect(RedirectRefusal::Invalid),
+            "{target}"
+        );
+        assert_eq!(seen.heads.len(), 1, "{target}");
+    }
+}
+
+/// Only a host that fixes a query value gets one added; another kind's
+/// redirect target is followed exactly as the host wrote it.
+#[test]
+fn a_redirect_target_is_otherwise_left_as_written() {
+    let current = Url::parse("https://api.example.com/api/a?x=1").expect("url");
+    let rest_base = Url::parse("https://api.example.com/api").expect("url");
+    let location = HeaderValue::from_static("/b?y=2");
+    let target = redirect_target(&current, &location, &rest_base, None).expect("target");
+    assert_eq!(target.as_str(), "https://api.example.com/b?y=2");
+    let fixed = Some(("api-version", "7.1"));
+    let target = redirect_target(&current, &location, &rest_base, fixed).expect("target");
+    assert_eq!(
+        target.as_str(),
+        "https://api.example.com/b?y=2&api-version=7.1"
+    );
+}
+
+/// A redirect target obeys the length bound of a first request, however short
+/// its `Location` was: a relative target keeps the long path it extends.
+#[test]
+fn a_redirect_target_over_the_request_length_limit_is_refused() {
+    let segment = "a".repeat(4096);
+    let current = Url::parse(&format!(
+        "https://api.example.com/{segment}/{segment}/{segment}/last"
+    ))
+    .expect("url");
+    assert!(current.as_str().len() <= MAX_URL_BYTES);
+    let rest_base = Url::parse("https://api.example.com").expect("url");
+
+    let long = "b".repeat(MAX_LOCATION_BYTES - 1);
+    let location = HeaderValue::from_str(&long).expect("location");
+    assert_eq!(
+        redirect_target(&current, &location, &rest_base, None),
+        Err(RedirectRefusal::Invalid)
+    );
+
+    let short = HeaderValue::from_static("next");
+    let target = redirect_target(&current, &short, &rest_base, None).expect("short target");
+    assert!(target.as_str().len() <= MAX_URL_BYTES);
+}
+
 #[test]
 fn a_redirect_to_another_origin_is_refused_and_the_token_goes_nowhere_else() {
     // Each case is a target the same-origin rule must refuse. The first goes
@@ -692,6 +831,62 @@ fn a_failure_status_is_a_response_with_the_pacing_headers() {
     assert!(!shown.contains("slow down"), "{shown}");
 }
 
+/// A host may send `rel="prev"` and `rel="next"` on separate `Link` lines. An
+/// adapter that sees only the first line would stop paging early.
+#[test]
+fn link_lines_are_joined_in_order_and_other_headers_keep_their_first_line() {
+    let fixture = Fixture::start(1, |_, _, _| {
+        status(
+            200,
+            vec![
+                (
+                    "Link",
+                    "<https://x.example.com/p1>; rel=\"prev\"".to_owned(),
+                ),
+                (
+                    "Link",
+                    "<https://x.example.com/p3>; rel=\"next\"".to_owned(),
+                ),
+                ("Retry-After", "7".to_owned()),
+                ("Retry-After", "9".to_owned()),
+            ],
+            b"{}",
+        )
+    });
+    let base = fixture.base("/api");
+    let response =
+        fetch(&client(ReviewHostKind::GitHub, &base), &request(&["a"])).expect("response");
+    fixture.finish();
+    assert_eq!(
+        response.header("link"),
+        Some("<https://x.example.com/p1>; rel=\"prev\", <https://x.example.com/p3>; rel=\"next\"")
+    );
+    assert_eq!(response.header("retry-after"), Some("7"));
+}
+
+#[test]
+fn link_lines_that_together_pass_the_header_limit_are_left_out() {
+    let half = format!(
+        "<https://x.example.com/{}>",
+        "a".repeat(MAX_KEPT_HEADER_BYTES / 2)
+    );
+    let fixture = Fixture::start(1, move |_, _, _| {
+        status(
+            200,
+            vec![
+                ("Link", format!("{half}; rel=\"prev\"")),
+                ("Link", format!("{half}; rel=\"next\"")),
+            ],
+            b"{}",
+        )
+    });
+    let base = fixture.base("/api");
+    let response =
+        fetch(&client(ReviewHostKind::GitHub, &base), &request(&["a"])).expect("response");
+    fixture.finish();
+    assert_eq!(response.header("link"), None);
+}
+
 #[test]
 fn a_json_body_is_kept_up_to_eight_mebibytes() {
     let fixture = Fixture::start(1, |_, _, _| json(&vec![b'a'; MAX_JSON_BYTES]));
@@ -739,6 +934,29 @@ fn a_file_download_stops_one_byte_past_one_mebibyte() {
         assert_eq!(response.body().len(), kept, "{sent} bytes");
         assert_eq!(response.exceeds_file_limit(), exceeds, "{sent} bytes");
     }
+}
+
+/// The byte past the limit is proof enough. A server that then stalls, with
+/// the declared length still unmet, must not turn the answer into a timeout.
+#[test]
+fn a_file_one_byte_past_the_limit_ends_the_read_without_waiting_for_more() {
+    let fixture = Fixture::start(1, |_, _, _| Reply::StallFile);
+    let base = fixture.base("/api");
+    let started = Instant::now();
+    let response = fetch(
+        &client_with(
+            ReviewHostKind::GitHub,
+            &base,
+            AddressScope::Any,
+            Duration::from_secs(15),
+        ),
+        &file_request(),
+    )
+    .expect("the sentinel byte ends the read");
+    fixture.finish();
+    assert_eq!(response.body().len(), MAX_FILE_BYTES + 1);
+    assert!(response.exceeds_file_limit());
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 #[test]
@@ -839,7 +1057,8 @@ fn a_cloud_kind_resolves_under_the_global_scope_and_a_self_hosted_kind_under_the
 
 #[test]
 fn a_stalled_body_times_out() {
-    let fixture = Fixture::start(1, |_, _, _| Reply::StallBody);
+    let mut fixture = Fixture::start(1, |_, _, _| Reply::StallBody);
+    let replied = fixture.replied.take().expect("receiver");
     let base = fixture.base("/api");
     let started = Instant::now();
     let error = fetch(
@@ -847,14 +1066,21 @@ fn a_stalled_body_times_out() {
             ReviewHostKind::GitHub,
             &base,
             AddressScope::Any,
-            Duration::from_millis(500),
+            Duration::from_millis(1500),
         ),
         &request(&["a"]),
     )
     .expect_err("stall");
-    fixture.finish();
+    let seen = fixture.finish();
     assert_eq!(error, ReviewHostError::Timeout);
     assert!(started.elapsed() < Duration::from_secs(10));
+    // The fixture got the request and sent the head and three bytes, so the
+    // timeout is the body's and not an earlier phase's.
+    assert_eq!(seen.heads.len(), 1);
+    assert!(
+        replied.try_recv().is_ok(),
+        "the fixture never sent its partial response"
+    );
 }
 
 #[test]
@@ -955,16 +1181,17 @@ fn a_token_that_cannot_be_sent_is_refused_when_the_client_is_built() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_refused_connection_is_a_coded_error_that_names_neither_the_token_nor_the_url() {
-    let closed = {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        listener.local_addr().expect("address").port()
-    };
-    let base = Url::parse(&format!("http://127.0.0.1:{closed}/api")).expect("url");
+fn a_connection_the_server_drops_is_a_coded_error_that_names_neither_the_token_nor_the_url() {
+    // The fixture holds the port from the first connect to the end, so no
+    // parallel test can be handed it.
+    let fixture = Fixture::start(1, |_, _, _| Reply::Close);
+    let base = fixture.base("/api");
     let error =
-        fetch(&client(ReviewHostKind::GitHub, &base), &request(&["a"])).expect_err("refused");
-    assert_eq!(error, ReviewHostError::ConnectFailed);
-    assert_eq!(error.code(), "review_host_connect_failed");
+        fetch(&client(ReviewHostKind::GitHub, &base), &request(&["a"])).expect_err("dropped");
+    let seen = fixture.finish();
+    assert_eq!(seen.heads.len(), 1, "the request reached the fixture");
+    assert_eq!(error, ReviewHostError::Transport);
+    assert_eq!(error.code(), "review_host_transport");
     assert_clean(&format!("{error} {error:?} {}", error.code()));
 }
 
@@ -1007,48 +1234,83 @@ fn every_error_has_a_distinct_code_and_a_message_free_of_server_text() {
 // In-flight limit
 // ---------------------------------------------------------------------------
 
+/// A deadline far enough off that only a failure reaches it.
+fn soon() -> Instant {
+    Instant::now() + FIXTURE_WAIT
+}
+
+/// Poll until `condition` holds, and fail the test when it does not within
+/// [`FIXTURE_WAIT`]: a wait that never ends is a failure, not a skip. The
+/// condition reads state a thread has already published, so what the test does
+/// next does not depend on how long the poll took.
+fn wait_for(what: &str, condition: impl Fn() -> bool) {
+    let deadline = soon();
+    while !condition() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
 #[test]
 fn no_more_than_the_limit_run_at_once() {
+    const WORKERS: usize = 12;
     let limit = Arc::new(ConcurrencyLimit::new(MAX_IN_FLIGHT));
     let running = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
-    let workers: Vec<_> = (0..12)
+    let release = Arc::new(AtomicBool::new(false));
+    let workers: Vec<_> = (0..WORKERS)
         .map(|_| {
-            let (limit, running, peak) =
-                (Arc::clone(&limit), Arc::clone(&running), Arc::clone(&peak));
+            let (limit, running, peak, release) = (
+                Arc::clone(&limit),
+                Arc::clone(&running),
+                Arc::clone(&peak),
+                Arc::clone(&release),
+            );
             thread::spawn(move || {
-                let _slot = limit.acquire(&CancelToken::new()).expect("slot");
+                let _slot = limit.acquire(&CancelToken::new(), soon()).expect("slot");
                 let now = running.fetch_add(1, Ordering::SeqCst) + 1;
                 peak.fetch_max(now, Ordering::SeqCst);
-                // Hold the slot long enough for the others to arrive.
-                thread::sleep(Duration::from_millis(15));
+                wait_for("the release", || release.load(Ordering::SeqCst));
                 running.fetch_sub(1, Ordering::SeqCst);
             })
         })
         .collect();
+    // Every slot is held and every other worker is queued behind them, so the
+    // limit is what keeps the rest out.
+    wait_for("the slots to fill and the rest to queue", || {
+        running.load(Ordering::SeqCst) == MAX_IN_FLIGHT
+            && limit.waiting() == WORKERS - MAX_IN_FLIGHT
+    });
+    assert_eq!(*limit.busy.lock().expect("busy"), MAX_IN_FLIGHT);
+    assert_eq!(peak.load(Ordering::SeqCst), MAX_IN_FLIGHT);
+    release.store(true, Ordering::SeqCst);
     for worker in workers {
         worker.join().expect("worker");
     }
-    assert!(peak.load(Ordering::SeqCst) <= MAX_IN_FLIGHT);
+    assert_eq!(peak.load(Ordering::SeqCst), MAX_IN_FLIGHT);
     assert_eq!(running.load(Ordering::SeqCst), 0);
     assert_eq!(*limit.busy.lock().expect("busy"), 0);
+    assert_eq!(limit.waiting(), 0);
 }
 
 #[test]
 fn a_waiting_request_takes_a_slot_when_one_is_released() {
     let limit = ConcurrencyLimit::new(2);
     let cancel = CancelToken::new();
-    let first = limit.acquire(&cancel).expect("first");
-    let second = limit.acquire(&cancel).expect("second");
+    let first = limit.acquire(&cancel, soon()).expect("first");
+    let second = limit.acquire(&cancel, soon()).expect("second");
     let (sender, receiver) = channel();
     thread::scope(|scope| {
         scope.spawn(|| {
-            let slot = limit.acquire(&CancelToken::new()).expect("third");
+            let slot = limit
+                .acquire(&CancelToken::new(), soon())
+                .expect("the waiting request took the released slot");
             sender.send(()).expect("send");
             drop(slot);
         });
+        wait_for("the third request to queue", || limit.waiting() == 1);
         assert!(
-            receiver.recv_timeout(Duration::from_millis(150)).is_err(),
+            receiver.try_recv().is_err(),
             "a third request ran while two held the slots"
         );
         drop(first);
@@ -1058,20 +1320,63 @@ fn a_waiting_request_takes_a_slot_when_one_is_released() {
     });
     drop(second);
     assert_eq!(*limit.busy.lock().expect("busy"), 0);
+    assert_eq!(limit.waiting(), 0);
 }
 
 #[test]
 fn cancelling_ends_the_wait_for_a_slot() {
     let limit = ConcurrencyLimit::new(1);
-    let held = limit.acquire(&CancelToken::new()).expect("slot");
+    let held = limit.acquire(&CancelToken::new(), soon()).expect("slot");
     let cancel = CancelToken::new();
     let error = thread::scope(|scope| {
-        let waiter = scope.spawn(|| limit.acquire(&cancel).err());
-        thread::sleep(Duration::from_millis(100));
+        let waiter = scope.spawn(|| limit.acquire(&cancel, soon()).err());
+        wait_for("the waiter to queue", || limit.waiting() == 1);
         cancel.cancel();
         waiter.join().expect("waiter")
     });
     assert_eq!(error, Some(ReviewHostError::Cancelled));
     drop(held);
     assert_eq!(*limit.busy.lock().expect("busy"), 0);
+    assert_eq!(limit.waiting(), 0);
+}
+
+#[test]
+fn a_queued_request_stops_waiting_at_its_deadline() {
+    let limit = ConcurrencyLimit::new(1);
+    let held = limit.acquire(&CancelToken::new(), soon()).expect("slot");
+    let started = Instant::now();
+    let error = limit
+        .acquire(
+            &CancelToken::new(),
+            Instant::now() + Duration::from_millis(100),
+        )
+        .err();
+    assert_eq!(error, Some(ReviewHostError::Timeout));
+    assert!(started.elapsed() < FIXTURE_WAIT);
+    drop(held);
+    assert_eq!(limit.waiting(), 0);
+}
+
+/// The request deadline covers the wait for a slot, not only the request:
+/// a call that queues behind four others gives up at its own deadline.
+#[test]
+fn a_request_queued_behind_a_full_client_times_out_without_sending() {
+    // Nothing listens here, so a request that were sent would fail another way.
+    let base = Url::parse("http://127.0.0.1:9/api").expect("url");
+    let client = client_with(
+        ReviewHostKind::GitHub,
+        &base,
+        AddressScope::Any,
+        Duration::from_millis(300),
+    );
+    let cancel = CancelToken::new();
+    let held: Vec<_> = (0..MAX_IN_FLIGHT)
+        .map(|_| client.slots.acquire(&cancel, soon()).expect("slot"))
+        .collect();
+    let started = Instant::now();
+    let error = fetch(&client, &request(&["a"])).expect_err("queued");
+    assert_eq!(error, ReviewHostError::Timeout);
+    assert!(started.elapsed() < FIXTURE_WAIT);
+    drop(held);
+    assert_eq!(client.slots.waiting(), 0);
 }

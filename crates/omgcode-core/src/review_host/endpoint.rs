@@ -402,6 +402,14 @@ fn normalize_host(host: &str) -> Result<String, EndpointRefusal> {
     if numeric_last {
         return Err(EndpointRefusal::IpLiteral);
     }
+    // The parser also reads a hexadecimal last label (`0x1`) as part of an
+    // IPv4 address, which the check above does not see. Ask it directly, so
+    // only what it reads as a domain name is a DNS name here.
+    let parsed =
+        Url::parse(&format!("https://{host}")).map_err(|_| EndpointRefusal::InvalidHost)?;
+    if parsed.domain().is_none() {
+        return Err(EndpointRefusal::IpLiteral);
+    }
     if labels.len() < 2
         || host == "localhost"
         || host.ends_with(".localhost")

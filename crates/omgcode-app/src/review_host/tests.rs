@@ -2,10 +2,11 @@
 //! credential store. On Linux these need an unlocked Secret Service default
 //! collection and fail without one.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 
 use omgcode_core::control::{
-    ControlError, ControlStore, CredentialError, CredentialStore, NewReviewHost,
+    ControlError, ControlStore, CredentialError, CredentialId, CredentialStore, NewReviewHost,
     ReviewHostCredentialError, Secret,
 };
 use omgcode_core::review_host::ReviewHostKind;
@@ -18,7 +19,20 @@ const TOKEN: &[u8] = b"omgcode-app-review-host-token-3e7d";
 struct Fixture {
     data: PathBuf,
     credentials: CredentialStore,
+    /// The native items this test stored. They are deleted when it ends, also
+    /// after a failed assertion, and nothing else is: another test or a real
+    /// profile may hold items in the same native store.
+    created: RefCell<Vec<CredentialId>>,
     _directory: tempfile::TempDir,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        for id in self.created.get_mut().drain(..) {
+            // The operation under test may already have deleted it.
+            let _ = self.credentials.delete(&id);
+        }
+    }
 }
 
 fn fixture() -> Fixture {
@@ -31,6 +45,7 @@ fn fixture() -> Fixture {
     Fixture {
         data,
         credentials,
+        created: RefCell::new(Vec::new()),
         _directory: directory,
     }
 }
@@ -38,7 +53,7 @@ fn fixture() -> Fixture {
 fn add_github(fixture: &Fixture, name: &str) -> omgcode_core::control::ReviewHostAdded {
     let mut store = ControlStore::open(&fixture.data).expect("control store");
     let revision = store.revision();
-    store
+    let host = store
         .add_review_host(
             &fixture.credentials,
             &NewReviewHost {
@@ -50,7 +65,9 @@ fn add_github(fixture: &Fixture, name: &str) -> omgcode_core::control::ReviewHos
             &Secret::new(TOKEN.to_vec()).expect("token"),
             revision,
         )
-        .expect("add host")
+        .expect("add host");
+    fixture.created.borrow_mut().push(host.binding.id().clone());
+    host
 }
 
 /// The record is written and the native item is deleted, in that order.

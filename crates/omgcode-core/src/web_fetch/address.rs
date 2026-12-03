@@ -14,7 +14,8 @@
 
 use std::future::Future;
 use std::io;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
@@ -283,6 +284,82 @@ where
     }
 }
 
+/// How many name lookups one client may have running at once.
+///
+/// A lookup runs the operating system's resolver on a blocking thread that
+/// cannot be stopped. A cancelled or timed-out request returns at once, but
+/// its lookup keeps running, so a client that counted only requests could
+/// start new lookups while the old ones still hold their threads. The permit
+/// moves into the blocking closure and is released only when the system call
+/// returns, so the threads one client has outstanding never exceed the limit,
+/// whatever its callers do. A lookup that finds the limit reached fails as an
+/// ordinary lookup failure.
+#[derive(Debug)]
+pub(crate) struct LookupLimit {
+    running: AtomicUsize,
+    max: usize,
+}
+
+impl LookupLimit {
+    /// A limit of `max` lookups at once.
+    pub(crate) const fn new(max: usize) -> Self {
+        Self {
+            running: AtomicUsize::new(0),
+            max,
+        }
+    }
+
+    /// Take a permit, or `None` when `max` lookups are already running.
+    fn try_start(self: &Arc<Self>) -> Option<LookupPermit> {
+        self.running
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |running| {
+                (running < self.max).then(|| running.saturating_add(1))
+            })
+            .ok()
+            .map(|_| LookupPermit {
+                limit: Arc::clone(self),
+            })
+    }
+
+    /// The lookups running now.
+    #[cfg(test)]
+    pub(crate) fn running(&self) -> usize {
+        self.running.load(Ordering::Acquire)
+    }
+}
+
+/// One running lookup. Dropping it frees the slot.
+struct LookupPermit {
+    limit: Arc<LookupLimit>,
+}
+
+impl Drop for LookupPermit {
+    fn drop(&mut self) {
+        self.limit.running.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Resolve `host` on a blocking thread that holds a permit of `limit` until
+/// the system call returns, whether or not anything still awaits the answer.
+pub(crate) async fn bounded_lookup(
+    host: String,
+    limit: &Arc<LookupLimit>,
+) -> io::Result<Vec<SocketAddr>> {
+    let permit = limit
+        .try_start()
+        .ok_or_else(|| io::Error::other("too many name lookups are still running"))?;
+    tokio::task::spawn_blocking(move || {
+        // Port 0 lets `reqwest` apply the URL's port.
+        let found = (host.as_str(), 0_u16)
+            .to_socket_addrs()
+            .map(Iterator::collect::<Vec<_>>);
+        drop(permit);
+        found
+    })
+    .await
+    .map_err(|_| io::Error::other("the name lookup ended abnormally"))?
+}
+
 /// The DNS resolver for one fetch client.
 ///
 /// It resolves with `tokio` (the system resolver on a blocking thread),
@@ -294,6 +371,7 @@ where
 pub(crate) struct PinningResolver {
     state: Arc<ResolveState>,
     scope: AddressScope,
+    limit: Option<Arc<LookupLimit>>,
 }
 
 impl PinningResolver {
@@ -304,7 +382,26 @@ impl PinningResolver {
 
     /// A resolver that accepts the addresses `scope` allows.
     pub(crate) fn with_scope(state: Arc<ResolveState>, scope: AddressScope) -> Self {
-        Self { state, scope }
+        Self {
+            state,
+            scope,
+            limit: None,
+        }
+    }
+
+    /// A resolver that accepts the addresses `scope` allows and has at most
+    /// `limit` lookups running at once, counting the ones that outlive their
+    /// request.
+    pub(crate) fn with_limit(
+        state: Arc<ResolveState>,
+        scope: AddressScope,
+        limit: Arc<LookupLimit>,
+    ) -> Self {
+        Self {
+            state,
+            scope,
+            limit: Some(limit),
+        }
     }
 }
 
@@ -313,12 +410,16 @@ impl Resolve for PinningResolver {
         let host = name.as_str().to_owned();
         let state = Arc::clone(&self.state);
         let scope = self.scope;
+        let limit = self.limit.clone();
         Box::pin(async move {
-            // Port 0 lets `reqwest` apply the URL's port.
             let lookup = async {
-                tokio::net::lookup_host((host.as_str(), 0_u16))
-                    .await
-                    .map(|found| found.collect::<Vec<_>>())
+                match &limit {
+                    Some(limit) => bounded_lookup(host, limit).await,
+                    // Port 0 lets `reqwest` apply the URL's port.
+                    None => tokio::net::lookup_host((host.as_str(), 0_u16))
+                        .await
+                        .map(|found| found.collect::<Vec<_>>()),
+                }
             };
             match pin_addresses_in(scope, lookup).await {
                 Ok(addresses) => {

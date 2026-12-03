@@ -158,6 +158,25 @@ impl Fixture {
     }
 }
 
+/// A test deletes the native items its own journal still names, also after a
+/// failed assertion, and nothing else: another test or a real profile may hold
+/// items in the same native store. An item the service replaced or removed is
+/// already gone, and no test keeps an unnamed one.
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let Ok(Some(store)) = ControlStore::open_existing(&self.data) else {
+            return;
+        };
+        let Ok(credentials) = CredentialStore::open(&self.data) else {
+            return;
+        };
+        for status in store.review_hosts() {
+            // A test may have deleted it to show an unreadable token.
+            let _ = credentials.delete(status.binding().id());
+        }
+    }
+}
+
 fn github(name: &str) -> serde_json::Value {
     json!({ "name": name, "kind": "github", "token": TOKEN })
 }

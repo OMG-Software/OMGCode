@@ -3038,8 +3038,10 @@ function isReviewBaseUrl(text: string): boolean {
     return false;
   }
   const labels = url.hostname.split(".");
+  // A bare origin gains a "/" when serialised; an address with a path keeps the
+  // text as typed. Any other change means the text was not in normal form.
   return (
-    url.href === `${text}/` &&
+    (url.href === text || url.href === `${text}/`) &&
     labels.length >= 2 &&
     !/^[\d.]+$/.test(url.hostname) &&
     !url.hostname.startsWith("[") &&

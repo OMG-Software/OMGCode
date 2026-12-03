@@ -134,7 +134,10 @@ A token that can read but not post still reviews; **Post** then fails with
   the host ([closing a review](#closing-a-review)). Only then is the native
   item deleted. An item that cannot be deleted is reported with
   `credential_orphaned` and its identifier, and stays inert: no record names
-  it, so nothing sends it.
+  it, so nothing sends it. A removal record whose write failed after it began
+  may be on disk, and replay then removes the host, so `review-host list`
+  no longer shows the item: that is `credential_removal_uncertain`, which names
+  the kept item and deletes nothing.
 - A recorded endpoint is never edited. Replacing it means removing the host,
   which removes its token and closes its reviews, and adding it again.
 - A self-hosted base URL passes one core rule, both when it is recorded and

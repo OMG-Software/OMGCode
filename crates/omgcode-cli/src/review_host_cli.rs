@@ -176,6 +176,9 @@ fn review_host_error(error: ReviewHostCredentialError) -> CliError {
         | ReviewHostCredentialError::Unstored { .. }) => {
             CliError::new("credential_orphaned", error.to_string())
         }
+        error @ ReviewHostCredentialError::RemovalUncertain { .. } => {
+            CliError::new("credential_removal_uncertain", error.to_string())
+        }
         error @ ReviewHostCredentialError::BindingUncertain { .. } => {
             let replaced = match &error {
                 ReviewHostCredentialError::BindingUncertain {
@@ -239,6 +242,17 @@ mod tests {
             "{}",
             error.message
         );
+
+        // A removal whose record may exist leaves an item that `review-host
+        // list` will not show once replay removes the host.
+        let error = review_host_error(ReviewHostCredentialError::RemovalUncertain {
+            error: ControlError::Io(io::Error::other("sync failed")),
+            credential_id: id(NEW),
+        });
+        assert_eq!(error.code, "credential_removal_uncertain");
+        for expected in [NEW, "review-host list", "remove it again"] {
+            assert!(error.message.contains(expected), "{}", error.message);
+        }
 
         let error = review_host_error(ReviewHostCredentialError::Credential(
             CredentialError::Locked,

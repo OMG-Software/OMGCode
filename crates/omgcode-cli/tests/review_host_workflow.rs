@@ -9,7 +9,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
-use omgcode_core::control::{CredentialError, CredentialId, CredentialStore};
+use omgcode_core::control::{ControlStore, CredentialError, CredentialId, CredentialStore};
 use serde_json::Value;
 use support::{
     CLI_DEADLINE, assert_control_error, assert_error_code, assert_success, cli_command,
@@ -33,6 +33,24 @@ fn scene() -> Scene {
     #[cfg(windows)]
     support::workspace_fixture::restrict_to_current_user(&data);
     Scene { temporary, data }
+}
+
+/// A test deletes the native items its own journal still names, also after a
+/// failed assertion, and nothing else: another test or a real profile may hold
+/// items in the same native store. The CLI deletes what a rotation or a removal
+/// replaces, so a named item is the only one that can remain.
+impl Drop for Scene {
+    fn drop(&mut self) {
+        let Ok(Some(store)) = ControlStore::open_existing(&self.data) else {
+            return;
+        };
+        let Ok(credentials) = CredentialStore::open(&self.data) else {
+            return;
+        };
+        for status in store.review_hosts() {
+            let _ = credentials.delete(status.binding().id());
+        }
+    }
 }
 
 /// Run the CLI with `input` as its standard input, from a file outside the

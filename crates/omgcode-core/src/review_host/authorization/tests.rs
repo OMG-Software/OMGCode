@@ -60,8 +60,17 @@ fn the_basic_encoding_covers_every_padding_length() {
 fn a_header_value_never_shows_in_debug_output() {
     for kind in ReviewHostKind::ALL {
         let (_, value) = token_header(kind, &secret("SECRETTOKEN")).expect("header");
+        assert!(value.is_sensitive(), "{kind:?}");
         let shown = format!("{value:?}");
+        // An Azure header holds the base64 of the token, not the token, so
+        // the check is against the exact text the header carries as well as
+        // the token itself.
+        let carried = value_text(&value);
         assert!(!shown.contains("SECRETTOKEN"), "{kind:?}: {shown}");
+        assert!(!shown.contains(carried), "{kind:?}: {shown}");
+        if let Some(encoded) = carried.strip_prefix("Basic ") {
+            assert!(!shown.contains(encoded), "{kind:?}: {shown}");
+        }
     }
 }
 

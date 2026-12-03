@@ -290,7 +290,13 @@ function setTokenDisclosure(
   host: ReviewHostView,
   { submit, actions }: SectionContext,
 ): HTMLElement {
-  const token = tokenField(`review-host-token-${host.name}`, `New token for ${host.name}`);
+  // A redraw moves an unsent token to the field with the same id (app.ts). The id names the kind and
+  // REST address as well as the name, so a host the CLI removed and added again under the same name
+  // at another address gets an empty field and never receives a token typed for the old one.
+  const token = tokenField(
+    `review-host-token-${host.name}-${host.kind}@${host.rest_origin}`,
+    `New token for ${host.name}`,
+  );
   const save = button("Save token", () =>
     submit(actions.setReviewHostToken(host.name, token.take())),
   );

@@ -383,7 +383,9 @@ kept and the message names it, and any replaced identifier. Run
 `provider-profile-show`: if it shows the new identifier, keep it or remove it
 with `provider-credential-remove`, and delete the replaced item by hand;
 otherwise delete the new, unbound item by hand. A recorded binding never
-names an item that OMGCode deleted. `capabilities` reports `credential_store` with the
+names an item that OMGCode deleted. A review host's removal whose record may
+be on disk is `credential_removal_uncertain`: it names the kept item, and
+`review-host list` no longer shows it once the host is gone. `capabilities` reports `credential_store` with the
 backend and its state. A control journal written by 0.27.0 cannot be read by
 0.26.0.
 
