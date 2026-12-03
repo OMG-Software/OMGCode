@@ -45,7 +45,9 @@ impl DesktopService {
         let inner = &self.inner;
         let pending = match inner.open_control() {
             Ok(Some(store)) => {
-                let statuses = store.approval_statuses(now_unix());
+                let statuses = store
+                    .approval_statuses(now_unix())
+                    .map_err(|error| DesktopError::from_control(&error))?;
                 drop(store);
                 inner.note_pending(&statuses)
             }
@@ -71,7 +73,9 @@ impl DesktopService {
         // Statuses first; the store is released before the index is locked.
         let statuses = match inner.open_control()? {
             Some(store) => {
-                let statuses = store.approval_statuses(now);
+                let statuses = store
+                    .approval_statuses(now)
+                    .map_err(|error| DesktopError::from_control(&error))?;
                 drop(store);
                 statuses
             }
@@ -240,6 +244,7 @@ impl DesktopService {
         let now = now_unix();
         let status = store
             .approval_status(request.id, now)
+            .map_err(|error| DesktopError::from_control(&error))?
             .ok_or_else(|| DesktopError::not_found("approval"))?;
         if status.state != ApprovalState::Pending {
             return Err(DesktopError::not_pending());
@@ -342,6 +347,7 @@ fn pending_status(
 ) -> Result<ApprovalStatus, DesktopError> {
     let status = store
         .approval_status(id, now)
+        .map_err(|error| DesktopError::from_control(&error))?
         .ok_or_else(|| DesktopError::not_found("approval"))?;
     if status.state == ApprovalState::Pending {
         Ok(status)
@@ -418,7 +424,9 @@ impl Inner {
             .ok_or_else(|| DesktopError::not_found("approval"))?;
         let status = store.approval_status(id, now_unix());
         drop(store);
-        status.ok_or_else(|| DesktopError::not_found("approval"))
+        status
+            .map_err(|error| DesktopError::from_control(&error))?
+            .ok_or_else(|| DesktopError::not_found("approval"))
     }
 
     /// Record the pending count after a decision and return the decided view.
@@ -431,8 +439,11 @@ impl Inner {
     ) -> Result<ApprovalView, DesktopError> {
         let updated = store
             .approval_status(id, now)
+            .map_err(|error| DesktopError::from_control(&error))?
             .ok_or_else(|| DesktopError::not_found("approval"))?;
-        let statuses = store.approval_statuses(now);
+        let statuses = store
+            .approval_statuses(now)
+            .map_err(|error| DesktopError::from_control(&error))?;
         drop(store);
         self.note_pending(&statuses);
         self.view_of(&updated)

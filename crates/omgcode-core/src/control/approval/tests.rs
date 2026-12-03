@@ -71,6 +71,7 @@ fn an_approval_is_requested_decided_consumed_once() {
     assert_eq!(
         store
             .approval_status(approval.id, NOW + 2)
+            .expect("approval journal")
             .expect("status")
             .state,
         ApprovalState::Approved
@@ -81,6 +82,7 @@ fn an_approval_is_requested_decided_consumed_once() {
     assert_eq!(
         store
             .approval_status(approval.id, NOW + 4)
+            .expect("approval journal")
             .expect("status")
             .state,
         ApprovalState::Consumed
@@ -104,6 +106,7 @@ fn a_denied_or_expired_approval_cannot_be_consumed() {
     assert_eq!(
         store
             .approval_status(denied.id, NOW + 2)
+            .expect("approval journal")
             .expect("status")
             .state,
         ApprovalState::Denied
@@ -125,6 +128,7 @@ fn a_denied_or_expired_approval_cannot_be_consumed() {
     assert_eq!(
         store
             .approval_status(expired.id, NOW + MIN_APPROVAL_TTL_SECS)
+            .expect("approval journal")
             .expect("status")
             .state,
         ApprovalState::Expired
@@ -156,6 +160,7 @@ fn expired_undecided_requests_do_not_fill_the_pending_limit() {
     assert_eq!(
         store
             .approval_status(approval.id, later)
+            .expect("approval journal")
             .expect("status")
             .state,
         ApprovalState::Pending
@@ -222,11 +227,18 @@ fn approvals_survive_replay_and_refuse_invalid_requests() {
     assert_eq!(
         store
             .approval_status(approval.id, NOW + 2)
+            .expect("approval journal")
             .expect("status")
             .state,
         ApprovalState::Approved
     );
-    assert_eq!(store.approval_statuses(NOW + 2).len(), 1);
+    assert_eq!(
+        store
+            .approval_statuses(NOW + 2)
+            .expect("approval journal")
+            .len(),
+        1
+    );
 
     for declaration in [
         ApprovalDeclaration {
@@ -287,6 +299,7 @@ fn a_file_write_approval_records_and_requires_the_writers_stopped_acknowledgemen
     assert_eq!(
         store
             .approval_status(edit.id, NOW + 1)
+            .expect("approval journal")
             .expect("status")
             .state,
         ApprovalState::Pending,
@@ -303,7 +316,10 @@ fn a_file_write_approval_records_and_requires_the_writers_stopped_acknowledgemen
     store
         .approve_with_writers_stopped(edit.id, NOW + 1)
         .expect("approve with the acknowledgement");
-    let status = store.approval_status(edit.id, NOW + 2).expect("status");
+    let status = store
+        .approval_status(edit.id, NOW + 2)
+        .expect("approval journal")
+        .expect("status");
     assert_eq!(status.state, ApprovalState::Approved);
     assert!(status.writers_stopped);
     drop(store);
@@ -312,6 +328,7 @@ fn a_file_write_approval_records_and_requires_the_writers_stopped_acknowledgemen
     assert!(
         store
             .approval_status(edit.id, NOW + 2)
+            .expect("approval journal")
             .expect("status")
             .writers_stopped
     );
@@ -325,21 +342,50 @@ fn a_file_write_approval_records_and_requires_the_writers_stopped_acknowledgemen
     assert_eq!(
         store
             .approval_status(edit.id, NOW + 4)
+            .expect("approval journal")
             .expect("status")
             .state,
         ApprovalState::Consumed
     );
 }
 
-/// A journal written before the acknowledgement existed can hold an approved
-/// `file_write` record without it. It still replays, but cannot be consumed.
+/// A request in the form a settings log written before ADR-0140 holds.
+fn legacy_request(
+    workspace_id: WorkspaceId,
+    operation: ApprovalOperation,
+    revision: u64,
+) -> ApprovalRequest {
+    ApprovalRequest {
+        id: Uuid::new_v4(),
+        session_id: Uuid::new_v4(),
+        workspace_id,
+        operation,
+        request_sha256: DIGEST.into(),
+        summary: "edit notes.txt".into(),
+        settings_revision: revision,
+        created_unix: NOW,
+        expires_unix: NOW + 900,
+    }
+}
+
+/// Approval events in a settings log written before ADR-0140 still replay,
+/// including an approved `file_write` decision without the acknowledgement.
+/// They are history only: not listed, and never decided or consumed.
 #[test]
-fn consumption_refuses_a_file_write_approval_without_the_acknowledgement() {
+fn approval_events_in_the_settings_log_replay_as_history_only() {
     let (_directory, data, workspace_id, mut store) = scene();
-    let session_id = Uuid::new_v4();
-    let edit = store
-        .request_approval(&file_write(workspace_id, session_id), NOW)
-        .expect("request");
+    let pending = legacy_request(workspace_id, ApprovalOperation::Command, store.revision());
+    let edit = legacy_request(workspace_id, ApprovalOperation::FileWrite, store.revision());
+    for request in [&pending, &edit] {
+        store
+            .append(
+                crate::control::Action::ApprovalRequested {
+                    request: request.clone(),
+                },
+                store.revision(),
+            )
+            .expect("legacy request");
+    }
     store
         .append(
             crate::control::Action::ApprovalDecided {
@@ -357,53 +403,117 @@ fn consumption_refuses_a_file_write_approval_without_the_acknowledgement() {
         "an absent acknowledgement keeps the earlier record shape"
     );
 
-    let mut store = ControlStore::open(&data).expect("the legacy decision replays");
-    assert_eq!(
+    let mut store = ControlStore::open(&data).expect("the legacy events replay");
+    assert!(
+        store
+            .approval_statuses(NOW + 1)
+            .expect("approval journal")
+            .is_empty()
+    );
+    assert!(
         store
             .approval_status(edit.id, NOW + 1)
-            .expect("status")
-            .state,
-        ApprovalState::Approved
+            .expect("approval journal")
+            .is_none()
     );
+    assert!(matches!(
+        store.decide_approval(pending.id, false, NOW + 1),
+        Err(ControlError::UnknownApproval)
+    ));
     assert!(matches!(
         store.consume_approval(
             edit.id,
-            &file_write_binding(workspace_id, session_id),
+            &file_write_binding(workspace_id, edit.session_id),
             NOW + 2
         ),
-        Err(ControlError::ApprovalRefused(_))
+        Err(ControlError::UnknownApproval)
     ));
-    assert_eq!(
+}
+
+/// Approvals keep working after 256 requests, and they leave the settings log
+/// unchanged (ADR-0140). Before, the 257th request was refused for good.
+#[test]
+fn approvals_keep_working_after_256_requests_without_growing_settings() {
+    let (_directory, data, workspace_id, mut store) = scene();
+    let settings = data.join("control-v1.jsonl");
+    let settings_bytes = fs::metadata(&settings).expect("settings").len();
+    let session_id = Uuid::new_v4();
+    for index in 0..300_u64 {
+        let approval = store
+            .request_approval(&declaration(workspace_id, session_id), NOW + index)
+            .unwrap_or_else(|error| panic!("request {index} was refused: {error}"));
         store
-            .approval_status(edit.id, NOW + 3)
-            .expect("status")
-            .state,
-        ApprovalState::Approved
+            .decide_approval(approval.id, false, NOW + index)
+            .unwrap_or_else(|error| panic!("decision {index} was refused: {error}"));
+    }
+    drop(store);
+    assert_eq!(
+        fs::metadata(&settings).expect("settings").len(),
+        settings_bytes,
+        "approvals must not use settings capacity"
     );
 }
 
-/// Replay refuses an acknowledgement on a denial or another operation.
+/// Through the settings store, a record survives one rotation of the approval
+/// journal and can still be approved and consumed (ADR-0140).
 #[test]
-fn replay_refuses_a_misplaced_writers_stopped_acknowledgement() {
+fn an_approval_survives_one_journal_rotation() {
+    let (_directory, data, workspace_id, mut store) = scene();
+    store.set_approval_limits_for_test(Limits {
+        max_events: 8,
+        ..DEFAULT_LIMITS
+    });
+    let session_id = Uuid::new_v4();
+    let first = store
+        .request_approval(&declaration(workspace_id, session_id), NOW)
+        .expect("first");
+    for _ in 0..2 {
+        store
+            .request_approval(&declaration(workspace_id, Uuid::new_v4()), NOW)
+            .expect("request");
+    }
+    assert!(
+        data.join(format!("approvals-v1.{:020}.jsonl", 1)).exists(),
+        "the third request rotated the journal"
+    );
+    store
+        .decide_approval(first.id, true, NOW + 1)
+        .expect("approve");
+    store
+        .consume_approval(first.id, &binding(workspace_id, session_id), NOW + 2)
+        .expect("consume");
+    assert_eq!(
+        store
+            .approval_status(first.id, NOW + 3)
+            .expect("approval journal")
+            .expect("status")
+            .state,
+        ApprovalState::Consumed
+    );
+}
+
+/// Settings-log replay still refuses an acknowledgement on a denial or another
+/// operation.
+#[test]
+fn legacy_replay_refuses_a_misplaced_writers_stopped_acknowledgement() {
     for (operation, decision) in [
         (ApprovalOperation::Command, ApprovalDecision::Approved),
         (ApprovalOperation::FileWrite, ApprovalDecision::Denied),
     ] {
         let (_directory, _data, workspace_id, mut store) = scene();
-        let approval = store
-            .request_approval(
-                &ApprovalDeclaration {
-                    operation,
-                    ..declaration(workspace_id, Uuid::new_v4())
-                },
-                NOW,
+        let request = legacy_request(workspace_id, operation, store.revision());
+        let approval_id = request.id;
+        store
+            .append(
+                crate::control::Action::ApprovalRequested { request },
+                store.revision(),
             )
-            .expect("request");
+            .expect("legacy request");
         assert!(
             store
                 .append(
                     crate::control::Action::ApprovalDecided {
-                        approval_id: approval.id,
+                        approval_id,
                         decision,
                         writers_stopped: true,
                     },

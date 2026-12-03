@@ -138,6 +138,7 @@ impl Fixture {
             .expect("open control")
             .expect("control store")
             .approval_statuses(now_unix())
+            .expect("approval journal")
     }
 
     fn pending(&self, operation: ApprovalOperation) -> ApprovalStatus {
@@ -157,6 +158,7 @@ impl Fixture {
             .expect("open control")
             .expect("control store")
             .approval_status(id, now_unix())
+            .expect("approval journal")
             .expect("approval status")
             .state
     }

@@ -216,6 +216,10 @@ ADR-0063). The written defaults keep model writes and commands at `prompt`. `app
 session, workspace, operation, exact request SHA-256, and the settings revision
 at request time. It stores no argument text. The summary is at most 256 bytes,
 must contain no secrets or control characters, and is for the operator.
+Since 0.89.0 records are kept in their own rotating journal beside the
+settings log. A record that has left the journal's live window is unknown, and
+the call asks again
+([approval journal](workspace-permissions.md#approval-records), ADR-0140).
 
 The `workspace_run_command` tool creates the request and consumes an approved
 record immediately before calling the trusted runner. The `workspace_edit_file`

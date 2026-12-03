@@ -40,7 +40,7 @@ mod web_hosts;
 pub use approval::{
     ApprovalBinding, ApprovalDecision, ApprovalDeclaration, ApprovalOperation, ApprovalRequest,
     ApprovalState, ApprovalStatus, MAX_APPROVAL_SUMMARY_BYTES, MAX_APPROVAL_TTL_SECS,
-    MAX_APPROVALS, MAX_PENDING_APPROVALS, MIN_APPROVAL_TTL_SECS, now_unix,
+    MAX_PENDING_APPROVALS, MIN_APPROVAL_TTL_SECS, now_unix,
 };
 
 pub use assignment::{
@@ -206,12 +206,16 @@ pub enum ControlError {
     /// A skill registry request was refused. See [`SkillRefusal::code`].
     #[error("skill refused: {0}")]
     Skill(SkillRefusal),
-    /// No retained approval has this identifier.
+    /// No approval in the approval journal's live window has this identifier.
     #[error("approval is not recorded")]
     UnknownApproval,
     /// The approval request, decision, or consumption is not valid.
     #[error("approval refused: {0}")]
     ApprovalRefused(&'static str),
+    /// The approval journal (ADR-0140) is invalid, full, or poisoned. It is
+    /// never repaired automatically.
+    #[error("approval journal unavailable: {0}")]
+    ApprovalJournal(&'static str),
     /// A change that withdrew a Claude Code connection is recorded, but a
     /// running turn of the connection did not end within the wait.
     #[error(
@@ -388,9 +392,10 @@ pub struct ControlSnapshot {
     /// Skill enablement settings; an absent entry means inherit or disabled.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     skill_enablement: Vec<SkillEnablement>,
-    /// Trusted per-call approval records. Operational state, not settings.
+    /// Approval records that a settings log written before ADR-0140 holds.
+    /// History only: live records are in the approval journal.
     #[serde(skip)]
-    approvals: Vec<approval::ApprovalRecord>,
+    legacy_approvals: Vec<approval::ApprovalRecord>,
     /// Container revocations requested per workspace since the journal was
     /// created. Derived on replay and never serialized; run watchers compare
     /// it with the count when their run started.
@@ -734,6 +739,15 @@ pub struct ControlStore {
     entries: Vec<AuditEntry>,
     bytes: usize,
     poisoned: bool,
+    /// The approval journal (ADR-0140), opened at the first approval call of
+    /// this hold and kept until the store is dropped.
+    approvals: std::sync::OnceLock<approval::ApprovalJournal>,
+    /// Serialises the first open of the approval journal, whose exclusive
+    /// lock a second concurrent open through this store would find busy.
+    approvals_opening: std::sync::Mutex<()>,
+    /// The approval journal's bounds; tests shrink them to reach rotation.
+    #[cfg(test)]
+    approval_limits: approval::Limits,
     #[cfg(test)]
     fail_next_sync: bool,
     /// Fail the next container revocation's access-control change, after
@@ -1015,7 +1029,7 @@ impl ControlStore {
                 git_identity: None,
                 skills: Vec::new(),
                 skill_enablement: Vec::new(),
-                approvals: Vec::new(),
+                legacy_approvals: Vec::new(),
                 grant_revocations: BTreeMap::new(),
                 model_tool_revocations: BTreeMap::new(),
                 skill_enablement_changes: BTreeMap::new(),
@@ -1023,6 +1037,10 @@ impl ControlStore {
             entries: Vec::new(),
             bytes: 0,
             poisoned: false,
+            approvals: std::sync::OnceLock::new(),
+            approvals_opening: std::sync::Mutex::new(()),
+            #[cfg(test)]
+            approval_limits: approval::DEFAULT_LIMITS,
             #[cfg(test)]
             fail_next_sync: false,
             #[cfg(test)]
@@ -1030,6 +1048,24 @@ impl ControlStore {
             #[cfg(test)]
             fail_next_grant: false,
         })
+    }
+
+    /// The approval journal's bounds (ADR-0140).
+    fn approval_limits(&self) -> approval::Limits {
+        #[cfg(test)]
+        {
+            self.approval_limits
+        }
+        #[cfg(not(test))]
+        {
+            approval::DEFAULT_LIMITS
+        }
+    }
+
+    /// Shrink the approval journal's bounds before its first use in this hold.
+    #[cfg(test)]
+    pub(in crate::control) fn set_approval_limits_for_test(&mut self, limits: approval::Limits) {
+        self.approval_limits = limits;
     }
 
     /// Return saved state without granting access to its paths.
@@ -2006,7 +2042,7 @@ impl ControlStore {
             Action::ApprovalRequested { .. }
             | Action::ApprovalDecided { .. }
             | Action::ApprovalConsumed { .. } => {
-                approval::apply(state, &entry.action, revision)?;
+                approval::apply_legacy(state, &entry.action, revision)?;
             }
         }
         state.revision = revision;

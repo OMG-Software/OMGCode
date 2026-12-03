@@ -96,6 +96,7 @@ impl Fixture {
             .expect("open control")
             .expect("control store")
             .approval_statuses(now_unix())
+            .expect("approval journal")
             .into_iter()
             .filter(|status| status.operation == ApprovalOperation::FileRead)
             .collect()

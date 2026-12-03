@@ -1,6 +1,8 @@
 # 0039: Gate future model tools with bound, single-use approval records
 
-- Status: Accepted
+- Status: Accepted; amended by
+  [ADR-0140](0140-keep-approval-records-in-their-own-rotating-journal.md),
+  which moves the records to their own journal and removes the 256-record limit
 - Date: 2026-11-14
 
 ## Context
@@ -16,6 +18,13 @@ authorization to a session, workspace, operation, target, policy revision, and
 lifetime, and invalidating pending grants when policy changes.
 
 ## Decision
+
+> **Amended by [ADR-0140](0140-keep-approval-records-in-their-own-rotating-journal.md)
+> (0.89.0):** approval events are now written to their own rotating journal,
+> `approvals-v1.jsonl`, not the control journal, and the 256-record limit is
+> removed. The commands, binding, lifetime, single-use, revision, and
+> 64-pending rules below are unchanged. The storage and limit text below
+> records the original decision.
 
 Record approvals in the bounded control journal and expose trusted CLI
 commands:
@@ -53,6 +62,8 @@ Rules:
   the approval is missing, denied, expired, consumed, or bound differently.
 - **Limits:** at most 256 retained approval records and 64 undecided ones.
   Retention is not compaction; a full journal refuses new requests.
+  (Superseded by ADR-0140: the 256-record limit is removed, and the 64 count
+  the journal's live window.)
 
 ## Alternatives considered
 
@@ -62,7 +73,10 @@ Rules:
   than one call and cannot bind the exact request.
 - **A separate approvals journal.** Deferred: the control journal already
   provides durable single-writer authorization state with a settings
-  revision, and approvals preserve that revision.
+  revision, and approvals preserve that revision. (Adopted later by ADR-0140:
+  the 256-record cap refused new approval requests once reached, even while
+  the settings log had room, and sharing that log reduced the room left for
+  settings changes.)
 - **Automatic approval after a timeout.** Rejected: silence is not consent.
 
 ## Consequences
@@ -75,7 +89,10 @@ Rules:
 - A settings change between approval and consumption invalidates the approval,
   even when the change is unrelated. This is conservative and visible.
 - Retained approval records consume control-journal capacity. Archiving or
-  compaction is a separate concern.
+  compaction is a separate concern. (Resolved by ADR-0140. The 256-record cap
+  refused every new approval request once reached, even while the settings log
+  had room, and sharing the settings log also reduced the room left for
+  settings changes. Approvals now have their own journal.)
 - A journal written by 0.24.0 cannot be read by 0.23.0.
 
 ## References

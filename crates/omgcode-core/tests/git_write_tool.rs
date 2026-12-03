@@ -103,6 +103,7 @@ impl Fixture {
             .expect("open control")
             .expect("control store")
             .approval_statuses(now_unix())
+            .expect("approval journal")
     }
 
     /// Every model action record, oldest first.

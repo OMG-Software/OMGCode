@@ -2651,8 +2651,11 @@ enum Decision {
     Denied,
     Expired,
     Cancelled,
-    /// The record could not be read, was consumed elsewhere, or vanished.
+    /// The record was consumed elsewhere, left the approval journal's live
+    /// window, or the settings store could not be opened.
     Unavailable,
+    /// The approval journal could not be read (ADR-0140).
+    Failed(String),
 }
 
 /// How long recording an action waits for another writer of the action
@@ -3261,6 +3264,16 @@ impl WorkspaceToolDispatcher<'_> {
             let mut ended = match decision {
                 Decision::Approved => continue,
                 Decision::Unavailable => execution,
+                Decision::Failed(error) => status_result(
+                    call,
+                    ToolOutcome::Failed,
+                    "approval_failed",
+                    json!({
+                        "approval_id": approval_id,
+                        "error": error,
+                    }),
+                    max_result_bytes,
+                ),
                 Decision::Denied => status_result(
                     call,
                     ToolOutcome::Denied,
@@ -3477,15 +3490,19 @@ impl WorkspaceToolDispatcher<'_> {
                 return Decision::Cancelled;
             }
             match ControlStore::open_existing(self.data_directory) {
+                // A record that left the approval journal's live window is
+                // unavailable; a journal that cannot be read fails the call
+                // (ADR-0140).
                 Ok(Some(control)) => match control.approval_status(approval_id, now_unix()) {
-                    Some(status) => match status.state {
+                    Ok(Some(status)) => match status.state {
                         ApprovalState::Pending => {}
                         ApprovalState::Approved => return Decision::Approved,
                         ApprovalState::Denied => return Decision::Denied,
                         ApprovalState::Expired => return Decision::Expired,
                         ApprovalState::Consumed => return Decision::Unavailable,
                     },
-                    None => return Decision::Unavailable,
+                    Ok(None) => return Decision::Unavailable,
+                    Err(error) => return Decision::Failed(error.to_string()),
                 },
                 Err(ControlError::Busy) => {}
                 Ok(None) | Err(_) => return Decision::Unavailable,
@@ -4529,7 +4546,18 @@ impl WorkspaceToolDispatcher<'_> {
                 settings_revision: revision,
             });
         }
-        let statuses = control.approval_statuses(now);
+        let statuses = match control.approval_statuses(now) {
+            Ok(statuses) => statuses,
+            Err(error) => {
+                return WriteGate::Respond(status_result(
+                    call,
+                    ToolOutcome::Failed,
+                    "approval_failed",
+                    json!({"error": error.to_string()}),
+                    max_result_bytes,
+                ));
+            }
+        };
         let matching = |state| {
             statuses.iter().find(|status| {
                 status.session_id == self.session_id
@@ -4698,7 +4726,18 @@ impl WorkspaceToolDispatcher<'_> {
         }
         let now = now_unix();
         let revision = control.revision();
-        let statuses = control.approval_statuses(now);
+        let statuses = match control.approval_statuses(now) {
+            Ok(statuses) => statuses,
+            Err(error) => {
+                return status_result(
+                    call,
+                    ToolOutcome::Failed,
+                    "approval_failed",
+                    json!({"error": error.to_string()}),
+                    max_result_bytes,
+                );
+            }
+        };
         let matching = |state| {
             statuses.iter().find(|status| {
                 status.session_id == self.session_id
