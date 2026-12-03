@@ -53,19 +53,29 @@ impl Fixture {
     }
 }
 
-/// A test deletes the native items it stored, and only those: every item the
-/// test tracked when it was created, and every item this fixture's own journal
-/// ever named, including one a rotation or a removal ended whose deletion
-/// failed. Another test or a real profile may hold items in the same native
-/// store, so nothing else is touched.
-impl Drop for Fixture {
-    fn drop(&mut self) {
+impl Fixture {
+    /// Delete the native items the test stored, and only those: every item the
+    /// test tracked when it was created, and every item this fixture's own
+    /// journal ever named, including one a rotation or a removal ended whose
+    /// deletion failed. Another test or a real profile may hold items in the
+    /// same native store, so nothing else is touched.
+    ///
+    /// A test can call this to prove the cleanup, because it checks the store
+    /// itself and not the directory that is removed with the fixture.
+    fn clean_up(&mut self) {
         let mut ids = std::mem::take(self.tracked.get_mut());
         ids.extend(journal_credential_ids(&self.data));
         for id in ids {
             // The operation under test may already have deleted it.
             let _ = self.credentials.delete(&id);
         }
+    }
+}
+
+/// A test cleans up when it ends, also after a failed assertion.
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.clean_up();
     }
 }
 
@@ -629,10 +639,11 @@ fn an_uncertain_registration_keeps_the_token_it_may_name() {
 }
 
 /// A failed store-and-bind call tracks the item its error names before the
-/// test panics, so the cleanup does not depend on the journal.
+/// test panics, and the cleanup then deletes it from the native store, so the
+/// cleanup does not depend on the journal.
 #[test]
 fn a_failed_call_tracks_the_item_its_error_names_before_it_panics() {
-    let fixture = fixture();
+    let mut fixture = fixture();
     let mut store = fixture.store();
     store.fail_next_sync = true;
     let revision = store.revision();
@@ -654,6 +665,16 @@ fn a_failed_call_tracks_the_item_its_error_names_before_it_panics() {
         .credentials
         .load(&tracked[0])
         .expect("the item is kept until the fixture deletes it");
+    // The store holds the journal's lock; the cleanup also reads the journal.
+    drop(store);
+    fixture.clean_up();
+    assert!(
+        matches!(
+            fixture.credentials.load(&tracked[0]),
+            Err(CredentialError::NotFound)
+        ),
+        "the cleanup deleted the item the error named"
+    );
 }
 
 /// A token whose rebinding may have reached the file keeps both items.

@@ -132,12 +132,14 @@ fn run_with_stdin(scene: &Scene, args: &[&str], input: &str) -> Output {
     let mut command = cli_command(&scene.data, args);
     command.stdin(Stdio::from(File::open(&path).expect("open stdin fixture")));
     let result = run_with_deadline(command, CLI_DEADLINE).expect("run CLI");
-    assert!(!result.timed_out, "CLI timed out");
-    fs::remove_file(&path).expect("remove stdin fixture");
+    // Record what the command reported before anything here can panic: the
+    // journal may never name the item, so the cleanup needs it from this list.
     scene
         .reported
         .borrow_mut()
         .extend(reported_credential_ids(&result.output));
+    assert!(!result.timed_out, "CLI timed out");
+    fs::remove_file(&path).expect("remove stdin fixture");
     result.output
 }
 
