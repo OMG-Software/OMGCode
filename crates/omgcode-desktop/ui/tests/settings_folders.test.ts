@@ -97,6 +97,7 @@ function overview(
     container_grants_supported: false,
     skills: [],
     chat: chatDefaultsView(),
+    review_hosts: [],
     git_identity: null,
     scope: null,
     ...extra,

@@ -7,11 +7,16 @@ operator posts.
 [ADR-0141](adr/0141-review-pull-requests-from-registered-hosts-in-an-isolated-review-folder.md)
 records the decision and the rejected alternatives.
 
-**Only increment 2, review skills, is implemented**
-([ADR-0142](adr/0142-record-a-skills-purpose-and-bind-one-review-skill-to-a-session.md)):
-the skill `purpose`, the **Review skills** settings page, and the per-session
-skill binding in core. No review host, review folder, or review session
-exists yet. The rest of this document is the contract for the remaining
+**Increments 2 and 3 are implemented.** Review skills
+([ADR-0142](adr/0142-record-a-skills-purpose-and-bind-one-review-skill-to-a-session.md))
+are the skill `purpose`, the **Review skills** settings page, and the
+per-session skill binding in core. Review hosts
+([ADR-0143](adr/0143-record-review-hosts-with-a-token-each-and-an-https-client-for-their-rest-origin.md))
+are the host records, their tokens, the network policy and its HTTPS client,
+the `review-host` commands, and the **Review hosts** settings page. No fetch
+or posting adapter, review folder, or review session exists yet, so nothing
+sends a request to a recorded host, and no host has been shown to work. The
+rest of this document is the contract for the remaining
 increments listed under [Delivery](#delivery). Each increment updates this
 document, the owning guides, and the changelog, and records an ADR for the
 choices this contract leaves open. The term *pull request* (PR) also covers a
@@ -98,12 +103,20 @@ A token that can read but not post still reviews; **Post** then fails with
   [--base-url <url>] [--organization <organization>] --revision <n>` reads the
   token from standard input. `review-host list` prints the hosts without
   tokens. `review-host remove <name> --revision <n>` removes the record and
-  its token.
+  its token. `review-host set-token <name> --revision <n>` replaces a host's
+  token, read from standard input. The contract first omitted it, but without
+  it an expiring token could only be replaced by removing the host and closing
+  its reviews. It stores the new item, records the binding, and then deletes
+  the old item, as for a provider's key.
 - **`settings` window.** **Reviews → Review hosts** has **Add host…**. Rust
   shows a native confirmation that names the kind, the REST origin, and that
   the token will be sent there and PR files downloaded from there. **Remove…**
   is confirmed natively too, and its confirmation names how many reviews it
-  closes.
+  closes. **Set token…** on a host's card replaces its token with no
+  confirmation, because the token goes only to the origin the host already
+  records. The window checks a token's shape before any dialog (not empty, not
+  over 16 KiB, no control character), and core then accepts only 1 to 4,096
+  bytes of visible ASCII without a space.
 - **Identity.** Each host record gets an immutable identifier when it is
   added. A review binds that identifier, not the name (see
   [the review's binding](#binding-a-review-to-its-host)). A name is 1 to 32
@@ -159,7 +172,11 @@ A token that can read but not post still reviews; **Post** then fails with
   requests below 250 a minute per project (GitLab.com documents 300, and a
   self-managed instance sets its own), and
   retry one request at most 5 times before failing it with
-  `review_host_rate_limited`.
+  `review_host_rate_limited`. The client (increment 3) keeps the four-request
+  limit, enforces the redirect rule and the bounds above, and gives an adapter only
+  the `Content-Type`, `Link`, `Retry-After`, and rate-limit headers it needs.
+  Pacing, retries, and `review_host_rate_limited` belong to the adapters in
+  increment 4.
 
 ## PR URL
 
@@ -623,8 +640,8 @@ the operator's shell runs outside the sandbox
 
 A fourth sidebar group, **Reviews**, follows the six pages of
 [ADR-0136](adr/0136-group-the-settings-window-into-six-pages-of-cards.md) with
-two pages. Increment 2 added the group with **Review skills**; increment 3
-adds **Review hosts** before it.
+two pages. Increment 2 added the group with **Review skills**, and increment 3
+(ADR-0143) added **Review hosts** before it.
 
 - **Review hosts**: **Add host…** in the page header and one card per host with
   its name, kind, REST origin, organization, whether its token is readable, the
@@ -696,7 +713,9 @@ Not provided:
 2. **Review skills.** The `purpose` field, the **Review skills** page, and the
    per-session skill binding. Implemented (ADR-0142).
 3. **Review hosts.** Host records, tokens, the network policy, the **Review
-   hosts** page, and the `review-host` commands.
+   hosts** page, and the `review-host` commands. Implemented (ADR-0143). The
+   removal path calls one empty hook for the host's reviews, which increment 4
+   fills; its journal event already names the closed reviews.
 4. **Review folders and sessions.** The five fetch adapters (GitHub and GitHub
    Enterprise Server, GitLab, Azure DevOps, Bitbucket Cloud, Bitbucket Data
    Center), the review workspace, the tools, **New Review**, and the

@@ -71,6 +71,88 @@ const BLOCKED_V6: [([u16; 8], u8); 13] = [
     ([0xff00, 0, 0, 0, 0, 0, 0, 0], 8),
 ];
 
+/// IPv4 private ranges that [`AddressScope::GlobalOrPrivate`] adds to the
+/// global addresses: RFC 1918 and the shared address space of RFC 6598. Every
+/// other blocked range stays refused for every scope.
+const PRIVATE_V4: [([u8; 4], u8); 4] = [
+    ([10, 0, 0, 0], 8),
+    ([100, 64, 0, 0], 10),
+    ([172, 16, 0, 0], 12),
+    ([192, 168, 0, 0], 16),
+];
+
+/// IPv6 unique local addresses (`fc00::/7`), the one private IPv6 range
+/// [`AddressScope::GlobalOrPrivate`] adds.
+const PRIVATE_V6: [([u16; 8], u8); 1] = [([0xfc00, 0, 0, 0, 0, 0, 0, 0], 7)];
+
+/// Which addresses a resolver accepts.
+///
+/// Web fetch and the cloud review hosts accept only [`Self::Global`]. A
+/// self-hosted review host was recorded by the operator, usually sits on a
+/// private network, and so also accepts [`Self::GlobalOrPrivate`]. Loopback,
+/// link-local, unspecified, multicast, broadcast, documentation, benchmarking,
+/// and every other range in the deny lists above are refused by both, and
+/// every IPv6 address outside `2000::/3` and `fc00::/7` is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AddressScope {
+    /// Global unicast addresses only.
+    Global,
+    /// Global unicast addresses and the private ranges the operator's own
+    /// network uses: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+    /// `100.64.0.0/10`, and `fc00::/7`.
+    GlobalOrPrivate,
+    /// Any address, loopback included. Loopback fixtures in tests only; the
+    /// variant does not exist in other builds.
+    #[cfg(test)]
+    Any,
+}
+
+impl AddressScope {
+    /// Whether one address is allowed under this scope.
+    pub(crate) fn allows(self, ip: IpAddr) -> bool {
+        match self {
+            Self::Global => is_global_unicast(ip),
+            Self::GlobalOrPrivate => is_global_unicast(ip) || is_private(ip),
+            #[cfg(test)]
+            Self::Any => true,
+        }
+    }
+}
+
+/// Whether `ip` lies in one of the private ranges of [`PRIVATE_V4`] and
+/// [`PRIVATE_V6`]. An IPv4-mapped IPv6 address is not private, whatever it
+/// embeds.
+fn is_private(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(address) => {
+            let bits = address.to_bits();
+            PRIVATE_V4
+                .iter()
+                .any(|(network, prefix)| v4_contains(bits, *network, *prefix))
+        }
+        IpAddr::V6(address) => {
+            let bits = address.to_bits();
+            PRIVATE_V6
+                .iter()
+                .any(|(network, prefix)| v6_contains(bits, *network, *prefix))
+        }
+    }
+}
+
+fn v4_contains(bits: u32, network: [u8; 4], prefix: u8) -> bool {
+    let mask = u32::MAX
+        .checked_shl(32_u32.saturating_sub(u32::from(prefix)))
+        .unwrap_or(0);
+    bits & mask == Ipv4Addr::from(network).to_bits() & mask
+}
+
+fn v6_contains(bits: u128, network: [u16; 8], prefix: u8) -> bool {
+    let mask = u128::MAX
+        .checked_shl(128_u32.saturating_sub(u32::from(prefix)))
+        .unwrap_or(0);
+    bits & mask == Ipv6Addr::from(network).to_bits() & mask
+}
+
 /// Why an address set is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddressRefusal {
@@ -93,12 +175,9 @@ pub fn is_global_unicast(ip: IpAddr) -> bool {
 
 fn v4_allowed(address: Ipv4Addr) -> bool {
     let bits = address.to_bits();
-    !BLOCKED_V4.iter().any(|(network, prefix)| {
-        let mask = u32::MAX
-            .checked_shl(32_u32.saturating_sub(u32::from(*prefix)))
-            .unwrap_or(0);
-        bits & mask == Ipv4Addr::from(*network).to_bits() & mask
-    })
+    !BLOCKED_V4
+        .iter()
+        .any(|(network, prefix)| v4_contains(bits, *network, *prefix))
 }
 
 fn v6_allowed(address: Ipv6Addr) -> bool {
@@ -106,24 +185,26 @@ fn v6_allowed(address: Ipv6Addr) -> bool {
     if bits >> 125 != 0b001 {
         return false;
     }
-    !BLOCKED_V6.iter().any(|(network, prefix)| {
-        let mask = u128::MAX
-            .checked_shl(128_u32.saturating_sub(u32::from(*prefix)))
-            .unwrap_or(0);
-        bits & mask == Ipv6Addr::from(*network).to_bits() & mask
-    })
+    !BLOCKED_V6
+        .iter()
+        .any(|(network, prefix)| v6_contains(bits, *network, *prefix))
 }
 
 /// Refuse the whole set when it is empty or any address is not global
 /// unicast. The port is not part of the policy.
 pub fn check_addresses(addresses: &[SocketAddr]) -> Result<(), AddressRefusal> {
+    check_addresses_in(AddressScope::Global, addresses)
+}
+
+/// [`check_addresses`] under an explicit scope.
+pub(crate) fn check_addresses_in(
+    scope: AddressScope,
+    addresses: &[SocketAddr],
+) -> Result<(), AddressRefusal> {
     if addresses.is_empty() {
         return Err(AddressRefusal::Empty);
     }
-    if addresses
-        .iter()
-        .all(|address| is_global_unicast(address.ip()))
-    {
+    if addresses.iter().all(|address| scope.allows(address.ip())) {
         Ok(())
     } else {
         Err(AddressRefusal::NotGlobalUnicast)
@@ -132,7 +213,7 @@ pub fn check_addresses(addresses: &[SocketAddr]) -> Result<(), AddressRefusal> {
 
 /// A resolution failure, as the client's error chain carries it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub(super) enum ResolveError {
+pub(crate) enum ResolveError {
     /// The answer held an address the policy refuses.
     #[error("the host resolves to an address that is not allowed")]
     Blocked,
@@ -148,7 +229,7 @@ pub(super) enum ResolveError {
 /// the resolver also records the failure here and the fetcher reads it after
 /// a failed send. The error chain is checked too; either route identifies it.
 #[derive(Debug, Default)]
-pub(super) struct ResolveState {
+pub(crate) struct ResolveState {
     failure: Mutex<Option<ResolveError>>,
 }
 
@@ -161,7 +242,7 @@ impl ResolveState {
     }
 
     /// The failure recorded so far, if any.
-    pub(super) fn failure(&self) -> Option<ResolveError> {
+    pub(crate) fn failure(&self) -> Option<ResolveError> {
         *self.failure.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -172,12 +253,27 @@ impl ResolveState {
 /// `lookup` is the name lookup. It is a parameter so the policy path can be
 /// tested without the network. The system resolver's answer is bounded by
 /// the DNS message size, so the whole answer can be held and checked.
+///
+/// This is the global-only case of [`pin_addresses_in`], which the resolver
+/// runs; only the tests of the default scope call this form.
+#[cfg(test)]
 pub(super) async fn pin_addresses<F>(lookup: F) -> Result<Vec<SocketAddr>, ResolveError>
 where
     F: Future<Output = io::Result<Vec<SocketAddr>>>,
 {
+    pin_addresses_in(AddressScope::Global, lookup).await
+}
+
+/// [`pin_addresses`] under an explicit scope.
+pub(crate) async fn pin_addresses_in<F>(
+    scope: AddressScope,
+    lookup: F,
+) -> Result<Vec<SocketAddr>, ResolveError>
+where
+    F: Future<Output = io::Result<Vec<SocketAddr>>>,
+{
     let mut addresses = lookup.await.map_err(|_| ResolveError::Lookup)?;
-    match check_addresses(&addresses) {
+    match check_addresses_in(scope, &addresses) {
         Ok(()) => {
             addresses.truncate(MAX_RESOLVED_ADDRESSES);
             Ok(addresses)
@@ -195,13 +291,20 @@ where
 /// [`ResolveError`], and the failure is also recorded in the shared
 /// [`ResolveState`].
 #[derive(Clone, Debug)]
-pub(super) struct PinningResolver {
+pub(crate) struct PinningResolver {
     state: Arc<ResolveState>,
+    scope: AddressScope,
 }
 
 impl PinningResolver {
+    /// A resolver that accepts global unicast addresses only.
     pub(super) fn new(state: Arc<ResolveState>) -> Self {
-        Self { state }
+        Self::with_scope(state, AddressScope::Global)
+    }
+
+    /// A resolver that accepts the addresses `scope` allows.
+    pub(crate) fn with_scope(state: Arc<ResolveState>, scope: AddressScope) -> Self {
+        Self { state, scope }
     }
 }
 
@@ -209,6 +312,7 @@ impl Resolve for PinningResolver {
     fn resolve(&self, name: Name) -> Resolving {
         let host = name.as_str().to_owned();
         let state = Arc::clone(&self.state);
+        let scope = self.scope;
         Box::pin(async move {
             // Port 0 lets `reqwest` apply the URL's port.
             let lookup = async {
@@ -216,7 +320,7 @@ impl Resolve for PinningResolver {
                     .await
                     .map(|found| found.collect::<Vec<_>>())
             };
-            match pin_addresses(lookup).await {
+            match pin_addresses_in(scope, lookup).await {
                 Ok(addresses) => {
                     let pinned: Addrs = Box::new(addresses.into_iter());
                     Ok(pinned)
@@ -229,6 +333,9 @@ impl Resolve for PinningResolver {
         })
     }
 }
+
+#[cfg(test)]
+mod scope_tests;
 
 #[cfg(test)]
 mod tests;

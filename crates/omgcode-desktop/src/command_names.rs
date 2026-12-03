@@ -88,4 +88,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "settings_set_git_identity",
     "settings_clear_git_identity",
     "settings_grant_git_worker_folder",
+    "settings_add_review_host",
+    "settings_set_review_host_token",
+    "settings_remove_review_host",
 ];

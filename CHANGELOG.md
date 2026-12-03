@@ -387,6 +387,60 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.91.0 implements increment 3 of the pull request review contract,
+  review hosts (ADR-0143).
+  - The operator can record a review host: a name, one of eight kinds
+    (`github`, `github_enterprise`, `gitlab`, `gitlab_self_managed`,
+    `azure_devops`, `azure_devops_server`, `bitbucket_cloud`,
+    `bitbucket_data_center`), the base URL a self-hosted kind needs, the
+    organization an Azure DevOps host needs, and one token. A host gets an
+    immutable identifier. At most 16 exist, and a name is 1 to 32 characters
+    of `a-z`, `0-9`, and `-`. Core refuses, and never rewrites, a self-hosted
+    base URL that is not `https` or that has a trailing slash, an IP literal,
+    `localhost`, a `.local` name, user information, a query, or a fragment.
+    The control journal gains `review_host_added`, `review_host_token_bound`,
+    and `review_host_removed`, none of which holds a token, so an older build
+    refuses a data folder that has one.
+  - The token is kept in protected OS storage (DPAPI on Windows, the Secret
+    Service on Linux), stored before the journal binds it and deleted only
+    after the removal or replacement is recorded. Core accepts 1 to 4,096
+    bytes of visible ASCII with no space. A credential identifier bound to a
+    review host cannot also be bound to a provider profile, package origin, or
+    ChatGPT sign-in. Only core's checked load reads a token.
+  - Core has the HTTPS client that the later fetch adapters will send
+    through. A caller gives path segments and query pairs, never a URL, and
+    the token goes only to the host's REST origin. A redirect to another
+    origin is never followed (`review_host_redirect`); one within the origin
+    is followed twice at most. Cloud kinds need global unicast addresses, as
+    web fetch does. A self-hosted kind may also resolve to `10.0.0.0/8`,
+    `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, and `fc00::/7`, never
+    to loopback or link-local. The connection is pinned to the checked
+    addresses. Only `GET` is sent, JSON stops at 8 MiB, a file at 1 MiB and
+    one byte, connecting times out at 10 seconds and a request at 60, and an
+    error carries a fixed code and no server text, URL, or token.
+  - Removing a host records the removal first, then runs one hook, then
+    deletes the token. The hook closes the host's reviews and is empty until
+    review folders exist, so a later increment changes one place for the CLI
+    and the desktop. An item that cannot be deleted is `credential_orphaned`.
+  - The trusted CLI gains `omgcode review-host add`, `list`, `set-token`, and
+    `remove`. A token is read from standard input only. `set-token` replaces
+    a host's token and is not in the contract, because rotating a token would
+    otherwise mean removing the host. `capabilities` reports `review_hosts`
+    and `review_fetch: false`.
+  - The `settings` window gains a **Review hosts** page, first under
+    **Reviews**, with three commands (`settings_add_review_host`,
+    `settings_set_review_host_token`, and `settings_remove_review_host`),
+    which makes 87 commands and 47 in `settings`. **Add host…** takes the
+    token once in a write-only field and shows the scopes each kind's
+    documentation recommends. Rust checks every field before any dialog, and a
+    native confirmation names the kind and the one REST origin the token is
+    sent to. **Remove…** is confirmed natively and names how many reviews it
+    closes. **Set token…** shows no dialog.
+  - Not yet available: no fetch or posting adapter, review folder, review
+    session, or **New Review** button exists, so nothing sends a request to a
+    recorded host and no host has been shown to work. The client is tested
+    against local fixtures only. No native dialog of the new commands was
+    observed, and no Linux check ran locally.
 - Version 0.90.0 implements increment 2 of the pull request review contract,
   review skills (ADR-0142).
   - A skill now records a `purpose`, `general` or `review`. The operator

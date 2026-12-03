@@ -3,7 +3,27 @@
 
 use std::fs;
 use std::io::Read;
+use std::net::TcpListener;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
+
+/// Bind a loopback listener and keep one handle to it until the test binary
+/// exits, so no later fixture is handed its port.
+///
+/// On Windows a new listener can receive a port an earlier fixture used while
+/// the client receives its earlier local port too; a TIME_WAIT on either
+/// side then refuses the connect or delays it until the connect timeout
+/// (ADR-0078). The held handle never accepts, so a connection that arrives
+/// after the fixture finished waits in the backlog.
+pub(crate) fn bind_fixture_listener() -> TcpListener {
+    static HELD: Mutex<Vec<TcpListener>> = Mutex::new(Vec::new());
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture");
+    let held = listener.try_clone().expect("hold the fixture port");
+    HELD.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(held);
+    listener
+}
 
 /// Wait, within the stream's read timeout, until a client that received a
 /// complete `Connection: close` reply closes its side, and only then let the

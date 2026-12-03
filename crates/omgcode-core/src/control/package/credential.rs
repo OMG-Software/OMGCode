@@ -550,10 +550,11 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                     status
                         .credential()
                         .is_some_and(|other| other.id() == binding.id())
-                });
+                })
+                || state.review_host_binds_credential(binding.id());
             if bound_elsewhere {
                 return Err(ControlError::Invalid(
-                    "a credential is already bound to a package origin or provider profile",
+                    "a credential is already bound to a package origin, provider profile, or review host",
                 ));
             }
             let status = state

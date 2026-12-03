@@ -109,6 +109,7 @@ mod settings_claude_code;
 mod settings_discovery;
 mod settings_execution;
 mod settings_folders;
+mod settings_review_hosts;
 mod settings_skills;
 mod settings_web_hosts;
 mod state;
@@ -179,7 +180,8 @@ pub use self::wire::{
     GitIdentityRequest, GitIdentityView, GitIndexState, GitPathView, GitStatusState, GitStatusView,
     GitWorkerState, GitWorkerView, GitWorktreeState, GrantedFolderView, MessageRoleDto,
     ModelChoice, NewConnectionKind, PackageProfileView, PermissionFlags, PermissionsChangeRequest,
-    PreferencesSource, ProviderProfileView, SearchHit, SearchRequest, SearchResult, SearchRoleDto,
+    PreferencesSource, ProviderProfileView, ReviewHostAddRequest, ReviewHostRemoveRequest,
+    ReviewHostTokenRequest, ReviewHostView, SearchHit, SearchRequest, SearchResult, SearchRoleDto,
     SessionContext, SessionCreateRequest, SessionEffortSelectRequest, SessionModelSelectRequest,
     SessionRequest, SessionSetup, SessionSetupChoice, SessionSetupProvider, SessionSkills,
     SessionStatus, SessionSummary, SessionTree, SettingsOverview, SettingsRevisionRequest,
@@ -197,6 +199,9 @@ use crate::{
 /// The reasoning effort the wire types carry (ADR-0102), for the shell's
 /// command arguments.
 pub use omgcode_core::provider::ReasoningEffort;
+/// The code host kinds a review host can be (ADR-0143), for the shell's
+/// command arguments.
+pub use omgcode_core::review_host::ReviewHostKind;
 pub use omgcode_core::workspace_entries::{EntryClass, WorkspaceEntry, WorkspaceListing};
 
 /// Fixed settings of one desktop process.

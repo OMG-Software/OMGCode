@@ -9,7 +9,9 @@
 
 use std::fmt;
 
-use omgcode_core::control::{ControlError, CredentialError, CredentialId, ProviderCredentialError};
+use omgcode_core::control::{
+    ControlError, CredentialError, CredentialId, ProviderCredentialError, ReviewHostCredentialError,
+};
 use omgcode_core::session::SessionError;
 use omgcode_core::session_index::IndexError;
 use omgcode_core::turn::ReviewError;
@@ -303,6 +305,15 @@ impl DesktopError {
         )
     }
 
+    /// A review host's token is empty, too long, or has a control character.
+    /// The message is fixed and never repeats the token or its length.
+    pub(crate) fn malformed_token_input() -> Self {
+        Self::new(
+            "invalid_request",
+            "The token is empty, longer than 16 KiB, or contains a control character.",
+        )
+    }
+
     /// The native credential store refused. Each message is fixed text, so
     /// neither a secret nor an operating-system detail is repeated.
     pub(crate) fn from_credential(error: &CredentialError) -> Self {
@@ -427,6 +438,70 @@ impl DesktopError {
                 ..
             } => Self::credential_binding_uncertain(credential_id, replaced.as_ref()),
         }
+    }
+
+    /// Map a failure of core's review host store-and-bind call (ADR-0143).
+    pub(crate) fn from_review_host_credential(error: &ReviewHostCredentialError) -> Self {
+        match error {
+            ReviewHostCredentialError::Control(error) => Self::from_control(error),
+            ReviewHostCredentialError::Credential(error) => Self::from_credential(error),
+            ReviewHostCredentialError::Unrecorded { credential_id, .. }
+            | ReviewHostCredentialError::Unstored { credential_id, .. } => Self::new(
+                "credential_orphaned",
+                format!(
+                    "The stored token {credential_id} could not be cleaned up and may remain in the operating system's credential store with no review host naming it. Delete it there."
+                ),
+            ),
+            ReviewHostCredentialError::BindingUncertain {
+                credential_id,
+                replaced,
+                ..
+            } => Self::review_host_binding_uncertain(credential_id, replaced.as_ref()),
+        }
+    }
+
+    /// The new token was stored, but whether its binding was recorded is
+    /// unknown, so it was kept, never deleted (security coding rules). The
+    /// opaque identifiers let the operator check with the trusted CLI. The
+    /// token itself is never shown.
+    fn review_host_binding_uncertain(
+        credential_id: &CredentialId,
+        replaced: Option<&CredentialId>,
+    ) -> Self {
+        let replaced = replaced.map_or_else(String::new, |old| {
+            format!(
+                " If it is bound, the token it replaced, {old}, is no longer bound and was not deleted; delete it by hand."
+            )
+        });
+        Self::new(
+            "credential_binding_uncertain",
+            format!(
+                "The token was stored as {credential_id}, but whether the review host names it is uncertain, so it was kept. Run `review-host list` in the trusted CLI: if it shows this identifier, keep it or replace it with `review-host set-token`; otherwise delete the item by hand.{replaced}"
+            ),
+        )
+    }
+
+    /// The new token is bound, but the one it replaced was not deleted. The
+    /// host now names the new token, so only this identifier finds the old one.
+    pub(crate) fn replaced_token_orphaned(old: &CredentialId) -> Self {
+        Self::new(
+            "credential_orphaned",
+            format!(
+                "The new token is set, but the token it replaced, {old}, could not be deleted and may remain in the operating system's credential store with no review host naming it. Delete it there."
+            ),
+        )
+    }
+
+    /// The review host is removed, but its stored token was not deleted. No
+    /// record names the item any more, so nothing sends it, and its opaque
+    /// identifier is reported.
+    pub(crate) fn removed_token_orphaned(credential_id: &CredentialId) -> Self {
+        Self::new(
+            "credential_orphaned",
+            format!(
+                "The review host was removed, but its stored token {credential_id} could not be deleted and may remain in the operating system's credential store with no review host naming it. Nothing sends it. Delete it there."
+            ),
+        )
     }
 
     /// A new stored item that no profile names could not be deleted. Its

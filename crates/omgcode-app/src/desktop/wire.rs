@@ -1759,6 +1759,73 @@ pub struct ConnectionRemoveRequest {
     pub name: String,
 }
 
+/// Arguments of `settings_add_review_host` (ADR-0143). Core validates every
+/// value with the rule the CLI's `review-host add` uses, and `kind` is one of
+/// the eight stored spellings or the request fails to deserialize. `Debug`
+/// never shows the token.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewHostAddRequest {
+    /// The settings revision the window last read.
+    pub revision: u64,
+    /// The new host's name.
+    pub name: String,
+    /// The kind of code host.
+    pub kind: omgcode_core::review_host::ReviewHostKind,
+    /// The base URL of a self-hosted kind.
+    #[serde(default)]
+    pub base_url: Option<String>,
+    /// The organization of an `azure_devops` host.
+    #[serde(default)]
+    pub organization: Option<String>,
+    /// The host's token, typed once into a write-only field.
+    pub token: ApiKeyText,
+}
+
+/// Arguments of `settings_set_review_host_token`. `Debug` never shows the
+/// token.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewHostTokenRequest {
+    /// The settings revision the window last read.
+    pub revision: u64,
+    /// A recorded host name.
+    pub name: String,
+    /// The new token.
+    pub token: ApiKeyText,
+}
+
+/// Arguments of `settings_remove_review_host`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewHostRemoveRequest {
+    /// The settings revision the window last read.
+    pub revision: u64,
+    /// A recorded host name.
+    pub name: String,
+}
+
+/// One recorded review host. It never carries a token, and its identifier
+/// stays in Rust: a request names the host by its name and revision.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ReviewHostView {
+    /// The host's name.
+    pub name: String,
+    /// The kind, as the CLI names it.
+    pub kind: &'static str,
+    /// A short label for the kind.
+    pub kind_label: &'static str,
+    /// The operator-typed base URL of a self-hosted kind, display-safe.
+    pub base_url: Option<String>,
+    /// The organization of an Azure DevOps Services host, display-safe.
+    pub organization: Option<String>,
+    /// The origin the token is sent to.
+    pub rest_origin: String,
+    /// Whether the token can be read from protected storage now. A token that
+    /// cannot be read stops every operation on the host, with no fallback.
+    pub token_readable: bool,
+}
+
 /// One recorded toolchain profile. Variable values are not shown.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ToolchainProfileView {
@@ -1852,6 +1919,8 @@ pub struct SettingsOverview {
     pub container_grants_supported: bool,
     /// Registered skills and their settings.
     pub skills: Vec<SkillSettingView>,
+    /// Recorded review hosts, in the order they were added (ADR-0143).
+    pub review_hosts: Vec<ReviewHostView>,
     /// The chat defaults shown beside the model connection (ADR-0080).
     pub chat: ChatDefaultsView,
     /// The Git commit identity, or `null` when none is recorded (ADR-0134).

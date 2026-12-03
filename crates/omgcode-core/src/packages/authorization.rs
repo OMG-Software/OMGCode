@@ -16,7 +16,7 @@ const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 /// Returns `None` when the bytes are not a legal header value. Bind-time
 /// validation already limits secrets to visible ASCII, so this is a second
 /// check, not the policy.
-pub(super) fn header_value(auth: PackageAuth, secret: &Secret) -> Option<HeaderValue> {
+pub(crate) fn header_value(auth: PackageAuth, secret: &Secret) -> Option<HeaderValue> {
     // Reserve the exact length first: a reallocation would free a partial
     // copy of the secret without wiping it.
     let secret_len = secret.expose().len();

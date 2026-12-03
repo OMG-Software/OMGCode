@@ -157,3 +157,4 @@ meaningful alternative does not need an ADR.
 | [0140: Keep approval records in their own rotating journal](0140-keep-approval-records-in-their-own-rotating-journal.md) | Accepted | 2026-12-02 |
 | [0141: Review pull requests from registered hosts in an isolated review folder](0141-review-pull-requests-from-registered-hosts-in-an-isolated-review-folder.md) | Accepted | 2026-12-03 |
 | [0142: Record a skill's purpose and bind one review skill to a session](0142-record-a-skills-purpose-and-bind-one-review-skill-to-a-session.md) | Accepted | 2026-12-03 |
+| [0143: Record review hosts with a token each and an HTTPS client for their REST origin](0143-record-review-hosts-with-a-token-each-and-an-https-client-for-their-rest-origin.md) | Accepted | 2026-12-03 |

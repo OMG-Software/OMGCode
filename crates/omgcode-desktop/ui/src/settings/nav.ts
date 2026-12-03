@@ -20,10 +20,13 @@ const SYSTEM_ENTRIES: ReadonlyArray<Entry> = [
   ["grants", "Sandbox grants", "shield"],
 ];
 /**
- * The Reviews group, after System (ADR-0142). Review hosts join it with their tokens in a later
- * increment of the review contract.
+ * The Reviews group, after System (ADR-0142, ADR-0143): the hosts a review reads from, then the
+ * skills that tell the model how to review.
  */
-const REVIEW_ENTRIES: ReadonlyArray<Entry> = [["review_skills", "Review skills", "eye"]];
+const REVIEW_ENTRIES: ReadonlyArray<Entry> = [
+  ["review_hosts", "Review hosts", "server"],
+  ["review_skills", "Review skills", "eye"],
+];
 
 /** Every page entry in the order the navigation lists them, workspaces aside. */
 export const SECTIONS: ReadonlyArray<readonly [SectionId, string]> = [
@@ -41,6 +44,7 @@ export const GROUP_OF: Readonly<Record<SectionId, string>> = {
   toolchains: "System",
   skills: "System",
   grants: "System",
+  review_hosts: "Reviews",
   review_skills: "Reviews",
 };
 

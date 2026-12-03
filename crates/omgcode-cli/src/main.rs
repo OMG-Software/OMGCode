@@ -9,6 +9,7 @@ mod credential_cli;
 mod file_cli;
 mod git_identity_cli;
 mod packages_cli;
+mod review_host_cli;
 mod run_cli;
 mod skills_cli;
 mod stream_cli;
@@ -98,6 +99,13 @@ enum Command {
     GitIdentity {
         #[command(subcommand)]
         action: git_identity_cli::GitIdentityCommand,
+    },
+    /// Record, list, re-key, and remove the code hosts a pull request review
+    /// reads from (ADR-0143). A token is read from standard input. Recording a
+    /// host contacts nothing, and no host is claimed to work.
+    ReviewHost {
+        #[command(subcommand)]
+        action: review_host_cli::ReviewHostCommand,
     },
     /// Import, register, enable, inspect, and remove operator-selected skills.
     Skills {
@@ -456,6 +464,8 @@ fn run(cli: Cli) -> Result<(), CliError> {
             "cancellable_adapters": adapter_kinds(|_| true),
             "provider_credentials": omgcode_core::control::CredentialBackend::native().is_some(),
             "package_registry_credentials": omgcode_core::control::CredentialBackend::native().is_some(),
+            "review_hosts": omgcode_core::control::CredentialBackend::native().is_some(),
+            "review_fetch": false,
             "credential_store": credential_cli::capability(),
             "approvals": true,
             "process_execution": if RUN_SUPPORTED {
@@ -542,6 +552,7 @@ fn run(cli: Cli) -> Result<(), CliError> {
         Command::Runs { action } => run_cli::runs(action, &data_root(cli.data_dir)?),
         Command::Packages { action } => packages_cli::run(action, &data_root(cli.data_dir)?),
         Command::GitIdentity { action } => git_identity_cli::run(action, &data_root(cli.data_dir)?),
+        Command::ReviewHost { action } => review_host_cli::run(action, &data_root(cli.data_dir)?),
         Command::Skills { action } => skills_cli::run(action, &data_root(cli.data_dir)?),
         Command::Approvals { action } => approvals_cli::run(action, &data_root(cli.data_dir)?),
         Command::Actions { action } => actions_cli::run(action, &data_root(cli.data_dir)?),

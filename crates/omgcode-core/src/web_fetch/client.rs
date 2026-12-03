@@ -261,7 +261,7 @@ fn classify_send_error(error: &reqwest::Error, state: &ResolveState) -> FetchErr
     FetchError::Transport
 }
 
-pub(super) fn chain_resolve_error(error: &reqwest::Error) -> Option<ResolveError> {
+pub(crate) fn chain_resolve_error(error: &reqwest::Error) -> Option<ResolveError> {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
     while let Some(current) = source {
         if let Some(found) = current.downcast_ref::<ResolveError>() {
@@ -272,7 +272,7 @@ pub(super) fn chain_resolve_error(error: &reqwest::Error) -> Option<ResolveError
     None
 }
 
-fn chain_has_io_error(error: &reqwest::Error) -> bool {
+pub(crate) fn chain_has_io_error(error: &reqwest::Error) -> bool {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
     while let Some(current) = source {
         if current.downcast_ref::<std::io::Error>().is_some() {

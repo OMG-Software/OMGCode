@@ -35,8 +35,8 @@
 //! builds. Platform notes: the Windows local-port retry from ADR-0078 is
 //! used by the client and has no effect elsewhere.
 
-mod address;
-mod client;
+pub(crate) mod address;
+pub(crate) mod client;
 mod html_text;
 
 use reqwest::Url;

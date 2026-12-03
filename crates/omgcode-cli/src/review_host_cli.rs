@@ -1,0 +1,252 @@
+//! Trusted operator commands that record, list, re-key, and remove review
+//! hosts (ADR-0143).
+//!
+//! A review host is a code host a pull request review reads from. Its token is
+//! read only from standard input, never from an argument or the environment,
+//! and is never echoed, logged, or written to a journal or to output. Output
+//! names the host, its endpoint, the opaque credential identifier, and the
+//! backend, never a token. The commands only record configuration: no command
+//! contacts a host, and no host is claimed to work.
+#![forbid(unsafe_code)]
+
+use clap::Subcommand;
+use omgcode_core::control::{CredentialStore, NewReviewHost, ReviewHostCredentialError};
+use omgcode_core::review_host::ReviewHostKind;
+use serde_json::json;
+use std::path::Path;
+
+use crate::control_cli::{control_error, open, open_existing};
+use crate::credential_cli::{add_orphan_warning, credential_error, read_secret};
+use crate::{CliError, print_json};
+
+#[derive(Subcommand)]
+pub(crate) enum ReviewHostCommand {
+    /// Record a review host and its token. The token is read from standard
+    /// input. A name is 1 to 32 characters of a-z, 0-9 and hyphens. `--kind`
+    /// is one of `github`, `github_enterprise`, `gitlab`,
+    /// `gitlab_self_managed`, `azure_devops`, `azure_devops_server`,
+    /// `bitbucket_cloud`, or `bitbucket_data_center`.
+    Add {
+        name: String,
+        #[arg(long)]
+        kind: String,
+        /// The base URL of a self-hosted kind: `https`, a DNS name, an
+        /// optional port and path prefix, and no trailing slash.
+        #[arg(long)]
+        base_url: Option<String>,
+        /// The organization of an `azure_devops` host.
+        #[arg(long)]
+        organization: Option<String>,
+        /// The settings revision the change expects.
+        #[arg(long)]
+        revision: u64,
+    },
+    /// Replace the token of a recorded host. The new token is read from
+    /// standard input and the old one is deleted after the new binding is
+    /// recorded. The endpoint is never edited.
+    SetToken {
+        name: String,
+        /// The settings revision the change expects.
+        #[arg(long)]
+        revision: u64,
+    },
+    /// List the recorded hosts without their tokens.
+    List,
+    /// Remove a host and its token. The removal is recorded first and the
+    /// token's native item is deleted after it.
+    Remove {
+        name: String,
+        /// The settings revision the change expects.
+        #[arg(long)]
+        revision: u64,
+    },
+}
+
+pub(crate) fn run(command: ReviewHostCommand, data_root: &Path) -> Result<(), CliError> {
+    match command {
+        ReviewHostCommand::Add {
+            name,
+            kind,
+            base_url,
+            organization,
+            revision,
+        } => add(
+            data_root,
+            &name,
+            &kind,
+            base_url.as_deref(),
+            organization.as_deref(),
+            revision,
+        ),
+        ReviewHostCommand::SetToken { name, revision } => set_token(data_root, &name, revision),
+        ReviewHostCommand::List => list(data_root),
+        ReviewHostCommand::Remove { name, revision } => remove(data_root, &name, revision),
+    }
+}
+
+fn add(
+    data_root: &Path,
+    name: &str,
+    kind: &str,
+    base_url: Option<&str>,
+    organization: Option<&str>,
+    revision: u64,
+) -> Result<(), CliError> {
+    let kind = ReviewHostKind::parse(kind).ok_or_else(|| {
+        CliError::new(
+            "configuration",
+            format!(
+                "Kind must be one of {}",
+                ReviewHostKind::ALL.map(ReviewHostKind::as_str).join(", ")
+            ),
+        )
+    })?;
+    let host = NewReviewHost {
+        name,
+        kind,
+        base_url,
+        organization,
+    };
+    // Read the token before the control store is opened, so its lock is never
+    // held while standard input is awaited. A host that cannot be recorded is
+    // refused before the token is stored.
+    let token = read_secret()?;
+    let mut store = open(data_root)?;
+    store.plan_review_host(&host).map_err(control_error)?;
+    let credentials = CredentialStore::open(data_root).map_err(credential_error)?;
+    let added = store
+        .add_review_host(&credentials, &host, &token, revision)
+        .map_err(review_host_error)?;
+    drop(token);
+    print_json(&json!({
+        "review_host": store.review_host(name),
+        "revision": store.revision(),
+        "host_id": added.host_id,
+    }))
+}
+
+fn set_token(data_root: &Path, name: &str, revision: u64) -> Result<(), CliError> {
+    let token = read_secret()?;
+    let mut store = open_existing(data_root)?
+        .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
+    let credentials = CredentialStore::open(data_root).map_err(credential_error)?;
+    let set = store
+        .set_review_host_token(&credentials, name, &token, revision)
+        .map_err(review_host_error)?;
+    drop(token);
+    let mut output = json!({
+        "review_host": store.review_host(name),
+        "revision": store.revision(),
+        "replaced_credential_id": set.replaced.as_str(),
+    });
+    add_orphan_warning(&mut output, set.orphan.as_ref());
+    print_json(&output)
+}
+
+fn list(data_root: &Path) -> Result<(), CliError> {
+    let (hosts, revision) = match open_existing(data_root)? {
+        Some(store) => (store.review_hosts().to_vec(), store.revision()),
+        None => (Vec::new(), 0),
+    };
+    print_json(&json!({ "review_hosts": hosts, "revision": revision }))
+}
+
+fn remove(data_root: &Path, name: &str, revision: u64) -> Result<(), CliError> {
+    let removal =
+        omgcode_app::remove_review_host(data_root, name, revision).map_err(review_host_error)?;
+    let mut output = json!({
+        "removed_review_host": {
+            "name": removal.name,
+            "host_id": removal.host_id,
+            "credential_id": removal.removed.as_str(),
+            "closed_reviews": removal.closed_reviews,
+        },
+    });
+    add_orphan_warning(&mut output, removal.orphan.as_ref());
+    print_json(&output)
+}
+
+/// Stable error codes for a review host command, with the native-store codes
+/// of the provider credential commands.
+fn review_host_error(error: ReviewHostCredentialError) -> CliError {
+    match error {
+        ReviewHostCredentialError::Control(error) => control_error(error),
+        ReviewHostCredentialError::Credential(error) => credential_error(error),
+        error @ (ReviewHostCredentialError::Unrecorded { .. }
+        | ReviewHostCredentialError::Unstored { .. }) => {
+            CliError::new("credential_orphaned", error.to_string())
+        }
+        error @ ReviewHostCredentialError::BindingUncertain { .. } => {
+            let replaced = match &error {
+                ReviewHostCredentialError::BindingUncertain {
+                    replaced: Some(old),
+                    ..
+                } => format!(
+                    " If the new binding is recorded, the replaced credential {old} is no longer bound and was not deleted; delete it by hand."
+                ),
+                _ => String::new(),
+            };
+            CliError::new(
+                "credential_binding_uncertain",
+                format!("{error}.{replaced}"),
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use omgcode_core::control::{ControlError, CredentialError, CredentialId};
+    use std::io;
+
+    const NEW: &str = "0123456789ab4def8123456789abcdef";
+    const OLD: &str = "fedcba9876544321a123456789abcdef";
+
+    fn id(text: &str) -> CredentialId {
+        CredentialId::parse(text).expect("credential id")
+    }
+
+    /// Failures that leave an item behind name its identifier under a stable
+    /// code, and the recovery text names the commands that exist.
+    #[test]
+    fn credential_failures_have_stable_codes_and_name_the_identifier() {
+        let error = review_host_error(ReviewHostCredentialError::Unstored {
+            error: CredentialError::Io(io::Error::other("directory sync failed")),
+            credential_id: id(NEW),
+            cleanup: CredentialError::Locked,
+        });
+        assert_eq!(error.code, "credential_orphaned");
+        assert!(error.message.contains(NEW), "{}", error.message);
+
+        let error = review_host_error(ReviewHostCredentialError::BindingUncertain {
+            error: ControlError::Io(io::Error::other("sync failed")),
+            credential_id: id(NEW),
+            replaced: Some(id(OLD)),
+        });
+        assert_eq!(error.code, "credential_binding_uncertain");
+        for expected in [NEW, OLD, "review-host list", "review-host set-token"] {
+            assert!(error.message.contains(expected), "{}", error.message);
+        }
+
+        let error = review_host_error(ReviewHostCredentialError::BindingUncertain {
+            error: ControlError::Io(io::Error::other("sync failed")),
+            credential_id: id(NEW),
+            replaced: None,
+        });
+        assert!(
+            !error.message.contains("replaced credential"),
+            "{}",
+            error.message
+        );
+
+        let error = review_host_error(ReviewHostCredentialError::Credential(
+            CredentialError::Locked,
+        ));
+        assert_eq!(error.code, "credential_locked");
+        let error = review_host_error(ReviewHostCredentialError::Control(
+            ControlError::UnknownReviewHost,
+        ));
+        assert_eq!(error.code, "control");
+    }
+}

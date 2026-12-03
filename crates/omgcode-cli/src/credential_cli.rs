@@ -270,7 +270,7 @@ pub(crate) fn read_secret() -> Result<Secret, CliError> {
 
 /// Report a native item that is no longer bound but was not deleted. The
 /// command still succeeds, because the new state is recorded.
-fn add_orphan_warning(output: &mut Value, orphan: Option<&OrphanedCredential>) {
+pub(crate) fn add_orphan_warning(output: &mut Value, orphan: Option<&OrphanedCredential>) {
     if let (Some(orphan), Some(object)) = (orphan, output.as_object_mut()) {
         object.insert(
             "warning".to_owned(),

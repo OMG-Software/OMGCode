@@ -113,6 +113,7 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
     container_grants_supported: true,
     skills: [],
     chat: chatDefaultsView(),
+    review_hosts: [],
     git_identity: null,
     scope: null,
     ...overrides,
@@ -218,7 +219,7 @@ afterEach(() => {
 });
 
 describe("settings navigation", () => {
-  it("lists seven pages in four groups, starts on All workspaces, and marks the shown one", async () => {
+  it("lists eight pages in four groups, starts on All workspaces, and marks the shown one", async () => {
     await startOverview(() => overview());
     expect(navItems().map((item) => item.textContent)).toEqual([
       "Connections",
@@ -227,9 +228,11 @@ describe("settings navigation", () => {
       "Toolchains",
       "Skills",
       "Sandbox grants",
+      "Review hosts",
       "Review skills",
     ]);
-    // The group labels are text, not controls (ADR-0136); Reviews follows System (ADR-0142).
+    // The group labels are text, not controls (ADR-0136); Reviews follows System (ADR-0142) and
+    // holds the hosts before the skills (ADR-0143).
     expect(
       Array.from(root.querySelectorAll(".nav-group-label")).map((label) => label.textContent),
     ).toEqual(["Chat", "Workspaces", "System", "Reviews"]);
@@ -467,6 +470,7 @@ describe("workspaces in the navigation", () => {
       "Toolchains",
       "Skills",
       "Sandbox grants",
+      "Review hosts",
       "Review skills",
       "Refresh",
     ]);
