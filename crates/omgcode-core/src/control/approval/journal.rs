@@ -130,6 +130,8 @@ pub(in crate::control) struct ApprovalJournal {
     poisoned: bool,
     #[cfg(test)]
     fail_next_write: bool,
+    #[cfg(test)]
+    fail_after_rename: bool,
 }
 
 impl ApprovalJournal {
@@ -231,9 +233,12 @@ impl ApprovalJournal {
             poisoned: false,
             #[cfg(test)]
             fail_next_write: false,
+            #[cfg(test)]
+            fail_after_rename: false,
         };
         if journal.prune().is_err() {
-            // Retention only. The next rotation or open retries.
+            // Retention only: the next rotation retries and refuses to make
+            // another archive while this one remains.
         }
         Ok(journal)
     }
@@ -350,11 +355,14 @@ impl ApprovalJournal {
 
     /// Move the active file's content to a durable archive, then empty it.
     ///
-    /// A failure before the archive is renamed into place leaves the active
-    /// file untouched and the writer usable. A failure afterwards poisons the
-    /// writer; reopening completes the rotation. Pruning comes last and its
-    /// failure is not fatal.
+    /// Archives beyond the retention bound are removed first; while one cannot
+    /// be removed, no new archive is made, so at most `max_archives + 1` ever
+    /// exist. A failure before the rename leaves the active file untouched
+    /// and the writer usable. From the rename on, a failure poisons the
+    /// writer, because the archive may already be in place; reopening
+    /// completes the rotation. Pruning after the rotation is not fatal.
     fn rotate(&mut self) -> Result<(), ControlError> {
+        self.prune()?;
         let events = u64::try_from(self.events)
             .map_err(|_| ControlError::ApprovalJournal("the event count is too large"))?;
         let first_sequence =
@@ -369,24 +377,35 @@ impl ApprovalJournal {
         file.seek(SeekFrom::Start(0))?;
         let bytes = read_bounded(file, self.limits.max_bytes)?;
         let temp = self.directory.join(TEMP_NAME);
-        if let Err(error) = stage_archive(
-            &self.directory,
-            &temp,
-            &archive_path(&self.directory, first_sequence),
-            &bytes,
-        ) {
+        #[cfg(test)]
+        let fail_after_rename = std::mem::take(&mut self.fail_after_rename);
+        if let Err(error) = stage_archive(&temp, &bytes) {
             if fs::remove_file(&temp).is_err() {
                 // The next open removes a stale temporary.
             }
             return Err(error);
         }
-        // The archive is durable from here on.
-        self.archives.push(first_sequence);
-        let emptied = file.set_len(0).and_then(|()| file.sync_all());
-        if let Err(error) = emptied {
+        let renamed = rename_archive(
+            &self.directory,
+            &temp,
+            &archive_path(&self.directory, first_sequence),
+        )
+        .and_then(|()| {
+            #[cfg(test)]
+            if fail_after_rename {
+                return Err(ControlError::Io(io::Error::other(
+                    "injected failure after the archive rename",
+                )));
+            }
+            file.set_len(0)?;
+            file.sync_all()?;
+            Ok(())
+        });
+        if let Err(error) = renamed {
             self.poisoned = true;
-            return Err(error.into());
+            return Err(error);
         }
+        self.archives.push(first_sequence);
         // The active file is now the newest archive, and the previous newest
         // archive leaves the live window.
         self.records.retain(|live| live.in_active);
@@ -396,7 +415,8 @@ impl ApprovalJournal {
         self.events = 0;
         self.bytes = 0;
         if self.prune().is_err() {
-            // Retention only. The next rotation or open retries.
+            // Retention only: one archive over the bound remains, and the next
+            // rotation refuses to make another until it is removed.
         }
         Ok(())
     }
@@ -422,6 +442,13 @@ impl ApprovalJournal {
     #[cfg(test)]
     fn fail_next_write_for_test(&mut self) {
         self.fail_next_write = true;
+    }
+
+    /// Inject one failure just after the next rotation's rename, as a failed
+    /// directory sync or truncation would cause.
+    #[cfg(test)]
+    fn fail_after_rename_for_test(&mut self) {
+        self.fail_after_rename = true;
     }
 }
 
@@ -689,17 +716,20 @@ fn parse_lines(
     Ok(lines)
 }
 
-fn stage_archive(
-    directory: &Path,
-    temp: &Path,
-    final_path: &Path,
-    bytes: &[u8],
-) -> Result<(), ControlError> {
+/// Write and sync the archive's bytes to the temporary file. Nothing else is
+/// changed, so a failure here leaves the journal as it was.
+fn stage_archive(temp: &Path, bytes: &[u8]) -> Result<(), ControlError> {
     let mut staged = storage::open_locked_file(temp, true)?;
     staged.write_all(bytes)?;
     staged.sync_all()?;
-    // Windows denies renaming a file with an open handle.
-    drop(staged);
+    // Windows denies renaming a file with an open handle; `staged` is closed
+    // when this function returns, before the rename.
+    Ok(())
+}
+
+/// Rename the staged temporary file into place without replacing anything,
+/// then make the rename durable. A failure may leave the archive in place.
+fn rename_archive(directory: &Path, temp: &Path, final_path: &Path) -> Result<(), ControlError> {
     omgcode_platform::journal::rename_noreplace(temp, final_path)?;
     storage::sync_parent_directory(directory)?;
     Ok(())

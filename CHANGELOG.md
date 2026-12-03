@@ -55,11 +55,14 @@ Changes are recorded here before a release version is assigned.
   `approval_failed`, and each approval used up to three of the settings log's
   4,096 events. A journal file holds at most 2,048 lines and 1 MiB. A request
   that does not fit rotates it into `approvals-v1.<first sequence>.jsonl`, and
-  four archives are kept. Records in the active file and the newest archive
-  can be listed, decided, and consumed; an older record is unknown, so the
-  call asks again. Decisions and consumptions never rotate, because each
-  request keeps room for them. The limit of 64 pending records stays. Every
-  line names the settings store. A journal of another store, a missing active
+  four archives are kept; while an older one cannot be deleted, no new one is
+  made, and a failure after the archive's rename stops that writer until the
+  journal is reopened. Records in the active file and the newest archive can
+  be listed, decided, and consumed; an older record is unknown, so the call
+  asks again, and older archives are never read. Decisions and consumptions
+  never rotate, because each request keeps room for them. The limit of 64
+  pending records stays and counts the live records. Every line names the
+  settings store. A journal of another store, a missing active
   file beside archives, or a malformed line fails approval calls with
   `approval journal unavailable` until the operator moves the journal aside.
   Approval events that earlier builds wrote to the settings log still replay

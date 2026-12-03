@@ -486,7 +486,9 @@ settings store opens the journal, so the lock order is the settings store, then
 the approval journal, which also takes its own writer lock. A file holds at
 most 2,048 lines and 1 MiB, and a line at most 4 KiB. A request that does not
 fit rotates the file to `approvals-v1.<first sequence, 20 digits>.jsonl` and
-empties it; four archives are kept and the oldest is deleted. Decisions and
+empties it; four archives are kept and the oldest is deleted. While an
+archive beyond that bound cannot be deleted, a request that needs a rotation
+fails and no new archive is made, so at most five exist. Decisions and
 consumptions never rotate: each request keeps two lines free for each pending,
 unexpired record and one for each approved, unconsumed, unexpired record.
 
@@ -494,16 +496,22 @@ unexpired record and one for each approved, unconsumed, unexpired record.
 and the newest archive, and only those can be decided or consumed. A record
 in an older archive is unknown: a waiting desktop turn stops waiting with the
 approval unavailable, and a CLI call records a new request. At most 64 records
-can be pending; there is no limit on how many are recorded over time. An
-approved `file_write` decision must carry the writers-stopped acknowledgement.
+in the active file and the newest archive can be pending; a pending record in
+an older archive can never be decided, so it does not count. There is no limit
+on how many are recorded over time. An approved `file_write` decision must
+carry the writers-stopped acknowledgement.
 
 Opening removes a stale `approvals-v1.rotating.tmp` and completes a rotation
-whose archive holds the same bytes as the active file. Any other malformed or
-inconsistent line, a missing active file beside archives, or a journal of
-another settings store fails every approval call with `approval journal
-unavailable` until the operator moves `approvals-v1.jsonl` and its archives
-aside. A new settings store starts its revisions at 0 again, so a journal from
-an earlier store is never reused. Nothing is repaired automatically.
+whose archive holds the same bytes as the active file. A failure from a
+rotation's rename on poisons that writer, and the next opening completes the
+rotation. Opening reads only the newest archive and the active file; an older
+archive is never read, so damage to it is not detected and grants nothing. Any
+other malformed or inconsistent line, a missing active file beside archives,
+or a journal of another settings store fails every approval call with
+`approval journal unavailable` until the operator moves `approvals-v1.jsonl`
+and its archives aside. A new settings store starts its revisions at 0 again,
+so a journal from an earlier store is never reused. Nothing is repaired
+automatically.
 
 Approval events that a build before 0.88.0 wrote to the settings log still
 replay there with their earlier checks, as history only: they are not listed

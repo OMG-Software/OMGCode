@@ -37,9 +37,12 @@ once, which makes both limits easier to reach.
    decision 5, the active file is copied to
    `approvals-v1.<first sequence, 20 digits>.jsonl` through a temporary file
    and a rename that never replaces, and then emptied. At most four archives
-   are kept, and the oldest is deleted. Opening completes an interrupted
-   rotation and removes a stale temporary file, as the model action journal
-   does (ADR-0063).
+   are kept, and the oldest is deleted. While an archive beyond the bound
+   cannot be deleted, a request that needs a rotation fails and no archive is
+   made, so at most five exist. A failure from the rename on poisons the
+   writer, because the archive may already be in place. Opening completes an
+   interrupted rotation and removes a stale temporary file, as the model
+   action journal does (ADR-0063).
 4. **Live window.** A record can be listed, decided, or consumed only while it
    is in the active file or the newest archive. A record in an older archive
    is unknown, so it fails closed: a desktop turn waiting on it stops waiting
@@ -56,10 +59,13 @@ once, which makes both limits easier to reach.
    consumption whose request is in an older archive is ignored, because its
    request left the window when the archive rotated. An approved `file_write`
    decision must carry the writers-stopped acknowledgement; the new journal
-   has no earlier record shape.
+   has no earlier record shape. Opening never reads older archives: no call
+   reads them, so a damaged, foreign, or missing older archive is not
+   detected, and it grants nothing.
 7. **Limits.** The 256-record limit is removed. The 64 pending records limit
-   stays and counts the window. Lifetimes, bindings, and the settings-revision
-   check are unchanged.
+   stays and counts the window. A pending record that leaves the window can
+   never be decided, so it no longer counts. Lifetimes, bindings, and the
+   settings-revision check are unchanged.
 8. **Earlier records.** Approval events already in `control-v1.jsonl` still
    replay with their earlier checks. They are history only: they are not
    listed and cannot be decided or consumed. A call still waiting on one asks
@@ -89,6 +95,12 @@ once, which makes both limits easier to reach.
 - **Keep every archive.** The journal would grow without bound. Four archives
   match the model action journal, which also records every consumed approval
   identifier.
+- **Validate every archive when opening.** It would detect a damaged older
+  archive, but no call reads one, and it would add up to 3 MiB to every
+  open. A waiting desktop turn opens the journal every 250 ms.
+- **Count pending records in older archives against the limit of 64.** Those
+  records can never be decided, so counting them would only refuse new
+  requests until they expired.
 
 ## Consequences
 

@@ -424,3 +424,77 @@ fn a_failed_write_poisons_the_writer() {
         ApprovalJournal::open(directory.path(), store_id, DEFAULT_LIMITS).expect("reopen");
     assert!(journal.record(first.id).is_none());
 }
+
+/// A failure after the archive is renamed into place, such as a failed
+/// directory sync, poisons the writer instead of leaving it to retry a
+/// rotation whose archive already exists. Reopening completes the rotation.
+#[test]
+fn a_failure_after_the_archive_rename_poisons_the_writer() {
+    let directory = tempfile::tempdir().expect("directory");
+    let store_id = Uuid::new_v4();
+    let mut journal = ApprovalJournal::open(directory.path(), store_id, SMALL).expect("open");
+    let [first, second, third] = [(); 3].map(|()| request(ApprovalOperation::Command));
+    journal.append(requested(&first), NOW).expect("first");
+    journal.append(requested(&second), NOW).expect("second");
+    // The third request needs a rotation, which fails after its rename.
+    journal.fail_after_rename_for_test();
+    assert!(matches!(
+        journal.append(requested(&third), NOW),
+        Err(ControlError::Io(_))
+    ));
+    assert_eq!(
+        names(directory.path()),
+        [archive_name(1), "approvals-v1.jsonl".to_owned()]
+    );
+    assert!(matches!(
+        journal.append(requested(&third), NOW),
+        Err(ControlError::ApprovalJournal("the writer is poisoned"))
+    ));
+    drop(journal);
+    let mut journal = ApprovalJournal::open(directory.path(), store_id, SMALL).expect("reopen");
+    assert!(journal.record(first.id).is_some());
+    assert!(journal.record(second.id).is_some());
+    journal
+        .append(requested(&third), NOW)
+        .expect("the reopened writer records the request");
+    assert!(journal.record(third.id).is_some());
+}
+
+/// While an archive beyond the bound cannot be removed, no rotation makes
+/// another, so a persistent removal failure cannot grow the journal.
+#[test]
+fn a_rotation_makes_no_archive_while_an_old_one_cannot_be_removed() {
+    fn request_and_deny(journal: &mut ApprovalJournal) -> Result<(), ControlError> {
+        let next = request(ApprovalOperation::Command);
+        journal.append(requested(&next), NOW)?;
+        journal.append(decided(&next, ApprovalDecision::Denied), NOW)
+    }
+    fn archives(directory: &Path) -> Vec<String> {
+        names(directory)
+            .into_iter()
+            .filter(|name| name != "approvals-v1.jsonl")
+            .collect()
+    }
+    let directory = tempfile::tempdir().expect("directory");
+    let mut journal = ApprovalJournal::open(directory.path(), Uuid::new_v4(), SMALL).expect("open");
+    while archives(directory.path()).len() < SMALL.max_archives {
+        request_and_deny(&mut journal).expect("fill");
+    }
+    // A non-empty folder in place of the oldest archive cannot be removed as
+    // a file on either platform.
+    let oldest = directory.path().join(&archives(directory.path())[0]);
+    fs::remove_file(&oldest).expect("remove archive");
+    fs::create_dir(&oldest).expect("blocker");
+    fs::write(oldest.join("held"), b"x").expect("blocker content");
+    let refused = (0..32).find_map(|_| request_and_deny(&mut journal).err());
+    assert!(
+        matches!(refused, Some(ControlError::Io(_))),
+        "a request that needs a rotation is refused: {refused:?}"
+    );
+    assert_eq!(archives(directory.path()).len(), SMALL.max_archives + 1);
+    // The refusal changed nothing, so once the old archive can be removed the
+    // same request rotates, and retention returns to the bound.
+    fs::remove_dir_all(&oldest).expect("remove blocker");
+    request_and_deny(&mut journal).expect("rotates again");
+    assert_eq!(archives(directory.path()).len(), SMALL.max_archives);
+}

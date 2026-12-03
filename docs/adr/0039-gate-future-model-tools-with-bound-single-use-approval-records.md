@@ -19,6 +19,13 @@ lifetime, and invalidating pending grants when policy changes.
 
 ## Decision
 
+> **Amended by [ADR-0140](0140-keep-approval-records-in-their-own-rotating-journal.md)
+> (0.88.0):** approval events are now written to their own rotating journal,
+> `approvals-v1.jsonl`, not the control journal, and the 256-record limit is
+> removed. The commands, binding, lifetime, single-use, revision, and
+> 64-pending rules below are unchanged. The storage and limit text below
+> records the original decision.
+
 Record approvals in the bounded control journal and expose trusted CLI
 commands:
 
@@ -55,6 +62,8 @@ Rules:
   the approval is missing, denied, expired, consumed, or bound differently.
 - **Limits:** at most 256 retained approval records and 64 undecided ones.
   Retention is not compaction; a full journal refuses new requests.
+  (Superseded by ADR-0140: the 256-record limit is removed, and the 64 count
+  the journal's live window.)
 
 ## Alternatives considered
 
@@ -64,7 +73,8 @@ Rules:
   than one call and cannot bind the exact request.
 - **A separate approvals journal.** Deferred: the control journal already
   provides durable single-writer authorization state with a settings
-  revision, and approvals preserve that revision.
+  revision, and approvals preserve that revision. (Adopted later by ADR-0140,
+  because the retained records filled the control journal.)
 - **Automatic approval after a timeout.** Rejected: silence is not consent.
 
 ## Consequences
@@ -77,7 +87,8 @@ Rules:
 - A settings change between approval and consumption invalidates the approval,
   even when the change is unrelated. This is conservative and visible.
 - Retained approval records consume control-journal capacity. Archiving or
-  compaction is a separate concern.
+  compaction is a separate concern. (Resolved by ADR-0140: approvals no
+  longer use control-journal capacity.)
 - A journal written by 0.24.0 cannot be read by 0.23.0.
 
 ## References
