@@ -70,8 +70,12 @@ Facts that constrain the design:
    a names-only head tree in `<data_root>/reviews-v1/<review_id>/`. More files
    make the review partial and labelled, not refused.
 3. **An application-owned review workspace.** The folder lies outside every
-   operator workspace and granted folder, and is registered as its own
-   workspace of kind `review` with fixed preferences. Read and list reach the
+   operator workspace and granted folder. It gets a review workspace record of
+   its own kind, not an ordinary registration. Core creates it, a binding
+   checks membership in the reviews folder rather than the development root,
+   it has no container or grant, and its preferences are fixed. It keeps a
+   registration's identifier, identity checks, broker scope, action journal,
+   and checkpoints. Read and list reach the
    whole folder. The six file-write tools reach only `scratch/`. Execute, Git,
    web fetch, host services, and task networking are denied. Settings commands
    cannot change it, and it is never granted to a sandbox. Project instructions
@@ -140,6 +144,12 @@ Facts that constrain the design:
 - **A session without a workspace.** It would change `session.started` and
   every rule scoped to a workspace. An application-owned workspace reuses
   them.
+- **Register the review folder as an ordinary workspace.** A registered
+  workspace must lie beneath the development root, which must not overlap
+  application storage. On Windows registration also grants the workspace's
+  container read-write on its folder, and no grant may overlap application
+  storage. A record of its own kind keeps the workspace rules a review needs
+  without either.
 - **A separate registry for review skills.** It would duplicate the import
   validation, digests, enablement, and journal reserves. One registry with a
   purpose keeps them.
@@ -169,8 +179,9 @@ Facts that constrain the design:
   of arguments, as create and edit calls already can.
 - A review whose host is removed loses its downloaded files, and with them the
   model's scratch notes. Its journal stays as a record.
-- The skills registry gains a field. Older versions refuse a control journal
-  that records it.
+- The skills registry gains a field, and the control journal gains review
+  workspace records. Older versions refuse a control journal that records
+  either.
 
 ## References
 

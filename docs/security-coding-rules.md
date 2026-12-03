@@ -495,9 +495,10 @@ that implement the [pull request reviews](reviews.md) contract.
 - Store fetched files only through the file broker's anchored exclusive
   create. Refuse a path that is not portable, names `.git` or `.OMGCode`, or
   collides with a stored path when case is ignored.
-- Keep each review folder apart from operator workspaces. Refuse to register
-  a workspace or grant a folder that contains a review folder or lies inside
-  one, and apply only the review workspace's fixed rules to it.
+- Keep each review folder apart from operator workspaces. Never register it
+  as an ordinary workspace or record a container grant on it. Refuse to
+  register a workspace or grant a folder that contains a review folder or
+  lies inside one, and apply only the review workspace's fixed rules to it.
 - Give the model no tool that posts, approves, votes, or fetches an address of
   its choosing. Its writes reach only the review's `scratch/` folder, and its
   on-demand fetch only a path already listed in the reviewed head tree.

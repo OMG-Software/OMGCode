@@ -306,7 +306,9 @@ new work, stop work that holds the access, and observe cleanup before
 reporting success.
 
 1. Core records the closing in the control journal, in the same record that
-   removes the host when that is the cause. From then on no turn, on-demand
+   removes the host when that is the cause. That record also ends the review
+   workspace record (see [The review workspace](#the-review-workspace)). From
+   then on no turn, on-demand
    fetch, or post starts. The **Files** and **Context** tabs show nothing from
    the folder, and **Post review…** is withdrawn. The session journal gains
    `review.closed` once its turn has ended.
@@ -336,19 +338,44 @@ is a record: a closed review runs no turn, and its drafts cannot be posted.
 ### The review workspace
 
 Every session records a workspace in `session.started`
-([session storage](session-storage.md)). Each review therefore registers its
-folder as an application-owned workspace of kind `review`, and the existing
-session, broker, action-journal, and checkpoint rules apply unchanged. Its
-identity is checked like any workspace's, and its read, list, and write scope
-is its own folder. It shares no grant, profile, folder, or setting with an
-operator workspace, and only the fixed rules below apply to it, never
-preferences the operator saved.
+([session storage](session-storage.md)). A review folder cannot be an ordinary
+registration. A registered workspace must lie beneath the development root,
+which must not overlap application storage
+([workspace settings](workspace-permissions.md)). On Windows, registering one
+also grants its container read-write on the folder, and no grant may overlap
+application storage ([execution](execution.md)). Each review therefore gets a
+**review workspace record** of its own kind in the control journal, created by
+core when the review starts and ended by the record that closes it.
+
+It keeps these rules of a registration:
+
+- a random UUIDv4, which `session.started` records;
+- the folder's canonical path and identity (volume, file ID, and creation
+  time), checked again at every binding;
+- the file broker's anchored access, scoped to the folder;
+- the model action journal;
+- checkpoints in the folder's own `.OMGCode`.
+
+It differs in these ways:
+
+- **Creation.** Only core creates it. `workspace register` and the `settings`
+  window cannot.
+- **Root.** A binding checks membership in `<data_root>/reviews-v1/`, not in
+  the development root.
+- **Containers.** It has no container. No grant is recorded for it, because
+  nothing runs in it and no sandbox reaches it.
+- **Preferences.** Its preferences are the fixed values below, not saved
+  settings.
+- **Operator workspaces.** It shares no grant, profile, folder, or setting
+  with an operator workspace.
+
+Its fixed rules:
 
 - **Fixed preferences.** `model_tools` on; `read` at `allow`; `write` at
   `allow`, with every file-write tool limited to `scratch/`; `execute`, `git`,
   `web_fetch`, `host_services`, and task networking at `deny`. No granted
   folders, toolchain profiles, container grants, web hosts, or workspace
-  instructions. Registering it records no container grant.
+  instructions.
 - **Not configurable.** Every settings command that names a review workspace
   is refused with `review_workspace_fixed`. It is not listed on the workspace
   pages or in the **New session** dialog.
@@ -600,8 +627,9 @@ The **Skills** page lists only general skills.
    another origin, and never reaches the webview, the model, a journal, or a
    log.
 4. The review folder is outside every operator workspace and granted folder,
-   is the root of its own fixed review workspace, is never granted to a
-   sandbox, and the model writes only in `scratch/` and never sees `.OMGCode`.
+   is the root of its own fixed review workspace record, not an ordinary
+   registration, has no container and is never granted to a sandbox, and the
+   model writes only in `scratch/` and never sees `.OMGCode`.
 5. A review is bound to its host record's identifier, never its name. Removing
    or changing that host closes the review: its turns are stopped and joined,
    and its folder is deleted once cleanup is observed.
