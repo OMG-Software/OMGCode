@@ -20,7 +20,7 @@ lifetime, and invalidating pending grants when policy changes.
 ## Decision
 
 > **Amended by [ADR-0140](0140-keep-approval-records-in-their-own-rotating-journal.md)
-> (0.88.0):** approval events are now written to their own rotating journal,
+> (0.89.0):** approval events are now written to their own rotating journal,
 > `approvals-v1.jsonl`, not the control journal, and the 256-record limit is
 > removed. The commands, binding, lifetime, single-use, revision, and
 > 64-pending rules below are unchanged. The storage and limit text below

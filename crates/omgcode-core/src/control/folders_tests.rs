@@ -4,9 +4,48 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::folders::{BroadFolder, broad_folder_against};
 use super::{ClaudeCodeDeclaration, ControlError, ControlStore};
 use super::{FolderAccess, MAX_GRANTED_FOLDERS};
 use crate::policy::WorkspaceId;
+
+/// The one root-and-home check every folder grant outside a workspace makes
+/// (ADR-0139). Without a home folder it refuses rather than allows, and the
+/// `\\?\` and drive-letter forms of one path agree.
+#[test]
+fn the_broad_folder_check_refuses_without_a_home_and_compares_both_path_forms() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let folder = fs::canonicalize(directory.path()).expect("canonical folder");
+    let home = folder.join("home");
+    let release = folder.join("release");
+
+    assert_eq!(broad_folder_against(&release, Some(home.clone())), None);
+    assert_eq!(
+        broad_folder_against(&folder, Some(home.clone())),
+        Some(BroadFolder::Home)
+    );
+    assert_eq!(
+        broad_folder_against(&home, Some(home.clone())),
+        Some(BroadFolder::Home)
+    );
+    assert_eq!(
+        broad_folder_against(&release, None),
+        Some(BroadFolder::HomeUnknown)
+    );
+    let root = folder.ancestors().last().expect("root");
+    assert_eq!(broad_folder_against(root, None), Some(BroadFolder::Root));
+
+    let plain = crate::run::native_form(folder.clone()).expect("drive-letter form");
+    let plain_home = crate::run::native_form(home.clone()).expect("drive-letter form");
+    assert_eq!(
+        broad_folder_against(&plain, Some(home)),
+        Some(BroadFolder::Home)
+    );
+    assert_eq!(
+        broad_folder_against(&folder, Some(plain_home)),
+        Some(BroadFolder::Home)
+    );
+}
 
 const READ: FolderAccess = FolderAccess::new(true, false, false);
 const READ_WRITE: FolderAccess = FolderAccess::new(true, true, false);

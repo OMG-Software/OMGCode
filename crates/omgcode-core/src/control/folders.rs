@@ -15,7 +15,7 @@
 //! shape and bounds only, because the filesystem cannot be replayed.
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -620,22 +620,65 @@ const fn container_rank(access: FolderAccess) -> u8 {
 
 /// Refuse a folder that would hand over a whole drive or the user's home.
 fn check_not_broad(directory: &DirectoryRecord) -> Result<(), ControlError> {
-    let path = directory.live_path()?;
-    if path.parent().is_none() {
-        return Err(ControlError::GrantRefused(
+    match broad_folder(&directory.live_path()?) {
+        None => Ok(()),
+        Some(BroadFolder::Root) => Err(ControlError::GrantRefused(
             "a granted folder must not be a filesystem or drive root",
-        ));
-    }
-    let home_variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    if let Some(home) = std::env::var_os(home_variable)
-        && let Ok(home) = std::fs::canonicalize(home)
-        && home.starts_with(&path)
-    {
-        return Err(ControlError::GrantRefused(
+        )),
+        Some(BroadFolder::Home) => Err(ControlError::GrantRefused(
             "a granted folder must not be the home folder or one of its ancestors",
-        ));
+        )),
+        Some(BroadFolder::HomeUnknown) => Err(ControlError::GrantRefused(
+            "the home folder cannot be found, so a folder cannot be checked against it",
+        )),
     }
-    Ok(())
+}
+
+/// Why a folder is too broad to grant a sandbox: it would hand over a whole
+/// drive or the operator's home, or the home folder needed to tell cannot be
+/// found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum BroadFolder {
+    /// A filesystem or drive root.
+    Root,
+    /// The home folder or one of its ancestors.
+    Home,
+    /// The home folder is unset or cannot be opened, so the folder may be it
+    /// or one of its ancestors. Refused rather than allowed.
+    HomeUnknown,
+}
+
+/// Whether `path` is too broad to grant a sandbox (see [`BroadFolder`]). The
+/// one check behind every grant that names a folder outside a workspace:
+/// granted folders (ADR-0118), Claude Code folders (ADR-0109), and the Git
+/// worker's folder (ADR-0139). The home folder is `USERPROFILE` on Windows
+/// and `HOME` elsewhere, canonicalised; when it is unset or cannot be opened,
+/// every folder but a root is [`BroadFolder::HomeUnknown`].
+pub(crate) fn broad_folder(path: &Path) -> Option<BroadFolder> {
+    let home_variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = std::env::var_os(home_variable).and_then(|home| std::fs::canonicalize(home).ok());
+    broad_folder_against(path, home)
+}
+
+/// [`broad_folder`] against `home`, the canonical home folder, or `None` when
+/// it cannot be found. `path` and `home` are compared in one form, the
+/// drive-letter form on Windows, so a `\\?\` path and a plain one agree.
+pub(super) fn broad_folder_against(path: &Path, home: Option<PathBuf>) -> Option<BroadFolder> {
+    let path = comparable(path.to_path_buf());
+    if path.parent().is_none() {
+        return Some(BroadFolder::Root);
+    }
+    let Some(home) = home else {
+        return Some(BroadFolder::HomeUnknown);
+    };
+    comparable(home)
+        .starts_with(&path)
+        .then_some(BroadFolder::Home)
+}
+
+/// `path` in the drive-letter form on Windows when it has one, else as given.
+fn comparable(path: PathBuf) -> PathBuf {
+    crate::run::native_form(path.clone()).unwrap_or(path)
 }
 
 /// Whether `name` is an allowed folder name: 1 to 32 ASCII letters, digits,

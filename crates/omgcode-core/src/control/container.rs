@@ -225,6 +225,17 @@ impl ControlStore {
         &self.snapshot.container_grants
     }
 
+    /// Whether a grant of `workspace_id` is pending or being revoked. Until it
+    /// settles, every run of the workspace is refused before it starts, a
+    /// profile cannot be assigned to it (ADR-0107), and the `settings` window
+    /// says so (ADR-0139).
+    pub(crate) fn has_unsettled_grant(&self, workspace_id: WorkspaceId) -> bool {
+        self.container_grants().iter().any(|status| {
+            status.grant().workspace_id() == workspace_id
+                && status.state() != ContainerGrantState::Active
+        })
+    }
+
     /// How many container revocations were requested for `workspace_id`
     /// since the journal was created. A run compares this with the count
     /// when it started: any revocation of its workspace withdraws it, even
@@ -325,7 +336,7 @@ impl ControlStore {
     /// recorded when the folder at `path` is no longer that directory, so the
     /// access-control change, which is bound to the directory captured here,
     /// reaches only the confirmed one.
-    pub(super) fn grant_confirmed_container_access(
+    pub(crate) fn grant_confirmed_container_access(
         &mut self,
         workspace_id: WorkspaceId,
         path: &Path,

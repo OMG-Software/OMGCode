@@ -965,8 +965,38 @@ through `spawn_confined_streaming` with:
 - on Windows, the workspace's AppContainer with its read-write workspace grant
   and an active grant that covers the program's folder, recorded with
   `omgcode workspace container-grant <id> <folder> --access read-execute
-  --revision <n>`. The workspace grant is read-write, so the sandbox does not
-  make the workspace read-only there; the worker's code never writes.
+  --revision <n>` or, since
+  [ADR-0139](adr/0139-show-why-the-git-tools-are-not-offered-and-grant-the-worker-folder.md),
+  with **Grant the Git worker's folder…** on the workspace's page in the
+  `settings` window. The workspace grant is read-write, so the sandbox does
+  not make the workspace read-only there; the worker's code never writes.
+
+The workspace's page in the `settings` window shows whether the Git tools are
+offered, from `git_worker::worker_state`: **Ready**, or **Not offered** with
+the first missing piece. **Ready** is the offer check, not a start: the worker
+can still fail to start, for example on Linux outside a delegated cgroup v2
+(above). The missing pieces are no worker program beside the desktop
+application, a workspace folder that cannot be used, and on Windows a grant of
+the workspace that is pending or being revoked, a program folder that cannot
+be opened now, the program's folder, which it names, or the workspace's own
+read-write grant. On Windows an unsettled grant is checked
+first, with the same `ControlStore::has_unsettled_grant` a run uses, then the
+program folder. A grant is bound to the folder's identity, so a release
+extracted again at the same path, after the folder was deleted, shows the
+folder as not granted, and one extracted over the files of the kept folder
+keeps its grant. The grant on a deleted folder cannot be revoked (see the
+container grant rules above); a revocation of it fails, is left `revoking`,
+and refuses every run of the workspace, so the confirmation says to leave it
+listed. It still counts toward the container's grants. The grant
+button sends only the settings revision and the workspace. Rust finds the
+folder again from the `omgcode` executable beside the desktop application,
+refuses it unless it is the missing piece, captures its identity and names it
+by its own canonical path, so a link put at the path is checked and named as
+its target, refuses a filesystem or drive root and the home folder or one of
+its ancestors, and any other folder when the home folder cannot be found, and
+records the grant through the same core call as any read-execute grant after
+one native confirmation that names the workspace and the folder. Every file in that folder becomes readable
+by the workspace's commands, so OMGCode belongs in a folder of its own.
 
 The host writes one JSON request of at most 512 KiB (wire version 2; a read
 request is a few hundred bytes, and the limit exists for the write requests of
@@ -1037,8 +1067,13 @@ with these differences:
   plain values (`core.autocrlf`, `core.eol`, `core.filemode`,
   `core.symlinks`, `core.ignorecase`).
 - **Identical availability.** The tool is offered only where the read tool's
-  worker is available: a worker program, a delegated cgroup v2 on Linux, and
-  on Windows a read-execute grant on the program's folder.
+  worker is available: a worker program and, on Windows, a read-execute grant
+  on the program's folder and the workspace's own read-write grant, with no
+  grant pending or being revoked (`git_worker::worker_offerable`). The offer
+  does not check for a cgroup: on Linux the worker needs a delegated cgroup v2
+  to start, and a call without one fails before the worker starts, rather than
+  run unconfined: core returns `GitWorkerError::NotStarted` whose reason is
+  `Unavailable`, and the model sees `git_worker_unavailable`.
 
 An `apply` that was stopped by a timeout, a cancellation, a settings change, or
 an unconfirmed cleanup is recorded `uncertain` and the model is told to read the

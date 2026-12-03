@@ -390,6 +390,26 @@ export interface GrantedFolderView {
   execute: boolean;
 }
 
+/**
+ * Whether the model Git tools, which run in the Git worker, are offered for a workspace, and
+ * if not, the first missing piece (ADR-0139). `grants_unsettled`, `folder_unavailable`,
+ * `folder_not_granted`, and `workspace_not_granted` occur on Windows only.
+ */
+export type GitWorkerState =
+  | "ready"
+  | "no_program"
+  | "unavailable"
+  | "grants_unsettled"
+  | "folder_unavailable"
+  | "folder_not_granted"
+  | "workspace_not_granted";
+
+export interface GitWorkerView {
+  state: GitWorkerState;
+  /** Display-safe text of the worker program's folder when `state` is `folder_not_granted`. */
+  folder_display: string | null;
+}
+
 /** The three operations a granted folder allows. */
 export interface FolderFlags {
   read: boolean;
@@ -410,6 +430,8 @@ export interface WorkspaceSettingsView {
   web_fetch: Access;
   /** The model Git write tool: stage, commit, and branches (ADR-0134). Reading follows `read`. */
   git: Access;
+  /** Whether the Git tools, which run in the Git worker, are offered (ADR-0139). */
+  git_worker: GitWorkerView;
   /**
    * The workspace's allowed web hosts, canonical pattern text in the order added: an exact name
    * or `*.` and a name for its subdomains. Configuration only; it grants nothing while

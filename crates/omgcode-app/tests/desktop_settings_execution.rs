@@ -19,8 +19,9 @@ use std::path::{Path, PathBuf};
 use omgcode_app::TokenSource;
 use omgcode_app::desktop::{
     Confirmation, ContainerGrantRequest, DesktopConfig, DesktopError, DesktopService,
-    FolderPurpose, PackageProfileAddRequest, ProfileAssignmentRequest, ProfileRemoveRequest,
-    SettingsOverview, SettingsPrompt, ToolchainProfileAddRequest, WebHostChangeRequest,
+    FolderPurpose, GitWorkerGrantRequest, GitWorkerState, GitWorkerView, PackageProfileAddRequest,
+    ProfileAssignmentRequest, ProfileRemoveRequest, SettingsOverview, SettingsPrompt,
+    ToolchainProfileAddRequest, WebHostChangeRequest,
 };
 use omgcode_core::control::{
     ContainerGrantAccess, ContainerGrantState, ControlStore, PackageProfileDeclaration,
@@ -111,14 +112,57 @@ impl SettingsPrompt for ScriptedPrompt {
 }
 
 fn service(data: &Path) -> DesktopService {
+    service_with_worker(data, None)
+}
+
+/// A service whose `omgcode` executable beside the application, the Git
+/// worker program, is `program` (ADR-0139).
+fn service_with_worker(data: &Path, program: Option<&Path>) -> DesktopService {
     DesktopService::open(DesktopConfig {
         data_root: data.to_path_buf(),
         endpoint: "http://127.0.0.1:1234/v1".to_owned(),
         token_source: TokenSource::Environment,
         stream: false,
-        claude_code: omgcode_app::desktop::ClaudeCodeHost::default(),
+        claude_code: omgcode_app::desktop::ClaudeCodeHost {
+            relay: program.map(Path::to_path_buf),
+            ..omgcode_app::desktop::ClaudeCodeHost::default()
+        },
     })
     .expect("open desktop service")
+}
+
+/// A Git worker program in a folder of its own outside the development root,
+/// as an extracted release keeps it.
+fn worker_program(fixture: &Fixture) -> PathBuf {
+    let release = fixture
+        .data
+        .parent()
+        .expect("temporary root")
+        .join("omgcode-release");
+    fs::create_dir_all(&release).expect("release folder");
+    let program = release.join(if cfg!(windows) {
+        "omgcode.exe"
+    } else {
+        "omgcode"
+    });
+    fs::write(&program, b"worker").expect("worker program");
+    program
+}
+
+/// The Git worker's state for `workspace` in a fresh overview.
+fn worker_view(service: &DesktopService, workspace: Uuid) -> GitWorkerView {
+    service
+        .settings_overview()
+        .expect("overview")
+        .workspaces
+        .into_iter()
+        .find(|view| view.workspace_id == workspace)
+        .expect("the workspace is listed")
+        .git_worker
+}
+
+fn worker_grant(revision: u64, workspace: Uuid) -> GitWorkerGrantRequest {
+    wire(json!({ "revision": revision, "workspace_id": workspace }))
 }
 
 fn current_revision(data: &Path) -> u64 {
@@ -1166,6 +1210,34 @@ mod unsupported {
             .expect("overview");
         assert!(!overview.container_grants_supported);
     }
+
+    /// Linux records no grants: a worker program is all the Git tools need,
+    /// and there is no worker folder to grant (ADR-0139).
+    #[test]
+    fn the_git_worker_needs_only_a_program_and_its_grant_is_refused_outside_windows() {
+        let fixture = Fixture::new();
+        let workspace = with_workspace(&fixture);
+        let now = current_revision(&fixture.data);
+        let program = worker_program(&fixture);
+
+        let without = worker_view(&service(&fixture.data), workspace);
+        assert_eq!(without.state, GitWorkerState::NoProgram);
+        assert_eq!(without.folder_display, None);
+        let with = worker_view(
+            &service_with_worker(&fixture.data, Some(&program)),
+            workspace,
+        );
+        assert_eq!(with.state, GitWorkerState::Ready);
+
+        let silent = ScriptedPrompt::new();
+        let error = error_of(
+            service_with_worker(&fixture.data, Some(&program))
+                .settings_grant_git_worker_folder(worker_grant(now, workspace), &silent),
+        );
+        assert_eq!(error.code(), "unsupported_platform");
+        assert!(silent.asked().is_empty());
+        assert_eq!(current_revision(&fixture.data), now);
+    }
 }
 
 #[cfg(windows)]
@@ -1323,6 +1395,172 @@ mod windows {
         assert_eq!(error.code(), "unknown_workspace");
         assert!(silent.asked().is_empty());
         assert_eq!(current_revision(&fixture.data), now);
+    }
+
+    /// The Git worker grant opens no folder dialog: the folder is the
+    /// program's, which the overview names, and the confirmation names it and
+    /// the workspace (ADR-0139). Declining records nothing.
+    #[test]
+    fn the_git_worker_grant_names_the_program_folder_without_a_dialog_and_declining_changes_nothing()
+     {
+        let fixture = Fixture::new();
+        let workspace = with_workspace(&fixture);
+        let now = current_revision(&fixture.data);
+        let program = worker_program(&fixture);
+        let desktop = service_with_worker(&fixture.data, Some(&program));
+
+        let before = worker_view(&desktop, workspace);
+        assert_eq!(before.state, GitWorkerState::FolderNotGranted);
+        let shown = before.folder_display.expect("the folder is named");
+        assert!(shown.ends_with("omgcode-release"), "{shown}");
+
+        // No folder is scripted: a folder dialog would fail the test.
+        let prompt = ScriptedPrompt::new().answer(false);
+        let error = error_of(
+            desktop.settings_grant_git_worker_folder(worker_grant(now, workspace), &prompt),
+        );
+
+        assert_eq!(error.code(), "cancelled");
+        let asked = prompt.asked();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        let Asked::Confirm(confirmation) = &asked[0] else {
+            panic!("only the confirmation is shown");
+        };
+        let message = &confirmation.message;
+        for expected in [
+            "project",
+            "omgcode-release",
+            "read and execute",
+            "AppContainer",
+            "access-control list",
+            "folder of its own",
+        ] {
+            assert!(message.contains(expected), "{expected} in {message}");
+        }
+        assert_eq!(current_revision(&fixture.data), now);
+        assert!(recorded_grants(&fixture.data).is_empty());
+        assert_eq!(
+            worker_view(&desktop, workspace).state,
+            GitWorkerState::FolderNotGranted
+        );
+    }
+
+    /// A confirmed grant records read and execute on the program's folder;
+    /// the workspace folder's own grant is then the missing piece, and a
+    /// second grant is refused before any dialog. A real grant on a temporary
+    /// folder; the fixture revokes it.
+    #[test]
+    fn a_confirmed_git_worker_grant_records_read_execute_on_the_program_folder() {
+        let fixture = Fixture::new();
+        let workspace = with_workspace(&fixture);
+        let now = current_revision(&fixture.data);
+        let program = worker_program(&fixture);
+        let desktop = service_with_worker(&fixture.data, Some(&program));
+        let prompt = ScriptedPrompt::new().answer(true);
+
+        let overview = desktop
+            .settings_grant_git_worker_folder(worker_grant(now, workspace), &prompt)
+            .expect("the grant is recorded");
+
+        assert_eq!(prompt.confirmations().len(), 1);
+        let grants = recorded_grants(&fixture.data);
+        assert_eq!(grants.len(), 1, "{grants:?}");
+        let (access, state, folder) = &grants[0];
+        assert_eq!(*access, ContainerGrantAccess::ReadExecute);
+        assert_eq!(*state, ContainerGrantState::Active);
+        assert!(folder.ends_with("omgcode-release"), "{folder}");
+        let view = overview
+            .workspaces
+            .iter()
+            .find(|view| view.workspace_id == workspace)
+            .expect("listed");
+        // The core primitive registered the workspace without its own grant.
+        assert_eq!(view.git_worker.state, GitWorkerState::WorkspaceNotGranted);
+        assert_eq!(view.git_worker.folder_display, None);
+
+        let silent = ScriptedPrompt::new();
+        let error = error_of(desktop.settings_grant_git_worker_folder(
+            worker_grant(current_revision(&fixture.data), workspace),
+            &silent,
+        ));
+        assert_eq!(error.code(), "invalid_request");
+        assert!(silent.asked().is_empty());
+        assert_eq!(recorded_grants(&fixture.data).len(), 1);
+        fixture.revoke_grants().expect("revoke the grant");
+    }
+
+    /// A worker folder replaced at the same path while the confirmation is
+    /// open is not granted: the grant is bound to the folder's identity,
+    /// captured before the confirmation (ADR-0139).
+    #[test]
+    fn a_git_worker_folder_replaced_while_the_confirmation_is_open_is_not_granted() {
+        let fixture = Fixture::new();
+        let workspace = with_workspace(&fixture);
+        let now = current_revision(&fixture.data);
+        let program = worker_program(&fixture);
+        let desktop = service_with_worker(&fixture.data, Some(&program));
+        let folder = program.parent().expect("release folder").to_path_buf();
+        let earlier = folder.with_file_name("omgcode-release-earlier");
+        let replacement = program.clone();
+        let prompt = ScriptedPrompt::new().answer(true).meanwhile(move || {
+            fs::rename(&folder, &earlier).expect("move the confirmed folder aside");
+            fs::create_dir(&folder).expect("a new folder at the same path");
+            fs::write(&replacement, b"other").expect("another program");
+        });
+
+        let error = error_of(
+            desktop.settings_grant_git_worker_folder(worker_grant(now, workspace), &prompt),
+        );
+
+        assert_eq!(error.code(), "control");
+        assert!(
+            error
+                .message()
+                .contains("changed after its grant was confirmed"),
+            "{error}"
+        );
+        assert_eq!(prompt.confirmations().len(), 1);
+        assert!(recorded_grants(&fixture.data).is_empty());
+        assert_eq!(current_revision(&fixture.data), now);
+        assert_eq!(
+            worker_view(&desktop, workspace).state,
+            GitWorkerState::FolderNotGranted
+        );
+    }
+
+    /// Without a worker program, with a stale revision, or for an unknown
+    /// workspace, nothing is asked and nothing is recorded.
+    #[test]
+    fn a_git_worker_grant_without_a_program_a_stale_revision_or_an_unknown_workspace_asks_nothing()
+    {
+        let fixture = Fixture::new();
+        let workspace = with_workspace(&fixture);
+        let now = current_revision(&fixture.data);
+        let silent = ScriptedPrompt::new();
+
+        let alone = service(&fixture.data);
+        assert_eq!(
+            worker_view(&alone, workspace).state,
+            GitWorkerState::NoProgram
+        );
+        let error =
+            error_of(alone.settings_grant_git_worker_folder(worker_grant(now, workspace), &silent));
+        assert_eq!(error.code(), "invalid_request");
+
+        let program = worker_program(&fixture);
+        let desktop = service_with_worker(&fixture.data, Some(&program));
+        let error = error_of(
+            desktop.settings_grant_git_worker_folder(worker_grant(now + 1, workspace), &silent),
+        );
+        assert_eq!(error.code(), "stale_revision");
+        let error = error_of(
+            desktop.settings_grant_git_worker_folder(worker_grant(now, Uuid::new_v4()), &silent),
+        );
+        assert_eq!(error.code(), "unknown_workspace");
+
+        assert!(silent.asked().is_empty());
+        assert_eq!(current_revision(&fixture.data), now);
+        assert!(recorded_grants(&fixture.data).is_empty());
     }
 
     #[test]

@@ -56,7 +56,7 @@ use omgcode_platform::broker::RelativePath;
 use omgcode_platform::process::CheckedFolder;
 use thiserror::Error;
 
-use crate::control::{ControlStore, FileScope};
+use crate::control::{ContainerGrant, ContainerGrantAccess, ControlError, ControlStore, FileScope};
 use crate::git_head::open_scope;
 use crate::git_read::layout::writable_folders;
 use crate::git_read::{GitReadError, GitReadOutput, GitReadRequest};
@@ -65,6 +65,7 @@ use crate::git_write::{
 };
 use crate::policy::WorkspaceId;
 use crate::turn::MAX_READ_BYTES;
+use crate::workspace::DirectoryRecord;
 
 mod serve;
 mod spawn;
@@ -186,6 +187,76 @@ impl GitWorkerScope {
     }
 }
 
+/// Whether the Git tools are offered for a workspace, and if not, the first
+/// missing piece, which the `settings` window shows (ADR-0139). It reads
+/// recorded state and the program's file only and starts nothing, so a later
+/// read can still fail. It says nothing about the workspace's preferences.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum WorkerState {
+    /// The tools are offered: there is a program, and on Windows both grants
+    /// are recorded and active. The worker can still fail to start, for
+    /// example on Linux outside a delegated cgroup v2.
+    Ready,
+    /// No worker program was given, or it is not an absolute regular file.
+    NoProgram,
+    /// The workspace is not registered, or its recorded scope cannot be used.
+    Unavailable,
+    /// Windows: no active grant of the workspace's sandbox covers `folder`,
+    /// the folder that holds the worker program. A grant recorded on an
+    /// earlier copy of the folder at the same path does not count: grants
+    /// are bound to a folder's identity, not its path.
+    FolderNotGranted {
+        /// The program's canonical folder, which needs read and execute.
+        folder: PathBuf,
+    },
+    /// Windows: the workspace's sandbox has no active read-write grant on
+    /// the workspace folder. Every run needs it (ADR-0104).
+    WorkspaceNotGranted,
+    /// Windows: a grant of the workspace, on any folder, is pending or being
+    /// revoked, so every run of the workspace is refused until it settles.
+    /// Granting again cannot help; revoking that grant can.
+    GrantsUnsettled,
+    /// Windows: the program is there, but the folder that holds it cannot be
+    /// opened now, so whether a grant covers it cannot be told.
+    FolderUnavailable,
+}
+
+/// The worker's state for a workspace now: see [`WorkerState`]. On Windows
+/// an unsettled grant is checked first, since it refuses every run whatever
+/// else is granted; then the program folder's grant before the workspace
+/// folder's, since every registered workspace normally holds the second
+/// (ADR-0107).
+#[must_use]
+pub fn worker_state(
+    control: &ControlStore,
+    workspace: WorkspaceId,
+    program: Option<&Path>,
+) -> WorkerState {
+    let Some(program) = program else {
+        return WorkerState::NoProgram;
+    };
+    let Ok(program) = checked_program(program) else {
+        return WorkerState::NoProgram;
+    };
+    let Ok(file) = registered_scope(control, workspace) else {
+        return WorkerState::Unavailable;
+    };
+    state_of_grants(missing_grant(control, workspace, &file, &program))
+}
+
+/// The state for what [`missing_grant`] found about a program that exists.
+/// Its only failure is a program folder that cannot be opened, which is not
+/// a missing program.
+fn state_of_grants(missing: Result<Option<MissingGrant>, GitWorkerError>) -> WorkerState {
+    match missing {
+        Ok(None) => WorkerState::Ready,
+        Ok(Some(MissingGrant::ProgramFolder(folder))) => WorkerState::FolderNotGranted { folder },
+        Ok(Some(MissingGrant::Workspace)) => WorkerState::WorkspaceNotGranted,
+        Ok(Some(MissingGrant::Unsettled)) => WorkerState::GrantsUnsettled,
+        Err(_) => WorkerState::FolderUnavailable,
+    }
+}
+
 /// Whether the tool can be offered for a workspace now: there is a worker
 /// program, and on Windows the two grants are recorded and active. This reads
 /// recorded state only; it starts nothing, so a later read can still fail.
@@ -195,15 +266,84 @@ pub fn worker_offerable(
     workspace: WorkspaceId,
     program: Option<&Path>,
 ) -> bool {
-    let Some(program) = program else {
-        return false;
-    };
-    let Ok(program) = checked_program(program) else {
-        return false;
-    };
-    registered_scope(control, workspace)
-        .and_then(|file| check_grants(control, workspace, &file, &program))
-        .is_ok()
+    worker_state(control, workspace, program) == WorkerState::Ready
+}
+
+/// Whether granting `folder` for the worker would hand a workspace's sandbox
+/// a whole drive or the operator's home: a filesystem or drive root, or the
+/// home folder or one of its ancestors. When the home folder cannot be found,
+/// every folder but a root is refused. The `settings` window picks the
+/// worker's folder itself, so it refuses such a folder rather than ask
+/// (ADR-0139). It is the check every grant of a folder outside a workspace
+/// makes, so `folder` may be in either Windows form; the window passes
+/// [`WorkerFolder::path`].
+#[must_use]
+pub fn too_broad_to_grant(folder: &Path) -> bool {
+    crate::control::broad_folder(folder).is_some()
+}
+
+/// The worker's folder, held from the confirmation that names it to its
+/// grant (ADR-0139). Its identity is captured before the confirmation, so
+/// [`grant_worker_folder`] reaches only the folder the operator confirmed,
+/// never one put at the same path while the confirmation was open.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorkerFolder {
+    path: PathBuf,
+    directory: DirectoryRecord,
+}
+
+impl WorkerFolder {
+    /// Capture the identity of the folder at `path`, the one
+    /// [`WorkerState::FolderNotGranted`] names, and name it by its own
+    /// canonical path, not `path`. A link put at `path` before the capture is
+    /// followed here, so the breadth check and the confirmation, which use
+    /// [`Self::path`], see the folder that is granted.
+    ///
+    /// # Errors
+    ///
+    /// [`GitWorkerError::NoProgram`] when the folder cannot be opened or its
+    /// canonical path is not on a local drive letter.
+    pub fn capture(path: &Path) -> Result<Self, GitWorkerError> {
+        let directory = DirectoryRecord::capture(path).map_err(|_| GitWorkerError::NoProgram)?;
+        let path = directory
+            .live_path()
+            .ok()
+            .and_then(|canonical| native_form(canonical).ok())
+            .ok_or(GitWorkerError::NoProgram)?;
+        Ok(Self { path, directory })
+    }
+
+    /// The captured folder's canonical path, as the breadth check and the
+    /// confirmation use it.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Grant `workspace`'s container read and execute on the worker folder the
+/// operator confirmed, as [`ControlStore::grant_container_access`] does, but
+/// refused before anything is recorded when the folder at its path is no
+/// longer the one [`WorkerFolder::capture`] saw (ADR-0139).
+///
+/// # Errors
+///
+/// As [`ControlStore::grant_container_access`];
+/// [`ControlError::GrantRefused`] when the folder changed after it was
+/// captured.
+pub fn grant_worker_folder(
+    control: &mut ControlStore,
+    workspace: WorkspaceId,
+    folder: &WorkerFolder,
+    expected_revision: u64,
+) -> Result<ContainerGrant, ControlError> {
+    control.grant_confirmed_container_access(
+        workspace,
+        &folder.path,
+        Some(&folder.directory),
+        ContainerGrantAccess::ReadExecute,
+        expected_revision,
+    )
 }
 
 /// Read a repository in a confined worker.
@@ -607,51 +747,85 @@ fn checked_program(program: &Path) -> Result<PathBuf, GitWorkerError> {
     }
 }
 
-/// The Windows grants the worker needs, read from the control store: the
-/// workspace's own read-write grant (the check a run makes), and an active
-/// grant of at least read-execute on a folder that holds the program's.
-#[cfg(windows)]
+/// A Windows grant the worker lacks.
+#[cfg_attr(not(windows), allow(dead_code))]
+enum MissingGrant {
+    /// No active grant covers the program's folder, given here.
+    ProgramFolder(PathBuf),
+    /// The workspace folder has no active read-write grant.
+    Workspace,
+    /// A grant of the workspace is pending or being revoked.
+    Unsettled,
+}
+
+/// Fail with [`GitWorkerError::NotGranted`] unless the worker has every
+/// grant it needs.
 fn check_grants(
     control: &ControlStore,
     workspace: WorkspaceId,
     file: &FileScope,
     program: &Path,
 ) -> Result<(), GitWorkerError> {
-    use crate::control::ContainerGrantState;
-    use crate::workspace::DirectoryRecord;
+    match missing_grant(control, workspace, file, program)? {
+        None => Ok(()),
+        Some(_) => Err(GitWorkerError::NotGranted),
+    }
+}
 
-    crate::run::workspace_access(control, workspace, &file.workspace, false)
-        .map_err(|_| GitWorkerError::NotGranted)?;
+/// The first Windows grant the worker lacks, read from the control store:
+/// none of the workspace's grants pending or being revoked, an active grant
+/// of at least read-execute on a folder that holds the program's, then the
+/// workspace's own read-write grant. The first and last are the checks a run
+/// makes before it starts.
+///
+/// # Errors
+///
+/// [`GitWorkerError::NoProgram`] when the program's folder cannot be opened.
+#[cfg(windows)]
+fn missing_grant(
+    control: &ControlStore,
+    workspace: WorkspaceId,
+    file: &FileScope,
+    program: &Path,
+) -> Result<Option<MissingGrant>, GitWorkerError> {
+    use crate::control::ContainerGrantState;
+
+    if control.has_unsettled_grant(workspace) {
+        return Ok(Some(MissingGrant::Unsettled));
+    }
     let folder = program.parent().ok_or(GitWorkerError::NoProgram)?;
-    let folder = DirectoryRecord::capture(folder).map_err(|_| GitWorkerError::NoProgram)?;
+    let record = DirectoryRecord::capture(folder).map_err(|_| GitWorkerError::NoProgram)?;
     // Every grant is at least read-execute; a read-write grant is only ever on
-    // the workspace folder.
+    // the workspace folder. `contains` compares live folder identities, so a
+    // grant on a folder since replaced at the same path covers nothing.
     let covered = control.container_grants().iter().any(|status| {
         status.state() == ContainerGrantState::Active
             && status.grant().workspace_id() == workspace
             && status
                 .grant()
                 .directory()
-                .contains(&folder)
+                .contains(&record)
                 .unwrap_or(false)
     });
-    if covered {
-        Ok(())
-    } else {
-        Err(GitWorkerError::NotGranted)
+    if !covered {
+        return Ok(Some(MissingGrant::ProgramFolder(folder.to_path_buf())));
     }
+    if crate::run::workspace_access(control, workspace, &file.workspace, false).is_err() {
+        return Ok(Some(MissingGrant::Workspace));
+    }
+    Ok(None)
 }
 
 /// Linux has no container grants; the sandbox needs none.
 #[cfg(not(windows))]
 #[allow(clippy::unnecessary_wraps)]
-fn check_grants(
+fn missing_grant(
     _control: &ControlStore,
     _workspace: WorkspaceId,
     _file: &FileScope,
     _program: &Path,
-) -> Result<(), GitWorkerError> {
-    Ok(())
+) -> Result<Option<MissingGrant>, GitWorkerError> {
+    Ok(None)
 }
 
 /// The ordinary drive-letter form of a canonical Windows path, which the

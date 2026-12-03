@@ -48,7 +48,7 @@ Changes are recorded here before a release version is assigned.
   it, except on a device that cannot hover, which always shows them; they
   stay in the tab order, and a tool call card keeps its buttons in its body. No control, command, request, confirmation, or keyboard behaviour
   changes, and no colour token is added.
-- Version 0.88.0: approval records are kept in their own rotating journal,
+- Version 0.89.0: approval records are kept in their own rotating journal,
   `approvals-v1.jsonl`, beside the settings log (ADR-0140). Before, core kept
   at most 256 approval records in the settings log and never removed one, so
   after 256 approval requests every `prompt` call failed with
@@ -74,7 +74,7 @@ Changes are recorded here before a release version is assigned.
   new journal an approved `file_write` decision must carry the writers-stopped
   acknowledgement. `ControlStore::approval_status` and `approval_statuses` now
   return a `Result`, `ControlError` gains `ApprovalJournal`, and
-  `MAX_APPROVALS` is removed. A build before 0.88.0 does not read the journal.
+  `MAX_APPROVALS` is removed. A build before 0.89.0 does not read the journal.
 - Version 0.86.0: a Linux confined run grants a folder that its caller
   checked only while it is still that folder (ADR-0135). `Confinement` has a
   new `checked` list of listed paths with the identity (device and inode) and
@@ -387,6 +387,41 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.88.0 shows on each workspace's page in the `settings` window
+  whether the model's Git tools are offered, and on Windows grants the Git
+  worker's folder from there (ADR-0139). A **Git worker** line under the
+  **Git** row says **Ready** or **Not offered** and why: no `omgcode`
+  executable beside the desktop application, a workspace folder that cannot
+  be used, a grant of the workspace that is pending or being revoked (named
+  first, since it refuses every run; revoking it is the fix), a worker's
+  folder that cannot be opened now, a sandbox that cannot read the worker's
+  folder (named), or one without its read-write grant on the workspace
+  folder. Before this, both Git tools were withheld
+  without a word when the worker's folder had no grant, including after a
+  release folder was deleted and extracted again. **Grant the
+  Git worker's folder…** calls the new `settings_grant_git_worker_folder`
+  command with the revision and the workspace only. Rust finds the folder
+  from the `omgcode` executable, refuses it unless it is the missing piece or
+  when it is a drive root or the home folder or one of its ancestors, and
+  grants read and execute after one native confirmation that names the
+  workspace and the folder and says everything in it becomes readable. The
+  folder's identity is captured before the confirmation, and the grant is
+  refused when another folder was put at the same path meanwhile. A grant on
+  a deleted folder cannot be revoked, and a failed revocation refuses every
+  run of the workspace, so the confirmation and the line say to leave that
+  grant listed; a copy extracted over the kept folder's files keeps its grant.
+  Core adds `git_worker::worker_state`, `too_broad_to_grant`, `WorkerFolder`,
+  and `grant_worker_folder`; `worker_offerable` keeps its result. The
+  worker's folder is captured first and named by its own canonical path, so a
+  link put at its path is checked and named as the folder it leads to.
+  Granted folders, Claude Code folders, and the worker's folder now share one
+  root and home check, which compares both paths in the drive-letter form on
+  Windows and, where it allowed them before, refuses every folder but a root
+  when `USERPROFILE` or `HOME` is unset or cannot be opened. The run check,
+  profile assignment, and the worker state share one rule for an unsettled
+  grant, which refuses what it did before. The
+  desktop has 83 commands, 43 in `settings`. No native dialog was observed and
+  the running application was not driven.
 - Version 0.87.0 has toolchain discovery propose a **GitHub CLI** profile,
   `gh` (ADR-0138). On Windows it finds the installer's `Program Files\GitHub
   CLI` and any `PATH` folder that holds `gh.exe`; on Linux, `/usr/bin`,

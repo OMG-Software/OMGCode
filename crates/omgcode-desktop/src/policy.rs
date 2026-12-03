@@ -121,11 +121,12 @@ pub enum Command {
     TerminalClose,
     SettingsSetGitIdentity,
     SettingsClearGitIdentity,
+    SettingsGrantGitWorkerFolder,
 }
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 82] = [
+    pub const ALL: [Self; 83] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -208,6 +209,7 @@ impl Command {
         Self::TerminalClose,
         Self::SettingsSetGitIdentity,
         Self::SettingsClearGitIdentity,
+        Self::SettingsGrantGitWorkerFolder,
     ];
 
     /// The command name exactly as the frontend invokes it.
@@ -296,6 +298,7 @@ impl Command {
             Self::TerminalClose => "terminal_close",
             Self::SettingsSetGitIdentity => "settings_set_git_identity",
             Self::SettingsClearGitIdentity => "settings_clear_git_identity",
+            Self::SettingsGrantGitWorkerFolder => "settings_grant_git_worker_folder",
         }
     }
 
@@ -347,7 +350,8 @@ impl Command {
             | Self::SettingsGrantClaudeCode
             | Self::SettingsRevokeClaudeCode
             | Self::SettingsSetGitIdentity
-            | Self::SettingsClearGitIdentity => WindowLabel::Settings,
+            | Self::SettingsClearGitIdentity
+            | Self::SettingsGrantGitWorkerFolder => WindowLabel::Settings,
             Self::AppInfo
             | Self::SessionTree
             | Self::SessionSearch
@@ -422,10 +426,10 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 82);
+        assert_eq!(Command::ALL.len(), 83);
         assert_eq!(with_window(WindowLabel::Main).len(), 37);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
-        assert_eq!(with_window(WindowLabel::Settings).len(), 42);
+        assert_eq!(with_window(WindowLabel::Settings).len(), 43);
     }
 
     #[test]
@@ -571,8 +575,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 82);
-        assert_eq!(shared.len(), 82);
+        assert_eq!(COMMAND_NAMES.len(), 83);
+        assert_eq!(shared.len(), 83);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

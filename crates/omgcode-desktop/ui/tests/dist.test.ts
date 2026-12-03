@@ -85,9 +85,10 @@ suite(
     });
 
     it("reads every settings-window command from the settings client", () => {
-      // 42 in `settings`, as `policy.rs` and the guide count them.
-      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(42);
+      // 43 in `settings`, as `policy.rs` and the guide count them.
+      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(43);
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_overview");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_grant_git_worker_folder");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_discover_toolchains");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_add_discovered_profiles");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_assign_toolchain_profile");

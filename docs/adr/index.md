@@ -147,10 +147,11 @@ meaningful alternative does not need an ADR.
 | [0130: Return to a running session and start a session from a workspace row](0130-return-to-a-running-session-and-start-a-session-from-a-workspace-row.md) | Accepted | 2026-12-01 |
 | [0131: Record a long assistant reply as consecutive messages](0131-record-a-long-assistant-reply-as-consecutive-messages.md) | Accepted | 2026-12-01 |
 | [0132: Shorten an over-long compaction summary once and name each compaction failure](0132-shorten-an-over-long-compaction-summary-once-and-name-each-compaction-failure.md) | Accepted | 2026-12-01 |
-| [0133: Read Git history for the model in a confined worker](0133-read-git-history-for-the-model-in-a-confined-worker.md) | Accepted | 2026-12-01 |
+| [0133: Read Git history for the model in a confined worker](0133-read-git-history-for-the-model-in-a-confined-worker.md) | Accepted; amended by ADR-0139 | 2026-12-01 |
 | [0134: Write Git changes for the model behind a Git preference](0134-write-git-changes-for-the-model-behind-a-git-preference.md) | Accepted | 2026-12-02 |
 | [0135: Bind Linux Landlock rules to the checked folders](0135-bind-linux-landlock-rules-to-the-checked-folders.md) | Accepted | 2026-12-02 |
 | [0136: Group the settings window into six pages of cards](0136-group-the-settings-window-into-six-pages-of-cards.md) | Accepted; extended by ADR-0137 | 2026-12-02 |
 | [0137: Use the Cards design in the main and approvals windows](0137-use-the-cards-design-in-the-main-and-approvals-windows.md) | Accepted | 2026-12-02 |
 | [0138: Add the GitHub CLI to the generated toolchain profiles](0138-add-the-github-cli-to-the-generated-toolchain-profiles.md) | Accepted | 2026-12-02 |
+| [0139: Show why the Git tools are not offered and grant the worker's folder](0139-show-why-the-git-tools-are-not-offered-and-grant-the-worker-folder.md) | Accepted | 2026-12-02 |
 | [0140: Keep approval records in their own rotating journal](0140-keep-approval-records-in-their-own-rotating-journal.md) | Accepted | 2026-12-02 |
