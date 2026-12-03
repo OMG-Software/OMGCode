@@ -39,8 +39,10 @@ once, which makes both limits easier to reach.
    and a rename that never replaces, and then emptied. At most four archives
    are kept, and the oldest is deleted. While an archive beyond the bound
    cannot be deleted, a request that needs a rotation fails and no archive is
-   made, so at most five exist. A failed rename, or a failure after it,
-   poisons the writer, because the archive may already be in place. Opening
+   made, so at most five exist. A failure of the rename, of its directory
+   sync, or of emptying the active file poisons the writer, because the
+   archive may already be in place; a failed deletion of an old archive does
+   not. Opening
    completes a rotation whose archive is in place and removes a stale
    temporary file, as the model action journal does (ADR-0063); after a
    rename that made no archive, the active file is unchanged and the next

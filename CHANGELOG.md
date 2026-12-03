@@ -56,21 +56,22 @@ Changes are recorded here before a release version is assigned.
   4,096 events. A journal file holds at most 2,048 lines and 1 MiB. A request
   that does not fit rotates it into `approvals-v1.<first sequence>.jsonl`, and
   four archives are kept; while an older one cannot be deleted, no new one is
-  made, and a failed rename, or a failure after it, stops that writer until
-  the journal is reopened, which completes the rotation if the archive is in
-  place. Records in the active file and the newest archive can
-  be listed, decided, and consumed; an older record is unknown, so the call
-  asks again, and older archives are never read. Decisions and consumptions
-  never rotate, because each request keeps room for them. The limit of 64
-  pending records stays and counts the live records. Every line names the
-  settings store. A journal of another store, a missing active
-  file beside archives, or a malformed line fails approval calls with
-  `approval journal unavailable` until the operator moves the journal aside.
-  Approval events that earlier builds wrote to the settings log still replay
-  there, as history that cannot be listed, decided, or consumed. In the new
-  journal an approved `file_write` decision must carry the writers-stopped
-  acknowledgement. `ControlStore::approval_status` and `approval_statuses`
-  now return a `Result`, `ControlError` gains `ApprovalJournal`, and
+  made. A failure of the archive's rename, of its directory sync, or of
+  emptying the active file stops that writer until the journal is reopened,
+  which completes the rotation if the archive is in place; a failed deletion
+  of an old archive does not. Records in the active file and the newest
+  archive can be listed, decided, and consumed; an older record is unknown, so
+  the call asks again, and older archives are never read. Decisions and
+  consumptions never rotate, because each request keeps room for them. The
+  limit of 64 pending records stays and counts the live records. Every line
+  names the settings store. A journal of another store, a missing active file
+  beside archives, or a malformed line fails approval calls with `approval
+  journal unavailable` until the operator moves the journal aside. Approval
+  events that earlier builds wrote to the settings log still replay there, as
+  history that cannot be listed, decided, or consumed. In the new journal an
+  approved `file_write` decision must carry the writers-stopped
+  acknowledgement. `ControlStore::approval_status` and `approval_statuses` now
+  return a `Result`, `ControlError` gains `ApprovalJournal`, and
   `MAX_APPROVALS` is removed. A build before 0.88.0 does not read the journal.
 - Version 0.86.0: a Linux confined run grants a folder that its caller
   checked only while it is still that folder (ADR-0135). `Confinement` has a
