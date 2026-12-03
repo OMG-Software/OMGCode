@@ -311,9 +311,11 @@ impl DesktopService {
     /// store, has none. So does a session that bound a review skill at
     /// creation, which accepts no selection (ADR-0142). Whether it is bound is
     /// read from the session index, never from the journal, so the answer
-    /// does not depend on a running turn's lock. An index row that has not
-    /// inspected the journal yet names no binding; core still refuses a
-    /// selection in a bound session with `skill_selection_not_offered`.
+    /// does not depend on a running turn's lock. A row that has not inspected
+    /// the journal has no workspace either, so nothing is offered for it, and
+    /// a busy row keeps the binding, which never changes after creation. Core
+    /// still refuses a selection in a bound session with
+    /// `skill_selection_not_offered`.
     ///
     /// # Errors
     ///

@@ -75,9 +75,12 @@ The contract leaves three choices open:
      in every session: the desktop, the CLI, and the chat turn check it
      before they read the session, so a malformed selection gets the usual
      shape error everywhere.
-   - Disabling and enabling the skill again between turns keeps the binding,
-     because the identifier and digest are unchanged. Removing and importing it
-     again does not, because the identifier is new.
+   - Disabling the skill ends a running turn and refuses the turns after it.
+     Enabling it again lets the next turn run: each turn loads the skill
+     afresh with the current enablement-change count, and only that turn's
+     rechecks compare it. The identifier and digest are unchanged, so the
+     binding still holds. Removing and importing it again does not, because
+     the identifier is new.
 6. **Settings window.** A fourth sidebar group, **Reviews**, follows the six
    ADR-0136 pages. Its one page, **Review skills**, has:
    - **Import review skill…**, a new command `settings_import_review_skill`
@@ -94,9 +97,15 @@ The contract leaves three choices open:
    there and lists no skill for a bound session, so the composer offers none.
    Reading the journal instead would fail while a turn holds its lock, and
    the composer treats a failed read as "offer none" until the session is
-   opened again, which would also hide skills in ordinary sessions. Migration
-   2 drops the cached rows so that every journal is inspected again, which
-   also re-reads a bound journal that an older build had marked `invalid`.
+   opened again, which would also hide skills in ordinary sessions.
+   - A busy row keeps the name, because the binding never changes after
+     creation. A row without inspected metadata has no workspace either, so
+     nothing is offered for it.
+   - Migration 2 keeps every row. A row that an older build inspected names
+     no binding, because that build refused any. Each `invalid` row is
+     marked to be inspected again, so a bound journal that such a build
+     refused is read again within the usual refresh budget.
+   - A version 2 file whose tables lack an expected column is rebuilt.
 
 Not yet provided:
 
@@ -124,6 +133,10 @@ Not yet provided:
 - **Let a review session also take per-turn general skills.** The contract
   fixes one skill per review. A second selection path would need its own
   rechecks and UI. It can be reconsidered after reviews exist.
+- **Drop the cached rows in migration 2.** Every journal would be inspected
+  again, but a refresh inspects at most 1,000 journals per call, so sessions
+  would leave the listing and search until refreshes caught up. Keeping the
+  rows and re-inspecting only `invalid` ones reaches the same state.
 
 ## Consequences
 
@@ -137,10 +150,9 @@ Not yet provided:
   has run a turn with a bound review skill, and no native dialog for the new
   command was observed.
 - The settings window now has 44 commands, and the policy 84.
-- The first open of the session index after the upgrade drops its cached rows
-  and re-inspects every journal, which can take seconds for many sessions.
-  An older build that opens the version 2 index rebuilds it from scratch, as
-  for any index version it does not know.
+- The first refreshes after the upgrade re-inspect only the journals that an
+  older build marked `invalid`. An older build that opens the version 2 index
+  rebuilds it from scratch, as for any index version it does not know.
 
 ## References
 

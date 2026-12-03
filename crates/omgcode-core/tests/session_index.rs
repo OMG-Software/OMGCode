@@ -1221,7 +1221,56 @@ fn a_malformed_review_skill_name_in_the_index_is_refused_as_an_invalid_entry() {
 }
 
 #[test]
-fn a_version_1_index_is_migrated_and_inspects_every_journal_again() {
+fn a_bound_journal_held_by_a_writer_keeps_its_review_skill_name() {
+    // Given an indexed session that bound a review skill.
+    let (_temp, root, workspace) = setup();
+    let (bound, path) = bound_session(&root, &workspace, "pull-request-review");
+    let mut index = SessionIndex::open(&root).expect("open");
+    index.refresh(1000).expect("first");
+
+    // When a writer holds and extends its journal during a refresh.
+    let mut writer = SessionJournal::open(&path).expect("hold the writer lock");
+    writer
+        .record_message(MessageRole::User, "added")
+        .expect("append");
+    let held = index.refresh(1000).expect("refresh beside writer");
+
+    // Then the busy row still names the binding, which never changes after
+    // creation, so a running turn does not make the session look unbound.
+    assert_eq!(held.busy, 1);
+    let row = index.session(bound).expect("lookup").expect("row");
+    assert_eq!(row.state, IndexedState::Busy);
+    assert_eq!(
+        row.review_skill.as_ref().map(SkillName::as_str),
+        Some("pull-request-review")
+    );
+    drop(writer);
+}
+
+#[test]
+fn a_version_2_index_without_the_review_skill_column_is_rebuilt() {
+    // Given a version 2 index whose journal table lost a column.
+    let (_temp, root, workspace) = setup();
+    let (bound, _) = bound_session(&root, &workspace, "pull-request-review");
+    drop(refreshed(&root));
+    raw(&root)
+        .execute_batch("ALTER TABLE journal DROP COLUMN review_skill;")
+        .expect("drop the column and keep version 2");
+
+    // When it is opened and refreshed.
+    let mut index = SessionIndex::open(&root).expect("open rebuilds");
+    index.refresh(1000).expect("refresh");
+
+    // Then it was rebuilt, not used: the bound session names its skill.
+    let row = index.session(bound).expect("query").expect("bound row");
+    assert_eq!(
+        row.review_skill.as_ref().map(SkillName::as_str),
+        Some("pull-request-review")
+    );
+}
+
+#[test]
+fn a_version_1_index_is_migrated_keeping_its_rows_and_inspects_only_invalid_ones_again() {
     // Given a version 1 index, written by an older build that could not read
     // the binding and marked the bound journal invalid (ADR-0142).
     let (_temp, root, workspace) = setup();
@@ -1240,29 +1289,33 @@ fn a_version_1_index_is_migrated_and_inspects_every_journal_again() {
             .expect("write a version 1 index");
     }
 
-    // When this build opens it and refreshes.
+    // When this build opens it.
     let mut index = SessionIndex::open(&root).expect("open migrates");
-    assert_eq!(
-        list(&index, ArchiveView::Active).total,
-        0,
-        "cached rows dropped"
-    );
-    assert_eq!(index.refresh(1000).expect("refresh").inspected, 2);
 
-    // Then the bound journal is inspected again and names its skill, the
-    // other journal's text is searchable again, and the file is version 2.
-    let bound_row = index.session(bound).expect("query").expect("bound row");
-    assert_eq!(bound_row.state, IndexedState::Ok);
-    assert!(bound_row.review_skill.is_some());
+    // Then every row is kept, listed and searchable before any refresh.
+    let plain_row = index.session(plain).expect("query").expect("plain row");
+    assert_eq!(plain_row.state, IndexedState::Ok);
+    assert_eq!(plain_row.review_skill, None);
+    assert_eq!(find(&index, "plainword", ArchiveView::Active).hits.len(), 1);
     assert_eq!(
         index
-            .session(plain)
+            .session(bound)
             .expect("query")
-            .expect("plain row")
-            .review_skill,
-        None
+            .expect("bound row")
+            .state,
+        IndexedState::Invalid
     );
-    assert_eq!(find(&index, "plainword", ArchiveView::Active).hits.len(), 1);
+
+    // And the next refresh inspects only the invalid row, which now names its
+    // skill, and the file is version 2.
+    let report = index.refresh(1000).expect("refresh");
+    assert_eq!((report.inspected, report.unchanged), (1, 1));
+    let bound_row = index.session(bound).expect("query").expect("bound row");
+    assert_eq!(bound_row.state, IndexedState::Ok);
+    assert_eq!(
+        bound_row.review_skill.as_ref().map(SkillName::as_str),
+        Some("pull-request-review")
+    );
     drop(index);
     let version: i64 = raw(&root)
         .pragma_query_value(None, "user_version", |row| row.get(0))

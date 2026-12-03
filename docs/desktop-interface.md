@@ -1135,9 +1135,10 @@ untouched controls take the returned values.
   `session_skills` lists none for it, read from the session index rather
   than the journal, so a running turn's lock does not change the answer, and
   the composer offers none. A well-formed selection sent anyway is refused
-  with `skill_selection_not_offered` after the usual shape checks. An index
-  row that has not inspected the journal yet names no binding, so the list
-  can briefly include general skills, which core still refuses. No desktop
+  with `skill_selection_not_offered` after the usual shape checks. A row that
+  has not inspected the journal has no workspace either, so nothing is
+  offered for it, and a busy row keeps the binding, which never changes after
+  creation. No desktop
   control creates a bound session yet.
 - **Endpoint.** `chat_defaults` returns the endpoint the next turn would
   use, and the composer shows it as text, not as an input. A launch argument

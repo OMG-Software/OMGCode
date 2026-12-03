@@ -293,6 +293,32 @@ fn given_a_bound_skill_disabled_or_replaced_when_a_turn_runs_then_it_is_skill_wi
 }
 
 #[test]
+fn given_a_bound_skill_disabled_and_enabled_again_between_turns_when_the_next_turn_runs_then_it_loads_the_skill()
+ {
+    // Given a bound session whose skill was disabled, so a turn is withdrawn.
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("review", text_only());
+    let sha256 = install(&fixture, SKILL, SkillPurpose::Review);
+    let mut journal = bound_session(&fixture, &workspace);
+    let server = MockServer::start(vec![Step::reply(text("resumed"))]);
+    let chat = settings(&server.endpoint);
+    set_enablement(&fixture.data, SkillSetting::Disabled);
+    let error = turn(&mut journal, &fixture.data, &chat, "look", &[]).expect_err("disabled");
+    assert_eq!(error.code(), "skill_withdrawn");
+
+    // When it is enabled again and the next turn runs.
+    set_enablement(&fixture.data, SkillSetting::Enabled);
+    let output = turn(&mut journal, &fixture.data, &chat, "again", &[]).expect("re-enabled");
+
+    // Then that turn loads the bound skill again: each turn loads it with the
+    // current enablement count, which only that turn's rechecks compare.
+    let (served, requests) = server.finish_recorded();
+    assert_eq!(served, 1);
+    assert_eq!(user_texts(&requests[0])[0], skill_message(&sha256));
+    assert_eq!(output.skills()[0].skill_md_sha256, sha256);
+}
+
+#[test]
 fn given_a_bound_skill_disabled_while_the_first_request_is_in_flight_when_the_model_calls_a_tool_then_the_turn_ends_as_skill_withdrawn()
  {
     // Given a tool-enabled bound session whose first reply is held until the

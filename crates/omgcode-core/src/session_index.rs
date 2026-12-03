@@ -25,9 +25,10 @@
 //! A database that is not SQLite, is corrupt at open, or carries another
 //! `application_id` or a `user_version` other than 1 or 2 is deleted together
 //! with its `-journal` file, and an empty index is created. Nothing outside
-//! `session-index-v1/` is touched. Version 1 is migrated in place: migration 2
-//! adds the bound review skill's name and drops the cached rows, so the next
-//! refresh inspects every journal again (ADR-0142).
+//! `session-index-v1/` is touched. A file whose header is current but whose
+//! tables lack an expected column is rebuilt the same way. Version 1 is
+//! migrated in place: migration 2 adds the bound review skill's name, keeps
+//! every row, and marks each `invalid` row to be inspected again (ADR-0142).
 //!
 //! # What is indexed
 //!
@@ -182,9 +183,12 @@ pub struct IndexedSession {
     pub event_count: u64,
     /// Whether bytes followed the last complete record when inspected.
     pub incomplete_tail: bool,
-    /// The name of the review skill the session bound at creation (ADR-0142),
-    /// when the journal was inspected and has one. `None` for a `busy` or
-    /// `invalid` row, so it never proves that a session is unbound.
+    /// The name of the review skill the session bound at creation (ADR-0142).
+    /// `session.started` never changes, so a `busy` row keeps the name from
+    /// its last inspection, as it keeps the rest. A row without inspected
+    /// metadata (never inspected, or `invalid`) has `None` here and in
+    /// `workspace_id`. With a `workspace_id`, `None` means the session has no
+    /// binding.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_skill: Option<SkillName>,
 }

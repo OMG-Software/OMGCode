@@ -259,6 +259,46 @@ fn session_skills_offers_none_in_a_session_that_bound_a_review_skill() {
     assert_eq!(in_ordinary.skills, [general.as_str()]);
 }
 
+/// On Windows a held journal cannot be read, so the index records a row
+/// with no inspected metadata. Linux reads beside a writer.
+#[cfg(windows)]
+#[test]
+fn session_skills_offers_none_while_the_index_has_not_inspected_the_session() {
+    // Given an enabled general skill and a bound session whose journal is
+    // still held by its writer, so the index cannot inspect it yet.
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("project", text_only());
+    install_skill(&fixture, "enabled-skill", true);
+    let review = install_review_skill(&fixture, "pr-review");
+    let control = ControlStore::open(&fixture.data).expect("control store");
+    let workspace_id = control
+        .registered_workspace(workspace.id)
+        .expect("registered")
+        .id();
+    let binding = control.review_skill_binding(&review).expect("binding");
+    drop(control);
+    let held = SessionJournal::create_with_review_skill(
+        &fixture.data,
+        &workspace.path,
+        "owner/repo#1",
+        workspace_id,
+        binding,
+    )
+    .expect("bound session");
+    let service = fixture.service("http://127.0.0.1:1234/v1");
+
+    // When the main window asks what it offers.
+    let offered = service
+        .session_skills(wire(session_request(held.snapshot().session_id)))
+        .expect("session skills");
+
+    // Then its row has no workspace yet, so it offers nothing rather than
+    // reading the unknown binding as none.
+    assert!(!offered.workspace_registered);
+    assert!(offered.skills.is_empty());
+    drop(held);
+}
+
 #[test]
 fn session_skills_lists_only_skills_enabled_for_the_sessions_workspace() {
     let fixture = Fixture::new();

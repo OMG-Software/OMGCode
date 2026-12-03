@@ -446,13 +446,15 @@ truth, and the index authorizes nothing.
 - **Rebuild.** The index deletes and recreates only its own two files
   (`index.sqlite3` and `index.sqlite3-journal`) when the file is not SQLite or
   is corrupt at open, when `application_id` differs, when `user_version` is not
-  1 or 2, or when the header is valid but the tables are missing.
+  1 or 2, or when the header is valid but a table or an expected column
+  is missing.
 - **Migration.** A version 1 index is migrated in place, in one immediate
   transaction that reads the version again first, so a second process that
   waited does not migrate twice. Migration 2 (0.90.0, ADR-0142) adds the
-  `review_skill` column and drops the cached rows and their text, so the next
-  refresh inspects every journal again. That also re-reads a bound journal
-  that an older build had marked `invalid`.
+  `review_skill` column and keeps every row. A row that an older build
+  inspected names no binding, because that build refused any. Each `invalid`
+  row is marked to be inspected again within the usual refresh budget, so a
+  bound journal that an older build refused is read again.
 - **Content.** One `journal` row per session (path, size, modification time,
   state `ok`, `busy`, or `invalid`, title, workspace, times, archive state,
   active turn, event count, schema version, tail flag, and the name of the
@@ -465,7 +467,8 @@ truth, and the index authorizes nothing.
 - **Refresh.** An unchanged `ok` row (same size, modification time, and path) is
   skipped without opening the journal. A call inspects at most 1,000 journals,
   one at a time, with one transaction each, and removes rows for vanished
-  journals. A `Busy` journal keeps its previous metadata and text and is
+  journals. A `Busy` journal keeps its previous metadata and text,
+  including the bound review skill's name, which never changes, and is
   retried. A journal that fails validation becomes `invalid` with a code and no
   text, and is not re-inspected until the file changes. `io_error` and
   `duplicate_session_id` are always re-evaluated. One bad journal never fails a

@@ -404,12 +404,14 @@ Changes are recorded here before a release version is assigned.
     as `review_skill` in `session.started`. Every turn loads the skill as a
     labelled untrusted message that is never journaled, rechecks it before
     each request and tool dispatch, and fails with `skill_withdrawn` when it
-    was disabled, removed, or replaced. A well-formed per-turn selection is
+    was disabled, removed, or replaced; after a re-enable the next turn runs.
+    A well-formed per-turn selection is
     refused with `skill_selection_not_offered`, after the shape checks every
     session gets. The session index (now version 2) records the bound
     skill's name, and `session_skills` lists no skill for a bound session,
-    so the composer offers none. Migration 2 drops the index's cached rows,
-    so the first open after the upgrade inspects every journal again.
+    so the composer offers none. Migration 2 keeps every row
+    and re-inspects only those an older build marked `invalid`, and a version
+    2 index that lacks an expected column is rebuilt.
   - The `settings` window gains a fourth sidebar group, **Reviews**, with a
     **Review skills** page. **Import review skill…** is a new command,
     `settings_import_review_skill`, that sends only the revision. Each review

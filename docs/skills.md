@@ -114,9 +114,11 @@ permission grants or trusted application extensions.
   - Every turn of a bound session loads the bound skill as the same labelled
     untrusted message, with the same rechecks. It must still be the enabled
     review skill with the bound identifier and digest; otherwise the turn
-    fails with `skill_withdrawn` before anything is recorded. Disabling and
-    enabling it again between turns keeps the binding; removing and adding it
-    again does not. A bound session accepts no per-turn selection. The
+    fails with `skill_withdrawn` before anything is recorded. Disabling it ends
+    a running turn and refuses later ones; enabling it again lets the next
+    turn run, because each turn loads it afresh with the current enablement
+    count. Removing and adding it again does not, because the identifier is
+    new. A bound session accepts no per-turn selection. The
     selection's shape is checked first in every session, so a malformed
     selection gets the same `skill_selection_invalid` or `invalid_request`
     as anywhere else, and a well-formed one is then refused with
