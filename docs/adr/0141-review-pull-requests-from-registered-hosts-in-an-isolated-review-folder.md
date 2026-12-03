@@ -59,7 +59,11 @@ Facts that constrain the design:
    trusted CLI or a new **Reviews** group in the `settings` window, after a
    native confirmation. The token goes only to the host's REST origin. No
    cross-origin redirect is followed. An operator-recorded self-hosted host may
-   resolve to a private address, never to a loopback or link-local one.
+   resolve to a private address, never to a loopback or link-local one. Each
+   host record has an immutable identifier, and a review binds that identifier,
+   not the name. Removing a host records the unbinding before deleting its
+   token, as provider credentials do. It closes the host's reviews: their
+   turns are stopped and joined, then their folders are deleted.
 2. **Core fetches; the model does not.** When the operator starts a review,
    core reads the pull request through the host's REST API. It stores the
    whole base and head versions of up to 1,000 changed files, their diffs, and
@@ -73,15 +77,20 @@ Facts that constrain the design:
    are never loaded from the pull request.
 4. **Two review tools.** `review_fetch_file` downloads one path listed in the
    head tree. `review_draft_comment` adds, replaces, or deletes a draft
-   anchored to a line of the stored diff. With read, list, and the six write
-   tools, a review offers 10 tools.
+   anchored to a line of the stored diff, with a body of at most 8 KiB. It
+   joins the tools allowed 32 KiB of argument JSON. With read, list, and the
+   six write tools, a review offers 10 tools. The PR context message fits the
+   journal's 16 KiB message bound, and the model reads the rest from the
+   folder.
 5. **The operator posts.** The model has no posting tool. The operator edits
    drafts in a **Drafts** tab and selects **Post review…**. Core checks that
-   the head commit has not moved, and Rust shows a native confirmation. Core
-   then posts per host: one GitHub review with `COMMENT`, GitLab draft notes
-   and one bulk publish, and one thread or comment per draft on Azure DevOps
-   and Bitbucket. An uncertain post is never retried automatically. Nothing
-   approves, votes, or requests changes.
+   the head commit has not moved, Rust shows a native confirmation, and core
+   checks the head again just before the first request. Core then posts per
+   host: one GitHub review with `COMMENT`; on GitLab, draft notes and one bulk
+   publish, refused while the token's user has other pending draft notes
+   there, then the summary as a separate note; and one thread or comment per
+   draft on Azure DevOps and Bitbucket. An uncertain post is never retried
+   automatically. Nothing approves, votes, or requests changes.
 6. **Review skills.** The skills registry gains a `purpose` (`general` or
    `review`) that the operator sets at import. A review binds one review skill
    at creation and loads it every turn under the existing recheck rules.
@@ -147,8 +156,12 @@ Facts that constrain the design:
   not the model or a pull request, chose the host.
 - Posting is not atomic on Azure DevOps or Bitbucket. A failure part way
   leaves some comments posted, which the journal records per draft.
-- Session journals gain review events without a schema version change. Older
-  versions refuse a journal that has them.
+- Session journals gain review events, including the PR context as
+  `review.context`, without a schema version change. Older versions refuse a
+  journal that has them. A `review_draft_comment` call can record up to 32 KiB
+  of arguments, as create and edit calls already can.
+- A review whose host is removed loses its downloaded files, and with them the
+  model's scratch notes. Its journal stays as a record.
 - The skills registry gains a field. Older versions refuse a control journal
   that records it.
 

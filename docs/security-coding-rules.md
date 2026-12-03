@@ -498,9 +498,15 @@ that implement the [pull request reviews](reviews.md) contract.
 - Give the model no tool that posts, approves, votes, or fetches an address of
   its choosing. Its writes reach only the review's `scratch/` folder, and its
   on-demand fetch only a path already listed in the reviewed head tree.
+- Bind a review to its host record's immutable identifier and REST origin,
+  never to the host's name, and check the binding before every request.
+  Removing or replacing the host closes the review: refuse new work, stop and
+  join its turns, then delete its downloaded files.
 - Post only recorded drafts, after the operator's own action and a native
-  confirmation, against the head commit that was reviewed. Record each
-  draft's outcome, and never retry an uncertain post automatically.
+  confirmation, against the head commit that was reviewed, checked again
+  after the confirmation. Never publish host-side drafts that the review did
+  not create. Record each draft's outcome, and never retry an uncertain post
+  automatically.
 
 ## Development toolchains
 

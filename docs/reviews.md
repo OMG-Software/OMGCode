@@ -94,12 +94,28 @@ A token that can read but not post still reviews; **Post** then fails with
 - **`settings` window.** **Reviews → Review hosts** has **Add host…**. Rust
   shows a native confirmation that names the kind, the REST origin, and that
   the token will be sent there and PR files downloaded from there. **Remove…**
-  is confirmed natively too.
-- A name is 1 to 32 characters of `[a-z0-9-]`, starting with a letter or
-  digit. At most 16 hosts exist. Two hosts cannot share a kind and endpoint
-  (and organization).
+  is confirmed natively too, and its confirmation names how many reviews it
+  closes.
+- **Identity.** Each host record gets an immutable identifier when it is
+  added. A review binds that identifier, not the name (see
+  [the review's binding](#binding-a-review-to-its-host)). A name is 1 to 32
+  characters of `[a-z0-9-]`, starting with a letter or digit, and can be
+  reused after a removal; the new record gets a new identifier. At most 16
+  hosts exist. Two hosts cannot share a kind and endpoint (and organization).
+- **Adding** follows the provider credentials' order
+  ([provider authentication](provider-authentication.md)): the token is stored
+  in the native store first, then one control-journal record adds the host and
+  its binding. A write whose outcome is uncertain keeps the stored item and
+  reports `credential_binding_uncertain`, so a binding never names an item
+  OMGCode deleted.
+- **Removing** follows `provider-profile-remove`. One control-journal record
+  removes the host and ends its binding; it also closes every review bound to
+  the host ([closing a review](#closing-a-review)). Only then is the native
+  item deleted. An item that cannot be deleted is reported with
+  `credential_orphaned` and its identifier, and stays inert: no record names
+  it, so nothing sends it.
 - A recorded endpoint is never edited. Replacing it means removing the host,
-  which removes its token, and adding it again.
+  which removes its token and closes its reviews, and adding it again.
 - A self-hosted base URL passes one core rule, both when it is recorded and
   when it is used: the `https` scheme; a DNS name with at least two labels,
   not an IP literal, `localhost`, or a `.local` name; an optional port; an
@@ -172,12 +188,14 @@ removes its folder and creates no session.
    iteration changes compared with the merge base (`$compareTo=0`), and the
    Bitbucket Data Center merge-base resource. The GitHub and Bitbucket Cloud
    adapters choose theirs in their own ADR.
-3. **Changed files.** Status and old path, in the host's order, until 1,000
-   files or the end of the list.
+3. **Changed files.** For each file, in the host's order, until 1,000 files or
+   the end of the list: its status, its `old_path` (absent for an added file),
+   and its `new_path` (absent for a deleted file). A rename has both, and they
+   differ. Core writes one line per file to `pr/files.txt`.
 4. **Head tree.** Names and kinds only, up to 100,000 entries.
-5. **Whole files.** The base version of each changed file that has one, from
-   the target repository, and the head version, from the source repository,
-   each at its recorded commit:
+5. **Whole files.** The base version of each changed file that has one, read
+   at `old_path` from the target repository, and the head version, read at
+   `new_path` from the source repository, each at its recorded commit:
 
    | Kind | Request |
    | --- | --- |
@@ -191,6 +209,23 @@ removes its folder and creates no session.
    changed file, in process, from the stored versions.
 7. **Manifest.** `review.json` is written last. A review without it cannot
    start.
+
+A file's **review path** is its `new_path`, or its `old_path` when the file was
+deleted. The base version is stored under `pr/base/<old_path>`, the head
+version under `pr/head/<new_path>`, and the diff under
+`pr/diff/<review path>.diff`. Drafts name a file by its review path, and the
+posting adapters send both paths wherever the host takes them (GitLab's
+`old_path` and `new_path`, Bitbucket Data Center's `srcPath`).
+
+### Binding a review to its host
+
+`review.json` and the `review.started` event record the host record's
+identifier, its REST origin, the repository identity (target and source), and
+the PR number. Every on-demand fetch and every post first requires that a
+host record with that identifier still exists and that its REST origin is
+unchanged. Otherwise nothing is sent and the result is `review_host_changed`.
+A name is never resolved again, so a host removed and added again under the
+same name cannot receive another review's drafts or requests.
 
 Each file version has one outcome:
 
@@ -225,13 +260,14 @@ privacy checks as checkpoint storage:
   review.json              manifest written by OMGCode
   pr/
     description.md         title and description, untrusted
+    files.txt              changed files: status, old path, new path, outcomes
     tree.txt               the head tree, one path per line
     base/<path>            whole file at the base commit
     head/<path>            whole file at the head commit
     diff/<path>.diff       unified diff, 3 lines of context
   fetched/<path>           files fetched on demand, at the head commit
   scratch/                 the model's only writable folder
-  .OMGCode/                checkpoints of scratch edits
+  .OMGCode/                checkpoints of scratch edits, never visible to the model
 ```
 
 - The folder is outside every workspace and is never granted to a sandbox.
@@ -245,9 +281,34 @@ privacy checks as checkpoint storage:
 - Only core writes `review.json`, `pr/`, and `fetched/`. The model's write
   tools reach only `scratch/`; core enforces that as a path limit, not only as
   a preference.
-- **Remove review…** deletes the folder after a native confirmation. The
-  session journal and its drafts stay readable, and the session can no longer
-  run a turn.
+- `.OMGCode` keeps the checkpoints of scratch edits. The file broker refuses
+  it as a path at any depth and a listing shows it as blocked
+  ([file access](file-access.md)), so the model can neither read nor list it.
+
+### Closing a review
+
+A review closes when the operator chooses **Remove review…** (after a native
+confirmation), when its host is removed, or when its bound host record no
+longer matches. Closing follows the security rule for narrowed access: block
+new work, stop work that holds the access, and observe cleanup before
+reporting success.
+
+1. Core records the closing in the control journal, in the same record that
+   removes the host when that is the cause. From then on no turn, on-demand
+   fetch, or post starts. The **Files** and **Context** tabs show nothing from
+   the folder, and **Post review…** is withdrawn. The session journal gains
+   `review.closed` once its turn has ended.
+2. A running turn is cancelled, which also ends a fetch it started, and core
+   waits for it to end. A running post is not cancelled, because a cancelled
+   request could leave its outcome unknown; **Remove review…** refuses with
+   `post_running`, and removing the host waits for the post to finish.
+3. After cleanup is observed, core deletes the folder. When cleanup is not
+   observed within 60 seconds, or the folder cannot be fully deleted, the
+   review stays closed, the folder is left, and the result is
+   `review_removal_incomplete`, which the operator can retry.
+
+The session journal stays, like any session's history, and can be archived. It
+is a record: a closed review runs no turn, and its drafts cannot be posted.
 
 | Budget | Limit |
 | --- | --- |
@@ -285,7 +346,7 @@ A review session offers 10 tools, within the limit of 12 tool definitions:
 
 | Tool | Reaches | Approval |
 | --- | --- | --- |
-| Read, list | The whole review folder | None |
+| Read, list | The review folder, except `.OMGCode` | None |
 | Create, edit, multi-edit, rename, delete, directory | `scratch/` only | None |
 | `review_fetch_file` | One path listed in `pr/tree.txt` | None |
 | `review_draft_comment` | The review's drafts | None |
@@ -297,7 +358,8 @@ line of `pr/tree.txt`; otherwise the recoverable result is `path_not_in_tree`.
 Core downloads the whole file at the head commit from the source repository
 into `fetched/<path>`, with the same outcomes as a fetch, and answers as the
 read tool would. A review allows 500 calls and 64 MiB; after that the result is
-`review_fetch_limit`. A removed host or unreadable token gives
+`review_fetch_limit`. A host record that no longer matches the review's
+binding gives `review_host_changed`, and an unreadable token
 `review_host_unavailable`. Because the path must already be listed, the model
 cannot put text of its choosing into a request URL. The host still sees which
 listed files are fetched.
@@ -307,24 +369,43 @@ listed files are fetched.
 
 - `kind`: `summary` or `inline`. A review has at most one summary and 100
   drafts.
-- For `inline`: `path` (a changed file), `side` (`head` or `base`), `line`, and
-  an optional `start_line` in the same hunk. Every line must be one that the
-  file's stored diff shows: added or context lines on `head`, removed lines on
-  `base`. Otherwise the recoverable result is `line_not_in_diff`. Requiring a
-  diff line on every host is deliberately narrower than some hosts need.
-- `body`: 1 to 16,000 characters, without NUL.
+- For `inline`: `path` (a changed file's review path), `side` (`head` or
+  `base`), `line`, and an optional `start_line` in the same hunk. A `head` line
+  is numbered in the head version, at `new_path`, and a `base` line in the
+  base version, at `old_path`. Every line must be one that the file's stored
+  diff shows: added or context lines on `head`, removed lines on `base`.
+  Otherwise the recoverable result is `line_not_in_diff`. Requiring a diff
+  line on every host is deliberately narrower than some hosts need.
+- `body`: 1 byte to 8 KiB of UTF-8, with no control character other than tab
+  and line feed.
 
-The result names the draft and its revision. The tool posts nothing.
+The tool's argument JSON may be up to 32 KiB, the limit the create, edit,
+multi-edit, and Git write tools already have
+([session storage](session-storage.md)); every other tool keeps 4 KiB. The
+body limit makes any valid call fit: even if every character of an 8 KiB body
+were escaped, including a 4-byte character written as two `\u` escapes, the
+body would take at most 24 KiB of JSON. The result names the draft and its
+revision. The tool posts nothing.
 
 ### PR context
 
 At the first turn core adds one labelled untrusted message, built from
-`review.json`: the host kind, repository, PR number, base and head commits,
-title, author, state, the first 16 KiB of the description, the changed files
-with status and outcome, any partial note, and the folder layout. It is at most
-128 KiB. It is recorded in the history like a tool result, so replay and
-compaction keep it as untrusted evidence
-([context management](context-management.md)).
+`review.json`, of at most 16 KiB, the bound the journal already sets for a
+recorded tool message ([session storage](session-storage.md)). It is built in
+a fixed order, so the same review always gives the same text:
+
+1. The host kind, repository, PR number, base and head commits, author, state,
+   any partial note, and the folder layout.
+2. The title, and the description's first 4 KiB.
+3. One line per changed file, in the host's order, while the message stays
+   within 16 KiB, then one line saying how many more files `pr/files.txt`
+   lists.
+
+It is recorded once as a `review.context` event, with a `complete` flag that
+says whether every changed file fit. Replay places it before the first user
+message as the same labelled untrusted text, and compaction keeps it as
+untrusted evidence ([context management](context-management.md)). The model
+reads the rest through the read tool.
 
 ### Review skill
 
@@ -344,11 +425,13 @@ versions refuse a journal that has them.
 
 | Event | Records |
 | --- | --- |
-| `review.started` | Review identifier, host name and kind, repository, PR number, base and head commits, the skill binding, the counts and partial flag, and the manifest's SHA-256 |
+| `review.started` | Review identifier; the host record's identifier, name, kind, and REST origin; the target and source repositories; the PR number; base and head commits; the skill binding; the counts and partial flag; and the manifest's SHA-256 |
+| `review.context` | The PR context text (at most 16 KiB), its SHA-256, and the `complete` flag |
 | `review.draft_set` | Draft identifier and revision, author (`model` or `operator`), kind, path, side, lines, and body |
 | `review.draft_deleted` | Draft identifier, revision, and author |
 | `review.post_started` | The drafts revision posted and the head commit checked |
-| `review.post_result` | Per draft: `posted` with the host's comment identifier, `failed` with a code, or `uncertain` |
+| `review.post_result` | Per draft: `posted` with the host's comment identifier, `pending_on_host` with a GitLab draft-note identifier, `failed` with a code, or `uncertain` |
+| `review.closed` | Why the review closed (`removed`, `host_removed`, or `host_changed`) and whether its folder was deleted |
 
 The model action journal records each review-session call with the review
 identifier, and `actions list --review <review_id>` lists them. Every such call
@@ -370,22 +453,56 @@ author `operator`.
 **Post review…** sends the review identifier and the drafts revision on
 screen, never bodies, URLs, or tokens. Then:
 
-1. Core reads the PR's head commit again. If it moved, nothing is posted and
-   the result is `pr_head_moved`.
+1. Core checks the review's host binding, then reads the PR's head commit
+   again. If it moved, nothing is posted and the result is `pr_head_moved`.
 2. Rust shows a native confirmation that names the host, repository, PR
    number, head commit (12 hexadecimal characters), the numbers of inline and
    summary comments, and any partial note. It says the comments are posted as
    the account that owns the token and that OMGCode cannot remove them.
-3. Core posts the drafts recorded at that revision. A draft changed since then
-   fails the post with `drafts_changed` before any request.
+3. After the confirmation, immediately before the first posting request, core
+   checks the binding, the drafts revision, and the head commit again. A
+   changed draft fails the post with `drafts_changed`, and a moved head with
+   `pr_head_moved`; either way nothing is sent.
+4. Core posts the drafts recorded at that revision.
+
+A commit pushed after the last check is not detected. GitHub's `commit_id`
+keeps that review on the reviewed commit; on the other hosts a comment can
+then land on a newer diff, and the host may mark it outdated.
 
 | Kind | Requests | Atomic |
 | --- | --- | --- |
 | GitHub | One `POST pulls/<n>/reviews` with `event: COMMENT`, `commit_id` set to the reviewed head, the summary as `body`, and inline drafts as `comments[]` (`path`, `line`, `side` `LEFT` or `RIGHT`, `start_line`, `start_side`) | Yes |
-| GitLab | One `POST merge_requests/<iid>/draft_notes` per draft, with a `position` from `diff_refs`, then `POST draft_notes/bulk_publish` with the summary as `note` and no `reviewer_state` | At publish |
+| GitLab | See below | Inline drafts at publish; the summary separately |
 | Azure DevOps | One `POST pullRequests/<id>/threads` per draft; inline threads carry `threadContext` and `pullRequestThreadContext` (iteration and `changeTrackingId`) | No |
 | Bitbucket Cloud | One `POST pullrequests/<id>/comments` per draft; inline comments carry `inline` (`path`, `to` or `from`) | No |
 | Bitbucket Data Center | One `POST pull-requests/<id>/comments` per draft; inline comments carry an `anchor` (`diffType: EFFECTIVE`, `path`, `line`, `lineType`, `fileType`) | No |
+
+**GitLab.** `draft_notes/bulk_publish` publishes every pending draft note of
+the token's user on that merge request, not only the ones this post created.
+So:
+
+1. `GET merge_requests/<iid>/draft_notes`. A pending draft note that this
+   review did not record refuses the post with `host_drafts_pending`, because
+   publishing would also post text the operator never confirmed here. The
+   operator publishes or deletes it in GitLab first.
+2. One `POST merge_requests/<iid>/draft_notes` per inline draft, with a
+   `position` built from `diff_refs` (`base_sha`, `start_sha`, `head_sha`,
+   `old_path`, `new_path`, and `old_line`, `new_line`, or both). Each created
+   draft note is recorded `pending_on_host` with its identifier before the
+   next request. If one fails, nothing is published: the created draft notes
+   stay pending, visible only to the token's user, and **Post review…** again
+   creates only the missing ones.
+3. `POST merge_requests/<iid>/draft_notes/bulk_publish` with no `note` and no
+   `reviewer_state`. On success every `pending_on_host` draft becomes
+   `posted`.
+4. The summary, if there is one, as `POST merge_requests/<iid>/notes`, only
+   after the publish succeeded. It is recorded on its own, so a failure here
+   leaves the inline comments posted and the summary `failed` or `uncertain`.
+
+GitLab's current documentation gives `bulk_publish` a `note` field for a
+summary, but not the release that added it. The separate notes request is
+used instead because it does not depend on the self-managed release, and
+because it gives the summary an outcome of its own.
 
 - Where posting is not atomic, each draft's outcome is recorded before the next
   request.
@@ -475,12 +592,16 @@ The **Skills** page lists only general skills.
    another origin, and never reaches the webview, the model, a journal, or a
    log.
 4. The review folder is outside every workspace, is never granted to a
-   sandbox, and the model writes only in `scratch/`.
-5. Only a self-hosted host that the operator recorded may resolve to a private
+   sandbox, and the model writes only in `scratch/` and never sees `.OMGCode`.
+5. A review is bound to its host record's identifier, never its name. Removing
+   or changing that host closes the review: its turns are stopped and joined,
+   and its folder is deleted once cleanup is observed.
+6. Only a self-hosted host that the operator recorded may resolve to a private
    address, and never to a loopback or link-local one.
-6. Posting needs the operator's click, a native confirmation, and an unchanged
-   head commit. It is recorded per draft, and an uncertain post is never
-   retried automatically.
+7. Posting needs the operator's click, a native confirmation, and an unchanged
+   head commit, checked again after the confirmation. It is recorded per
+   draft, it never publishes a GitLab draft note this review did not create,
+   and an uncertain post is never retried automatically.
 
 Not provided:
 
@@ -519,7 +640,8 @@ confirmed, or are left to the implementing increment:
   base repository serves a fork's head commit (the source repository is used).
 - **GitLab.** Whether the target project serves a fork's head commit (the
   source project is used); a size limit for raw files; the exact scopes for
-  posting (`api` is assumed).
+  posting (`api` is assumed); which release added `bulk_publish`'s `note`
+  field (not used).
 - **Azure DevOps.** The REST base for a legacy `visualstudio.com` URL; which
   inline-thread fields are required besides `changeTrackingId`; whether a line
   must lie in the diff; Azure DevOps Server rate limiting. Microsoft's PAT page
