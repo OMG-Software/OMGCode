@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde::de::DeserializeOwned;
 
 use super::error::ReviewError;
-use super::model::{DiffRefs, FileStatus};
+use super::model::{DiffRefs, FileStatus, ReportedPaths};
 use crate::review_host::{ReviewHostClient, ReviewRequest, ReviewResponse};
 use crate::turn::CancelToken;
 
@@ -102,6 +102,10 @@ pub struct RawFile {
     pub old_path: Option<String>,
     /// The path after the change; absent for a deleted file.
     pub new_path: Option<String>,
+    /// The path fields exactly as the host sent them, for a host whose posting
+    /// call needs the pair even for an added or a deleted file (GitLab). `None`
+    /// for every other host.
+    pub reported: Option<ReportedPaths>,
 }
 
 /// The changed files the host listed, in its order.

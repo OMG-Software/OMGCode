@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use uuid::Uuid;
 
 use super::adapter::{Commits, Fetched, PullRequestInfo, RawFile, ReviewAdapter, Side};
+use super::bitbucket_cloud::LFS_CODE;
 use super::budget::RecordBudget;
 use super::diff::{DiffRefusal, render_unified_diff};
 use super::error::ReviewError;
@@ -22,7 +23,7 @@ use super::folder::{ReviewFolder, is_collision};
 use super::model::{
     ChangedFile, DiffRecord, MANIFEST_FORMAT, MAX_CHANGED_FILES, MAX_DESCRIPTION_BYTES,
     MAX_FETCH_REQUESTS, MAX_NAME_BYTES, MAX_TITLE_BYTES, MAX_TREE_ENTRIES, MAX_VERSION_BYTES,
-    Manifest, Outcome, TreeRecord, VersionRecord, display_text, recordable_path,
+    Manifest, Outcome, ReportedPaths, TreeRecord, VersionRecord, display_text, recordable_path,
 };
 use super::path::{PathClaims, ReviewPath};
 use crate::session::ReviewHostRef;
@@ -34,6 +35,10 @@ const BINARY_PREFIX: usize = 8 * 1024;
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 /// After this many versions in a row fail, the host is treated as gone.
 const MAX_CONSECUTIVE_FAILURES: u32 = 10;
+/// The code of a request that the client refused before it sent anything. It
+/// says nothing about the host, so it neither counts toward the abort nor
+/// ends a run of failures.
+const LOCAL_REFUSAL_CODE: &str = "review_host_request_refused";
 
 /// Where a fetch is, for the dialog.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -184,6 +189,9 @@ pub fn fetch_review(
         )?;
         for record in [&file.base, &file.head].into_iter().flatten() {
             if record.outcome == Outcome::FetchFailed {
+                if record.code.as_deref() == Some(LOCAL_REFUSAL_CODE) {
+                    continue;
+                }
                 failures += 1;
                 if matches!(
                     record.code.as_deref(),
@@ -247,12 +255,27 @@ fn check(cancel: &CancelToken) -> Result<(), ReviewError> {
     }
 }
 
+/// The longest repository name a review records: the journal's text limit.
+const MAX_REPOSITORY_BYTES: usize = 1_024;
+
+/// Whether `text` could name a repository on some host: a path with at least
+/// one `/`, no control character, no outer space. Each adapter checks the
+/// stricter form of its own host, so this is the bound every host shares; an
+/// Azure DevOps project or a GitLab group may hold spaces or more than two
+/// parts.
+pub(crate) fn plausible_repository(text: &str) -> bool {
+    (1..=MAX_REPOSITORY_BYTES).contains(&text.len())
+        && text.contains('/')
+        && text.trim() == text
+        && !text.chars().any(char::is_control)
+}
+
 fn check_info(info: &PullRequestInfo) -> Result<(), ReviewError> {
-    use super::adapter::{valid_commit, valid_repository};
+    use super::adapter::valid_commit;
     if valid_commit(&info.base_commit)
         && valid_commit(&info.head_commit)
-        && valid_repository(&info.target_repository)
-        && valid_repository(&info.source_repository)
+        && plausible_repository(&info.target_repository)
+        && plausible_repository(&info.source_repository)
     {
         Ok(())
     } else {
@@ -360,6 +383,7 @@ fn fetch_file(
         status,
         old_path,
         new_path,
+        reported,
     } = raw;
     let (base_claims, head_claims) = claims;
     let mut base_bytes = None;
@@ -420,6 +444,14 @@ fn fetch_file(
         status,
         old_path: old_path.and_then(|path| recordable_path(&path)),
         new_path: new_path.and_then(|path| recordable_path(&path)),
+        reported: reported.and_then(|paths| {
+            // A refused path is left out, as for `old_path` and `new_path`.
+            let reported = ReportedPaths {
+                old_path: paths.old_path.and_then(|path| recordable_path(&path)),
+                new_path: paths.new_path.and_then(|path| recordable_path(&path)),
+            };
+            (reported != ReportedPaths::default()).then_some(reported)
+        }),
         base,
         head,
         diff,
@@ -452,6 +484,11 @@ fn fetch_version(
         Err(ReviewError::Cancelled) => return Err(ReviewError::Cancelled),
         Err(ReviewError::RequestBudget) => {
             return Ok(VersionRecord::without(Outcome::BudgetExhausted));
+        }
+        // A Git LFS file is one the host answered correctly and the review does
+        // not read: it is the outcome the contract names, not a failure.
+        Err(ReviewError::Refused(code, _)) if code == LFS_CODE => {
+            return Ok(VersionRecord::without(Outcome::Lfs));
         }
         Err(error) => return Ok(VersionRecord::failed(error.code())),
     };

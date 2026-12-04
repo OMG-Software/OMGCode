@@ -430,6 +430,7 @@ fn raw_file(file: FileJson) -> Result<RawFile, ReviewError> {
         status,
         old_path,
         new_path,
+        reported: None,
     })
 }
 

@@ -11,7 +11,8 @@
 use super::adapter::RawFile;
 use super::fetch::files_line;
 use super::model::{
-    ChangedFile, DiffRecord, MAX_MANIFEST_BYTES, Outcome, VersionRecord, recordable_path,
+    ChangedFile, DiffRecord, MAX_MANIFEST_BYTES, Outcome, ReportedPaths, VersionRecord,
+    recordable_path,
 };
 
 /// Room kept in the manifest for everything but its changed files: the host
@@ -51,6 +52,15 @@ impl RecordBudget {
             status: raw.status,
             old_path: raw.old_path.as_deref().and_then(recordable_path),
             new_path: raw.new_path.as_deref().and_then(recordable_path),
+            reported: raw.reported.as_ref().and_then(|paths| {
+                // The pair the host sent, each kept only if it can be recorded,
+                // as the fetch records it.
+                let reported = ReportedPaths {
+                    old_path: paths.old_path.as_deref().and_then(recordable_path),
+                    new_path: paths.new_path.as_deref().and_then(recordable_path),
+                };
+                (reported != ReportedPaths::default()).then_some(reported)
+            }),
             base: raw.status.has_base().then(worst_version),
             head: raw.status.has_head().then(worst_version),
             diff: Some(DiffRecord {
@@ -134,6 +144,7 @@ mod tests {
             status: FileStatus::Modified,
             old_path: Some(long_path(number)),
             new_path: Some(long_path(number)),
+            reported: None,
         }
     }
 
@@ -150,6 +161,7 @@ mod tests {
             status: FileStatus::Modified,
             old_path: Some(long_path(number)),
             new_path: Some(long_path(number)),
+            reported: None,
             base: Some(version()),
             head: Some(version()),
             diff: None,
@@ -235,6 +247,7 @@ mod tests {
                 status: FileStatus::Modified,
                 old_path: Some(path.clone()),
                 new_path: Some(path.clone()),
+                reported: None,
             };
             if !budget.admits(number, &listing) {
                 break;
@@ -295,6 +308,34 @@ mod tests {
     }
 
     #[test]
+    fn the_host_reported_paths_of_a_record_count_toward_the_room_it_needs() {
+        let plain = raw(1);
+        let mut reported = raw(1);
+        reported.reported = Some(ReportedPaths {
+            old_path: Some(long_path(1)),
+            new_path: Some(long_path(1)),
+        });
+        // The least room, in bytes, at which the file is admitted.
+        let needs = |listing: &RawFile| {
+            (0..8_192)
+                .find(|room| {
+                    RecordBudget {
+                        manifest: MANIFEST_FILES_BUDGET - room,
+                        files_text: 0,
+                    }
+                    .admits(1, listing)
+                })
+                .expect("a room that admits the file")
+        };
+        assert!(
+            needs(&reported) >= needs(&plain) + 2 * MAX_RECORDED_PATH_BYTES,
+            "{} against {}",
+            needs(&reported),
+            needs(&plain)
+        );
+    }
+
+    #[test]
     fn short_records_are_all_admitted_and_keep_their_notes() {
         let mut budget = RecordBudget::default();
         for number in 1..=1_000 {
@@ -302,6 +343,7 @@ mod tests {
                 status: FileStatus::Modified,
                 old_path: Some(format!("src/{number}.rs")),
                 new_path: Some(format!("src/{number}.rs")),
+                reported: None,
             };
             assert!(budget.admits(number, &listing), "{number}");
             let mut file = ChangedFile {
@@ -309,6 +351,7 @@ mod tests {
                 status: FileStatus::Modified,
                 old_path: listing.old_path.clone(),
                 new_path: listing.new_path.clone(),
+                reported: None,
                 base: Some(VersionRecord::with_note(Outcome::Link, "target")),
                 head: Some(VersionRecord::with_note(Outcome::Link, "target")),
                 diff: None,

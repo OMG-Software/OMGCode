@@ -387,6 +387,41 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.93.0 implements increment 4b of the pull request review contract,
+  the GitLab, Azure DevOps, and Bitbucket fetch adapters (ADR-0145). Every host
+  kind now has an adapter. **No adapter has run against a real host**: each was
+  written from the host's documentation and runs against loopback fixtures
+  only, and nothing here posts to a host.
+  - GitLab and GitLab self-managed read a merge request, its `diffs`, the head
+    tree, and raw files, with the base and head from `diff_refs` (all three are
+    recorded for posting). Azure DevOps Services and Server read the pull
+    request, its latest iteration and that iteration's changes, the head tree,
+    and items, with the base from `commonRefCommit`. Bitbucket Cloud reads the
+    pull request, the merge base, `diffstat`, the head tree, and each file with
+    its `format=meta`; Bitbucket Data Center reads the pull request, the merge
+    base, `changes`, the head tree, and raw files.
+  - An adapter never requests a URL that a response names. A page token or
+    number is read from a link and the request is built from the adapter's own
+    segments; a link to another host leads to no request, and a repeated token
+    ends the list.
+  - Two refusals are new: `review_host_merge_base_unavailable` (Bitbucket Data
+    Center before 8.16.0, or no common ancestor; there is no fallback to the
+    target branch's tip) and `review_host_lfs_unsupported` (a Git LFS file on
+    Bitbucket Cloud, recorded as the outcome `lfs`).
+  - Fixed after an audit of the adapters: a Git LFS file on Bitbucket Cloud is
+    the outcome `lfs`, not `fetch_failed`, so ten of them in a row no longer end
+    the fetch; a request that the client itself refused counts neither toward
+    those ten nor as a success that resets the count; a file 30 components deep
+    is requested on Bitbucket Cloud (the client allows 48 segments, after the
+    fix to 4a below). Limits the audit found and this change does not fix are in
+    `docs/reviews.md`.
+  - A repository name is checked by one rule every host shares, so a GitLab
+    group path, an Azure DevOps name with a space, and a Bitbucket Data Center
+    personal repository are admitted.
+  - Not built: GitLab's pacing of raw-file requests, a telling of links and
+    submodules apart in an on-demand fetch for GitLab, Azure DevOps and Data
+    Center, and any use of a limit header that a `200` carries. The contract's
+    list of unverified facts gains each adapter's assumptions.
 - Version 0.92.0 implements increment 4a of the pull request review contract,
   review folders and review sessions for GitHub and GitHub Enterprise Server
   (ADR-0144). No adapter has run against a real host: the GitHub adapter is

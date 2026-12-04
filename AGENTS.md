@@ -124,13 +124,13 @@ model addressed a granted folder, and no native dialog was observed
 No other model network tool and no MCP tool exists. The operator can record
 review hosts, each with one token in protected OS storage, through the trusted
 CLI `review-host` commands or the `settings` window (ADR-0143). **New Review**
-has core, never the model, fetch one GitHub or GitHub Enterprise Server PR into
-an isolated review folder and opens a review session: read and list tools,
+has core, never the model, fetch one PR from a GitHub, GitLab, Azure DevOps, or
+Bitbucket host into an isolated review folder and opens a review session: read and list tools,
 file writes under `scratch/` only, `review_fetch_file`, and
 `review_draft_comment`, with no command, web, Git, or `AGENTS.md`, and nothing
-runs once the review is closed. The other adapters, a drafts view, and posting
-do not exist, and no real host was contacted
-([reviews](docs/reviews.md), ADR-0144). A read-only
+runs once the review is closed. A drafts view and posting do not exist, and no
+adapter ran against a real host
+([reviews](docs/reviews.md), ADR-0144, ADR-0145). A read-only
 `workspace_git_read` tool (`status`, `diff`, `log`, `show`, `branches`) runs in
 the hidden `omgcode git-worker`, never in the desktop process, in the
 workspace sandbox: no network, tree limits, a 30-second deadline, and the

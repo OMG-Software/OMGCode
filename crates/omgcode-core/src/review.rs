@@ -10,6 +10,9 @@
 
 pub mod adapter;
 pub mod adapters;
+pub mod azure_devops;
+pub mod bitbucket_cloud;
+pub mod bitbucket_data_center;
 pub mod budget;
 pub mod context;
 pub mod diff;
@@ -17,6 +20,7 @@ pub mod error;
 pub mod fetch;
 pub mod folder;
 pub mod github;
+pub mod gitlab;
 pub mod model;
 pub mod path;
 pub mod start;
@@ -25,9 +29,17 @@ pub mod tools;
 pub mod url;
 
 #[cfg(test)]
+mod azure_devops_tests;
+#[cfg(test)]
+mod bitbucket_cloud_tests;
+#[cfg(test)]
+mod bitbucket_data_center_tests;
+#[cfg(test)]
 mod fetch_tests;
 #[cfg(test)]
 mod github_tests;
+#[cfg(test)]
+mod gitlab_tests;
 #[cfg(test)]
 pub(crate) mod start_tests;
 #[cfg(test)]

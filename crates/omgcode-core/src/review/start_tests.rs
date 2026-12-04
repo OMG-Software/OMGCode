@@ -317,18 +317,27 @@ fn the_operator_reads_an_open_reviews_summary_and_a_closed_one_gives_none() {
 }
 
 #[test]
-fn a_kind_without_an_adapter_is_refused_before_a_folder_or_a_request() {
-    let fixture = fixture(ReviewHostKind::GitLab, |_| Answer::status(404));
-    let error = start(
-        &fixture,
-        "https://gitlab.com/g/p/-/merge_requests/3",
-        &CancelToken::new(),
-        |_| Ok(()),
-    )
-    .expect_err("refused");
-    assert_eq!(error.code(), "review_host_kind_unsupported");
-    assert!(entries(&root(&fixture)).is_empty());
-    assert!(fixture.host.targets().is_empty());
+fn every_host_kind_has_an_adapter_so_a_start_asks_its_host_and_leaves_nothing_on_a_failure() {
+    for (kind, address) in [
+        (
+            ReviewHostKind::BitbucketCloud,
+            "https://bitbucket.org/w/r/pull-requests/3",
+        ),
+        (
+            ReviewHostKind::GitLab,
+            "https://gitlab.com/g/p/-/merge_requests/3",
+        ),
+    ] {
+        let fixture = fixture(kind, |_| Answer::status(404));
+        let error = start(&fixture, address, &CancelToken::new(), |_| Ok(()))
+            .expect_err("the host answers 404 to everything");
+        assert_eq!(error.code(), "review_host_not_found", "{kind:?}");
+        assert!(entries(&root(&fixture)).is_empty(), "{kind:?}");
+        assert!(
+            !fixture.host.targets().is_empty(),
+            "{kind:?}: a request was sent"
+        );
+    }
 }
 
 #[test]
