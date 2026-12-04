@@ -1,0 +1,75 @@
+//! Which adapter serves which host kind. Only GitHub and GitHub Enterprise
+//! Server have one in this build; the other kinds are recorded but refuse a
+//! review with `review_host_kind_unsupported`.
+
+use super::adapter::{HostHttp, ReviewAdapter};
+use super::error::ReviewError;
+use super::github::{GitHubAdapter, Lookup};
+use super::url::PullRequestRef;
+use crate::review_host::ReviewHostKind;
+
+/// The stable code for a kind without an adapter.
+pub const UNSUPPORTED_CODE: &str = "review_host_kind_unsupported";
+const UNSUPPORTED_TEXT: &str = "no adapter reads pull requests from this kind of host yet";
+
+/// An adapter for the pull request an address named.
+///
+/// # Errors
+///
+/// [`ReviewError::Refused`] with [`UNSUPPORTED_CODE`] when the kind has no
+/// adapter, or when the address names a pull request of another kind.
+pub fn adapter_for<'a>(
+    kind: ReviewHostKind,
+    http: HostHttp<'a>,
+    pull_request: &PullRequestRef,
+    lookup: Lookup,
+) -> Result<Box<dyn ReviewAdapter + 'a>, ReviewError> {
+    match (kind, pull_request) {
+        (
+            ReviewHostKind::GitHub | ReviewHostKind::GitHubEnterprise,
+            PullRequestRef::GitHub {
+                owner,
+                repo,
+                number,
+            },
+        ) => Ok(Box::new(GitHubAdapter::new(http, owner, repo, *number, lookup))),
+        _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),
+    }
+}
+
+/// The number a pull request is known by.
+pub const fn pull_request_number(pull_request: &PullRequestRef) -> u64 {
+    match pull_request {
+        PullRequestRef::GitHub { number, .. } => *number,
+        PullRequestRef::GitLab { iid, .. } => *iid,
+        PullRequestRef::AzureDevOps { id, .. }
+        | PullRequestRef::BitbucketCloud { id, .. }
+        | PullRequestRef::BitbucketDataCenter { id, .. } => *id,
+    }
+}
+
+/// The pull request a manifest records, for the kinds with an adapter.
+///
+/// # Errors
+///
+/// [`ReviewError::Refused`] with [`UNSUPPORTED_CODE`] for another kind, and
+/// [`ReviewError::Malformed`] for a repository name that is not `owner/name`.
+pub fn pull_request_of(
+    kind: ReviewHostKind,
+    target_repository: &str,
+    number: u64,
+) -> Result<PullRequestRef, ReviewError> {
+    match kind {
+        ReviewHostKind::GitHub | ReviewHostKind::GitHubEnterprise => {
+            let (owner, repo) = target_repository
+                .split_once('/')
+                .ok_or(ReviewError::Malformed)?;
+            Ok(PullRequestRef::GitHub {
+                owner: owner.to_owned(),
+                repo: repo.to_owned(),
+                number,
+            })
+        }
+        _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),
+    }
+}

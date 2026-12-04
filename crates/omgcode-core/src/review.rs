@@ -9,6 +9,8 @@
 //! holds the token and the address policy.
 
 pub mod adapter;
+pub mod adapters;
+pub mod context;
 pub mod diff;
 pub mod error;
 pub mod fetch;
@@ -16,6 +18,7 @@ pub mod folder;
 pub mod github;
 pub mod model;
 pub mod path;
+pub mod tools;
 pub mod url;
 
 #[cfg(test)]
@@ -24,3 +27,5 @@ pub(crate) mod test_host;
 mod github_tests;
 #[cfg(test)]
 mod fetch_tests;
+#[cfg(test)]
+mod tools_tests;
