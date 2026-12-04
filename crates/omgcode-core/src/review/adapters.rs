@@ -3,6 +3,7 @@
 //! review with `review_host_kind_unsupported`.
 
 use super::adapter::{HostHttp, ReviewAdapter};
+use super::azure_devops::{self, AzureDevOpsAdapter};
 use super::error::ReviewError;
 use super::github::{GitHubAdapter, Lookup};
 use super::url::PullRequestRef;
@@ -22,6 +23,10 @@ pub fn supports(kind: ReviewHostKind, pull_request: &PullRequestRef) -> Result<(
         (
             ReviewHostKind::GitHub | ReviewHostKind::GitHubEnterprise,
             PullRequestRef::GitHub { .. },
+        ) => Ok(()),
+        (
+            ReviewHostKind::AzureDevOps | ReviewHostKind::AzureDevOpsServer,
+            PullRequestRef::AzureDevOps { .. },
         ) => Ok(()),
         _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),
     }
@@ -49,6 +54,16 @@ pub fn adapter_for<'a>(
             },
         ) => Ok(Box::new(GitHubAdapter::new(
             http, owner, repo, *number, lookup,
+        ))),
+        (
+            ReviewHostKind::AzureDevOps | ReviewHostKind::AzureDevOpsServer,
+            PullRequestRef::AzureDevOps {
+                project,
+                repository,
+                id,
+            },
+        ) => Ok(Box::new(AzureDevOpsAdapter::new(
+            http, project, repository, *id,
         ))),
         _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),
     }
@@ -85,6 +100,19 @@ pub fn pull_request_of(
                 owner: owner.to_owned(),
                 repo: repo.to_owned(),
                 number,
+            })
+        }
+        ReviewHostKind::AzureDevOps | ReviewHostKind::AzureDevOpsServer => {
+            if !azure_devops::valid_repository(target_repository) {
+                return Err(ReviewError::Malformed);
+            }
+            let (project, repository) = target_repository
+                .split_once('/')
+                .ok_or(ReviewError::Malformed)?;
+            Ok(PullRequestRef::AzureDevOps {
+                project: project.to_owned(),
+                repository: repository.to_owned(),
+                id: number,
             })
         }
         _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),

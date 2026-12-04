@@ -10,6 +10,7 @@
 
 pub mod adapter;
 pub mod adapters;
+pub mod azure_devops;
 pub mod context;
 pub mod diff;
 pub mod error;
@@ -22,6 +23,8 @@ pub mod start;
 pub mod tools;
 pub mod url;
 
+#[cfg(test)]
+mod azure_devops_tests;
 #[cfg(test)]
 mod fetch_tests;
 #[cfg(test)]
