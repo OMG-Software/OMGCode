@@ -12,6 +12,21 @@ use crate::review_host::ReviewHostKind;
 pub const UNSUPPORTED_CODE: &str = "review_host_kind_unsupported";
 const UNSUPPORTED_TEXT: &str = "no adapter reads pull requests from this kind of host yet";
 
+/// Whether the kind has an adapter for the address's form. Sends nothing.
+///
+/// # Errors
+///
+/// [`ReviewError::Refused`] with [`UNSUPPORTED_CODE`] when it has none.
+pub fn supports(kind: ReviewHostKind, pull_request: &PullRequestRef) -> Result<(), ReviewError> {
+    match (kind, pull_request) {
+        (
+            ReviewHostKind::GitHub | ReviewHostKind::GitHubEnterprise,
+            PullRequestRef::GitHub { .. },
+        ) => Ok(()),
+        _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),
+    }
+}
+
 /// An adapter for the pull request an address named.
 ///
 /// # Errors

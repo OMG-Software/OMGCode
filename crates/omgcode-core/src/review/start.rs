@@ -1,0 +1,438 @@
+//! Starting a review: read the address, fetch the pull request into a new
+//! review folder, record the review workspace, and create its session.
+//!
+//! The order keeps every step undoable. The settings lock is held only to read
+//! the host list, to record the review workspace, and to bind the skill, never
+//! across a request. The folder is created first and deleted again on any
+//! failure or cancel, so nothing is recorded for a review that did not start.
+//! A crash between the folder and its record leaves an unrecorded folder,
+//! which the next start sweeps once it is a day old (a fetch is stopped long
+//! before that).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+use uuid::Uuid;
+
+use super::adapter::HostHttp;
+use super::adapters::{adapter_for, pull_request_number};
+use super::context::build_context;
+use super::error::ReviewError;
+use super::fetch::{FetchProgress, fetch_review};
+use super::folder::{ReviewFolder, delete_folder};
+use super::github::Lookup;
+use super::model::{MAX_FETCH_REQUESTS, display_text};
+use super::tools::ledger_path;
+use super::url::{UrlHost, parse_pull_request_url};
+use crate::control::{
+    ControlError, ControlStore, CredentialStore, LoadedReviewHost, ReviewCloseReason,
+    ReviewHostUseError,
+};
+use crate::policy::WorkspaceId;
+use crate::review_host::{ReviewHostClient, ReviewHostError};
+use crate::session::{ReviewStarted, SessionError, SessionJournal};
+use crate::skills::SkillName;
+use crate::turn::CancelToken;
+
+/// How old an unrecorded review folder must be before a start deletes it.
+const ORPHAN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+/// The most entries of the reviews folder one sweep looks at.
+const MAX_SWEPT_ENTRIES: usize = 4_096;
+
+/// What the operator asked for.
+pub struct StartRequest<'a> {
+    /// The application data root.
+    pub data_directory: &'a Path,
+    /// The pull request address as typed.
+    pub address: &'a str,
+    /// The registered review skill the session binds.
+    pub skill: &'a SkillName,
+}
+
+/// A review that started.
+#[derive(Debug)]
+pub struct StartedReview {
+    /// The review's identifier, which is also its workspace and folder name.
+    pub review_id: Uuid,
+    /// The session that was created for it.
+    pub session_id: Uuid,
+    /// Whether more than 1,000 files changed.
+    pub partial: bool,
+    /// Changed files without stored content, by outcome.
+    pub incomplete: BTreeMap<String, u32>,
+}
+
+/// Start a review.
+///
+/// `prepare` runs with the new session's identifier before its journal is
+/// visible, as for an ordinary desktop session, so a provider choice that
+/// fails leaves no session. `progress` and `cancel` belong to the caller, which
+/// polls the first and may trip the second.
+///
+/// # Errors
+///
+/// A [`ReviewError`] with a stable code, or the error `prepare` returned. On
+/// any error the review folder is gone and nothing is recorded.
+pub fn start_review<E: From<ReviewError>>(
+    request: &StartRequest<'_>,
+    progress: &FetchProgress,
+    cancel: &CancelToken,
+    prepare: impl FnOnce(Uuid) -> Result<(), E>,
+) -> Result<StartedReview, E> {
+    start_with(
+        request,
+        progress,
+        cancel,
+        prepare,
+        &LoadedReviewHost::client,
+    )
+}
+
+/// How a loaded host becomes a client. Tests give a loopback one.
+type MakeClient<'a> = &'a dyn Fn(&LoadedReviewHost) -> Result<ReviewHostClient, ReviewHostError>;
+
+/// [`start_review`] with the client built by `make_client`.
+pub(crate) fn start_with<E: From<ReviewError>>(
+    request: &StartRequest<'_>,
+    progress: &FetchProgress,
+    cancel: &CancelToken,
+    prepare: impl FnOnce(Uuid) -> Result<(), E>,
+    make_client: MakeClient<'_>,
+) -> Result<StartedReview, E> {
+    let data_directory = request.data_directory;
+    let plan = plan(request, make_client)?;
+    sweep_orphans(data_directory);
+    cancelled(cancel)?;
+
+    let (mut folder, folder_path) = ReviewFolder::create(&plan.root, *plan.id.as_uuid())?;
+    let outcome = fetch_and_record(request, &plan, &mut folder, progress, cancel, prepare);
+    drop(folder);
+    match outcome {
+        Ok(started) => Ok(started),
+        Err((error, recorded)) => {
+            if recorded
+                && let Ok(Some(mut store)) = ControlStore::open_existing_waiting(data_directory)
+            {
+                let _ = store.close_review_workspace(plan.id, ReviewCloseReason::Removed);
+            }
+            delete_folder(&folder_path);
+            let _ = std::fs::remove_file(ledger_path(&plan.root, *plan.id.as_uuid()));
+            Err(error)
+        }
+    }
+}
+
+/// What the first look at the settings decided.
+struct Plan {
+    id: WorkspaceId,
+    root: std::path::PathBuf,
+    host_id: Uuid,
+    host_name: String,
+    kind: crate::review_host::ReviewHostKind,
+    rest_origin: String,
+    pull_request: super::url::PullRequestRef,
+    client: crate::review_host::ReviewHostClient,
+}
+
+fn plan(request: &StartRequest<'_>, make_client: MakeClient<'_>) -> Result<Plan, ReviewError> {
+    let store = ControlStore::open_existing_waiting(request.data_directory)
+        .map_err(control_refusal)?
+        .ok_or(ReviewError::Refused(
+            "settings_unavailable",
+            "the settings store cannot be used",
+        ))?;
+    let hosts: Vec<UrlHost<'_>> = store
+        .review_hosts()
+        .iter()
+        .map(|status| UrlHost {
+            id: status.id(),
+            name: status.name(),
+            kind: status.kind(),
+            endpoint: status.endpoint(),
+        })
+        .collect();
+    let parsed = parse_pull_request_url(request.address, &hosts).map_err(|refusal| {
+        ReviewError::Refused(
+            match refusal {
+                super::url::UrlRefusal::Unrecognised => "review_address_unrecognised",
+                super::url::UrlRefusal::Ambiguous => "review_address_ambiguous",
+            },
+            refusal.reason(),
+        )
+    })?;
+    let status = store
+        .review_hosts()
+        .iter()
+        .find(|status| status.id() == parsed.host_id)
+        .ok_or(ReviewError::Refused(
+            "review_host_unknown",
+            "the review host is not recorded",
+        ))?;
+    let (kind, host_name, rest_origin) = (
+        status.kind(),
+        status.name().to_owned(),
+        status.rest_origin().to_owned(),
+    );
+    // A kind without an adapter is refused before anything is created.
+    check_adapter(kind, &parsed.pull_request)?;
+    store
+        .check_review_may_start(parsed.host_id)
+        .map_err(control_refusal)?;
+    // Failing early here saves a long fetch for a skill that cannot bind.
+    store
+        .review_skill_binding(request.skill)
+        .map_err(|error| ReviewError::Refused(error.code(), "the review skill cannot be bound"))?;
+    let credentials = CredentialStore::open(request.data_directory).map_err(|_| {
+        ReviewError::Refused(
+            "review_host_unavailable",
+            "the host's token cannot be read; nothing was sent",
+        )
+    })?;
+    let loaded = store
+        .load_review_host(&credentials, parsed.host_id, &rest_origin)
+        .map_err(host_use_refusal)?;
+    let client = make_client(&loaded)?;
+    let root = store.review_folder_root().map_err(control_refusal)?;
+    // The lock is released before any request.
+    drop(store);
+    Ok(Plan {
+        id: WorkspaceId::fresh(),
+        root,
+        host_id: parsed.host_id,
+        host_name,
+        kind,
+        rest_origin,
+        pull_request: parsed.pull_request,
+        client,
+    })
+}
+
+fn check_adapter(
+    kind: crate::review_host::ReviewHostKind,
+    pull_request: &super::url::PullRequestRef,
+) -> Result<(), ReviewError> {
+    super::adapters::supports(kind, pull_request)
+}
+
+type Failure<E> = (E, bool);
+
+fn fetch_and_record<E: From<ReviewError>>(
+    request: &StartRequest<'_>,
+    plan: &Plan,
+    folder: &mut ReviewFolder,
+    progress: &FetchProgress,
+    cancel: &CancelToken,
+    prepare: impl FnOnce(Uuid) -> Result<(), E>,
+) -> Result<StartedReview, Failure<E>> {
+    let fail = |error: ReviewError| (E::from(error), false);
+    let http = HostHttp::new(&plan.client, cancel, MAX_FETCH_REQUESTS);
+    let mut adapter =
+        adapter_for(plan.kind, http, &plan.pull_request, Lookup::Tree).map_err(fail)?;
+    let output = fetch_review(
+        adapter.as_mut(),
+        folder,
+        super::model::host_ref(plan.host_id, &plan.host_name, plan.kind, &plan.rest_origin),
+        *plan.id.as_uuid(),
+        pull_request_number(&plan.pull_request),
+        progress,
+        cancel,
+    )
+    .map_err(fail)?;
+    drop(adapter);
+    cancelled(cancel).map_err(fail)?;
+
+    let manifest = &output.manifest;
+    let built = build_context(manifest, &output.description);
+    let incomplete = manifest.incomplete_counts();
+    let started = ReviewStarted {
+        review_id: *plan.id.as_uuid(),
+        host: manifest.host.clone(),
+        target_repository: manifest.target_repository.clone(),
+        source_repository: manifest.source_repository.clone(),
+        pull_request: manifest.pull_request,
+        base_commit: manifest.base_commit.clone(),
+        head_commit: manifest.head_commit.clone(),
+        changed_files: u32::try_from(manifest.files.len()).unwrap_or(u32::MAX),
+        total_files: manifest.total_files,
+        partial: manifest.partial,
+        incomplete: incomplete.clone(),
+        manifest_sha256: output.manifest_sha256.clone(),
+    };
+    // The session title is the repository and number. The pull request's own
+    // title is shown as inert text and never used here.
+    let title = format!(
+        "{}#{}",
+        display_text(&manifest.target_repository, 200),
+        manifest.pull_request
+    );
+
+    // Record the review workspace and bind the skill under one lock, so the
+    // host and the skill are checked at the moment the review exists.
+    let mut store = ControlStore::open_existing_waiting(request.data_directory)
+        .map_err(control_refusal)
+        .and_then(|store| {
+            store.ok_or(ReviewError::Refused(
+                "settings_unavailable",
+                "the settings store cannot be used",
+            ))
+        })
+        .map_err(fail)?;
+    let credentials = CredentialStore::open(request.data_directory).map_err(|_| {
+        fail(ReviewError::Refused(
+            "review_host_unavailable",
+            "the host's token cannot be read; nothing was sent",
+        ))
+    })?;
+    store
+        .load_review_host(&credentials, plan.host_id, &plan.rest_origin)
+        .map(drop)
+        .map_err(host_use_refusal)
+        .map_err(fail)?;
+    let binding = store
+        .review_skill_binding(request.skill)
+        .map_err(|error| ReviewError::Refused(error.code(), "the review skill cannot be bound"))
+        .map_err(fail)?;
+    store
+        .create_review_workspace(plan.id, plan.host_id)
+        .map_err(control_refusal)
+        .map_err(fail)?;
+    // From here the review is recorded: a failure closes it.
+    let recorded = |error: ReviewError| (E::from(error), true);
+    let folder_path = store
+        .review_folder_path(plan.id)
+        .map_err(control_refusal)
+        .map_err(recorded)?;
+    drop(store);
+
+    let session_failure = |_: SessionError| {
+        ReviewError::Refused(
+            "review_session_failed",
+            "the review's session could not be created",
+        )
+    };
+    let mut journal = match SessionJournal::create_with_review_skill_and_prepare::<CreateFailure<E>>(
+        request.data_directory,
+        &folder_path,
+        &title,
+        plan.id,
+        binding,
+        |session_id| prepare(session_id).map_err(CreateFailure::Prepare),
+    ) {
+        Ok(journal) => journal,
+        Err(CreateFailure::Prepare(error)) => return Err((error, true)),
+        Err(CreateFailure::Session(error)) => return Err(recorded(session_failure(error))),
+    };
+    let session_id = journal.snapshot().session_id;
+    let recorded_started = journal
+        .record_review_started(started)
+        .and_then(|()| journal.record_review_context(&built.text, built.complete));
+    if let Err(error) = recorded_started {
+        // The journal exists but is not a usable review: it stays as a
+        // closed session the operator can remove, and the review closes.
+        let _ = journal.record_review_closed(ReviewCloseReason::Removed, true);
+        return Err(recorded(session_failure(error)));
+    }
+    drop(journal);
+    Ok(StartedReview {
+        review_id: *plan.id.as_uuid(),
+        session_id,
+        partial: manifest.partial,
+        incomplete,
+    })
+}
+
+/// The ways session creation can fail: its own, or the caller's `prepare`.
+enum CreateFailure<E> {
+    Session(SessionError),
+    Prepare(E),
+}
+
+impl<E> From<SessionError> for CreateFailure<E> {
+    fn from(error: SessionError) -> Self {
+        Self::Session(error)
+    }
+}
+
+fn cancelled(cancel: &CancelToken) -> Result<(), ReviewError> {
+    if cancel.is_cancelled() {
+        Err(ReviewError::Cancelled)
+    } else {
+        Ok(())
+    }
+}
+
+/// Map a settings failure to a fixed refusal.
+pub(crate) fn control_refusal(error: ControlError) -> ReviewError {
+    match error {
+        ControlError::UnknownReviewHost => {
+            ReviewError::Refused("review_host_unknown", "the review host is not recorded")
+        }
+        ControlError::ReviewRefused(text) => ReviewError::Refused("review_refused", text),
+        ControlError::LimitReached => ReviewError::Refused(
+            "review_limit_reached",
+            "the settings journal has no room for another review",
+        ),
+        ControlError::ReviewClosed => ReviewError::Refused("review_closed", "the review is closed"),
+        _ => ReviewError::Refused("settings_unavailable", "the settings store cannot be used"),
+    }
+}
+
+/// Map a failed host load to a fixed refusal.
+pub(crate) fn host_use_refusal(error: ReviewHostUseError) -> ReviewError {
+    match error {
+        ReviewHostUseError::Changed => ReviewError::Refused(
+            "review_host_changed",
+            "the review host was removed or changed; nothing was sent",
+        ),
+        other => ReviewError::Refused(
+            other.code(),
+            "the host's token cannot be read; nothing was sent",
+        ),
+    }
+}
+
+/// Delete review folders no record names once they are a day old, and the
+/// ledgers of reviews no record names. Best effort: a failure leaves the
+/// folder for the next start.
+fn sweep_orphans(data_directory: &Path) {
+    let Ok(Some(store)) = ControlStore::open_existing_waiting(data_directory) else {
+        return;
+    };
+    let Ok(root) = store.review_folder_root() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten().take(MAX_SWEPT_ENTRIES) {
+        let name = entry.file_name();
+        let Some(text) = name.to_str() else {
+            continue;
+        };
+        let stem = text.strip_suffix(".ledger").unwrap_or(text);
+        let Ok(id) = Uuid::parse_str(stem) else {
+            continue;
+        };
+        if store.review_workspace_for(id).is_some() {
+            continue;
+        }
+        let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        let old = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= ORPHAN_AGE);
+        if !old {
+            continue;
+        }
+        if metadata.is_dir() && stem == text {
+            delete_folder(&entry.path());
+        } else if metadata.is_file() && stem != text {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}

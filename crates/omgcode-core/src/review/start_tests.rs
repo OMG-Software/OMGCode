@@ -1,0 +1,375 @@
+//! Starting a review against a loopback GitHub, the real settings journal, the
+//! real native credential store, and a real review skill: what is recorded,
+//! what is left behind on a failure, and that the token goes nowhere it should
+//! not. On Linux these need an unlocked Secret Service default collection.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::error::ReviewError;
+use super::fetch::FetchProgress;
+use super::github_tests::{pull_json, sha, tree_json};
+use super::start::{StartRequest, StartedReview, start_with};
+use super::test_host::{Answer, TOKEN, TestHost};
+use crate::control::{
+    ControlStore, CredentialId, CredentialStore, NewReviewHost, ReviewCloseReason, Secret,
+    SkillScope, SkillSetting,
+};
+use crate::policy::WorkspaceId;
+use crate::review_host::ReviewHostKind;
+use crate::skills::{SkillName, SkillPurpose};
+use crate::test_support::private_data_root;
+use crate::turn::CancelToken;
+
+pub(crate) struct Fixture {
+    pub(crate) data: PathBuf,
+    credentials: CredentialStore,
+    credential: Option<CredentialId>,
+    skill: SkillName,
+    kind: ReviewHostKind,
+    pub(crate) host: TestHost,
+    _directory: tempfile::TempDir,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if let Some(id) = self.credential.take() {
+            let _ = self.credentials.delete(&id);
+        }
+    }
+}
+
+fn routes() -> HashMap<String, Answer> {
+    let mut table = HashMap::new();
+    table.insert(
+        "/repos/o/r/pulls/7".to_owned(),
+        Answer::json(&pull_json(1, 2, json!({"full_name": "o/r"}), 2)),
+    );
+    table.insert(
+        format!("/repos/o/r/compare/{}...{}?per_page=1", sha(1), sha(2)),
+        Answer::json(&json!({"merge_base_commit": {"sha": sha(9)}})),
+    );
+    table.insert(
+        "/repos/o/r/pulls/7/files?per_page=100&page=1".to_owned(),
+        Answer::json(&Value::Array(vec![
+            json!({"filename": "src/lib.rs", "status": "modified"}),
+            json!({"filename": "new.txt", "status": "added"}),
+        ])),
+    );
+    table.insert(
+        format!("/repos/o/r/git/trees/{}?recursive=1", sha(9)),
+        Answer::json(&tree_json(
+            &[("src/lib.rs", "100644", "blob", 0x11, Some(4))],
+            false,
+        )),
+    );
+    table.insert(
+        format!("/repos/o/r/git/trees/{}?recursive=1", sha(2)),
+        Answer::json(&tree_json(
+            &[
+                ("src/lib.rs", "100644", "blob", 0x12, Some(4)),
+                ("new.txt", "100644", "blob", 0x13, Some(4)),
+            ],
+            false,
+        )),
+    );
+    for (object, bytes) in [
+        (0x11_u8, &b"a\nb\n"[..]),
+        (0x12, b"a\nc\n"),
+        (0x13, b"new\n"),
+    ] {
+        table.insert(
+            format!("/repos/o/r/git/blobs/{}", sha(object)),
+            Answer::bytes(bytes),
+        );
+    }
+    table
+}
+
+fn fixture(kind: ReviewHostKind, answer: impl Fn(&str) -> Answer + Send + 'static) -> Fixture {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let data = directory.path().join("data");
+    private_data_root(&data);
+    let credentials = CredentialStore::open(&data).expect("credential store");
+    let mut store = ControlStore::open(&data).expect("control store");
+    let revision = store.revision();
+    let added = store
+        .add_review_host(
+            &credentials,
+            &NewReviewHost {
+                name: "work",
+                kind,
+                base_url: None,
+                organization: None,
+            },
+            &Secret::new(TOKEN.as_bytes().to_vec()).expect("secret"),
+            revision,
+        )
+        .expect("host");
+    let credential = Some(added.binding.id().clone());
+
+    let source = directory.path().join("skill-source").join("pr-review");
+    fs::create_dir_all(&source).expect("source");
+    fs::write(
+        source.join("SKILL.md"),
+        "---\nname: pr-review\ndescription: Reviews a change.\n---\nReview it.\n",
+    )
+    .expect("SKILL.md");
+    let revision = store.revision();
+    store
+        .import_skill(&source, SkillPurpose::Review, revision)
+        .expect("import");
+    let skill = SkillName::new("pr-review").expect("name");
+    let revision = store.revision();
+    store
+        .set_skill_enablement(
+            &skill,
+            SkillScope::Application,
+            SkillSetting::Enabled,
+            revision,
+        )
+        .expect("enable");
+    drop(store);
+    Fixture {
+        data,
+        credentials,
+        credential,
+        skill,
+        kind,
+        host: TestHost::start(answer),
+        _directory: directory,
+    }
+}
+
+pub(crate) fn github_fixture() -> Fixture {
+    let table = routes();
+    fixture(ReviewHostKind::GitHub, move |target| {
+        table
+            .get(target)
+            .cloned()
+            .unwrap_or_else(|| Answer::status(404))
+    })
+}
+
+pub(crate) fn start(
+    fixture: &Fixture,
+    address: &str,
+    cancel: &CancelToken,
+    prepare: impl FnOnce(Uuid) -> Result<(), ReviewError>,
+) -> Result<StartedReview, ReviewError> {
+    let request = StartRequest {
+        data_directory: &fixture.data,
+        address,
+        skill: &fixture.skill,
+    };
+    start_with(
+        &request,
+        &FetchProgress::default(),
+        cancel,
+        prepare,
+        &|_| Ok(fixture.host.client(fixture.kind)),
+    )
+}
+
+fn root(fixture: &Fixture) -> PathBuf {
+    fixture.data.join("reviews-v1")
+}
+
+fn entries(path: &Path) -> Vec<String> {
+    fs::read_dir(path).map_or_else(
+        |_| Vec::new(),
+        |entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        },
+    )
+}
+
+/// Every `.jsonl` file under `path`.
+pub(crate) fn journals(path: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "jsonl")
+            {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+fn review_of(fixture: &Fixture, id: Uuid) -> Option<(bool, Option<ReviewCloseReason>)> {
+    let store = ControlStore::open(&fixture.data).expect("control store");
+    let id = WorkspaceId::from_uuid(id).ok()?;
+    store
+        .review_workspace(id)
+        .map(|review| (review.is_active(), review.closed()))
+}
+
+pub(crate) const ADDRESS: &str = "https://github.com/o/r/pull/7";
+
+#[test]
+fn a_started_review_has_a_folder_a_record_and_a_session_with_its_context() {
+    let fixture = github_fixture();
+    let mut prepared = None;
+    let started = start(&fixture, ADDRESS, &CancelToken::new(), |session_id| {
+        prepared = Some(session_id);
+        Ok(())
+    })
+    .expect("started");
+    assert_eq!(prepared, Some(started.session_id));
+    assert!(!started.partial);
+    assert_eq!(review_of(&fixture, started.review_id), Some((true, None)));
+
+    let folder = root(&fixture).join(started.review_id.to_string());
+    for file in [
+        "review.json",
+        "pr/description.md",
+        "pr/files.txt",
+        "pr/tree.txt",
+        "pr/head/src/lib.rs",
+        "pr/base/src/lib.rs",
+        "pr/diff/0001.diff",
+    ] {
+        assert!(folder.join(file).is_file(), "{file} is stored");
+    }
+    assert!(folder.join("scratch").is_dir());
+
+    let sessions = journals(&fixture.data.join("sessions"));
+    assert_eq!(sessions.len(), 1);
+    let journal = fs::read_to_string(&sessions[0]).expect("journal");
+    assert!(journal.contains("\"review.started\""));
+    assert!(journal.contains("\"review.context\""));
+    assert!(journal.contains("Untrusted pull request context."));
+    // No token reaches a journal, the folder, or the settings store.
+    let mut every_file = journals(&fixture.data);
+    for found in fs::read_dir(&folder).into_iter().flatten().flatten() {
+        every_file.push(found.path());
+    }
+    for path in every_file.into_iter().filter(|path| path.is_file()) {
+        let bytes = fs::read(&path).expect("file");
+        assert!(
+            !bytes
+                .windows(TOKEN.len())
+                .any(|window| window == TOKEN.as_bytes()),
+            "{} holds the token",
+            path.display()
+        );
+    }
+    // Every request carried the token, and none went anywhere but the host.
+    assert!(fixture.host.heads().iter().all(|head| head.contains(TOKEN)));
+}
+
+#[test]
+fn a_kind_without_an_adapter_is_refused_before_a_folder_or_a_request() {
+    let fixture = fixture(ReviewHostKind::GitLab, |_| Answer::status(404));
+    let error = start(
+        &fixture,
+        "https://gitlab.com/g/p/-/merge_requests/3",
+        &CancelToken::new(),
+        |_| Ok(()),
+    )
+    .expect_err("refused");
+    assert_eq!(error.code(), "review_host_kind_unsupported");
+    assert!(entries(&root(&fixture)).is_empty());
+    assert!(fixture.host.targets().is_empty());
+}
+
+#[test]
+fn an_address_no_recorded_host_matches_is_refused() {
+    let fixture = github_fixture();
+    for address in [
+        "https://example.com/o/r/pull/7",
+        "http://github.com/o/r/pull/7",
+        "https://github.com/o/r/pull/0",
+        "https://github.com/o/r/pull/7?x=1",
+    ] {
+        let error = start(&fixture, address, &CancelToken::new(), |_| Ok(())).expect_err("refused");
+        assert_eq!(error.code(), "review_address_unrecognised", "{address}");
+    }
+    assert!(entries(&root(&fixture)).is_empty());
+    assert!(fixture.host.targets().is_empty());
+}
+
+#[test]
+fn a_cancel_during_the_fetch_leaves_no_folder_record_or_ledger() {
+    let cancel = CancelToken::new();
+    let trip = cancel.clone();
+    let table = routes();
+    let fixture = fixture(ReviewHostKind::GitHub, move |target| {
+        if target == "/repos/o/r/pulls/7/files?per_page=100&page=1" {
+            trip.cancel();
+        }
+        table
+            .get(target)
+            .cloned()
+            .unwrap_or_else(|| Answer::status(404))
+    });
+    let error = start(&fixture, ADDRESS, &cancel, |_| Ok(())).expect_err("cancelled");
+    assert_eq!(error, ReviewError::Cancelled);
+    assert!(entries(&root(&fixture)).is_empty());
+    let store = ControlStore::open(&fixture.data).expect("control store");
+    assert!(store.review_workspaces().is_empty());
+    assert!(journals(&fixture.data.join("sessions")).is_empty());
+}
+
+#[test]
+fn a_host_that_answers_not_found_leaves_nothing_behind() {
+    let fixture = fixture(ReviewHostKind::GitHub, |_| Answer::status(404));
+    let error = start(&fixture, ADDRESS, &CancelToken::new(), |_| Ok(())).expect_err("refused");
+    assert_eq!(error.code(), "review_host_not_found");
+    assert!(entries(&root(&fixture)).is_empty());
+    let store = ControlStore::open(&fixture.data).expect("control store");
+    assert!(store.review_workspaces().is_empty());
+}
+
+#[test]
+fn a_failing_prepare_closes_the_review_and_removes_its_folder_and_session() {
+    let fixture = github_fixture();
+    let error = start(&fixture, ADDRESS, &CancelToken::new(), |_| {
+        Err(ReviewError::Refused("prepare_failed", "fixture"))
+    })
+    .expect_err("prepare failed");
+    assert_eq!(error.code(), "prepare_failed");
+    assert!(entries(&root(&fixture)).is_empty());
+    let store = ControlStore::open(&fixture.data).expect("control store");
+    let reviews = store.review_workspaces();
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0].closed(), Some(ReviewCloseReason::Removed));
+    assert!(journals(&fixture.data.join("sessions")).is_empty());
+}
+
+#[test]
+fn a_start_sweeps_an_old_ledger_and_keeps_a_young_unrecorded_folder() {
+    let fixture = github_fixture();
+    let reviews = root(&fixture);
+    fs::create_dir_all(&reviews).expect("root");
+    let young = reviews.join(Uuid::new_v4().to_string());
+    fs::create_dir(&young).expect("young folder");
+    let old_ledger = reviews.join(format!("{}.ledger", Uuid::new_v4()));
+    fs::write(&old_ledger, b"{}").expect("ledger");
+    let two_days = SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+    fs::File::options()
+        .write(true)
+        .open(&old_ledger)
+        .expect("open ledger")
+        .set_modified(two_days)
+        .expect("set mtime");
+    start(&fixture, ADDRESS, &CancelToken::new(), |_| Ok(())).expect("started");
+    assert!(young.is_dir(), "a young folder may be a fetch in progress");
+    assert!(!old_ledger.exists(), "an old unrecorded ledger is swept");
+}

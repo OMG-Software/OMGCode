@@ -75,6 +75,8 @@ pub use granted_folder::{
 mod read_slice;
 mod review;
 mod review_session;
+#[cfg(test)]
+mod review_session_tests;
 
 pub use approval_wait::{ApprovalWaitSlot, AwaitedCall, WaitObserver};
 
@@ -2027,58 +2029,7 @@ impl<'a> TurnRuntime<'a> {
 
         // One settings snapshot selects the advertised tools; every call
         // rechecks the live preferences before dispatch.
-        let mut tools = tool_definitions();
-        if let Some(settings) = self.tool_settings() {
-            let ToolSettings {
-                permissions,
-                profiles,
-                folders,
-                git_offerable,
-                review,
-            } = settings;
-            // The same snapshot decides which granted folders the file tools
-            // name. With none, every definition is unchanged (ADR-0118).
-            for definition in &mut tools {
-                granted_folder::advertise(definition, &folders);
-            }
-            let directories_offered = permissions
-                .model_write(WriteTool::CreateDirectory)
-                .permits();
-            for tool in WriteTool::ALL {
-                if permissions.model_write(tool).permits() {
-                    let mut definition = write_tool_definition(tool, directories_offered);
-                    granted_folder::advertise(&mut definition, &folders);
-                    tools.push(definition);
-                }
-            }
-            // Every command names a profile, so with none recorded for this
-            // platform every call would fail: the tool is withheld.
-            if permissions.model_command().permits() && !profiles.is_empty() {
-                tools.push(command_tool_definition(&profiles));
-            }
-            // The web tool depends on its own preference only, never on
-            // `read`, `write`, or `execute`.
-            if permissions.model_web_fetch().permits() {
-                tools.push(web_fetch_tool_definition());
-            }
-            // The Git read tool follows the file read tool's `read` state, and
-            // needs a worker that this snapshot says can be started
-            // (ADR-0133).
-            if permissions.model_read().permits() && git_offerable {
-                tools.push(git_read_tool_definition());
-            }
-            // The Git write tool also needs its own `git` state and the base
-            // `write` state (ADR-0134); `git_offerable` already needs `read`.
-            if git_write_tool::offerable(permissions, git_offerable) {
-                tools.push(git_write_tool_definition());
-            }
-            // A review session also gets its two tools, whatever else its
-            // fixed preferences offer (ADR-0144).
-            if review {
-                tools.push(review_session::fetch_tool_definition());
-                tools.push(review_session::draft_tool_definition());
-            }
-        }
+        let tools = advertised_tools(self.tool_settings());
         // The runtime owns the exact instruction and tool metadata it sends.
         manifest.custom_instructions = custom_instructions.to_owned();
         // A journal older than version 3 cannot record the field (ADR-0125), so
@@ -2514,12 +2465,7 @@ impl<'a> TurnRuntime<'a> {
         }
         // A review session starts a turn only while its review workspace
         // record is active, checked under the settings lock (ADR-0144).
-        if self.journal.review().is_some()
-            && !review_session::review_open(self.data_directory, self.workspace_id)
-        {
-            return Err(TurnError::ReviewClosed);
-        }
-        Ok(())
+        review_session::ensure_open(self.journal, self.data_directory, self.workspace_id)
     }
 
     /// Report whether live settings let the model see saved tool results.
@@ -3148,6 +3094,66 @@ fn is_plain_tool_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+}
+
+/// The tools one settings snapshot advertises: the read and list tools, and
+/// whichever of the others its preferences offer. `None` (no usable settings)
+/// advertises the read and list tools only, and every call rechecks the live
+/// preferences before dispatch anyway.
+fn advertised_tools(settings: Option<ToolSettings>) -> Vec<ToolDefinition> {
+    let mut tools = tool_definitions();
+    if let Some(settings) = settings {
+        let ToolSettings {
+            permissions,
+            profiles,
+            folders,
+            git_offerable,
+            review,
+        } = settings;
+        // The same snapshot decides which granted folders the file tools
+        // name. With none, every definition is unchanged (ADR-0118).
+        for definition in &mut tools {
+            granted_folder::advertise(definition, &folders);
+        }
+        let directories_offered = permissions
+            .model_write(WriteTool::CreateDirectory)
+            .permits();
+        for tool in WriteTool::ALL {
+            if permissions.model_write(tool).permits() {
+                let mut definition = write_tool_definition(tool, directories_offered);
+                granted_folder::advertise(&mut definition, &folders);
+                tools.push(definition);
+            }
+        }
+        // Every command names a profile, so with none recorded for this
+        // platform every call would fail: the tool is withheld.
+        if permissions.model_command().permits() && !profiles.is_empty() {
+            tools.push(command_tool_definition(&profiles));
+        }
+        // The web tool depends on its own preference only, never on
+        // `read`, `write`, or `execute`.
+        if permissions.model_web_fetch().permits() {
+            tools.push(web_fetch_tool_definition());
+        }
+        // The Git read tool follows the file read tool's `read` state, and
+        // needs a worker that this snapshot says can be started
+        // (ADR-0133).
+        if permissions.model_read().permits() && git_offerable {
+            tools.push(git_read_tool_definition());
+        }
+        // The Git write tool also needs its own `git` state and the base
+        // `write` state (ADR-0134); `git_offerable` already needs `read`.
+        if git_write_tool::offerable(permissions, git_offerable) {
+            tools.push(git_write_tool_definition());
+        }
+        // A review session also gets its two tools, whatever else its
+        // fixed preferences offer (ADR-0144).
+        if review {
+            tools.push(review_session::fetch_tool_definition());
+            tools.push(review_session::draft_tool_definition());
+        }
+    }
+    tools
 }
 
 /// A terminal tool failure retained until its audit records are durable.

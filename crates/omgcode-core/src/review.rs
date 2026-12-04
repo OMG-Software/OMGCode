@@ -18,6 +18,7 @@ pub mod folder;
 pub mod github;
 pub mod model;
 pub mod path;
+pub mod start;
 pub mod tools;
 pub mod url;
 
@@ -25,6 +26,8 @@ pub mod url;
 mod fetch_tests;
 #[cfg(test)]
 mod github_tests;
+#[cfg(test)]
+pub(crate) mod start_tests;
 #[cfg(test)]
 pub(crate) mod test_host;
 #[cfg(test)]

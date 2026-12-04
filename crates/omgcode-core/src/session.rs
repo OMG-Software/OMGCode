@@ -416,6 +416,27 @@ impl SessionJournal {
         )
     }
 
+    /// [`Self::create_with_review_skill`], preparing the session's related
+    /// application state before its journal is visible, as
+    /// [`Self::create_with_workspace_id_and_prepare`] does.
+    pub fn create_with_review_skill_and_prepare<E: From<SessionError>>(
+        data_root: &Path,
+        workspace: &Path,
+        title: &str,
+        workspace_id: crate::policy::WorkspaceId,
+        binding: ReviewSkillBinding,
+        prepare: impl FnOnce(Uuid) -> Result<(), E>,
+    ) -> Result<Self, E> {
+        Self::create_with_id(
+            data_root,
+            workspace,
+            title,
+            *workspace_id.as_uuid(),
+            Some(binding),
+            prepare,
+        )
+    }
+
     /// Create a journal with a registered workspace ID and prepare its related
     /// application state before a journal for this ID is visible.
     ///

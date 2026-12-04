@@ -318,3 +318,45 @@ fn a_filtered_listing_still_bounds_its_limit_and_refuses_a_bad_session() {
         "a malformed session id is refused"
     );
 }
+
+#[test]
+fn a_review_filter_lists_only_the_calls_of_that_review() {
+    let (seeded, mut journal) = seeded_open();
+    // A review's identifier is its workspace identifier, and its tools are
+    // recorded under it.
+    let review: WorkspaceId = Uuid::new_v4().to_string().parse().expect("workspace id");
+    start(
+        &mut journal,
+        Uuid::new_v4(),
+        review,
+        "review-fetch",
+        ActionTool::ReviewFetch,
+        &["src/lib.rs"],
+        true,
+    );
+    start(
+        &mut journal,
+        Uuid::new_v4(),
+        review,
+        "review-draft",
+        ActionTool::ReviewDraft,
+        &["add"],
+        true,
+    );
+    drop(journal);
+    let review_text = review.as_uuid().to_string();
+    let listed = list(&seeded, &["--review", &review_text]);
+    assert_eq!(calls(&listed), ["review-draft", "review-fetch"]);
+    assert_eq!(listed[0]["tool"], "review_draft");
+    assert_eq!(listed[1]["tool"], "review_fetch");
+    assert!(
+        listed
+            .iter()
+            .all(|action| action["after_web_content"] == true)
+    );
+    // A review with no calls lists none, and a malformed identifier is refused.
+    let empty = list(&seeded, &["--review", &Uuid::new_v4().to_string()]);
+    assert!(empty.is_empty());
+    let output = run_cli(&seeded.fixture.data, &["actions", "list", "--review", "x"]);
+    assert!(!output.status.success());
+}

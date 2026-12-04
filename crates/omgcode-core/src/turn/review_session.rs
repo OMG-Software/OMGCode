@@ -507,15 +507,27 @@ fn fetched_result(
     ToolExecution::success(message)
 }
 
-/// Open the settings store and check that a review is still open.
-pub(super) fn review_open(
+/// Refuse a turn of a review session whose review is not open. The record is
+/// read under the settings lock that also writes the closing record, so a
+/// close that completed before this check always stops the turn. A session
+/// that is not a review session is never refused here.
+pub(super) fn ensure_open(
+    journal: &crate::session::SessionJournal,
     data_directory: &std::path::Path,
     review: crate::policy::WorkspaceId,
-) -> bool {
-    matches!(
+) -> Result<(), super::TurnError> {
+    if journal.review().is_none() {
+        return Ok(());
+    }
+    let open = matches!(
         open_control(data_directory),
         Ok(Some(control)) if control
             .review_workspace(review)
             .is_some_and(crate::control::ReviewWorkspace::is_active)
-    )
+    );
+    if open {
+        Ok(())
+    } else {
+        Err(super::TurnError::ReviewClosed)
+    }
 }
