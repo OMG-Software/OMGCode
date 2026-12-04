@@ -505,6 +505,10 @@ Changes are recorded here before a release version is assigned.
       the host help text no longer says that removing a host always deletes the
       folders; and the contract says that the PR context is recorded when the
       review starts and that four adapters (for six kinds) remain.
+    - A start also deletes the folder of a closed review once it is a day old and
+      still the recorded one. A start that failed before it had a session, and
+      could not delete its folder, left a closed review that no session could
+      retry, and the sweep skipped it because a record named it.
     - A test pins that a rename, a delete, and an edit of a fetched file in
       `pr/` are refused (the source of a rename was already checked).
     - The trusted CLI's `review-host remove` closes the host's reviews but

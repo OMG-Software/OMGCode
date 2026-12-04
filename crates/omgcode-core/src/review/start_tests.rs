@@ -408,15 +408,71 @@ fn a_start_sweeps_an_old_ledger_and_keeps_a_young_unrecorded_folder() {
     assert!(!old_ledger.exists(), "an old unrecorded ledger is swept");
 }
 
-/// Set the modification time of `path` two days back, past the orphan age.
+/// Set the modification time of `path`, a file or a folder, two days back, past
+/// the orphan age.
 fn make_old(path: &Path) {
     let two_days = SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
-    fs::File::options()
-        .write(true)
+    let mut options = fs::File::options();
+    if path.is_dir() {
+        // A folder is opened for its times with the backup semantics flag on
+        // Windows, and read-only elsewhere.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.write(true).custom_flags(0x0200_0000);
+        }
+        #[cfg(not(windows))]
+        options.read(true);
+    } else {
+        options.write(true);
+    }
+    options
         .open(path)
         .expect("open for the time")
         .set_modified(two_days)
         .expect("set mtime");
+}
+
+/// Start a review, then close it in the settings, as removing it would, and
+/// return its identifier and folder.
+fn a_closed_review(fixture: &Fixture) -> (Uuid, PathBuf) {
+    let started = start(fixture, ADDRESS, &CancelToken::new(), |_| Ok(())).expect("started");
+    let folder = root(fixture).join(started.review_id.to_string());
+    assert!(folder.is_dir());
+    ControlStore::open(&fixture.data)
+        .expect("control store")
+        .close_review_workspace(
+            WorkspaceId::from_uuid(started.review_id).expect("id"),
+            ReviewCloseReason::Removed,
+        )
+        .expect("closed");
+    (started.review_id, folder)
+}
+
+#[test]
+fn a_start_sweeps_the_folder_of_a_closed_review_once_it_is_old_and_still_the_recorded_one() {
+    // A start that failed before it had a session, and could not delete its
+    // folder, leaves a closed review that no session can retry.
+    let fixture = github_fixture();
+    let (_, old) = a_closed_review(&fixture);
+    let (_, young) = a_closed_review(&fixture);
+    make_old(&old);
+    start(&fixture, ADDRESS, &CancelToken::new(), |_| Ok(())).expect("started");
+    assert!(!old.exists(), "an old closed review's folder is swept");
+    assert!(young.is_dir(), "a young one may be in its removal");
+}
+
+#[test]
+fn a_start_keeps_the_folder_of_a_closed_review_that_is_no_longer_the_recorded_one() {
+    let fixture = github_fixture();
+    let (_, folder) = a_closed_review(&fixture);
+    // The folder is swapped for another directory at the same place.
+    fs::remove_dir_all(&folder).expect("remove the original");
+    fs::create_dir(&folder).expect("the replacement");
+    fs::write(folder.join("keep.txt"), b"not a review").expect("file");
+    make_old(&folder);
+    start(&fixture, ADDRESS, &CancelToken::new(), |_| Ok(())).expect("started");
+    assert!(folder.join("keep.txt").is_file(), "the replacement stays");
 }
 
 /// The three files a review's ledger can leave in the review folder root.

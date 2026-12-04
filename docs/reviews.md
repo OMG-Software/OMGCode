@@ -396,8 +396,10 @@ reporting success.
    result is `review_removal_incomplete`, which the operator can retry. A
    folder counts as deleted when nothing is left at its place, not when the
    deletion fails with a name that is not found. A start also deletes the
-   ledger files of a closed review whose folder is gone, once they are a day
-   old.
+   ledger files of a closed review whose folder is gone, and the folder of a
+   closed review that is still the recorded one, once they are a day old: a
+   start that failed before it had a session, and could not delete its folder,
+   leaves a closed review that no session can retry.
 
 The session journal stays, like any session's history, and can be archived. It
 is a record: a closed review runs no turn, and its drafts cannot be posted.

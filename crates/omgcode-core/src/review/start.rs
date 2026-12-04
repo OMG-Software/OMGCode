@@ -27,7 +27,7 @@ use super::tools::{ledger_stem, remove_ledger_files};
 use super::url::{UrlHost, parse_pull_request_url};
 use crate::control::{
     ControlError, ControlStore, CredentialStore, LoadedReviewHost, ReviewCloseReason,
-    ReviewHostUseError,
+    ReviewFolderState, ReviewHostUseError,
 };
 use crate::policy::WorkspaceId;
 use crate::review_host::{ReviewHostClient, ReviewHostError};
@@ -396,9 +396,11 @@ pub(crate) fn host_use_refusal(error: ReviewHostUseError) -> ReviewError {
 }
 
 /// Delete review folders no record names once they are a day old, the ledger
-/// files of reviews no record names, and the ledger files of a closed review
-/// whose folder is gone. Best effort: a failure leaves the file for the next
-/// start.
+/// files of reviews no record names, the ledger files of a closed review whose
+/// folder is gone, and the folder of a closed review once it is a day old and
+/// is still the recorded one. The last is what a start that failed before it
+/// had a session leaves when its deletion failed: no session offers a retry.
+/// Best effort: a failure leaves the file for the next start.
 fn sweep_orphans(data_directory: &Path) {
     let Ok(Some(store)) = ControlStore::open_existing_waiting(data_directory) else {
         return;
@@ -420,11 +422,14 @@ fn sweep_orphans(data_directory: &Path) {
         let Ok(id) = Uuid::parse_str(stem) else {
             continue;
         };
-        // An open review uses its ledger. A closed one is deleted with its
-        // folder, which can leave the ledger files when that step failed.
-        let leftover = match store.review_workspace_for(id) {
+        // An open review uses its folder and ledger. A closed one is deleted
+        // with its ledger files, and a failed removal can leave either.
+        let review = store.review_workspace_for(id);
+        let leftover = match review {
             None => true,
-            Some(review) => ledger.is_some() && !review.is_active() && is_absent(&root.join(stem)),
+            Some(review) => {
+                !review.is_active() && (ledger.is_none() || is_absent(&root.join(stem)))
+            }
         };
         if !leftover {
             continue;
@@ -441,7 +446,15 @@ fn sweep_orphans(data_directory: &Path) {
             continue;
         }
         if metadata.is_dir() && ledger.is_none() {
-            delete_folder(&entry.path());
+            if review.is_none() {
+                delete_folder(&entry.path());
+            } else if let Ok(workspace) = WorkspaceId::from_uuid(id)
+                && let Ok(ReviewFolderState::Present(folder)) =
+                    store.closed_review_folder(workspace)
+            {
+                // Only the folder the record names, as for a removal.
+                delete_folder(&folder);
+            }
         } else if metadata.is_file() && ledger.is_some() {
             let _ = std::fs::remove_file(entry.path());
         }

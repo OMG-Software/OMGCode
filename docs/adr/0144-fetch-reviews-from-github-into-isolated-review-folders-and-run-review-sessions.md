@@ -195,6 +195,11 @@ These are the decisions that a later reader would otherwise have to rediscover.
   versions are stored): the diff library cannot be cancelled, and its time was
   measured at over a minute for 1 MiB of lines drawn from a few values in a
   debug build.
+- **The sweep deletes an old closed review's folder.** A start that failed
+  before it had a session and could not delete its folder left a closed record
+  that no session could retry, and the sweep skipped it because a record named
+  it. The sweep now deletes the folder of a closed review a day after its last
+  change, and only while it is still the folder the record names.
 - **`pr/` keeps room for the file list.** The versions and diffs stop 1 MiB
   short of the 128 MiB limit, because `pr/files.txt` is written after them.
 - **A cancel is looked at again before the review is recorded.** The settings
