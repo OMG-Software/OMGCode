@@ -10,6 +10,9 @@ export const FILES_MAX_ROWS = 5000;
 export const FILES_NO_SESSION = "Open a session to see its workspace files.";
 export const FILES_EMPTY = "This folder is empty.";
 export const FILES_LOADING = "Loading…";
+/** The toolbar's title for a workspace, and for a review session's folder (ADR-0144). */
+export const FILES_TITLE = "Workspace";
+export const FILES_REVIEW_TITLE = "Review folder";
 
 export interface FilesTab extends SideTab {
   /** Follows the open session: clears the tree, and loads it again once visible. */
@@ -19,6 +22,8 @@ export interface FilesTab extends SideTab {
    * now and lists again when it is next shown, as the other session tabs do after a turn.
    */
   refresh(): void;
+  /** Names the listed folder: a review session's review folder, or the workspace. */
+  setReview(review: boolean): void;
 }
 
 function pathKey(path: readonly string[]): string {
@@ -45,17 +50,13 @@ export function createFilesTab(): FilesTab {
 
   const message = el("p", { class: "files-message", text: FILES_NO_SESSION });
   const host = el("div", { class: "files-tree" });
+  const title = el("span", { class: "files-title card-title", text: FILES_TITLE });
   const refreshButton = iconButton("refresh", "Refresh files", () => refresh());
   refreshButton.disabled = true;
   const content = el(
     "div",
     { class: "files-tab" },
-    el(
-      "div",
-      { class: "files-toolbar" },
-      el("span", { class: "files-title card-title", text: "Workspace" }),
-      refreshButton,
-    ),
+    el("div", { class: "files-toolbar" }, title, refreshButton),
     message,
     host,
   );
@@ -252,5 +253,8 @@ export function createFilesTab(): FilesTab {
       }
     },
     refresh,
+    setReview(review) {
+      replaceChildren(title, review ? FILES_REVIEW_TITLE : FILES_TITLE);
+    },
   };
 }

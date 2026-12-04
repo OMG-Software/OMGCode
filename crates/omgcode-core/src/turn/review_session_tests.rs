@@ -122,16 +122,26 @@ fn a_read_in_an_open_review_returns_the_stored_description() {
 fn execute_web_fetch_and_git_calls_are_denied() {
     let mut open = open_review();
     let before = open.fixture.host.targets().len();
-    for refused in [
-        call(
-            "workspace_run_command",
-            &json!({"profile": "any", "program": "echo"}),
+    for (refused, code) in [
+        (
+            call(
+                "workspace_run_command",
+                &json!({"profile": "any", "program": "echo"}),
+            ),
+            "command_disabled",
         ),
-        call("web_fetch", &json!({"url": "https://example.com/"})),
-        call("workspace_git_read", &json!({"operation": "status"})),
+        (
+            call("web_fetch", &json!({"url": "https://example.com/"})),
+            "web_fetch_disabled",
+        ),
+        (
+            call("workspace_git_read", &json!({"operation": "status"})),
+            "git_read_disabled",
+        ),
     ] {
         let result = open.dispatch(&refused);
         assert_ne!(result.outcome, ToolOutcome::Succeeded, "{}", result.text);
+        assert_eq!(result.code, Some(code), "{}", result.text);
     }
     assert_eq!(
         open.fixture.host.targets().len(),

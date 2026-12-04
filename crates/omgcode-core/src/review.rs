@@ -23,6 +23,7 @@ pub mod gitlab;
 pub mod model;
 pub mod path;
 pub mod start;
+pub mod summary;
 pub mod tools;
 pub mod url;
 

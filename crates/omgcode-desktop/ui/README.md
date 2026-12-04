@@ -48,7 +48,10 @@ npm run tauri -- dev -- -- --data-dir <an empty scratch directory>
   reasoning effort choice (ADR-0089, ADR-0102). Both side panels resize and collapse through the column separators in `src/main/layout.ts`
   (ADR-0072). Every other section divider in the three windows moves through
   `src/ui/splitter.ts`. `src/ui/size_property.ts` is the only code that writes a style, for both
-  (ADR-0101).
+  (ADR-0101). **New Review** (`src/main/new_review.ts`) and the sidebar's **Reviews** section
+  start and list pull request review sessions, whose panel offers only Files, Context, and PR
+  context (`src/main/pr_context_tab.ts`); a header (`src/main/review_header.ts`) removes the
+  review. Every string from the host is a text node (ADR-0144).
 - `approvals.html` is the approvals window. Only this entry imports
   `src/ipc/approvals_client.ts`, so the main bundle never contains `approval_decide` or
   `approval_detail`. It renders no transcript text.

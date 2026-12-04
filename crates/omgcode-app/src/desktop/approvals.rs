@@ -485,7 +485,13 @@ impl Inner {
                     continue;
                 }
                 if let Ok(Some(session)) = state.index.session(status.session_id) {
-                    let title = super::state::summary_of(&session, &HashSet::new()).title;
+                    // Only the title is used, so no review mark is needed.
+                    let title = super::state::summary_of(
+                        &session,
+                        &HashSet::new(),
+                        &super::state::ReviewMarks::none(),
+                    )
+                    .title;
                     labels.insert(
                         status.session_id,
                         (title, super::state::folder_of(&session)),

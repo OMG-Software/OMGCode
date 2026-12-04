@@ -35,6 +35,7 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   settings_absent: "No settings saved yet",
   platform_unsupported: "Model tools are not supported here",
   session_schema_v1: "This session predates tool support",
+  review_closed: "This review is closed",
 };
 
 const NOT_INCLUDED = "Not included";

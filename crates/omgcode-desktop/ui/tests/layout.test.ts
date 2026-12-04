@@ -181,6 +181,7 @@ describe("the sessions panel", () => {
     expect(labels).toEqual([
       "Expand sessions panel",
       "New session",
+      "New Review",
       "Search sessions",
       "Sessions",
       "Approvals",

@@ -422,8 +422,27 @@ Changes are recorded here before a release version is assigned.
   - The desktop adds **New Review** beside **New session**, a **Reviews**
     section in the session sidebar, and six `main` commands (`review_skills`,
     `review_start`, `review_progress`, `review_cancel`, `review_info`, and
-    `review_remove`). A review session's right-hand panel offers **Files** and
-    **Context**; its terminal is refused.
+    `review_remove`). A review session's right-hand panel offers **Files**,
+    **Context**, and **PR context**; its terminal is refused.
+  - Review paths and limits. A host path is compared after a case fold (each
+    character's simple uppercase form, then lowercase, as a volume that folds
+    case folds it), so two paths that fold alike are an `unportable_path`
+    collision, as are a `.git` or `.OMGCode` component and a device name
+    (`COM0` to `COM9`, `LPT0` to `LPT9`) whatever its case. A path over 256
+    bytes is unportable, including one asked of the fetch tool. An entry the
+    volume already holds under a name that differs only in a way the check
+    cannot see makes that version unportable and the fetch goes on; a failed
+    create leaves no folder behind. At most 32 reviews are open and 1,024 are
+    recorded (`review_limit_reached`).
+  - Removing a review host closes its reviews, cancels every review start in
+    flight (a start holds the token in memory), and reports, in the CLI and the
+    desktop, each review whose folder was left (`review_removal_incomplete`);
+    replacing a token cancels the starts too. Closing the application cancels
+    starts and reports one that stays as `review_starts_still_running`. The
+    review header reads the title, author, and state of an open review from
+    `review.json`, once its digest matches the one `review.started` recorded.
+    A review session refuses `workspace_git_read` (`git_read_disabled`).
+    `omgcode-platform` gains `CreateError::is_name_conflict`.
   - Not done in this increment: the other four adapters (increment 4b), the
     **Drafts** tab, and posting (increment 5). A pull request or file-list
     answer that does not match the documented shape ends the start with

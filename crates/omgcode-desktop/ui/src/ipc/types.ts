@@ -7,6 +7,9 @@ export interface IpcError {
 
 export type SessionStatus = "idle" | "running" | "turn_open" | "busy" | "invalid";
 
+/** Whether a review session's review is still open; `null` on every other session (ADR-0144). */
+export type SessionReviewState = "open" | "closed";
+
 export interface SessionSummary {
   session_id: string;
   title: string;
@@ -16,6 +19,8 @@ export interface SessionSummary {
   archived: boolean;
   event_count: number;
   invalid_code: string | null;
+  /** `open` or `closed` for a review session, `null` for every other session. */
+  review: SessionReviewState | null;
 }
 
 export interface WorkspaceGroup {
@@ -26,6 +31,11 @@ export interface WorkspaceGroup {
 
 export interface SessionTree {
   groups: WorkspaceGroup[];
+  /**
+   * The review sessions, open or closed. A review session is in this list only, never in a
+   * workspace group (ADR-0144).
+   */
+  reviews: SessionSummary[];
   indexed_sessions: number;
   skipped_entries: number;
 }
@@ -91,9 +101,75 @@ export type TranscriptEntry = EntryBase &
         tools: string[];
       }
     | { kind: "context_compacted"; summary: string; compacted_messages: number; model: string }
+    | { kind: "review"; event: ReviewEvent }
     | { kind: "session_archived" }
     | { kind: "session_restored" }
   );
+
+/** The host a review is bound to, as `review.started` records it. Every text is untrusted. */
+export interface ReviewHostRef {
+  id: string;
+  name: string;
+  kind: ReviewHostKind;
+  rest_origin: string;
+}
+
+/** `review.started`: what the review reviews. Every text is untrusted. */
+export interface ReviewStarted {
+  review_id: string;
+  host: ReviewHostRef;
+  target_repository: string;
+  source_repository: string;
+  pull_request: number;
+  base_commit: string;
+  head_commit: string;
+  changed_files: number;
+  /** Absent when the host reported no total. */
+  total_files?: number;
+  partial: boolean;
+  /** Changed files without stored content, by outcome name; absent when none. */
+  incomplete?: { [outcome: string]: number };
+  manifest_sha256: string;
+}
+
+export type ReviewDraftAuthor = "model" | "operator";
+
+/** `review.draft_set`: one revision of one draft. The body is untrusted model output. */
+export interface ReviewDraftSet {
+  draft_id: string;
+  revision: number;
+  author: ReviewDraftAuthor;
+  kind: "summary" | "inline";
+  path?: string;
+  side?: "head" | "base";
+  line?: number;
+  start_line?: number;
+  body: string;
+}
+
+/** `review.draft_deleted`. */
+export interface ReviewDraftDeleted {
+  draft_id: string;
+  revision: number;
+  author: ReviewDraftAuthor;
+}
+
+/** Why a review closed, as the session journal spells it. */
+export type ReviewCloseReason = "removed" | "host_removed" | "host_changed";
+
+/**
+ * One review event of a session journal (ADR-0144), tagged by `review_event`. The context text
+ * and every other string is untrusted and is shown as text.
+ */
+export type ReviewEvent =
+  | { review_event: "started"; started: ReviewStarted }
+  | { review_event: "context"; text: string; sha256: string; complete: boolean }
+  | { review_event: "draft_set"; draft: ReviewDraftSet }
+  | { review_event: "draft_deleted"; deleted: ReviewDraftDeleted }
+  | {
+      review_event: "closed";
+      closed: { reason: ReviewCloseReason; folder_deleted: boolean };
+    };
 
 export interface TranscriptPage {
   session: SessionSummary;
@@ -1012,4 +1088,84 @@ export interface WorkspaceListing {
   entries: WorkspaceEntry[];
   /** More entries exist than were returned. */
   truncated: boolean;
+}
+
+/** One effectively enabled review skill (ADR-0142, ADR-0144). Name and description are untrusted. */
+export interface ReviewSkillView {
+  name: string;
+  description: string;
+}
+
+/** The skills the **New Review** dialog offers: effectively enabled review skills only. */
+export interface ReviewSkillList {
+  skills: ReviewSkillView[];
+}
+
+/** A started review fetch: poll `review_progress` with this identifier. */
+export interface ReviewOperation {
+  operation_id: string;
+}
+
+export type ReviewOperationState = "running" | "done" | "failed" | "cancelled";
+
+/** The phases of a review fetch, in order. Rust may name another; the dialog then shows its code. */
+export type ReviewFetchPhase =
+  | "starting"
+  | "pull_request"
+  | "changed_files"
+  | "head_tree"
+  | "file_versions"
+  | "manifest"
+  | "done";
+
+/** Where a review fetch is. `error` is fixed text from core, never text from the host. */
+export interface ReviewProgressView {
+  operation_id: string;
+  state: ReviewOperationState;
+  phase: ReviewFetchPhase;
+  /** Files done in the current phase. */
+  done: number;
+  /** Changed files. */
+  total: number;
+  cancel_requested: boolean;
+  error: IpcError | null;
+  /** The new review session, only when `state` is `done`. */
+  session: SessionSummary | null;
+}
+
+/** What `review_remove` did. The review stays closed even when `code` names a left folder. */
+export interface ReviewRemoveResult {
+  closed: boolean;
+  folder_deleted: boolean;
+  /** `review_removal_incomplete` when the folder is left; the operator can retry. */
+  code: string | null;
+}
+
+/**
+ * What a review session shows about its pull request. Every string except the identifiers and
+ * numbers is untrusted host text, rendered with `textContent` only.
+ */
+export interface ReviewInfoView {
+  review_id: string;
+  open: boolean;
+  host_name: string;
+  host_kind: string;
+  rest_origin: string;
+  target_repository: string;
+  source_repository: string;
+  pull_request: number;
+  base_commit: string;
+  head_commit: string;
+  changed_files: number;
+  total_files: number | null;
+  partial: boolean;
+  /** Changed files without stored content, by outcome name. */
+  incomplete: { [outcome: string]: number };
+  /** From `review.json`; `null` once the review is closed. */
+  title: string | null;
+  author: string | null;
+  state: string | null;
+  /** The recorded PR context message, or `null` when none is recorded (core records it when the review starts). */
+  context: string | null;
+  context_complete: boolean | null;
 }

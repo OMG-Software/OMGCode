@@ -32,6 +32,16 @@ const SETTINGS_WINDOW_COMMANDS: string[] = [
   ),
 ];
 
+/** The commands only the main window has for a pull request review (ADR-0144). */
+const REVIEW_COMMANDS = [
+  "review_skills",
+  "review_start",
+  "review_progress",
+  "review_cancel",
+  "review_info",
+  "review_remove",
+];
+
 /** JS files reachable from an HTML entry, following static and dynamic relative imports. */
 function reachableScripts(entry: string): Map<string, string> {
   const html = byPath.get(entry) ?? "";
@@ -81,6 +91,21 @@ suite(
       expect(main).toContain("chat_subscribe");
       for (const [path, text] of reachableScripts("approvals.html")) {
         expect(text, path).not.toContain("chat_subscribe");
+      }
+    });
+
+    it("main window bundle calls the six review commands; the other windows never mention them", () => {
+      // Pull request reviews are the main window's alone (ADR-0144).
+      const main = Array.from(reachableScripts("index.html").values()).join(" ");
+      for (const command of REVIEW_COMMANDS) {
+        expect(main, command).toContain(command);
+      }
+      for (const entry of ["approvals.html", "settings.html"]) {
+        for (const [path, text] of reachableScripts(entry)) {
+          for (const command of REVIEW_COMMANDS) {
+            expect(text, `${entry} ${path} ${command}`).not.toContain(`"${command}"`);
+          }
+        }
       }
     });
 

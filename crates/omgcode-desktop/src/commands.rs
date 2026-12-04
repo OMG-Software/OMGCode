@@ -40,6 +40,7 @@ use crate::policy::{Command, WindowLabel, authorize};
 pub mod approvals;
 pub mod chat;
 pub mod git;
+pub mod reviews;
 pub mod sessions;
 pub mod settings;
 pub mod terminal;

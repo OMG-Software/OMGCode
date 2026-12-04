@@ -443,6 +443,21 @@ fn an_on_demand_fetch_needs_a_listed_path_and_stores_it_once() {
 }
 
 #[test]
+fn a_path_over_the_recorded_limit_is_refused_before_the_host_or_the_ledger_is_touched() {
+    let mut fixture = fixture(Vec::new());
+    let long = format!("{}/a.rs", "d".repeat(253));
+    assert!(long.len() > 256);
+    // The length is checked before the tree is read, so the path need not be listed.
+    assert_eq!(fetch(&mut fixture, &long), Err("unportable_path"));
+    assert!(fixture.host.targets().is_empty());
+    assert!(!ledger_path(&fixture.root, fixture.id).exists());
+    // At the limit a listed path still goes through the normal checks.
+    let exact = format!("{}/a.rs", "d".repeat(251));
+    assert_eq!(exact.len(), 256);
+    assert_eq!(fetch(&mut fixture, &exact), Err("path_not_in_tree"));
+}
+
+#[test]
 fn the_call_and_byte_budgets_stop_fetches_and_failed_calls_count() {
     let mut fixture = fixture(Vec::new());
     let ledger = ledger_path(&fixture.root, fixture.id);

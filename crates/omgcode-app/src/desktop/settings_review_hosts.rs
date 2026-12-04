@@ -30,6 +30,7 @@ use omgcode_core::turn::display_safe_line;
 
 use super::DesktopService;
 use super::error::DesktopError;
+use super::reviews::DesktopTurns;
 use super::settings::overview_of;
 use super::settings_changes::{
     ChangeGuard, Confirmation, MAX_NAME_INPUT_BYTES, SettingsPrompt, check_revision, confirm,
@@ -37,7 +38,7 @@ use super::settings_changes::{
 use super::wire::{
     ReviewHostAddRequest, ReviewHostRemoveRequest, ReviewHostTokenRequest, SettingsOverview,
 };
-use crate::review_host::remove_review_host;
+use crate::review_host::remove_review_host_with;
 
 /// Longest typed organization examined, in bytes. Core refuses a longer one
 /// with its own reason; this bound only stops a larger text being copied.
@@ -207,6 +208,8 @@ impl DesktopService {
         let _guard = ChangeGuard::take(&self.inner.settings_change)?;
         let credentials = CredentialStore::open(&self.inner.data_root)
             .map_err(|error| DesktopError::from_credential(&error))?;
+        // A start in flight holds the token being replaced: it ends first.
+        self.inner.cancel_review_starts();
         self.apply_checked(|store| {
             match store.set_review_host_token(&credentials, &name, &secret, revision) {
                 Ok(set) => match set.orphan {
@@ -234,7 +237,9 @@ impl DesktopService {
     /// `control` for an unknown host; `cancelled`; `stale_revision`;
     /// `credential_unavailable` or `credential_locked` (the native store is
     /// checked before anything is removed); `credential_orphaned` (the host is
-    /// removed but its native item was not deleted); `settings_change_running`;
+    /// removed but its native item was not deleted); `review_removal_incomplete`
+    /// (the host is removed and its reviews are closed, but a review's folder
+    /// was not deleted; removing the review retries); `settings_change_running`;
     /// `busy`.
     pub fn settings_remove_review_host(
         &self,
@@ -254,12 +259,28 @@ impl DesktopService {
             removal_confirmation(&name, &status.endpoint().describe(), closed)
         };
         confirm(prompt, &confirmation)?;
+        // A start in flight holds this host's token in memory: it ends before
+        // the removal, not after the next request.
+        self.inner.cancel_review_starts();
         // The shared removal opens the native store before it records anything
         // and checks the revision again under the journal's lock.
-        let removal = remove_review_host(&self.inner.data_root, &name, revision)
-            .map_err(|error| DesktopError::from_review_host_credential(&error))?;
-        if let Some(orphan) = removal.orphan {
+        // The reviews the removal closes lose their running turns before their
+        // folders and the host's token go, as for a review that is removed.
+        let removal = remove_review_host_with(
+            &self.inner.data_root,
+            &name,
+            revision,
+            &DesktopTurns(&self.inner),
+        )
+        .map_err(|error| DesktopError::from_review_host_credential(&error))?;
+        if let Some(orphan) = &removal.orphan {
             return Err(DesktopError::removed_token_orphaned(&orphan.id));
+        }
+        // The host is gone either way. A closed review whose folder stayed is
+        // retried from its own session, so say how many are waiting.
+        let left = removal.incomplete().len();
+        if left > 0 {
+            return Err(DesktopError::review_folders_left(left));
         }
         let store = self.inner.open_or_create_control()?;
         Ok(overview_of(&self.inner, store))

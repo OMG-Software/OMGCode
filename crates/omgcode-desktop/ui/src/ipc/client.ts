@@ -11,6 +11,11 @@ import type {
   ContextBreakdown,
   GitStatusView,
   ReasoningEffort,
+  ReviewInfoView,
+  ReviewOperation,
+  ReviewProgressView,
+  ReviewRemoveResult,
+  ReviewSkillList,
   SearchResult,
   SessionContext,
   SessionProcesses,
@@ -126,6 +131,32 @@ export const api = {
   /** Confirms a provider, when chosen explicitly, and lists models before creating a session. */
   sessionSetup: (provider: SessionSetupProvider) =>
     invokeCommand<SessionSetup>("session_setup", { provider }),
+  /**
+   * The review skills the **New Review** dialog offers: effectively enabled ones only (ADR-0142,
+   * ADR-0144). Names and descriptions are untrusted text.
+   */
+  reviewSkills: () => invokeCommand<ReviewSkillList>("review_skills", {}),
+  /**
+   * Starts fetching a review on its own thread. Rust parses the address, redeems `setup` as
+   * `session_create` does, and answers at once; poll `reviewProgress` with the identifier. The
+   * webview sends the address the operator typed and the name of a listed skill, nothing else.
+   */
+  reviewStart: (address: string, skill: string, setup: SessionSetupChoice | null) =>
+    invokeCommand<ReviewOperation>("review_start", { address, skill, setup }),
+  reviewProgress: (operationId: string) =>
+    invokeCommand<ReviewProgressView>("review_progress", { operation_id: operationId }),
+  /** Asks a running fetch to stop; the answer is its progress, which ends as `cancelled`. */
+  reviewCancel: (operationId: string) =>
+    invokeCommand<ReviewProgressView>("review_cancel", { operation_id: operationId }),
+  /** The review session's pull request, host, counts and recorded context message (ADR-0144). */
+  reviewInfo: (sessionId: string) =>
+    invokeCommand<ReviewInfoView>("review_info", { session_id: sessionId }),
+  /**
+   * Closes a review and deletes its folder after a native confirmation Rust shows (ADR-0144). The
+   * session stays. Calling it again on a closed review retries the deletion, with a new confirmation.
+   */
+  reviewRemove: (sessionId: string) =>
+    invokeCommand<ReviewRemoveResult>("review_remove", { session_id: sessionId }),
   chatDefaults: () => invokeCommand<ChatDefaults>("chat_defaults", {}),
   /** The models the session's connection reports (ADR-0066, ADR-0071). */
   chatModels: (sessionId: string) =>

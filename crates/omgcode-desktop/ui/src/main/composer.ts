@@ -446,7 +446,7 @@ export function createComposer(
     const shown = defaultsError ?? workspaceError;
     replaceChildren(problem, shown ?? "");
     problem.hidden = shown === null;
-    workspaceButton.disabled = sessionId === null;
+    workspaceButton.disabled = sessionId === null || state.workspaceSettings === false;
     modelBox.setEnabled(state.enabled);
     for (const input of composerInputs) {
       input.disabled = !state.enabled;

@@ -6,6 +6,7 @@ import type { ChatPreview } from "./chat_runner";
 import { copyPng, copyText, iconFeedbackButton } from "./clipboard";
 import { renderMarkdown } from "./markdown";
 import { plainText } from "./plain_text";
+import { contextSummary, reviewNote } from "./review_entries";
 import {
   type OutputEntry,
   outcomeText,
@@ -321,6 +322,8 @@ export function renderEntry(entry: TranscriptEntry, context?: EntryContext): HTM
       );
       return node;
     }
+    case "review":
+      return renderReviewEntry(entry);
     case "session_archived":
       return noteLine(entry, "divider", "Session archived");
     case "session_restored":
@@ -328,6 +331,37 @@ export function renderEntry(entry: TranscriptEntry, context?: EntryContext): HTM
     default:
       return assertNever(entry);
   }
+}
+
+/**
+ * A review event (ADR-0144): a short system note, except the PR context message, which is a
+ * collapsed block of plain text. The context comes from the host, so it is shown only as text:
+ * no Markdown, no link, no image.
+ */
+function renderReviewEntry(entry: Extract<TranscriptEntry, { kind: "review" }>): HTMLElement {
+  const event = entry.event;
+  if (event.review_event !== "context") {
+    return noteLine(entry, "review-note", reviewNote(event));
+  }
+  const node = el("details", {
+    class: "entry tool-block review-context",
+    attrs: { "data-seq": String(entry.seq) },
+  });
+  append(
+    node,
+    el(
+      "summary",
+      { class: "tool-summary" },
+      el("span", { class: "tool-label", text: "PR context given to the model" }),
+      el("span", {
+        class: "tool-preview clamp-1",
+        text: contextSummary(event.text, event.complete),
+      }),
+      el("span", { class: "entry-time", text: formatAbsolute(entry.timestamp) }),
+    ),
+    el("pre", { class: "tool-args tool-output", text: event.text }),
+  );
+  return node;
 }
 
 function assertNever(value: never): never {

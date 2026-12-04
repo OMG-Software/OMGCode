@@ -4,6 +4,23 @@ import type { SearchHit, SessionSummary, SessionTree, SnippetPart } from "../ipc
 import { icon, iconButton } from "../ui/icons";
 import { statusLabel } from "./model";
 
+/**
+ * The id the Reviews section keeps in the collapsed set, with the workspace groups' ids. It cannot
+ * be a workspace's identifier, which is a UUID.
+ */
+export const REVIEWS_GROUP_ID = "omgcode:reviews";
+/** The Reviews section's label. */
+export const REVIEWS_LABEL = "Reviews";
+/** The row mark of a review whose review is closed. */
+export const CLOSED_MARK = "closed";
+/** What a review session shows where a workspace session shows its folder (ADR-0144). */
+export const REVIEW_FOLDER_LABEL = "Pull request review";
+
+/** The folder text of a search hit: a review session has no folder to show. */
+export function hitFolder(hit: SearchHit): string {
+  return hit.session.review === null ? hit.folder_display : REVIEW_FOLDER_LABEL;
+}
+
 export interface TreeOptions {
   selectedId: string | null;
   collapsed: ReadonlySet<string>;
@@ -31,6 +48,13 @@ function newSessionButton(
 function statusChip(session: SessionSummary): HTMLElement | null {
   const label = statusLabel(session.status);
   return label === null ? null : el("span", { class: `chip chip-${session.status}`, text: label });
+}
+
+/** A closed review's mark: its row stays as a record, and no turn can run in it. */
+function closedChip(session: SessionSummary): HTMLElement | null {
+  return session.review === "closed"
+    ? el("span", { class: "chip chip-closed", text: CLOSED_MARK })
+    : null;
 }
 
 /** Attribute that holds a row's RFC 3339 update time so the age can be drawn again in place. */
@@ -69,6 +93,7 @@ Updated ${formatAbsolute(session.updated_at)}`,
     "div",
     { class: "row" },
     el("span", { class: "tree-title clamp-1", text: session.title }),
+    closedChip(session),
     statusChip(session),
     time,
   );
@@ -77,6 +102,50 @@ Updated ${formatAbsolute(session.updated_at)}`,
     append(item, el("div", { class: "row-meta row-error", text: session.invalid_code }));
   }
   return item;
+}
+
+interface GroupSpec {
+  id: string;
+  label: string;
+  sessions: SessionSummary[];
+  /** The folder a New session button starts a session in, or `null` for none. */
+  newSessionFolder: string | null;
+}
+
+/** One collapsible group: its header row and a list of session rows. */
+function groupItem(group: GroupSpec, options: TreeOptions, now: number): HTMLElement {
+  const collapsed = options.collapsed.has(group.id);
+  const header = el(
+    "div",
+    { class: "row group-row" },
+    // A chevron that turns while the group is collapsed (main.css reads `aria-expanded`).
+    el("span", { class: "caret" }, icon("chevronDown")),
+    el("span", { class: "tree-title clamp-1", text: group.label }),
+    group.newSessionFolder === null || options.onNewSession === undefined
+      ? null
+      : newSessionButton(group.newSessionFolder, options.onNewSession),
+    el("span", { class: "count", text: String(group.sessions.length) }),
+  );
+  const children = el("ul", { class: "tree-children", attrs: { role: "group" } });
+  children.hidden = collapsed;
+  for (const session of group.sessions) {
+    children.appendChild(sessionRow(session, session.session_id === options.selectedId, now));
+  }
+  return el(
+    "li",
+    {
+      class: "tree-group",
+      attrs: {
+        role: "treeitem",
+        tabindex: "-1",
+        "data-kind": "group",
+        "data-group-id": group.id,
+        "aria-expanded": collapsed ? "false" : "true",
+      },
+    },
+    header,
+    children,
+  );
 }
 
 /** Builds the grouped session tree. Arrow-key navigation is added by `enableTreeKeys`. */
@@ -90,42 +159,36 @@ export function renderTree(
     attrs: { role: "tree", "aria-label": "Sessions" },
   });
   for (const group of tree.groups) {
-    const collapsed = options.collapsed.has(group.group_id);
-    const header = el(
-      "div",
-      { class: "row group-row" },
-      // A chevron that turns while the group is collapsed (main.css reads `aria-expanded`).
-      el("span", { class: "caret" }, icon("chevronDown")),
-      el("span", { class: "tree-title clamp-1", text: group.folder_display }),
-      options.onNewSession === undefined
-        ? null
-        : newSessionButton(group.folder_display, options.onNewSession),
-      el("span", { class: "count", text: String(group.sessions.length) }),
-    );
-    const children = el("ul", { class: "tree-children", attrs: { role: "group" } });
-    children.hidden = collapsed;
-    for (const session of group.sessions) {
-      children.appendChild(sessionRow(session, session.session_id === options.selectedId, now));
-    }
-    const item = el(
-      "li",
-      {
-        class: "tree-group",
-        attrs: {
-          role: "treeitem",
-          tabindex: "-1",
-          "data-kind": "group",
-          "data-group-id": group.group_id,
-          "aria-expanded": collapsed ? "false" : "true",
+    root.appendChild(
+      groupItem(
+        {
+          id: group.group_id,
+          label: group.folder_display,
+          sessions: group.sessions,
+          newSessionFolder: options.onNewSession === undefined ? null : group.folder_display,
         },
-      },
-      header,
-      children,
+        options,
+        now,
+      ),
     );
-    root.appendChild(item);
+  }
+  // The Reviews section follows the workspace groups. A review session is in it only (ADR-0144).
+  if (tree.reviews.length > 0) {
+    root.appendChild(
+      groupItem(
+        {
+          id: REVIEWS_GROUP_ID,
+          label: REVIEWS_LABEL,
+          sessions: tree.reviews,
+          newSessionFolder: null,
+        },
+        options,
+        now,
+      ),
+    );
   }
   const notes: HTMLElement[] = [];
-  if (tree.groups.length === 0) {
+  if (tree.groups.length === 0 && tree.reviews.length === 0) {
     notes.push(el("p", { class: "empty", text: options.emptyMessage }));
   }
   if (tree.skipped_entries > 0) {
@@ -252,7 +315,7 @@ export function renderHits(
     append(
       open,
       el("span", { class: "hit-title clamp-1", text: hit.session.title }),
-      el("span", { class: "hit-meta clamp-1", text: hit.folder_display }),
+      el("span", { class: "hit-meta clamp-1", text: hitFolder(hit) }),
       el("span", { class: "hit-meta", text: hit.role }),
       el("span", { class: "hit-snippet clamp-3" }, ...snippetNodes(hit.snippet)),
     );

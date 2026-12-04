@@ -43,6 +43,12 @@
     "allow-terminal-input",
     "allow-terminal-resize",
     "allow-terminal-ack",
-    "allow-terminal-close"
+    "allow-terminal-close",
+    "allow-review-skills",
+    "allow-review-start",
+    "allow-review-progress",
+    "allow-review-cancel",
+    "allow-review-info",
+    "allow-review-remove"
   ]
 }

@@ -49,7 +49,6 @@ fn ordinary_paths_are_accepted_unchanged() {
         "console.txt",
         "aux_file",
         "com10.txt",
-        "com0.txt",
         "con1",
         "lpt",
         "comma",
@@ -409,6 +408,48 @@ fn case_is_folded_with_each_characters_unicode_lowercase() {
     // A capital dotted I lowercases to `i` and a combining dot.
     assert!(claims.claim(&path("\u{130}stanbul")));
     assert!(!claims.claim(&path("i\u{307}stanbul")));
+}
+
+#[test]
+fn letters_that_share_an_uppercase_form_collide() {
+    // A volume compares names through an uppercase table, so these pairs name
+    // one entry although their lowercase forms differ.
+    for (first, second) in [
+        ("\u{b5}", "\u{3bc}"),                  // micro sign, Greek small mu
+        ("\u{3c2}", "\u{3c3}"),                 // final sigma, medial sigma
+        ("n\u{131}x", "nix"),                   // dotless i, i
+        ("dir/\u{3c2}.txt", "DIR/\u{3a3}.TXT"), // mixed case and sigma
+        ("\u{1c5}", "\u{1c6}"),                 // titlecase and lowercase DZ with caron
+    ] {
+        let mut claims = PathClaims::new();
+        assert!(claims.claim(&path(first)), "{first:?}");
+        assert!(!claims.claim(&path(second)), "{first:?} and {second:?}");
+        assert_eq!(claims.len(), 1);
+    }
+}
+
+#[test]
+fn a_reserved_name_is_refused_after_the_same_fold() {
+    for text in [
+        ".git",
+        ".GIT",
+        ".Git",
+        // The dotless i folds onto the i of `.git`.
+        ".g\u{131}t",
+        "src/.G\u{131}T/config",
+        ".OMGCode",
+        ".omgcode",
+        ".OmgCode/x",
+    ] {
+        assert_eq!(parse(text), Err(PathRefusal::ReservedName), "{text:?}");
+    }
+}
+
+#[test]
+fn the_numbered_device_names_include_zero() {
+    for text in ["COM0", "com0.txt", "LPT0", "lpt0", "a/Lpt0.log"] {
+        assert_eq!(parse(text), Err(PathRefusal::DeviceName), "{text:?}");
+    }
 }
 
 #[test]

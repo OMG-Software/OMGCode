@@ -192,7 +192,10 @@ in them is untrusted, and none grants anything.
   identifier. It records the host's identifier, name, kind, and REST origin,
   the target and source repositories, the PR number, the base and head commits,
   the file counts, the partial flag, the counts of incomplete outcomes, and the
-  manifest's SHA-256, each within a fixed size.
+  manifest's SHA-256, each within a fixed size. It does not record the PR's
+  title, author, or state: the desktop reads those from `review.json`, only
+  for an open review whose manifest still has that digest, and shows them as
+  inert text.
 - `review.context` follows once. It carries the PR context text (1 byte to
   16 KiB, tab and line feed the only control characters), whose SHA-256 must
   match the recorded digest, and a `complete` flag. Replay makes that text the

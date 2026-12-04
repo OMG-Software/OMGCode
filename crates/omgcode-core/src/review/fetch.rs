@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::adapter::{Commits, Fetched, PullRequestInfo, RawFile, ReviewAdapter, Side};
 use super::diff::{DiffRefusal, render_unified_diff};
 use super::error::ReviewError;
-use super::folder::ReviewFolder;
+use super::folder::{ReviewFolder, is_collision};
 use super::model::{
     ChangedFile, DiffRecord, MANIFEST_FORMAT, MAX_CHANGED_FILES, MAX_DESCRIPTION_BYTES,
     MAX_FETCH_REQUESTS, MAX_NAME_BYTES, MAX_TITLE_BYTES, MAX_TREE_ENTRIES, MAX_VERSION_BYTES,
@@ -482,7 +482,16 @@ fn fetch_version(
                     Side::Base => "base",
                     Side::Head => "head",
                 };
-                folder.write(&format!("pr/{tree}/{}", review_path.as_str()), &bytes)?;
+                match folder.write(&format!("pr/{tree}/{}", review_path.as_str()), &bytes) {
+                    Ok(()) => {}
+                    // The volume treats this path as one already stored although
+                    // the case fold did not: the version is unportable, and the
+                    // review goes on.
+                    Err(error) if is_collision(&error) => {
+                        return Ok(VersionRecord::without(Outcome::UnportablePath));
+                    }
+                    Err(error) => return Err(error),
+                }
                 *kept = Some(bytes);
                 Ok(VersionRecord::stored(length))
             }

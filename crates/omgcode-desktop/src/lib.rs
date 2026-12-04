@@ -263,7 +263,13 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::settings::settings_unassign_toolchain_profile,
             commands::settings::settings_add_review_host,
             commands::settings::settings_set_review_host_token,
-            commands::settings::settings_remove_review_host
+            commands::settings::settings_remove_review_host,
+            commands::reviews::review_skills,
+            commands::reviews::review_start,
+            commands::reviews::review_progress,
+            commands::reviews::review_cancel,
+            commands::reviews::review_info,
+            commands::reviews::review_remove
         ])
         .build(tauri::generate_context!());
     match built {

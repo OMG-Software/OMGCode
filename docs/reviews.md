@@ -333,10 +333,16 @@ privacy checks as checkpoint storage:
   is never granted to a sandbox, and nothing runs in it.
 - Repository paths are untrusted. A path is stored only when every component
   passes the file broker's portable-name rule, none is `.git`, `.OMGCode`, or
-  a Windows device name, and it does not collide, ignoring case, with a path
-  already stored for the same version. Otherwise its outcome is
-  `unportable_path`. Files are written through the broker's anchored exclusive
-  create, never by joining text onto a host path.
+  a Windows device name (`COM0` to `COM9` and `LPT0` to `LPT9` included), and
+  it does not collide, ignoring case, with a path already stored for the same
+  version. Otherwise its outcome is `unportable_path`. Case is folded through
+  each character's simple uppercase and then lowercase, so `µ` and `μ`, or `ς`
+  and `σ`, count as one letter, and `.gıt` as `.git`; `ß` and `ss` stay apart,
+  as on a volume. A volume can still hold an entry that the fold missed: a
+  write that finds one fails exclusively, leaves that entry as it is, and the
+  version's outcome is `unportable_path`, not an end to the fetch. Files are
+  written through the broker's anchored exclusive create, never by joining
+  text onto a host path.
 - Only core writes `review.json`, `pr/`, and `fetched/`. The model's write
   tools reach only `scratch/`; core enforces that as a path limit, not only as
   a preference.
@@ -765,7 +771,35 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
   with `review_host_failing`.
 - **On-demand fetch budget.** `review_fetch_file` is limited to 500 calls and
   64 MiB for a review, counted in `reviews-v1/<id>.ledger`. A damaged ledger
-  refuses the call instead of resetting the count.
+  refuses the call instead of resetting the count. A path over 256 bytes is
+  refused as `unportable_path` before the ledger or the host is touched, as at
+  the start, so the ledger stays bounded.
+- **Limits.** At most 32 reviews are open. A closed review keeps its record, so
+  at most 1,024 are recorded in all; a start that finds either limit reached
+  is refused before it creates a folder or sends a request, with
+  `review_refused` for the open limit and `review_limit_reached` for the
+  record limit. Nothing yet removes a closed review's record, so the record
+  limit ends reviews for good.
+- **Known limits.** None of these was found to leak a token or widen access.
+  - The fold does not normalize Unicode, so a composed and a decomposed letter
+    are two names here and on NTFS, and would be one on a volume that
+    normalizes; the write then fails exclusively and records `unportable_path`.
+  - `pr/files.txt` is the authoritative list of changed files. The PR context
+    message lists them too, but a description is untrusted text that can
+    imitate any line of it.
+  - The manifest is checked against its 1 MiB limit only after the fetch, so a
+    PR whose changed files carry very long escaped names can fail the start
+    late with the manifest too large. The start fails closed.
+  - A failed start closes the record it wrote on a best-effort basis. If the
+    settings store cannot be opened a second time, the record stays open with
+    no folder and no session, and holds one of the 32 open slots until its
+    host is removed.
+  - A failed ledger save after a stored file loses that file's accounting, and
+    a retry of the same path then fails at the exclusive create.
+  - A start has no overall deadline beyond its request budget and its
+    cancel; the sweep of unrecorded folders ages a folder by its creation
+    time, so a fetch that runs for more than a day could lose its folder to a
+    start in another process.
 - **Drafts.** A draft the operator edited is `draft_operator_owned` for the
   model, which can neither replace nor delete it. A path the review's diffs do
   not name, a file with no stored diff, or a line outside the stored diff is
@@ -775,8 +809,17 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
   events. A `host_changed` closing is written by the tool dispatcher when it
   loads the host and finds the record changed.
 - **Project instructions.** A review never loads the workspace's `AGENTS.md`.
-- **Right-hand panel.** **Files** and **Context** only. The **Drafts** tab
-  arrives with increment 5.
+- **PR context.** The context message is recorded when the review starts, as
+  the session's first message, not at the first turn. A review's `review_info`
+  shows it with the manifest's counts, and the header reads the title,
+  author, and state from `review.json` for an open review only, through the
+  review's recorded folders and only while the file's digest is the one
+  `review.started` recorded; a closed review shows none of them. They are the
+  host's words, escaped to one line and shown as inert text, and they are in no
+  journal.
+- **Right-hand panel.** **Files** (titled "Review folder"), **Context** (the
+  token estimate), and **PR context** (the recorded context message and the
+  counts, as plain text). The **Drafts** tab arrives with increment 5.
 - **Tests.** The pipeline, the tools, closing, and the start are tested
   against loopback fixtures built with test-only client constructors. Nothing
   was run against GitHub or a GitHub Enterprise Server instance.

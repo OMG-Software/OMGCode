@@ -126,11 +126,17 @@ pub enum Command {
     SettingsAddReviewHost,
     SettingsSetReviewHostToken,
     SettingsRemoveReviewHost,
+    ReviewSkills,
+    ReviewStart,
+    ReviewProgress,
+    ReviewCancel,
+    ReviewInfo,
+    ReviewRemove,
 }
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 87] = [
+    pub const ALL: [Self; 93] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -218,6 +224,12 @@ impl Command {
         Self::SettingsAddReviewHost,
         Self::SettingsSetReviewHostToken,
         Self::SettingsRemoveReviewHost,
+        Self::ReviewSkills,
+        Self::ReviewStart,
+        Self::ReviewProgress,
+        Self::ReviewCancel,
+        Self::ReviewInfo,
+        Self::ReviewRemove,
     ];
 
     /// The command name exactly as the frontend invokes it.
@@ -311,6 +323,12 @@ impl Command {
             Self::SettingsAddReviewHost => "settings_add_review_host",
             Self::SettingsSetReviewHostToken => "settings_set_review_host_token",
             Self::SettingsRemoveReviewHost => "settings_remove_review_host",
+            Self::ReviewSkills => "review_skills",
+            Self::ReviewStart => "review_start",
+            Self::ReviewProgress => "review_progress",
+            Self::ReviewCancel => "review_cancel",
+            Self::ReviewInfo => "review_info",
+            Self::ReviewRemove => "review_remove",
         }
     }
 
@@ -404,7 +422,13 @@ impl Command {
             | Self::TerminalInput
             | Self::TerminalResize
             | Self::TerminalAck
-            | Self::TerminalClose => WindowLabel::Main,
+            | Self::TerminalClose
+            | Self::ReviewSkills
+            | Self::ReviewStart
+            | Self::ReviewProgress
+            | Self::ReviewCancel
+            | Self::ReviewInfo
+            | Self::ReviewRemove => WindowLabel::Main,
         }
     }
 }
@@ -442,8 +466,8 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 87);
-        assert_eq!(with_window(WindowLabel::Main).len(), 37);
+        assert_eq!(Command::ALL.len(), 93);
+        assert_eq!(with_window(WindowLabel::Main).len(), 43);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
         assert_eq!(with_window(WindowLabel::Settings).len(), 47);
     }
@@ -591,8 +615,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 87);
-        assert_eq!(shared.len(), 87);
+        assert_eq!(COMMAND_NAMES.len(), 93);
+        assert_eq!(shared.len(), 93);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }
