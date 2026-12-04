@@ -3,6 +3,7 @@
 //! review with `review_host_kind_unsupported`.
 
 use super::adapter::{HostHttp, ReviewAdapter};
+use super::azure_devops::{self, AzureDevOpsAdapter};
 use super::bitbucket_cloud::{self, BitbucketCloudAdapter};
 use super::bitbucket_data_center::{self, BitbucketDataCenterAdapter};
 use super::error::ReviewError;
@@ -24,6 +25,10 @@ pub fn supports(kind: ReviewHostKind, pull_request: &PullRequestRef) -> Result<(
         (
             ReviewHostKind::GitHub | ReviewHostKind::GitHubEnterprise,
             PullRequestRef::GitHub { .. },
+        ) => Ok(()),
+        (
+            ReviewHostKind::AzureDevOps | ReviewHostKind::AzureDevOpsServer,
+            PullRequestRef::AzureDevOps { .. },
         ) => Ok(()),
         (ReviewHostKind::BitbucketCloud, PullRequestRef::BitbucketCloud { .. })
         | (ReviewHostKind::BitbucketDataCenter, PullRequestRef::BitbucketDataCenter { .. }) => {
@@ -55,6 +60,16 @@ pub fn adapter_for<'a>(
             },
         ) => Ok(Box::new(GitHubAdapter::new(
             http, owner, repo, *number, lookup,
+        ))),
+        (
+            ReviewHostKind::AzureDevOps | ReviewHostKind::AzureDevOpsServer,
+            PullRequestRef::AzureDevOps {
+                project,
+                repository,
+                id,
+            },
+        ) => Ok(Box::new(AzureDevOpsAdapter::new(
+            http, project, repository, *id,
         ))),
         (
             ReviewHostKind::BitbucketCloud,
@@ -112,6 +127,19 @@ pub fn pull_request_of(
                 owner: owner.to_owned(),
                 repo: repo.to_owned(),
                 number,
+            })
+        }
+        ReviewHostKind::AzureDevOps | ReviewHostKind::AzureDevOpsServer => {
+            if !azure_devops::valid_repository(target_repository) {
+                return Err(ReviewError::Malformed);
+            }
+            let (project, repository) = target_repository
+                .split_once('/')
+                .ok_or(ReviewError::Malformed)?;
+            Ok(PullRequestRef::AzureDevOps {
+                project: project.to_owned(),
+                repository: repository.to_owned(),
+                id: number,
             })
         }
         ReviewHostKind::BitbucketCloud => {

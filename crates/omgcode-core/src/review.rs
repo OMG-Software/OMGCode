@@ -10,6 +10,7 @@
 
 pub mod adapter;
 pub mod adapters;
+pub mod azure_devops;
 pub mod bitbucket_cloud;
 pub mod bitbucket_data_center;
 pub mod context;
@@ -24,6 +25,8 @@ pub mod start;
 pub mod tools;
 pub mod url;
 
+#[cfg(test)]
+mod azure_devops_tests;
 #[cfg(test)]
 mod bitbucket_cloud_tests;
 #[cfg(test)]

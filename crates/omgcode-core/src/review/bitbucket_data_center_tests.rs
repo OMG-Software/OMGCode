@@ -1016,3 +1016,75 @@ fn a_review_is_fetched_end_to_end_through_the_adapter_for_the_kind() {
     assert_eq!(host.targets().len(), 4 + 6);
     assert_plain_gets(&host);
 }
+
+#[test]
+fn a_personal_repository_review_is_fetched_end_to_end() {
+    let personal = |key: &str, slug: &str| repository_json(key, slug);
+    let mut pull = same_repository_pull();
+    pull["toRef"]["repository"] = personal("~JDOE", "slug");
+    pull["fromRef"]["repository"] = personal("~JDOE", "slug");
+    let base = "/projects/~jdoe/repos/slug";
+    let table = vec![
+        (format!("{base}/pull-requests/7"), Answer::json(&pull)),
+        (
+            format!("{base}/pull-requests/7/merge-base"),
+            commit_json(&sha(9)),
+        ),
+        (
+            format!("{base}/pull-requests/7/changes?limit=1000&withComments=false"),
+            changes_page(vec![change("MODIFY", "a.rs", None)], true),
+        ),
+        (
+            format!("{base}/files?at={}&start=0&limit=1000", sha(2)),
+            files_page(&["a.rs"], true, None),
+        ),
+        (
+            format!("{base}/raw/a.rs?at={}", sha(9)),
+            Answer::bytes(b"1\n"),
+        ),
+        (
+            format!("{base}/raw/a.rs?at={}", sha(2)),
+            Answer::bytes(b"2\n"),
+        ),
+    ];
+
+    let data = tempfile::tempdir().expect("data");
+    let root = data.path().join("reviews-v1");
+    let id = Uuid::new_v4();
+    let (mut folder, _path) = ReviewFolder::create(&root, id).expect("folder");
+    let host = TestHost::start(routes(table));
+    let client = host.client(ReviewHostKind::BitbucketDataCenter);
+    let cancel = CancelToken::new();
+    // The address names the personal repository; the manifest's text rebuilds it.
+    let pull_request =
+        pull_request_of(ReviewHostKind::BitbucketDataCenter, "~jdoe/slug", 7).expect("ref");
+    let mut adapter = adapter_for(
+        ReviewHostKind::BitbucketDataCenter,
+        HostHttp::new(&client, &cancel, 6_000),
+        &pull_request,
+        Lookup::Tree,
+    )
+    .expect("adapter");
+    let progress = FetchProgress::default();
+    let output = fetch_review(
+        adapter.as_mut(),
+        &mut folder,
+        host_ref(
+            Uuid::new_v4(),
+            "work",
+            ReviewHostKind::BitbucketDataCenter,
+            "https://bitbucket.example.com/rest/api/1.0",
+        ),
+        id,
+        7,
+        &progress,
+        &cancel,
+    )
+    .expect("fetch");
+    let manifest = &output.manifest;
+    assert_eq!(manifest.target_repository, "~jdoe/slug");
+    assert_eq!(manifest.source_repository, "~jdoe/slug");
+    assert_eq!(manifest.files.len(), 1);
+    assert_eq!(host.targets().len(), 6);
+    assert_plain_gets(&host);
+}
