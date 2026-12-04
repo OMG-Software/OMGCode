@@ -163,13 +163,14 @@ merged to `main` at the time of writing):
   is never the default connection. See
   [Choosing the model connection](#choosing-the-model-connection).
 - Since version 0.92.0 (ADR-0144), **New Review** starts a pull request review
-  from a pasted GitHub or GitHub Enterprise Server address through `review_start`,
+  from a pasted pull request address through `review_start`,
   `review_progress`, and `review_cancel`; a **Reviews** section of the sessions
   panel lists review sessions apart from the workspace groups, and a review
   session's right-hand panel offers **Files**, **Context**, and **PR context**
   (`review_info`, `review_remove`). Review hosts and review skills are recorded in
-  the `settings` window (ADR-0142, ADR-0143). No adapter has run against a
-  real host. See [right-hand panel](#right-hand-panel).
+  the `settings` window (ADR-0142, ADR-0143). Since version 0.93.0 (ADR-0145)
+  an address of any of the eight host kinds is read; no adapter has run
+  against a real host. See [right-hand panel](#right-hand-panel).
 
 Not implemented:
 
@@ -2017,8 +2018,8 @@ waits. The window shows:
   item that cannot be deleted is `credential_orphaned` and inert, and a closed
   review whose folder stayed is `review_removal_incomplete`: the host is gone,
   and removing that review from the Reviews section tries again. The page
-  help says that so far only GitHub and GitHub Enterprise Server hosts can be
-  reviewed (ADR-0144).
+  help says that every kind has a fetch adapter and none has run against a
+  real host (ADR-0144, ADR-0145).
 - **Workspace scope** (ADR-0071). **Workspace settings**, an icon button
   with a folder beside **Send** (ADR-0080), calls `settings_show_workspace` with
   the open session's identifier and nothing else; it is disabled until a

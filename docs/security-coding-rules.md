@@ -480,8 +480,8 @@ crate.
 
 ## Pull request reviews
 
-Review hosts (ADR-0143), review folders, review sessions, and the GitHub
-adapter (ADR-0144) are implemented; the other adapters and posting are
+Review hosts (ADR-0143), review folders, review sessions, and the fetch
+adapters for every host kind (ADR-0144, ADR-0145) are implemented; posting is
 planned. These rules bind the changes that implement the
 [pull request reviews](reviews.md) contract.
 
@@ -491,6 +491,12 @@ planned. These rules bind the changes that implement the
 - Send a review host's token only to that host's recorded REST origin. Never
   follow a redirect to another origin, and never fall back to another token or
   to no token.
+- Never request a URL, host, or scheme that a host's response names: a `next`
+  or `Link` entry, `_links`, `url`, or a redirect. Read one page token or
+  number from a link, within a short character set, and build the request from
+  the adapter's own segments on the recorded origin. End a list on a repeated
+  or non-advancing token, a cap, or an empty page. When a host cannot name the
+  merge base, refuse the review; never substitute the target branch's tip.
 - Keep a review host's token only in protected OS storage, bound to the host
   record by an opaque identifier, and read it only through core's checked load
   into the client that sends it. The request builder takes path segments and

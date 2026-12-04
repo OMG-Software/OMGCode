@@ -7,7 +7,7 @@ operator posts.
 [ADR-0141](adr/0141-review-pull-requests-from-registered-hosts-in-an-isolated-review-folder.md)
 records the decision and the rejected alternatives.
 
-**Increments 2, 3, and 4a are implemented.** Review skills
+**Increments 2, 3, 4a, and 4b are implemented.** Review skills
 ([ADR-0142](adr/0142-record-a-skills-purpose-and-bind-one-review-skill-to-a-session.md))
 are the skill `purpose`, the **Review skills** settings page, and the
 per-session skill binding in core. Review hosts
@@ -19,11 +19,14 @@ the `review-host` commands, and the **Review hosts** settings page. Increment
 is the review folder, the review workspace, the two review tools, closing, the
 GitHub and GitHub Enterprise Server fetch adapter, **New Review**, and the
 **Reviews** section; [Increment 4a as implemented](#increment-4a-as-implemented)
-lists where it differs from this contract. The other four fetch adapters, the
-**Drafts** tab, and posting do not exist yet, so only a GitHub or GitHub
-Enterprise Server host is ever contacted, only to read, and no host has been
-shown to work: the GitHub adapter has run against loopback fixtures only. The
-rest of this document is the contract for the remaining increments listed
+lists where it differs from this contract. Increment 4b
+([ADR-0145](adr/0145-fetch-reviews-from-gitlab-azure-devops-and-bitbucket.md))
+adds the GitLab, Azure DevOps, and Bitbucket fetch adapters, so every host kind
+has one; [Increment 4b as implemented](#increment-4b-as-implemented) lists its
+choices and what it could not settle. The **Drafts** tab and posting do not
+exist yet, a host is contacted only to read, and no host has been shown to
+work: no adapter has run against a real host, and each has run against
+loopback fixtures only. The rest of this document is the contract for the remaining increments listed
 under [Delivery](#delivery). Each increment updates this document, the owning
 guides, and the changelog, and records an ADR for the choices this contract
 leaves open. The term *pull request* (PR) also covers a GitLab merge request.
@@ -182,14 +185,14 @@ A token that can read but not post still reviews; **Post** then fails with
 - **Pacing.** A review keeps at most 4 requests in flight. Adapters honour
   `Retry-After` and the hosts' rate-limit headers, keep GitLab raw-file
   requests below 250 a minute per project (GitLab.com documents 300, and a
-  self-managed instance sets its own), and
+  self-managed instance sets its own; ADR-0145 did not build this, see
+  [Increment 4b as implemented](#increment-4b-as-implemented)), and
   retry one request at most 5 times before failing it with
   `review_host_rate_limited`. The client (increment 3) keeps the four-request
   limit, enforces the redirect rule and the bounds above, and gives an adapter only
   the `Content-Type`, `Link`, `Retry-After`, and rate-limit headers it needs.
-  Pacing, retries, and `review_host_rate_limited` belong to the adapters. The
-  GitHub adapter (increment 4a) fetches one request at a time, so it never
-  has more than one in flight; the other adapters are increment 4b.
+  Pacing, retries, and `review_host_rate_limited` belong to the adapters. Every
+  adapter fetches one request at a time, so none has more than one in flight.
 
 ## PR URL
 
@@ -224,8 +227,9 @@ removes its folder and creates no session.
 2. **Base commit.** The commit the host's own PR diff compares the head with,
    normally the merge base: GitLab's `diff_refs.base_sha`, Azure DevOps
    iteration changes compared with the merge base (`$compareTo=0`), and the
-   Bitbucket Data Center merge-base resource. The GitHub and Bitbucket Cloud
-   adapters choose theirs in their own ADR.
+   Bitbucket Data Center merge-base resource. GitHub's compare endpoint
+   (ADR-0144) and Bitbucket Cloud's merge-base resource (ADR-0145) are the
+   others.
 3. **Changed files.** For each file, in the host's order, until 1,000 files or
    the end of the list: its status, its `old_path` (absent for an added file),
    and its `new_path` (absent for a deleted file). A rename has both, and they
@@ -824,6 +828,94 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
   against loopback fixtures built with test-only client constructors. Nothing
   was run against GitHub or a GitHub Enterprise Server instance.
 
+## Increment 4b as implemented
+
+Where this contract leaves a choice open or the implementation differs, this
+list is authoritative for the other adapters, with
+[Increment 4a as implemented](#increment-4a-as-implemented) for what they
+share. ADR-0145 records the reasons. **No adapter has run against a real host**:
+every request and response shape was read from the host's documentation on
+2026-12-04 and is tested against loopback fixtures built with test-only client
+constructors.
+
+- **Every request.** A `GET` built from path segments and query pairs. An
+  adapter never requests a URL, host, or scheme that a response names. Where a
+  host paginates with a link (GitLab's `Link` header, Bitbucket Cloud's
+  `next`), the adapter reads one page token or number from it and builds its
+  own request on the recorded origin; a link to another host is never
+  requested, and a repeated or non-advancing token or position ends the list.
+- **Repository text.** One rule every host shares (a name with a `/`, no
+  control character, at most 1,024 bytes) is checked after the pull request is
+  read, and each adapter checks the stricter form of its own host, so GitLab
+  groups, Azure DevOps names with a space, and a Bitbucket Data Center
+  personal repository (`~user/slug`) are admitted.
+- **GitLab.** `merge_requests/<iid>`, then `diffs?per_page=20` (at most 60
+  pages), the head tree by keyset pagination (100 entries a page, at most 250
+  pages, so 25,000 entries and then incomplete) and
+  `repository/files/<path>/raw?ref=<commit>`. The base and head are
+  `diff_refs.base_sha` and `head_sha`, and all three `diff_refs` are recorded.
+  A merge request whose `diff_refs` GitLab has not computed yet is
+  `review_host_response_invalid`; the review can be started again later. The
+  total is `changes_count`, and `"1000+"` means unknown. A fork's head is read
+  from the source project. The target path is checked against
+  `references.full`, and `opened` is written `open`. The path pair is kept as
+  the host sent it (`reported`).
+- **Azure DevOps.** The pull request, its latest iteration, that iteration's
+  changes (`$top=500`, at most 10 pages), the head tree in one
+  `recursionLevel=Full` request, and `items?download=true`. The base is the
+  iteration's `commonRefCommit` and the head its `sourceRefCommit`, not the
+  pull request's `lastMergeSourceCommit`. The total is unknown, a tree answer
+  over 8 MiB gives an empty, incomplete listing, a `203` is an expired token
+  (`review_host_unauthorized`), and `active`, `abandoned`, and `completed` are
+  written `open`, `closed`, and `merged`. A change type the adapter does not
+  know, or contradictory flags, is `review_host_response_invalid`.
+- **Bitbucket Cloud.** The pull request, `merge-base/<head>..<destination>` in
+  the target repository with no fallback, `diffstat?pagelen=500` (at most 40
+  pages), the head tree (`max_depth=10`, 100 entries a page, at most 100
+  requests), and `src/<commit>/<path>?format=meta` before the raw file, which
+  is two requests for every version. A link and a submodule are told apart by
+  the `meta` attributes. A Git LFS file is refused with
+  `review_host_lfs_unsupported` and recorded as `fetch_failed`, because the raw
+  request would redirect to another origin.
+- **Bitbucket Data Center.** The pull request, `merge-base`, one `changes`
+  request with the review's limit, the head tree (`files`, 1,000 names a page,
+  at most 100 requests), and `raw/<path>?at=<commit>`. The merge-base resource
+  exists from release 8.16.0 (according to Atlassian's issue tracker); on an
+  older release or when there is no common ancestor the review is refused with
+  `review_host_merge_base_unavailable`, and there is no fallback to the target
+  branch's tip. A submodule is told apart for a path the change list names; a
+  link is not.
+- **Links and submodules on demand.** `review_fetch_file` builds an adapter that
+  has seen no change list or tree, so for GitLab, Azure DevOps, and Data Center
+  it cannot tell a link or a submodule from a file. A link's target text is
+  stored as an ordinary file, and a submodule's path probably ends in
+  `fetch_failed`. Nothing leaves the review folder either way.
+- **Pacing.** No adapter paces itself between requests, and the contract's
+  GitLab limit of 250 raw-file requests a minute for each project was not
+  built: GitLab documents its raw-endpoint limit per project and file path,
+  and an adapter reads each path once per side. The client retries a `429`, a
+  `403` that names a retry, and a `502` to `504` at most five times, with a wait
+  of 1 to 16 seconds that honours `Retry-After`. A host whose limit is an
+  hourly window (Bitbucket Cloud documents hourly limits) therefore ends a long
+  fetch with `review_host_rate_limited`. Azure DevOps sends `Retry-After` with a
+  `200` before it delays a request; no adapter reads it.
+- **Git LFS.** GitLab and Azure DevOps return the pointer text, which is stored
+  as an ordinary file; no adapter produces the `lfs` outcome.
+- **Request cost.** A review of N changed files costs up to 2N requests, one
+  for each version, plus the pull request, the listing, and the tree (at most
+  about 310 for GitLab, 143 for Bitbucket Cloud, 103 for Bitbucket Data
+  Center, and 13 for Azure DevOps). Bitbucket Cloud adds one `meta` request for each version, up to 4N, so a
+  1,000-file review costs about 4,000 requests there, inside the 6,000-request
+  limit until retries are counted.
+- **Codes.** `review_host_merge_base_unavailable` and
+  `review_host_lfs_unsupported` are the two refusals this increment adds. Both
+  show in the start dialog as their fixed text.
+- **Tests.** Each adapter has loopback tests of its requests (including that no
+  address a response names is requested), its field mapping, paging limits,
+  hostile and malformed answers, and one end-to-end fetch through
+  `fetch_review`. The shared repository check is tested for each kind's
+  nested or personal form.
+
 ## Delivery
 
 1. **This contract.** Documentation only.
@@ -842,9 +934,9 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
      right-hand panel rules. Implemented (ADR-0144). The **Files** and
      **Context** tabs exist; the **Drafts** tab does not.
    - **4b. The other adapters.** GitLab and self-managed GitLab, Azure DevOps
-     Services and Server, and Bitbucket Cloud and Data Center. Until 4b, a host
-     of those kinds can be recorded and a review of it is refused with
-     `review_host_kind_unsupported` before anything is created.
+     Services and Server, and Bitbucket Cloud and Data Center. Implemented
+     (ADR-0145). Every kind has an adapter; a kind asked to read another
+     kind's address form is refused with `review_host_kind_unsupported`.
 5. **Drafts and posting.** The **Drafts** tab, the posting adapters, and the
    post journal.
 
@@ -864,20 +956,58 @@ confirmed, or are left to the implementing increment:
   must lie in a diff hunk (assumed, since the API answers 422); whether the
   base repository serves a fork's head commit (the source repository is used).
 - **GitLab.** Whether the target project serves a fork's head commit (the
-  source project is used); a size limit for raw files; the exact scopes for
-  posting (`api` is assumed); what `old_path` the diff list reports for an
-  added file and what `new_path` for a deleted one (the adapter sends the
-  pair as reported); whether a discussion's line must lie in a diff hunk.
+  source project is used, and the target when the fork is gone); a size limit
+  for raw files; the exact scopes for posting (`api` is assumed); what
+  `old_path` the diff list reports for an added file and what `new_path` for a
+  deleted one (the adapter sends the pair as reported); whether a discussion's
+  line must lie in a diff hunk. Also from increment 4b: that `ref` of the tree
+  resource accepts a commit name (the page says branch or tag); that a
+  submodule is a tree entry of type `commit`; what `a_mode` and `b_mode` hold
+  for an added or a deleted file, and that a mode-only change is a file whose
+  modes differ and whose patch is empty; that the raw endpoint answers a
+  link's target as its body; that keyset pagination (GitLab 17.1) is absent
+  from an older host, which is then paged by offset up to 25,000 entries; the
+  release that added `diffs`; whether the 200 KB patch limit is per file or
+  per merge request, and so whether a page of 20 files can pass the 8 MiB JSON
+  limit; how a moved project is answered (the review is refused).
 - **Azure DevOps.** The REST base for a legacy `visualstudio.com` URL; which
   inline-thread fields are required besides `changeTrackingId`; whether a line
   must lie in the diff; Azure DevOps Server rate limiting. Microsoft's PAT page
-  gives both 2026-12-01 and 2027-01-27 as the end of global PATs.
+  gives both 2026-12-01 and 2027-01-27 as the end of global PATs. Also from
+  increment 4b: that the pull request resource accepts a repository's name
+  (its page says ID); the `changeType` values a Git iteration lists, that a
+  rename is listed once at its new path with `originalPath`, and that
+  `commonRefCommit` is always set and is the merge base the web interface
+  compares; that the iterations list is `{count, value}`; that `download=true`
+  with `Accept: application/octet-stream` returns bytes; that the items list
+  returns a whole recursive tree in one answer, and what it does for a very
+  large repository; whether `isSymLink` is set for a link and a submodule is a
+  `commit` entry; whether a deleted fork leaves `forkSource.repository` null;
+  that an invalid token is a `203` with a sign-in page; that Server 2022.1 and
+  later serve `api-version=7.1` (Microsoft's versioning page lists only 7.0).
 - **Bitbucket Cloud.** The scope needed to post comments (the API
   specification lists only `read:pullrequest:bitbucket`); what `pending` means
-  on a comment; the diffstat page size; the base commit.
+  on a comment; the diffstat page size; the base commit. Also from increment
+  4b: that `merge-base/<head>..<destination>` returns the commit the pull
+  request's own diff uses and knows a fork's head commit when asked in the
+  target repository; that the pull request's `diffstat` redirect keeps `pagelen`
+  and `page`; that the root listing is served without its documented trailing
+  slash (the request builder refuses an empty segment; a `404` or `555` is read
+  as an empty, incomplete tree); that `max_depth` above 1 is honoured and
+  paged; that `format=meta` returns `attributes` as documented and that a
+  `link` or `subrepository` file's raw body is its target or commit; that a
+  pull request's short head hash is completed by a commit lookup; that
+  `summary.raw` holds a missing description; the hourly limits (recalled from
+  Atlassian's page, not re-read).
 - **Bitbucket Data Center.** Whether completing a review publishes pending
   comments (so comments are posted one at a time); the internal maximum of the
-  `/changes` resource; the newest long-term support release.
+  `/changes` resource; the newest long-term support release. Also from
+  increment 4b: that `merge-base` exists from 8.16.0 and answers `204` when
+  there is no common ancestor; that `/changes` ignores `start` and truncates at
+  its limit; that a deleted file is named by `path`; that a submodule change
+  carries its commit in `contentId` and `fromContentId`; that `files` without a
+  path lists the repository root recursively and `at` takes a full commit hash;
+  that personal project keys are `~` plus the user name in upper case.
 - **Instances.** The project has no Azure DevOps Server or Bitbucket Data
   Center instance to test against.
 
