@@ -384,18 +384,39 @@ fn text_ok(text: &str, limit: usize) -> bool {
     !text.is_empty() && text.len() <= limit && !text.chars().any(char::is_control)
 }
 
+/// Whether `character` is a bidirectional embedding, override, or isolate
+/// (U+202A to U+202E, U+2066 to U+2069): it reorders the text around it, so a
+/// body that holds one can show an operator a comment that differs from the
+/// one stored, or posted.
+const fn is_bidi_control(character: char) -> bool {
+    matches!(character as u32, 0x202A..=0x202E | 0x2066..=0x2069)
+}
+
 /// A draft body or context: control characters other than tab and line feed
-/// are refused.
+/// are refused. The context is built by core from escaped text, so it needs
+/// no more; a body comes from the model.
 fn body_chars_ok(text: &str) -> bool {
     text.chars()
-        .all(|character| !character.is_control() || character == '\t' || character == '\n')
+        .all(|character| character == '\t' || character == '\n' || !character.is_control())
 }
 
 /// Whether a draft body is acceptable: 1 byte to 8 KiB, tab and line feed the
-/// only control characters.
+/// only control characters, and no bidirectional embedding, override, or
+/// isolate.
 #[must_use]
 pub fn draft_body_ok(text: &str) -> bool {
-    !text.is_empty() && text.len() <= MAX_DRAFT_BODY_BYTES && body_chars_ok(text)
+    !text.is_empty()
+        && text.len() <= MAX_DRAFT_BODY_BYTES
+        && body_chars_ok(text)
+        && !text.chars().any(is_bidi_control)
+}
+
+/// A body as a model sends it, with each carriage return and line feed pair
+/// turned into one line feed, the line ending a recorded body has. A carriage
+/// return on its own stays and makes [`draft_body_ok`] refuse the body.
+#[must_use]
+pub fn normalize_draft_body(text: &str) -> String {
+    text.replace("\r\n", "\n")
 }
 
 /// Validate `event` against the state in `snapshot`, then apply it. Nothing

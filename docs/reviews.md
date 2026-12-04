@@ -109,7 +109,12 @@ A token that can read but not post still reviews; **Post** then fails with
   [--base-url <url>] [--organization <organization>] --revision <n>` reads the
   token from standard input. `review-host list` prints the hosts without
   tokens. `review-host remove <name> --revision <n>` removes the record and
-  its token. `review-host set-token <name> --revision <n>` replaces a host's
+  its token and closes the host's reviews. It deletes no review folder: the
+  CLI cannot see a turn or a `review_fetch_file` call that the desktop
+  application runs in one of those reviews, so it reports every closed review
+  as `review_removal_incomplete`, and removing the review in the desktop
+  application, which first stops its own turns, deletes the folder and the
+  ledger. `review-host set-token <name> --revision <n>` replaces a host's
   token, read from standard input. The contract first omitted it, but without
   it an expiring token could only be replaced by removing the host and closing
   its reviews. It stores the new item, records the binding, and then deletes
@@ -288,8 +293,13 @@ Each file version has one outcome:
 | `fetch_failed` | The host refused or failed; the code is recorded |
 
 **More than 1,000 changed files.** The review keeps the first 1,000 in the
-host's order and is marked partial. The manifest records the total when the
-host reports one. The session header, the **Drafts** tab, and the **Post**
+host's order and is marked partial. The list also ends, marked partial, when
+the records of the files fetched so far could no longer fit `review.json` or
+`pr/files.txt` within their 1 MiB limits, which a thousand changed files with
+256-byte paths and notes can reach: the fetch counts the largest record a file
+can have before it downloads the file, drops the notes of a link or submodule
+record that no longer fits, and stops before a file whose record would not fit
+even without them. The manifest records the total when the host reports one. The session header, the **Drafts** tab, and the **Post**
 confirmation say "Partial: N of M changed files". A host's own cap can make a
 review partial sooner (GitLab's default is 1,000 diff files).
 
@@ -378,10 +388,15 @@ reporting success.
    running post is not cancelled, because a cancelled
    request could leave its outcome unknown; **Remove review…** refuses with
    `post_running`, and removing the host waits for the post to finish.
-3. After cleanup is observed, core deletes the folder. When cleanup is not
-   observed within 60 seconds, or the folder cannot be fully deleted, the
-   review stays closed, the folder is left, and the result is
-   `review_removal_incomplete`, which the operator can retry.
+3. After cleanup is observed, core deletes the folder, then the review's fetch
+   ledger and the two files beside it (`<id>.ledger.tmp` and
+   `<id>.ledger.lock`). When cleanup is not observed within 60 seconds, or the
+   folder or a ledger file cannot be deleted, the review stays closed and the
+   result is `review_removal_incomplete`, which the operator can retry. A
+   folder counts as deleted when nothing is left at its place, not when the
+   deletion fails with a name that is not found. A start also deletes the
+   ledger files of a closed review whose folder is gone, once they are a day
+   old.
 
 The session journal stays, like any session's history, and can be archived. It
 is a record: a closed review runs no turn, and its drafts cannot be posted.
@@ -463,7 +478,9 @@ line of `pr/tree.txt`; otherwise the recoverable result is `path_not_in_tree`.
 Core downloads the whole file at the head commit from the source repository
 into `fetched/<path>`, with the same outcomes as a fetch, and answers as the
 read tool would. A review allows 500 calls and 64 MiB; after that the result is
-`review_fetch_limit`. A host record that no longer matches the review's
+`review_fetch_limit`. One call at a time changes a review's ledger, so a call
+made while another of the review runs is refused with `review_busy` before any
+request is sent, and the budgets cannot be overrun. A host record that no longer matches the review's
 binding gives `review_host_changed`, and an unreadable token
 `review_host_unavailable`. Because the path must already be listed, the model
 cannot put text of its choosing into a request URL. The host still sees which
@@ -482,7 +499,11 @@ listed files are fetched.
   Otherwise the recoverable result is `line_not_in_diff`. Requiring a diff
   line on every host is deliberately narrower than some hosts need.
 - `body`: 1 byte to 8 KiB of UTF-8, with no control character other than tab
-  and line feed.
+  and line feed, and no bidirectional embedding, override, or isolate (U+202A
+  to U+202E, U+2066 to U+2069), which could show the operator a comment that
+  differs from the stored one. Each carriage return and line feed pair is
+  accepted as one line feed before the body is checked and recorded; a lone
+  carriage return is refused.
 
 The tool's argument JSON may be up to 32 KiB, the limit the create, edit,
 multi-edit, and Git write tools already have
@@ -509,7 +530,11 @@ a fixed order, so the same review always gives the same text:
 
 1. The host kind, repository, PR number, base and head commits, author, state,
    any partial or incomplete note, and the folder layout.
-2. The title, and the description's first 4 KiB.
+2. The title, and the description's first 4 KiB. The description's lines
+   each start with `| `, a line says where the description ends (`End of
+   description.`), and the changed files follow that line, so a description
+   cannot add a field, end itself early, or add a file to the list: only a
+   line that does not start with `| ` is the review's own.
 3. One line per changed file, in the host's order, with its number and review
    path, while the message stays within 16 KiB, then one line saying how many
    more files `pr/files.txt` lists.
@@ -756,7 +781,11 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
   `unportable_path`. Content that is not UTF-8 or holds a NUL is `binary`.
   `pr/tree.txt` lists only portable paths and stops at 1 MiB, so it can list
   fewer than 100,000 entries; the manifest records how many the host reported
-  and whether the listing is complete.
+  and whether the listing is complete. Two different, non-empty versions of a
+  file are compared only when each has at most 50,000 lines: the comparison
+  cannot be cancelled and takes more than a minute on 1 MiB of lines drawn
+  from a few values, in a debug build. A pair over the limit has the diff
+  outcome `too_large` and no stored diff, and both versions are stored.
 - **GitHub.** The merge base comes from the compare endpoint, with no
   fallback if that fails. A head tree answer over 8 MiB gives an empty,
   incomplete listing. A file's bytes come from `git/blobs/{sha}`. The start
@@ -773,7 +802,13 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
   64 MiB for a review, counted in `reviews-v1/<id>.ledger`. A damaged ledger
   refuses the call instead of resetting the count. A path over 256 bytes is
   refused as `unportable_path` before the ledger or the host is touched, as at
-  the start, so the ledger stays bounded.
+  the start, so the ledger stays bounded. A call holds an exclusive lock on
+  `reviews-v1/<id>.ledger.lock` for its whole run (`review_busy` for a second
+  one). The call counts before its request and the file's bytes after the file
+  is stored. When the ledger could not be saved after a file was stored, a
+  retry finds the file at its name: if its bytes are the bytes the host sends,
+  the retry counts it, and any other bytes are `review_unavailable`, never
+  replaced.
 - **Limits.** At most 32 reviews are open. A closed review keeps its record, so
   at most 1,024 are recorded in all; a start that finds either limit reached
   is refused before it creates a folder or sends a request, with
@@ -785,17 +820,16 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
     are two names here and on NTFS, and would be one on a volume that
     normalizes; the write then fails exclusively and records `unportable_path`.
   - `pr/files.txt` is the authoritative list of changed files. The PR context
-    message lists them too, but a description is untrusted text that can
-    imitate any line of it.
-  - The manifest is checked against its 1 MiB limit only after the fetch, so a
-    PR whose changed files carry very long escaped names can fail the start
-    late with the manifest too large. The start fails closed.
+    message lists them too, after the line that ends the description.
   - A failed start closes the record it wrote on a best-effort basis. If the
     settings store cannot be opened a second time, the record stays open with
     no folder and no session, and holds one of the 32 open slots until its
     host is removed.
-  - A failed ledger save after a stored file loses that file's accounting, and
-    a retry of the same path then fails at the exclusive create.
+  - A file whose path is refused is listed with its path as visible text
+    (`pr/files.txt` and the PR context show a control, bidirectional, separator,
+    or byte order mark character as a numbered escape), so no draft can name it.
+    No character that the list escapes is in a path that is stored, so the path
+    a draft names is the path the list shows.
   - A start has no overall deadline beyond its request budget and its
     cancel; the sweep of unrecorded folders ages a folder by its creation
     time, so a fetch that runs for more than a day could lose its folder to a

@@ -493,22 +493,30 @@ impl ControlStore {
         &self,
         directory: &DirectoryRecord,
     ) -> Result<(), ControlError> {
-        let root = match self.review_folder_root() {
-            Ok(root) => root,
-            Err(_) => return Ok(()),
-        };
-        let record = match DirectoryRecord::capture(&root) {
-            Ok(record) => record,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.into()),
-        };
-        if record.contains(directory)? || directory.contains(&record)? {
-            return Err(ControlError::ReviewRefused(
-                "a workspace or granted folder cannot contain or lie inside a review folder",
-            ));
-        }
-        Ok(())
+        refuse_review_folder_overlap(self.review_folder_root(), directory)
     }
+}
+
+/// The rule of [`ControlStore::check_not_review_folder`] given the review
+/// folder root, or the reason it could not be found. A security check fails
+/// closed: a root that cannot be found refuses the directory with that reason,
+/// and never lets it pass.
+fn refuse_review_folder_overlap(
+    root: Result<PathBuf, ControlError>,
+    directory: &DirectoryRecord,
+) -> Result<(), ControlError> {
+    let root = root?;
+    let record = match DirectoryRecord::capture(&root) {
+        Ok(record) => record,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    if record.contains(directory)? || directory.contains(&record)? {
+        return Err(ControlError::ReviewRefused(
+            "a workspace or granted folder cannot contain or lie inside a review folder",
+        ));
+    }
+    Ok(())
 }
 
 /// The events and bytes the open reviews keep free so each can be closed.

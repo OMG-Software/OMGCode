@@ -92,6 +92,11 @@ fn each_rule_refuses_with_its_own_reason() {
         ("a\u{2067}b", PathRefusal::BidiControl),
         ("a\u{2068}b", PathRefusal::BidiControl),
         ("a\u{2069}b", PathRefusal::BidiControl),
+        ("a\u{061c}b", PathRefusal::BidiControl),
+        ("a\u{200e}b", PathRefusal::BidiControl),
+        ("a\u{200f}b", PathRefusal::BidiControl),
+        ("\u{feff}a", PathRefusal::ByteOrderMark),
+        ("a\u{feff}b", PathRefusal::ByteOrderMark),
         ("a\u{2028}b", PathRefusal::LineSeparator),
         ("a\u{2029}b", PathRefusal::LineSeparator),
         (".", PathRefusal::DotComponent),
@@ -257,6 +262,44 @@ fn the_limits_are_the_brokers_less_the_folder_a_path_is_stored_in() {
 }
 
 #[test]
+fn every_character_the_review_text_escapes_is_refused_in_a_path() {
+    // The text a model reads shows these characters as `\u{XXXX}`. A path that
+    // held one would be stored under its real name, shown under another, and
+    // never match a draft that copies the shown one.
+    let mut escaped = 0_u32;
+    for code in 0..=0x10_FFFF_u32 {
+        let Some(character) = char::from_u32(code) else {
+            continue;
+        };
+        let refused = check_character(character).is_err();
+        if is_display_escaped(character) {
+            escaped += 1;
+            assert!(
+                refused,
+                "U+{code:04X} is escaped in text and admitted in a path"
+            );
+        }
+    }
+    assert!(escaped > 60, "the sweep saw {escaped} escaped characters");
+}
+
+#[test]
+fn a_path_that_is_admitted_is_shown_exactly_as_it_is_stored() {
+    let text = "src/日本語/ünï-çóde/ ok.rs";
+    let admitted = path(text);
+    assert_eq!(
+        crate::review::model::display_text(admitted.as_str(), 1024),
+        text
+    );
+    // A refused one is shown with its escapes, which no draft can name.
+    assert!(parse("a\u{200e}b").is_err());
+    assert_eq!(
+        crate::review::model::display_text("a\u{200e}b", 1024),
+        "a\\u{200E}b"
+    );
+}
+
+#[test]
 fn a_refusal_names_a_rule_and_never_repeats_the_input() {
     let hostile = "secret-name-\u{202e}-text";
     let error = parse(hostile).expect_err("a bidirectional override is refused");
@@ -275,6 +318,7 @@ fn a_refusal_names_a_rule_and_never_repeats_the_input() {
         PathRefusal::Backslash,
         PathRefusal::ControlCharacter,
         PathRefusal::BidiControl,
+        PathRefusal::ByteOrderMark,
         PathRefusal::LineSeparator,
         PathRefusal::ReservedName,
         PathRefusal::DeviceName,

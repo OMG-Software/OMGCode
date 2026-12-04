@@ -208,7 +208,10 @@ impl DesktopService {
         let _guard = ChangeGuard::take(&self.inner.settings_change)?;
         let credentials = CredentialStore::open(&self.inner.data_root)
             .map_err(|error| DesktopError::from_credential(&error))?;
-        // A start in flight holds the token being replaced: it ends first.
+        // A start in flight holds the token being replaced: it ends first, but
+        // only for a change that is going to happen. A request that names a
+        // host that is gone, or a revision that has passed, ends no start.
+        self.check_host_unchanged(revision, &name)?;
         self.inner.cancel_review_starts();
         self.apply_checked(|store| {
             match store.set_review_host_token(&credentials, &name, &secret, revision) {
@@ -221,6 +224,16 @@ impl DesktopService {
                 Err(error) => Err(DesktopError::from_review_host_credential(&error)),
             }
         })
+    }
+
+    /// Refuse a change to host `name` when the settings are no longer at
+    /// `revision` or the host is no longer recorded. The store is released
+    /// before this returns.
+    fn check_host_unchanged(&self, revision: u64, name: &str) -> Result<(), DesktopError> {
+        let store = self.inner.open_or_create_control()?;
+        check_revision(&store, revision)?;
+        store.review_host(name).ok_or_else(unknown_host)?;
+        Ok(())
     }
 
     /// `settings` only. Remove a recorded review host and delete its token, as
@@ -260,7 +273,11 @@ impl DesktopService {
         };
         confirm(prompt, &confirmation)?;
         // A start in flight holds this host's token in memory: it ends before
-        // the removal, not after the next request.
+        // the removal, not after the next request. The dialog may have stayed
+        // open while the settings changed, so the host and the revision are
+        // checked again first: a removal that is going to be refused ends no
+        // start.
+        self.check_host_unchanged(revision, &name)?;
         self.inner.cancel_review_starts();
         // The shared removal opens the native store before it records anything
         // and checks the revision again under the journal's lock.

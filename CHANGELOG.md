@@ -447,6 +447,62 @@ Changes are recorded here before a release version is assigned.
     **Drafts** tab, and posting (increment 5). A pull request or file-list
     answer that does not match the documented shape ends the start with
     `review_host_response_invalid`.
+  - Fixed after a review of this increment, each with a test (ADR-0144):
+    - The review header says "Partial: N of M changed files" and "Incomplete: K
+      changed files without stored content" with the counts by outcome, as the
+      contract says, and no longer shows an error while the journal is busy: the
+      header and the **PR context** tab show the loading line and ask again every
+      second, at most 30 times.
+    - A start whose progress read answers `busy` after the fetch finished no
+      longer ends the dialog's wait and re-enables **Start review**, which could
+      fetch the same review twice. The dialog asks again, and after 30 busy
+      answers in a row says that the review may have been created.
+    - The PR context fences the description: each line starts with `| ` and a
+      line says where it ends, so a description cannot forge a field, its own
+      end, or a file of the list.
+    - `review.json` and `pr/files.txt` stay inside their 1 MiB limits. The fetch
+      counts the largest record of a file before it downloads the file, drops
+      the notes of a record that no longer fits, and ends the list, marked
+      partial, when even that does not fit. About 900 changed links with
+      250-byte paths could fail the whole fetch after the downloads. `review.json`
+      is written compactly.
+    - Registering a workspace or granting a folder fails closed when the review
+      folder root cannot be found.
+    - `review_fetch_file`: one call at a time changes a review's ledger
+      (`<id>.ledger.lock`; a second call is refused with `review_busy` and sends
+      nothing), so its 500-call and 64 MiB budgets cannot be overrun. A file
+      stored before a failed ledger save is counted by the retry when its bytes
+      are the host's, instead of `review_unavailable` for good, and a failed save
+      removes its temporary file. Removing a review removes its ledger, temporary
+      file, and lock, and stays incomplete while one is left; a start sweeps
+      them for a closed review whose folder is gone.
+    - A review folder counts as deleted only when nothing is at its place, not
+      when the deletion fails with a not-found error that can name an entry inside
+      it.
+    - A path that the review text shows as an escape can no longer be stored:
+      `ReviewPath` also refuses U+061C, U+200E, U+200F, and U+FEFF, and a test
+      keeps the two character sets equal, so the path in the context is the path a
+      draft names.
+    - A request may have 48 path segments (it was 32), so the contents request
+      for a path of 30 components (34 segments) is no longer refused.
+    - A draft body with a bidirectional embedding, override, or isolate is
+      refused, and a carriage return and line feed pair is accepted as a line
+      feed.
+    - A token replacement or host removal that is going to be refused (a stale
+      revision, an unknown host, or settings that changed during the dialog)
+      cancels no start in flight.
+    - **Remove review…** takes the settings-change flag after its confirmation,
+      for the closing record only; held across the dialog it made a start that had
+      finished downloading fail with `settings_change_running`.
+    - Two different versions of more than 50,000 lines are not compared (the diff
+      outcome is `too_large`, and both versions are stored): in a debug build the
+      comparison took 1.2 to 3.3 seconds at 40,000 lines and over a minute on 1 MiB
+      of lines drawn from a few values, and cannot be cancelled. Release timings
+      were not measured.
+    - The trusted CLI's `review-host remove` closes the host's reviews but
+      deletes no folder, because it cannot see a turn in the desktop application;
+      every review is reported as `review_removal_incomplete` and removing it in
+      the desktop finishes it.
 - Version 0.91.0 implements increment 3 of the pull request review contract,
   review hosts (ADR-0143).
   - The operator can record a review host: a name, one of eight kinds

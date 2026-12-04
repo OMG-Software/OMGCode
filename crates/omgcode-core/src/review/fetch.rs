@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use uuid::Uuid;
 
 use super::adapter::{Commits, Fetched, PullRequestInfo, RawFile, ReviewAdapter, Side};
+use super::budget::RecordBudget;
 use super::diff::{DiffRefusal, render_unified_diff};
 use super::error::ReviewError;
 use super::folder::{ReviewFolder, is_collision};
@@ -160,10 +161,19 @@ pub fn fetch_review(
     let mut head_claims = PathClaims::new();
     let mut files = Vec::with_capacity(listed.files.len());
     let mut failures = 0_u32;
+    let mut budget = RecordBudget::default();
+    // Whether the list ended early because the records could not take another file.
+    let mut cut_short = false;
     for (index, raw) in listed.files.into_iter().enumerate() {
         check(cancel)?;
         let number = u32::try_from(index + 1).map_err(|_| ReviewError::Malformed)?;
-        let file = fetch_file(
+        // `review.json` and `pr/files.txt` have 1 MiB each. A file whose record
+        // would not fit is not downloaded, and the review is partial.
+        if !budget.admits(number, &raw) {
+            cut_short = true;
+            break;
+        }
+        let mut file = fetch_file(
             adapter,
             folder,
             &commits,
@@ -189,9 +199,11 @@ pub fn fetch_review(
                 failures = 0;
             }
         }
+        budget.take(&mut file);
         files.push(file);
         progress.done.store(number, Ordering::SeqCst);
     }
+    let partial = partial || cut_short;
 
     progress.set_phase(Phase::Manifest);
     folder.write("pr/files.txt", files_text(&files).as_bytes())?;
@@ -299,38 +311,39 @@ fn write_tree(
 }
 
 /// The text of `pr/files.txt`: one tab-separated line per changed file.
-fn files_text(files: &[ChangedFile]) -> String {
-    let mut text = String::new();
-    for file in files {
-        let path = |value: &Option<String>| {
-            value
-                .as_deref()
-                .map_or_else(|| "-".to_owned(), |value| display_text(value, 300))
-        };
-        let version = |record: &Option<VersionRecord>| match record {
-            None => "-".to_owned(),
-            Some(record) => match (&record.code, &record.note) {
-                (Some(code), _) => format!("{}:{code}", record.outcome.as_str()),
-                (None, Some(note)) => format!("{}:{note}", record.outcome.as_str()),
-                (None, None) => record.outcome.as_str().to_owned(),
-            },
-        };
-        let diff = file
-            .diff
-            .as_ref()
-            .map_or_else(|| "-".to_owned(), |diff| diff.outcome.as_str().to_owned());
-        text.push_str(&format!(
-            "{:04}\t{}\t{}\t{}\tbase={}\thead={}\tdiff={}\n",
-            file.number,
-            file.status.as_str(),
-            path(&file.old_path),
-            path(&file.new_path),
-            version(&file.base),
-            version(&file.head),
-            diff,
-        ));
-    }
-    text
+pub(super) fn files_text(files: &[ChangedFile]) -> String {
+    files.iter().map(files_line).collect()
+}
+
+/// The line of `pr/files.txt` for one changed file, ended by a line feed.
+pub(super) fn files_line(file: &ChangedFile) -> String {
+    let path = |value: &Option<String>| {
+        value
+            .as_deref()
+            .map_or_else(|| "-".to_owned(), |value| display_text(value, 300))
+    };
+    let version = |record: &Option<VersionRecord>| match record {
+        None => "-".to_owned(),
+        Some(record) => match (&record.code, &record.note) {
+            (Some(code), _) => format!("{}:{code}", record.outcome.as_str()),
+            (None, Some(note)) => format!("{}:{note}", record.outcome.as_str()),
+            (None, None) => record.outcome.as_str().to_owned(),
+        },
+    };
+    let diff = file
+        .diff
+        .as_ref()
+        .map_or_else(|| "-".to_owned(), |diff| diff.outcome.as_str().to_owned());
+    format!(
+        "{:04}\t{}\t{}\t{}\tbase={}\thead={}\tdiff={}\n",
+        file.number,
+        file.status.as_str(),
+        path(&file.old_path),
+        path(&file.new_path),
+        version(&file.base),
+        version(&file.head),
+        diff,
+    )
 }
 
 /// Read both versions of one file, store them, and store its diff.

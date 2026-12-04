@@ -8,7 +8,7 @@
 //! that wait for a flag. A review session is made the way core makes one,
 //! through the session journal's own constructors, without a fetch.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1022,20 +1022,108 @@ fn a_session_of_no_review_is_refused_before_the_dialog() {
     drop(ChangeGuard::take(&fixture.inner().settings_change).expect("the flag was released"));
 }
 
+/// A dialog that tells what the settings-change flag was while it showed, and
+/// can end a change that was running when it opened.
+struct WatchesTheFlag<'a> {
+    inner: &'a Inner,
+    /// Whether the flag could be taken at the question.
+    free: Cell<Option<bool>>,
+    /// A change that ends while the dialog is open.
+    ends: RefCell<Option<ChangeGuard<'a>>>,
+}
+
+impl<'a> WatchesTheFlag<'a> {
+    fn new(inner: &'a Inner) -> Self {
+        Self {
+            inner,
+            free: Cell::new(None),
+            ends: RefCell::new(None),
+        }
+    }
+}
+
+impl SettingsPrompt for WatchesTheFlag<'_> {
+    fn pick_folder(&self, _purpose: FolderPurpose, _start: Option<&Path>) -> Option<PathBuf> {
+        panic!("no folder dialog is expected");
+    }
+
+    fn confirm(&self, _confirmation: &Confirmation) -> bool {
+        drop(self.ends.borrow_mut().take());
+        self.free
+            .set(Some(ChangeGuard::take(&self.inner.settings_change).is_ok()));
+        true
+    }
+}
+
 #[test]
-fn a_removal_waits_for_the_settings_change_in_progress() {
+fn the_removal_dialog_does_not_hold_the_settings_flag() {
+    // A start that has downloaded a review needs the flag to finish, and fails
+    // after ten seconds of waiting: the dialog must not keep it for as long as
+    // the operator takes to answer.
+    let fixture = Fixture::new();
+    let review = fixture.review("acme/widgets", "context");
+    let prompt = WatchesTheFlag::new(fixture.inner());
+    let result = fixture
+        .service
+        .review_remove(fixture.request(review.session_id), &prompt)
+        .expect("removed");
+    assert_eq!(
+        prompt.free.get(),
+        Some(true),
+        "the flag was free at the dialog"
+    );
+    assert!(result.closed && result.folder_deleted);
+    drop(ChangeGuard::take(&fixture.inner().settings_change).expect("the flag was released"));
+}
+
+#[test]
+fn a_change_that_ends_during_the_dialog_does_not_stop_the_removal() {
+    let fixture = Fixture::new();
+    let review = fixture.review("acme/widgets", "context");
+    let prompt = WatchesTheFlag::new(fixture.inner());
+    *prompt.ends.borrow_mut() =
+        Some(ChangeGuard::take(&fixture.inner().settings_change).expect("flag"));
+    let result = fixture
+        .service
+        .review_remove(fixture.request(review.session_id), &prompt)
+        .expect("the removal takes the flag once the change ends");
+    assert!(result.closed && result.folder_deleted);
+    assert!(!review.folder.exists());
+}
+
+#[test]
+fn a_removal_that_cannot_take_the_flag_after_the_dialog_changes_nothing() {
     let fixture = Fixture::new();
     let review = fixture.review("acme/widgets", "context");
     let held = ChangeGuard::take(&fixture.inner().settings_change).expect("flag");
-    let prompt = Answers::none();
+    let prompt = Answers::with(&[true]);
+    // A change that does not end: the wait stops at once for a cancelled token.
+    let gave_up = CancelToken::new();
+    gave_up.cancel();
     let error = fixture
         .service
-        .review_remove(fixture.request(review.session_id), &prompt)
+        .remove_review(fixture.request(review.session_id), &prompt, &gave_up)
         .expect_err("another change runs");
     assert_eq!(error.code(), "settings_change_running");
-    assert!(prompt.shown().is_empty());
-    assert!(review.folder.is_dir());
+    assert_eq!(prompt.shown().len(), 1, "the operator was asked first");
+    assert!(review.folder.join("review.json").is_file());
+    let workspace: WorkspaceId = review.id.to_string().parse().expect("id");
+    assert!(
+        fixture
+            .store()
+            .review_workspace(workspace)
+            .is_some_and(omgcode_core::control::ReviewWorkspace::is_active),
+        "the review was not closed"
+    );
+    assert_eq!(fixture.closed_in_journal(review.session_id), None);
     drop(held);
+    // Asking again, once the change has ended, removes it.
+    let again = Answers::with(&[true]);
+    let result = fixture
+        .service
+        .review_remove(fixture.request(review.session_id), &again)
+        .expect("removed");
+    assert!(result.closed && result.folder_deleted);
 }
 
 #[test]
@@ -1566,6 +1654,100 @@ fn a_declined_removal_cancels_nothing() {
     let view = fixture.progress(operation).expect("progress");
     assert_eq!(view.state, ReviewOperationState::Running);
     assert!(!view.cancel_requested);
+    release.store(true, Ordering::Release);
+    fixture.finished(operation);
+}
+
+/// A dialog that records another host while it shows, as the trusted CLI could.
+struct ChangesWhileAsking<'a>(&'a Fixture);
+
+impl SettingsPrompt for ChangesWhileAsking<'_> {
+    fn pick_folder(&self, _purpose: FolderPurpose, _start: Option<&Path>) -> Option<PathBuf> {
+        None
+    }
+
+    fn confirm(&self, _confirmation: &Confirmation) -> bool {
+        let mut store = self.0.store();
+        let credentials = CredentialStore::open(&self.0.data).expect("credential store");
+        let revision = store.revision();
+        drop(
+            store
+                .add_review_host(
+                    &credentials,
+                    &NewReviewHost {
+                        name: "another",
+                        kind: ReviewHostKind::GitLab,
+                        base_url: None,
+                        organization: None,
+                    },
+                    &Secret::new(b"another-review-desktop-token-77".to_vec()).expect("token"),
+                    revision,
+                )
+                .expect("another host"),
+        );
+        true
+    }
+}
+
+#[test]
+fn a_change_that_will_be_refused_cancels_no_start() {
+    let fixture = Fixture::new();
+    fixture.review("acme/widgets", "context");
+    let release = Arc::new(AtomicBool::new(false));
+    let wait = Arc::clone(&release);
+    let operation = fixture
+        .spawn(move |_, _, _| {
+            wait_only_for(&wait);
+            cancelled()
+        })
+        .expect("began");
+    let revision = fixture.store().revision();
+    let token = |revision: u64, name: &str| -> ReviewHostTokenRequest {
+        serde_json::from_value(serde_json::json!({
+            "revision": revision,
+            "name": name,
+            "token": "replacement-token-value",
+        }))
+        .expect("a request")
+    };
+    let assert_untouched = |what: &str| {
+        let view = fixture.progress(operation).expect("progress");
+        assert_eq!(view.state, ReviewOperationState::Running, "{what}");
+        assert!(!view.cancel_requested, "{what}");
+    };
+
+    // A token for a revision that has passed, and for a host nothing records.
+    let error = fixture
+        .service
+        .settings_set_review_host_token(token(revision + 3, HOST_NAME))
+        .expect_err("stale");
+    assert_eq!(error.code(), "stale_revision");
+    assert_untouched("a stale token change");
+    let error = fixture
+        .service
+        .settings_set_review_host_token(token(revision, "nobody"))
+        .expect_err("unknown host");
+    assert_eq!(error.code(), "control");
+    assert_untouched("a token change for an unknown host");
+
+    // A removal that the operator confirms while the settings change under it.
+    let error = fixture
+        .service
+        .settings_remove_review_host(
+            ReviewHostRemoveRequest {
+                revision,
+                name: HOST_NAME.to_owned(),
+            },
+            &ChangesWhileAsking(&fixture),
+        )
+        .expect_err("stale after the dialog");
+    assert_eq!(error.code(), "stale_revision");
+    assert!(
+        fixture.store().review_host(HOST_NAME).is_some(),
+        "not removed"
+    );
+    assert_untouched("a removal made stale by its own dialog");
+
     release.store(true, Ordering::Release);
     fixture.finished(operation);
 }

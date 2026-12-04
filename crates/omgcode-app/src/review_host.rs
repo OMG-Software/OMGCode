@@ -20,7 +20,7 @@ use omgcode_core::control::{
 };
 use uuid::Uuid;
 
-use crate::review_close::{NoTurns, ReviewRemoval, ReviewTurns, finish_closing};
+use crate::review_close::{ReviewRemoval, ReviewTurns, UnseenTurns, finish_closing};
 
 /// A removed review host, and what finishing the closing of its reviews left.
 ///
@@ -58,12 +58,15 @@ impl Deref for ReviewHostRemoved {
     }
 }
 
-/// Remove the named review host and its token.
+/// Remove the named review host and its token. The reviews bound to it are
+/// closed, and every one of their folders is left for the desktop application
+/// to delete: this caller cannot see a turn that runs there, so each is listed
+/// in [`ReviewHostRemoved::incomplete`].
 ///
 /// The native store is opened first, so an unavailable or locked store refuses
 /// the command before anything is recorded. An item that cannot be deleted is
-/// returned in [`ReviewHostRemoval::orphan`], and a review folder that cannot
-/// be deleted in [`ReviewHostRemoved::incomplete`], never as an error that
+/// returned in [`ReviewHostRemoval::orphan`], and a review folder that is not
+/// deleted in [`ReviewHostRemoved::incomplete`], never as an error that
 /// hides the recorded removal.
 ///
 /// # Errors
@@ -75,8 +78,9 @@ pub fn remove_review_host(
     name: &str,
     revision: u64,
 ) -> Result<ReviewHostRemoved, ReviewHostCredentialError> {
-    // The trusted CLI runs no review turn of its own to stop.
-    remove_review_host_with(data_root, name, revision, &NoTurns)
+    // The desktop application may be running a turn of a review this closes, in
+    // another process the CLI cannot see or stop, so no folder is deleted here.
+    remove_review_host_with(data_root, name, revision, &UnseenTurns)
 }
 
 /// [`remove_review_host`], with the caller's way to stop the turns of the

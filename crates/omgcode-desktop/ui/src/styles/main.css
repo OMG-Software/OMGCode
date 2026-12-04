@@ -1861,11 +1861,16 @@ mark {
   overflow-wrap: anywhere;
 }
 
-.review-bar > .review-note {
+.review-bar > .review-note,
+.review-bar > .review-counts {
   margin: 0;
   padding: 0;
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+.review-bar > .review-counts {
+  color: var(--muted);
 }
 
 .chip-closed {

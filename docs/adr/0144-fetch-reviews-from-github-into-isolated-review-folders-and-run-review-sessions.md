@@ -156,6 +156,50 @@ the host's documentation and is tested against a loopback fixture.
   write into a folder that is being removed. The closing record stops new
   calls, and the deletion waits for the turns.
 
+## Amendments after the first review of this increment
+
+A review of the first version found defects, and each is fixed with a test.
+These are the decisions that a later reader would otherwise have to rediscover.
+
+- **The context fences the description.** Every description line starts with
+  `| ` and a line says where it ends; the file list follows that line. Escaping
+  the characters of a field was not enough, because a description is several
+  lines and could imitate the next field.
+- **The records are counted while they are built.** `review.json` and
+  `pr/files.txt` each pass the broker's 1 MiB limit, and a thousand records with
+  256-byte paths and notes can pass it. The fetch asks, before it downloads a
+  file, whether the file's largest record still fits, and ends the list as
+  partial when it does not. Dropping a record's notes is the one loss that is
+  accepted, because the outcome still names the link or the submodule.
+  Compacting the manifest was chosen over pretty printing so that a record's
+  counted size is its written size.
+- **One call changes a ledger at a time.** An exclusive file lock beside the
+  ledger refuses a second call with `review_busy` instead of waiting, so a
+  call never holds the model's turn for another's host requests. A stored file
+  whose ledger save failed is counted by the retry only if its bytes are the
+  bytes the host sends; the exclusive create still never replaces a file.
+  Removing a review removes the ledger and its two companions, and a ledger
+  file that stays keeps the removal incomplete.
+- **The trusted CLI deletes no review folder.** It cannot see a turn that the
+  desktop application runs, so it cannot say that none runs. It closes the
+  reviews and reports `review_removal_incomplete`; the desktop's **Remove
+  review…** stops its own turns and finishes. Refusing while a desktop is
+  running was rejected: no lock names a running desktop, and a stale one would
+  make the command unusable.
+- **A path that the text escapes is not a stored path.** `ReviewPath` refuses
+  every character that `display_text` shows as an escape, and a test sweeps
+  all code points to keep the two sets equal, so the path in the context is the
+  path a draft names.
+- **A comparison has a size limit.** Two different versions of more than
+  50,000 lines each are not compared (the diff outcome is `too_large` and both
+  versions are stored): the diff library cannot be cancelled, and its time was
+  measured at over a minute for 1 MiB of lines drawn from a few values in a
+  debug build.
+- **The settings-change flag is not held across a dialog that needs it only
+  later.** **Remove review…** takes it after the confirmation, for the closing
+  record, so a start that has downloaded a review and needs the flag is not
+  refused for as long as the dialog stays open.
+
 ## Consequences
 
 - A review costs two control-journal events and one record that stays after

@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::path::is_display_escaped;
 use crate::session::ReviewHostRef;
 
 /// The most changed files a review keeps.
@@ -218,11 +219,15 @@ pub struct ChangedFile {
     /// What the pull request did to it.
     pub status: FileStatus,
     /// The path before the change, exactly as the host reported it. Absent for
-    /// an added file, and when the path was refused.
+    /// an added file, and when it is over [`MAX_RECORDED_PATH_BYTES`]. A path
+    /// that cannot be stored is recorded, and shown with its escapes, so a draft
+    /// cannot name it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_path: Option<String>,
     /// The path after the change, exactly as the host reported it. Absent for a
-    /// deleted file, and when the path was refused.
+    /// deleted file, and when it is over [`MAX_RECORDED_PATH_BYTES`]. A path
+    /// that cannot be stored is recorded, and shown with its escapes, so a draft
+    /// cannot name it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_path: Option<String>,
     /// The base version, for a file that has one.
@@ -367,7 +372,8 @@ impl Manifest {
     /// A fixed text when the manifest cannot be serialised or passes the file
     /// broker's 1 MiB limit.
     pub fn to_bytes(&self) -> Result<Vec<u8>, &'static str> {
-        let mut bytes = serde_json::to_vec_pretty(self).map_err(|_| "the manifest is invalid")?;
+        // Compact, so the size of each record is the size the fetch's budget counted.
+        let mut bytes = serde_json::to_vec(self).map_err(|_| "the manifest is invalid")?;
         bytes.push(b'\n');
         if bytes.len() > MAX_MANIFEST_BYTES {
             return Err("the manifest is too large");
@@ -410,18 +416,7 @@ pub fn display_text(text: &str, max_bytes: usize) -> String {
     let mut out = String::new();
     let mut cut = false;
     for character in text.chars() {
-        let escaped = character.is_control()
-            || matches!(
-                character,
-                '\u{061C}'
-                    | '\u{200E}'
-                    | '\u{200F}'
-                    | '\u{2028}'
-                    | '\u{2029}'
-                    | '\u{202A}'..='\u{202E}'
-                    | '\u{2066}'..='\u{2069}'
-                    | '\u{FEFF}'
-            );
+        let escaped = is_display_escaped(character);
         let width = if escaped { 10 } else { character.len_utf8() };
         if out.len() + width > max_bytes {
             cut = true;

@@ -10,6 +10,7 @@
 
 pub mod adapter;
 pub mod adapters;
+pub mod budget;
 pub mod context;
 pub mod diff;
 pub mod error;

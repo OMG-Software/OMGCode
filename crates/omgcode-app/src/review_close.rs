@@ -20,7 +20,7 @@ use std::time::Duration;
 use omgcode_core::control::{ControlStore, ReviewFolderState};
 use omgcode_core::policy::WorkspaceId;
 use omgcode_core::review::folder::delete_folder;
-use omgcode_core::review::tools::ledger_path;
+use omgcode_core::review::tools::remove_ledger_files;
 use uuid::Uuid;
 
 /// How long closing waits for the review's turns to end.
@@ -29,21 +29,39 @@ pub const STOP_WAIT: Duration = Duration::from_secs(60);
 /// The code of a closed review whose folder could not be fully deleted.
 pub const REMOVAL_INCOMPLETE: &str = "review_removal_incomplete";
 
-/// Cancels and joins the running turns of reviews. The trusted CLI runs none,
-/// so it stops nothing; the desktop service stops its own.
+/// Cancels and joins the running turns of reviews. The desktop service stops
+/// its own. A caller that cannot see the turns of another process must not
+/// say that none runs: it answers `false` ([`UnseenTurns`]).
 pub trait ReviewTurns {
     /// Cancel every running turn of the sessions of `reviews` and wait up to
     /// `wait` for them to end. `true` only when none is left running.
     fn stop(&self, reviews: &[Uuid], wait: Duration) -> bool;
 }
 
-/// The caller that has no turns.
+/// A caller that knows no turn of these reviews runs, because it is the only
+/// process that could run one and has none.
 #[derive(Clone, Copy, Debug)]
 pub struct NoTurns;
 
 impl ReviewTurns for NoTurns {
     fn stop(&self, _reviews: &[Uuid], _wait: Duration) -> bool {
         true
+    }
+}
+
+/// A caller that runs no review turn but cannot see another process's: the
+/// trusted CLI, while the desktop application may be running a turn or a
+/// `review_fetch_file` call in a review the CLI closes. It cannot stop those
+/// and cannot observe that none runs, so it never reports the turns as ended:
+/// the folders stay and the removal is reported as `review_removal_incomplete`,
+/// which removing the review in the desktop application completes after it has
+/// stopped its own turns.
+#[derive(Clone, Copy, Debug)]
+pub struct UnseenTurns;
+
+impl ReviewTurns for UnseenTurns {
+    fn stop(&self, _reviews: &[Uuid], _wait: Duration) -> bool {
+        false
     }
 }
 
@@ -87,8 +105,9 @@ pub fn finish_closing(
         .collect()
 }
 
-/// Delete one closed review's folder and ledger. `true` when no folder is
-/// left.
+/// Delete one closed review's folder and ledger files. `true` when no folder
+/// and no ledger file is left; a ledger file that cannot be removed keeps the
+/// removal incomplete so that a retry removes it.
 fn delete_review_folder(data_root: &Path, review: Uuid) -> bool {
     let Ok(id) = review.to_string().parse::<WorkspaceId>() else {
         return false;
@@ -104,10 +123,7 @@ fn delete_review_folder(data_root: &Path, review: Uuid) -> bool {
         Ok(ReviewFolderState::Present(path)) => delete_folder(&path),
         Ok(ReviewFolderState::Changed) | Err(_) => false,
     };
-    if deleted && let Ok(root) = root {
-        let _ = std::fs::remove_file(ledger_path(&root, review));
-    }
-    deleted
+    deleted && root.is_ok_and(|root| remove_ledger_files(&root, review))
 }
 
 #[cfg(test)]

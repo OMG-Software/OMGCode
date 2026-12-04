@@ -368,7 +368,7 @@ their registered identifier, and approvals by identifier.
 | `review_progress` | main | Where a start stands: `running` with its phase and counts, `done` with the new session, `cancelled`, or `failed` with a stable code and a fixed text that never repeats the address or a host's words (ADR-0144) |
 | `review_cancel` | main | Ask a running start to stop and report where it stands; a start that has ended is unchanged (ADR-0144) |
 | `review_info` | main | Read what a review session reviews: the host, repositories, number, commits, counts, the recorded PR context text, and, for an open review whose `review.json` is still the manifest it started with, the title, author, and state. Every text is escaped for display; `busy` while a turn runs (ADR-0144) |
-| `review_remove` | main | Close a review and delete its folder after a native confirmation that says the folder and scratch files are deleted and the session is kept: the settings record closes first, running turns are cancelled and waited for, the folder is deleted only if it is still the recorded one, and the session's journal records `review.closed`. A review that stayed closed with its folder asks again; `code` is `review_removal_incomplete` when the folder is left (ADR-0144) |
+| `review_remove` | main | Close a review and delete its folder after a native confirmation that says the folder and scratch files are deleted and the session is kept: the settings record closes first, running turns are cancelled and waited for, the folder is deleted only if it is still the recorded one, and the session's journal records `review.closed`. A review that stayed closed with its folder asks again; `code` is `review_removal_incomplete` when the folder or a ledger file is left (ADR-0144). The one-change-at-a-time flag is taken after the confirmation, for the closing record only (a start that needs it is not held up by the dialog), and the command waits ten seconds for a change that is running, then fails with `settings_change_running` and changes nothing |
 | `workspace_git_status` | main | Report the Git branch and a bounded list of changed paths for a session's registered workspace, read in process by `gix` with no program run (ADR-0085); takes the session id |
 | `connection_status` | main | Return a session's connection, where it comes from, its model, its reasoning effort and the efforts its connection takes, and the connections that may be chosen; takes the session id or `null` |
 | `connection_select` | main | Request the default or a recorded profile, a Claude Code connection included (ADR-0111), as one session's provider; Rust shows a native confirmation |
@@ -792,7 +792,14 @@ recorded context message, every text as an inert text node. A closed review show
 pull request details are gone. A header above the transcript calls `review_info` for the
 pull request's title, author, and state, and offers **Remove review…**, which calls
 `review_remove` after Rust's native confirmation; a review that stayed closed with its
-folder shows **Retry**.
+folder shows **Retry**. For an open review the header also says "Partial: N of M changed
+files" and "Incomplete: K changed files without stored content" with the counts by
+outcome, when the manifest records them. A `review_info` that answers `busy` shows the
+loading line, not an error, and is asked again every second, at most 30 times, by the
+header and by the **PR context** tab. The new-review dialog treats a `busy` answer of
+`review_progress` the same way, because a start that has just finished can make the
+session list busy for a moment; after 30 in a row it stops, shows the error, and says the
+review may have been created.
 
 ## Session tree
 

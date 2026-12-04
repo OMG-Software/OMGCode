@@ -1,7 +1,7 @@
 import { button, el, replaceChildren } from "../dom";
 import { utf8Length } from "../format";
 import { api } from "../ipc/client";
-import { toIpcError } from "../ipc/errors";
+import { BUSY_CODE, toIpcError } from "../ipc/errors";
 import type {
   ConnectionStatus,
   ReviewProgressView,
@@ -15,6 +15,12 @@ import { createSetupFields } from "./setup_fields";
 
 /** How often the dialog asks how far the fetch is. */
 export const REVIEW_POLL_MS = 500;
+/**
+ * How many progress reads in a row may answer `busy` before the dialog stops waiting. The
+ * service answers `busy` while it cannot read its own session index, which a fetch that has
+ * just finished can cause; the fetch is still known, so the next read succeeds.
+ */
+export const MAX_BUSY_PROGRESS_READS = 30;
 /** Core's bound on an address: 2,048 bytes. Only a usability limit here; core checks it again. */
 export const ADDRESS_MAX_BYTES = 2048;
 
@@ -23,6 +29,9 @@ export const NO_SKILLS_NOTE =
 export const CANCELLED_NOTE = "The review was cancelled. No session was created.";
 export const FETCH_FAILED_NOTE = "The review could not be fetched.";
 export const NO_SESSION_NOTE = "The review finished without a session.";
+/** Said when progress could not be read for long: the fetch may have finished all the same. */
+export const MAY_EXIST_NOTE =
+  "The review may have been created. Look in the sessions list before starting it again.";
 
 /** What each phase of a fetch is called. A phase core adds later is shown by its own code. */
 const PHASE_LABELS: Readonly<Record<string, string>> = {
@@ -247,19 +256,35 @@ export function createNewReviewDialog(
 
     function follow(operationId: string): void {
       stopPolling();
+      /** Reads in a row that were `busy`. A busy read says nothing about the fetch. */
+      let busyReads = 0;
       const watcher = createPoller(
         async () => {
           const view = await api.reviewProgress(operationId);
+          busyReads = 0;
           apply(view, operationId);
         },
         REVIEW_POLL_MS,
         (reason) => {
-          // The fetch may still run in core; the review appears in the list if it finishes.
-          if (poller === watcher && running) {
-            const failure = toIpcError(reason);
-            endRun();
-            showError(`${failure.message} (${failure.code})`);
+          if (poller !== watcher || !running) {
+            return;
           }
+          const failure = toIpcError(reason);
+          if (failure.code === BUSY_CODE) {
+            // Ending the run here would open the form again for a fetch that may have
+            // finished, and a second start would fetch the same review twice.
+            busyReads += 1;
+            if (busyReads < MAX_BUSY_PROGRESS_READS) {
+              return;
+            }
+          }
+          // The fetch may still run in core; the review appears in the list if it finishes.
+          endRun();
+          showError(
+            failure.code === BUSY_CODE
+              ? `${failure.message} (${failure.code}) ${MAY_EXIST_NOTE}`
+              : `${failure.message} (${failure.code})`,
+          );
         },
       );
       poller = watcher;

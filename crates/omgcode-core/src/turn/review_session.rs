@@ -89,7 +89,7 @@ pub(super) fn draft_tool_definition() -> ToolDefinition {
                 },
                 "body": {
                     "type": "string",
-                    "description": "1 byte to 8 KiB of text, with no control character other than tab and line feed."
+                    "description": "1 byte to 8 KiB of text, with no control character other than tab and line feed (a carriage return before a line feed counts as the line feed) and no bidirectional override or isolate."
                 }
             },
             "required": ["operation"],

@@ -2,6 +2,8 @@ import { button, el, replaceChildren } from "../dom";
 import { api } from "../ipc/client";
 import { CANCELLED_CODE, toIpcError } from "../ipc/errors";
 import type { ReviewInfoView, ReviewRemoveResult, SessionSummary } from "../ipc/types";
+import { incompleteNote, partialNote } from "./review_entries";
+import { createReviewInfoReader } from "./review_info_reader";
 
 /** `review_remove` leaves the folder and keeps the review closed; the operator can retry. */
 export const REMOVAL_INCOMPLETE_CODE = "review_removal_incomplete";
@@ -43,10 +45,12 @@ interface Notice {
 
 /**
  * The header of a review session (ADR-0144): the pull request's own title, its host, repository
- * and number, and the **Remove review…** button. The title and every other field come from the
- * host and are untrusted, so they are shown as text nodes only. The native confirmation of a
- * removal is Rust's; a declined one changes nothing. When the removal left the folder, a note and
- * **Retry** offer the removal again.
+ * and number, and the **Remove review…** button. An open review whose changed-file list was cut or
+ * whose files lack stored content also gets a "Partial" and an "Incomplete" line. The title and
+ * every other field come from the host and are untrusted, so they are shown as text nodes only.
+ * The native confirmation of a removal is Rust's; a declined one changes nothing. When the removal
+ * left the folder, a note and **Retry** offer the removal again. While a turn of the review runs,
+ * core refuses the read as `busy`; the header then shows its loading text and asks again.
  */
 export function createReviewHeader(handlers: ReviewHeaderHandlers): ReviewHeader {
   let session: SessionSummary | null = null;
@@ -57,7 +61,6 @@ export function createReviewHeader(handlers: ReviewHeaderHandlers): ReviewHeader
   let folderLeft = false;
   let removedHere = false;
   let notice: Notice | null = null;
-  let generation = 0;
   let disposed = false;
 
   const element = el("section", {
@@ -115,6 +118,20 @@ export function createReviewHeader(handlers: ReviewHeaderHandlers): ReviewHeader
       return info.title ?? REVIEW_TITLE_GONE;
     }
     return infoError ?? REVIEW_LOADING;
+  }
+
+  /**
+   * The "Partial" and "Incomplete" lines of an open review whose pull request was read. A closed
+   * review shows neither: its pull request details are gone, and the transcript keeps the counts
+   * its `review.started` entry recorded.
+   */
+  function countLines(): HTMLElement[] {
+    if (info === null || !info.open || closed()) {
+      return [];
+    }
+    return [partialNote(info), incompleteNote(info)].flatMap((line) =>
+      line === null ? [] : [el("p", { class: "note review-counts", text: line })],
+    );
   }
 
   function render(): void {
@@ -176,6 +193,7 @@ export function createReviewHeader(handlers: ReviewHeaderHandlers): ReviewHeader
         ),
         actions,
       ),
+      ...countLines(),
       note === null
         ? null
         : el("p", {
@@ -186,34 +204,40 @@ export function createReviewHeader(handlers: ReviewHeaderHandlers): ReviewHeader
     );
   }
 
+  /**
+   * While a turn runs, core answers `busy` and the reader asks again every second. A header with
+   * no pull request yet then shows the loading text, not an error; one that already has it keeps
+   * what it shows.
+   */
+  const reader = createReviewInfoReader({
+    busy() {
+      // Draw only a change: a header redrawn every second would replace the button under the cursor.
+      if (infoError !== null) {
+        infoError = null;
+        render();
+      }
+    },
+    loaded(view) {
+      info = view;
+      infoError = null;
+      render();
+    },
+    failed(failure) {
+      infoError = `The pull request could not be read: ${failure.message} (${failure.code})`;
+      render();
+    },
+  });
+
   function load(): void {
-    generation += 1;
-    const mine = generation;
     const current = session;
     if (current === null || current.review === null) {
+      reader.cancel();
       info = null;
       infoError = null;
       render();
       return;
     }
-    api.reviewInfo(current.session_id).then(
-      (view) => {
-        if (disposed || mine !== generation) {
-          return;
-        }
-        info = view;
-        infoError = null;
-        render();
-      },
-      (reason: unknown) => {
-        if (disposed || mine !== generation) {
-          return;
-        }
-        const failure = toIpcError(reason);
-        infoError = `The pull request could not be read: ${failure.message} (${failure.code})`;
-        render();
-      },
-    );
+    reader.read(current.session_id);
   }
 
   return {
@@ -252,7 +276,7 @@ export function createReviewHeader(handlers: ReviewHeaderHandlers): ReviewHeader
     },
     dispose() {
       disposed = true;
-      generation += 1;
+      reader.cancel();
     },
   };
 }

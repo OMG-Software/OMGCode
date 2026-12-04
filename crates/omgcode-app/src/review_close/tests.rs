@@ -14,7 +14,7 @@ use omgcode_core::policy::WorkspaceId;
 use omgcode_core::review_host::ReviewHostKind;
 use uuid::Uuid;
 
-use super::{NoTurns, REMOVAL_INCOMPLETE, ReviewTurns, finish_closing};
+use super::{NoTurns, REMOVAL_INCOMPLETE, ReviewTurns, UnseenTurns, finish_closing};
 use crate::review_host::remove_review_host_with;
 use crate::test_support::{journal_credential_ids, private_data_root};
 
@@ -118,6 +118,28 @@ fn a_closed_review_loses_its_folder_and_ledger() {
 }
 
 #[test]
+fn a_ledger_file_that_stays_keeps_the_removal_incomplete_until_a_retry_removes_it() {
+    let fixture = fixture();
+    let (id, folder, ledger) = open_review(&fixture);
+    let temporary = ledger.with_extension("ledger.tmp");
+    let lock = ledger.with_extension("ledger.lock");
+    fs::write(&lock, b"").expect("lock");
+    // A directory where the temporary file goes cannot be removed as a file.
+    fs::create_dir(&temporary).expect("blocker");
+    close(&fixture, id, ReviewCloseReason::Removed);
+    let removals = finish_closing(&fixture.data, &[id], &NoTurns);
+    assert!(!removals[0].folder_deleted, "a ledger file is left");
+    assert_eq!(removals[0].code(), Some(REMOVAL_INCOMPLETE));
+    assert!(!folder.exists(), "the folder went");
+    assert!(
+        !ledger.exists() && !lock.exists(),
+        "the files that could go did"
+    );
+    fs::remove_dir(&temporary).expect("unblock");
+    assert!(finish_closing(&fixture.data, &[id], &NoTurns)[0].folder_deleted);
+}
+
+#[test]
 fn turns_that_do_not_end_leave_the_folder_and_a_retry_deletes_it() {
     let fixture = fixture();
     let (id, folder, _) = open_review(&fixture);
@@ -186,6 +208,62 @@ fn removing_a_host_closes_its_reviews_and_deletes_their_folders_before_its_token
         let review = store.review_workspace(workspace).expect("review");
         assert_eq!(review.closed(), Some(ReviewCloseReason::HostRemoved));
     }
+}
+
+#[test]
+fn the_trusted_cli_removal_closes_the_reviews_and_deletes_no_folder() {
+    // The desktop may be running a turn of these reviews in another process.
+    let fixture = fixture();
+    let (first, first_folder, first_ledger) = open_review(&fixture);
+    let (second, second_folder, _) = open_review(&fixture);
+    let store = ControlStore::open(&fixture.data).expect("control store");
+    let revision = store.revision();
+    drop(store);
+    let removal = crate::remove_review_host(&fixture.data, "acme", revision).expect("removal");
+    assert!(removal.orphan.is_none(), "the token item was deleted");
+    assert!(first_folder.join("review.json").is_file());
+    assert!(second_folder.join("review.json").is_file());
+    assert!(
+        first_ledger.is_file(),
+        "the fetch ledger stays with its folder"
+    );
+    let mut left = removal.incomplete();
+    left.sort();
+    let mut expected = vec![first, second];
+    expected.sort();
+    assert_eq!(left, expected);
+    assert!(
+        removal
+            .reviews
+            .iter()
+            .all(|review| review.code() == Some(REMOVAL_INCOMPLETE))
+    );
+    let store = ControlStore::open(&fixture.data).expect("control store");
+    assert!(store.review_host("acme").is_none(), "the host is removed");
+    for id in [first, second] {
+        let workspace: WorkspaceId = id.to_string().parse().expect("id");
+        let review = store.review_workspace(workspace).expect("review");
+        assert_eq!(review.closed(), Some(ReviewCloseReason::HostRemoved));
+    }
+    drop(store);
+    // The desktop application, which has stopped its own turns, finishes them.
+    for removal in finish_closing(&fixture.data, &[first, second], &NoTurns) {
+        assert!(removal.folder_deleted);
+    }
+    assert!(!first_folder.exists() && !second_folder.exists());
+    assert!(!first_ledger.exists());
+}
+
+#[test]
+fn a_caller_that_cannot_see_turns_deletes_nothing_and_never_says_they_ended() {
+    let fixture = fixture();
+    let (id, folder, ledger) = open_review(&fixture);
+    close(&fixture, id, ReviewCloseReason::Removed);
+    assert!(!UnseenTurns.stop(&[id], Duration::ZERO));
+    let removals = finish_closing(&fixture.data, &[id], &UnseenTurns);
+    assert!(!removals[0].folder_deleted);
+    assert_eq!(removals[0].code(), Some(REMOVAL_INCOMPLETE));
+    assert!(folder.join("review.json").is_file() && ledger.is_file());
 }
 
 #[test]
