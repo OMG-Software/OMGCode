@@ -105,7 +105,8 @@ pub use review_host::{
 };
 
 pub use review_workspace::{
-    MAX_ACTIVE_REVIEWS, REVIEWS_DIRECTORY, ReviewCloseReason, ReviewWorkspace, SCRATCH_DIRECTORY,
+    MAX_ACTIVE_REVIEWS, REVIEWS_DIRECTORY, ReviewCloseReason, ReviewFolderState, ReviewWorkspace,
+    SCRATCH_DIRECTORY,
 };
 
 pub use web_hosts::{

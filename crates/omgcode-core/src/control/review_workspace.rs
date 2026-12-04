@@ -108,6 +108,18 @@ impl ReviewWorkspace {
     }
 }
 
+/// Where a closed review's folder stands.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ReviewFolderState {
+    /// There is no folder: nothing is left to delete.
+    Gone,
+    /// The folder is the one the record names, at its place, and may be
+    /// deleted.
+    Present(PathBuf),
+    /// Something else is at the review's place. It is never deleted.
+    Changed,
+}
+
 impl PermissionSet {
     /// The fixed preferences of a review workspace (`docs/reviews.md`).
     ///
@@ -340,6 +352,47 @@ impl ControlStore {
         match self.review_workspace(id) {
             Some(review) => review.is_active().then(PermissionSet::review_workspace),
             None => self.workspace(id).map(|workspace| workspace.permissions()),
+        }
+    }
+
+    /// The workspace identifier a session's recorded workspace UUID selects
+    /// for tools and skills: an open review's, or a registered workspace's.
+    /// `None` for a closed review, so nothing is offered or admitted for it,
+    /// and for an unknown UUID. The recorded UUID only selects a record.
+    pub fn session_scope_id(&self, recorded: Uuid) -> Option<WorkspaceId> {
+        match self.review_workspace_for(recorded) {
+            Some(review) => review.is_active().then_some(review.id),
+            None => self
+                .registered_workspace(recorded)
+                .map(super::WorkspaceRegistration::id),
+        }
+    }
+
+    /// Where a closed review's folder stands, for the removal that follows
+    /// the closing record. Nothing is changed.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::UnknownWorkspace`] for an unknown review and
+    /// [`ControlError::ReviewRefused`] for one that is still open.
+    pub fn closed_review_folder(&self, id: WorkspaceId) -> Result<ReviewFolderState, ControlError> {
+        self.ensure_healthy()?;
+        let review = self
+            .review_workspace(id)
+            .ok_or(ControlError::UnknownWorkspace)?;
+        if review.is_active() {
+            return Err(ControlError::ReviewRefused(
+                "the review is still open, so its folder is not removed",
+            ));
+        }
+        let expected = self.review_folder_path(id)?;
+        match DirectoryRecord::capture(&expected) {
+            Ok(current) if current == review.directory => Ok(ReviewFolderState::Present(expected)),
+            Ok(_) => Ok(ReviewFolderState::Changed),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(ReviewFolderState::Gone)
+            }
+            Err(error) => Err(error.into()),
         }
     }
 

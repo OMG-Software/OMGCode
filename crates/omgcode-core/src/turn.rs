@@ -3156,6 +3156,16 @@ fn advertised_tools(settings: Option<ToolSettings>) -> Vec<ToolDefinition> {
     tools
 }
 
+/// The definition of `review_fetch_file`, offered in review sessions only.
+pub fn review_fetch_tool_definition() -> ToolDefinition {
+    review_session::fetch_tool_definition()
+}
+
+/// The definition of `review_draft_comment`, offered in review sessions only.
+pub fn review_draft_tool_definition() -> ToolDefinition {
+    review_session::draft_tool_definition()
+}
+
 /// A terminal tool failure retained until its audit records are durable.
 enum TerminalToolError {
     Denied(FileError),

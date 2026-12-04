@@ -1,0 +1,204 @@
+//! Finishing a closing against the real control journal and the real native
+//! credential store. On Linux these need an unlocked Secret Service default
+//! collection and fail without one.
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use omgcode_core::control::{
+    ControlStore, CredentialId, CredentialStore, NewReviewHost, ReviewCloseReason, Secret,
+};
+use omgcode_core::policy::WorkspaceId;
+use omgcode_core::review_host::ReviewHostKind;
+use uuid::Uuid;
+
+use super::{NoTurns, REMOVAL_INCOMPLETE, ReviewTurns, finish_closing};
+use crate::review_host::remove_review_host_with;
+use crate::test_support::{journal_credential_ids, private_data_root};
+
+struct Fixture {
+    data: PathBuf,
+    credentials: CredentialStore,
+    host_id: Uuid,
+    host_credential: CredentialId,
+    _directory: tempfile::TempDir,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let mut ids = vec![self.host_credential.clone()];
+        ids.extend(journal_credential_ids(&self.data));
+        for id in ids {
+            let _ = self.credentials.delete(&id);
+        }
+    }
+}
+
+fn fixture() -> Fixture {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let data = directory.path().join("data");
+    private_data_root(&data);
+    let mut store = ControlStore::open(&data).expect("control store");
+    let credentials = CredentialStore::open(&data)
+        .expect("a native credential store is required (on Linux, an unlocked Secret Service)");
+    let revision = store.revision();
+    let added = store
+        .add_review_host(
+            &credentials,
+            &NewReviewHost {
+                name: "acme",
+                kind: ReviewHostKind::GitHub,
+                base_url: None,
+                organization: None,
+            },
+            &Secret::new(b"omgcode-review-close-token-7c1a".to_vec()).expect("token"),
+            revision,
+        )
+        .expect("host");
+    drop(store);
+    Fixture {
+        data,
+        credentials,
+        host_id: added.host_id,
+        host_credential: added.binding.id().clone(),
+        _directory: directory,
+    }
+}
+
+/// An open review with a folder holding a file and a ledger.
+fn open_review(fixture: &Fixture) -> (Uuid, PathBuf, PathBuf) {
+    let id = Uuid::new_v4();
+    let mut store = ControlStore::open(&fixture.data).expect("control store");
+    let root = store.review_folder_root().expect("root");
+    let folder = root.join(id.to_string());
+    fs::create_dir_all(folder.join("scratch")).expect("folder");
+    fs::write(folder.join("review.json"), b"{}").expect("file");
+    let ledger = root.join(format!("{id}.ledger"));
+    fs::write(&ledger, b"{}").expect("ledger");
+    let workspace: WorkspaceId = id.to_string().parse().expect("id");
+    store
+        .create_review_workspace(workspace, fixture.host_id)
+        .expect("review");
+    (id, folder, ledger)
+}
+
+fn close(fixture: &Fixture, id: Uuid, reason: ReviewCloseReason) {
+    let mut store = ControlStore::open(&fixture.data).expect("control store");
+    let workspace: WorkspaceId = id.to_string().parse().expect("id");
+    store
+        .close_review_workspace(workspace, reason)
+        .expect("close");
+}
+
+/// A caller whose turns do not end in time.
+struct Stuck(RefCell<Vec<Uuid>>);
+
+impl ReviewTurns for Stuck {
+    fn stop(&self, reviews: &[Uuid], _wait: Duration) -> bool {
+        self.0.borrow_mut().extend_from_slice(reviews);
+        false
+    }
+}
+
+#[test]
+fn a_closed_review_loses_its_folder_and_ledger() {
+    let fixture = fixture();
+    let (id, folder, ledger) = open_review(&fixture);
+    close(&fixture, id, ReviewCloseReason::Removed);
+    let removals = finish_closing(&fixture.data, &[id], &NoTurns);
+    assert_eq!(removals.len(), 1);
+    assert!(removals[0].folder_deleted);
+    assert_eq!(removals[0].code(), None);
+    assert!(!folder.exists());
+    assert!(!ledger.exists());
+    // Doing it again, as a retry does, still reports no folder left.
+    assert!(finish_closing(&fixture.data, &[id], &NoTurns)[0].folder_deleted);
+}
+
+#[test]
+fn turns_that_do_not_end_leave_the_folder_and_a_retry_deletes_it() {
+    let fixture = fixture();
+    let (id, folder, _) = open_review(&fixture);
+    close(&fixture, id, ReviewCloseReason::Removed);
+    let stuck = Stuck(RefCell::new(Vec::new()));
+    let removals = finish_closing(&fixture.data, &[id], &stuck);
+    assert_eq!(*stuck.0.borrow(), vec![id]);
+    assert!(!removals[0].folder_deleted);
+    assert_eq!(removals[0].code(), Some(REMOVAL_INCOMPLETE));
+    assert!(folder.join("review.json").is_file(), "nothing was deleted");
+    assert!(finish_closing(&fixture.data, &[id], &NoTurns)[0].folder_deleted);
+    assert!(!folder.exists());
+}
+
+#[test]
+fn an_open_review_is_never_touched() {
+    let fixture = fixture();
+    let (id, folder, ledger) = open_review(&fixture);
+    let removals = finish_closing(&fixture.data, &[id], &NoTurns);
+    assert!(!removals[0].folder_deleted);
+    assert!(folder.join("review.json").is_file());
+    assert!(ledger.is_file());
+}
+
+#[test]
+fn a_folder_that_is_no_longer_the_recorded_one_is_not_deleted() {
+    let fixture = fixture();
+    let (id, folder, _) = open_review(&fixture);
+    close(&fixture, id, ReviewCloseReason::Removed);
+    // The folder is swapped for another directory at the same place.
+    fs::remove_dir_all(&folder).expect("remove original");
+    fs::create_dir_all(&folder).expect("replacement");
+    fs::write(folder.join("keep.txt"), b"not a review").expect("file");
+    let removals = finish_closing(&fixture.data, &[id], &NoTurns);
+    assert!(!removals[0].folder_deleted);
+    assert_eq!(removals[0].code(), Some(REMOVAL_INCOMPLETE));
+    assert!(folder.join("keep.txt").is_file(), "the replacement stays");
+}
+
+#[test]
+fn an_unknown_identifier_deletes_nothing() {
+    let fixture = fixture();
+    let (_, folder, _) = open_review(&fixture);
+    let removals = finish_closing(&fixture.data, &[Uuid::new_v4()], &NoTurns);
+    assert!(!removals[0].folder_deleted);
+    assert!(folder.is_dir());
+}
+
+#[test]
+fn removing_a_host_closes_its_reviews_and_deletes_their_folders_before_its_token() {
+    let fixture = fixture();
+    let (first, first_folder, _) = open_review(&fixture);
+    let (second, second_folder, _) = open_review(&fixture);
+    let store = ControlStore::open(&fixture.data).expect("control store");
+    let revision = store.revision();
+    drop(store);
+    let removal =
+        remove_review_host_with(&fixture.data, "acme", revision, &NoTurns).expect("removal");
+    assert!(removal.orphan.is_none(), "the token item was deleted");
+    assert!(!first_folder.exists() && !second_folder.exists());
+    let store = ControlStore::open(&fixture.data).expect("control store");
+    for id in [first, second] {
+        let workspace: WorkspaceId = id.to_string().parse().expect("id");
+        let review = store.review_workspace(workspace).expect("review");
+        assert_eq!(review.closed(), Some(ReviewCloseReason::HostRemoved));
+    }
+}
+
+#[test]
+fn a_host_removal_stuck_on_a_turn_still_removes_the_host_and_keeps_the_folder() {
+    let fixture = fixture();
+    let (id, folder, _) = open_review(&fixture);
+    let store = ControlStore::open(&fixture.data).expect("control store");
+    let revision = store.revision();
+    drop(store);
+    let stuck = Stuck(RefCell::new(Vec::new()));
+    let removal =
+        remove_review_host_with(&fixture.data, "acme", revision, &stuck).expect("removal");
+    assert!(removal.orphan.is_none());
+    assert_eq!(*stuck.0.borrow(), vec![id]);
+    assert!(folder.is_dir(), "the folder waits for a retry");
+    let store = ControlStore::open(&fixture.data).expect("control store");
+    assert!(store.review_host("acme").is_none());
+}

@@ -24,6 +24,7 @@ pub mod desktop;
 mod error;
 mod model_client;
 mod paths;
+mod review_close;
 mod review_host;
 mod secrets;
 mod sessions;
@@ -47,7 +48,10 @@ pub use credential_source::{
 pub use error::{AppError, ErrorKind};
 pub use model_client::ModelClient;
 pub use paths::data_root;
-pub use review_host::remove_review_host;
+pub use review_close::{
+    NoTurns, REMOVAL_INCOMPLETE, ReviewRemoval, ReviewTurns, STOP_WAIT, finish_closing,
+};
+pub use review_host::{remove_review_host, remove_review_host_with};
 pub use secrets::{StreamRedactor, read_lm_token, redact_known_secret};
 pub use sessions::create_session;
 pub use subscription::{

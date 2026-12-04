@@ -17,7 +17,8 @@ use std::path::Path;
 use omgcode_core::control::{
     ControlError, ControlStore, CredentialStore, ReviewHostCredentialError, ReviewHostRemoval,
 };
-use uuid::Uuid;
+
+use crate::review_close::{NoTurns, ReviewTurns, finish_closing};
 
 /// Remove the named review host and its token.
 ///
@@ -35,6 +36,22 @@ pub fn remove_review_host(
     name: &str,
     revision: u64,
 ) -> Result<ReviewHostRemoval, ReviewHostCredentialError> {
+    // The trusted CLI runs no review turn of its own to stop.
+    remove_review_host_with(data_root, name, revision, &NoTurns)
+}
+
+/// [`remove_review_host`], with the caller's way to stop the turns of the
+/// reviews the removal closes (the desktop service stops its own).
+///
+/// # Errors
+///
+/// As [`remove_review_host`].
+pub fn remove_review_host_with(
+    data_root: &Path,
+    name: &str,
+    revision: u64,
+    turns: &dyn ReviewTurns,
+) -> Result<ReviewHostRemoval, ReviewHostCredentialError> {
     let credentials = CredentialStore::open(data_root)?;
     let mut store =
         ControlStore::open_existing_waiting(data_root)?.ok_or(ControlError::UnknownReviewHost)?;
@@ -42,21 +59,13 @@ pub fn remove_review_host(
     // The record is written. Release the journal before anything slower runs,
     // so a closing review is never stalled behind this lock.
     drop(store);
-    close_reviews(unbinding.closed_reviews());
+    // The record also closed the host's reviews, so nothing starts or
+    // dispatches for them. Their turns end and their folders go before the
+    // token's item is deleted, so a review still reading with the token ends
+    // first. A folder that cannot be deleted stays with its closed review,
+    // whose session can retry the removal; it never blocks the host's.
+    let _removals = finish_closing(data_root, unbinding.closed_reviews(), turns);
     Ok(unbinding.finish(&credentials))
-}
-
-/// Close the reviews a host removal recorded.
-///
-/// This is the hook for the review folder increment: it runs after the removal
-/// record is written and before the token's item is deleted, so a review that
-/// is still reading with the token ends first. No review exists until review
-/// folders do, so the record always names none.
-fn close_reviews(closed: &[Uuid]) {
-    debug_assert!(
-        closed.is_empty(),
-        "a removal names a review that nothing closes"
-    );
 }
 
 #[cfg(test)]
