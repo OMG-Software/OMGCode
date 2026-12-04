@@ -7,7 +7,7 @@ import { emptyLine, facts, settingInfo } from "./parts";
 /** The button in the page header that opens the add form (ADR-0143). */
 export const ADD_REVIEW_HOST_LABEL = "Add host…";
 export const REVIEW_HOSTS_HELP =
-  "A review host is a code host that a review can read from: a name, a kind, an address, and one token. The token is kept in protected storage and sent only to the host’s REST address; it is never shown again. A system dialog names that address before a host is added, and again before one is removed. A review of a pull request on a host starts from New Review in the main window; so far only GitHub and GitHub Enterprise Server hosts can be reviewed, and a review of any other kind is refused. Removing a host closes its reviews and deletes their folders.";
+  "A review host is a code host that a review can read from: a name, a kind, an address, and one token. The token is kept in protected storage and sent only to the host’s REST address; it is never shown again. A system dialog names that address before a host is added, and again before one is removed. A review of a pull request on a host starts from New Review in the main window. Every kind has a fetch adapter, but none has run against a real host. Removing a host closes its reviews and deletes their folders.";
 /** Said on every kind's scopes: OMGCode cannot check them (ADR-0143). */
 export const SCOPES_NOTE =
   "These are what each host’s documentation recommended on 2026-12-03. OMGCode cannot check a token’s scopes before it uses them. A token that can read but not post still reviews; posting then fails.";
