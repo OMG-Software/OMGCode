@@ -1494,9 +1494,9 @@ fn the_repository_a_manifest_records_gives_the_address_back() {
 
 #[test]
 fn a_fetch_through_the_gitlab_adapter_records_the_diff_refs_and_the_reported_paths() {
-    let project = "grp/proj";
-    let encoded = "grp%2Fproj";
-    let mut merge_request = mr_json(json!(10), json!("grp/proj!7"));
+    let project = PROJECT;
+    let encoded = "grp%2Fsub%2Fproj";
+    let mut merge_request = mr_json(json!(10), json!("grp/sub/proj!7"));
     merge_request["changes_count"] = json!("5");
     let host = TestHost::start(routes(vec![
         (
@@ -1660,6 +1660,6 @@ fn a_fetch_through_the_gitlab_adapter_records_the_diff_refs_and_the_reported_pat
     assert!(
         host.heads()
             .iter()
-            .all(|head| head.starts_with("GET /projects/grp%2Fproj/"))
+            .all(|head| head.starts_with("GET /projects/grp%2Fsub%2Fproj/"))
     );
 }
