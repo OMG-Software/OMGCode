@@ -235,12 +235,27 @@ fn check(cancel: &CancelToken) -> Result<(), ReviewError> {
     }
 }
 
+/// The longest repository name a review records: the journal's text limit.
+const MAX_REPOSITORY_BYTES: usize = 1_024;
+
+/// Whether `text` could name a repository on some host: a path with at least
+/// one `/`, no control character, no outer space. Each adapter checks the
+/// stricter form of its own host, so this is the bound every host shares; an
+/// Azure DevOps project or a GitLab group may hold spaces or more than two
+/// parts.
+pub(crate) fn plausible_repository(text: &str) -> bool {
+    (1..=MAX_REPOSITORY_BYTES).contains(&text.len())
+        && text.contains('/')
+        && text.trim() == text
+        && !text.chars().any(char::is_control)
+}
+
 fn check_info(info: &PullRequestInfo) -> Result<(), ReviewError> {
-    use super::adapter::{valid_commit, valid_repository};
+    use super::adapter::valid_commit;
     if valid_commit(&info.base_commit)
         && valid_commit(&info.head_commit)
-        && valid_repository(&info.target_repository)
-        && valid_repository(&info.source_repository)
+        && plausible_repository(&info.target_repository)
+        && plausible_repository(&info.source_repository)
     {
         Ok(())
     } else {

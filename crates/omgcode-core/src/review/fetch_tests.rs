@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::adapter::HostHttp;
 use super::error::ReviewError;
-use super::fetch::{FetchProgress, Phase, classify_bytes, fetch_review};
+use super::fetch::{FetchProgress, Phase, classify_bytes, fetch_review, plausible_repository};
 use super::folder::ReviewFolder;
 use super::github::{GitHubAdapter, Lookup};
 use super::github_tests::{pull_json, sha, tree_json};
@@ -409,4 +409,29 @@ fn the_progress_counter_is_shared_with_a_poller() {
     let progress = Arc::new(FetchProgress::default());
     assert_eq!(progress.snapshot().0, Phase::Starting);
     assert_eq!(Phase::Versions.as_str(), "file_versions");
+}
+
+#[test]
+fn a_repository_name_of_any_host_form_is_plausible_and_a_hostile_one_is_not() {
+    for name in [
+        "owner/repo",
+        "group/sub/project",
+        "My Project/My Repo",
+        "~user/slug",
+        "KEY/slug",
+    ] {
+        assert!(plausible_repository(name), "{name}");
+    }
+    let too_long = format!("a/{}", "b".repeat(1_100));
+    for name in [
+        "",
+        "no-slash",
+        " a/b",
+        "a/b ",
+        "a/b\n",
+        "a/\u{202e}b\u{0}",
+        too_long.as_str(),
+    ] {
+        assert!(!plausible_repository(name), "{name:?}");
+    }
 }
