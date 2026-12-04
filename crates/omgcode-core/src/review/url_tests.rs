@@ -84,6 +84,12 @@ fn one_trailing_view_segment_slash_or_fragment_is_ignored() {
         "#",
         "#a?b=c",
         "#a/b/../c",
+        // Nothing after the fragment's first `#` is looked at: not a
+        // backslash, a space, a non-ASCII character, or a second `#`.
+        "#a\\b",
+        "#a b",
+        "#caf\u{e9}",
+        "#a#b",
     ] {
         let text = format!("https://github.com/octo/repo/pull/42{suffix}");
         let parsed = parse_one(&github, &text).unwrap_or_else(|error| panic!("{text}: {error}"));
