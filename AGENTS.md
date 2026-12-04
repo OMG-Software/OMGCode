@@ -95,25 +95,22 @@ create, edit, multi-edit, and Git write tools accept 32 KiB of argument JSON
 and every other tool 4 KiB. A call with the supported shape and a usable, unique
 identifier whose tool is unknown or whose arguments are too large, malformed,
 or name an invalid path is answered with a recoverable result and recorded as
-refused, and the turn continues
-([ADR-0099](docs/adr/0099-recover-from-rejected-tool-calls-and-raise-write-tool-argument-limits.md)).
+refused, and the turn continues (ADR-0099).
 A separate `web_fetch` preference offers one web fetch
 tool: the OMGCode process sends one HTTPS `GET` to a public DNS host and
 returns a slice of the page text, labelled as untrusted web content. URLs
 with another scheme or port, IP literals, and local names are refused, every
 resolved address must be global unicast, the connection is pinned to the
 checked addresses, and a redirect to another host is not followed. A
-refused URL is answered with a recoverable `url_refused` result and recorded
-as refused with the URL withheld by its digest, and the turn continues. Under
+refused URL gets a recoverable `url_refused` result, is recorded with its
+digest only, and the turn continues. Under
 `prompt` every fetch needs an approval; under `allow` only a host on the
 workspace's allowlist of at most 100 patterns runs without one. The settings
-lock is released before the request
-([ADR-0098](docs/adr/0098-add-a-model-web-fetch-tool-behind-a-host-allowlist.md)).
+lock is released before the request (ADR-0098).
 Under `allow` the approvals window also offers **Allow host** for an unlisted
 host: after a native confirmation, core approves the fetch and adds the
 exact host that its review found, never a wildcard and never a host from the
-webview, and the fetch runs under the standing allow
-([ADR-0110](docs/adr/0110-allow-a-web-host-from-a-fetch-approval-and-list-100-hosts.md)).
+webview, and the fetch runs under the standing allow (ADR-0110).
 A workspace can also be granted folders outside it, each with its own `read`,
 `write`, and `execute` flag, through the trusted CLI `workspace folder-add` or
 its page in the `settings` window, which opens a native folder dialog and a
@@ -127,7 +124,11 @@ storage, and the workspace itself are refused. On Windows an edit or delete in
 a folder whose permissions name an untrusted principal is refused. No real
 model addressed a granted folder, and no native dialog was observed
 ([ADR-0118](docs/adr/0118-grant-a-workspace-access-to-folders-outside-it.md)).
-No other model network tool and no MCP tool exists. A read-only
+No other model network tool and no MCP tool exists. The operator can record
+review hosts, each with one token in protected OS storage, through the trusted
+CLI `review-host` commands or the `settings` window. This only records
+configuration: no fetch adapter, review folder, or review session exists and
+nothing contacts a host (ADR-0143, [reviews](docs/reviews.md)). A read-only
 `workspace_git_read` tool (`status`, `diff`, `log`, `show`, `branches`) runs in
 the hidden `omgcode git-worker`, never in the desktop process, in the
 workspace sandbox: no network, tree limits, a 30-second deadline, and the

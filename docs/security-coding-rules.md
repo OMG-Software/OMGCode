@@ -480,8 +480,9 @@ crate.
 
 ## Pull request reviews
 
-Review sessions are planned, not implemented. These rules bind the changes
-that implement the [pull request reviews](reviews.md) contract.
+Review hosts are implemented (ADR-0143); review folders, sessions, adapters,
+and posting are planned. These rules bind the changes that implement the
+[pull request reviews](reviews.md) contract.
 
 - Treat everything a review host returns as untrusted: titles, descriptions,
   paths, file content, and diffs. Label it, and never load it as project or
@@ -489,6 +490,15 @@ that implement the [pull request reviews](reviews.md) contract.
 - Send a review host's token only to that host's recorded REST origin. Never
   follow a redirect to another origin, and never fall back to another token or
   to no token.
+- Keep a review host's token only in protected OS storage, bound to the host
+  record by an opaque identifier, and read it only through core's checked load
+  into the client that sends it. The request builder takes path segments and
+  query pairs, never a URL, so a caller cannot name another origin. Show a
+  token in no journal, log, process argument, output, error, or model
+  context, and let it cross the `settings` webview once, in a write-only field
+  that is emptied when the button is pressed. Record a host's removal and the
+  closing of its reviews before deleting the native item, and report an item
+  that cannot be deleted as `credential_orphaned`, never as success.
 - Let only an operator-recorded self-hosted review host resolve to a private
   address. Refuse loopback, link-local, unspecified, multicast, and broadcast
   addresses for every host, and pin the connection to the checked addresses.

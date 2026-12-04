@@ -17,6 +17,7 @@ import {
   type Actions,
   type Change,
   newExecutionForms,
+  newReviewHostDraft,
   type SectionContext,
   type SectionId,
   scopedWorkspace,
@@ -24,6 +25,7 @@ import {
 } from "./context";
 import { newConnectionDraft, renderConnections } from "./model_section";
 import { createNav } from "./nav";
+import { renderReviewHosts } from "./review_hosts_section";
 import { renderReviewSkills } from "./review_section";
 import { createStorageBanner } from "./storage_banner";
 import { renderGrants, renderSkills, renderToolchains } from "./system_section";
@@ -152,6 +154,11 @@ const ACTIONS: Omit<Actions, "signInChatGpt" | "signOutChatGpt"> = {
   setSkillState: (name, workspaceId, state) => (revision) =>
     settingsApi.setSkillState(revision, name, workspaceId, state),
   removeSkill: (name) => (revision) => settingsApi.removeSkill(revision, name),
+  addReviewHost: (name, kind, baseUrl, organization, token) => (revision) =>
+    settingsApi.addReviewHost(revision, name, kind, baseUrl, organization, token),
+  setReviewHostToken: (name, token) => (revision) =>
+    settingsApi.setReviewHostToken(revision, name, token),
+  removeReviewHost: (name) => (revision) => settingsApi.removeReviewHost(revision, name),
   addToolchainProfile: (name, environment, rootCount, pathEntryCount) => (revision) =>
     settingsApi.addToolchainProfile(revision, name, environment, rootCount, pathEntryCount),
   removeToolchainProfile: (name) => (revision) =>
@@ -205,6 +212,8 @@ export function startSettings(root: HTMLElement): SettingsApp {
     webHostDrafts: new Map(),
     folderDrafts: new Map(),
     executionForms: newExecutionForms(),
+    addReviewHostOpen: false,
+    reviewHostDraft: newReviewHostDraft(),
   };
   // A change's error stays until the next change starts; a read's failure until a read succeeds.
   // Two elements, so neither outcome can overwrite or clear the other.
@@ -413,6 +422,8 @@ export function startSettings(root: HTMLElement): SettingsApp {
         return renderSkills(context);
       case "grants":
         return renderGrants(context);
+      case "review_hosts":
+        return renderReviewHosts(context);
       case "review_skills":
         return renderReviewSkills(context);
     }

@@ -37,7 +37,7 @@ use crate::policy::WorkspaceId;
 use crate::session::NativePath;
 use crate::storage;
 
-mod authorization;
+pub(crate) mod authorization;
 
 /// Default greatest response body accepted.
 pub const DEFAULT_MAX_FETCH_BYTES: u64 = 64 * 1024 * 1024;

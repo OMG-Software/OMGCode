@@ -24,9 +24,12 @@ pub mod desktop;
 mod error;
 mod model_client;
 mod paths;
+mod review_host;
 mod secrets;
 mod sessions;
 mod subscription;
+#[cfg(test)]
+mod test_support;
 mod tool_mode;
 
 pub use chat::{
@@ -44,6 +47,7 @@ pub use credential_source::{
 pub use error::{AppError, ErrorKind};
 pub use model_client::ModelClient;
 pub use paths::data_root;
+pub use review_host::remove_review_host;
 pub use secrets::{StreamRedactor, read_lm_token, redact_known_secret};
 pub use sessions::create_session;
 pub use subscription::{

@@ -4,6 +4,7 @@ import type {
   NewConnectionKind,
   PermissionFlags,
   ProviderKind,
+  ReviewHostKind,
   SettingsOverview,
   ToolchainDiscovery,
   ToolchainProposalView,
@@ -82,6 +83,22 @@ export interface Actions {
   /** Removes a skill and its stored copy after a system confirmation. */
   removeSkill(name: string): Change;
   /**
+   * Records a review host and stores its token (ADR-0143). `baseUrl` is for a self-hosted kind and
+   * `organization` for `azure_devops`; a field the kind does not take is `null`. Rust confirms
+   * natively, naming the address the token goes to.
+   */
+  addReviewHost(
+    name: string,
+    kind: ReviewHostKind,
+    baseUrl: string | null,
+    organization: string | null,
+    token: string,
+  ): Change;
+  /** Replaces a review host's token. It goes to the address the host already names: no dialog. */
+  setReviewHostToken(name: string, token: string): Change;
+  /** Removes a review host and its token; Rust confirms natively and says what closes. */
+  removeReviewHost(name: string): Change;
+  /**
    * Records a toolchain profile (ADR-0088). Rust opens `rootCount` folder dialogs, then
    * `pathEntryCount` more, and confirms natively; the window sends no path.
    */
@@ -150,8 +167,8 @@ export type SkillState = "enabled" | "disabled" | "inherit";
 
 /**
  * The window's pages, grouped in the navigation under Chat, Workspaces, System (ADR-0136), and
- * Reviews (ADR-0142). `workspaces` is both the All workspaces page and, with `workspacePage`, one
- * workspace's page.
+ * Reviews (ADR-0142, ADR-0143). `workspaces` is both the All workspaces page and, with
+ * `workspacePage`, one workspace's page.
  */
 export type SectionId =
   | "connections"
@@ -160,6 +177,7 @@ export type SectionId =
   | "toolchains"
   | "skills"
   | "grants"
+  | "review_hosts"
   | "review_skills";
 
 /** What the window remembers between renders. It lives in memory only; nothing is stored. */
@@ -187,6 +205,23 @@ export interface ViewState {
   folderDrafts: Map<string, FolderFlags>;
   /** The System pages' three add forms, kept until an add succeeds (ADR-0088). */
   executionForms: ExecutionForms;
+  /** Whether the Review hosts page shows its add form (ADR-0143). */
+  addReviewHostOpen: boolean;
+  /** What the operator has typed into that form, kept until an add succeeds. */
+  reviewHostDraft: ReviewHostDraft;
+}
+
+/** The add-host form's values. It never holds a token: that stays in its input. */
+export interface ReviewHostDraft {
+  kind: ReviewHostKind;
+  name: string;
+  baseUrl: string;
+  organization: string;
+}
+
+/** The add-host form's starting values. */
+export function newReviewHostDraft(): ReviewHostDraft {
+  return { kind: "github", name: "", baseUrl: "", organization: "" };
 }
 
 /** The chat defaults form's values as typed; numbers stay text until a save checks them. */

@@ -939,6 +939,8 @@ pub(super) fn binding_write_uncertain(error: &ControlError) -> bool {
         | ControlError::GitIdentity(_)
         | ControlError::UnknownProvider
         | ControlError::ProviderRefused(_)
+        | ControlError::UnknownReviewHost
+        | ControlError::ReviewHostRefused(_)
         | ControlError::Skill(_)
         | ControlError::UnknownApproval
         | ControlError::ApprovalRefused(_)
@@ -991,6 +993,11 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
             {
                 return Err(ControlError::Invalid(
                     "a credential is bound to both a provider profile and a package origin",
+                ));
+            }
+            if state.review_host_binds_credential(binding.id()) {
+                return Err(ControlError::Invalid(
+                    "a credential is bound to both a provider profile and a review host",
                 ));
             }
             let status = state

@@ -928,6 +928,42 @@ export interface GitIdentityView {
   email: string;
 }
 
+/**
+ * The code hosts a review can read from (ADR-0143), spelled as the control journal and the trusted
+ * CLI spell them. Four take an operator-typed base URL; `azure_devops` takes an organization.
+ */
+export type ReviewHostKind =
+  | "github"
+  | "github_enterprise"
+  | "gitlab"
+  | "gitlab_self_managed"
+  | "azure_devops"
+  | "azure_devops_server"
+  | "bitbucket_cloud"
+  | "bitbucket_data_center";
+
+/**
+ * One recorded review host (ADR-0143). It never carries a token or an identifier: a change names
+ * the host by its name and the settings revision.
+ */
+export interface ReviewHostView {
+  name: string;
+  kind: ReviewHostKind;
+  /** A short label for the kind, as Rust shows it in a confirmation. */
+  kind_label: string;
+  /** The operator-typed base URL of a self-hosted kind, display-safe. */
+  base_url: string | null;
+  /** The organization of an `azure_devops` host, display-safe. */
+  organization: string | null;
+  /** The one origin the token is sent to. */
+  rest_origin: string;
+  /**
+   * Whether the token can be read from protected storage now. A token that cannot be read stops
+   * every operation on the host, with no fallback.
+   */
+  token_readable: boolean;
+}
+
 export interface SettingsOverview {
   revision: number;
   development_root: string | null;
@@ -945,6 +981,8 @@ export interface SettingsOverview {
   /** Whether this computer can record container grants (Windows only). */
   container_grants_supported: boolean;
   skills: SkillSettingView[];
+  /** The recorded review hosts (ADR-0143), without tokens. */
+  review_hosts: ReviewHostView[];
   /** The chat defaults shown beside the model connection (ADR-0080). */
   chat: ChatDefaultsView;
   /** The application's Git commit identity (ADR-0134), or `null` when none is recorded. */

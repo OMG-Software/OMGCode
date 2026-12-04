@@ -4,8 +4,10 @@
 //! reads the settings store, creating an empty one when none exists
 //! (ADR-0060), and shapes what the trusted CLI's `workspace status` and
 //! `skills list` show, with every path and recorded name passed through
-//! core's display-safe functions. It reads no stored secret and returns no
-//! host path that could be reopened. Changes are in `settings_changes`.
+//! core's display-safe functions. It returns no stored secret and no host path
+//! that could be reopened; the one secret it touches is a review host's token,
+//! which core reads and drops to say whether it is readable. Changes are in
+//! `settings_changes`.
 //!
 //! [`DesktopService::session_skills`] serves the `main` window's per-turn skill
 //! choice. It returns only the names of skills enabled for the session's
@@ -18,8 +20,8 @@
 //! `HEAD` for display only.
 
 use omgcode_core::control::{
-    ContainerGrantAccess, ContainerGrantState, ControlStore, ProfilePlatform, ProviderAuth,
-    ProviderKind,
+    ContainerGrantAccess, ContainerGrantState, ControlStore, CredentialStore, ProfilePlatform,
+    ProviderAuth, ProviderKind,
 };
 use omgcode_core::git_head::{WorkspaceHead, workspace_head};
 use omgcode_core::git_status::{
@@ -46,9 +48,9 @@ use super::wire::{
     ConnectionOrigin, ConnectionSourceView, ConnectionStatus, ConnectionStatusRequest,
     ConnectionView, ContainerGrantView, GitIdentityView, GitIndexState, GitPathView,
     GitStatusState, GitStatusView, GitWorkerState, GitWorkerView, GitWorktreeState,
-    GrantedFolderView, PackageProfileView, ProviderProfileView, SessionContext, SessionRequest,
-    SessionSkills, SettingsOverview, SkillOverrideView, SkillSettingView, ToolchainProfileView,
-    WorkspaceSettingsView,
+    GrantedFolderView, PackageProfileView, ProviderProfileView, ReviewHostView, SessionContext,
+    SessionRequest, SessionSkills, SettingsOverview, SkillOverrideView, SkillSettingView,
+    ToolchainProfileView, WorkspaceSettingsView,
 };
 use super::{DesktopService, Inner, TokenResolver};
 use crate::TokenSource;
@@ -91,6 +93,34 @@ fn git_worker_view(store: &ControlStore, workspace: WorkspaceId, inner: &Inner) 
         state,
         folder_display,
     }
+}
+
+/// The recorded review hosts for display (ADR-0143). Whether a token is
+/// readable is decided by core's checked load, which reads it and drops it at
+/// once: nothing of it is kept, shown, or sent to the window. A native store
+/// that cannot be opened marks every token unreadable.
+fn review_host_views(inner: &Inner, store: &ControlStore) -> Vec<ReviewHostView> {
+    if store.review_hosts().is_empty() {
+        return Vec::new();
+    }
+    let credentials = CredentialStore::open(&inner.data_root).ok();
+    store
+        .review_hosts()
+        .iter()
+        .map(|status| ReviewHostView {
+            name: display_safe_line(status.name()),
+            kind: status.kind().as_str(),
+            kind_label: status.kind().label(),
+            base_url: status.endpoint().base_url().map(display_safe_line),
+            organization: status.endpoint().organization().map(display_safe_line),
+            rest_origin: display_safe_line(status.rest_origin()),
+            token_readable: credentials.as_ref().is_some_and(|credentials| {
+                store
+                    .check_review_host_token(credentials, status.name())
+                    .is_ok()
+            }),
+        })
+        .collect()
 }
 
 /// Shape the overview from an open store, then release the store. Every path
@@ -253,6 +283,7 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
                 .collect(),
         })
         .collect();
+    let review_hosts = review_host_views(inner, &store);
     let overview = SettingsOverview {
         revision: store.revision(),
         development_root: store.development_root_display(),
@@ -265,6 +296,7 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
         container_grants,
         container_grants_supported: omgcode_core::control::CONTAINER_GRANTS_SUPPORTED,
         skills,
+        review_hosts,
         chat,
         git_identity: store.git_identity().map(|identity| GitIdentityView {
             name: identity.name().to_owned(),

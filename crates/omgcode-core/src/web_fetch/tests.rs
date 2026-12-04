@@ -2,12 +2,12 @@ use super::client::{ClientPolicy, chain_resolve_error};
 use super::*;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
-use crate::test_support::await_client_close;
+use crate::test_support::{await_client_close, bind_fixture_listener};
 
 // ---------------------------------------------------------------------------
 // URL policy
@@ -498,24 +498,6 @@ impl Fixture {
     fn finish(self) -> Seen {
         self.task.join().expect("fixture thread")
     }
-}
-
-/// Bind a loopback listener and keep one handle to it until the test binary
-/// exits, so no later fixture is handed its port.
-///
-/// On Windows a new listener can receive a port an earlier fixture used while
-/// the client receives its earlier local port too; a TIME_WAIT on either
-/// side then refuses the connect or delays it until the connect timeout
-/// (ADR-0078). The held handle never accepts, so a connection that arrives
-/// after the fixture finished waits in the backlog.
-fn bind_fixture_listener() -> TcpListener {
-    static HELD: Mutex<Vec<TcpListener>> = Mutex::new(Vec::new());
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture");
-    let held = listener.try_clone().expect("hold the fixture port");
-    HELD.lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(held);
-    listener
 }
 
 fn accept_bounded(listener: &TcpListener) -> Option<TcpStream> {

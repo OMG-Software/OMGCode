@@ -414,6 +414,7 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
         .package_profiles
         .iter()
         .any(|status| status.binds_credential(binding.id()))
+        || state.review_host_binds_credential(binding.id())
     {
         return Err(ControlError::Invalid(
             "a subscription binding reuses a recorded credential",

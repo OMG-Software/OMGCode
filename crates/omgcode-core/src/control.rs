@@ -32,6 +32,7 @@ mod git_identity;
 mod package;
 mod profile;
 mod provider;
+mod review_host;
 mod skill;
 mod skill_package;
 mod subscription;
@@ -95,6 +96,11 @@ pub use profile::{
 pub use provider::{
     MAX_PROVIDER_ENDPOINT_BYTES, MAX_PROVIDER_PROFILES, ProviderAuth, ProviderEndpoint,
     ProviderKind, ProviderProfile, ProviderProfileDeclaration, ProviderProfileStatus,
+};
+pub use review_host::{
+    LoadedReviewHost, MAX_REVIEW_HOSTS, NewReviewHost, ReviewHostAdded, ReviewHostCredentialError,
+    ReviewHostRecord, ReviewHostRemoval, ReviewHostStatus, ReviewHostTokenSet, ReviewHostUnbinding,
+    ReviewHostUseError,
 };
 
 pub use web_hosts::{
@@ -203,6 +209,13 @@ pub enum ControlError {
     /// The requested provider profile is invalid.
     #[error("provider profile refused: {0}")]
     ProviderRefused(&'static str),
+    /// No recorded review host has this name.
+    #[error("review host is not recorded")]
+    UnknownReviewHost,
+    /// The requested review host or token was refused. The reason is fixed
+    /// text and never contains a token.
+    #[error("review host refused: {0}")]
+    ReviewHostRefused(&'static str),
     /// A skill registry request was refused. See [`SkillRefusal::code`].
     #[error("skill refused: {0}")]
     Skill(SkillRefusal),
@@ -374,6 +387,10 @@ pub struct ControlSnapshot {
     workspace_stores: Vec<WorkspaceStoreStatus>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     provider_profiles: Vec<ProviderProfileStatus>,
+    /// Registered review hosts (ADR-0143). A record is configuration and a
+    /// token binding, never authority and never a token.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    review_hosts: Vec<ReviewHostStatus>,
     /// The recorded local provider profile a desktop process started without
     /// a connection argument uses (ADR-0064). `None` means the default
     /// endpoint. It always names a profile in `provider_profiles`.
@@ -688,6 +705,27 @@ enum Action {
         profile_id: Uuid,
         binding: CredentialBinding,
         registration: SubscriptionRegistration,
+    },
+    /// A review host was registered with its token binding (ADR-0143).
+    ReviewHostAdded {
+        host: ReviewHostRecord,
+        binding: CredentialBinding,
+    },
+    /// A review host's token binding was replaced.
+    ReviewHostTokenBound {
+        host_id: Uuid,
+        binding: CredentialBinding,
+    },
+    /// A review host and its token binding were removed, together with every
+    /// review bound to it. The token's native item is deleted afterwards.
+    ReviewHostRemoved {
+        host_id: Uuid,
+        #[serde(with = "credential::id_text")]
+        credential_id: CredentialId,
+        /// The reviews this removal closes. Always empty until review
+        /// folders exist.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        closed_reviews: Vec<Uuid>,
     },
     SkillAdded(SkillRecord),
     SkillRemoved {
@@ -1024,6 +1062,7 @@ impl ControlStore {
                 granted_folders: Vec::new(),
                 workspace_stores: Vec::new(),
                 provider_profiles: Vec::new(),
+                review_hosts: Vec::new(),
                 active_provider: None,
                 subscription_host: None,
                 git_identity: None,
@@ -1564,17 +1603,20 @@ impl ControlStore {
         let (grant_events, grant_bytes) = Self::grant_reserve(&self.snapshot);
         let skill_events = self.snapshot.skills.len();
         let skill_bytes = skill_events.saturating_mul(SKILL_REMOVAL_RESERVE_BYTES);
+        let (host_events, host_bytes) = review_host::removal_reserve(&self.snapshot);
         let events = self
             .entries
             .len()
             .checked_add(1)
             .and_then(|count| count.checked_add(grant_events))
-            .and_then(|count| count.checked_add(skill_events));
+            .and_then(|count| count.checked_add(skill_events))
+            .and_then(|count| count.checked_add(host_events));
         let bytes = self
             .bytes
             .checked_add(PERMISSION_EVENT_RESERVE_BYTES)
             .and_then(|size| size.checked_add(grant_bytes))
-            .and_then(|size| size.checked_add(skill_bytes));
+            .and_then(|size| size.checked_add(skill_bytes))
+            .and_then(|size| size.checked_add(host_bytes));
         events.is_some_and(|count| count <= MAX_EVENTS)
             && bytes.is_some_and(|size| size <= MAX_BYTES)
     }
@@ -1714,15 +1756,20 @@ impl ControlStore {
         // drops its own skill from `next` and so uses its reserved slot.
         let skill_events = next.skills.len();
         let skill_bytes = skill_events.saturating_mul(SKILL_REMOVAL_RESERVE_BYTES);
+        // The same holds for review hosts: a removal drops its own host from
+        // `next`, so it uses the slot that host reserved.
+        let (host_events, host_bytes) = review_host::removal_reserve(&next);
         let events_after = self
             .entries
             .len()
             .checked_add(1)
             .and_then(|count| count.checked_add(grant_events))
-            .and_then(|count| count.checked_add(skill_events));
+            .and_then(|count| count.checked_add(skill_events))
+            .and_then(|count| count.checked_add(host_events));
         let bytes_after = bytes
             .checked_add(grant_bytes)
-            .and_then(|size| size.checked_add(skill_bytes));
+            .and_then(|size| size.checked_add(skill_bytes))
+            .and_then(|size| size.checked_add(host_bytes));
         if events_after.is_none_or(|count| count > MAX_EVENTS)
             || bytes_after.is_none_or(|size| size > MAX_BYTES)
         {
@@ -2031,6 +2078,9 @@ impl ControlStore {
             Action::ProviderSubscriptionBound { .. } => {
                 subscription::apply(state, &entry.action)?;
             }
+            Action::ReviewHostAdded { .. }
+            | Action::ReviewHostTokenBound { .. }
+            | Action::ReviewHostRemoved { .. } => review_host::apply(state, &entry.action)?,
             Action::SkillAdded(_) | Action::SkillRemoved { .. } => {
                 skill::apply(state, &entry.action)?;
             }

@@ -251,3 +251,67 @@ fn the_first_recorded_failure_is_kept() {
     state.record(ResolveError::Lookup);
     assert_eq!(state.failure(), Some(ResolveError::Blocked));
 }
+
+#[test]
+fn a_lookup_limit_refuses_past_its_maximum_and_frees_a_slot_when_a_permit_drops() {
+    let limit = Arc::new(LookupLimit::new(2));
+    let first = limit.try_start().expect("first permit");
+    let second = limit.try_start().expect("second permit");
+    assert_eq!(limit.running(), 2);
+    assert!(limit.try_start().is_none(), "a third lookup is refused");
+    assert_eq!(limit.running(), 2, "a refusal takes nothing");
+    drop(first);
+    assert_eq!(limit.running(), 1);
+    let third = limit.try_start().expect("a freed slot is reusable");
+    assert_eq!(limit.running(), 2);
+    drop((second, third));
+    assert_eq!(limit.running(), 0);
+}
+
+#[test]
+fn a_bounded_lookup_gives_its_permit_back_when_the_system_call_returns() {
+    let limit = Arc::new(LookupLimit::new(1));
+    let found = block_on(bounded_lookup("127.0.0.1".to_owned(), &limit)).expect("literal lookup");
+    assert_eq!(
+        found,
+        vec![socket("127.0.0.1")]
+            .into_iter()
+            .map(|a| SocketAddr::new(a.ip(), 0))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(limit.running(), 0);
+    let again = block_on(bounded_lookup("127.0.0.1".to_owned(), &limit));
+    assert!(again.is_ok(), "the slot is free for the next lookup");
+}
+
+#[test]
+fn a_bounded_lookup_at_its_limit_fails_without_starting_a_lookup() {
+    let limit = Arc::new(LookupLimit::new(1));
+    let held = limit.try_start().expect("permit");
+    let error =
+        block_on(bounded_lookup("127.0.0.1".to_owned(), &limit)).expect_err("the limit is reached");
+    assert_eq!(error.kind(), io::ErrorKind::Other);
+    assert_eq!(limit.running(), 1, "only the held permit remains");
+    drop(held);
+    assert_eq!(limit.running(), 0);
+}
+
+#[test]
+fn a_resolver_at_its_lookup_limit_reports_a_lookup_failure_and_records_it() {
+    let limit = Arc::new(LookupLimit::new(1));
+    let held = limit.try_start().expect("permit");
+    let state = Arc::new(ResolveState::default());
+    let resolver =
+        PinningResolver::with_limit(Arc::clone(&state), AddressScope::Any, Arc::clone(&limit));
+    let name: Name = "localhost".parse().expect("name");
+    let error = match block_on(resolver.resolve(name)) {
+        Ok(_) => panic!("no lookup may start while the limit is reached"),
+        Err(error) => error,
+    };
+    assert_eq!(
+        error.downcast_ref::<ResolveError>(),
+        Some(&ResolveError::Lookup)
+    );
+    assert_eq!(state.failure(), Some(ResolveError::Lookup));
+    drop(held);
+}

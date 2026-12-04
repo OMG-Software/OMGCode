@@ -325,7 +325,7 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 84 commands (37 in `main`, 3 in `approvals`, and 44 in `settings`). No other command exists.
+The shell has three webview windows and 87 commands (37 in `main`, 3 in `approvals`, and 47 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -402,6 +402,9 @@ their registered identifier, and approvals by identifier.
 | `settings_repair_data_folder` | settings | Remove the data folder's extra grants, listed by Rust, after a native confirmation that names each account (ADR-0073) |
 | `settings_import_skill` | settings | Import a skill folder, chosen in a native dialog, through core as `omgcode skills add` does; the skill arrives disabled and no confirmation follows (ADR-0082) |
 | `settings_import_review_skill` | settings | Import a review skill folder, chosen in a native dialog, with purpose `review`, as `omgcode skills add --purpose review` does; it arrives disabled and no confirmation follows (ADR-0142) |
+| `settings_add_review_host` | settings | Record a review host and store its token. Rust checks the name, kind, base URL, organization, and token before any dialog; a native confirmation then names the kind, the one REST origin the token is sent to, and that PR files are downloaded from there. The token is typed once into a write-only field and never returned (ADR-0143) |
+| `settings_set_review_host_token` | settings | Replace a review host's token: store the new item, record the binding, then delete the old item. It shows no dialog, because the token goes only to the origin the host already records; a failure to delete the old item is `credential_orphaned` (ADR-0143) |
+| `settings_remove_review_host` | settings | Remove a review host after a native confirmation that says its token is deleted and how many reviews it closes: the removal is recorded first, then the reviews close, then the native item is deleted (ADR-0143) |
 | `settings_set_skill_state` | settings | Set a skill's application setting or one workspace's override (`enabled`, `disabled`, `inherit`); a change that leaves it enabled needs a native confirmation that names it (ADR-0082); a review skill takes only the application setting (`review_skill_application_only`, ADR-0142) |
 | `settings_remove_skill` | settings | Remove a skill and delete its stored copy after a native confirmation that names it; the source folder is kept (ADR-0082) |
 | `settings_add_toolchain_profile` | settings | Open a native folder dialog for each read-only root and `PATH` entry, then, after a native confirmation that lists them and the variable names, record a toolchain profile as `workspace profile-add` does (ADR-0088) |
@@ -1561,12 +1564,13 @@ six pages with icons under three uppercase group labels, after the OMGCode
 mark and **Settings**: **Chat** (**Connections**, **Chat defaults**),
 **Workspaces** (one entry per registered workspace, then **All workspaces**,
 shown first), and **System** (**Toolchains**, **Skills**, **Sandbox
-grants**). Since ADR-0142 a fourth group, **Reviews**, follows with one page,
-**Review skills**. The group labels are text, not controls. Each page opens with a
+grants**). Since ADR-0142 a fourth group, **Reviews**, follows. Since ADR-0143
+it has two pages, **Review hosts** and then **Review skills**. The group labels
+are text, not controls. Each page opens with a
 header: its group as an orange eyebrow, its title, and one line of help.
-**All workspaces**, **Skills**, and **Review skills** also put their main
-button, **Register workspace…**, **Import skill…**, or **Import review
-skill…**, on the right; the other pages keep their
+**All workspaces**, **Skills**, **Review hosts**, and **Review skills** also put
+their main button, **Register workspace…**, **Import skill…**, **Add host…**, or
+**Import review skill…**, on the right; the other pages keep their
 buttons in their cards. Its contents are rounded cards on the window
 background, each with an uppercase heading; longer help sits behind each
 card's information button. Since 0.66.0 (ADR-0101) the
@@ -1947,6 +1951,36 @@ waits. The window shows:
   then sent in every turn of that review as an untrusted message. The remove
   confirmation says a review that bound it can no longer run a turn. The page
   help says that creating a review is not available yet.
+
+  The **Review hosts** page (ADR-0143), first under **Reviews**, records the
+  code hosts a review will read from. **Add host…** opens a form in the page:
+  a kind select, a name, the field the kind needs (a base URL for a self-hosted
+  kind, an organization for Azure DevOps, nothing for the others), and a
+  write-only password field for the token. The form does not show a fixed
+  cloud address: the native confirmation names the derived REST origin. The
+  scopes the kind's documentation recommends sit behind an information button,
+  and say OMGCode cannot check them. **Add host** sends
+  `settings_add_review_host`. Rust checks every field's shape and length and
+  the token's form before any dialog, so a bad field, a duplicate host, or a
+  token with a space opens none. A native confirmation then names the kind,
+  the REST origin the token will be sent to, and that PR files will be
+  downloaded from there; for a self-hosted kind it adds that private addresses
+  are allowed and loopback is not. The form keeps what was typed after a
+  refusal, empties the token as the button is pressed, and closes only when
+  core has recorded the host. Each host is a card with its kind, REST address,
+  base URL, organization, and whether its token can be read. A host whose token
+  cannot be read says so. **Set token…** sends `settings_set_review_host_token`
+  and shows no dialog, because the token goes only to the origin the host
+  already records. A token typed but not sent survives a redraw only in the
+  field of the same name, kind, and REST address, so a host that the CLI
+  removed and added again under that name at another address starts empty.
+  **Remove…** calls `settings_remove_review_host` after a
+  native confirmation that says the token is deleted and, when reviews would
+  close, how many. The record is removed first, the hook that closes the
+  host's reviews runs next (none exist yet), and the native item is deleted
+  last. An item that cannot be deleted is `credential_orphaned` and inert. The
+  page help says that creating a review is not available yet, so nothing uses
+  a host.
 - **Workspace scope** (ADR-0071). **Workspace settings**, an icon button
   with a folder beside **Send** (ADR-0080), calls `settings_show_workspace` with
   the open session's identifier and nothing else; it is disabled until a
@@ -2707,7 +2741,9 @@ What the design does:
   recorded with its profile (ADR-0048).
 - **An API key crosses the `settings` webview once.** The operator types an
   hosted connection's key into a password field of the `settings` window
-  (ADR-0059 decision 6, ADR-0071 decision 5, ADR-0092). The key is in that webview's memory
+  (ADR-0059 decision 6, ADR-0071 decision 5, ADR-0092). A review host's token
+  does the same (ADR-0143), through `settings_add_review_host` or
+  `settings_set_review_host_token`. The key is in that webview's memory
   while it is typed and in one IPC message (`settings_add_connection` or
   `settings_set_api_key`); the field is emptied as the button is pressed,
   whether the command succeeds or fails, and the window holds the key in no

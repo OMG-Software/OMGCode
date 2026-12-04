@@ -25,6 +25,8 @@ import type {
   PermissionFlags,
   ProcessEntry,
   ReasoningEffort,
+  ReviewHostKind,
+  ReviewHostView,
   RootGrantNeed,
   SearchHit,
   SessionProcesses,
@@ -1773,6 +1775,56 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           }
           settings.skills.splice(index, 1);
         });
+      // Review hosts (ADR-0143). Rust confirms natively before an add or a remove; the mock accepts.
+      // Core's rules are sampled here; the real core is the authority. The token is checked and
+      // then dropped: the view never carries one.
+      case "settings_add_review_host":
+        return changeSettings(args, () => {
+          checkReviewToken(args.token);
+          const host = reviewHostFor(args);
+          if (settings.review_hosts.length >= MAX_REVIEW_HOSTS) {
+            fail("control", "review host refused: at most 16 review hosts can be recorded");
+          }
+          if (settings.review_hosts.some((entry) => entry.name === host.name)) {
+            fail(
+              "control",
+              "review host refused: a review host with this name is already recorded",
+            );
+          }
+          if (
+            settings.review_hosts.some(
+              (entry) =>
+                entry.kind === host.kind &&
+                entry.base_url === host.base_url &&
+                entry.organization === host.organization,
+            )
+          ) {
+            fail(
+              "control",
+              "review host refused: a review host with this kind and endpoint is already recorded",
+            );
+          }
+          settings.review_hosts.push(host);
+        });
+      case "settings_set_review_host_token":
+        return changeSettings(args, () => {
+          checkReviewToken(args.token);
+          const host = settings.review_hosts.find((entry) => entry.name === str(args, "name"));
+          if (host === undefined) {
+            fail("control", "review host is not recorded");
+          }
+          host.token_readable = true;
+        });
+      case "settings_remove_review_host":
+        return changeSettings(args, () => {
+          const index = settings.review_hosts.findIndex(
+            (entry) => entry.name === str(args, "name"),
+          );
+          if (index < 0) {
+            fail("control", "review host is not recorded");
+          }
+          settings.review_hosts.splice(index, 1);
+        });
       // The mock stands in for the native folder dialogs and confirmations (ADR-0088): each
       // root, PATH entry, or granted folder "chosen" is the next sample folder, and every
       // confirmation is accepted. Core's rules are only sampled; the real core is the authority.
@@ -2757,6 +2809,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           workspace_overrides: [{ workspace_id: workspace, enabled: false }],
         },
       ],
+      review_hosts: [],
       chat: chatView(),
       git_identity: null,
       scope: null,
@@ -2906,6 +2959,199 @@ function checkApiKey(key: unknown): void {
       "The API key is empty, longer than 16 KiB, or contains a control character.",
     );
   }
+}
+
+/** The most review hosts core records. */
+const MAX_REVIEW_HOSTS = 16;
+
+/** The largest review host token core accepts, in bytes. */
+const MAX_REVIEW_TOKEN_BYTES = 4096;
+
+/**
+ * The mock's copy of the review token rules: the window's own check (non-empty, within 16 KiB, no
+ * control character), then core's (visible ASCII without spaces, within 4 KiB).
+ */
+function checkReviewToken(token: unknown): void {
+  if (
+    typeof token !== "string" ||
+    token === "" ||
+    new TextEncoder().encode(token).length > MAX_API_KEY_BYTES ||
+    /\p{Cc}/u.test(token)
+  ) {
+    fail(
+      "invalid_request",
+      "The token is empty, longer than 16 KiB, or contains a control character.",
+    );
+  }
+  if (token.length > MAX_REVIEW_TOKEN_BYTES || !/^[\x21-\x7e]+$/.test(token)) {
+    fail(
+      "control",
+      "review host refused: a review host token must be visible ASCII without spaces or line breaks",
+    );
+  }
+}
+
+/** The REST origin of each kind that has a fixed one. */
+const FIXED_REVIEW_ORIGINS: Readonly<Record<string, string>> = {
+  github: "https://api.github.com",
+  gitlab: "https://gitlab.com",
+  azure_devops: "https://dev.azure.com",
+  bitbucket_cloud: "https://api.bitbucket.org",
+};
+
+const SELF_HOSTED_REVIEW_KINDS: ReadonlySet<string> = new Set([
+  "github_enterprise",
+  "gitlab_self_managed",
+  "azure_devops_server",
+  "bitbucket_data_center",
+]);
+
+const REVIEW_HOST_LABELS: Readonly<Record<string, string>> = {
+  github: "GitHub",
+  github_enterprise: "GitHub Enterprise Server",
+  gitlab: "GitLab",
+  gitlab_self_managed: "GitLab (self-managed)",
+  azure_devops: "Azure DevOps Services",
+  azure_devops_server: "Azure DevOps Server",
+  bitbucket_cloud: "Bitbucket Cloud",
+  bitbucket_data_center: "Bitbucket Data Center",
+};
+
+/**
+ * The mock's copy of core's self-hosted base URL rule. It accepts `https` in any case, a DNS name of
+ * two or more labels (each at most 63 bytes, the last not all digits), an optional port of one to
+ * five digits, and up to eight path segments of at most 64 plain characters each. It refuses an IP
+ * literal, `localhost`, a `.localhost` or `.local` name, a trailing slash, user information, a
+ * query, or a fragment. It returns the text core records, with a lower-case scheme and host and the
+ * default port 443 dropped, or `null` when core would refuse it.
+ */
+function reviewBaseUrl(text: string): string | null {
+  const scheme = "https://";
+  if (
+    new TextEncoder().encode(text).length > 256 ||
+    text.slice(0, scheme.length).toLowerCase() !== scheme ||
+    text.endsWith("/") ||
+    /[^\x21-\x7e]|[%@?#\\]/.test(text)
+  ) {
+    return null;
+  }
+  const rest = text.slice(scheme.length);
+  const slash = rest.indexOf("/");
+  const authority = slash === -1 ? rest : rest.slice(0, slash);
+  const path = slash === -1 ? "" : rest.slice(slash);
+  const segments = path === "" ? [] : path.slice(1).split("/");
+  if (
+    authority.startsWith("[") ||
+    segments.length > 8 ||
+    segments.some(
+      (segment) =>
+        segment.length > 64 || !/^[A-Za-z0-9._-]+$/.test(segment) || /^\.{1,2}$/.test(segment),
+    )
+  ) {
+    return null;
+  }
+  // The port is the text after the last colon: one to five digits that are a number from 1 to
+  // 65535, so `:000443` is refused and `:08080` is recorded as `:8080`. The default 443 is dropped.
+  const colon = authority.lastIndexOf(":");
+  const hostText = colon === -1 ? authority : authority.slice(0, colon);
+  const portText = colon === -1 ? null : authority.slice(colon + 1);
+  const port = portText === null ? null : Number(portText);
+  if (
+    portText !== null &&
+    (!/^\d{1,5}$/.test(portText) || port === null || port < 1 || port > 65535)
+  ) {
+    return null;
+  }
+  // Core's host rule on the host as typed. A host is at most 253 bytes (which the 256-byte limit
+  // on the whole URL never lets through; it is kept so the rule reads as core's does) and each label
+  // is 1 to 63 letters, digits and inner hyphens. A last label of only digits is an IPv4 form.
+  const host = hostText.toLowerCase();
+  const labels = host.split(".");
+  if (
+    host.length === 0 ||
+    host.length > 253 ||
+    !labels.every((label) => label.length <= 63 && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(label)) ||
+    /^\d+$/.test(labels[labels.length - 1] ?? "") ||
+    labels.length < 2 ||
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local")
+  ) {
+    return null;
+  }
+  // The URL parser must read the host as a domain name, not as an IP address, as core checks.
+  try {
+    if (new URL(`${scheme}${host}`).hostname !== host) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return `${scheme}${host}${port === null || port === 443 ? "" : `:${port}`}${path}`;
+}
+
+/** Builds the view of a new review host from an add request, refusing what core would. */
+function reviewHostFor(args: Record<string, unknown>): ReviewHostView {
+  const name = str(args, "name");
+  const kind = str(args, "kind");
+  const label = REVIEW_HOST_LABELS[kind];
+  if (label === undefined) {
+    return fail("invalid_argument", "Bad kind.");
+  }
+  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) {
+    fail(
+      "control",
+      "review host refused: a host name is 1 to 32 characters of a-z, 0-9 and hyphens, starting with a letter or digit",
+    );
+  }
+  const baseUrl = typeof args.base_url === "string" ? args.base_url : null;
+  const organization = typeof args.organization === "string" ? args.organization : null;
+  const selfHosted = SELF_HOSTED_REVIEW_KINDS.has(kind);
+  if (selfHosted !== (baseUrl !== null)) {
+    fail(
+      "control",
+      selfHosted
+        ? "review host refused: this kind needs a base URL"
+        : "review host refused: this kind takes no base URL",
+    );
+  }
+  if ((kind === "azure_devops") !== (organization !== null)) {
+    fail(
+      "control",
+      kind === "azure_devops"
+        ? "review host refused: this kind needs an organization"
+        : "review host refused: this kind takes no organization",
+    );
+  }
+  const recordedBase = baseUrl === null ? null : reviewBaseUrl(baseUrl);
+  if (baseUrl !== null && recordedBase === null) {
+    fail("control", "review host refused: the base URL is not a valid https:// address");
+  }
+  // Core records an Azure DevOps Server host at its collection, which is the first path segment.
+  if (
+    kind === "azure_devops_server" &&
+    recordedBase !== null &&
+    new URL(recordedBase).pathname === "/"
+  ) {
+    fail(
+      "control",
+      "review host refused: an Azure DevOps Server base URL must end with the collection",
+    );
+  }
+  // Core wants 1 to 50 letters, digits and hyphens that start and end with a letter or a digit.
+  if (organization !== null && !/^[a-z0-9]([a-z0-9-]{0,48}[a-z0-9])?$/i.test(organization)) {
+    fail("control", "review host refused: the organization is not valid");
+  }
+  return {
+    name,
+    kind: kind as ReviewHostKind,
+    kind_label: label,
+    base_url: recordedBase,
+    organization: organization === null ? null : organization.toLowerCase(),
+    rest_origin:
+      recordedBase === null ? (FIXED_REVIEW_ORIGINS[kind] ?? "") : new URL(recordedBase).origin,
+    token_readable: true,
+  };
 }
 
 /** `127.0.0.0/8` in strict dotted decimal: four parts, no leading zero. */

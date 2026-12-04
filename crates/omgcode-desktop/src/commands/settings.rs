@@ -16,7 +16,8 @@ use omgcode_app::desktop::{
     ContainerGrantRequest, ContainerRevokeRequest, DiscoveredProfilesRequest, EnvironmentEntry,
     FolderAddRequest, FolderRemoveRequest, FolderSetRequest, GitIdentityRequest,
     GitWorkerGrantRequest, NewConnectionKind, PackageProfileAddRequest, PermissionFlags,
-    PermissionsChangeRequest, ProfileAssignmentRequest, ProfileRemoveRequest, SettingsOverview,
+    PermissionsChangeRequest, ProfileAssignmentRequest, ProfileRemoveRequest, ReviewHostAddRequest,
+    ReviewHostKind, ReviewHostRemoveRequest, ReviewHostTokenRequest, SettingsOverview,
     SettingsRevisionRequest, SkillChoice, SkillRemoveRequest, SkillStateRequest,
     ToolchainDiscovery, ToolchainDiscoveryRequest, ToolchainProfileAddRequest,
     WebHostChangeRequest, WorkspaceInstructionsRequest, WorkspaceRevisionRequest, discovery_host,
@@ -300,6 +301,101 @@ pub async fn settings_remove_connection(
     let request = ConnectionRemoveRequest { revision, name };
     blocking(&state, move |service| {
         service.settings_remove_connection(request, &prompt)
+    })
+    .await
+}
+
+/// `settings` only. Records a review host and stores its token (ADR-0143)
+/// after a native confirmation that names the kind and the one REST origin the
+/// token will be sent to. The token is typed once into a write-only field and
+/// is never returned, logged, or echoed.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`invalid_request`, `control`,
+/// `cancelled`, `stale_revision`, `credential_unavailable`,
+/// `credential_storage_not_private`, `credential_locked`,
+/// `credential_orphaned`, `credential_binding_uncertain`).
+#[tauri::command(rename_all = "snake_case")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a command's arguments are its flat wire fields, as for every settings command"
+)]
+pub async fn settings_add_review_host(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    name: String,
+    kind: ReviewHostKind,
+    base_url: Option<String>,
+    organization: Option<String>,
+    token: ApiKeyText,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsAddReviewHost, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    let request = ReviewHostAddRequest {
+        revision,
+        name,
+        kind,
+        base_url,
+        organization,
+        token,
+    };
+    blocking(&state, move |service| {
+        service.settings_add_review_host(request, &prompt)
+    })
+    .await
+}
+
+/// `settings` only. Replaces the stored token of a recorded review host. The
+/// token goes only to the origin the host already records, so no dialog is
+/// shown. It is never returned, logged, or echoed.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`invalid_request`, `control`,
+/// `stale_revision`, `credential_unavailable`, `credential_locked`,
+/// `credential_orphaned`, `credential_binding_uncertain`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_set_review_host_token(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    name: String,
+    token: ApiKeyText,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsSetReviewHostToken, webview.label())?;
+    let request = ReviewHostTokenRequest {
+        revision,
+        name,
+        token,
+    };
+    blocking(&state, move |service| {
+        service.settings_set_review_host_token(request)
+    })
+    .await
+}
+
+/// `settings` only. Removes a recorded review host and deletes its token after
+/// a native Yes/No that says so and counts the reviews the removal closes.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`control`, `cancelled`,
+/// `stale_revision`, `credential_unavailable`, `credential_locked`,
+/// `credential_orphaned`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_remove_review_host(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    name: String,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsRemoveReviewHost, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    let request = ReviewHostRemoveRequest { revision, name };
+    blocking(&state, move |service| {
+        service.settings_remove_review_host(request, &prompt)
     })
     .await
 }

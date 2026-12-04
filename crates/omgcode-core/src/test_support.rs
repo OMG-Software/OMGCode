@@ -3,7 +3,27 @@
 
 use std::fs;
 use std::io::Read;
+use std::net::TcpListener;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
+
+/// Bind a loopback listener and keep one handle to it until the test binary
+/// exits, so no later fixture is handed its port.
+///
+/// On Windows a new listener can receive a port an earlier fixture used while
+/// the client receives its earlier local port too; a TIME_WAIT on either
+/// side then refuses the connect or delays it until the connect timeout
+/// (ADR-0078). The held handle never accepts, so a connection that arrives
+/// after the fixture finished waits in the backlog.
+pub(crate) fn bind_fixture_listener() -> TcpListener {
+    static HELD: Mutex<Vec<TcpListener>> = Mutex::new(Vec::new());
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind fixture");
+    let held = listener.try_clone().expect("hold the fixture port");
+    HELD.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(held);
+    listener
+}
 
 /// Wait, within the stream's read timeout, until a client that received a
 /// complete `Connection: close` reply closes its side, and only then let the
@@ -75,3 +95,101 @@ pub(crate) fn private_data_root(data: &Path) {
         assert!(status.status.success(), "icacls failed");
     }
 }
+
+/// Every credential identifier the settings journal of `data` ever named, in
+/// order and without repeats: the current bindings and the ones a rotation or a
+/// removal ended.
+///
+/// A fixture that stored real native items deletes these when it ends, also
+/// after a failed assertion, and only these: another test or a real profile may
+/// hold items in the same native store. An item whose deletion failed is no
+/// longer bound, so the current bindings alone would not name it.
+///
+/// The scan reads every line of the journal file itself. `ControlStore::audit`
+/// returns only the newest 100 entries, so a fixture that recorded more events
+/// than that before a failed assertion would lose its oldest identifiers.
+/// Nothing is returned when the file cannot be read, so a drop never panics.
+pub(crate) fn journal_credential_ids(data: &Path) -> Vec<crate::control::CredentialId> {
+    let mut found = Vec::new();
+    let Ok(text) = std::fs::read_to_string(data.join(JOURNAL_FILE)) else {
+        return found;
+    };
+    for line in text.lines() {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
+            collect_credential_ids(&value, &mut found);
+        }
+    }
+    found
+}
+
+/// The settings journal's file name in a data root.
+const JOURNAL_FILE: &str = "control-v1.jsonl";
+
+/// The items a failed store-and-bind call names: the ones it may have left in
+/// the native store, which the journal may never record.
+///
+/// A fixture tracks these before it panics on the error, so its cleanup does
+/// not depend on a binding having been recorded.
+pub(crate) fn error_credential_ids(
+    error: &crate::control::ReviewHostCredentialError,
+) -> Vec<crate::control::CredentialId> {
+    use crate::control::ReviewHostCredentialError as Failed;
+    match error {
+        Failed::Control(_) | Failed::Credential(_) => Vec::new(),
+        Failed::Unrecorded { credential_id, .. }
+        | Failed::Unstored { credential_id, .. }
+        | Failed::RemovalUncertain { credential_id, .. } => vec![credential_id.clone()],
+        Failed::BindingUncertain {
+            credential_id,
+            replaced,
+            ..
+        } => std::iter::once(credential_id)
+            .chain(replaced.as_ref())
+            .cloned()
+            .collect(),
+    }
+}
+
+/// Collect the identifiers a record names under `credential_id` and in the
+/// `credential_ids` arrays that a profile removal records.
+fn collect_credential_ids(
+    value: &serde_json::Value,
+    found: &mut Vec<crate::control::CredentialId>,
+) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, inner) in map {
+                match key.as_str() {
+                    "credential_id" => note_credential_id(inner, found),
+                    "credential_ids" => {
+                        for item in inner.as_array().into_iter().flatten() {
+                            note_credential_id(item, found);
+                        }
+                    }
+                    _ => collect_credential_ids(inner, found),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_credential_ids(item, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn note_credential_id(value: &serde_json::Value, found: &mut Vec<crate::control::CredentialId>) {
+    let Some(id) = value
+        .as_str()
+        .and_then(|text| crate::control::CredentialId::parse(text).ok())
+    else {
+        return;
+    };
+    if !found.contains(&id) {
+        found.push(id);
+    }
+}
+
+#[cfg(test)]
+mod tests;

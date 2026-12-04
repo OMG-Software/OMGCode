@@ -6,6 +6,7 @@ import type {
   FolderFlags,
   NewConnectionKind,
   PermissionFlags,
+  ReviewHostKind,
   SettingsOverview,
   ToolchainDiscovery,
 } from "./types";
@@ -165,6 +166,34 @@ export const settingsApi = {
   /** Removes a skill and its stored copy after a system confirmation that names it. */
   removeSkill: (revision: number, name: string) =>
     invokeCommand<SettingsOverview>("settings_remove_skill", { revision, name }),
+  /**
+   * Records a review host and stores its token (ADR-0143). Rust confirms natively first, naming
+   * the kind and the one REST origin the token goes to. `baseUrl` is for a self-hosted kind and
+   * `organization` for `azure_devops`; a field the kind does not take is `null`. The token is
+   * write-only: this is the one place it is sent, and nothing here keeps it.
+   */
+  addReviewHost: (
+    revision: number,
+    name: string,
+    kind: ReviewHostKind,
+    baseUrl: string | null,
+    organization: string | null,
+    token: string,
+  ) =>
+    invokeCommand<SettingsOverview>("settings_add_review_host", {
+      revision,
+      name,
+      kind,
+      base_url: baseUrl,
+      organization,
+      token,
+    }),
+  /** Replaces a review host's stored token. Write-only, like the add command; no dialog. */
+  setReviewHostToken: (revision: number, name: string, token: string) =>
+    invokeCommand<SettingsOverview>("settings_set_review_host_token", { revision, name, token }),
+  /** Removes a review host and its token after a native confirmation that says so. */
+  removeReviewHost: (revision: number, name: string) =>
+    invokeCommand<SettingsOverview>("settings_remove_review_host", { revision, name }),
   /**
    * Asks Rust to open a system folder dialog for each read-only root and each `PATH` entry
    * (`rootCount`, `pathEntryCount`), then confirm natively, and record a toolchain profile

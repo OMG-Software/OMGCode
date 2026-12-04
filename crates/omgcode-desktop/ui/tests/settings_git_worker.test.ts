@@ -76,6 +76,7 @@ function overview(worker: GitWorkerView, extra: Partial<SettingsOverview> = {}):
     container_grants_supported: true,
     skills: [],
     chat: chatDefaultsView(),
+    review_hosts: [],
     git_identity: null,
     scope: null,
     ...extra,

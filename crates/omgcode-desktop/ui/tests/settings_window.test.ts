@@ -157,6 +157,7 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
       },
     ],
     chat: chatDefaultsView(),
+    review_hosts: [],
     git_identity: null,
     scope: null,
     ...overrides,
@@ -345,6 +346,7 @@ describe("settings window", () => {
       "Toolchains",
       "Skills",
       "Sandbox grants",
+      "Review hosts",
       "Review skills",
     ]) {
       go(section);
@@ -646,7 +648,7 @@ describe("settings window", () => {
 
     // Every control is disabled, the navigation included.
     const items = Array.from(root.querySelectorAll<HTMLButtonElement>(".nav-item"));
-    expect(items).toHaveLength(7);
+    expect(items).toHaveLength(8);
     expect(items.every((item) => item.disabled)).toBe(true);
     // The workspace entries and the group toggle are disabled too.
     const group = Array.from(root.querySelectorAll<HTMLButtonElement>(".nav-child, .nav-toggle"));
