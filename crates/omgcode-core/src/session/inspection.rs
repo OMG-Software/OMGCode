@@ -15,7 +15,8 @@ use uuid::Uuid;
 
 use super::{
     CompactionRecord, MessageRole, MessageSource, NativePath, Replayed, ReviewEntry,
-    ReviewSkillBinding, SessionError, ToolOutcome, filename, map_storage_error, read_bounded, replay,
+    ReviewSkillBinding, SessionError, ToolOutcome, filename, map_storage_error, read_bounded,
+    replay,
 };
 use crate::storage;
 

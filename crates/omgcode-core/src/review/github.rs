@@ -91,13 +91,7 @@ pub struct GitHubAdapter<'a> {
 
 impl<'a> GitHubAdapter<'a> {
     /// An adapter for pull request `number` of `owner/repo`.
-    pub fn new(
-        http: HostHttp<'a>,
-        owner: &str,
-        repo: &str,
-        number: u64,
-        lookup: Lookup,
-    ) -> Self {
+    pub fn new(http: HostHttp<'a>, owner: &str, repo: &str, number: u64, lookup: Lookup) -> Self {
         Self {
             http,
             owner: owner.to_owned(),
@@ -115,10 +109,7 @@ impl<'a> GitHubAdapter<'a> {
         full_name.split_once('/').ok_or(ReviewError::Malformed)
     }
 
-    fn request(
-        segments: &[&str],
-        limit: BodyLimit,
-    ) -> Result<ReviewRequest, ReviewError> {
+    fn request(segments: &[&str], limit: BodyLimit) -> Result<ReviewRequest, ReviewError> {
         ReviewRequest::get(segments, limit).map_err(refused)
     }
 
@@ -231,7 +222,11 @@ impl<'a> GitHubAdapter<'a> {
         })
     }
 
-    fn blob(&mut self, repository: &str, sha: &str) -> Result<super::adapter::BlobBytes, ReviewError> {
+    fn blob(
+        &mut self,
+        repository: &str,
+        sha: &str,
+    ) -> Result<super::adapter::BlobBytes, ReviewError> {
         let (owner, repo) = Self::split(repository)?;
         let request = Self::request(
             &["repos", owner, repo, "git", "blobs", sha],
@@ -298,10 +293,7 @@ impl ReviewAdapter for GitHubAdapter<'_> {
         Ok(PullRequestInfo {
             title: pull.title.unwrap_or_default(),
             description: pull.body.unwrap_or_default(),
-            author: pull
-                .user
-                .and_then(|user| user.login)
-                .unwrap_or_default(),
+            author: pull.user.and_then(|user| user.login).unwrap_or_default(),
             state,
             target_repository: target,
             source_repository: source,
@@ -351,10 +343,10 @@ impl ReviewAdapter for GitHubAdapter<'_> {
 
     fn head_tree(&mut self, commits: &Commits, limit: usize) -> Result<TreeListing, ReviewError> {
         self.ensure_tree(&commits.source_repository, &commits.head_commit)?;
-        match self
-            .trees
-            .get(&(commits.source_repository.clone(), commits.head_commit.clone()))
-        {
+        match self.trees.get(&(
+            commits.source_repository.clone(),
+            commits.head_commit.clone(),
+        )) {
             Some(TreeState::Loaded {
                 order, truncated, ..
             }) => Ok(TreeListing {

@@ -74,6 +74,7 @@ pub use granted_folder::{
 };
 mod read_slice;
 mod review;
+mod review_session;
 
 pub use approval_wait::{ApprovalWaitSlot, AwaitedCall, WaitObserver};
 
@@ -773,6 +774,10 @@ pub enum ToolName {
     GitRead,
     /// Change the workspace's Git repository in a confined worker (ADR-0134).
     GitWrite,
+    /// Fetch one head-tree file into a review folder (ADR-0144).
+    ReviewFetchFile,
+    /// Add, replace, or delete one draft review comment (ADR-0144).
+    ReviewDraftComment,
 }
 
 impl ToolName {
@@ -791,15 +796,19 @@ impl ToolName {
             Self::WebFetch => "web_fetch",
             Self::GitRead => "workspace_git_read",
             Self::GitWrite => "workspace_git_write",
+            Self::ReviewFetchFile => review_session::FETCH_NAME,
+            Self::ReviewDraftComment => review_session::DRAFT_NAME,
         }
     }
 
     /// The most argument JSON bytes a call to this tool may carry.
     pub const fn max_argument_bytes(self) -> usize {
         match self {
-            Self::CreateFile | Self::EditFile | Self::MultiEditFile | Self::GitWrite => {
-                MAX_WRITE_TOOL_ARGUMENT_BYTES
-            }
+            Self::CreateFile
+            | Self::EditFile
+            | Self::MultiEditFile
+            | Self::GitWrite
+            | Self::ReviewDraftComment => MAX_WRITE_TOOL_ARGUMENT_BYTES,
             _ => MAX_TOOL_ARGUMENT_BYTES,
         }
     }
@@ -899,6 +908,18 @@ pub enum ToolArguments {
     GitWrite {
         /// The validated request.
         request: GitWriteRequest,
+    },
+    /// Fetch one head-tree file into a review folder (ADR-0144). Only a
+    /// review session runs it.
+    ReviewFetch {
+        /// The path in the pull request's head tree, as the model gave it.
+        path: String,
+    },
+    /// Add, replace, or delete one draft review comment (ADR-0144). Only a
+    /// review session runs it.
+    ReviewDraft {
+        /// The checked call.
+        draft: crate::review::tools::DraftCall,
     },
 }
 
@@ -1280,6 +1301,8 @@ impl ToolCall {
             ToolName::WebFetch => Self::parse_web_fetch(arguments_object)?,
             ToolName::GitRead => Self::parse_git_read(arguments_object)?,
             ToolName::GitWrite => Self::parse_git_write(arguments_object)?,
+            ToolName::ReviewFetchFile => review_session::parse_fetch(arguments_object)?,
+            ToolName::ReviewDraftComment => review_session::parse_draft(arguments_object)?,
         };
         Ok(Self {
             call_id: call_id.to_owned(),
@@ -1429,7 +1452,9 @@ impl ToolCall {
             ToolArguments::Command { .. }
             | ToolArguments::WebFetch { .. }
             | ToolArguments::GitRead { .. }
-            | ToolArguments::GitWrite { .. } => "",
+            | ToolArguments::GitWrite { .. }
+            | ToolArguments::ReviewFetch { .. }
+            | ToolArguments::ReviewDraft { .. } => "",
         }
     }
 
@@ -1658,6 +1683,9 @@ pub enum TurnError {
     /// A folder that supplied results in this turn is no longer authorized.
     #[error("access to a folder needed for the next model request was withdrawn")]
     FolderAccessWithdrawn,
+    /// The session's review is closed (ADR-0144). Nothing further runs.
+    #[error("the review is closed")]
+    ReviewClosed,
     /// Current policy or native checks denied the tool operation.
     #[error("tool operation denied: {0}")]
     ToolDenied(#[source] Box<FileError>),
@@ -2006,6 +2034,7 @@ impl<'a> TurnRuntime<'a> {
                 profiles,
                 folders,
                 git_offerable,
+                review,
             } = settings;
             // The same snapshot decides which granted folders the file tools
             // name. With none, every definition is unchanged (ADR-0118).
@@ -2042,6 +2071,12 @@ impl<'a> TurnRuntime<'a> {
             // `write` state (ADR-0134); `git_offerable` already needs `read`.
             if git_write_tool::offerable(permissions, git_offerable) {
                 tools.push(git_write_tool_definition());
+            }
+            // A review session also gets its two tools, whatever else its
+            // fixed preferences offer (ADR-0144).
+            if review {
+                tools.push(review_session::fetch_tool_definition());
+                tools.push(review_session::draft_tool_definition());
             }
         }
         // The runtime owns the exact instruction and tool metadata it sends.
@@ -2341,6 +2376,11 @@ impl<'a> TurnRuntime<'a> {
                     fetcher: self.web_fetcher.as_ref(),
                     git_worker: self.git_worker,
                     web_content: &web_content,
+                    journal: if self.journal.review().is_some() {
+                        Some(&mut *self.journal)
+                    } else {
+                        None
+                    },
                 };
                 let mut execution = match call {
                     PendingCall::Run(call) => {
@@ -2439,6 +2479,9 @@ impl<'a> TurnRuntime<'a> {
                     Some(TerminalToolError::SkillWithdrawn) => {
                         return Err(self.abort_for(request_id, TurnError::SkillWithdrawn));
                     }
+                    Some(TerminalToolError::ReviewClosed) => {
+                        return Err(self.abort_for(request_id, TurnError::ReviewClosed));
+                    }
                     Some(TerminalToolError::Cancelled) => {
                         return Err(self.abort_for(request_id, TurnError::Cancelled));
                     }
@@ -2468,6 +2511,13 @@ impl<'a> TurnRuntime<'a> {
         }
         if self.journal.snapshot().active_turn.is_some() {
             return Err(TurnError::ActiveTurn);
+        }
+        // A review session starts a turn only while its review workspace
+        // record is active, checked under the settings lock (ADR-0144).
+        if self.journal.review().is_some()
+            && !review_session::review_open(self.data_directory, self.workspace_id)
+        {
+            return Err(TurnError::ReviewClosed);
         }
         Ok(())
     }
@@ -2511,14 +2561,27 @@ impl<'a> TurnRuntime<'a> {
     fn tool_settings(&self) -> Option<ToolSettings> {
         match open_control(self.data_directory) {
             Ok(Some(control)) => {
+                // A review workspace has fixed rules and no profile, folder,
+                // or Git worker (ADR-0144).
+                let review = control.review_workspace(self.workspace_id).is_some();
                 control
-                    .workspace(self.workspace_id)
-                    .map(|workspace| ToolSettings {
-                        permissions: workspace.permissions(),
-                        profiles: platform_profile_names(&control, self.workspace_id),
-                        folders: granted_folder::granted(&control, self.workspace_id),
-                        git_offerable: workspace.permissions().model_read().permits()
+                    .session_tool_permissions(self.workspace_id)
+                    .map(|permissions| ToolSettings {
+                        permissions,
+                        profiles: if review {
+                            Vec::new()
+                        } else {
+                            platform_profile_names(&control, self.workspace_id)
+                        },
+                        folders: if review {
+                            Vec::new()
+                        } else {
+                            granted_folder::granted(&control, self.workspace_id)
+                        },
+                        git_offerable: !review
+                            && permissions.model_read().permits()
                             && worker_offerable(&control, self.workspace_id, self.git_worker),
+                        review,
                     })
             }
             Ok(None) | Err(_) => None,
@@ -2582,6 +2645,7 @@ impl<'a> TurnRuntime<'a> {
             TurnError::SkillWithdrawn => "skill_withdrawn",
             TurnError::ProjectInstructionsWithdrawn => "project_instructions_withdrawn",
             TurnError::FolderAccessWithdrawn => "folder_access_withdrawn",
+            TurnError::ReviewClosed => "review_closed",
             TurnError::ToolDenied(_) => "tool_denied",
             TurnError::ToolFailed(_) => "tool_failed",
             TurnError::AuditUnavailable(_) => "audit_unavailable",
@@ -2603,6 +2667,9 @@ struct ToolSettings {
     /// Whether a Git worker program was supplied and the workspace can run it
     /// now (ADR-0133). Recorded state only; nothing was started.
     git_offerable: bool,
+    /// Whether the session is a review session, which adds two tools
+    /// (ADR-0144).
+    review: bool,
 }
 
 /// The definition offered for one model file-write tool. The create and
@@ -2633,7 +2700,9 @@ const fn write_tool(arguments: &ToolArguments) -> Option<WriteTool> {
         | ToolArguments::Command { .. }
         | ToolArguments::WebFetch { .. }
         | ToolArguments::GitRead { .. }
-        | ToolArguments::GitWrite { .. } => None,
+        | ToolArguments::GitWrite { .. }
+        | ToolArguments::ReviewFetch { .. }
+        | ToolArguments::ReviewDraft { .. } => None,
     }
 }
 
@@ -2797,6 +2866,8 @@ const fn action_tool_of(name: ToolName) -> ActionTool {
         ToolName::WebFetch => ActionTool::Network,
         ToolName::GitRead => ActionTool::GitRead,
         ToolName::GitWrite => ActionTool::GitWrite,
+        ToolName::ReviewFetchFile => ActionTool::ReviewFetch,
+        ToolName::ReviewDraftComment => ActionTool::ReviewDraft,
     }
 }
 
@@ -2815,6 +2886,8 @@ const fn action_tool(arguments: &ToolArguments) -> ActionTool {
         ToolArguments::WebFetch { .. } => ActionTool::Network,
         ToolArguments::GitRead { .. } => ActionTool::GitRead,
         ToolArguments::GitWrite { .. } => ActionTool::GitWrite,
+        ToolArguments::ReviewFetch { .. } => ActionTool::ReviewFetch,
+        ToolArguments::ReviewDraft { .. } => ActionTool::ReviewDraft,
     }
 }
 
@@ -2851,6 +2924,10 @@ fn path_targets(arguments: &ToolArguments) -> Vec<String> {
         ],
         ToolArguments::GitRead { request } => vec![git_tool::target(request)],
         ToolArguments::GitWrite { request } => vec![git_write_tool::target(request)],
+        ToolArguments::ReviewFetch { path } => vec![path.clone()],
+        ToolArguments::ReviewDraft { draft } => {
+            vec![review_session::draft_target(draft).to_owned()]
+        }
         ToolArguments::Command { .. } => Vec::new(),
     }
 }
@@ -3057,6 +3134,8 @@ fn known_tool(name: &str) -> Option<ToolName> {
         "web_fetch" => ToolName::WebFetch,
         "workspace_git_read" => ToolName::GitRead,
         "workspace_git_write" => ToolName::GitWrite,
+        review_session::FETCH_NAME => ToolName::ReviewFetchFile,
+        review_session::DRAFT_NAME => ToolName::ReviewDraftComment,
         _ => return None,
     })
 }
@@ -3077,6 +3156,8 @@ enum TerminalToolError {
     Failed(FileError),
     /// A selected skill was withdrawn before the operation was admitted.
     SkillWithdrawn,
+    /// The session's review closed before the operation was admitted.
+    ReviewClosed,
     /// The turn was cancelled while the call waited for an operator decision.
     Cancelled,
     /// The action journal could not record the call (ADR-0063).
@@ -3220,6 +3301,9 @@ struct WorkspaceToolDispatcher<'a> {
     /// Whether the session has already fetched web content. Every record this
     /// dispatcher writes carries it, and a successful fetch sets it.
     web_content: &'a Cell<bool>,
+    /// The session journal of a review session, which the draft tool changes
+    /// and both review tools read. `None` for every other session.
+    journal: Option<&'a mut SessionJournal>,
 }
 
 impl WorkspaceToolDispatcher<'_> {
@@ -3548,18 +3632,38 @@ impl WorkspaceToolDispatcher<'_> {
                 audited: false,
             };
         }
+        // A review's record is checked under the lock that admits this call,
+        // the lock that also writes its closing record, so no call is
+        // dispatched after the close (ADR-0144).
+        let review = control
+            .review_workspace(self.workspace_id)
+            .map(crate::control::ReviewWorkspace::is_active);
+        if review == Some(false) {
+            return ToolExecution::review_closed(call);
+        }
         // The persisted model-tool preference is rechecked on every call, so a
         // change made during model I/O stops the next operation.
-        let permissions = match control.workspace(self.workspace_id) {
-            Some(workspace) => workspace.permissions(),
-            None => {
-                return ToolExecution::denied(
-                    "policy_unavailable",
-                    call,
-                    FileError::Denied(DecisionReason::PermissionDisabled),
-                );
-            }
+        let Some(permissions) = control.session_tool_permissions(self.workspace_id) else {
+            return ToolExecution::denied(
+                "policy_unavailable",
+                call,
+                FileError::Denied(DecisionReason::PermissionDisabled),
+            );
         };
+        match &call.arguments {
+            ToolArguments::ReviewFetch { .. } | ToolArguments::ReviewDraft { .. }
+                if review.is_none() =>
+            {
+                return ToolExecution::recoverable("invalid_request", call);
+            }
+            ToolArguments::ReviewFetch { .. } if permissions.model_tools => {
+                return self.dispatch_review_fetch(control, call, max_result_bytes);
+            }
+            ToolArguments::ReviewDraft { .. } if permissions.model_tools => {
+                return self.dispatch_review_draft(control, call, max_result_bytes);
+            }
+            _ => {}
+        }
         if !permissions.model_tools {
             return ToolExecution::denied(
                 "model_tools_disabled",
@@ -3761,7 +3865,11 @@ impl WorkspaceToolDispatcher<'_> {
             ToolArguments::Command { .. } => ToolExecution::recoverable("invalid_command", call),
             ToolArguments::WebFetch { .. }
             | ToolArguments::GitRead { .. }
-            | ToolArguments::GitWrite { .. } => ToolExecution::recoverable("invalid_request", call),
+            | ToolArguments::GitWrite { .. }
+            | ToolArguments::ReviewFetch { .. }
+            | ToolArguments::ReviewDraft { .. } => {
+                ToolExecution::recoverable("invalid_request", call)
+            }
         };
         drop(control);
         match action {

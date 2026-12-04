@@ -181,7 +181,10 @@ fn an_open_review_has_the_fixed_scope_and_a_closed_one_has_none() {
         scope.root.live_path().expect("root"),
         store.review_folder_root().expect("root path")
     );
-    assert_eq!(scope.workspace, store.review_workspace(id).unwrap().directory);
+    assert_eq!(
+        scope.workspace,
+        store.review_workspace(id).unwrap().directory
+    );
 
     store
         .close_review_workspace(id, ReviewCloseReason::Removed)
@@ -240,11 +243,7 @@ fn writes_reach_only_scratch_and_only_in_a_review() {
     let host_id = add_host(&mut store, "acme");
     let id = open_review(&mut store, host_id);
     let other = WorkspaceId::fresh();
-    for allowed in [
-        "scratch/notes.md",
-        "scratch/a/b/c.txt",
-        "scratch\\notes.md",
-    ] {
+    for allowed in ["scratch/notes.md", "scratch/a/b/c.txt", "scratch\\notes.md"] {
         let verdict = store.check_review_write_path(id, Path::new(allowed));
         if cfg!(windows) || !allowed.contains('\\') {
             assert!(verdict.is_ok(), "{allowed} should be allowed: {verdict:?}");
@@ -393,7 +392,11 @@ fn a_host_removal_closes_exactly_the_hosts_open_reviews() {
         Vec::new(),
         vec![*first.as_uuid()],
         vec![*first.as_uuid(), *second.as_uuid(), *elsewhere.as_uuid()],
-        vec![*first.as_uuid(), *second.as_uuid(), *closed_already.as_uuid()],
+        vec![
+            *first.as_uuid(),
+            *second.as_uuid(),
+            *closed_already.as_uuid(),
+        ],
         vec![*first.as_uuid(), *first.as_uuid()],
     ];
     for list in wrong_lists {
@@ -446,10 +449,12 @@ fn replay_refuses_malformed_review_records() {
         apply(&mut state, &action)
     };
     // Duplicate identifier.
-    assert!(invalid(attempt(Action::ReviewWorkspaceCreated {
-        review: review.clone()
-    }))
-    .contains("review workspace"));
+    assert!(
+        invalid(attempt(Action::ReviewWorkspaceCreated {
+            review: review.clone()
+        }))
+        .contains("review workspace")
+    );
     // Unknown host.
     let mut unbound = review.clone();
     unbound.id = WorkspaceId::fresh();
@@ -563,11 +568,15 @@ fn the_closing_record_fits_its_reserve() {
     let mut store = fixture.store();
     let host_id = add_host(&mut store, "acme");
     let id = open_review(&mut store, host_id);
-    let before = fs::metadata(fixture.data.join(FILE_NAME)).expect("meta").len();
+    let before = fs::metadata(fixture.data.join(FILE_NAME))
+        .expect("meta")
+        .len();
     store
         .close_review_workspace(id, ReviewCloseReason::HostChanged)
         .expect("closed");
-    let after = fs::metadata(fixture.data.join(FILE_NAME)).expect("meta").len();
+    let after = fs::metadata(fixture.data.join(FILE_NAME))
+        .expect("meta")
+        .len();
     let size = usize::try_from(after - before).expect("size");
     assert!(
         size < REVIEW_CLOSE_RESERVE_BYTES,

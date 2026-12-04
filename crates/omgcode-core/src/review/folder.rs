@@ -47,12 +47,17 @@ impl ReviewFolder {
             .map_err(|_| ReviewError::Folder("the review folder cannot be identified"))?;
         // The record holds canonical paths: a folder reached through a link
         // differs, and the root must be the real data root's child.
-        if folder_record.live_path().ok().as_deref() != Some(&root_record.live_path().map_err(
-            |_| ReviewError::Folder("the reviews folder cannot be identified"),
-        )?
-        .join(id.to_string()))
+        if folder_record.live_path().ok().as_deref()
+            != Some(
+                &root_record
+                    .live_path()
+                    .map_err(|_| ReviewError::Folder("the reviews folder cannot be identified"))?
+                    .join(id.to_string()),
+            )
         {
-            return Err(ReviewError::Folder("the review folder is not where expected"));
+            return Err(ReviewError::Folder(
+                "the review folder is not where expected",
+            ));
         }
         let name = RelativePath::new(Path::new(&id.to_string()))
             .map_err(|_| ReviewError::Folder("the review folder name is invalid"))?;
@@ -182,7 +187,9 @@ mod tests {
         for directory in BASE_DIRECTORIES {
             assert!(path.join(directory).is_dir(), "{directory}");
         }
-        folder.write("pr/head/src/a/b.rs", b"fn main() {}\n").expect("write");
+        folder
+            .write("pr/head/src/a/b.rs", b"fn main() {}\n")
+            .expect("write");
         assert_eq!(
             folder.read("pr/head/src/a/b.rs", 1024).expect("read"),
             b"fn main() {}\n"

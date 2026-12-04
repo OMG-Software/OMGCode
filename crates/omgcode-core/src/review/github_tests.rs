@@ -79,15 +79,24 @@ fn the_pull_request_is_read_with_its_merge_base_and_fork() {
     ]));
     let client = host.client(ReviewHostKind::GitHub);
     let cancel = CancelToken::new();
-    let mut adapter =
-        GitHubAdapter::new(HostHttp::new(&client, &cancel, 100), "o", "r", 7, Lookup::Tree);
+    let mut adapter = GitHubAdapter::new(
+        HostHttp::new(&client, &cancel, 100),
+        "o",
+        "r",
+        7,
+        Lookup::Tree,
+    );
     let info = adapter.pull_request().expect("pull request");
     assert_eq!(info.title, "Fix the thing");
     assert_eq!(info.author, "octo");
     assert_eq!(info.state, "open");
     assert_eq!(info.target_repository, "o/r");
     assert_eq!(info.source_repository, "fork/r");
-    assert_eq!(info.base_commit, sha(9), "the merge base, not the target tip");
+    assert_eq!(
+        info.base_commit,
+        sha(9),
+        "the merge base, not the target tip"
+    );
     assert_eq!(info.head_commit, sha(2));
     assert_eq!(info.total_files, Some(3));
     assert_eq!(adapter.requests_sent(), 2);
@@ -120,14 +129,27 @@ fn a_deleted_fork_reads_from_the_target_and_a_wrong_repository_is_refused() {
     ]));
     let client = host.client(ReviewHostKind::GitHub);
     let cancel = CancelToken::new();
-    let mut adapter =
-        GitHubAdapter::new(HostHttp::new(&client, &cancel, 100), "o", "r", 7, Lookup::Tree);
+    let mut adapter = GitHubAdapter::new(
+        HostHttp::new(&client, &cancel, 100),
+        "o",
+        "r",
+        7,
+        Lookup::Tree,
+    );
     assert_eq!(
-        adapter.pull_request().expect("pull request").source_repository,
+        adapter
+            .pull_request()
+            .expect("pull request")
+            .source_repository,
         "o/r"
     );
-    let mut other =
-        GitHubAdapter::new(HostHttp::new(&client, &cancel, 100), "o", "r", 8, Lookup::Tree);
+    let mut other = GitHubAdapter::new(
+        HostHttp::new(&client, &cancel, 100),
+        "o",
+        "r",
+        8,
+        Lookup::Tree,
+    );
     assert_eq!(other.pull_request().unwrap_err(), ReviewError::Malformed);
 }
 
@@ -164,32 +186,58 @@ fn changed_files_map_their_statuses_and_paths_and_page_until_the_limit() {
     ]));
     let client = host.client(ReviewHostKind::GitHub);
     let cancel = CancelToken::new();
-    let mut adapter =
-        GitHubAdapter::new(HostHttp::new(&client, &cancel, 100), "o", "r", 7, Lookup::Tree);
+    let mut adapter = GitHubAdapter::new(
+        HostHttp::new(&client, &cancel, 100),
+        "o",
+        "r",
+        7,
+        Lookup::Tree,
+    );
     let info = info_with(Some(101));
     let list = adapter.changed_files(&info, 1000).expect("files");
     assert_eq!(list.files.len(), 101);
     assert!(!list.more);
     let first = &list.files[0];
     assert_eq!(
-        (first.status, first.old_path.as_deref(), first.new_path.as_deref()),
+        (
+            first.status,
+            first.old_path.as_deref(),
+            first.new_path.as_deref()
+        ),
         (FileStatus::Added, None, Some("added.rs"))
     );
     let removed = &list.files[1];
     assert_eq!(
-        (removed.status, removed.old_path.as_deref(), removed.new_path.as_deref()),
+        (
+            removed.status,
+            removed.old_path.as_deref(),
+            removed.new_path.as_deref()
+        ),
         (FileStatus::Removed, Some("gone.rs"), None)
     );
     let renamed = &list.files[3];
     assert_eq!(
-        (renamed.status, renamed.old_path.as_deref(), renamed.new_path.as_deref()),
-        (FileStatus::Renamed, Some("old_name.rs"), Some("new_name.rs"))
+        (
+            renamed.status,
+            renamed.old_path.as_deref(),
+            renamed.new_path.as_deref()
+        ),
+        (
+            FileStatus::Renamed,
+            Some("old_name.rs"),
+            Some("new_name.rs")
+        )
     );
     assert_eq!(list.files[4].old_path.as_deref(), Some("orig.rs"));
     assert_eq!(list.files[5].status, FileStatus::ModeChanged);
     // A limit stops the list and says more exist.
-    let mut limited =
-        GitHubAdapter::new(HostHttp::new(&client, &cancel, 100), "o", "r", 7, Lookup::Tree);
+    let mut limited = GitHubAdapter::new(
+        HostHttp::new(&client, &cancel, 100),
+        "o",
+        "r",
+        7,
+        Lookup::Tree,
+    );
     let list = limited.changed_files(&info, 100).expect("files");
     assert_eq!((list.files.len(), list.more), (100, true));
 }
@@ -217,8 +265,13 @@ fn an_unknown_file_status_is_a_malformed_response() {
     )]));
     let client = host.client(ReviewHostKind::GitHub);
     let cancel = CancelToken::new();
-    let mut adapter =
-        GitHubAdapter::new(HostHttp::new(&client, &cancel, 100), "o", "r", 7, Lookup::Tree);
+    let mut adapter = GitHubAdapter::new(
+        HostHttp::new(&client, &cancel, 100),
+        "o",
+        "r",
+        7,
+        Lookup::Tree,
+    );
     assert_eq!(
         adapter.changed_files(&info_with(None), 10).unwrap_err(),
         ReviewError::Malformed
@@ -239,8 +292,13 @@ fn the_head_tree_lists_files_links_and_submodules_and_reports_truncation() {
     )]));
     let client = host.client(ReviewHostKind::GitHub);
     let cancel = CancelToken::new();
-    let mut adapter =
-        GitHubAdapter::new(HostHttp::new(&client, &cancel, 100), "o", "r", 7, Lookup::Tree);
+    let mut adapter = GitHubAdapter::new(
+        HostHttp::new(&client, &cancel, 100),
+        "o",
+        "r",
+        7,
+        Lookup::Tree,
+    );
     let listing = adapter.head_tree(&commits(1, 2), 100).expect("tree");
     assert_eq!(listing.paths, ["src/a.rs", "link", "vendor/sub"]);
     assert!(!listing.complete, "the host said truncated");
@@ -257,8 +315,13 @@ fn a_tree_too_large_to_read_gives_an_empty_incomplete_listing() {
     )]));
     let client = host.client(ReviewHostKind::GitHub);
     let cancel = CancelToken::new();
-    let mut adapter =
-        GitHubAdapter::new(HostHttp::new(&client, &cancel, 100), "o", "r", 7, Lookup::Tree);
+    let mut adapter = GitHubAdapter::new(
+        HostHttp::new(&client, &cancel, 100),
+        "o",
+        "r",
+        7,
+        Lookup::Tree,
+    );
     let listing = adapter.head_tree(&commits(1, 2), 100).expect("tree");
     assert!(listing.paths.is_empty());
     assert!(!listing.complete);
@@ -295,8 +358,13 @@ fn versions_come_from_blobs_found_in_the_tree_and_a_missing_path_is_a_404() {
     ]));
     let client = host.client(ReviewHostKind::GitHub);
     let cancel = CancelToken::new();
-    let mut adapter =
-        GitHubAdapter::new(HostHttp::new(&client, &cancel, 100), "o", "r", 7, Lookup::Tree);
+    let mut adapter = GitHubAdapter::new(
+        HostHttp::new(&client, &cancel, 100),
+        "o",
+        "r",
+        7,
+        Lookup::Tree,
+    );
     let at = commits(2, 2);
     assert_eq!(
         adapter.fetch_version(&at, Side::Head, "a.rs").unwrap(),
@@ -315,7 +383,9 @@ fn versions_come_from_blobs_found_in_the_tree_and_a_missing_path_is_a_404() {
         Fetched::Submodule(sha(8))
     );
     assert_eq!(
-        adapter.fetch_version(&at, Side::Head, "absent.rs").unwrap_err(),
+        adapter
+            .fetch_version(&at, Side::Head, "absent.rs")
+            .unwrap_err(),
         ReviewError::Status(404)
     );
     // One tree, two blobs; the oversize file and the missing path cost no blob
@@ -325,7 +395,10 @@ fn versions_come_from_blobs_found_in_the_tree_and_a_missing_path_is_a_404() {
     assert!(targets.iter().all(|target| !target.contains("/contents/")));
     // The blob request asks for the raw media type.
     assert!(host.heads().iter().any(|head| {
-        head.contains("/git/blobs/") && head.to_lowercase().contains("application/vnd.github.raw+json")
+        head.contains("/git/blobs/")
+            && head
+                .to_lowercase()
+                .contains("application/vnd.github.raw+json")
     }));
 }
 
@@ -352,15 +425,24 @@ fn a_truncated_tree_falls_back_to_the_contents_api_for_a_path_it_lacks() {
     ]));
     let client = host.client(ReviewHostKind::GitHub);
     let cancel = CancelToken::new();
-    let mut adapter =
-        GitHubAdapter::new(HostHttp::new(&client, &cancel, 100), "o", "r", 7, Lookup::Tree);
+    let mut adapter = GitHubAdapter::new(
+        HostHttp::new(&client, &cancel, 100),
+        "o",
+        "r",
+        7,
+        Lookup::Tree,
+    );
     assert_eq!(
-        adapter.fetch_version(&commits(2, 2), Side::Head, "deep/b.rs").unwrap(),
+        adapter
+            .fetch_version(&commits(2, 2), Side::Head, "deep/b.rs")
+            .unwrap(),
         Fetched::Bytes(b"b\n\n".to_vec())
     );
     // A directory answers with an array, which is no file.
     assert_eq!(
-        adapter.fetch_version(&commits(2, 2), Side::Head, "deep").unwrap_err(),
+        adapter
+            .fetch_version(&commits(2, 2), Side::Head, "deep")
+            .unwrap_err(),
         ReviewError::Status(404)
     );
 }
@@ -387,10 +469,16 @@ fn on_demand_lookup_uses_the_contents_api_and_never_reads_a_whole_tree() {
         Lookup::Contents,
     );
     assert_eq!(
-        adapter.fetch_version(&commits(2, 2), Side::Head, "src/a.rs").unwrap(),
+        adapter
+            .fetch_version(&commits(2, 2), Side::Head, "src/a.rs")
+            .unwrap(),
         Fetched::Bytes(b"hello\n".to_vec())
     );
-    assert!(host.targets().iter().all(|target| !target.contains("/trees/")));
+    assert!(
+        host.targets()
+            .iter()
+            .all(|target| !target.contains("/trees/"))
+    );
 }
 
 #[test]
@@ -403,10 +491,17 @@ fn a_hostile_object_name_in_an_answer_is_refused_before_it_is_requested() {
     )]));
     let client = host.client(ReviewHostKind::GitHub);
     let cancel = CancelToken::new();
-    let mut adapter =
-        GitHubAdapter::new(HostHttp::new(&client, &cancel, 100), "o", "r", 7, Lookup::Tree);
+    let mut adapter = GitHubAdapter::new(
+        HostHttp::new(&client, &cancel, 100),
+        "o",
+        "r",
+        7,
+        Lookup::Tree,
+    );
     assert_eq!(
-        adapter.fetch_version(&commits(2, 2), Side::Head, "a.rs").unwrap_err(),
+        adapter
+            .fetch_version(&commits(2, 2), Side::Head, "a.rs")
+            .unwrap_err(),
         ReviewError::Malformed
     );
     assert_eq!(host.targets().len(), 1);
@@ -416,9 +511,7 @@ fn a_hostile_object_name_in_an_answer_is_refused_before_it_is_requested() {
 // The request sender
 // ---------------------------------------------------------------------------
 
-fn counting(
-    answers: Vec<Answer>,
-) -> (TestHost, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+fn counting(answers: Vec<Answer>) -> (TestHost, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let seen = std::sync::Arc::new(AtomicUsize::new(0));
     let counter = std::sync::Arc::clone(&seen);
@@ -446,7 +539,9 @@ fn probe() -> crate::review_host::ReviewRequest {
 fn a_rate_limit_is_retried_after_the_wait_the_host_asked_for() {
     for first in [
         Answer::status(429).with_header("Retry-After", "0"),
-        Answer::status(403).with_header("X-RateLimit-Remaining", "0").with_header("Retry-After", "0"),
+        Answer::status(403)
+            .with_header("X-RateLimit-Remaining", "0")
+            .with_header("Retry-After", "0"),
         Answer::status(503),
     ] {
         let (host, seen) = counting(vec![first, Answer::json(&json!({"ok": true}))]);
@@ -467,7 +562,11 @@ fn a_host_that_keeps_limiting_stops_the_step_and_a_long_wait_is_not_slept() {
     let cancel = CancelToken::new();
     let mut http = short_waits(HostHttp::new(&client, &cancel, 100));
     assert_eq!(http.get(&probe()).unwrap_err(), ReviewError::RateLimited);
-    assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 6, "1 + 5 retries");
+    assert_eq!(
+        seen.load(std::sync::atomic::Ordering::SeqCst),
+        6,
+        "1 + 5 retries"
+    );
 
     let (host, seen) = counting(vec![Answer::status(429).with_header("Retry-After", "3600")]);
     let client = host.client(ReviewHostKind::GitHub);
@@ -522,5 +621,8 @@ fn an_error_never_carries_the_token_or_the_hosts_text() {
     let mut http = HostHttp::new(&client, &cancel, 10);
     let error = http.get(&probe()).unwrap_err();
     let shown = format!("{error} {error:?} {}", error.code());
-    assert!(!shown.contains(TOKEN) && !shown.contains("secret"), "{shown}");
+    assert!(
+        !shown.contains(TOKEN) && !shown.contains("secret"),
+        "{shown}"
+    );
 }

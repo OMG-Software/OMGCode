@@ -535,7 +535,10 @@ fn validate_draft_shape(draft: &DraftSet) -> Result<(), &'static str> {
         }
         DraftKind::Inline => {
             let line = draft.line.ok_or("an inline draft needs a line")?;
-            let path = draft.path.as_deref().ok_or("an inline draft needs a path")?;
+            let path = draft
+                .path
+                .as_deref()
+                .ok_or("an inline draft needs a path")?;
             if !text_ok(path, MAX_PATH_BYTES)
                 || draft.side.is_none()
                 || line == 0

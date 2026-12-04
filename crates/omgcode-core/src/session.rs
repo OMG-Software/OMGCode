@@ -2375,7 +2375,10 @@ fn replay(
                 });
                 target.archived = false;
             }
-            "review.started" | "review.context" | "review.draft_set" | "review.draft_deleted"
+            "review.started"
+            | "review.context"
+            | "review.draft_set"
+            | "review.draft_deleted"
             | "review.closed" => {
                 if envelope.schema_version < SCHEMA_VERSION {
                     return Err(SessionError::InvalidJournal(

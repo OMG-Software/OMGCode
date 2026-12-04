@@ -131,10 +131,7 @@ struct Run {
     _data: tempfile::TempDir,
 }
 
-fn run_with(
-    answer: impl Fn(&str) -> Answer + Send + 'static,
-    cancel: &CancelToken,
-) -> Run {
+fn run_with(answer: impl Fn(&str) -> Answer + Send + 'static, cancel: &CancelToken) -> Run {
     let data = tempfile::tempdir().expect("data");
     let root = data.path().join("reviews-v1");
     let id = Uuid::new_v4();
@@ -152,7 +149,12 @@ fn run_with(
     let output = fetch_review(
         &mut adapter,
         &mut folder,
-        host_ref(Uuid::new_v4(), "work", ReviewHostKind::GitHub, "https://api.github.com"),
+        host_ref(
+            Uuid::new_v4(),
+            "work",
+            ReviewHostKind::GitHub,
+            "https://api.github.com",
+        ),
         id,
         7,
         &progress,
@@ -184,7 +186,10 @@ fn read(folder: &std::path::Path, relative: &str) -> String {
     String::from_utf8(std::fs::read(folder.join(relative)).expect("stored file")).expect("utf8")
 }
 
-fn outcomes(manifest: &Manifest, number: usize) -> (Option<Outcome>, Option<Outcome>, Option<Outcome>) {
+fn outcomes(
+    manifest: &Manifest,
+    number: usize,
+) -> (Option<Outcome>, Option<Outcome>, Option<Outcome>) {
     let file = &manifest.files[number - 1];
     (
         file.base.as_ref().map(|record| record.outcome),
@@ -207,20 +212,33 @@ fn a_fetch_stores_what_is_text_and_records_why_it_stored_nothing_else() {
     // 1 modified: both versions and a diff.
     assert_eq!(
         outcomes(manifest, 1),
-        (Some(Outcome::Stored), Some(Outcome::Stored), Some(Outcome::Stored))
+        (
+            Some(Outcome::Stored),
+            Some(Outcome::Stored),
+            Some(Outcome::Stored)
+        )
     );
     assert_eq!(read(&run.folder, "pr/base/src/lib.rs"), "a\nb\n");
     assert_eq!(read(&run.folder, "pr/head/src/lib.rs"), "a\nc\n");
     let diff = read(&run.folder, "pr/diff/0001.diff");
     assert!(diff.contains("-b\n") && diff.contains("+c\n"), "{diff}");
     // 2 added, 3 removed, 4 renamed with its previous path as the base.
-    assert_eq!(outcomes(manifest, 2), (None, Some(Outcome::Stored), Some(Outcome::Stored)));
-    assert_eq!(outcomes(manifest, 3), (Some(Outcome::Stored), None, Some(Outcome::Stored)));
+    assert_eq!(
+        outcomes(manifest, 2),
+        (None, Some(Outcome::Stored), Some(Outcome::Stored))
+    );
+    assert_eq!(
+        outcomes(manifest, 3),
+        (Some(Outcome::Stored), None, Some(Outcome::Stored))
+    );
     assert_eq!(read(&run.folder, "pr/base/orig.rs"), "x\n");
     assert_eq!(read(&run.folder, "pr/head/moved.rs"), "x\n");
     assert_eq!(manifest.files[3].status, FileStatus::Renamed);
     // 5 binary head, 6 over 1 MiB, 7 a Windows device name.
-    assert_eq!(outcomes(manifest, 5), (Some(Outcome::Stored), Some(Outcome::Binary), None));
+    assert_eq!(
+        outcomes(manifest, 5),
+        (Some(Outcome::Stored), Some(Outcome::Binary), None)
+    );
     assert_eq!(outcomes(manifest, 6).1, Some(Outcome::TooLarge));
     assert_eq!(outcomes(manifest, 7).1, Some(Outcome::UnportablePath));
     // 8 a link keeps its target and stores nothing.
@@ -258,13 +276,21 @@ fn the_lists_are_one_line_per_entry_and_hold_no_forged_line() {
     let tree = read(&run.folder, "pr/tree.txt");
     let lines: Vec<&str> = tree.lines().collect();
     assert!(lines.contains(&"src/lib.rs") && lines.contains(&"moved.rs"));
-    assert!(!tree.contains("weird"), "a name with a newline is never listed");
+    assert!(
+        !tree.contains("weird"),
+        "a name with a newline is never listed"
+    );
     assert_eq!(output.manifest.tree.entries, 12);
-    assert_eq!(usize::try_from(output.manifest.tree.listed).unwrap(), lines.len());
+    assert_eq!(
+        usize::try_from(output.manifest.tree.listed).unwrap(),
+        lines.len()
+    );
     assert!(!output.manifest.tree.complete);
     let list = read(&run.folder, "pr/files.txt");
     assert_eq!(list.lines().count(), 12);
-    assert!(list.lines().next().expect("line").starts_with("0001\tmodified\tsrc/lib.rs\tsrc/lib.rs\tbase=stored\thead=stored\tdiff=stored"));
+    assert!(list.lines().next().expect("line").starts_with(
+        "0001\tmodified\tsrc/lib.rs\tsrc/lib.rs\tbase=stored\thead=stored\tdiff=stored"
+    ));
     assert!(list.contains("head=link:src/lib.rs"));
     assert!(list.contains("head=fetch_failed:review_host_not_found"));
 }
@@ -371,7 +397,10 @@ fn bytes_are_stored_only_when_they_are_small_text() {
     let mut late = vec![b'a'; 9 * 1024];
     late[9000] = 0;
     assert_eq!(classify_bytes(&late), Ok(()));
-    assert_eq!(classify_bytes(&vec![b'a'; 1024 * 1024 + 1]), Err(Outcome::TooLarge));
+    assert_eq!(
+        classify_bytes(&vec![b'a'; 1024 * 1024 + 1]),
+        Err(Outcome::TooLarge)
+    );
     assert_eq!(classify_bytes(&vec![b'a'; 1024 * 1024]), Ok(()));
 }
 

@@ -32,7 +32,9 @@ pub fn adapter_for<'a>(
                 repo,
                 number,
             },
-        ) => Ok(Box::new(GitHubAdapter::new(http, owner, repo, *number, lookup))),
+        ) => Ok(Box::new(GitHubAdapter::new(
+            http, owner, repo, *number, lookup,
+        ))),
         _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),
     }
 }

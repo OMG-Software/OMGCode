@@ -332,6 +332,17 @@ impl ControlStore {
         Ok(self.review_folder_root()?.join(id.as_uuid().to_string()))
     }
 
+    /// The preferences that decide a session's model tool calls: a registered
+    /// workspace's saved ones, or an open review workspace's fixed ones.
+    /// `None` for an unknown id and for a closed review, so nothing is
+    /// admitted for either.
+    pub fn session_tool_permissions(&self, id: WorkspaceId) -> Option<PermissionSet> {
+        match self.review_workspace(id) {
+            Some(review) => review.is_active().then(PermissionSet::review_workspace),
+            None => self.workspace(id).map(|workspace| workspace.permissions()),
+        }
+    }
+
     /// The preferences of an open review workspace, owned by itself.
     pub(super) fn review_scope_permissions(
         &self,
@@ -445,10 +456,7 @@ impl ControlStore {
 /// The events and bytes the open reviews keep free so each can be closed.
 pub(super) fn closing_reserve(snapshot: &ControlSnapshot) -> (usize, usize) {
     let events = snapshot.active_review_count();
-    (
-        events,
-        events.saturating_mul(REVIEW_CLOSE_RESERVE_BYTES),
-    )
+    (events, events.saturating_mul(REVIEW_CLOSE_RESERVE_BYTES))
 }
 
 /// Close every open review bound to a removed host, in the host's removal

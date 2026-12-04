@@ -388,9 +388,11 @@ impl Manifest {
             serde_json::from_slice(bytes).map_err(|_| "the manifest is not valid")?;
         if manifest.format != MANIFEST_FORMAT
             || manifest.files.len() > MAX_CHANGED_FILES
-            || manifest.files.iter().enumerate().any(|(index, file)| {
-                u32::try_from(index + 1).ok() != Some(file.number)
-            })
+            || manifest
+                .files
+                .iter()
+                .enumerate()
+                .any(|(index, file)| u32::try_from(index + 1).ok() != Some(file.number))
         {
             return Err("the manifest is not valid");
         }
@@ -420,11 +422,7 @@ pub fn display_text(text: &str, max_bytes: usize) -> String {
                     | '\u{2066}'..='\u{2069}'
                     | '\u{FEFF}'
             );
-        let width = if escaped {
-            10
-        } else {
-            character.len_utf8()
-        };
+        let width = if escaped { 10 } else { character.len_utf8() };
         if out.len() + width > max_bytes {
             cut = true;
             break;

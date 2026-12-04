@@ -38,7 +38,12 @@ fn manifest() -> Manifest {
     Manifest {
         format: MANIFEST_FORMAT,
         review_id: Uuid::new_v4(),
-        host: host_ref(Uuid::new_v4(), "work", ReviewHostKind::GitHub, "https://api.github.com"),
+        host: host_ref(
+            Uuid::new_v4(),
+            "work",
+            ReviewHostKind::GitHub,
+            "https://api.github.com",
+        ),
         target_repository: "o/r".to_owned(),
         source_repository: "o/r".to_owned(),
         pull_request: 7,
@@ -171,19 +176,40 @@ fn an_inline_draft_must_name_a_line_the_stored_diff_shows() {
         assert_eq!((planned.revision, planned.author), (1, DraftAuthor::Model));
         assert_eq!(planned.line, Some(line));
     }
-    assert_eq!(plan(&inline("src/lib.rs", DraftSide::Head, 5), &empty), Err("line_not_in_diff"));
+    assert_eq!(
+        plan(&inline("src/lib.rs", DraftSide::Head, 5), &empty),
+        Err("line_not_in_diff")
+    );
     // Only a removed line is shown on the base side: b, not a or c.
     assert!(plan(&inline("src/lib.rs", DraftSide::Base, 2), &empty).is_ok());
-    assert_eq!(plan(&inline("src/lib.rs", DraftSide::Base, 1), &empty), Err("line_not_in_diff"));
+    assert_eq!(
+        plan(&inline("src/lib.rs", DraftSide::Base, 1), &empty),
+        Err("line_not_in_diff")
+    );
     // A removed file has base lines only; an unknown path and a file without a
     // stored diff are refused the same way.
     assert!(plan(&inline("gone.txt", DraftSide::Base, 1), &empty).is_ok());
-    assert_eq!(plan(&inline("gone.txt", DraftSide::Head, 1), &empty), Err("line_not_in_diff"));
-    assert_eq!(plan(&inline("blob.bin", DraftSide::Head, 1), &empty), Err("line_not_in_diff"));
-    assert_eq!(plan(&inline("nope.rs", DraftSide::Head, 1), &empty), Err("line_not_in_diff"));
-    assert_eq!(plan(&inline("../escape", DraftSide::Head, 1), &empty), Err("line_not_in_diff"));
+    assert_eq!(
+        plan(&inline("gone.txt", DraftSide::Head, 1), &empty),
+        Err("line_not_in_diff")
+    );
+    assert_eq!(
+        plan(&inline("blob.bin", DraftSide::Head, 1), &empty),
+        Err("line_not_in_diff")
+    );
+    assert_eq!(
+        plan(&inline("nope.rs", DraftSide::Head, 1), &empty),
+        Err("line_not_in_diff")
+    );
+    assert_eq!(
+        plan(&inline("../escape", DraftSide::Head, 1), &empty),
+        Err("line_not_in_diff")
+    );
     // Line numbers start at 1.
-    assert_eq!(plan(&inline("src/lib.rs", DraftSide::Head, 0), &empty), Err("invalid_request"));
+    assert_eq!(
+        plan(&inline("src/lib.rs", DraftSide::Head, 0), &empty),
+        Err("invalid_request")
+    );
 }
 
 #[test]
@@ -219,7 +245,10 @@ fn summaries_take_no_anchor_and_the_review_keeps_one_summary_and_100_drafts() {
     let mut anchored = summary.clone();
     anchored.path = Some("src/lib.rs".to_owned());
     assert_eq!(plan(&anchored, &empty), Err("invalid_request"));
-    assert_eq!(plan(&summary, &state(vec![first.clone()])), Err("summary_exists"));
+    assert_eq!(
+        plan(&summary, &state(vec![first.clone()])),
+        Err("summary_exists")
+    );
     let many: Vec<DraftSet> = (0..100)
         .map(|_| DraftSet {
             draft_id: Uuid::new_v4(),
@@ -242,13 +271,19 @@ fn summaries_take_no_anchor_and_the_review_keeps_one_summary_and_100_drafts() {
 
 #[test]
 fn replace_and_delete_follow_the_drafts_revision_and_owner() {
-    let existing = set(plan(&inline("src/lib.rs", DraftSide::Head, 2), &state(Vec::new())));
+    let existing = set(plan(
+        &inline("src/lib.rs", DraftSide::Head, 2),
+        &state(Vec::new()),
+    ));
     let state = state(vec![existing.clone()]);
     let mut replace = inline("src/lib.rs", DraftSide::Head, 3);
     replace.operation = DraftOperation::Replace;
     replace.draft_id = Some(existing.draft_id);
     let replaced = set(plan(&replace, &state));
-    assert_eq!((replaced.draft_id, replaced.revision), (existing.draft_id, 2));
+    assert_eq!(
+        (replaced.draft_id, replaced.revision),
+        (existing.draft_id, 2)
+    );
     // A draft keeps its kind.
     let mut other_kind = replace.clone();
     other_kind.kind = Some(DraftKind::Summary);
@@ -372,10 +407,23 @@ fn fetch(fixture: &mut Fixture, path: &str) -> Result<super::tools::Fetch, &'sta
 #[test]
 fn an_on_demand_fetch_needs_a_listed_path_and_stores_it_once() {
     let mut fixture = fixture(Vec::new());
-    for path in ["src/other.rs", "../etc/passwd", "src/a.rs\nbig.bin", "/abs", ""] {
-        assert_eq!(fetch(&mut fixture, path), Err("path_not_in_tree"), "{path:?}");
+    for path in [
+        "src/other.rs",
+        "../etc/passwd",
+        "src/a.rs\nbig.bin",
+        "/abs",
+        "",
+    ] {
+        assert_eq!(
+            fetch(&mut fixture, path),
+            Err("path_not_in_tree"),
+            "{path:?}"
+        );
     }
-    assert!(fixture.host.targets().is_empty(), "an unlisted path sends nothing");
+    assert!(
+        fixture.host.targets().is_empty(),
+        "an unlisted path sends nothing"
+    );
     let stored = fetch(&mut fixture, "src/a.rs").expect("fetch");
     assert_eq!(stored.relative, "fetched/src/a.rs");
     assert!(!stored.already);

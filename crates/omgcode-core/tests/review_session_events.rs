@@ -107,7 +107,10 @@ fn refused<T: std::fmt::Debug>(result: Result<T, SessionError>) {
 fn started_review() -> Review {
     let mut review = review();
     let record = started(review.id);
-    review.journal.record_review_started(record).expect("started");
+    review
+        .journal
+        .record_review_started(record)
+        .expect("started");
     review
 }
 
@@ -128,10 +131,16 @@ fn a_review_is_recorded_and_replayed() {
         1
     );
     let note = Uuid::new_v4();
-    review.journal.record_review_draft(summary(note)).expect("summary");
+    review
+        .journal
+        .record_review_draft(summary(note))
+        .expect("summary");
     let mut edited = inline(first, 2, DraftAuthor::Operator, 7);
     edited.body = "operator wording".to_owned();
-    assert_eq!(review.journal.record_review_draft(edited).expect("edited"), 3);
+    assert_eq!(
+        review.journal.record_review_draft(edited).expect("edited"),
+        3
+    );
     assert_eq!(
         review
             .journal
@@ -183,7 +192,15 @@ fn a_review_is_recorded_and_replayed() {
         .collect();
     assert_eq!(
         kinds,
-        ["started", "context", "draft_set", "draft_set", "draft_set", "draft_deleted", "closed"]
+        [
+            "started",
+            "context",
+            "draft_set",
+            "draft_set",
+            "draft_set",
+            "draft_deleted",
+            "closed"
+        ]
     );
 }
 
@@ -210,7 +227,10 @@ fn review_started_must_be_first_once_and_name_its_own_workspace() {
     other.pull_request = 0;
     refused(review.journal.record_review_started(other.clone()));
     other.pull_request = 17;
-    review.journal.record_review_started(other.clone()).expect("started");
+    review
+        .journal
+        .record_review_started(other.clone())
+        .expect("started");
     refused(review.journal.record_review_started(other));
     // Nothing was written by a refusal: the journal reopens cleanly.
     let path = review.journal.path().to_path_buf();
@@ -223,7 +243,11 @@ fn drafts_and_context_need_a_started_review() {
     let mut review = review();
     refused(review.journal.record_review_draft(summary(Uuid::new_v4())));
     refused(review.journal.record_review_context("text", true));
-    refused(review.journal.record_review_closed(ReviewCloseReason::Removed, false));
+    refused(
+        review
+            .journal
+            .record_review_closed(ReviewCloseReason::Removed, false),
+    );
 }
 
 #[test]
@@ -239,7 +263,10 @@ fn the_context_is_the_first_message_and_only_once() {
         .expect("exactly 16 KiB fits");
     refused(review.journal.record_review_context("again", true));
     let state = review.journal.review().expect("state");
-    assert_eq!(state.context.as_ref().map(|context| context.complete), Some(false));
+    assert_eq!(
+        state.context.as_ref().map(|context| context.complete),
+        Some(false)
+    );
 
     let mut late = started_review();
     late.journal
@@ -284,13 +311,19 @@ fn draft_bodies_and_lines_are_checked() {
     let mut full = draft;
     full.draft_id = Uuid::new_v4();
     full.body = "x".repeat(MAX_DRAFT_BODY_BYTES);
-    review.journal.record_review_draft(full).expect("exactly 8 KiB fits");
+    review
+        .journal
+        .record_review_draft(full)
+        .expect("exactly 8 KiB fits");
 }
 
 #[test]
 fn a_review_holds_one_summary_and_one_hundred_drafts() {
     let mut review = started_review();
-    review.journal.record_review_draft(summary(Uuid::new_v4())).expect("summary");
+    review
+        .journal
+        .record_review_draft(summary(Uuid::new_v4()))
+        .expect("summary");
     refused(review.journal.record_review_draft(summary(Uuid::new_v4())));
     for line in 1..u32::try_from(MAX_DRAFTS).expect("limit") {
         review
@@ -298,8 +331,15 @@ fn a_review_holds_one_summary_and_one_hundred_drafts() {
             .record_review_draft(inline(Uuid::new_v4(), 1, DraftAuthor::Model, line))
             .expect("within the limit");
     }
-    assert_eq!(review.journal.review().expect("state").drafts.len(), MAX_DRAFTS);
-    refused(review.journal.record_review_draft(inline(Uuid::new_v4(), 1, DraftAuthor::Model, 500)));
+    assert_eq!(
+        review.journal.review().expect("state").drafts.len(),
+        MAX_DRAFTS
+    );
+    refused(
+        review
+            .journal
+            .record_review_draft(inline(Uuid::new_v4(), 1, DraftAuthor::Model, 500)),
+    );
     // A deletion makes room again.
     let first = review.journal.review().expect("state").drafts[1].clone();
     review
@@ -320,11 +360,26 @@ fn a_review_holds_one_summary_and_one_hundred_drafts() {
 fn revisions_follow_one_another_and_the_model_leaves_operator_edits_alone() {
     let mut review = started_review();
     let id = Uuid::new_v4();
-    review.journal.record_review_draft(inline(id, 1, DraftAuthor::Model, 4)).expect("added");
+    review
+        .journal
+        .record_review_draft(inline(id, 1, DraftAuthor::Model, 4))
+        .expect("added");
     // Wrong revisions, a new draft that claims a later revision, a changed kind.
-    refused(review.journal.record_review_draft(inline(id, 1, DraftAuthor::Model, 4)));
-    refused(review.journal.record_review_draft(inline(id, 3, DraftAuthor::Model, 4)));
-    refused(review.journal.record_review_draft(inline(Uuid::new_v4(), 2, DraftAuthor::Model, 4)));
+    refused(
+        review
+            .journal
+            .record_review_draft(inline(id, 1, DraftAuthor::Model, 4)),
+    );
+    refused(
+        review
+            .journal
+            .record_review_draft(inline(id, 3, DraftAuthor::Model, 4)),
+    );
+    refused(
+        review
+            .journal
+            .record_review_draft(inline(Uuid::new_v4(), 2, DraftAuthor::Model, 4)),
+    );
     let mut changed_kind = summary(id);
     changed_kind.revision = 2;
     refused(review.journal.record_review_draft(changed_kind));
@@ -335,9 +390,19 @@ fn revisions_follow_one_another_and_the_model_leaves_operator_edits_alone() {
     }));
     // The model may revise its own draft, the operator edits it, and then the
     // model can neither replace nor delete it.
-    review.journal.record_review_draft(inline(id, 2, DraftAuthor::Model, 4)).expect("model revision");
-    review.journal.record_review_draft(inline(id, 3, DraftAuthor::Operator, 4)).expect("operator edit");
-    refused(review.journal.record_review_draft(inline(id, 4, DraftAuthor::Model, 4)));
+    review
+        .journal
+        .record_review_draft(inline(id, 2, DraftAuthor::Model, 4))
+        .expect("model revision");
+    review
+        .journal
+        .record_review_draft(inline(id, 3, DraftAuthor::Operator, 4))
+        .expect("operator edit");
+    refused(
+        review
+            .journal
+            .record_review_draft(inline(id, 4, DraftAuthor::Model, 4)),
+    );
     refused(review.journal.record_review_draft_deleted(DraftDeleted {
         draft_id: id,
         revision: 4,
@@ -357,9 +422,16 @@ fn revisions_follow_one_another_and_the_model_leaves_operator_edits_alone() {
 fn a_closed_review_takes_no_turn_message_draft_or_second_closing() {
     let mut review = started_review();
     let id = Uuid::new_v4();
-    review.journal.record_review_draft(inline(id, 1, DraftAuthor::Model, 4)).expect("added");
+    review
+        .journal
+        .record_review_draft(inline(id, 1, DraftAuthor::Model, 4))
+        .expect("added");
     review.journal.start_turn().expect("turn");
-    refused(review.journal.record_review_closed(ReviewCloseReason::Removed, false));
+    refused(
+        review
+            .journal
+            .record_review_closed(ReviewCloseReason::Removed, false),
+    );
     let request = review.journal.snapshot().active_turn.expect("active");
     review.journal.complete_turn(request).expect("completed");
     review
@@ -368,13 +440,21 @@ fn a_closed_review_takes_no_turn_message_draft_or_second_closing() {
         .expect("closed");
     refused(review.journal.start_turn());
     refused(review.journal.record_message(MessageRole::User, "hello"));
-    refused(review.journal.record_review_draft(inline(Uuid::new_v4(), 1, DraftAuthor::Model, 9)));
+    refused(
+        review
+            .journal
+            .record_review_draft(inline(Uuid::new_v4(), 1, DraftAuthor::Model, 9)),
+    );
     refused(review.journal.record_review_draft_deleted(DraftDeleted {
         draft_id: id,
         revision: 2,
         author: DraftAuthor::Operator,
     }));
-    refused(review.journal.record_review_closed(ReviewCloseReason::Removed, true));
+    refused(
+        review
+            .journal
+            .record_review_closed(ReviewCloseReason::Removed, true),
+    );
     // The history stays: it can be archived and restored, and it reopens.
     review.journal.archive().expect("archived");
     review.journal.restore().expect("restored");
@@ -389,7 +469,10 @@ fn a_closed_review_takes_no_turn_message_draft_or_second_closing() {
 #[test]
 fn a_hand_edited_journal_with_a_review_event_out_of_order_is_refused() {
     let mut review = started_review();
-    review.journal.record_review_draft(summary(Uuid::new_v4())).expect("summary");
+    review
+        .journal
+        .record_review_draft(summary(Uuid::new_v4()))
+        .expect("summary");
     let path = review.journal.path().to_path_buf();
     drop(review.journal);
     let text = fs::read_to_string(&path).expect("journal");
@@ -420,7 +503,10 @@ fn a_hand_edited_journal_with_a_review_event_out_of_order_is_refused() {
 fn review_events_are_refused_in_an_older_schema() {
     let mut review = started_review();
     let path = review.journal.path().to_path_buf();
-    review.journal.record_review_context("context", true).expect("context");
+    review
+        .journal
+        .record_review_context("context", true)
+        .expect("context");
     drop(review.journal);
     let text = fs::read_to_string(&path).expect("journal");
     let downgraded: String = text

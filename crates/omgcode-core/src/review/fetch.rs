@@ -143,10 +143,12 @@ pub fn fetch_review(
     check(cancel)?;
     let total_files = info.total_files;
     let partial = listed.more
-        || total_files.is_some_and(|total| usize::try_from(total).is_ok_and(|n| n > listed.files.len()));
-    progress
-        .total
-        .store(u32::try_from(listed.files.len()).unwrap_or(u32::MAX), Ordering::SeqCst);
+        || total_files
+            .is_some_and(|total| usize::try_from(total).is_ok_and(|n| n > listed.files.len()));
+    progress.total.store(
+        u32::try_from(listed.files.len()).unwrap_or(u32::MAX),
+        Ordering::SeqCst,
+    );
 
     progress.set_phase(Phase::Tree);
     let commits = Commits::from(&info);
@@ -211,9 +213,7 @@ pub fn fetch_review(
         diff_refs: info.diff_refs.clone(),
         files,
     };
-    let bytes = manifest
-        .to_bytes()
-        .map_err(|text| ReviewError::Folder(text))?;
+    let bytes = manifest.to_bytes().map_err(ReviewError::Folder)?;
     check(cancel)?;
     folder.write("review.json", &bytes)?;
     progress.set_phase(Phase::Done);
@@ -251,7 +251,11 @@ fn check_info(info: &PullRequestInfo) -> Result<(), ReviewError> {
 /// `pr/description.md`: the title, then the description, cut to the limit on
 /// a character boundary.
 fn bounded_description(info: &PullRequestInfo) -> String {
-    let mut text = format!("# {}\n\n{}\n", info.title.replace(['\r', '\n'], " "), info.description);
+    let mut text = format!(
+        "# {}\n\n{}\n",
+        info.title.replace(['\r', '\n'], " "),
+        info.description
+    );
     if text.len() > MAX_DESCRIPTION_BYTES {
         let mut end = MAX_DESCRIPTION_BYTES;
         while !text.is_char_boundary(end) {
@@ -380,7 +384,10 @@ fn fetch_file(
         })
         .transpose()?;
     let needed_stored = |present: bool, record: &Option<VersionRecord>| {
-        !present || record.as_ref().is_some_and(|record| record.outcome.is_stored())
+        !present
+            || record
+                .as_ref()
+                .is_some_and(|record| record.outcome.is_stored())
     };
     let diff = (needed_stored(status.has_base(), &base) && needed_stored(status.has_head(), &head))
         .then(|| {
@@ -469,8 +476,7 @@ pub fn classify_bytes(bytes: &[u8]) -> Result<(), Outcome> {
     if bytes.len() as u64 > MAX_VERSION_BYTES {
         return Err(Outcome::TooLarge);
     }
-    if bytes[..bytes.len().min(BINARY_PREFIX)].contains(&0) || std::str::from_utf8(bytes).is_err()
-    {
+    if bytes[..bytes.len().min(BINARY_PREFIX)].contains(&0) || std::str::from_utf8(bytes).is_err() {
         return Err(Outcome::Binary);
     }
     Ok(())
@@ -500,7 +506,10 @@ fn store_diff(
     if !folder.pr_has_room(rendered.text.len() as u64) {
         return Ok(failed(Outcome::BudgetExhausted));
     }
-    folder.write(&format!("pr/diff/{number:04}.diff"), rendered.text.as_bytes())?;
+    folder.write(
+        &format!("pr/diff/{number:04}.diff"),
+        rendered.text.as_bytes(),
+    )?;
     Ok(DiffRecord {
         outcome: Outcome::Stored,
         added: rendered.added,

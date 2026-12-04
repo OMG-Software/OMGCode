@@ -22,10 +22,10 @@ pub mod tools;
 pub mod url;
 
 #[cfg(test)]
-pub(crate) mod test_host;
+mod fetch_tests;
 #[cfg(test)]
 mod github_tests;
 #[cfg(test)]
-mod fetch_tests;
+pub(crate) mod test_host;
 #[cfg(test)]
 mod tools_tests;

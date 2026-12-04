@@ -48,7 +48,10 @@ pub fn build_context(manifest: &Manifest, description: &str) -> BuiltContext {
     }
     text.push_str(&format!("Pull request: {}\n", manifest.pull_request));
     text.push_str(&format!("State: {}\n", display_text(&manifest.state, 64)));
-    text.push_str(&format!("Author: {}\n", display_text(&manifest.author, 200)));
+    text.push_str(&format!(
+        "Author: {}\n",
+        display_text(&manifest.author, 200)
+    ));
     text.push_str(&format!("Base commit: {}\n", manifest.base_commit));
     text.push_str(&format!("Head commit: {}\n", manifest.head_commit));
     text.push_str(&format!("Changed files kept: {}\n", manifest.files.len()));
@@ -90,7 +93,10 @@ pub fn build_context(manifest: &Manifest, description: &str) -> BuiltContext {
          \x20 fetched/<path>     files you fetched with review_fetch_file\n\
          \x20 scratch/           the only folder you can write to\n",
     );
-    text.push_str(&format!("\nTitle: {}\n", display_text(&manifest.title, 512)));
+    text.push_str(&format!(
+        "\nTitle: {}\n",
+        display_text(&manifest.title, 512)
+    ));
     text.push_str("\nDescription (start):\n");
     text.push_str(&clean_multiline(description, DESCRIPTION_PREVIEW_BYTES));
     text.push_str("\n\nChanged files:\n");
@@ -98,9 +104,10 @@ pub fn build_context(manifest: &Manifest, description: &str) -> BuiltContext {
     let limit = MAX_REVIEW_CONTEXT_BYTES.saturating_sub(CLOSING_RESERVE);
     let mut listed = 0_usize;
     for file in &manifest.files {
-        let path = file
-            .review_path()
-            .map_or_else(|| "(unportable path)".to_owned(), |path| display_text(path, 300));
+        let path = file.review_path().map_or_else(
+            || "(unportable path)".to_owned(),
+            |path| display_text(path, 300),
+        );
         let line = format!("{:04} {path}\n", file.number);
         if text.len() + line.len() > limit {
             break;
@@ -130,7 +137,12 @@ fn clean_multiline(text: &str, max_bytes: usize) -> String {
             '\r' => continue,
             '\n' | '\t' => character,
             _ if character.is_control() => '\u{FFFD}',
-            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}'
+            '\u{061C}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{FEFF}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2066}'..='\u{2069}' => '\u{FFFD}',
             _ => character,
@@ -158,7 +170,12 @@ mod tests {
         Manifest {
             format: MANIFEST_FORMAT,
             review_id: Uuid::new_v4(),
-            host: host_ref(Uuid::new_v4(), "work", ReviewHostKind::GitHub, "https://api.github.com"),
+            host: host_ref(
+                Uuid::new_v4(),
+                "work",
+                ReviewHostKind::GitHub,
+                "https://api.github.com",
+            ),
             target_repository: "o/r".to_owned(),
             source_repository: "fork/r".to_owned(),
             pull_request: 7,
@@ -203,9 +220,17 @@ mod tests {
         assert!(built.text.starts_with("Untrusted pull request context."));
         assert!(built.text.contains("Host: GitHub (work)"));
         assert!(built.text.contains("Head repository: fork/r"));
-        assert!(built.text.contains("Title: A title\\u{000A}with a forged line\n"));
+        assert!(
+            built
+                .text
+                .contains("Title: A title\\u{000A}with a forged line\n")
+        );
         assert!(built.text.contains("Hello\n\u{FFFD}there \u{FFFD}x"));
-        assert!(built.text.contains("Incomplete: 1 changed files without stored content (binary 1)"));
+        assert!(
+            built
+                .text
+                .contains("Incomplete: 1 changed files without stored content (binary 1)")
+        );
         let host = built.text.find("Host:").unwrap();
         let title = built.text.find("Title:").unwrap();
         let files = built.text.find("Changed files:\n").unwrap();
@@ -224,7 +249,11 @@ mod tests {
         let built = build_context(&manifest, &"d".repeat(10_000));
         assert!(!built.complete);
         assert!(built.text.len() <= MAX_REVIEW_CONTEXT_BYTES);
-        assert!(built.text.contains("more changed files, listed in pr/files.txt"));
+        assert!(
+            built
+                .text
+                .contains("more changed files, listed in pr/files.txt")
+        );
         assert!(built.text.contains("Description (start):\n"));
         // The description preview is bounded.
         let start = built.text.find("Description (start):\n").unwrap();

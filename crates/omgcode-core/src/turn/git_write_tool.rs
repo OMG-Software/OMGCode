@@ -854,6 +854,7 @@ mod tests {
             fetcher: &fetcher,
             git_worker: None,
             web_content: &web_content,
+            journal: None,
         };
 
         // The first pass records a pending request.

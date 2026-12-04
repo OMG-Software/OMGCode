@@ -902,7 +902,10 @@ impl ControlStore {
             Some(workspace) => workspace.directory.clone(),
             None => match self.granted_folder(workspace_id) {
                 Some(folder) => folder.directory().clone(),
-                None => self.require_active_review(workspace_id)?.directory().clone(),
+                None => self
+                    .require_active_review(workspace_id)?
+                    .directory()
+                    .clone(),
             },
         };
         let expected = scope_directory
@@ -2086,9 +2089,10 @@ impl ControlStore {
                             .granted_folders
                             .iter()
                             .any(|folder| folder.id() == *workspace_id)
-                        || state.review_workspaces.iter().any(|review| {
-                            review.id() == *workspace_id && review.is_active()
-                        }))
+                        || state
+                            .review_workspaces
+                            .iter()
+                            .any(|review| review.id() == *workspace_id && review.is_active()))
                     || state
                         .workspace_stores
                         .iter()

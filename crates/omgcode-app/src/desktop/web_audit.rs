@@ -320,6 +320,8 @@ const fn tool_name(tool: ActionTool) -> &'static str {
         ActionTool::Network => "network",
         ActionTool::GitRead => "git_read",
         ActionTool::GitWrite => "git_write",
+        ActionTool::ReviewFetch => "review_fetch",
+        ActionTool::ReviewDraft => "review_draft",
         ActionTool::Unrecognized => "unrecognized",
     }
 }

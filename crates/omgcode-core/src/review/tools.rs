@@ -93,7 +93,10 @@ pub enum DraftPlan {
 ///
 /// A refusal when the file is unreadable, is not a manifest, or does not match
 /// the digest the `review.started` event recorded.
-pub fn load_manifest(folder: &ReviewFolder, expected_sha256: &str) -> Result<Manifest, ToolRefusal> {
+pub fn load_manifest(
+    folder: &ReviewFolder,
+    expected_sha256: &str,
+) -> Result<Manifest, ToolRefusal> {
     let bytes = folder
         .read("review.json", super::model::MAX_MANIFEST_BYTES)
         .map_err(|_| refuse("review_unavailable", "the review's manifest cannot be read"))?;
@@ -153,7 +156,10 @@ pub fn plan_draft(
                     ));
                 }
                 if kind == DraftKind::Summary
-                    && state.drafts.iter().any(|draft| draft.kind == DraftKind::Summary)
+                    && state
+                        .drafts
+                        .iter()
+                        .any(|draft| draft.kind == DraftKind::Summary)
                 {
                     return Err(refuse(
                         "summary_exists",
@@ -202,7 +208,10 @@ pub fn plan_draft(
     }
 }
 
-fn existing_draft<'a>(call: &DraftCall, state: &'a ReviewState) -> Result<&'a DraftSet, ToolRefusal> {
+fn existing_draft<'a>(
+    call: &DraftCall,
+    state: &'a ReviewState,
+) -> Result<&'a DraftSet, ToolRefusal> {
     let id = call
         .draft_id
         .ok_or_else(|| refuse("invalid_request", "draft_id is required"))?;
@@ -234,7 +243,11 @@ fn anchor(
             "an inline draft needs path, side, and line",
         ));
     };
-    if line == 0 || call.start_line.is_some_and(|start| start == 0 || start > line) {
+    if line == 0
+        || call
+            .start_line
+            .is_some_and(|start| start == 0 || start > line)
+    {
         return Err(refuse(
             "invalid_request",
             "lines start at 1, and start_line must not pass line",
@@ -246,7 +259,11 @@ fn anchor(
     );
     let file = manifest
         .file_by_review_path(path)
-        .filter(|file| file.diff.as_ref().is_some_and(|diff| diff.outcome.is_stored()))
+        .filter(|file| {
+            file.diff
+                .as_ref()
+                .is_some_and(|diff| diff.outcome.is_stored())
+        })
         .ok_or_else(|| not_shown.clone())?;
     let bytes = read_diff(&file.diff_file()).ok_or_else(|| not_shown.clone())?;
     let text = String::from_utf8(bytes).map_err(|_| not_shown.clone())?;
@@ -411,10 +428,10 @@ pub fn fetch_on_demand(context: OnDemand<'_>, path: &str) -> Result<Fetch, ToolR
         &context.manifest.target_repository,
         context.manifest.pull_request,
     )
-    .map_err(|error| refuse_for(error))?;
+    .map_err(refuse_for)?;
     let http = HostHttp::new(context.client, context.cancel, MAX_FETCH_REQUESTS.min(12));
     let mut adapter =
-        adapter_for(kind, http, &pull_request, Lookup::Contents).map_err(|error| refuse_for(error))?;
+        adapter_for(kind, http, &pull_request, Lookup::Contents).map_err(refuse_for)?;
     let commits = Commits {
         target_repository: context.manifest.target_repository.clone(),
         source_repository: context.manifest.source_repository.clone(),
@@ -423,7 +440,7 @@ pub fn fetch_on_demand(context: OnDemand<'_>, path: &str) -> Result<Fetch, ToolR
     };
     let fetched = adapter
         .fetch_version(&commits, Side::Head, path)
-        .map_err(|error| refuse_for(error))?;
+        .map_err(refuse_for)?;
     let bytes = match fetched {
         Fetched::Bytes(bytes) => bytes,
         Fetched::TooLarge => return Err(outcome_refusal(Outcome::TooLarge)),
