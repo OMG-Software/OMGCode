@@ -352,9 +352,41 @@ fn a_review_folder_root_that_cannot_be_found_refuses_the_directory() {
         refuse_review_folder_overlap(Err(ControlError::ReviewClosed), &outside),
         Err(ControlError::ReviewClosed)
     ));
-    // A root that does not exist yet has nothing to overlap.
-    let missing = outside_path_that_does_not_exist();
-    assert!(refuse_review_folder_overlap(Ok(missing), &outside).is_ok());
+    // A root whose holder is gone too cannot be checked, so it refuses as well.
+    let gone = outside_path_that_does_not_exist();
+    assert!(refuse_review_folder_overlap(Ok(gone), &outside).is_err());
+}
+
+/// The first review creates the root, so it is not there before it. A directory
+/// that contains the folder it will be created in would contain it too.
+#[test]
+fn a_root_that_does_not_exist_yet_is_refused_to_a_directory_that_will_contain_it() {
+    let data = tempfile::tempdir().expect("data");
+    let root = data.path().join(REVIEWS_DIRECTORY);
+    assert!(!root.exists());
+    let holder = data.path().parent().expect("a parent").to_path_buf();
+    for contains in [data.path().to_path_buf(), holder] {
+        let directory = DirectoryRecord::capture(&contains).expect("capture");
+        assert!(
+            matches!(
+                refuse_review_folder_overlap(Ok(root.clone()), &directory),
+                Err(ControlError::ReviewRefused(_))
+            ),
+            "{} must be refused",
+            contains.display()
+        );
+    }
+    let sibling = data.path().join("other");
+    fs::create_dir(&sibling).expect("sibling");
+    let outside = tempfile::tempdir().expect("outside");
+    for apart in [sibling, outside.path().to_path_buf()] {
+        let directory = DirectoryRecord::capture(&apart).expect("capture");
+        assert!(
+            refuse_review_folder_overlap(Ok(root.clone()), &directory).is_ok(),
+            "{} may be registered",
+            apart.display()
+        );
+    }
 }
 
 fn outside_path_that_does_not_exist() -> std::path::PathBuf {

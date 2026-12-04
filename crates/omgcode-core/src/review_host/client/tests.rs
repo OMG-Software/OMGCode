@@ -506,6 +506,14 @@ fn a_request_for_the_deepest_stored_path_fits_the_segment_limit() {
 
 #[test]
 fn a_request_with_a_bad_part_is_refused_before_anything_is_sent() {
+    // The refusal names the limit the client has.
+    assert!(
+        RequestRefusal::Segments
+            .reason()
+            .contains(&format!("1 to {MAX_SEGMENTS} ")),
+        "{}",
+        RequestRefusal::Segments.reason()
+    );
     let long_segment = "a".repeat(MAX_SEGMENT_BYTES + 1);
     let many: Vec<&str> = vec!["a"; MAX_SEGMENTS + 1];
     assert_eq!(

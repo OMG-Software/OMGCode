@@ -277,9 +277,11 @@ impl Inner {
     /// Cancel every running start, without closing the table. A start does not
     /// name its host here, and it sends authenticated requests with a token it
     /// loaded when it began, so the removal or the re-keying of any review host
-    /// ends them all: the operator starts the review again. A start that is
-    /// already past its last request is refused by core's own re-check of the
-    /// host before it records anything.
+    /// ends them all: the operator starts the review again. It is called once
+    /// the change is recorded, and never for one that core refused. The cancel
+    /// is cooperative: a start sends at most the request it is in. A start past
+    /// its last check records its review unless the host is gone, which core's
+    /// own re-check refuses; after a replaced token the review reads the new one.
     pub(super) fn cancel_review_starts(&self) {
         // A poisoned table is reported to every caller of the service; there
         // is nothing to cancel in it.
@@ -623,6 +625,10 @@ pub(super) struct DesktopTurns<'a>(pub(super) &'a Inner);
 impl ReviewTurns for DesktopTurns<'_> {
     fn stop(&self, reviews: &[Uuid], wait: Duration) -> bool {
         self.0.stop_review_turns(reviews, wait)
+    }
+
+    fn host_unbound(&self) {
+        self.0.cancel_review_starts();
     }
 }
 

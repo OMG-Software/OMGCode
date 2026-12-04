@@ -103,7 +103,7 @@ const KEPT_HEADERS: [&str; 8] = [
 /// Why a request was refused before anything was sent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RequestRefusal {
-    /// No path segment, or more than 32.
+    /// No path segment, or more than [`MAX_SEGMENTS`].
     Segments,
     /// A segment is empty, `.`, `..`, longer than 4,096 bytes, or has a
     /// control character.
@@ -121,7 +121,7 @@ impl RequestRefusal {
     /// The fixed reason.
     pub const fn reason(self) -> &'static str {
         match self {
-            Self::Segments => "a request has 1 to 32 path segments",
+            Self::Segments => "a request has 1 to 48 path segments",
             Self::Segment => {
                 "a path segment is empty, a dot segment, too long, or has a control character"
             }

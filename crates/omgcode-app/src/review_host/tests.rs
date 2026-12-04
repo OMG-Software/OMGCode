@@ -2,16 +2,19 @@
 //! credential store. On Linux these need an unlocked Secret Service default
 //! collection and fail without one.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use omgcode_core::control::{
     ControlError, ControlStore, CredentialError, CredentialId, CredentialStore, NewReviewHost,
     ReviewHostCredentialError, Secret,
 };
 use omgcode_core::review_host::ReviewHostKind;
+use uuid::Uuid;
 
-use super::remove_review_host;
+use super::{remove_review_host, remove_review_host_with};
+use crate::review_close::ReviewTurns;
 use crate::test_support::{error_credential_ids, journal_credential_ids, private_data_root};
 
 const TOKEN: &[u8] = b"omgcode-app-review-host-token-3e7d";
@@ -137,6 +140,36 @@ fn a_refused_removal_changes_nothing() {
             .expose(),
         TOKEN
     );
+}
+
+/// Counts how often a removal says that the host is unbound.
+struct Counting(Cell<u32>);
+
+impl ReviewTurns for Counting {
+    fn stop(&self, _reviews: &[Uuid], _wait: Duration) -> bool {
+        true
+    }
+
+    fn host_unbound(&self) {
+        self.0.set(self.0.get() + 1);
+    }
+}
+
+/// The turns hear of an unbound host once its record is written, and never of a
+/// removal that was refused: a refusal ends no review start.
+#[test]
+fn the_turns_hear_of_a_recorded_removal_and_never_of_a_refused_one() {
+    let fixture = fixture();
+    drop(add_github(&fixture, "acme-github"));
+    let revision = ControlStore::open(&fixture.data).expect("store").revision();
+    let turns = Counting(Cell::new(0));
+
+    assert!(remove_review_host_with(&fixture.data, "acme-github", revision - 1, &turns).is_err());
+    assert!(remove_review_host_with(&fixture.data, "missing", revision, &turns).is_err());
+    assert_eq!(turns.0.get(), 0, "a refused removal ends no start");
+
+    drop(remove_review_host_with(&fixture.data, "acme-github", revision, &turns).expect("removed"));
+    assert_eq!(turns.0.get(), 1, "a recorded removal ends them once");
 }
 
 /// A data root that was never initialised has no host to remove, and the

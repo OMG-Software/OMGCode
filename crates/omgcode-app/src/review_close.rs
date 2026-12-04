@@ -36,6 +36,13 @@ pub trait ReviewTurns {
     /// Cancel every running turn of the sessions of `reviews` and wait up to
     /// `wait` for them to end. `true` only when none is left running.
     fn stop(&self, reviews: &[Uuid], wait: Duration) -> bool;
+
+    /// Called once the removal of a review host is recorded, or may be (a
+    /// journal write whose outcome is uncertain), before any turn is stopped
+    /// and before the host's token is deleted. The desktop service ends the
+    /// review starts in flight here, which hold the token of a host that is
+    /// gone. A removal that was refused calls nothing, so it ends no start.
+    fn host_unbound(&self) {}
 }
 
 /// A caller that knows no turn of these reviews runs, because it is the only

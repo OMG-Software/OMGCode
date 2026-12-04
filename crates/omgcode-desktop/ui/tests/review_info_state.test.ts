@@ -8,7 +8,12 @@ import {
   outcomeLabel,
   partialNote,
 } from "../src/main/review_entries";
-import { createReviewHeader, REVIEW_LOADING, type ReviewHeader } from "../src/main/review_header";
+import {
+  createReviewHeader,
+  REVIEW_LOADING,
+  REVIEW_TITLE_GONE,
+  type ReviewHeader,
+} from "../src/main/review_header";
 import { REVIEW_INFO_MAX_ATTEMPTS, REVIEW_INFO_RETRY_MS } from "../src/main/review_info_reader";
 import {
   type FakeIpc,
@@ -164,6 +169,25 @@ describe("the review header's partial and incomplete lines", () => {
     expect(countLines()).toEqual([]);
     await settle();
     expect(countLines()).toEqual([]);
+  });
+
+  it("drops the pull request's title the moment the open review is shown as closed, even when the read of the closed review fails", async () => {
+    let reads = 0;
+    const shown = mountHeader({
+      review_info: () => {
+        reads += 1;
+        return reads === 1 ? reviewInfo() : rejection("internal", "The review could not be read.");
+      },
+    });
+    shown.setSession(OPEN);
+    await settle();
+    expect(title()?.textContent).toBe("Fix the flaky test");
+    shown.setSession({ ...OPEN, review: "closed" });
+    expect(title()?.textContent).toBe(REVIEW_TITLE_GONE);
+    expect(title()?.getAttribute("title")).toBe(REVIEW_TITLE_GONE);
+    await settle();
+    expect(readsOf("r-1")).toBe(2);
+    expect(title()?.textContent).toBe(REVIEW_TITLE_GONE);
   });
 
   it("shows a host-controlled outcome name as text, never as markup", async () => {

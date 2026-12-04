@@ -235,6 +235,43 @@ mod tests {
     }
 
     #[test]
+    fn a_path_of_control_characters_counts_at_its_escaped_size() {
+        // JSON writes each of these as six bytes (a backslash, `u`, and four
+        // digits), so the longest such path takes six times the bytes it has.
+        // The budget measures the record as it is written, not its paths' text.
+        let path = "\u{1}".repeat(MAX_RECORDED_PATH_BYTES);
+        let mut budget = RecordBudget::default();
+        let mut files = Vec::new();
+        for number in 1..=1_000 {
+            let listing = RawFile {
+                status: FileStatus::Modified,
+                old_path: Some(path.clone()),
+                new_path: Some(path.clone()),
+            };
+            if !budget.admits(number, &listing) {
+                break;
+            }
+            let mut file = ChangedFile {
+                old_path: listing.old_path,
+                new_path: listing.new_path,
+                ..record(number, true)
+            };
+            budget.take(&mut file);
+            files.push(file);
+        }
+        // Plain paths of this length keep more than 500 records; these escape
+        // to about 3 KiB a record.
+        assert!(files.len() < 400, "the list kept {}", files.len());
+        assert!(files.len() > 50, "the list kept {}", files.len());
+        let text = files_text(&files);
+        assert!(text.len() <= FILES_TEXT_BUDGET, "{} bytes", text.len());
+        let bytes = manifest(files)
+            .to_bytes()
+            .expect("the manifest fits its limit");
+        assert!(bytes.len() <= MAX_MANIFEST_BYTES, "{} bytes", bytes.len());
+    }
+
+    #[test]
     fn a_record_that_no_longer_fits_with_its_notes_keeps_the_record_without_them() {
         // One byte too little room for the record with its notes, and room for
         // the worst record without them: the case between the two checks.

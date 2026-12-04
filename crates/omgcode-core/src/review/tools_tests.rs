@@ -577,6 +577,44 @@ fn a_file_thirty_components_deep_is_fetched_through_the_contents_request() {
 }
 
 #[test]
+fn a_second_distinct_file_replaces_the_ledger_the_first_wrote_and_both_are_counted() {
+    // Every fetch saves the ledger twice, so the second file saves over a ledger
+    // that exists, as the first file's own second save already does.
+    let mut fixture = fixture(vec![
+        (
+            format!("/repos/o/r/contents/sub/dir/file.rs?ref={}", sha(2)),
+            Answer::json(&json!({"type": "file", "sha": sha(6), "size": 3})),
+        ),
+        (
+            format!("/repos/o/r/git/blobs/{}", sha(6)),
+            Answer::bytes(b"hi\n"),
+        ),
+    ]);
+    let ledger = ledger_path(&fixture.root, fixture.id);
+    fetch(&mut fixture, "src/a.rs").expect("the first file");
+    assert!(ledger.exists(), "the first fetch wrote the ledger");
+    fetch(&mut fixture, "sub/dir/file.rs").expect("the second file");
+    let counted = Ledger::load(&ledger).expect("ledger");
+    let mut paths = counted.paths.clone();
+    paths.sort();
+    assert_eq!(
+        (counted.calls, counted.bytes, paths),
+        (
+            2,
+            9,
+            vec!["src/a.rs".to_owned(), "sub/dir/file.rs".to_owned()]
+        )
+    );
+    assert_eq!(
+        fixture
+            .folder
+            .read("fetched/sub/dir/file.rs", 100)
+            .expect("read"),
+        b"hi\n"
+    );
+}
+
+#[test]
 fn a_file_stored_before_a_failed_ledger_save_is_counted_by_the_retry_when_its_bytes_match() {
     let mut fixture = fixture(Vec::new());
     let ledger = ledger_path(&fixture.root, fixture.id);
