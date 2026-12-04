@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use super::error::ReviewError;
 use super::fetch::FetchProgress;
+use super::folder::delete_folder;
 use super::github_tests::{pull_json, sha, tree_json};
 use super::start::{StartRequest, StartedReview, start_with};
 use super::test_host::{Answer, TOKEN, TestHost};
@@ -393,6 +394,46 @@ fn a_cancel_after_the_review_is_recorded_is_too_late_and_the_start_finishes() {
     assert!(cancel.is_cancelled());
     assert_eq!(review_of(&fixture, started.review_id), Some((true, None)));
     assert!(root(&fixture).join(started.review_id.to_string()).is_dir());
+    assert_eq!(journals(&fixture.data.join("sessions")).len(), 1);
+}
+
+#[test]
+fn a_removal_that_deletes_the_folder_after_the_record_meets_no_writer() {
+    // The files are written before the review is recorded; after that the
+    // start only creates the session. A removal that closes the review and
+    // deletes its folder while the session is prepared meets no writer, and
+    // nothing brings the folder back.
+    let fixture = github_fixture();
+    let data = fixture.data.clone();
+    let reviews = root(&fixture);
+    let started = start(&fixture, ADDRESS, &CancelToken::new(), |_| {
+        let folder = fs::read_dir(&reviews)
+            .expect("root")
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| path.is_dir())
+            .expect("the review's folder");
+        let id: Uuid = folder
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.parse().ok())
+            .expect("a review id");
+        ControlStore::open(&data)
+            .expect("control store")
+            .close_review_workspace(
+                WorkspaceId::from_uuid(id).expect("id"),
+                ReviewCloseReason::Removed,
+            )
+            .expect("closed");
+        assert!(delete_folder(&folder));
+        Ok(())
+    })
+    .expect("the start finishes");
+    assert!(!root(&fixture).join(started.review_id.to_string()).exists());
+    assert_eq!(
+        review_of(&fixture, started.review_id),
+        Some((false, Some(ReviewCloseReason::Removed)))
+    );
     assert_eq!(journals(&fixture.data.join("sessions")).len(), 1);
 }
 

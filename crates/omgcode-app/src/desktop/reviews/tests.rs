@@ -1261,14 +1261,17 @@ fn a_turn_that_does_not_end_is_asked_and_waited_for_and_then_reported_not_stoppe
     let release = Arc::new(AtomicBool::new(false));
     let seen = fake_turn(fixture.inner(), review.session_id, false, &release);
 
-    let stopped = DesktopTurns(fixture.inner()).stop(&[review.id], Duration::from_millis(200));
+    let ended = DesktopTurns(fixture.inner()).stop(&[review.id], Duration::from_millis(200));
 
-    assert!(!stopped);
+    assert!(ended.is_empty());
     assert!(seen.load(Ordering::Acquire), "the turn was asked to stop");
     assert!(review.folder.is_dir(), "nothing was deleted");
     release.store(true, Ordering::Release);
     // Once it ends, a stop succeeds at once.
-    assert!(DesktopTurns(fixture.inner()).stop(&[review.id], Duration::from_secs(10)));
+    assert_eq!(
+        DesktopTurns(fixture.inner()).stop(&[review.id], Duration::from_secs(10)),
+        vec![review.id]
+    );
 }
 
 #[test]
@@ -1282,7 +1285,10 @@ fn a_turn_of_another_session_does_not_hold_a_removal_back() {
     let other_seen = fake_turn(fixture.inner(), other.session_id, false, &release);
     let plain_seen = fake_turn(fixture.inner(), plain, false, &release);
 
-    assert!(DesktopTurns(fixture.inner()).stop(&[review.id], Duration::from_millis(200)));
+    assert_eq!(
+        DesktopTurns(fixture.inner()).stop(&[review.id], Duration::from_millis(200)),
+        vec![review.id]
+    );
 
     assert!(!other_seen.load(Ordering::Acquire));
     assert!(!plain_seen.load(Ordering::Acquire));
@@ -1295,7 +1301,27 @@ fn a_running_turn_that_matches_no_session_is_not_proof_that_none_runs() {
     let review = fixture.review("acme/widgets", "context");
     let release = Arc::new(AtomicBool::new(false));
     fake_turn(fixture.inner(), Uuid::new_v4(), false, &release);
-    assert!(!DesktopTurns(fixture.inner()).stop(&[review.id], Duration::from_millis(200)));
+    assert!(
+        DesktopTurns(fixture.inner())
+            .stop(&[review.id], Duration::from_millis(200))
+            .is_empty()
+    );
+    release.store(true, Ordering::Release);
+}
+
+#[test]
+fn a_review_with_a_turn_that_does_not_end_does_not_hold_back_another() {
+    let fixture = Fixture::new();
+    let held = fixture.review("acme/widgets", "context");
+    let free = fixture.review("acme/other", "context");
+    fixture.refresh();
+    let release = Arc::new(AtomicBool::new(false));
+    let seen = fake_turn(fixture.inner(), held.session_id, false, &release);
+
+    let ended = DesktopTurns(fixture.inner()).stop(&[held.id, free.id], Duration::from_millis(200));
+
+    assert_eq!(ended, vec![free.id], "only the review with no turn left");
+    assert!(seen.load(Ordering::Acquire), "the turn was asked to stop");
     release.store(true, Ordering::Release);
 }
 
