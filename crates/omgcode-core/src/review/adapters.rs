@@ -6,6 +6,7 @@ use super::adapter::{HostHttp, ReviewAdapter};
 use super::azure_devops::{self, AzureDevOpsAdapter};
 use super::error::ReviewError;
 use super::github::{GitHubAdapter, Lookup};
+use super::gitlab::{GitLabAdapter, valid_project_path};
 use super::url::PullRequestRef;
 use crate::review_host::ReviewHostKind;
 
@@ -27,6 +28,10 @@ pub fn supports(kind: ReviewHostKind, pull_request: &PullRequestRef) -> Result<(
         (
             ReviewHostKind::AzureDevOps | ReviewHostKind::AzureDevOpsServer,
             PullRequestRef::AzureDevOps { .. },
+        )
+        | (
+            ReviewHostKind::GitLab | ReviewHostKind::GitLabSelfManaged,
+            PullRequestRef::GitLab { .. },
         ) => Ok(()),
         _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),
     }
@@ -65,6 +70,10 @@ pub fn adapter_for<'a>(
         ) => Ok(Box::new(AzureDevOpsAdapter::new(
             http, project, repository, *id,
         ))),
+        (
+            ReviewHostKind::GitLab | ReviewHostKind::GitLabSelfManaged,
+            PullRequestRef::GitLab { project_path, iid },
+        ) => Ok(Box::new(GitLabAdapter::new(http, project_path, *iid))),
         _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),
     }
 }
@@ -113,6 +122,15 @@ pub fn pull_request_of(
                 project: project.to_owned(),
                 repository: repository.to_owned(),
                 id: number,
+            })
+        }
+        ReviewHostKind::GitLab | ReviewHostKind::GitLabSelfManaged => {
+            if !valid_project_path(target_repository) {
+                return Err(ReviewError::Malformed);
+            }
+            Ok(PullRequestRef::GitLab {
+                project_path: target_repository.to_owned(),
+                iid: number,
             })
         }
         _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),

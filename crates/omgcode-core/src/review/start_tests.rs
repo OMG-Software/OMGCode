@@ -276,10 +276,10 @@ fn a_started_review_has_a_folder_a_record_and_a_session_with_its_context() {
 
 #[test]
 fn a_kind_without_an_adapter_is_refused_before_a_folder_or_a_request() {
-    let fixture = fixture(ReviewHostKind::GitLab, |_| Answer::status(404));
+    let fixture = fixture(ReviewHostKind::BitbucketCloud, |_| Answer::status(404));
     let error = start(
         &fixture,
-        "https://gitlab.com/g/p/-/merge_requests/3",
+        "https://bitbucket.org/w/r/pull-requests/3",
         &CancelToken::new(),
         |_| Ok(()),
     )
