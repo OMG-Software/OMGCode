@@ -180,6 +180,37 @@ another field. The snapshot and the lock-free inspection carry the same
 session loads that skill and accepts no per-turn selection
 ([skills](skills.md)).
 
+Since 0.92.0 a version-3 journal may carry five review events (ADR-0144),
+written only for a session whose workspace is a review workspace; other
+journals keep their bytes, 0.91.0 and earlier refuse a journal that has them,
+and the schema version did not change. One function validates an event against
+the state that earlier events built, so the writer and replay agree. All text
+in them is untrusted, and none grants anything.
+
+- `review.started` is the first review event, written before any message and
+  while no turn is active. Its `review_id` equals the session's workspace
+  identifier. It records the host's identifier, name, kind, and REST origin,
+  the target and source repositories, the PR number, the base and head commits,
+  the file counts, the partial flag, the counts of incomplete outcomes, and the
+  manifest's SHA-256, each within a fixed size.
+- `review.context` follows once. It carries the PR context text (1 byte to
+  16 KiB, tab and line feed the only control characters), whose SHA-256 must
+  match the recorded digest, and a `complete` flag. Replay makes that text the
+  session's first message, with the user role, before any other message.
+- `review.draft_set` adds a draft at revision 1 or replaces one at the next
+  revision, with its author (`model` or `operator`), kind (`summary` or
+  `inline`), body (1 byte to 8 KiB), and, for an inline draft, a path, side,
+  and line (with an optional first line). At most 100 drafts exist and at most
+  one is a summary. The model's event cannot change or delete a draft whose
+  latest revision the operator wrote. `review.draft_deleted` removes one
+  at the next revision under the same rule.
+- `review.closed` records why the review closed (`removed`, `host_removed`, or
+  `host_changed`) and whether the folder was deleted. It is refused while a
+  turn is active, and every later review event, turn, and message is refused.
+
+Replay builds the session snapshot's `review` state from them. A journal
+edited to break any rule above is refused whole.
+
 Since 0.67.0 a version-3 `request.manifest` may also carry `reasoning_effort`:
 one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`, the
 effort the chat client sent with the turn's requests (ADR-0102). It is written

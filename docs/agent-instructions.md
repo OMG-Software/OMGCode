@@ -90,8 +90,12 @@ own preference and a host allowlist (ADR-0098), and `workspace_git_read`, which
 reads repository history in a confined worker (ADR-0133), and
 `workspace_git_write`, which stages, unstages, commits, and creates or deletes
 a branch in that worker behind the workspace's `git` preference (ADR-0134).
-Neither is a switch, worktree, or network Git tool. The current
-`--instructions` value is
+Neither is a switch, worktree, or network Git tool. A review session
+(ADR-0144) is offered only read, list, the six file-write tools,
+`review_fetch_file`, and `review_draft_comment`; it is never offered the
+command, `web_fetch`, or Git tools. A review never loads `AGENTS.md`, because
+that file would be the pull request's own text, and a review workspace has no
+workspace instructions. The current `--instructions` value is
 per invocation, not a saved preference with scope or revision history.
 
 These statements describe implemented prototype behavior. The sections below

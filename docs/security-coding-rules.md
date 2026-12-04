@@ -480,8 +480,9 @@ crate.
 
 ## Pull request reviews
 
-Review hosts are implemented (ADR-0143); review folders, sessions, adapters,
-and posting are planned. These rules bind the changes that implement the
+Review hosts (ADR-0143), review folders, review sessions, and the GitHub
+adapter (ADR-0144) are implemented; the other adapters and posting are
+planned. These rules bind the changes that implement the
 [pull request reviews](reviews.md) contract.
 
 - Treat everything a review host returns as untrusted: titles, descriptions,
@@ -520,6 +521,21 @@ and posting are planned. These rules bind the changes that implement the
   keep the review closed until a retry deletes them. Check that the review is
   open at every tool dispatch, under the lock that closes it, so a running
   turn cannot make another call after the close.
+- Parse every path a host names with the portable relative-path parser before
+  it reaches the file layer, and send a host's text to the model only as a
+  file in the review folder or as the labelled PR context message. Escape
+  control and bidirectional characters in any host text that core prints into
+  a message, a log, or an error. Give an error a fixed text, never the host's.
+- Start a review so that every step can be undone: write the review record
+  only after the fetch succeeded, delete the folder and ledger on a failure or
+  a cancel, and never delete a folder that the record does not name at the
+  place it names. A start that holds the settings lock does no network work.
+- Count a review's on-demand fetches in a ledger that a damaged file refuses
+  rather than resets, and count every retry against the request budget.
+- Give a review's tool only the actions its contract lists. A review session
+  offers no command, web fetch, Git, or host-services tool, and the file layer
+  refuses a write outside `scratch/` even when the model names a path that
+  only looks inside it.
 - Post only recorded drafts, after the operator's own action and a native
   confirmation, against the head commit that was reviewed, checked again
   after the confirmation. Never use a host call that can publish anything but

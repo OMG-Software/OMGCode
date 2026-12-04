@@ -387,6 +387,47 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.92.0 implements increment 4a of the pull request review contract,
+  review folders and review sessions for GitHub and GitHub Enterprise Server
+  (ADR-0144). No adapter has run against a real host: the GitHub adapter is
+  tested against loopback fixtures only, and nothing here posts to a host.
+  - Core fetches a pull request through a recorded review host into an
+    isolated review folder, `reviews-v1/<id>/`, with `pr/description.md`,
+    `pr/files.txt`, `pr/tree.txt`, the base and head version of each changed
+    file, one diff per file, and `review.json`. Each file version has one
+    recorded outcome, and every host path is parsed as a portable relative path
+    before anything is written. The fetch is sequential and bounded (1,000
+    changed files, 1 MiB a version, 128 MiB, 6,000 requests) and honours the
+    host's rate-limit signals. Host kinds without an adapter are refused with
+    `review_host_kind_unsupported` before anything is created.
+  - A review is a workspace of its own kind with fixed preferences: read and
+    write allowed, execution, Git, web fetch, host services, and task
+    networking denied. The file layer admits a write only under `scratch/`.
+    A review never loads the folder's `AGENTS.md`.
+  - A review session offers ten tools: read, list, the six file-write tools,
+    `review_fetch_file`, and `review_draft_comment`. The fetch tool downloads one
+    listed path from the host into `fetched/` with core building the request,
+    within 500 calls and 64 MiB. The draft tool adds, replaces, or deletes a
+    draft in the session journal; an inline draft must name a line of the
+    file's stored diff. Neither posts anything, and no posting call exists.
+  - A review closes when the operator removes it, when its host is removed,
+    or when its host record changes. The closing record stops every later turn
+    start and tool dispatch (`review_closed`); then the review's turns end and the
+    folder is deleted, or the review stays closed with
+    `review_removal_incomplete` and a retry. Removing a review host closes its
+    reviews first.
+  - Session journals record `review.started`, `review.context`,
+    `review.draft_set`, `review.draft_deleted`, and `review.closed`.
+    `actions list --review <id>` lists one review's model actions.
+  - The desktop adds **New Review** beside **New session**, a **Reviews**
+    section in the session sidebar, and six `main` commands (`review_skills`,
+    `review_start`, `review_progress`, `review_cancel`, `review_info`, and
+    `review_remove`). A review session's right-hand panel offers **Files** and
+    **Context**; its terminal is refused.
+  - Not done in this increment: the other four adapters (increment 4b), the
+    **Drafts** tab, and posting (increment 5). A pull request or file-list
+    answer that does not match the documented shape ends the start with
+    `review_host_response_invalid`.
 - Version 0.91.0 implements increment 3 of the pull request review contract,
   review hosts (ADR-0143).
   - The operator can record a review host: a name, one of eight kinds

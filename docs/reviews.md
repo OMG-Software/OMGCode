@@ -7,20 +7,26 @@ operator posts.
 [ADR-0141](adr/0141-review-pull-requests-from-registered-hosts-in-an-isolated-review-folder.md)
 records the decision and the rejected alternatives.
 
-**Increments 2 and 3 are implemented.** Review skills
+**Increments 2, 3, and 4a are implemented.** Review skills
 ([ADR-0142](adr/0142-record-a-skills-purpose-and-bind-one-review-skill-to-a-session.md))
 are the skill `purpose`, the **Review skills** settings page, and the
 per-session skill binding in core. Review hosts
 ([ADR-0143](adr/0143-record-review-hosts-with-a-token-each-and-an-https-client-for-their-rest-origin.md))
 are the host records, their tokens, the network policy and its HTTPS client,
-the `review-host` commands, and the **Review hosts** settings page. No fetch
-or posting adapter, review folder, or review session exists yet, so nothing
-sends a request to a recorded host, and no host has been shown to work. The
-rest of this document is the contract for the remaining
-increments listed under [Delivery](#delivery). Each increment updates this
-document, the owning guides, and the changelog, and records an ADR for the
-choices this contract leaves open. The term *pull request* (PR) also covers a
-GitLab merge request.
+the `review-host` commands, and the **Review hosts** settings page. Increment
+4a
+([ADR-0144](adr/0144-fetch-reviews-from-github-into-isolated-review-folders-and-run-review-sessions.md))
+is the review folder, the review workspace, the two review tools, closing, the
+GitHub and GitHub Enterprise Server fetch adapter, **New Review**, and the
+**Reviews** section; [Increment 4a as implemented](#increment-4a-as-implemented)
+lists where it differs from this contract. The other four fetch adapters, the
+**Drafts** tab, and posting do not exist yet, so only a GitHub or GitHub
+Enterprise Server host is ever contacted, only to read, and no host has been
+shown to work: the GitHub adapter has run against loopback fixtures only. The
+rest of this document is the contract for the remaining increments listed
+under [Delivery](#delivery). Each increment updates this document, the owning
+guides, and the changelog, and records an ADR for the choices this contract
+leaves open. The term *pull request* (PR) also covers a GitLab merge request.
 
 ## Summary
 
@@ -181,8 +187,9 @@ A token that can read but not post still reviews; **Post** then fails with
   `review_host_rate_limited`. The client (increment 3) keeps the four-request
   limit, enforces the redirect rule and the bounds above, and gives an adapter only
   the `Content-Type`, `Link`, `Retry-After`, and rate-limit headers it needs.
-  Pacing, retries, and `review_host_rate_limited` belong to the adapters in
-  increment 4.
+  Pacing, retries, and `review_host_rate_limited` belong to the adapters. The
+  GitHub adapter (increment 4a) fetches one request at a time, so it never
+  has more than one in flight; the other adapters are increment 4b.
 
 ## PR URL
 
@@ -513,8 +520,8 @@ reads the rest through the read tool.
   session's `session.started` event records its identifier, name, and
   `SKILL.md` digest as `review_skill`, atomically with the session's creation
   (ADR-0142). `review.started` refers to that binding and does not repeat it.
-  Core implements the binding (`create_with_review_skill`); no caller creates
-  one outside tests until increment 4.
+  Core implements the binding (`create_with_review_skill`); starting a review
+  is its only caller outside tests (increment 4a).
 - Each turn loads it as a labelled untrusted message that is never journaled
   and rechecks it, as [skills](skills.md#implemented-subset-phase-f1)
   describes for `chat --skill`. A withdrawn skill ends the turn with
@@ -546,6 +553,14 @@ refuse in the same way.
 The model action journal records each review-session call with the review
 identifier, and `actions list --review <review_id>` lists them. Every such call
 follows untrusted PR content.
+
+Increment 4a writes `review.started`, `review.context`, `review.draft_set`,
+`review.draft_deleted`, and `review.closed`. The two `review.post_*` events
+belong to increment 5. The desktop writes `review.closed`, after the review's
+turns end; a review closed from the trusted CLI (removing its host) does not
+open session journals, so its journal lacks the event until the desktop
+closes the review again. The control record is the authority for whether a
+review is open.
 
 ## Drafts and posting
 
@@ -713,6 +728,59 @@ Not provided:
 - Protection from a misleading draft. The operator's reading of each draft
   before **Post** is the control.
 
+## Increment 4a as implemented
+
+Where this contract leaves a choice open or the implementation differs, this
+list is authoritative for increment 4a. ADR-0144 records the reasons.
+
+- **Identifiers.** The review identifier is also the review workspace's
+  identifier, the folder's name under `reviews-v1/`, and the `workspace_id` of
+  the review's session. A session is a review session when that workspace is a
+  review workspace, open or closed.
+- **Start.** The start parses the address, refuses a host kind without an
+  adapter, checks the review skill binding, loads the token, releases the
+  settings lock, creates the folder, fetches, and only then records the review
+  workspace and the session. The session's title is `<repository>#<number>`;
+  the PR's own title is shown as inert text and never used. A failure or a
+  cancel deletes the folder and ledger and closes any record already written.
+  A folder with no record, left by a crash, is deleted by the next start once
+  it is a day old.
+- **Fetch limits.** Fetching is sequential: a large PR takes minutes, and the
+  dialog shows progress and **Cancel**. A manifest path over 256 bytes is
+  `unportable_path`. Content that is not UTF-8 or holds a NUL is `binary`.
+  `pr/tree.txt` lists only portable paths and stops at 1 MiB, so it can list
+  fewer than 100,000 entries; the manifest records how many the host reported
+  and whether the listing is complete.
+- **GitHub.** The merge base comes from the compare endpoint, with no
+  fallback if that fails. A head tree answer over 8 MiB gives an empty,
+  incomplete listing. A file's bytes come from `git/blobs/{sha}`. The start
+  looks paths up in the commit's tree and asks the contents API only for an
+  entry a truncated tree does not list. An on-demand fetch matches the path
+  against the stored `pr/tree.txt`, then asks the contents API for that one
+  entry, so a call never reads a whole repository's tree.
+- **Retries.** A 429, a 403 with `Retry-After` or an exhausted rate limit, and
+  a 502 to 504 are retried at most five times. A wait over 60 seconds ends the
+  fetch with `review_host_rate_limited`. Each attempt counts against the 6,000
+  requests. A 401, a rate limit, or ten failed versions in a row end the fetch
+  with `review_host_failing`.
+- **On-demand fetch budget.** `review_fetch_file` is limited to 500 calls and
+  64 MiB for a review, counted in `reviews-v1/<id>.ledger`. A damaged ledger
+  refuses the call instead of resetting the count.
+- **Drafts.** A draft the operator edited is `draft_operator_owned` for the
+  model, which can neither replace nor delete it. A path the review's diffs do
+  not name, a file with no stored diff, or a line outside the stored diff is
+  `line_not_in_diff`. No interface shows drafts yet, and nothing posts them.
+- **Closing.** Creating or closing a review does not change the settings
+  revision. Each review uses at least two of the control journal's 4,096
+  events. A `host_changed` closing is written by the tool dispatcher when it
+  loads the host and finds the record changed.
+- **Project instructions.** A review never loads the workspace's `AGENTS.md`.
+- **Right-hand panel.** **Files** and **Context** only. The **Drafts** tab
+  arrives with increment 5.
+- **Tests.** The pipeline, the tools, closing, and the start are tested
+  against loopback fixtures built with test-only client constructors. Nothing
+  was run against GitHub or a GitHub Enterprise Server instance.
+
 ## Delivery
 
 1. **This contract.** Documentation only.
@@ -722,10 +790,18 @@ Not provided:
    hosts** page, and the `review-host` commands. Implemented (ADR-0143). The
    removal path calls one empty hook for the host's reviews, which increment 4
    fills; its journal event already names the closed reviews.
-4. **Review folders and sessions.** The five fetch adapters (GitHub and GitHub
-   Enterprise Server, GitLab, Azure DevOps, Bitbucket Cloud, Bitbucket Data
-   Center), the review workspace, the tools, **New Review**, and the
-   **Reviews** section.
+4. **Review folders and sessions**, delivered in two stacked changes so each
+   can be reviewed alone.
+   - **4a. GitHub and GitHub Enterprise Server.** The address parser, the
+     fetch pipeline and its GitHub adapter, the review folder, the review
+     workspace, closing, the two review tools, the PR context message, the
+     review journal events, **New Review**, the **Reviews** section, and the
+     right-hand panel rules. Implemented (ADR-0144). The **Files** and
+     **Context** tabs exist; the **Drafts** tab does not.
+   - **4b. The other adapters.** GitLab and self-managed GitLab, Azure DevOps
+     Services and Server, and Bitbucket Cloud and Data Center. Until 4b, a host
+     of those kinds can be recorded and a review of it is refused with
+     `review_host_kind_unsupported` before anything is created.
 5. **Drafts and posting.** The **Drafts** tab, the posting adapters, and the
    post journal.
 
@@ -738,7 +814,9 @@ These were read from host documentation on 2026-12-03 and could not be
 confirmed, or are left to the implementing increment:
 
 - **All hosts.** No host documents its PR web URL grammar.
-- **GitHub.** The source of the merge-base commit; which GitHub Enterprise
+- **GitHub.** Whether the compare endpoint's merge-base answer, which increment
+  4a reads, is right for every PR (it has run against a loopback fixture
+  only); which GitHub Enterprise
   Server releases accept fine-grained tokens; whether an inline comment's line
   must lie in a diff hunk (assumed, since the API answers 422); whether the
   base repository serves a fork's head commit (the source repository is used).
