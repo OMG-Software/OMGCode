@@ -24,8 +24,9 @@ use windows_sys::Wdk::Storage::FileSystem::{
     FileRenameInformationEx, NtCreateFile, NtQueryDirectoryFile, NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{
-    HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, STATUS_NO_MORE_FILES,
-    STATUS_OBJECT_NAME_COLLISION, STATUS_OBJECT_NAME_NOT_FOUND, UNICODE_STRING,
+    HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, STATUS_FILE_IS_A_DIRECTORY,
+    STATUS_NO_MORE_FILES, STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_COLLISION,
+    STATUS_OBJECT_NAME_NOT_FOUND, UNICODE_STRING,
 };
 use windows_sys::Win32::Security::SECURITY_DESCRIPTOR;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -1008,6 +1009,21 @@ impl std::fmt::Display for NativeStatus {
 }
 
 impl std::error::Error for NativeStatus {}
+
+/// Reports whether a native create failed because an entry holds the name, or
+/// because a name above it is a file where a folder is needed.
+pub(crate) fn is_name_conflict(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::AlreadyExists
+        || error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<NativeStatus>())
+            .is_some_and(|status| {
+                matches!(
+                    status.0,
+                    STATUS_NOT_A_DIRECTORY | STATUS_FILE_IS_A_DIRECTORY
+                )
+            })
+}
 
 /// Reports whether a native open failed because its single name was absent.
 pub(crate) fn is_name_not_found(error: &io::Error) -> bool {

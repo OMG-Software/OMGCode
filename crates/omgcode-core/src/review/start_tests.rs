@@ -275,6 +275,46 @@ fn a_started_review_has_a_folder_a_record_and_a_session_with_its_context() {
 }
 
 #[test]
+fn the_operator_reads_an_open_reviews_summary_and_a_closed_one_gives_none() {
+    use super::summary::{read_summary, summary_scope};
+    use crate::control::ControlError;
+
+    let fixture = github_fixture();
+    let started = start(&fixture, ADDRESS, &CancelToken::new(), |_| Ok(())).expect("started");
+    let id = WorkspaceId::from_uuid(started.review_id).expect("review id");
+    let manifest = fs::read(
+        root(&fixture)
+            .join(started.review_id.to_string())
+            .join("review.json"),
+    )
+    .expect("manifest");
+
+    let control = ControlStore::open(&fixture.data).expect("control store");
+    let scope = summary_scope(&control, id).expect("an open review has a scope");
+    drop(control);
+    let summary = read_summary(&scope, &crate::session::sha256_hex(&manifest)).expect("summary");
+    assert_eq!(summary.title, "Fix the thing");
+    assert_eq!(summary.author, "octo");
+    assert_eq!(summary.state, "open");
+    // Only the manifest the review started with is read.
+    let refused = read_summary(&scope, &"0".repeat(64)).expect_err("another digest");
+    assert_eq!(refused.code, "review_unavailable");
+
+    let mut control = ControlStore::open(&fixture.data).expect("control store");
+    control
+        .close_review_workspace(id, ReviewCloseReason::Removed)
+        .expect("closed");
+    assert!(matches!(
+        summary_scope(&control, id),
+        Err(ControlError::ReviewClosed)
+    ));
+    assert!(matches!(
+        summary_scope(&control, WorkspaceId::fresh()),
+        Err(ControlError::UnknownWorkspace)
+    ));
+}
+
+#[test]
 fn a_kind_without_an_adapter_is_refused_before_a_folder_or_a_request() {
     let fixture = fixture(ReviewHostKind::GitLab, |_| Answer::status(404));
     let error = start(

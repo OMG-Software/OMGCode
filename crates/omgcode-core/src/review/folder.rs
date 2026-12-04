@@ -27,6 +27,17 @@ pub struct ReviewFolder {
     pr_bytes: u64,
 }
 
+/// The fixed text of a write that found another entry under that name: a path
+/// that the volume treats as the same as a stored one although this module's
+/// case fold did not (NTFS and APFS compare names by tables of their own).
+pub const COLLISION: &str = "a stored path collides with another";
+
+/// Whether `error` is the collision of [`COLLISION`], which a caller records as
+/// a version that cannot be stored instead of ending the fetch.
+pub fn is_collision(error: &ReviewError) -> bool {
+    matches!(error, ReviewError::Folder(text) if *text == COLLISION)
+}
+
 impl ReviewFolder {
     /// Create `<root>/<id>` with its base folders and open it. The caller owns
     /// the folder from here on: it must delete it when the review does not
@@ -41,6 +52,18 @@ impl ReviewFolder {
         let path = root.join(id.to_string());
         std::fs::create_dir(&path)
             .map_err(|_| ReviewError::Folder("the review folder cannot be created"))?;
+        // From here the directory exists, so a failure deletes it again: the
+        // caller never learns its path from an error.
+        Self::open_created(root, id, path.clone())
+            .inspect_err(|_| {
+                let _ = std::fs::remove_dir_all(&path);
+            })
+            .map(|folder| (folder, path))
+    }
+
+    /// Identify and open the directory `create` just made, and make its base
+    /// folders.
+    fn open_created(root: &Path, id: Uuid, path: PathBuf) -> Result<Self, ReviewError> {
         let root_record = DirectoryRecord::capture(root)
             .map_err(|_| ReviewError::Folder("the reviews folder cannot be identified"))?;
         let folder_record = DirectoryRecord::capture(&path)
@@ -72,7 +95,7 @@ impl ReviewFolder {
         for directory in BASE_DIRECTORIES {
             folder.make_directory(directory)?;
         }
-        Ok((folder, path))
+        Ok(folder)
     }
 
     /// Wrap a workspace that an authorised review scope opened.
@@ -116,9 +139,13 @@ impl ReviewFolder {
         }
         let path = RelativePath::new(Path::new(relative))
             .map_err(|_| ReviewError::Folder("a stored path is refused by the file broker"))?;
-        self.workspace
-            .create_new(&path, bytes)
-            .map_err(|_| ReviewError::Folder("a file cannot be created"))?;
+        self.workspace.create_new(&path, bytes).map_err(|error| {
+            if error.is_name_conflict() {
+                ReviewError::Folder(COLLISION)
+            } else {
+                ReviewError::Folder("a file cannot be created")
+            }
+        })?;
         if relative.starts_with("pr/") {
             self.pr_bytes = self.pr_bytes.saturating_add(bytes.len() as u64);
         }
@@ -149,6 +176,9 @@ impl ReviewFolder {
             // A folder from an earlier call, or the model's own: fine. A file
             // of that name makes the next create fail instead.
             Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) if error.is_name_conflict() => {
+                return Err(ReviewError::Folder(COLLISION));
+            }
             Err(_) => return Err(ReviewError::Folder("a directory cannot be created")),
         }
         self.directories.insert(relative.to_owned());
@@ -210,6 +240,40 @@ mod tests {
         assert!(delete_folder(&path));
         assert!(!path.exists());
         assert!(delete_folder(&path), "an absent folder counts as deleted");
+    }
+
+    #[test]
+    fn an_entry_of_the_same_name_is_a_collision_and_no_other_failure_is() {
+        let data = data_root();
+        let root = data.path().join("reviews-v1");
+        let (mut folder, path) = ReviewFolder::create(&root, Uuid::new_v4()).expect("create");
+        folder.write("pr/head/a", b"first").expect("write");
+        // The same name again, and a file where a folder is needed.
+        for relative in ["pr/head/a", "pr/head/a/b"] {
+            let error = folder.write(relative, b"second").expect_err(relative);
+            assert!(is_collision(&error), "{relative}: {error:?}");
+        }
+        assert_eq!(folder.read("pr/head/a", 16).expect("read"), b"first");
+        // A refusal by the broker is another failure.
+        let error = folder
+            .write("pr/head/.OMGCode/x", b"x")
+            .expect_err("reserved");
+        assert!(!is_collision(&error), "{error:?}");
+        drop(folder);
+        assert!(delete_folder(&path));
+    }
+
+    #[test]
+    fn a_failed_create_leaves_no_folder_behind() {
+        let data = data_root();
+        let root = data.path().join("reviews-v1");
+        let id = Uuid::new_v4();
+        // A file of the folder's name makes `create_dir` fail before anything
+        // exists to remove, and the file is not touched.
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::write(root.join(id.to_string()), b"x").expect("file");
+        assert!(ReviewFolder::create(&root, id).is_err());
+        assert!(root.join(id.to_string()).is_file());
     }
 
     #[test]

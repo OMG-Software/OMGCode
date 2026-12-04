@@ -229,8 +229,10 @@ fn check_component(component: &str) -> Result<(), PathRefusal> {
     if component == "." || component == ".." {
         return Err(PathRefusal::DotComponent);
     }
-    if component.eq_ignore_ascii_case(".git") || component.eq_ignore_ascii_case(RESERVED_STORE_NAME)
-    {
+    // Compare after the same fold the collision check uses: a volume may map
+    // a letter such as the dotless `ı` onto the `i` of `.git`.
+    let folded = fold_case(component);
+    if folded == ".git" || folded == fold_case(RESERVED_STORE_NAME) {
         return Err(PathRefusal::ReservedName);
     }
     if component.contains(['<', '>', ':', '"', '|', '?', '*']) {
@@ -263,9 +265,10 @@ fn is_device_name(component: &str) -> bool {
         .or_else(|| stem.strip_prefix("LPT"))
         .unwrap_or_default();
     let mut digits = numbered.chars();
+    // `COM0` and `LPT0` are reserved too, with the superscript digits.
     matches!(
         (digits.next(), digits.next()),
-        (Some('1'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None)
+        (Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None)
     )
 }
 
@@ -334,9 +337,26 @@ impl PathClaims {
     }
 }
 
-/// The text with every character mapped to its Unicode lowercase.
+/// The text with every character mapped to its simple uppercase and then to
+/// lowercase. Volumes compare names through an uppercase table, so letters
+/// that share an uppercase form (`\u{b5}` and `\u{3bc}`, `\u{3c2}` and
+/// `\u{3c3}`, `\u{131}` and `i`) must share a folded form too; lowercasing
+/// alone keeps them apart. A character whose uppercase is longer than one
+/// character (`\u{df}` to `SS`) stays as it is, as in a volume's one-to-one
+/// table. A fold that merges more names than a volume does refuses a rare
+/// path; one that merges fewer would store two names on one entry, and the
+/// write then reports a collision.
 fn fold_case(text: &str) -> String {
-    text.chars().flat_map(char::to_lowercase).collect()
+    text.chars()
+        .flat_map(|character| {
+            let mut upper = character.to_uppercase();
+            let simple = match (upper.next(), upper.next()) {
+                (Some(single), None) => single,
+                _ => character,
+            };
+            simple.to_lowercase()
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -132,10 +132,20 @@ struct Run {
 }
 
 fn run_with(answer: impl Fn(&str) -> Answer + Send + 'static, cancel: &CancelToken) -> Run {
+    run_prepared(answer, cancel, |_| {})
+}
+
+/// Run a fetch into a folder that `prepare` has already written to.
+fn run_prepared(
+    answer: impl Fn(&str) -> Answer + Send + 'static,
+    cancel: &CancelToken,
+    prepare: impl FnOnce(&mut ReviewFolder),
+) -> Run {
     let data = tempfile::tempdir().expect("data");
     let root = data.path().join("reviews-v1");
     let id = Uuid::new_v4();
     let (mut folder, path) = ReviewFolder::create(&root, id).expect("folder");
+    prepare(&mut folder);
     let host = TestHost::start(answer);
     let client = host.client(ReviewHostKind::GitHub);
     let mut adapter = GitHubAdapter::new(
@@ -266,6 +276,46 @@ fn a_fetch_stores_what_is_text_and_records_why_it_stored_nothing_else() {
     assert_eq!(counts.get("link"), Some(&1));
     assert_eq!(counts.get("fetch_failed"), Some(&1));
     assert_eq!(counts.len(), 5);
+    assert_eq!(run.progress.snapshot(), (Phase::Done, 12, 12));
+}
+
+#[test]
+fn an_entry_the_volume_already_holds_makes_a_version_unportable_and_the_fetch_goes_on() {
+    // The case fold found no collision, but the volume has an entry under the
+    // name: here a file where a version is to go, and a file where a folder
+    // is to go. Neither may end the fetch or replace the entry.
+    let table = scenario().routes();
+    let run = run_prepared(
+        move |target| {
+            table
+                .get(target)
+                .cloned()
+                .unwrap_or_else(|| Answer::status(404))
+        },
+        &CancelToken::new(),
+        |folder| {
+            folder
+                .write("pr/head/new.txt", b"held\n")
+                .expect("a file of the name");
+            folder
+                .write("pr/head/src", b"held\n")
+                .expect("a file where a folder is needed");
+        },
+    );
+    let output = run.output.as_ref().expect("the fetch finishes");
+    let manifest = &output.manifest;
+    assert_eq!(manifest.files.len(), 12);
+    // 1 src/lib.rs: the head would sit below the file `src`. Its base is fine.
+    assert_eq!(outcomes(manifest, 1).0, Some(Outcome::Stored));
+    assert_eq!(outcomes(manifest, 1).1, Some(Outcome::UnportablePath));
+    assert_eq!(outcomes(manifest, 1).2, None);
+    // 2 new.txt: the file of that name is not replaced.
+    assert_eq!(outcomes(manifest, 2).1, Some(Outcome::UnportablePath));
+    assert_eq!(read(&run.folder, "pr/head/new.txt"), "held\n");
+    assert_eq!(read(&run.folder, "pr/head/src"), "held\n");
+    // The files after them are still stored.
+    assert_eq!(outcomes(manifest, 3).0, Some(Outcome::Stored));
+    assert_eq!(outcomes(manifest, 4).1, Some(Outcome::Stored));
     assert_eq!(run.progress.snapshot(), (Phase::Done, 12, 12));
 }
 

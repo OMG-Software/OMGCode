@@ -227,6 +227,11 @@ impl ControlStore {
                 "too many reviews are open; remove one first",
             ));
         }
+        // A closed review keeps its record, so the record cap ends reviews for
+        // good once it is reached; say so before a fetch, not after it.
+        if self.snapshot.review_workspaces.len() >= MAX_REVIEW_RECORDS {
+            return Err(ControlError::LimitReached);
+        }
         // Creation, one close record, and the store binding the first scratch
         // edit records, beside the reserves `append` keeps.
         if self

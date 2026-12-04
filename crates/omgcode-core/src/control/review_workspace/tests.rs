@@ -525,6 +525,31 @@ fn a_review_needs_a_host_and_the_open_cap_holds() {
     assert!(store.create_review_workspace(id, host_id).is_err());
 }
 
+/// A closed review keeps its record, so the record cap must be tested before a
+/// start fetches anything, not only when the record is written afterwards.
+#[test]
+fn a_start_is_refused_up_front_once_the_record_cap_is_reached() {
+    let fixture = fixture();
+    let mut store = fixture.store();
+    let host_id = add_host(&mut store, "acme");
+    let id = open_review(&mut store, host_id);
+    store
+        .close_review_workspace(id, ReviewCloseReason::Removed)
+        .expect("closed");
+    let template = store.review_workspace(id).unwrap().clone();
+    store.check_review_may_start(host_id).expect("room is left");
+    while store.snapshot.review_workspaces.len() < MAX_REVIEW_RECORDS {
+        let mut copy = template.clone();
+        copy.id = WorkspaceId::fresh();
+        store.snapshot.review_workspaces.push(copy);
+    }
+    assert_eq!(store.snapshot.active_review_count(), 0);
+    assert!(matches!(
+        store.check_review_may_start(host_id),
+        Err(ControlError::LimitReached)
+    ));
+}
+
 /// A review's creation and closing keep room, so a full journal still lets the
 /// operator close what it opened.
 #[test]

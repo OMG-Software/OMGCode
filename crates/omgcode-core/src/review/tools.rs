@@ -380,6 +380,15 @@ pub fn fetch_on_demand(context: OnDemand<'_>, path: &str) -> Result<Fetch, ToolR
         "the path is not a file line of pr/tree.txt",
     );
     let review_path = ReviewPath::parse(path).map_err(|_| not_listed.clone())?;
+    // The fetch at the start refuses such a path, and the ledger keeps every
+    // path it fetched in one bounded file: a long path is not stored here
+    // either.
+    if path.len() > super::model::MAX_RECORDED_PATH_BYTES {
+        return Err(refuse(
+            "unportable_path",
+            "the path is longer than 256 bytes and is not fetched",
+        ));
+    }
     let tree = context
         .folder
         .read("pr/tree.txt", 1024 * 1024)

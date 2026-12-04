@@ -3699,6 +3699,17 @@ impl WorkspaceToolDispatcher<'_> {
             return self.dispatch_web_fetch(control, call, access, max_result_bytes);
         }
         if matches!(call.arguments, ToolArguments::GitRead { .. }) {
+            // A review folder is not a repository and has no registered
+            // workspace, so the worker must never be asked about it. The
+            // refusal is explicit: the fixed `read` preference would let the
+            // call through (ADR-0144).
+            if review.is_some() {
+                return ToolExecution::denied(
+                    "git_read_disabled",
+                    call,
+                    FileError::Denied(DecisionReason::PermissionDisabled),
+                );
+            }
             // The Git read follows the live `read` state exactly as the file
             // read tool does (ADR-0133).
             let access = permissions.model_read();
