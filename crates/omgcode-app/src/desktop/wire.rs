@@ -475,6 +475,12 @@ pub enum EntryKind {
         /// The summarizer model.
         model: String,
     },
+    /// A review event: the review started, its PR context, a draft, or its
+    /// closing (ADR-0144). Every text in it is untrusted.
+    Review {
+        /// The recorded event.
+        event: omgcode_core::session::ReviewEntry,
+    },
     /// The session was archived.
     SessionArchived,
     /// The session was restored.

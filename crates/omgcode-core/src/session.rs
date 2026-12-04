@@ -23,10 +23,16 @@ use crate::turn::ToolName;
 mod discovery;
 mod filename;
 mod inspection;
+mod review;
 mod review_skill;
 
 pub use discovery::{DiscoveredJournal, Discovery, discover, locate};
 pub use inspection::{SessionInspection, TranscriptEntry, TranscriptEntryKind};
+pub use review::{
+    ContextRecord, DraftAuthor, DraftDeleted, DraftKind, DraftSet, DraftSide, INCOMPLETE_OUTCOMES,
+    MAX_DRAFT_BODY_BYTES, MAX_DRAFTS, MAX_REVIEW_CONTEXT_BYTES, ReviewClosed, ReviewEntry,
+    ReviewHostRef, ReviewStarted, ReviewState, draft_body_ok,
+};
 pub use review_skill::ReviewSkillBinding;
 
 /// Return the session UUID of a file name that matches the writer's exact
@@ -285,6 +291,10 @@ pub struct SessionSnapshot {
     /// it, and no other skill may be selected. Schema version 3 only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_skill: Option<ReviewSkillBinding>,
+    /// The review the session reviews, derived from its `review.*` events
+    /// (ADR-0144). Schema version 3 only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewState>,
 }
 
 /// Turn-local tool-call bookkeeping used to reject malformed append sequences.
@@ -498,6 +508,7 @@ impl SessionJournal {
                 event_count: 1,
                 compaction: None,
                 review_skill: started.review_skill,
+                review: None,
             },
             schema_version: SCHEMA_VERSION,
             recorded_usage: RecordedTokenUsage::default(),
@@ -744,6 +755,15 @@ impl SessionJournal {
             return Err(SessionError::InvalidValue(
                 "archived sessions cannot be changed",
             ));
+        }
+        if role == MessageRole::User
+            && self
+                .snapshot
+                .review
+                .as_ref()
+                .is_some_and(|state| state.closed.is_some())
+        {
+            return Err(SessionError::InvalidValue("the review is closed"));
         }
         let source = match role {
             MessageRole::User => MessageSource::UserCli,
@@ -1036,6 +1056,14 @@ impl SessionJournal {
             return Err(SessionError::InvalidValue(
                 "archived sessions cannot start turns",
             ));
+        }
+        if self
+            .snapshot
+            .review
+            .as_ref()
+            .is_some_and(|state| state.closed.is_some())
+        {
+            return Err(SessionError::InvalidValue("the review is closed"));
         }
         if self.snapshot.active_turn.is_some() {
             return Err(SessionError::ActiveTurn);
@@ -2020,6 +2048,7 @@ fn replay(
                     event_count: 0,
                     compaction: None,
                     review_skill: started.review_skill,
+                    review: None,
                 });
             }
             "message.recorded" => {
@@ -2034,6 +2063,9 @@ fn replay(
                 let command_output = match (message.role, message.source) {
                     (MessageRole::User, MessageSource::UserCli)
                     | (MessageRole::Assistant, MessageSource::Provider) => {
+                        if message.role == MessageRole::User {
+                            review::ensure_open(target)?;
+                        }
                         if message.call_id.is_some() {
                             return Err(SessionError::InvalidJournal(
                                 "non-tool message has a call identifier",
@@ -2114,6 +2146,7 @@ fn replay(
                     .as_mut()
                     .ok_or(SessionError::InvalidJournal("event before start"))?;
                 ensure_not_archived(target)?;
+                review::ensure_open(target)?;
                 if target.active_turn.is_some() {
                     return Err(SessionError::InvalidJournal("nested active turn"));
                 }
@@ -2341,6 +2374,23 @@ fn replay(
                     TranscriptEntryKind::SessionRestored
                 });
                 target.archived = false;
+            }
+            "review.started" | "review.context" | "review.draft_set" | "review.draft_deleted"
+            | "review.closed" => {
+                if envelope.schema_version < SCHEMA_VERSION {
+                    return Err(SessionError::InvalidJournal(
+                        "review events require schema version 3",
+                    ));
+                }
+                let target = snapshot
+                    .as_mut()
+                    .ok_or(SessionError::InvalidJournal("event before start"))?;
+                ensure_not_archived(target)?;
+                let event = review::decode_event(envelope.event_type.as_str(), envelope.payload)?;
+                review::apply(target, &event).map_err(SessionError::InvalidJournal)?;
+                note_entry(&mut entries, seq, at, || TranscriptEntryKind::Review {
+                    event: event.entry(),
+                });
             }
             "context.compacted" => {
                 if envelope.schema_version < SCHEMA_VERSION {

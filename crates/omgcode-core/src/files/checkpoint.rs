@@ -189,6 +189,9 @@ pub(super) fn check_permissions(
             return Err(CheckpointError::Denied(decision.reason()));
         }
     }
+    // Every edit and removal passes here at each mutation boundary, so a
+    // review session's checkpointed writes reach `scratch/` only (ADR-0144).
+    control.check_review_write_path(target.workspace_id, &target.path)?;
     Ok(())
 }
 

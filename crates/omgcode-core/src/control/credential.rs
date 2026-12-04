@@ -941,6 +941,8 @@ pub(super) fn binding_write_uncertain(error: &ControlError) -> bool {
         | ControlError::ProviderRefused(_)
         | ControlError::UnknownReviewHost
         | ControlError::ReviewHostRefused(_)
+        | ControlError::ReviewClosed
+        | ControlError::ReviewRefused(_)
         | ControlError::Skill(_)
         | ControlError::UnknownApproval
         | ControlError::ApprovalRefused(_)

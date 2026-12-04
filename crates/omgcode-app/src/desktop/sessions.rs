@@ -2,7 +2,9 @@
 
 use std::fmt::Write as _;
 
-use omgcode_core::session::{NativePath, SessionInspection, SessionJournal, TranscriptEntryKind};
+use omgcode_core::session::{
+    NativePath, ReviewEntry, SessionInspection, SessionJournal, TranscriptEntryKind,
+};
 use omgcode_core::session_index::SnippetPart as IndexSnippetPart;
 use omgcode_core::session_index::{
     ArchiveView, IndexedSession, SearchRole, SessionQuery, SessionSort,
@@ -396,6 +398,9 @@ fn entry_kind(kind: &TranscriptEntryKind) -> EntryKind {
             compacted_messages: record.compacted_messages,
             model: record.model.clone(),
         },
+        TranscriptEntryKind::Review { event } => EntryKind::Review {
+            event: event.clone(),
+        },
         TranscriptEntryKind::SessionArchived => EntryKind::SessionArchived,
         TranscriptEntryKind::SessionRestored => EntryKind::SessionRestored,
     }
@@ -409,6 +414,13 @@ fn entry_text_bytes(kind: &EntryKind) -> usize {
             arguments, tool, ..
         } => arguments.len().saturating_add(tool.len()),
         EntryKind::ContextCompacted { summary, .. } => summary.len(),
+        EntryKind::Review { event } => match event {
+            ReviewEntry::Context { text, .. } => text.len(),
+            ReviewEntry::DraftSet { draft } => draft.body.len(),
+            ReviewEntry::Started { .. }
+            | ReviewEntry::DraftDeleted { .. }
+            | ReviewEntry::Closed { .. } => 0,
+        },
         EntryKind::RequestManifest { tools, .. } => tools
             .iter()
             .fold(0_usize, |total, tool| total.saturating_add(tool.len())),
