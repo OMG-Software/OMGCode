@@ -5,6 +5,7 @@
 use super::adapter::{HostHttp, ReviewAdapter};
 use super::error::ReviewError;
 use super::github::{GitHubAdapter, Lookup};
+use super::gitlab::{GitLabAdapter, valid_project_path};
 use super::url::PullRequestRef;
 use crate::review_host::ReviewHostKind;
 
@@ -22,6 +23,10 @@ pub fn supports(kind: ReviewHostKind, pull_request: &PullRequestRef) -> Result<(
         (
             ReviewHostKind::GitHub | ReviewHostKind::GitHubEnterprise,
             PullRequestRef::GitHub { .. },
+        ) => Ok(()),
+        (
+            ReviewHostKind::GitLab | ReviewHostKind::GitLabSelfManaged,
+            PullRequestRef::GitLab { .. },
         ) => Ok(()),
         _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),
     }
@@ -50,6 +55,10 @@ pub fn adapter_for<'a>(
         ) => Ok(Box::new(GitHubAdapter::new(
             http, owner, repo, *number, lookup,
         ))),
+        (
+            ReviewHostKind::GitLab | ReviewHostKind::GitLabSelfManaged,
+            PullRequestRef::GitLab { project_path, iid },
+        ) => Ok(Box::new(GitLabAdapter::new(http, project_path, *iid))),
         _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),
     }
 }
@@ -85,6 +94,15 @@ pub fn pull_request_of(
                 owner: owner.to_owned(),
                 repo: repo.to_owned(),
                 number,
+            })
+        }
+        ReviewHostKind::GitLab | ReviewHostKind::GitLabSelfManaged => {
+            if !valid_project_path(target_repository) {
+                return Err(ReviewError::Malformed);
+            }
+            Ok(PullRequestRef::GitLab {
+                project_path: target_repository.to_owned(),
+                iid: number,
             })
         }
         _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),

@@ -16,6 +16,7 @@ pub mod error;
 pub mod fetch;
 pub mod folder;
 pub mod github;
+pub mod gitlab;
 pub mod model;
 pub mod path;
 pub mod start;
@@ -26,6 +27,8 @@ pub mod url;
 mod fetch_tests;
 #[cfg(test)]
 mod github_tests;
+#[cfg(test)]
+mod gitlab_tests;
 #[cfg(test)]
 pub(crate) mod start_tests;
 #[cfg(test)]
