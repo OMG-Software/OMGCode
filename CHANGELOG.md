@@ -552,8 +552,10 @@ Changes are recorded here before a release version is assigned.
       room budget, and a second distinct file replaces the ledger that the first
       wrote.
     - Questioned by the third review and found to be as designed. A new test
-      pins that a start whose folder a removal deletes after the review is
-      recorded finishes and nothing brings the folder back. An existing test
+      pins that a start writes nothing into the review folder after the review
+      is recorded: a folder that a removal deleted stays gone, and one that it
+      could not delete (on Windows the start's own handle keeps it open) is
+      left as the removal found it. An existing test
       already pins that a directory that holds the folder a first review will
       create the root in, or any ancestor of it, is refused while a sibling is
       allowed.

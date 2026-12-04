@@ -221,9 +221,11 @@ These are the decisions that a later reader would otherwise have to rediscover.
 - **The starts are asked to stop and are not joined by a removal.** Rejected:
   waiting for the starts before the folders are deleted. A start writes the
   fetched files before it records the review and, after it, only creates the
-  session, so a removal that deletes the folder meets no writer, and a wait
-  would hold the removal for a host's request timeout without taking back a
-  token the start already loaded. A replaced token stays valid at the host
+  session, so a removal that deletes the folder meets no writer (on Windows
+  the start's own handle keeps the folder from being deleted until it ends, and
+  the removal reports that review as incomplete), and a wait would hold the
+  removal for a host's request timeout without taking back a token the start
+  already loaded. A replaced token stays valid at the host
   until the operator revokes it there, which the contract says.
 - **A review root that is not there yet refuses a directory that will hold it.**
   The check compared only an existing root. It now compares the folder that
