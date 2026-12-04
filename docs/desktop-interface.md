@@ -162,6 +162,14 @@ merged to `main` at the time of writing):
   through native dialogs and, on Windows, grants and revokes its folders. It
   is never the default connection. See
   [Choosing the model connection](#choosing-the-model-connection).
+- Since version 0.92.0 (ADR-0144), **New Review** starts a pull request review
+  from a pasted GitHub or GitHub Enterprise Server address through `review_start`,
+  `review_progress`, and `review_cancel`; a **Reviews** section of the sessions
+  panel lists review sessions apart from the workspace groups, and a review
+  session's right-hand panel offers **Files**, **Context**, and **PR context**
+  (`review_info`, `review_remove`). Review hosts and review skills are recorded in
+  the `settings` window (ADR-0142, ADR-0143). No adapter has run against a
+  real host. See [right-hand panel](#right-hand-panel).
 
 Not implemented:
 
@@ -325,14 +333,14 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 87 commands (37 in `main`, 3 in `approvals`, and 47 in `settings`). No other command exists.
+The shell has three webview windows and 93 commands (43 in `main`, 3 in `approvals`, and 47 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
 | Command | Window | Purpose |
 | --- | --- | --- |
 | `app_info` | main | Version, platform, and whether the build supports model tools |
-| `session_tree` | main | List sessions grouped by workspace folder |
+| `session_tree` | main | List sessions grouped by workspace folder. The sessions of review workspaces are never in a group: they come in a separate `reviews` list, and each session carries `review` (`open`, `closed`, or `null`), read from the settings store (ADR-0144) |
 | `session_search` | main | Search titles and transcript text |
 | `session_transcript` | main | Read one page of a session transcript |
 | `session_archive` | main | Archive an idle session |
@@ -347,14 +355,20 @@ their registered identifier, and approvals by identifier.
 | `session_skills` | main | List the names of the general skills enabled for a session's workspace; review skills are never listed, and a session that bound a review skill lists none (ADR-0142) |
 | `session_context_breakdown` | main | Estimate each part of the session's next request and report recorded usage totals; takes the session id and reads the journal without sending or recording anything (ADR-0087, ADR-0121) |
 | `session_context` | main | Report whether a session's workspace is registered and the Git branch it has checked out, for display |
-| `workspace_entries` | main | List the names and kinds in one directory of a session's registered workspace, for the Files tab; takes the session id and relative name components (ADR-0083) |
+| `workspace_entries` | main | List the names and kinds in one directory of a session's registered workspace, for the Files tab; takes the session id and relative name components; for a review session it lists the review's folder the same way and refuses a closed review with `review_closed` (ADR-0083, ADR-0144) |
 | `session_processes` | main | List a session's model command-tool calls, newest first, at most 100, read-only (ADR-0086) |
 | `session_web_audit` | main | List a session's `web_fetch` calls and every model action marked `after_web_content`, newest first, at most 100, read-only (ADR-0098) |
-| `terminal_open` | main | Start the operator's shell in the session's workspace folder after a native confirmation, and push its output through a channel; takes the session id, columns, and rows, never a program or a folder (ADR-0124) |
+| `terminal_open` | main | Start the operator's shell in the session's workspace folder after a native confirmation, and push its output through a channel; takes the session id, columns, and rows, never a program or a folder; a review session has no terminal (`terminal_unavailable`) (ADR-0124, ADR-0144) |
 | `terminal_input` | main | Send the operator's keystrokes or paste to a terminal, at most 64 KiB (ADR-0124) |
 | `terminal_resize` | main | Change a terminal's columns and rows within 2 to 500 and 1 to 200 (ADR-0124) |
 | `terminal_ack` | main | Tell a terminal how many bytes of its output the screen has parsed, so it may send more; at 1 MiB sent and unacknowledged it stops reading the shell. An unknown terminal is not an error (ADR-0124) |
 | `terminal_close` | main | Hang up a terminal and end its shell if it stays; closing a closed terminal is not an error (ADR-0124) |
+| `review_skills` | main | List the enabled review skills a review can bind, by name and description, for **New Review**; a general skill is never listed (ADR-0142, ADR-0144) |
+| `review_start` | main | Start a review on its own thread and answer at once with an operation identifier; takes the pasted address, a review skill name, and an optional provider choice prepared by `session_setup`, never a host, a token, or a path. Rust parses the address against the recorded hosts, fetches, and records the review. At most two starts run (`busy`). It shows no dialog: the host's token was confirmed for its one origin when the host was added (ADR-0144) |
+| `review_progress` | main | Where a start stands: `running` with its phase and counts, `done` with the new session, `cancelled`, or `failed` with a stable code and a fixed text that never repeats the address or a host's words (ADR-0144) |
+| `review_cancel` | main | Ask a running start to stop and report where it stands; a start that has ended is unchanged (ADR-0144) |
+| `review_info` | main | Read what a review session reviews: the host, repositories, number, commits, counts, the recorded PR context text, and, for an open review whose `review.json` is still the manifest it started with, the title, author, and state. Every text is escaped for display; `busy` while a turn runs (ADR-0144) |
+| `review_remove` | main | Close a review and delete its folder after a native confirmation that says the folder and scratch files are deleted and the session is kept: the settings record closes first, running turns are cancelled and waited for, the folder is deleted only if it is still the recorded one, and the session's journal records `review.closed`. A review that stayed closed with its folder asks again; `code` is `review_removal_incomplete` when the folder is left (ADR-0144) |
 | `workspace_git_status` | main | Report the Git branch and a bounded list of changed paths for a session's registered workspace, read in process by `gix` with no program run (ADR-0085); takes the session id |
 | `connection_status` | main | Return a session's connection, where it comes from, its model, its reasoning effort and the efforts its connection takes, and the connections that may be chosen; takes the session id or `null` |
 | `connection_select` | main | Request the default or a recorded profile, a Claude Code connection included (ADR-0111), as one session's provider; Rust shows a native confirmation |
@@ -520,8 +534,8 @@ The `main` window is laid out as follows.
 - **Right-hand panel.** Tabs, a scrolling content area, and a fixed footer;
   see [right-hand panel](#right-hand-panel). The Terminal tab is the operator's
   shell (ADR-0124); see [Terminal tab](#terminal-tab).
-- **Sidebar.** A title row with **New session** and a collapse button, then
-  the search field with a **View** menu beside it. The menu holds Active or
+- **Sidebar.** A title row with **New session**, **New Review**, and a collapse
+  button, then the search field with a **View** menu beside it. The menu holds Active or
   Archived as a segmented control, the sort field, and the direction toggle.
   The session tree follows, with quiet group labels, a chevron that turns
   when a group is collapsed (ADR-0137; it was a `+` or `-` sign), and an
@@ -535,7 +549,9 @@ The `main` window is laid out as follows.
   session count that opens the new-session dialog with the workspace showing
   that folder selected, or says that the folder is not a registered workspace
   or that more than one workspace shows its text (ADR-0130). An unreadable session adds its reason as a second
-  line. Search hits keep their own layout. **Approvals**, with the pending-count badge, and **Settings**
+  line. A **Reviews** section follows the workspace groups, collapsible like a
+  group, and lists the review sessions, open and closed, under one fixed
+  folder label, never a path; a closed review's row says so. Search hits keep their own layout. **Approvals**, with the pending-count badge, and **Settings**
   are navigation rows at the bottom, each led by an icon, drawn like the
   `settings` navigation (ADR-0137). At the panel's 200-pixel minimum the
   search field narrows so that the **View** menu stays inside the panel.
@@ -766,6 +782,18 @@ not journaled; it needs a registered workspace and refuses an unregistered one
 with `unknown_workspace`. It grants nothing: a listing never authorizes a
 read, edit, or run.
 
+**Review sessions.** A session whose `review` is `open` or `closed` offers three
+tabs only (ADR-0144): **Files** (the review's folder through `workspace_entries`),
+**Context**, and **PR context**, which exists for no other session. **Terminal**,
+**Git**, **Processes**, and **Web** are not offered, the Terminal tab opens no
+shell, and `terminal_open` refuses one. **PR context** calls `review_info` and shows the
+host, the repositories, the number, the commits, the file counts by outcome, and the
+recorded context message, every text as an inert text node. A closed review shows that its
+pull request details are gone. A header above the transcript calls `review_info` for the
+pull request's title, author, and state, and offers **Remove review…**, which calls
+`review_remove` after Rust's native confirmation; a review that stayed closed with its
+folder shows **Retry**.
+
 ## Session tree
 
 The tree lists sessions from the derived index. Sessions are grouped by their
@@ -784,6 +812,9 @@ not a path.
 - **Skipped entries.** Discovery skips symbolic links and reparse points and
   counts other unexpected entries. The tree reports that count so the operator
   knows the listing is not a complete view of the directory.
+- **Review sessions.** A session of a review workspace is listed in `reviews`,
+  not in a group, open and closed, in the same sorted order and under the same
+  limit (ADR-0144).
 - **Placeholders.** A session with no recorded title shows a fixed
   placeholder by status: `(untitled session)` for `idle` and `turn_open`,
   `(session in use)` for `running` and `busy`, and `(unreadable session)` for
@@ -1377,7 +1408,10 @@ ADR-0072 left.
   one that is still there then is reaped by a thread and counted until it is,
   and shutdown waits for that within its grace period and reports what remains,
   with any terminal whose shell outlived its kill or whose end could not be
-  confirmed, as `shells_still_running`. A
+  confirmed, as `shells_still_running`. The same shutdown cancels every review
+  start under way (a start holds a host token in memory), waits for the start
+  threads within the grace period, and reports those that remain as
+  `review_starts_still_running` (ADR-0144). A
   closing terminal stays in the list that counts toward the four, and that
   shutdown closes, until its shell has ended. On Unix the shell is signalled only
   while it is known not to have been reaped. After the operator answers the
@@ -1950,7 +1984,7 @@ waits. The window shows:
   says the skill can be chosen when a review is created and that its text is
   then sent in every turn of that review as an untrusted message. The remove
   confirmation says a review that bound it can no longer run a turn. The page
-  help says that creating a review is not available yet.
+  help says a review is started from **New Review** in the main window.
 
   The **Review hosts** page (ADR-0143), first under **Reviews**, records the
   code hosts a review will read from. **Add host…** opens a form in the page:
@@ -1976,11 +2010,15 @@ waits. The window shows:
   removed and added again under that name at another address starts empty.
   **Remove…** calls `settings_remove_review_host` after a
   native confirmation that says the token is deleted and, when reviews would
-  close, how many. The record is removed first, the hook that closes the
-  host's reviews runs next (none exist yet), and the native item is deleted
-  last. An item that cannot be deleted is `credential_orphaned` and inert. The
-  page help says that creating a review is not available yet, so nothing uses
-  a host.
+  close, how many. The record is removed first, the host's reviews close next
+  (the desktop cancels and waits for their running turns, and cancels every
+  review start in flight, before it deletes their folders), and the native
+  item is deleted last. Replacing a token cancels the starts in flight too. An
+  item that cannot be deleted is `credential_orphaned` and inert, and a closed
+  review whose folder stayed is `review_removal_incomplete`: the host is gone,
+  and removing that review from the Reviews section tries again. The page
+  help says that so far only GitHub and GitHub Enterprise Server hosts can be
+  reviewed (ADR-0144).
 - **Workspace scope** (ADR-0071). **Workspace settings**, an icon button
   with a folder beside **Send** (ADR-0080), calls `settings_show_workspace` with
   the open session's identifier and nothing else; it is disabled until a
@@ -2894,7 +2932,7 @@ What it does not do:
 
 | Item | Value |
 | --- | --- |
-| Commands | 73 |
+| Commands | 93 |
 | Git status changed paths | 1,000, and a 10-second deadline |
 | Sessions per listing | 5,000 |
 | Search terms and length | 16 terms, 256 characters |
@@ -2929,6 +2967,7 @@ What it does not do:
 | Approve button delay | 1 second |
 | Processes listed | 100 calls; 32 arguments and 256 characters per item, 2,048 characters per call; 100 run journal events read; polled every 2 seconds only while a call runs (ADR-0086) |
 | Web audit listed | 100 calls from the 1,000 newest action records; 4,096 characters per target; command text under the Processes bounds; never polled (ADR-0098) |
+| Review starts | 2 running at once, 16 finished kept, an address of at most 2,048 bytes, progress read every 500 ms while the dialog is open (ADR-0144) |
 | Poll and check intervals | chat reconcile 5 seconds, chat fallback poll 750 ms, approvals 3 seconds |
 
 ## Development

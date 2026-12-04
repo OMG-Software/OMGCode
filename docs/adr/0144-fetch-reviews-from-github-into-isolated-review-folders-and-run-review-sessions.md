@@ -56,9 +56,11 @@ the host's documentation and is tested against a loopback fixture.
    - Each version has one outcome: `stored`, `too_large`, `binary`,
      `unportable_path`, `link`, `submodule`, `lfs`, `budget_exhausted`, or
      `fetch_failed` with a code. A path is stored only after it parses as a
-     portable relative path and does not collide, ignoring case, with an
-     earlier path of the same version. A path longer than 256 bytes counts as
-     unportable. Content that is not UTF-8 or holds a NUL is `binary`.
+     portable relative path and does not collide, ignoring case (each
+     character's simple uppercase, then lowercase), with an earlier path of the
+     same version. A write that still finds an entry of that name, or a file
+     where a folder is needed, leaves the entry alone and records
+     `unportable_path`. A path longer than 256 bytes counts as unportable. Content that is not UTF-8 or holds a NUL is `binary`.
    - A host's text reaches the model only through files in the folder and the
      PR context message. Titles, authors, and paths are escaped (controls and
      bidirectional marks as `\u{XXXX}`) wherever core prints them.
@@ -119,12 +121,14 @@ the host's documentation and is tested against a loopback fixture.
      closes it; the control record is the authority.
 7. **The session.** A review session binds one review skill, receives the PR
    context message as its first message (at most 16 KiB, built in a fixed
-   order from the manifest and escaped), never loads the workspace's
-   `AGENTS.md` (that text is the pull request's), and has no workspace
-   instructions. Its right-hand panel offers **Files** and **Context** and no
-   **Terminal**, **Processes**, **Web**, or **Git** tab. The **Drafts** tab and
-   posting belong to increment 5, so drafts exist in the journal and nowhere
-   in the interface yet.
+   order from the manifest and escaped) recorded when the review starts rather
+   than at its first turn, never loads the workspace's `AGENTS.md` (that text
+   is the pull request's), and has no workspace instructions. Its right-hand
+   panel offers **Files** (titled "Review folder"), **Context** (the token
+   estimate), and **PR context** (the host, commits, counts, and recorded
+   context message as plain text), and no **Terminal**, **Processes**,
+   **Web**, or **Git** tab. The **Drafts** tab and posting belong to increment
+   5, so drafts exist in the journal and nowhere in the interface yet.
 8. **The interface.** **New Review** sits beside **New session**; its dialog
    has the provider, model, and effort choices, the pull request address, and
    the review skill, then shows progress and **Cancel**. A **Reviews** section
@@ -154,8 +158,11 @@ the host's documentation and is tested against a loopback fixture.
 
 ## Consequences
 
-- A review costs two control-journal events, at most 16 reviews are open, and
-  the folder of a closed review stays until its deletion succeeds.
+- A review costs two control-journal events and one record that stays after
+  the review closes. At most 32 reviews are open and at most 1,024 are ever
+  recorded; a start is refused with `review_limit_reached` before it fetches
+  anything once the record cap is reached. The folder of a closed review stays
+  until its deletion succeeds.
 - A large pull request takes minutes to fetch, and `pr/tree.txt` may list
   fewer entries than the host reported.
 - Only the GitHub and GitHub Enterprise Server adapter exists after this

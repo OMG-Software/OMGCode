@@ -505,7 +505,11 @@ planned. These rules bind the changes that implement the
   addresses for every host, and pin the connection to the checked addresses.
 - Store fetched files only through the file broker's anchored exclusive
   create. Refuse a path that is not portable, names `.git` or `.OMGCode`, or
-  collides with a stored path when case is ignored.
+  collides with a stored path when case is ignored. Ignore case the way a
+  volume does, by a per-character simple uppercase and then lowercase fold,
+  for the reserved names too, and treat a volume's own refusal of a name that
+  differs only in a way the check cannot see (an existing entry, a file where
+  a directory is needed) as the same collision, not as a failure of the fetch.
 - Keep each review folder apart from operator workspaces. Never register it
   as an ordinary workspace or record a container grant on it. Refuse to
   register a workspace or grant a folder that contains a review folder or
@@ -518,7 +522,10 @@ planned. These rules bind the changes that implement the
   Removing or replacing the host closes the review: refuse new work, stop and
   join its turns, then delete its downloaded files. Report a deletion that
   cannot be completed as `review_removal_incomplete`, never as success, and
-  keep the review closed until a retry deletes them. Check that the review is
+  keep the review closed until a retry deletes them. Report that for every
+  review a host's removal closes, and end every review start in flight before
+  a host is removed or its token replaced, because a start holds the token in
+  memory. Check that the review is
   open at every tool dispatch, under the lock that closes it, so a running
   turn cannot make another call after the close.
 - Parse every path a host names with the portable relative-path parser before
