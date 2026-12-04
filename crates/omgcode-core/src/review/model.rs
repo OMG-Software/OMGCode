@@ -21,6 +21,9 @@ pub const MAX_CHANGED_FILES: usize = 1_000;
 pub const MAX_VERSION_BYTES: u64 = 1024 * 1024;
 /// The most bytes `pr/` holds in total.
 pub const MAX_PR_BYTES: u64 = 128 * 1024 * 1024;
+/// The bytes of [`MAX_PR_BYTES`] that the versions and diffs leave free for
+/// `pr/files.txt`, which is written after them and holds at most 1 MiB.
+pub const PR_METADATA_RESERVE: u64 = 1024 * 1024;
 /// The most head tree entries one fetch reads.
 pub const MAX_TREE_ENTRIES: usize = 100_000;
 /// The most requests one fetch sends.

@@ -19,7 +19,8 @@ the `review-host` commands, and the **Review hosts** settings page. Increment
 is the review folder, the review workspace, the two review tools, closing, the
 GitHub and GitHub Enterprise Server fetch adapter, **New Review**, and the
 **Reviews** section; [Increment 4a as implemented](#increment-4a-as-implemented)
-lists where it differs from this contract. The other four fetch adapters, the
+lists where it differs from this contract. The other four fetch adapters
+(GitLab, Azure DevOps, Bitbucket Cloud, and Bitbucket Data Center), the
 **Drafts** tab, and posting do not exist yet, so only a GitHub or GitHub
 Enterprise Server host is ever contacted, only to read, and no host has been
 shown to work: the GitHub adapter has run against loopback fixtures only. The
@@ -523,8 +524,8 @@ revision. The tool posts nothing.
 
 ### PR context
 
-At the first turn core adds one labelled untrusted message, built from
-`review.json`, of at most 16 KiB, the bound the journal already sets for a
+When the review starts, core records, as the session's first message, one
+labelled untrusted message, built from `review.json`, of at most 16 KiB, the bound the journal already sets for a
 recorded tool message ([session storage](session-storage.md)). It is built in
 a fixed order, so the same review always gives the same text:
 
@@ -834,6 +835,18 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
     cancel; the sweep of unrecorded folders ages a folder by its creation
     time, so a fetch that runs for more than a day could lose its folder to a
     start in another process.
+  - A deletion checks that the folder is the recorded one, then deletes it by
+    name. A process of the same user that can write into the review store
+    could swap the folder between the check and the deletion; the check guards
+    against a stale record, not against such a process, which can already
+    read the folder.
+  - A start that fails after its review was recorded closes the record. When
+    the settings store cannot be opened for that, the record stays open without
+    its folder, and one of the 32 open reviews is used until its host is
+    removed.
+  - A host's token replacement cancels the starts in flight but does not wait
+    for them: a start sends at most the request it is in before it sees the
+    cancel, with the token it loaded, to the host's own REST address.
 - **Drafts.** A draft the operator edited is `draft_operator_owned` for the
   model, which can neither replace nor delete it. A path the review's diffs do
   not name, a file with no stored diff, or a line outside the stored diff is
@@ -875,8 +888,9 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
      review journal events, **New Review**, the **Reviews** section, and the
      right-hand panel rules. Implemented (ADR-0144). The **Files** and
      **Context** tabs exist; the **Drafts** tab does not.
-   - **4b. The other adapters.** GitLab and self-managed GitLab, Azure DevOps
-     Services and Server, and Bitbucket Cloud and Data Center. Until 4b, a host
+   - **4b. The other adapters.** Four adapters for six host kinds: GitLab and
+     self-managed GitLab, Azure DevOps Services and Server, Bitbucket Cloud,
+     and Bitbucket Data Center. Until 4b, a host
      of those kinds can be recorded and a review of it is refused with
      `review_host_kind_unsupported` before anything is created.
 5. **Drafts and posting.** The **Drafts** tab, the posting adapters, and the

@@ -176,6 +176,14 @@ describe("the Review hosts page (ADR-0143)", () => {
     expect(root.querySelector("#new-review-host-name")).toBeNull();
   });
 
+  it("does not promise that removing a host always deletes its reviews' folders", async () => {
+    await start(() => overview([]));
+    const help = root.textContent ?? "";
+    expect(help).toContain("Removing a host closes its reviews.");
+    expect(help).toContain("a folder that is left is reported");
+    expect(help).not.toContain("deletes their folders");
+  });
+
   it("shows one card per host: kind, REST address, base URL, organization, and token state", async () => {
     await start(() =>
       overview([

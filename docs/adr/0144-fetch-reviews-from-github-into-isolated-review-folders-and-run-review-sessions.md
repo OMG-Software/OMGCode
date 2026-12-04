@@ -195,6 +195,11 @@ These are the decisions that a later reader would otherwise have to rediscover.
   versions are stored): the diff library cannot be cancelled, and its time was
   measured at over a minute for 1 MiB of lines drawn from a few values in a
   debug build.
+- **`pr/` keeps room for the file list.** The versions and diffs stop 1 MiB
+  short of the 128 MiB limit, because `pr/files.txt` is written after them.
+- **A cancel is looked at again before the review is recorded.** The settings
+  store may have been waited for, and a start the operator cancelled in that
+  wait is not recorded.
 - **The settings-change flag is not held across a dialog that needs it only
   later.** **Remove review…** takes it after the confirmation, for the closing
   record, so a start that has downloaded a review and needs the flag is not

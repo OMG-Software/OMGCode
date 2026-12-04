@@ -499,6 +499,14 @@ Changes are recorded here before a release version is assigned.
       comparison took 1.2 to 3.3 seconds at 40,000 lines and over a minute on 1 MiB
       of lines drawn from a few values, and cannot be cancelled. Release timings
       were not measured.
+    - `pr/` keeps 1 MiB free of its 128 MiB for `pr/files.txt`, which is written
+      after the versions; a start looks at a cancel once more before it records
+      the review; a rate-limit reset time from a host cannot overflow the wait;
+      the host help text no longer says that removing a host always deletes the
+      folders; and the contract says that the PR context is recorded when the
+      review starts and that four adapters (for six kinds) remain.
+    - A test pins that a rename, a delete, and an edit of a fetched file in
+      `pr/` are refused (the source of a rename was already checked).
     - The trusted CLI's `review-host remove` closes the host's reviews but
       deletes no folder, because it cannot see a turn in the desktop application;
       every review is reported as `review_removal_incomplete` and removing it in

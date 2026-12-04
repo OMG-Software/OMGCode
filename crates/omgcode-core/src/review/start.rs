@@ -293,6 +293,9 @@ fn fetch_and_record<E: From<ReviewError>>(
         .review_skill_binding(request.skill)
         .map_err(|error| ReviewError::Refused(error.code(), "the review skill cannot be bound"))
         .map_err(fail)?;
+    // The store may have been waited for: a cancel that came meanwhile stops
+    // the start before anything is recorded.
+    cancelled(cancel).map_err(fail)?;
     store
         .create_review_workspace(plan.id, plan.host_id)
         .map_err(control_refusal)
