@@ -3,6 +3,7 @@
 //! what is left behind on a failure, and that the token goes nowhere it should
 //! not. On Linux these need an unlocked Secret Service default collection.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -397,15 +398,40 @@ fn a_cancel_after_the_review_is_recorded_is_too_late_and_the_start_finishes() {
     assert_eq!(journals(&fixture.data.join("sessions")).len(), 1);
 }
 
+/// Every file under `folder` with its length, or `None` when it is not there.
+fn folder_contents(folder: &Path) -> Option<Vec<(PathBuf, u64)>> {
+    fn walk(directory: &Path, found: &mut Vec<(PathBuf, u64)>) {
+        for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else {
+                let length = entry.metadata().map_or(0, |metadata| metadata.len());
+                found.push((path, length));
+            }
+        }
+    }
+    if !folder.is_dir() {
+        return None;
+    }
+    let mut found = Vec::new();
+    walk(folder, &mut found);
+    found.sort();
+    Some(found)
+}
+
 #[test]
-fn a_removal_that_deletes_the_folder_after_the_record_meets_no_writer() {
+fn a_start_writes_nothing_into_the_review_folder_once_the_review_is_recorded() {
     // The files are written before the review is recorded; after that the
     // start only creates the session. A removal that closes the review and
-    // deletes its folder while the session is prepared meets no writer, and
-    // nothing brings the folder back.
+    // deletes its folder while the session is prepared therefore meets no
+    // writer: a folder that went stays gone, and one that could not be deleted
+    // (on Windows the start's own handle keeps it open) is left as the removal
+    // found it.
     let fixture = github_fixture();
     let data = fixture.data.clone();
     let reviews = root(&fixture);
+    let left = RefCell::new(None);
     let started = start(&fixture, ADDRESS, &CancelToken::new(), |_| {
         let folder = fs::read_dir(&reviews)
             .expect("root")
@@ -425,11 +451,15 @@ fn a_removal_that_deletes_the_folder_after_the_record_meets_no_writer() {
                 ReviewCloseReason::Removed,
             )
             .expect("closed");
-        assert!(delete_folder(&folder));
+        let _deleted = delete_folder(&folder);
+        let contents = folder_contents(&folder);
+        *left.borrow_mut() = Some((folder, contents));
         Ok(())
     })
     .expect("the start finishes");
-    assert!(!root(&fixture).join(started.review_id.to_string()).exists());
+    let (folder, left_by_the_removal) = left.into_inner().expect("the session was prepared");
+    assert_eq!(folder, root(&fixture).join(started.review_id.to_string()));
+    assert_eq!(folder_contents(&folder), left_by_the_removal);
     assert_eq!(
         review_of(&fixture, started.review_id),
         Some((false, Some(ReviewCloseReason::Removed)))

@@ -878,7 +878,10 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
     its folder in between therefore meets no writer, and the removal does not
     join the start. The start then fails with `review_session_failed` because
     its folder is gone, or it creates a session for a closed review, and
-    removing that review records what is missing.
+    removing that review records what is missing. On Windows the start's own
+    handle keeps the folder from being deleted until the start ends, so the
+    removal reports `review_removal_incomplete` for that review and a retry
+    deletes it.
 - **Drafts.** A draft the operator edited is `draft_operator_owned` for the
   model, which can neither replace nor delete it. A path the review's diffs do
   not name, a file with no stored diff, or a line outside the stored diff is
