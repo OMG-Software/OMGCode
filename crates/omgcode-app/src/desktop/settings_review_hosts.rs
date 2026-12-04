@@ -22,7 +22,9 @@
 //! the change is applied with the revision the operator confirmed, so a change
 //! made meanwhile is refused as `stale_revision`.
 
-use omgcode_core::control::{ControlError, CredentialStore, NewReviewHost, Secret};
+use omgcode_core::control::{
+    ControlError, CredentialStore, NewReviewHost, ReviewHostCredentialError, Secret,
+};
 use omgcode_core::review_host::{
     MAX_BASE_URL_BYTES, MAX_ORGANIZATION_BYTES, ReviewHostEndpoint, validate_review_token,
 };
@@ -30,6 +32,7 @@ use omgcode_core::turn::display_safe_line;
 
 use super::DesktopService;
 use super::error::DesktopError;
+use super::reviews::DesktopTurns;
 use super::settings::overview_of;
 use super::settings_changes::{
     ChangeGuard, Confirmation, MAX_NAME_INPUT_BYTES, SettingsPrompt, check_revision, confirm,
@@ -37,7 +40,7 @@ use super::settings_changes::{
 use super::wire::{
     ReviewHostAddRequest, ReviewHostRemoveRequest, ReviewHostTokenRequest, SettingsOverview,
 };
-use crate::review_host::remove_review_host;
+use crate::review_host::remove_review_host_with;
 
 /// Longest typed organization examined, in bytes. Core refuses a longer one
 /// with its own reason; this bound only stops a larger text being copied.
@@ -207,17 +210,36 @@ impl DesktopService {
         let _guard = ChangeGuard::take(&self.inner.settings_change)?;
         let credentials = CredentialStore::open(&self.inner.data_root)
             .map_err(|error| DesktopError::from_credential(&error))?;
-        self.apply_checked(|store| {
+        // A start in flight holds the token being replaced, so it ends, but only
+        // once the new binding is recorded, or may be (a journal write whose
+        // outcome is uncertain). A request that core refuses (a host that is
+        // gone, a revision that has passed, a store that cannot be used) ends no
+        // start, whichever of those happens while this call waits for the store.
+        let recorded = std::cell::Cell::new(false);
+        let outcome = self.apply_checked(|store| {
             match store.set_review_host_token(&credentials, &name, &secret, revision) {
-                Ok(set) => match set.orphan {
-                    None => Ok(()),
-                    // The host now names the new token, so only this
-                    // identifier finds the old one.
-                    Some(orphan) => Err(DesktopError::replaced_token_orphaned(&orphan.id)),
-                },
-                Err(error) => Err(DesktopError::from_review_host_credential(&error)),
+                Ok(set) => {
+                    recorded.set(true);
+                    match set.orphan {
+                        None => Ok(()),
+                        // The host now names the new token, so only this
+                        // identifier finds the old one.
+                        Some(orphan) => Err(DesktopError::replaced_token_orphaned(&orphan.id)),
+                    }
+                }
+                Err(error) => {
+                    recorded.set(matches!(
+                        error,
+                        ReviewHostCredentialError::BindingUncertain { .. }
+                    ));
+                    Err(DesktopError::from_review_host_credential(&error))
+                }
             }
-        })
+        });
+        if recorded.get() {
+            self.inner.cancel_review_starts();
+        }
+        outcome
     }
 
     /// `settings` only. Remove a recorded review host and delete its token, as
@@ -234,7 +256,9 @@ impl DesktopService {
     /// `control` for an unknown host; `cancelled`; `stale_revision`;
     /// `credential_unavailable` or `credential_locked` (the native store is
     /// checked before anything is removed); `credential_orphaned` (the host is
-    /// removed but its native item was not deleted); `settings_change_running`;
+    /// removed but its native item was not deleted); `review_removal_incomplete`
+    /// (the host is removed and its reviews are closed, but a review's folder
+    /// was not deleted; removing the review retries); `settings_change_running`;
     /// `busy`.
     pub fn settings_remove_review_host(
         &self,
@@ -254,12 +278,30 @@ impl DesktopService {
             removal_confirmation(&name, &status.endpoint().describe(), closed)
         };
         confirm(prompt, &confirmation)?;
-        // The shared removal opens the native store before it records anything
-        // and checks the revision again under the journal's lock.
-        let removal = remove_review_host(&self.inner.data_root, &name, revision)
-            .map_err(|error| DesktopError::from_review_host_credential(&error))?;
-        if let Some(orphan) = removal.orphan {
+        // A start in flight holds this host's token in memory. The shared
+        // removal ends it (`DesktopTurns::host_unbound`) as soon as the record
+        // is written, before the turns of the reviews it closes are stopped and
+        // before the token is deleted. It opens the native store before it
+        // records anything and checks the host and the revision again under the
+        // journal's lock, so a removal that the dialog outlived is refused
+        // first and ends no start.
+        // The reviews the removal closes lose their running turns before their
+        // folders and the host's token go, as for a review that is removed.
+        let removal = remove_review_host_with(
+            &self.inner.data_root,
+            &name,
+            revision,
+            &DesktopTurns(&self.inner),
+        )
+        .map_err(|error| DesktopError::from_review_host_credential(&error))?;
+        if let Some(orphan) = &removal.orphan {
             return Err(DesktopError::removed_token_orphaned(&orphan.id));
+        }
+        // The host is gone either way. A closed review whose folder stayed is
+        // retried from its own session, so say how many are waiting.
+        let left = removal.incomplete().len();
+        if left > 0 {
+            return Err(DesktopError::review_folders_left(left));
         }
         let store = self.inner.open_or_create_control()?;
         Ok(overview_of(&self.inner, store))

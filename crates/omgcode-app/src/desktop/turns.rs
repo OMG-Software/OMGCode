@@ -61,6 +61,12 @@ pub struct ShutdownReport {
     /// that failed after it had begun, whose end could not be confirmed. It is
     /// the operating system that did not end them (ADR-0124).
     pub shells_still_running: usize,
+    /// Pull request review starts still running when the grace period ended.
+    /// Shutdown cancels each one before it cancels turns, and a start in a
+    /// step that cannot be interrupted, such as writing the review's session,
+    /// can outlast the grace period. Its review is closed and its folder
+    /// deleted when it ends, or left for the next start's sweep (ADR-0144).
+    pub review_starts_still_running: usize,
 }
 
 /// Where one session's turn stands.
@@ -250,7 +256,7 @@ impl TurnTable {
     }
 
     /// End a running slot with `result`.
-    fn finish(&mut self, session_id: Uuid, result: Result<ChatOutcome, DesktopError>) {
+    pub(super) fn finish(&mut self, session_id: Uuid, result: Result<ChatOutcome, DesktopError>) {
         let order = self.next_order;
         if let Some(slot) = self.slots.get_mut(&session_id)
             && matches!(slot.state, SlotState::Running { .. })
@@ -336,6 +342,7 @@ impl Inner {
                 finished: 0,
                 still_running: 0,
                 shells_still_running: 0,
+                review_starts_still_running: 0,
             };
         };
         let mut remaining = in_flight;
@@ -356,6 +363,7 @@ impl Inner {
             finished: in_flight.saturating_sub(remaining),
             still_running: remaining,
             shells_still_running: 0,
+            review_starts_still_running: 0,
         }
     }
 

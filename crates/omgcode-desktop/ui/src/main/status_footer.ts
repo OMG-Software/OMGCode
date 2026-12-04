@@ -15,7 +15,10 @@ export interface StatusFooterDeps {
 
 export interface StatusFooter {
   element: HTMLElement;
-  /** Shows the session's workspace folder and reads its Git branch. */
+  /**
+   * Shows the session's workspace folder and reads its Git branch. A review session shows `folder`
+   * as given and reads no branch.
+   */
   showSession(session: SessionSummary, folder: string): void;
   /** Shows how many approvals wait; the segment is hidden at zero. */
   setPending(count: number): void;
@@ -117,9 +120,16 @@ export function createStatusFooter(deps: StatusFooterDeps): StatusFooter {
   const footer: StatusFooter = {
     element,
     showSession(session, folder) {
+      replaceChildren(registration);
+      if (session.review !== null) {
+        // A review session has no registered workspace and no Git branch to read (ADR-0144).
+        sessionId = null;
+        replaceChildren(workspace, neutralise(folder));
+        void readBranch();
+        return;
+      }
       sessionId = session.session_id;
       replaceChildren(workspace, neutralise(`Workspace: ${folder}`));
-      replaceChildren(registration);
       void readBranch();
     },
     setPending(count) {

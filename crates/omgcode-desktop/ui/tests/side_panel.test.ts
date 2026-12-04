@@ -172,3 +172,60 @@ describe("tab visibility", () => {
     expect(files).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("the tabs a session offers", () => {
+  function railButtons(): HTMLButtonElement[] {
+    return Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".terminal-rail button[aria-label^='Show ']"),
+    );
+  }
+
+  it("hides the tabs left out, with their rail icons, and shows them again", () => {
+    const { panel } = build([tab("terminal"), tab("files"), tab("context"), tab("pr")]);
+    panel.setCollapsed(false);
+    panel.setAvailable(["files", "context", "pr"]);
+    expect(tabButton("terminal").hidden).toBe(true);
+    expect(tabButton("files").hidden).toBe(false);
+    expect(railButtons().filter((button) => button.hidden)).toHaveLength(1);
+    expect(
+      railButtons()
+        .find((button) => button.hidden)
+        ?.getAttribute("aria-label"),
+    ).toBe("Show terminal panel");
+    panel.setAvailable(null);
+    expect(tabButton("terminal").hidden).toBe(false);
+    expect(railButtons().every((button) => !button.hidden)).toBe(true);
+  });
+
+  it("moves off a tab that is left out, to the first one offered, and shows its pane only", () => {
+    const visible = vi.fn();
+    const { panel } = build([tab("terminal", visible), tab("files"), tab("pr")]);
+    panel.setCollapsed(false);
+    expect(visible).toHaveBeenLastCalledWith(true);
+    panel.setAvailable(["files", "pr"]);
+    expect(tabButton("files").getAttribute("aria-selected")).toBe("true");
+    expect(pane("files").hidden).toBe(false);
+    expect(pane("terminal").hidden).toBe(true);
+    expect(visible).toHaveBeenLastCalledWith(false);
+  });
+
+  it("keeps the selected tab when it is still offered, and ignores an empty or unknown list", () => {
+    const { panel } = build([tab("terminal"), tab("files"), tab("pr")]);
+    panel.setCollapsed(false);
+    panel.select("files");
+    panel.setAvailable(["files", "pr"]);
+    expect(tabButton("files").getAttribute("aria-selected")).toBe("true");
+    panel.setAvailable([]);
+    panel.setAvailable(["nothing"]);
+    expect(tabButton("terminal").hidden).toBe(true);
+    expect(tabButton("pr").hidden).toBe(false);
+  });
+
+  it("does not show a hidden tab's pane when it is selected by its icon", () => {
+    const { panel } = build([tab("terminal"), tab("files"), tab("pr")]);
+    panel.setAvailable(["files", "pr"]);
+    panel.setCollapsed(false);
+    expect(pane("terminal").hidden).toBe(true);
+    expect(pane("files").hidden).toBe(false);
+  });
+});

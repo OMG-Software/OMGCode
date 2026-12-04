@@ -26,9 +26,7 @@ and one module writes the frontend's only style, a listed size property
 A run of tool requests, results, and outputs is one narrower, darker card, closed until the
 operator opens it, with a closed card inside for each call, and a tool-enabled
 turn's timeout defaults to 1800 seconds and its calls to 1000
-([ADR-0129](docs/adr/0129-raise-the-chat-budget-defaults-and-start-new-workspaces-with-model-tools-on.md),
-[ADR-0112](docs/adr/0112-group-tool-calls-in-a-closed-card-and-default-the-turn-timeout-to-300-seconds.md),
-[ADR-0116](docs/adr/0116-put-each-tool-call-and-its-output-in-its-own-card-inside-the-tool-card.md)).
+(ADR-0129, ADR-0112, ADR-0116).
 Session rows are one line with the time since the last update. The right-hand
 panel's tabs: a Terminal that runs the operator's own shell in the session's
 workspace folder, PowerShell on Windows and `$SHELL`, `bash`, or `sh` on Linux,
@@ -54,8 +52,7 @@ A reply is labelled with the model from its turn's request manifest and can be
 copied as Markdown, as plain text, or as a PNG repainted on a canvas, through
 the clipboard only, with icon buttons named in their tooltips
 ([ADR-0068](docs/adr/0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md)).
-Your prompt and each tool call card have the same three buttons
-([ADR-0117](docs/adr/0117-copy-a-prompt-or-a-tool-call-as-markdown-text-or-an-image.md)).
+Your prompt and each tool call card have the same three buttons (ADR-0117).
 Chat offers the session's model read and list tools; when the workspace
 also enables `read` and `write`, six file-write tools (exact edit, multi-edit,
 create, rename, delete, and directory creation); and, when it also enables `execute`, `read`, and
@@ -126,9 +123,14 @@ model addressed a granted folder, and no native dialog was observed
 ([ADR-0118](docs/adr/0118-grant-a-workspace-access-to-folders-outside-it.md)).
 No other model network tool and no MCP tool exists. The operator can record
 review hosts, each with one token in protected OS storage, through the trusted
-CLI `review-host` commands or the `settings` window. This only records
-configuration: no fetch adapter, review folder, or review session exists and
-nothing contacts a host (ADR-0143, [reviews](docs/reviews.md)). A read-only
+CLI `review-host` commands or the `settings` window (ADR-0143). **New Review**
+has core, never the model, fetch one GitHub or GitHub Enterprise Server PR into
+an isolated review folder and opens a review session: read and list tools,
+file writes under `scratch/` only, `review_fetch_file`, and
+`review_draft_comment`, with no command, web, Git, or `AGENTS.md`, and nothing
+runs once the review is closed. The other adapters, a drafts view, and posting
+do not exist, and no real host was contacted
+([reviews](docs/reviews.md), ADR-0144). A read-only
 `workspace_git_read` tool (`status`, `diff`, `log`, `show`, `branches`) runs in
 the hidden `omgcode git-worker`, never in the desktop process, in the
 workspace sandbox: no network, tree limits, a 30-second deadline, and the

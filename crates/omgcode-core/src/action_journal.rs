@@ -135,6 +135,11 @@ pub enum ActionTool {
     /// One `workspace_git_write` call (ADR-0134). Its target names the
     /// operation, and for a branch change `:` and the branch name.
     GitWrite,
+    /// One `review_fetch_file` call. Its target is the head-tree path.
+    ReviewFetch,
+    /// One `review_draft_comment` call. Its target is the operation: `add`,
+    /// `replace`, or `delete`.
+    ReviewDraft,
     /// The model named a tool this runtime does not have (ADR-0099). The
     /// name is hostile text and is not stored; the record holds no target.
     Unrecognized,
@@ -1402,6 +1407,13 @@ fn validate_target(tool: ActionTool, target: &str) -> Result<(), ActionJournalEr
     }
     if tool == ActionTool::GitWrite {
         return validate_git_write_target(target);
+    }
+    if tool == ActionTool::ReviewDraft {
+        return if matches!(target, "add" | "replace" | "delete") {
+            Ok(())
+        } else {
+            invalid("a review draft target must be add, replace, or delete")
+        };
     }
     if target.is_empty() {
         return if tool == ActionTool::ListDirectory {

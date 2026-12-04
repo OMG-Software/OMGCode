@@ -110,6 +110,7 @@ fn dispatch(scene: &Scene, skills: &[SkillPrompt]) -> ToolExecution {
         fetcher: &HttpsFetcher::new(),
         git_worker: None,
         web_content: &Cell::new(false),
+        journal: None,
     }
     .dispatch(&call, 64 * 1024)
 }

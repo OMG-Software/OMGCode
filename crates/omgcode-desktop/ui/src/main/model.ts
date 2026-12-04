@@ -9,11 +9,19 @@ export const SEARCH_LIMIT = 50;
 
 export type LoadFailure = "busy" | "invalid" | null;
 
+/** Shown in place of the message box when the open session's review is closed (ADR-0144). */
+export const REVIEW_CLOSED_NOTE = "This review is closed.";
+
 export interface ComposerState {
   visible: boolean;
   enabled: boolean;
   /** Why the composer is disabled, shown as text. */
   reason: string | null;
+  /**
+   * `false` when the open session has no workspace to configure, as a review session. Left out, the
+   * Workspace settings button is offered.
+   */
+  workspaceSettings?: boolean;
 }
 
 /** Decides whether the composer is shown and usable for the open session. */
@@ -22,11 +30,26 @@ export function composerState(
   chatActive: boolean,
   failure: LoadFailure = null,
 ): ComposerState {
+  const state = turnState(summary, chatActive, failure);
+  // A review session has a fixed workspace, which the settings window refuses to show.
+  return summary !== null && summary.review !== null
+    ? { ...state, workspaceSettings: false }
+    : state;
+}
+
+function turnState(
+  summary: SessionSummary | null,
+  chatActive: boolean,
+  failure: LoadFailure,
+): ComposerState {
   if (summary === null || failure !== null || summary.archived) {
     return { visible: false, enabled: false, reason: null };
   }
   if (summary.status === "busy" || summary.status === "invalid") {
     return { visible: false, enabled: false, reason: null };
+  }
+  if (summary.review === "closed") {
+    return { visible: true, enabled: false, reason: REVIEW_CLOSED_NOTE };
   }
   if (chatActive || summary.status === "running") {
     return { visible: true, enabled: false, reason: "A turn is running." };

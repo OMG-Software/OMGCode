@@ -87,6 +87,26 @@ pub fn select(data_root: &Path, journal: &SessionJournal) -> Result<ToolMode, Ap
             reason: "settings_absent",
         });
     };
+    // A review session names its review workspace, whose preferences are
+    // fixed and which has no granted folder. A closed review offers no tool.
+    if let Some(review) = control.review_workspace_for(journal.snapshot().workspace_id) {
+        let (workspace_id, open) = (review.id(), review.is_active());
+        drop(control);
+        if !open {
+            return Ok(ToolMode::Disabled {
+                reason: "review_closed",
+            });
+        }
+        if journal.schema_version() < 2 {
+            return Ok(ToolMode::Disabled {
+                reason: "session_schema_v1",
+            });
+        }
+        return Ok(ToolMode::Enabled {
+            workspace_id,
+            folder_schema_bytes: 0,
+        });
+    }
     // The journal's UUID only selects a registration; the ID used afterwards
     // and its preference come from current settings.
     let (workspace_id, enabled, folder_schema_bytes) =
@@ -161,10 +181,12 @@ pub fn tool_replay_allowed_for(
     else {
         return Ok(false);
     };
-    let Some(workspace) = control.registered_workspace(workspace) else {
+    // The same rule for a review as for a registered workspace: its open
+    // record's fixed preferences decide, and a closed review replays nothing.
+    let Some(workspace_id) = control.session_scope_id(workspace) else {
         return Ok(false);
     };
-    Ok(replay_authorized(&control, workspace.id(), saved_folders))
+    Ok(replay_authorized(&control, workspace_id, saved_folders))
 }
 
 #[cfg(test)]
@@ -253,6 +275,32 @@ mod tests {
             .collect();
         let bytes = serde_json::to_vec(&wire).expect("serialize tool definitions");
         println!("advertised tool definitions: {} bytes", bytes.len());
+        assert!(
+            bytes.len() <= TOOL_SCHEMA_ESTIMATE_BYTES,
+            "{} bytes exceed the {TOOL_SCHEMA_ESTIMATE_BYTES}-byte estimate",
+            bytes.len()
+        );
+    }
+
+    /// A review session offers its own ten tools, which the same estimate
+    /// must cover (ADR-0144).
+    #[test]
+    fn the_schema_estimate_covers_a_review_sessions_tools() {
+        let mut definitions = tool_definitions();
+        definitions.push(edit_tool_definition());
+        definitions.push(multi_edit_tool_definition());
+        definitions.push(create_tool_definition());
+        definitions.push(rename_tool_definition());
+        definitions.push(delete_tool_definition());
+        definitions.push(create_directory_tool_definition());
+        definitions.push(omgcode_core::turn::review_fetch_tool_definition());
+        definitions.push(omgcode_core::turn::review_draft_tool_definition());
+        assert_eq!(definitions.len(), 10);
+        let wire: Vec<Value> = definitions
+            .iter()
+            .map(|definition| json!({"type": "function", "function": definition}))
+            .collect();
+        let bytes = serde_json::to_vec(&wire).expect("serialize tool definitions");
         assert!(
             bytes.len() <= TOOL_SCHEMA_ESTIMATE_BYTES,
             "{} bytes exceed the {TOOL_SCHEMA_ESTIMATE_BYTES}-byte estimate",

@@ -480,8 +480,9 @@ crate.
 
 ## Pull request reviews
 
-Review hosts are implemented (ADR-0143); review folders, sessions, adapters,
-and posting are planned. These rules bind the changes that implement the
+Review hosts (ADR-0143), review folders, review sessions, and the GitHub
+adapter (ADR-0144) are implemented; the other adapters and posting are
+planned. These rules bind the changes that implement the
 [pull request reviews](reviews.md) contract.
 
 - Treat everything a review host returns as untrusted: titles, descriptions,
@@ -504,7 +505,11 @@ and posting are planned. These rules bind the changes that implement the
   addresses for every host, and pin the connection to the checked addresses.
 - Store fetched files only through the file broker's anchored exclusive
   create. Refuse a path that is not portable, names `.git` or `.OMGCode`, or
-  collides with a stored path when case is ignored.
+  collides with a stored path when case is ignored. Ignore case the way a
+  volume does, by a per-character simple uppercase and then lowercase fold,
+  for the reserved names too, and treat a volume's own refusal of a name that
+  differs only in a way the check cannot see (an existing entry, a file where
+  a directory is needed) as the same collision, not as a failure of the fetch.
 - Keep each review folder apart from operator workspaces. Never register it
   as an ordinary workspace or record a container grant on it. Refuse to
   register a workspace or grant a folder that contains a review folder or
@@ -517,9 +522,50 @@ and posting are planned. These rules bind the changes that implement the
   Removing or replacing the host closes the review: refuse new work, stop and
   join its turns, then delete its downloaded files. Report a deletion that
   cannot be completed as `review_removal_incomplete`, never as success, and
-  keep the review closed until a retry deletes them. Check that the review is
+  keep the review closed until a retry deletes them. Report that for every
+  review a host's removal closes, and ask every review start in flight to stop
+  as soon as a host's removal or its token's replacement is recorded (never for
+  a change that was refused), because a start holds the token in memory. The
+  request is cooperative and recalls nothing: a start sends at most the request
+  it is in, with the token it loaded, and the contract says so. Never describe
+  it as ending the start or revoking the token, which stays valid at the host
+  until the operator revokes it there. Judge the turns of each closing review on
+  their own, so one that does not end leaves only its own folder.
+  Check that the review is
   open at every tool dispatch, under the lock that closes it, so a running
   turn cannot make another call after the close.
+- Parse every path a host names with the portable relative-path parser before
+  it reaches the file layer, and send a host's text to the model only as a
+  file in the review folder or as the labelled PR context message. Escape
+  control and bidirectional characters in any host text that core prints into
+  a message, a log, or an error. Give an error a fixed text, never the host's.
+- Start a review so that every step can be undone: write the review record
+  only after the fetch succeeded, delete the folder and ledger on a failure or
+  a cancel, and never delete a folder that the record does not name at the
+  place it names. A start that holds the settings lock does no network work.
+- Count a review's on-demand fetches in a ledger that a damaged file refuses
+  rather than resets, and count every retry against the request budget. Let one
+  call at a time change a ledger, with an exclusive lock that refuses a second
+  call instead of waiting, so concurrent calls cannot overrun a budget. Count a
+  file that was stored before a failed ledger save only when its bytes are the
+  bytes the host sends, and never replace a stored file.
+- Fence host text that core prints into the PR context message: mark every line
+  of a description so that no line of it can pass for a field, its own end, or a
+  file of the list, and size every file that the fetch writes (the manifest, the
+  file list) while its records are built, so that a limit is met by ending the
+  list as partial and never by failing after the downloads.
+- Keep the characters that the review text shows as escapes and the characters
+  that the path parser refuses the same set, with one shared predicate and a
+  test over every code point, so the path the context shows is the path a draft
+  names.
+- Do not let a caller that cannot see the desktop's turns delete a review
+  folder. The trusted CLI closes reviews and reports `review_removal_incomplete`;
+  the desktop, which stops its own turns first, deletes. Bound any comparison of
+  host files that cannot be cancelled by a size limit.
+- Give a review's tool only the actions its contract lists. A review session
+  offers no command, web fetch, Git, or host-services tool, and the file layer
+  refuses a write outside `scratch/` even when the model names a path that
+  only looks inside it.
 - Post only recorded drafts, after the operator's own action and a native
   confirmation, against the head commit that was reviewed, checked again
   after the confirmation. Never use a host call that can publish anything but

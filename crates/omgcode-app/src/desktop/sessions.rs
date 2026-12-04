@@ -2,7 +2,9 @@
 
 use std::fmt::Write as _;
 
-use omgcode_core::session::{NativePath, SessionInspection, SessionJournal, TranscriptEntryKind};
+use omgcode_core::session::{
+    NativePath, ReviewEntry, SessionInspection, SessionJournal, TranscriptEntryKind,
+};
 use omgcode_core::session_index::SnippetPart as IndexSnippetPart;
 use omgcode_core::session_index::{
     ArchiveView, IndexedSession, SearchRole, SessionQuery, SessionSort,
@@ -39,11 +41,13 @@ impl DesktopService {
     /// The index is refreshed first, within a time bound. Groups appear in the
     /// order their first session appears in the sorted listing, and sessions
     /// keep the listing order. At most 5000 sessions are listed;
-    /// `indexed_sessions` counts the whole view.
+    /// `indexed_sessions` counts the whole view. A session of a review
+    /// workspace, open or closed, is in `reviews` and in no group (ADR-0144).
     ///
     /// # Errors
     ///
-    /// `busy` when the index is held elsewhere, `internal` otherwise.
+    /// `busy` when the index or, with reviews listed, the settings store is
+    /// held elsewhere, `internal` otherwise.
     pub fn session_tree(&self, request: TreeRequest) -> Result<SessionTree, DesktopError> {
         let inner = &self.inner;
         let running = inner.running_sessions()?;
@@ -66,12 +70,23 @@ impl DesktopService {
             Ok((listing, state.skipped_entries))
         })?;
 
+        let marks = inner.review_marks(
+            listing
+                .sessions
+                .iter()
+                .any(|session| session.review_skill.is_some()),
+        )?;
         let mut groups: Vec<WorkspaceGroup> = Vec::new();
+        let mut reviews: Vec<SessionSummary> = Vec::new();
         let mut positions: std::collections::HashMap<String, usize> =
             std::collections::HashMap::new();
         for session in &listing.sessions {
+            let summary = summary_of(session, &running, &marks);
+            if summary.review.is_some() {
+                reviews.push(summary);
+                continue;
+            }
             let key = group_key(session.workspace.as_ref());
-            let summary = summary_of(session, &running);
             if let Some(index) = positions.get(&key).copied()
                 && let Some(group) = groups.get_mut(index)
             {
@@ -87,6 +102,7 @@ impl DesktopService {
         }
         Ok(SessionTree {
             groups,
+            reviews,
             indexed_sessions: listing.total,
             skipped_entries,
         })
@@ -114,11 +130,17 @@ impl DesktopService {
                 .search(&request.query, archive_view(request.view), limit)
                 .map_err(|error| DesktopError::from_index(&error))
         })?;
+        let marks = inner.review_marks(
+            listing
+                .hits
+                .iter()
+                .any(|hit| hit.session.review_skill.is_some()),
+        )?;
         let hits = listing
             .hits
             .iter()
             .map(|hit| SearchHit {
-                session: summary_of(&hit.session, &running),
+                session: summary_of(&hit.session, &running, &marks),
                 folder_display: folder_of(&hit.session),
                 seq: hit.seq,
                 role: match hit.role {
@@ -191,8 +213,9 @@ impl DesktopService {
         } else {
             None
         };
+        let marks = inner.review_marks(inspection.review_skill.is_some())?;
         Ok(TranscriptPage {
-            session: summary_of_inspection(&inspection),
+            session: summary_of_inspection(&inspection, &marks),
             folder_display: folder_of_path(&inspection.workspace),
             entries,
             next_after_seq,
@@ -282,7 +305,8 @@ pub(super) fn refreshed_summary(
                 .map_err(|error| DesktopError::from_index(&error))
         })?
         .ok_or_else(|| DesktopError::not_found("session"))?;
-    Ok(summary_of(&session, &running))
+    let marks = inner.review_marks(session.review_skill.is_some())?;
+    Ok(summary_of(&session, &running, &marks))
 }
 
 const fn archive_view(view: TreeView) -> ArchiveView {
@@ -396,6 +420,9 @@ fn entry_kind(kind: &TranscriptEntryKind) -> EntryKind {
             compacted_messages: record.compacted_messages,
             model: record.model.clone(),
         },
+        TranscriptEntryKind::Review { event } => EntryKind::Review {
+            event: event.clone(),
+        },
         TranscriptEntryKind::SessionArchived => EntryKind::SessionArchived,
         TranscriptEntryKind::SessionRestored => EntryKind::SessionRestored,
     }
@@ -409,6 +436,13 @@ fn entry_text_bytes(kind: &EntryKind) -> usize {
             arguments, tool, ..
         } => arguments.len().saturating_add(tool.len()),
         EntryKind::ContextCompacted { summary, .. } => summary.len(),
+        EntryKind::Review { event } => match event {
+            ReviewEntry::Context { text, .. } => text.len(),
+            ReviewEntry::DraftSet { draft } => draft.body.len(),
+            ReviewEntry::Started { .. }
+            | ReviewEntry::DraftDeleted { .. }
+            | ReviewEntry::Closed { .. } => 0,
+        },
         EntryKind::RequestManifest { tools, .. } => tools
             .iter()
             .fold(0_usize, |total, tool| total.saturating_add(tool.len())),

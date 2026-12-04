@@ -7,20 +7,27 @@ operator posts.
 [ADR-0141](adr/0141-review-pull-requests-from-registered-hosts-in-an-isolated-review-folder.md)
 records the decision and the rejected alternatives.
 
-**Increments 2 and 3 are implemented.** Review skills
+**Increments 2, 3, and 4a are implemented.** Review skills
 ([ADR-0142](adr/0142-record-a-skills-purpose-and-bind-one-review-skill-to-a-session.md))
 are the skill `purpose`, the **Review skills** settings page, and the
 per-session skill binding in core. Review hosts
 ([ADR-0143](adr/0143-record-review-hosts-with-a-token-each-and-an-https-client-for-their-rest-origin.md))
 are the host records, their tokens, the network policy and its HTTPS client,
-the `review-host` commands, and the **Review hosts** settings page. No fetch
-or posting adapter, review folder, or review session exists yet, so nothing
-sends a request to a recorded host, and no host has been shown to work. The
-rest of this document is the contract for the remaining
-increments listed under [Delivery](#delivery). Each increment updates this
-document, the owning guides, and the changelog, and records an ADR for the
-choices this contract leaves open. The term *pull request* (PR) also covers a
-GitLab merge request.
+the `review-host` commands, and the **Review hosts** settings page. Increment
+4a
+([ADR-0144](adr/0144-fetch-reviews-from-github-into-isolated-review-folders-and-run-review-sessions.md))
+is the review folder, the review workspace, the two review tools, closing, the
+GitHub and GitHub Enterprise Server fetch adapter, **New Review**, and the
+**Reviews** section; [Increment 4a as implemented](#increment-4a-as-implemented)
+lists where it differs from this contract. The other four fetch adapters
+(GitLab, Azure DevOps, Bitbucket Cloud, and Bitbucket Data Center), the
+**Drafts** tab, and posting do not exist yet, so only a GitHub or GitHub
+Enterprise Server host is ever contacted, only to read, and no host has been
+shown to work: the GitHub adapter has run against loopback fixtures only. The
+rest of this document is the contract for the remaining increments listed
+under [Delivery](#delivery). Each increment updates this document, the owning
+guides, and the changelog, and records an ADR for the choices this contract
+leaves open. The term *pull request* (PR) also covers a GitLab merge request.
 
 ## Summary
 
@@ -103,11 +110,18 @@ A token that can read but not post still reviews; **Post** then fails with
   [--base-url <url>] [--organization <organization>] --revision <n>` reads the
   token from standard input. `review-host list` prints the hosts without
   tokens. `review-host remove <name> --revision <n>` removes the record and
-  its token. `review-host set-token <name> --revision <n>` replaces a host's
+  its token and closes the host's reviews. It deletes no review folder: the
+  CLI cannot see a turn or a `review_fetch_file` call that the desktop
+  application runs in one of those reviews, so it reports every closed review
+  as `review_removal_incomplete`, and removing the review in the desktop
+  application, which first stops its own turns, deletes the folder and the
+  ledger. `review-host set-token <name> --revision <n>` replaces a host's
   token, read from standard input. The contract first omitted it, but without
   it an expiring token could only be replaced by removing the host and closing
   its reviews. It stores the new item, records the binding, and then deletes
-  the old item, as for a provider's key.
+  the old item, as for a provider's key. It closes no review: a review reads
+  the new token at its next call. The desktop's **Set token…** also asks the
+  review starts in flight to stop; the CLI cannot see them.
 - **`settings` window.** **Reviews → Review hosts** has **Add host…**. Rust
   shows a native confirmation that names the kind, the REST origin, and that
   the token will be sent there and PR files downloaded from there. **Remove…**
@@ -181,8 +195,9 @@ A token that can read but not post still reviews; **Post** then fails with
   `review_host_rate_limited`. The client (increment 3) keeps the four-request
   limit, enforces the redirect rule and the bounds above, and gives an adapter only
   the `Content-Type`, `Link`, `Retry-After`, and rate-limit headers it needs.
-  Pacing, retries, and `review_host_rate_limited` belong to the adapters in
-  increment 4.
+  Pacing, retries, and `review_host_rate_limited` belong to the adapters. The
+  GitHub adapter (increment 4a) fetches one request at a time, so it never
+  has more than one in flight; the other adapters are increment 4b.
 
 ## PR URL
 
@@ -210,7 +225,7 @@ adapter merges.
 
 Core fetches a review when the operator starts it, before the first turn. The
 dialog shows progress and can cancel. A fetch that fails or is cancelled
-removes its folder and creates no session.
+before the review is recorded removes its folder and creates no session.
 
 1. **PR metadata.** Title, description, author, state, the target repository,
    the source repository (a fork when it differs), and the head commit.
@@ -281,8 +296,13 @@ Each file version has one outcome:
 | `fetch_failed` | The host refused or failed; the code is recorded |
 
 **More than 1,000 changed files.** The review keeps the first 1,000 in the
-host's order and is marked partial. The manifest records the total when the
-host reports one. The session header, the **Drafts** tab, and the **Post**
+host's order and is marked partial. The list also ends, marked partial, when
+the records of the files fetched so far could no longer fit `review.json` or
+`pr/files.txt` within their 1 MiB limits, which a thousand changed files with
+256-byte paths and notes can reach: the fetch counts the largest record a file
+can have before it downloads the file, drops the notes of a link or submodule
+record that no longer fits, and stops before a file whose record would not fit
+even without them. The manifest records the total when the host reports one. The session header, the **Drafts** tab, and the **Post**
 confirmation say "Partial: N of M changed files". A host's own cap can make a
 review partial sooner (GitLab's default is 1,000 diff files).
 
@@ -326,10 +346,16 @@ privacy checks as checkpoint storage:
   is never granted to a sandbox, and nothing runs in it.
 - Repository paths are untrusted. A path is stored only when every component
   passes the file broker's portable-name rule, none is `.git`, `.OMGCode`, or
-  a Windows device name, and it does not collide, ignoring case, with a path
-  already stored for the same version. Otherwise its outcome is
-  `unportable_path`. Files are written through the broker's anchored exclusive
-  create, never by joining text onto a host path.
+  a Windows device name (`COM0` to `COM9` and `LPT0` to `LPT9` included), and
+  it does not collide, ignoring case, with a path already stored for the same
+  version. Otherwise its outcome is `unportable_path`. Case is folded through
+  each character's simple uppercase and then lowercase, so `µ` and `μ`, or `ς`
+  and `σ`, count as one letter, and `.gıt` as `.git`; `ß` and `ss` stay apart,
+  as on a volume. A volume can still hold an entry that the fold missed: a
+  write that finds one fails exclusively, leaves that entry as it is, and the
+  version's outcome is `unportable_path`, not an end to the fetch. Files are
+  written through the broker's anchored exclusive create, never by joining
+  text onto a host path.
 - Only core writes `review.json`, `pr/`, and `fetched/`. The model's write
   tools reach only `scratch/`; core enforces that as a path limit, not only as
   a preference.
@@ -365,10 +391,19 @@ reporting success.
    running post is not cancelled, because a cancelled
    request could leave its outcome unknown; **Remove review…** refuses with
    `post_running`, and removing the host waits for the post to finish.
-3. After cleanup is observed, core deletes the folder. When cleanup is not
-   observed within 60 seconds, or the folder cannot be fully deleted, the
-   review stays closed, the folder is left, and the result is
-   `review_removal_incomplete`, which the operator can retry.
+3. After cleanup is observed, core deletes the folder, then the review's fetch
+   ledger and the two files beside it (`<id>.ledger.tmp` and
+   `<id>.ledger.lock`). When cleanup is not observed within 60 seconds, or the
+   folder or a ledger file cannot be deleted, the review stays closed and the
+   result is `review_removal_incomplete`, which the operator can retry. Each
+   review is judged on its own: a host's removal that closes several reviews
+   finishes those whose turns ended and leaves only the others. A
+   folder counts as deleted when nothing is left at its place, not when the
+   deletion fails with a name that is not found. A start also deletes the
+   ledger files of a closed review whose folder is gone, and the folder of a
+   closed review that is still the recorded one, once they are a day old: a
+   start that failed before it had a session, and could not delete its folder,
+   leaves a closed review that no session can retry.
 
 The session journal stays, like any session's history, and can be archived. It
 is a record: a closed review runs no turn, and its drafts cannot be posted.
@@ -450,7 +485,9 @@ line of `pr/tree.txt`; otherwise the recoverable result is `path_not_in_tree`.
 Core downloads the whole file at the head commit from the source repository
 into `fetched/<path>`, with the same outcomes as a fetch, and answers as the
 read tool would. A review allows 500 calls and 64 MiB; after that the result is
-`review_fetch_limit`. A host record that no longer matches the review's
+`review_fetch_limit`. One call at a time changes a review's ledger, so a call
+made while another of the review runs is refused with `review_busy` before any
+request is sent, and the budgets cannot be overrun. A host record that no longer matches the review's
 binding gives `review_host_changed`, and an unreadable token
 `review_host_unavailable`. Because the path must already be listed, the model
 cannot put text of its choosing into a request URL. The host still sees which
@@ -469,7 +506,11 @@ listed files are fetched.
   Otherwise the recoverable result is `line_not_in_diff`. Requiring a diff
   line on every host is deliberately narrower than some hosts need.
 - `body`: 1 byte to 8 KiB of UTF-8, with no control character other than tab
-  and line feed.
+  and line feed, and no bidirectional embedding, override, or isolate (U+202A
+  to U+202E, U+2066 to U+2069), which could show the operator a comment that
+  differs from the stored one. Each carriage return and line feed pair is
+  accepted as one line feed before the body is checked and recorded; a lone
+  carriage return is refused.
 
 The tool's argument JSON may be up to 32 KiB, the limit the create, edit,
 multi-edit, and Git write tools already have
@@ -489,14 +530,18 @@ revision. The tool posts nothing.
 
 ### PR context
 
-At the first turn core adds one labelled untrusted message, built from
-`review.json`, of at most 16 KiB, the bound the journal already sets for a
+When the review starts, core records, as the session's first message, one
+labelled untrusted message, built from `review.json`, of at most 16 KiB, the bound the journal already sets for a
 recorded tool message ([session storage](session-storage.md)). It is built in
 a fixed order, so the same review always gives the same text:
 
 1. The host kind, repository, PR number, base and head commits, author, state,
    any partial or incomplete note, and the folder layout.
-2. The title, and the description's first 4 KiB.
+2. The title, and the description's first 4 KiB. The description's lines
+   each start with `| `, a line says where the description ends (`End of
+   description.`), and the changed files follow that line, so a description
+   cannot add a field, end itself early, or add a file to the list: only a
+   line that does not start with `| ` is the review's own.
 3. One line per changed file, in the host's order, with its number and review
    path, while the message stays within 16 KiB, then one line saying how many
    more files `pr/files.txt` lists.
@@ -513,8 +558,8 @@ reads the rest through the read tool.
   session's `session.started` event records its identifier, name, and
   `SKILL.md` digest as `review_skill`, atomically with the session's creation
   (ADR-0142). `review.started` refers to that binding and does not repeat it.
-  Core implements the binding (`create_with_review_skill`); no caller creates
-  one outside tests until increment 4.
+  Core implements the binding (`create_with_review_skill`); starting a review
+  is its only caller outside tests (increment 4a).
 - Each turn loads it as a labelled untrusted message that is never journaled
   and rechecks it, as [skills](skills.md#implemented-subset-phase-f1)
   describes for `chat --skill`. A withdrawn skill ends the turn with
@@ -546,6 +591,14 @@ refuse in the same way.
 The model action journal records each review-session call with the review
 identifier, and `actions list --review <review_id>` lists them. Every such call
 follows untrusted PR content.
+
+Increment 4a writes `review.started`, `review.context`, `review.draft_set`,
+`review.draft_deleted`, and `review.closed`. The two `review.post_*` events
+belong to increment 5. The desktop writes `review.closed`, after the review's
+turns end; a review closed from the trusted CLI (removing its host) does not
+open session journals, so its journal lacks the event until the desktop
+closes the review again. The control record is the authority for whether a
+review is open.
 
 ## Drafts and posting
 
@@ -688,12 +741,17 @@ The **Skills** page lists only general skills.
    another origin, and never reaches the model, a journal, or a log. It
    crosses the `settings` webview only once, as it is typed, and is kept in
    no webview state.
-4. The review folder is outside every operator workspace and granted folder,
+4. The review folder is outside every operator workspace and granted folder
+   (a registration or a grant is refused for a directory that holds the review
+   folder root or lies inside it, also before the first review has created the
+   root: then for a directory that holds the folder the root will be created
+   in),
    is the root of its own fixed review workspace record, not an ordinary
    registration, has no container and is never granted to a sandbox, and the
    model writes only in `scratch/` and never sees `.OMGCode`.
 5. A review is bound to its host record's identifier, never its name. Removing
-   or changing that host closes the review: no tool call dispatches after the
+   that host, or finding its record changed, closes the review (replacing its
+   token closes none): no tool call dispatches after the
    closing record, and its turns are stopped and joined. Only then is its
    folder deleted. When that cannot be completed, the review stays closed with
    its folder left on disk, and the result is `review_removal_incomplete` until
@@ -713,6 +771,139 @@ Not provided:
 - Protection from a misleading draft. The operator's reading of each draft
   before **Post** is the control.
 
+## Increment 4a as implemented
+
+Where this contract leaves a choice open or the implementation differs, this
+list is authoritative for increment 4a. ADR-0144 records the reasons.
+
+- **Identifiers.** The review identifier is also the review workspace's
+  identifier, the folder's name under `reviews-v1/`, and the `workspace_id` of
+  the review's session. A session is a review session when that workspace is a
+  review workspace, open or closed.
+- **Start.** The start parses the address, refuses a host kind without an
+  adapter, checks the review skill binding, loads the token, releases the
+  settings lock, creates the folder, fetches, and only then records the review
+  workspace and the session. The session's title is `<repository>#<number>`;
+  the PR's own title is shown as inert text and never used. A failure or a
+  cancel deletes the folder and ledger and closes any record already written.
+  A cancel is looked at for the last time just before the review is recorded;
+  after that the start sends nothing and finishes, so a cancel that arrives
+  then ends no start, and the review is open for the operator to remove.
+  A folder with no record, left by a crash, is deleted by the next start once
+  it is a day old.
+- **Fetch limits.** Fetching is sequential: a large PR takes minutes, and the
+  dialog shows progress and **Cancel**. A manifest path over 256 bytes is
+  `unportable_path`. Content that is not UTF-8 or holds a NUL is `binary`.
+  `pr/tree.txt` lists only portable paths and stops at 1 MiB, so it can list
+  fewer than 100,000 entries; the manifest records how many the host reported
+  and whether the listing is complete. Two different, non-empty versions of a
+  file are compared only when each has at most 50,000 lines: the comparison
+  cannot be cancelled and takes more than a minute on 1 MiB of lines drawn
+  from a few values, in a debug build. A pair over the limit has the diff
+  outcome `too_large` and no stored diff, and both versions are stored.
+- **GitHub.** The merge base comes from the compare endpoint, with no
+  fallback if that fails. A head tree answer over 8 MiB gives an empty,
+  incomplete listing. A file's bytes come from `git/blobs/{sha}`. The start
+  looks paths up in the commit's tree and asks the contents API only for an
+  entry a truncated tree does not list. An on-demand fetch matches the path
+  against the stored `pr/tree.txt`, then asks the contents API for that one
+  entry, so a call never reads a whole repository's tree.
+- **Retries.** A 429, a 403 with `Retry-After` or an exhausted rate limit, and
+  a 502 to 504 are retried at most five times. A wait over 60 seconds ends the
+  fetch with `review_host_rate_limited`. Each attempt counts against the 6,000
+  requests. A 401, a rate limit, or ten failed versions in a row end the fetch
+  with `review_host_failing`.
+- **On-demand fetch budget.** `review_fetch_file` is limited to 500 calls and
+  64 MiB for a review, counted in `reviews-v1/<id>.ledger`. A damaged ledger
+  refuses the call instead of resetting the count. A path over 256 bytes is
+  refused as `unportable_path` before the ledger or the host is touched, as at
+  the start, so the ledger stays bounded. A call holds an exclusive lock on
+  `reviews-v1/<id>.ledger.lock` for its whole run (`review_busy` for a second
+  one). The call counts before its request and the file's bytes after the file
+  is stored. When the ledger could not be saved after a file was stored, a
+  retry finds the file at its name: if its bytes are the bytes the host sends,
+  the retry counts it, and any other bytes are `review_unavailable`, never
+  replaced.
+- **Limits.** At most 32 reviews are open. A closed review keeps its record, so
+  at most 1,024 are recorded in all; a start that finds either limit reached
+  is refused before it creates a folder or sends a request, with
+  `review_refused` for the open limit and `review_limit_reached` for the
+  record limit. Nothing yet removes a closed review's record, so the record
+  limit ends reviews for good.
+- **Known limits.** None of these was found to leak a token or widen access.
+  - The fold does not normalize Unicode, so a composed and a decomposed letter
+    are two names here and on NTFS, and would be one on a volume that
+    normalizes; the write then fails exclusively and records `unportable_path`.
+  - `pr/files.txt` is the authoritative list of changed files. The PR context
+    message lists them too, after the line that ends the description.
+  - A failed start closes the record it wrote on a best-effort basis. If the
+    settings store cannot be opened a second time, the record stays open with
+    no folder and no session, and holds one of the 32 open slots until its
+    host is removed.
+  - A file whose path is refused is listed with its path as visible text
+    (`pr/files.txt` and the PR context show a control, bidirectional, separator,
+    or byte order mark character as a numbered escape), so no draft can name it.
+    No character that the list escapes is in a path that is stored, so the path
+    a draft names is the path the list shows.
+  - A start has no overall deadline beyond its request budget and its
+    cancel; the sweep of unrecorded folders ages a folder by its creation
+    time, so a fetch that runs for more than a day could lose its folder to a
+    start in another process.
+  - A deletion checks that the folder is the recorded one, then deletes it by
+    name. A process of the same user that can write into the review store
+    could swap the folder between the check and the deletion; the check guards
+    against a stale record, not against such a process, which can already
+    read the folder. A start that fails deletes the folder it created by name
+    without the check, because no record exists yet to compare with, and a link
+    in its place is removed, not entered.
+  - A start that fails after its review was recorded closes the record. When
+    the settings store cannot be opened for that, the record stays open without
+    its folder, and one of the 32 open reviews is used until its host is
+    removed.
+  - A host's removal or token replacement asks the starts in flight to stop
+    once it is recorded, and never for a change that is refused. It does not wait
+    for them: a start sends at most the request it is in before it sees the
+    cancel, with the token it loaded, to the host's own REST address. A start
+    that passed its last check, which core makes under the settings lock just
+    before it records the review, records it: after a removal, core's check of
+    the host refuses it; after a replacement, the review reads the new token
+    from then on. Replacing a token here does not revoke the old one at the
+    host, which stays valid there until the operator revokes it.
+  - A start that has recorded its review writes nothing into the review
+    folder: it writes the fetched files before the record, and after it only
+    creates the session. A host's removal that closes the review and deletes
+    its folder in between therefore meets no writer, and the removal does not
+    join the start. The start then fails with `review_session_failed` because
+    its folder is gone, or it creates a session for a closed review, and
+    removing that review records what is missing. On Windows the start's own
+    handle keeps the folder from being deleted until the start ends, so the
+    removal reports `review_removal_incomplete` for that review and a retry
+    deletes it.
+- **Drafts.** A draft the operator edited is `draft_operator_owned` for the
+  model, which can neither replace nor delete it. A path the review's diffs do
+  not name, a file with no stored diff, or a line outside the stored diff is
+  `line_not_in_diff`. No interface shows drafts yet, and nothing posts them.
+- **Closing.** Creating or closing a review does not change the settings
+  revision. Each review uses at least two of the control journal's 4,096
+  events. A `host_changed` closing is written by the tool dispatcher when it
+  loads the host and finds the record changed.
+- **Project instructions.** A review never loads the workspace's `AGENTS.md`.
+- **PR context.** The context message is recorded when the review starts, as
+  the session's first message, not at the first turn. A review's `review_info`
+  shows it with the manifest's counts, and the header reads the title,
+  author, and state from `review.json` for an open review only, through the
+  review's recorded folders and only while the file's digest is the one
+  `review.started` recorded; a closed review shows none of them (a read that
+  began just before the review closed may still return them once, to the
+  operator's window only). They are the host's words, escaped to one line and shown as inert text, and they are in no
+  journal.
+- **Right-hand panel.** **Files** (titled "Review folder"), **Context** (the
+  token estimate), and **PR context** (the recorded context message and the
+  counts, as plain text). The **Drafts** tab arrives with increment 5.
+- **Tests.** The pipeline, the tools, closing, and the start are tested
+  against loopback fixtures built with test-only client constructors. Nothing
+  was run against GitHub or a GitHub Enterprise Server instance.
+
 ## Delivery
 
 1. **This contract.** Documentation only.
@@ -722,10 +913,19 @@ Not provided:
    hosts** page, and the `review-host` commands. Implemented (ADR-0143). The
    removal path calls one empty hook for the host's reviews, which increment 4
    fills; its journal event already names the closed reviews.
-4. **Review folders and sessions.** The five fetch adapters (GitHub and GitHub
-   Enterprise Server, GitLab, Azure DevOps, Bitbucket Cloud, Bitbucket Data
-   Center), the review workspace, the tools, **New Review**, and the
-   **Reviews** section.
+4. **Review folders and sessions**, delivered in two stacked changes so each
+   can be reviewed alone.
+   - **4a. GitHub and GitHub Enterprise Server.** The address parser, the
+     fetch pipeline and its GitHub adapter, the review folder, the review
+     workspace, closing, the two review tools, the PR context message, the
+     review journal events, **New Review**, the **Reviews** section, and the
+     right-hand panel rules. Implemented (ADR-0144). The **Files** and
+     **Context** tabs exist; the **Drafts** tab does not.
+   - **4b. The other adapters.** Four adapters for six host kinds: GitLab and
+     self-managed GitLab, Azure DevOps Services and Server, Bitbucket Cloud,
+     and Bitbucket Data Center. Until 4b, a host
+     of those kinds can be recorded and a review of it is refused with
+     `review_host_kind_unsupported` before anything is created.
 5. **Drafts and posting.** The **Drafts** tab, the posting adapters, and the
    post journal.
 
@@ -738,7 +938,9 @@ These were read from host documentation on 2026-12-03 and could not be
 confirmed, or are left to the implementing increment:
 
 - **All hosts.** No host documents its PR web URL grammar.
-- **GitHub.** The source of the merge-base commit; which GitHub Enterprise
+- **GitHub.** Whether the compare endpoint's merge-base answer, which increment
+  4a reads, is right for every PR (it has run against a loopback fixture
+  only); which GitHub Enterprise
   Server releases accept fine-grained tokens; whether an inline comment's line
   must lie in a diff hunk (assumed, since the API answers 422); whether the
   base repository serves a fork's head commit (the source repository is used).

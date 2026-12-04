@@ -71,15 +71,17 @@ afterEach(() => {
 });
 
 describe("sidebar View menu", () => {
-  it("keeps the header to a title, New session, collapse, search, and one View menu", async () => {
+  it("keeps the header to a title, New session, New Review, collapse, search, and one View menu", async () => {
     await start();
     const header = root.querySelector(".sidebar-header") as HTMLElement;
-    // Outside the View menu there are two buttons: New session and the collapse icon (ADR-0072).
+    // Outside the View menu there are three buttons: New session, New Review (ADR-0144), and the
+    // collapse icon (ADR-0072).
     const direct = Array.from(header.querySelectorAll("button")).filter(
       (b) => b.closest("details") === null,
     );
     expect(direct.map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
       "New session",
+      "New Review",
       "Collapse sessions panel",
     ]);
     expect(buttonByText(header, "New session").classList.contains("primary")).toBe(true);

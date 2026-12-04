@@ -14,8 +14,9 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
-    CompactionRecord, MessageRole, MessageSource, NativePath, Replayed, ReviewSkillBinding,
-    SessionError, ToolOutcome, filename, map_storage_error, read_bounded, replay,
+    CompactionRecord, MessageRole, MessageSource, NativePath, Replayed, ReviewEntry,
+    ReviewSkillBinding, SessionError, ToolOutcome, filename, map_storage_error, read_bounded,
+    replay,
 };
 use crate::storage;
 
@@ -143,6 +144,12 @@ pub enum TranscriptEntryKind {
         prompt_version: String,
         /// Tool names advertised to the model. Empty before schema version 2.
         tools: Vec<String>,
+    },
+    /// A review event: the review started, its context message, a draft, or
+    /// its closing. Schema version 3 only; all text is untrusted.
+    Review {
+        /// The event.
+        event: ReviewEntry,
     },
     /// A compaction summary replaced earlier messages. Schema version 3 only.
     ContextCompacted {

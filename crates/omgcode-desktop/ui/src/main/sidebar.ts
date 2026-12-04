@@ -7,11 +7,21 @@ import { brandMark, iconButton } from "../ui/icons";
 import { createPopover } from "../ui/popover";
 import { segmented } from "../ui/segmented";
 import { SEARCH_LIMIT, SEARCH_MAX_CHARS } from "./model";
-import { enableTreeKeys, refreshTimes, renderHits, renderTree, visibleItems } from "./tree";
+import {
+  enableTreeKeys,
+  hitFolder,
+  REVIEW_FOLDER_LABEL,
+  refreshTimes,
+  renderHits,
+  renderTree,
+  visibleItems,
+} from "./tree";
 
 export interface SidebarHandlers {
   onOpen(session: SessionSummary, folder: string, seq: number | null): void;
   onNewSession(): void;
+  /** Opens the New Review dialog (ADR-0144). */
+  onNewReview(): void;
   /** Opens the new-session dialog with the workspace that shows this folder selected. */
   onNewSessionIn?: (folder: string) => void;
   onShowApprovals(): void;
@@ -33,14 +43,30 @@ export interface Sidebar {
   dispose(): void;
 }
 
+/** The session with this identifier and the folder text to open it with, from either list. */
+function findSession(
+  tree: SessionTree,
+  id: string,
+): { session: SessionSummary; folder: string } | null {
+  for (const group of tree.groups) {
+    const session = group.sessions.find((s) => s.session_id === id);
+    if (session !== undefined) {
+      return { session, folder: group.folder_display };
+    }
+  }
+  const review = tree.reviews.find((s) => s.session_id === id);
+  return review === undefined ? null : { session: review, folder: REVIEW_FOLDER_LABEL };
+}
+
 const SEARCH_DEBOUNCE_MS = 250;
 /** How often the rows' ages are drawn again, so "5m" does not go stale. */
 const TIME_REFRESH_MS = 30_000;
 
 /**
- * Builds the sidebar: a title row with New session, the search box with a View menu (active or
- * archived, sort, direction), the session tree or hit list, and the Approvals and Settings rows.
- * Collapsed, it shows a rail of icons for the same actions instead (ADR-0072).
+ * Builds the sidebar: a title row with New session and New Review, the search box with a View menu
+ * (active or archived, sort, direction), the session tree (the workspace groups, then the Reviews
+ * section, ADR-0144) or hit list, and the Approvals and Settings rows. Collapsed, it shows a rail
+ * of icons for the same actions instead (ADR-0072).
  */
 export function createSidebar(handlers: SidebarHandlers): Sidebar {
   let view: TreeView = "active";
@@ -151,6 +177,7 @@ export function createSidebar(handlers: SidebarHandlers): Sidebar {
         "div",
         { class: "sidebar-title-actions" },
         button("New session", handlers.onNewSession, { class: "primary" }),
+        button("New Review", handlers.onNewReview, { class: "new-review" }),
         iconButton("panelLeft", "Collapse sessions panel", handlers.onCollapse),
       ),
     ),
@@ -175,6 +202,7 @@ export function createSidebar(handlers: SidebarHandlers): Sidebar {
     { class: "panel-rail sidebar-rail" },
     railExpand,
     iconButton("plus", "New session", handlers.onNewSession),
+    iconButton("review", "New Review", handlers.onNewReview),
     iconButton("search", "Search sessions", () => {
       handlers.onExpand();
       search.focus();
@@ -227,7 +255,7 @@ export function createSidebar(handlers: SidebarHandlers): Sidebar {
 
   function openHit(hit: SearchHit): void {
     selectedId = hit.session.session_id;
-    handlers.onOpen(hit.session, hit.folder_display, hit.seq);
+    handlers.onOpen(hit.session, hitFolder(hit), hit.seq);
   }
 
   function drawTree(tree: SessionTree): void {
@@ -246,20 +274,21 @@ export function createSidebar(handlers: SidebarHandlers): Sidebar {
           setExpanded(item.dataset.groupId ?? "", item.getAttribute("aria-expanded") !== "true");
           return;
         }
-        const id = item.dataset.sessionId;
-        for (const group of tree.groups) {
-          const session = group.sessions.find((s) => s.session_id === id);
-          if (session !== undefined) {
-            selectedId = session.session_id;
-            drawTree(tree);
-            focusItem("sessionId", session.session_id);
-            handlers.onOpen(session, group.folder_display, null);
-          }
+        const found = findSession(tree, item.dataset.sessionId ?? "");
+        if (found !== null) {
+          selectedId = found.session.session_id;
+          drawTree(tree);
+          focusItem("sessionId", found.session.session_id);
+          handlers.onOpen(found.session, found.folder, null);
         }
       },
       toggle: setExpanded,
     });
-    replaceChildren(body, tree.groups.length > 0 ? treeElement : null, ...notes);
+    replaceChildren(
+      body,
+      tree.groups.length > 0 || tree.reviews.length > 0 ? treeElement : null,
+      ...notes,
+    );
   }
 
   function focusItem(key: "sessionId" | "groupId", value: string): void {

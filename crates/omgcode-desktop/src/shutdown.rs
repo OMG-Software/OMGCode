@@ -91,6 +91,12 @@ pub fn begin(app: &AppHandle, code: i32) {
                     report.shells_still_running
                 );
             }
+            if report.review_starts_still_running > 0 {
+                eprintln!(
+                    "omgcode-desktop: {} review start(s) were still fetching at shutdown; a later review start deletes an unrecorded folder once it is a day old",
+                    report.review_starts_still_running
+                );
+            }
             handle.state::<ShutdownGate>().finish();
             handle.exit(code);
         });

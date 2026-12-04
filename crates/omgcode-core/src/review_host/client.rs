@@ -73,8 +73,10 @@ const CANCEL_POLL: Duration = Duration::from_millis(25);
 const MAX_URL_BYTES: usize = 16 * 1024;
 /// The longest `Location` value followed, in bytes.
 const MAX_LOCATION_BYTES: usize = 8 * 1024;
-/// The most path segments, query pairs, and the longest of each part.
-const MAX_SEGMENTS: usize = 32;
+/// The most path segments, query pairs, and the longest of each part. The
+/// segments hold an adapter's fixed prefix (at most ten) and a repository path
+/// of up to 30 components, the most a review stores.
+const MAX_SEGMENTS: usize = 48;
 const MAX_SEGMENT_BYTES: usize = 4096;
 const MAX_QUERY_PAIRS: usize = 16;
 const MAX_QUERY_KEY_BYTES: usize = 64;
@@ -101,7 +103,7 @@ const KEPT_HEADERS: [&str; 8] = [
 /// Why a request was refused before anything was sent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RequestRefusal {
-    /// No path segment, or more than 32.
+    /// No path segment, or more than [`MAX_SEGMENTS`].
     Segments,
     /// A segment is empty, `.`, `..`, longer than 4,096 bytes, or has a
     /// control character.
@@ -119,7 +121,7 @@ impl RequestRefusal {
     /// The fixed reason.
     pub const fn reason(self) -> &'static str {
         match self {
-            Self::Segments => "a request has 1 to 32 path segments",
+            Self::Segments => "a request has 1 to 48 path segments",
             Self::Segment => {
                 "a path segment is empty, a dot segment, too long, or has a control character"
             }

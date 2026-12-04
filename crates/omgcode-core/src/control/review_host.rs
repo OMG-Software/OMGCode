@@ -50,13 +50,13 @@ pub(super) const REVIEW_HOST_REMOVAL_RESERVE_BYTES: usize = 512;
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewHostRecord {
-    id: Uuid,
-    name: String,
-    kind: ReviewHostKind,
+    pub(super) id: Uuid,
+    pub(super) name: String,
+    pub(super) kind: ReviewHostKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    base_url: Option<String>,
+    pub(super) base_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    organization: Option<String>,
+    pub(super) organization: Option<String>,
 }
 
 impl ReviewHostRecord {
@@ -471,14 +471,6 @@ impl ControlStore {
             .find(|status| status.record.name == name)
     }
 
-    /// The reviews bound to the host with this identifier. No review exists
-    /// until review folders do, so this is empty; the removal record names
-    /// what it returns, and a confirmation counts it.
-    pub fn reviews_bound_to_review_host(&self, host_id: Uuid) -> Vec<Uuid> {
-        let _ = host_id;
-        Vec::new()
-    }
-
     /// Run every check [`Self::add_review_host`] applies to `host`, except the
     /// revision and the token, without recording anything. A caller uses it to
     /// show what a confirmation will name.
@@ -865,12 +857,9 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                     "review host removal does not match the recorded binding",
                 ));
             }
-            // No review is recorded yet, so a removal cannot close one.
-            if !closed_reviews.is_empty() {
-                return Err(ControlError::Invalid(
-                    "a review host removal closes a review that is not recorded",
-                ));
-            }
+            // The record closes every open review bound to the host and
+            // names exactly those reviews (ADR-0144).
+            super::review_workspace::close_for_removed_host(state, *host_id, closed_reviews)?;
             state.review_hosts.remove(index);
         }
         _ => {}

@@ -8,7 +8,7 @@ import { APPLICATION_OPTIONS, stateSelect } from "./system_section";
 /** The button that asks Rust to open its system folder dialog for a review skill (ADR-0142). */
 export const IMPORT_REVIEW_SKILL_LABEL = "Import review skill…";
 export const REVIEW_SKILLS_HELP =
-  "A review skill is a folder with a SKILL.md file that tells the model how to review a pull request. Importing copies it, disabled. It is never offered for a chat turn. Once it is enabled, it can be chosen when a review is created, and its text is then sent to the model in every turn of that review as an untrusted message; it grants no permission and runs nothing. It has only an application setting. A system dialog asks before a review skill is enabled or removed. Creating a review is not available yet.";
+  "A review skill is a folder with a SKILL.md file that tells the model how to review a pull request. Importing copies it, disabled. It is never offered for a chat turn. Once it is enabled, it can be chosen when a review is created, and its text is then sent to the model in every turn of that review as an untrusted message; it grants no permission and runs nothing. It has only an application setting. A system dialog asks before a review skill is enabled or removed. A review is started from New Review in the main window.";
 
 /**
  * One review skill: its application setting and a remove button. It has no workspace override,

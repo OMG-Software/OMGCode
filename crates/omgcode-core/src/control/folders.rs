@@ -244,7 +244,11 @@ impl ControlStore {
         // The broad check comes first: a drive root or the home folder also
         // contains application storage, and its own reason is the clearer one.
         check_not_broad(&directory)?;
+        // Application storage holds the review folders, and its own reason is
+        // the clearer one for the data directory, which holds the root before
+        // the first review has created it; the review check follows it.
         self.check_storage_overlap(&directory)?;
+        self.check_not_review_folder(&directory)?;
         // A Claude Code connection's sign-in folder holds its credentials. A
         // granted folder must not reach it, whatever its flags (ADR-0109).
         if self.overlaps_claude_code_sign_in(&directory, None)? {
@@ -512,6 +516,13 @@ impl ControlStore {
         if let Some(workspace) = self.workspace(scope) {
             return Some((workspace.id, workspace.permissions));
         }
+        if let Some(review) = self.review_workspace(scope) {
+            // An open review is its own owner with fixed preferences, and a
+            // closed one has none (ADR-0144).
+            return self
+                .review_scope_permissions(review.id())
+                .filter(|_| review.is_active());
+        }
         let folder = self.granted_folder(scope)?;
         let owner = self.workspace(folder.workspace_id)?;
         let mut permissions = owner.permissions;
@@ -552,6 +563,9 @@ impl ControlStore {
     pub(crate) fn check_scope_directory(&self, scope: WorkspaceId) -> Result<(), ControlError> {
         if let Some(workspace) = self.workspace(scope) {
             return self.check_directory_scope(&workspace.directory);
+        }
+        if let Some(review) = self.review_workspace(scope) {
+            return self.check_review_directory(review);
         }
         let folder = self
             .granted_folder(scope)

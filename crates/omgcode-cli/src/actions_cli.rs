@@ -23,9 +23,10 @@ pub(crate) enum ActionsCommand {
     /// `after_web_content` is true for every call a session made after its
     /// first successful `web_fetch`, whatever the tool or outcome. A
     /// `run_command` entry has no target: the run journal names its program.
-    /// With `--session` or `--after-web-content`, the 1000 newest calls are
-    /// searched, and `truncated` is true when that window was full or more
-    /// calls matched than `--limit`.
+    /// With `--session`, `--review`, or `--after-web-content`, the 1000 newest
+    /// calls are searched, and `truncated` is true when that window was full
+    /// or more calls matched than `--limit`. A review's calls all follow
+    /// untrusted pull request content (ADR-0144).
     List {
         /// How many of the most recent matching calls to list (1 to 1000).
         #[arg(long, default_value_t = 100)]
@@ -33,6 +34,10 @@ pub(crate) enum ActionsCommand {
         /// List only the calls of this session.
         #[arg(long, value_name = "SESSION_ID")]
         session: Option<Uuid>,
+        /// List only the calls of the sessions of this review. A review's
+        /// identifier is also its workspace identifier.
+        #[arg(long, value_name = "REVIEW_ID")]
+        review: Option<Uuid>,
         /// List only the calls made after the session fetched web content.
         #[arg(long)]
         after_web_content: bool,
@@ -49,10 +54,12 @@ pub(crate) fn run(action: ActionsCommand, data_root: &Path) -> Result<(), CliErr
         ActionsCommand::List {
             limit,
             session,
+            review,
             after_web_content,
         } => {
-            if session.is_some() || after_web_content {
-                let (records, truncated) = filtered(data_root, limit, session, after_web_content)?;
+            if session.is_some() || review.is_some() || after_web_content {
+                let (records, truncated) =
+                    filtered(data_root, limit, (session, review), after_web_content)?;
                 print_json(&json!({
                     "actions": records.iter().map(record_json).collect::<Vec<Value>>(),
                     "truncated": truncated,
@@ -78,7 +85,7 @@ pub(crate) fn run(action: ActionsCommand, data_root: &Path) -> Result<(), CliErr
 fn filtered(
     data_root: &Path,
     limit: usize,
-    session: Option<Uuid>,
+    (session, review): (Option<Uuid>, Option<Uuid>),
     after_web_content: bool,
 ) -> Result<(Vec<ActionRecord>, bool), CliError> {
     if !(1..=MAX_RECENT_RECORDS).contains(&limit) {
@@ -91,6 +98,7 @@ fn filtered(
     let window_full = records.len() >= MAX_RECENT_RECORDS;
     records.retain(|record| {
         session.is_none_or(|session| record.session_id == session)
+            && review.is_none_or(|review| *record.workspace_id.as_uuid() == review)
             && (!after_web_content || record.after_web_content)
     });
     let truncated = window_full || records.len() > limit;

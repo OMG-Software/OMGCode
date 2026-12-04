@@ -24,6 +24,11 @@ export interface Tabs<T extends string> {
   select(id: T): void;
   /** Replaces a tab's visible label, for example to show a count. */
   setLabel(id: T, label: string): void;
+  /**
+   * Hides or shows a tab. A hidden tab is out of the tab order and the arrow keys skip it; the
+   * caller chooses another tab when it hides the selected one.
+   */
+  setHidden(id: T, hidden: boolean): void;
 }
 
 /**
@@ -39,6 +44,7 @@ export function createTabs<T extends string>(
 ): Tabs<T> {
   const element = el("div", { class: "tabs", attrs: { role: "tablist", "aria-label": label } });
   const buttons = new Map<T, HTMLButtonElement>();
+  const hiddenTabs = new Set<T>();
   let selected = initial;
 
   function sync(): void {
@@ -79,7 +85,7 @@ export function createTabs<T extends string>(
     if (step === 0) {
       return;
     }
-    const ids = specs.map((s) => s.id);
+    const ids = specs.map((s) => s.id).filter((id) => !hiddenTabs.has(id));
     const index = ids.indexOf(selected);
     const next = ids[(index + step + ids.length) % ids.length];
     if (next === undefined) {
@@ -102,6 +108,18 @@ export function createTabs<T extends string>(
       const tab = buttons.get(id);
       if (tab !== undefined && tab.textContent !== text) {
         replaceChildren(tab, text);
+      }
+    },
+    setHidden(id, hidden) {
+      const tab = buttons.get(id);
+      if (tab === undefined) {
+        return;
+      }
+      tab.hidden = hidden;
+      if (hidden) {
+        hiddenTabs.add(id);
+      } else {
+        hiddenTabs.delete(id);
       }
     },
   };

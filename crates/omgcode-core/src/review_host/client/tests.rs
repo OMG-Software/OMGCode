@@ -490,7 +490,30 @@ fn a_hostile_segment_stays_one_segment_on_the_fixed_origin() {
 }
 
 #[test]
+fn a_request_for_the_deepest_stored_path_fits_the_segment_limit() {
+    // GitHub's contents request has four fixed segments, Bitbucket Data Center's
+    // raw request about eight, and a review stores paths of 30 components.
+    let deepest = vec!["d"; crate::review::path::MAX_COMPONENTS];
+    for prefix in [
+        &["repos", "o", "r", "contents"][..],
+        &["projects", "P", "repos", "r", "raw", "x", "y", "z"][..],
+    ] {
+        let segments: Vec<&str> = prefix.iter().chain(&deepest).copied().collect();
+        assert!(segments.len() > 32, "{} segments", segments.len());
+        assert!(ReviewRequest::get(&segments, BodyLimit::Json).is_ok());
+    }
+}
+
+#[test]
 fn a_request_with_a_bad_part_is_refused_before_anything_is_sent() {
+    // The refusal names the limit the client has.
+    assert!(
+        RequestRefusal::Segments
+            .reason()
+            .contains(&format!("1 to {MAX_SEGMENTS} ")),
+        "{}",
+        RequestRefusal::Segments.reason()
+    );
     let long_segment = "a".repeat(MAX_SEGMENT_BYTES + 1);
     let many: Vec<&str> = vec!["a"; MAX_SEGMENTS + 1];
     assert_eq!(

@@ -33,6 +33,7 @@ mod package;
 mod profile;
 mod provider;
 mod review_host;
+mod review_workspace;
 mod skill;
 mod skill_package;
 mod subscription;
@@ -101,6 +102,11 @@ pub use review_host::{
     LoadedReviewHost, MAX_REVIEW_HOSTS, NewReviewHost, ReviewHostAdded, ReviewHostCredentialError,
     ReviewHostRecord, ReviewHostRemoval, ReviewHostStatus, ReviewHostTokenSet, ReviewHostUnbinding,
     ReviewHostUseError,
+};
+
+pub use review_workspace::{
+    MAX_ACTIVE_REVIEWS, REVIEWS_DIRECTORY, ReviewCloseReason, ReviewFolderState, ReviewWorkspace,
+    SCRATCH_DIRECTORY,
 };
 
 pub use web_hosts::{
@@ -216,6 +222,12 @@ pub enum ControlError {
     /// text and never contains a token.
     #[error("review host refused: {0}")]
     ReviewHostRefused(&'static str),
+    /// The review is closed: nothing starts or dispatches for it (ADR-0144).
+    #[error("the review is closed")]
+    ReviewClosed,
+    /// A review request was refused. The reason is fixed text.
+    #[error("review refused: {0}")]
+    ReviewRefused(&'static str),
     /// A skill registry request was refused. See [`SkillRefusal::code`].
     #[error("skill refused: {0}")]
     Skill(SkillRefusal),
@@ -391,6 +403,10 @@ pub struct ControlSnapshot {
     /// token binding, never authority and never a token.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     review_hosts: Vec<ReviewHostStatus>,
+    /// Review workspaces, open and closed (ADR-0144). A record is
+    /// configuration, never authority.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    review_workspaces: Vec<ReviewWorkspace>,
     /// The recorded local provider profile a desktop process started without
     /// a connection argument uses (ADR-0064). `None` means the default
     /// endpoint. It always names a profile in `provider_profiles`.
@@ -722,10 +738,21 @@ enum Action {
         host_id: Uuid,
         #[serde(with = "credential::id_text")]
         credential_id: CredentialId,
-        /// The reviews this removal closes. Always empty until review
-        /// folders exist.
+        /// The open reviews this removal closes: exactly the reviews bound
+        /// to the host (ADR-0144).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         closed_reviews: Vec<Uuid>,
+    },
+    /// A review workspace was created for a fetched review folder
+    /// (ADR-0144). It changes no setting, so the revision stays.
+    ReviewWorkspaceCreated {
+        review: ReviewWorkspace,
+    },
+    /// A review closed. From this record nothing starts or dispatches for it.
+    ReviewWorkspaceClosed {
+        #[serde(deserialize_with = "deserialize_workspace_id")]
+        review_id: WorkspaceId,
+        reason: ReviewCloseReason,
     },
     SkillAdded(SkillRecord),
     SkillRemoved {
@@ -815,6 +842,9 @@ impl ControlStore {
         if let Some(folder) = self.granted_folder(workspace_id) {
             return self.folder_file_scope(folder);
         }
+        if let Some(review) = self.review_workspace(workspace_id) {
+            return self.review_file_scope(review);
+        }
         let workspace = self
             .workspace(workspace_id)
             .ok_or(ControlError::UnknownWorkspace)?;
@@ -866,15 +896,18 @@ impl ControlStore {
         workspace_id: WorkspaceId,
         directory: DirectoryRecord,
     ) -> Result<(), ControlError> {
-        // The scope is a workspace or a granted folder (ADR-0118); either way
-        // the checkpoint folder is the scope directory's own `.OMGCode`.
+        // The scope is a workspace, a granted folder (ADR-0118), or an open
+        // review (ADR-0144); each one's checkpoint folder is the scope
+        // directory's own `.OMGCode`.
         let scope_directory = match self.workspace(workspace_id) {
             Some(workspace) => workspace.directory.clone(),
-            None => self
-                .granted_folder(workspace_id)
-                .ok_or(ControlError::UnknownWorkspace)?
-                .directory()
-                .clone(),
+            None => match self.granted_folder(workspace_id) {
+                Some(folder) => folder.directory().clone(),
+                None => self
+                    .require_active_review(workspace_id)?
+                    .directory()
+                    .clone(),
+            },
         };
         let expected = scope_directory
             .live_path()?
@@ -899,7 +932,10 @@ impl ControlStore {
         &mut self,
         workspace_id: WorkspaceId,
     ) -> Result<bool, ControlError> {
-        if self.workspace(workspace_id).is_none() && self.granted_folder(workspace_id).is_none() {
+        if self.workspace(workspace_id).is_none()
+            && self.granted_folder(workspace_id).is_none()
+            && self.review_workspace(workspace_id).is_none()
+        {
             return Err(ControlError::UnknownWorkspace);
         }
         if self.workspace_store(workspace_id).is_none() {
@@ -1063,6 +1099,7 @@ impl ControlStore {
                 workspace_stores: Vec::new(),
                 provider_profiles: Vec::new(),
                 review_hosts: Vec::new(),
+                review_workspaces: Vec::new(),
                 active_provider: None,
                 subscription_host: None,
                 git_identity: None,
@@ -1370,6 +1407,9 @@ impl ControlStore {
     }
 
     fn check_registered_workspace_scope(&self, id: WorkspaceId) -> Result<(), ControlError> {
+        if let Some(review) = self.review_workspace(id) {
+            return self.check_review_directory(review);
+        }
         let workspace = self.workspace(id).ok_or(ControlError::UnknownWorkspace)?;
         self.check_directory_scope(&workspace.directory)?;
         self.check_broker_scope_path(&workspace.directory)
@@ -1407,6 +1447,7 @@ impl ControlStore {
         let directory = DirectoryRecord::capture(path)?;
         self.check_directory_scope(&directory)?;
         self.check_broker_scope_path(&directory)?;
+        self.check_not_review_folder(&directory)?;
         for workspace in &self.snapshot.workspaces {
             if workspace.directory.same_directory(&directory) {
                 if !workspace.directory.is_current()? {
@@ -1604,19 +1645,22 @@ impl ControlStore {
         let skill_events = self.snapshot.skills.len();
         let skill_bytes = skill_events.saturating_mul(SKILL_REMOVAL_RESERVE_BYTES);
         let (host_events, host_bytes) = review_host::removal_reserve(&self.snapshot);
+        let (review_events, review_bytes) = review_workspace::closing_reserve(&self.snapshot);
         let events = self
             .entries
             .len()
             .checked_add(1)
             .and_then(|count| count.checked_add(grant_events))
             .and_then(|count| count.checked_add(skill_events))
-            .and_then(|count| count.checked_add(host_events));
+            .and_then(|count| count.checked_add(host_events))
+            .and_then(|count| count.checked_add(review_events));
         let bytes = self
             .bytes
             .checked_add(PERMISSION_EVENT_RESERVE_BYTES)
             .and_then(|size| size.checked_add(grant_bytes))
             .and_then(|size| size.checked_add(skill_bytes))
-            .and_then(|size| size.checked_add(host_bytes));
+            .and_then(|size| size.checked_add(host_bytes))
+            .and_then(|size| size.checked_add(review_bytes));
         events.is_some_and(|count| count <= MAX_EVENTS)
             && bytes.is_some_and(|size| size <= MAX_BYTES)
     }
@@ -1759,17 +1803,22 @@ impl ControlStore {
         // The same holds for review hosts: a removal drops its own host from
         // `next`, so it uses the slot that host reserved.
         let (host_events, host_bytes) = review_host::removal_reserve(&next);
+        // And for open reviews: a closing drops its own review from the open
+        // count, so it uses the slot that review reserved.
+        let (review_events, review_bytes) = review_workspace::closing_reserve(&next);
         let events_after = self
             .entries
             .len()
             .checked_add(1)
             .and_then(|count| count.checked_add(grant_events))
             .and_then(|count| count.checked_add(skill_events))
-            .and_then(|count| count.checked_add(host_events));
+            .and_then(|count| count.checked_add(host_events))
+            .and_then(|count| count.checked_add(review_events));
         let bytes_after = bytes
             .checked_add(grant_bytes)
             .and_then(|size| size.checked_add(skill_bytes))
-            .and_then(|size| size.checked_add(host_bytes));
+            .and_then(|size| size.checked_add(host_bytes))
+            .and_then(|size| size.checked_add(review_bytes));
         if events_after.is_none_or(|count| count > MAX_EVENTS)
             || bytes_after.is_none_or(|size| size > MAX_BYTES)
         {
@@ -1836,6 +1885,8 @@ impl ControlStore {
                 | Action::ApprovalConsumed { .. }
                 | Action::WorkspaceStoreBound { .. }
                 | Action::WorkspaceStoreForgotten { .. }
+                | Action::ReviewWorkspaceCreated { .. }
+                | Action::ReviewWorkspaceClosed { .. }
         );
         let revision = if configuration_change {
             state
@@ -2038,7 +2089,11 @@ impl ControlStore {
                         || state
                             .granted_folders
                             .iter()
-                            .any(|folder| folder.id() == *workspace_id))
+                            .any(|folder| folder.id() == *workspace_id)
+                        || state
+                            .review_workspaces
+                            .iter()
+                            .any(|review| review.id() == *workspace_id && review.is_active()))
                     || state
                         .workspace_stores
                         .iter()
@@ -2081,6 +2136,9 @@ impl ControlStore {
             Action::ReviewHostAdded { .. }
             | Action::ReviewHostTokenBound { .. }
             | Action::ReviewHostRemoved { .. } => review_host::apply(state, &entry.action)?,
+            Action::ReviewWorkspaceCreated { .. } | Action::ReviewWorkspaceClosed { .. } => {
+                review_workspace::apply(state, &entry.action)?;
+            }
             Action::SkillAdded(_) | Action::SkillRemoved { .. } => {
                 skill::apply(state, &entry.action)?;
             }

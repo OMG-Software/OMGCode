@@ -5,6 +5,7 @@ import type {
   ChatSettings,
   ConnectionStatus,
   ReasoningEffort,
+  ReviewInfoView,
   SessionSummary,
   SessionTree,
   TranscriptEntry,
@@ -177,6 +178,7 @@ export function session(overrides: Partial<SessionSummary> = {}): SessionSummary
     archived: false,
     event_count: 3,
     invalid_code: null,
+    review: null,
     ...overrides,
   };
 }
@@ -184,6 +186,7 @@ export function session(overrides: Partial<SessionSummary> = {}): SessionSummary
 export function tree(
   groups: Array<{ id: string; folder: string; sessions: SessionSummary[] }>,
   skipped = 0,
+  reviews: SessionSummary[] = [],
 ): SessionTree {
   return {
     groups: groups.map((g) => ({
@@ -191,7 +194,8 @@ export function tree(
       folder_display: g.folder,
       sessions: g.sessions,
     })),
-    indexed_sessions: groups.reduce((n, g) => n + g.sessions.length, 0),
+    reviews,
+    indexed_sessions: groups.reduce((n, g) => n + g.sessions.length, 0) + reviews.length,
     skipped_entries: skipped,
   };
 }
@@ -288,3 +292,29 @@ export function hasButton(scope: ParentNode, label: string): boolean {
 }
 
 export const HOSTILE_IMG = "<img src=x onerror=alert(1)>";
+
+/** What `review_info` answers for a complete, open review; a test overrides what it is about. */
+export function reviewInfo(overrides: Partial<ReviewInfoView> = {}): ReviewInfoView {
+  return {
+    review_id: "rev-1",
+    open: true,
+    host_name: "github",
+    host_kind: "github",
+    rest_origin: "https://api.github.com",
+    target_repository: "owner/repo",
+    source_repository: "owner/repo",
+    pull_request: 12,
+    base_commit: "0123456789abcdef0123456789abcdef01234567",
+    head_commit: "fedcba9876543210fedcba9876543210fedcba98",
+    changed_files: 3,
+    total_files: null,
+    partial: false,
+    incomplete: {},
+    title: "Fix the flaky test",
+    author: "octocat",
+    state: "open",
+    context: null,
+    context_complete: null,
+    ...overrides,
+  };
+}

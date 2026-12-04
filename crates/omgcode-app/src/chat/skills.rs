@@ -101,8 +101,7 @@ pub(super) fn load_selected(
     // The journal's UUID only selects a registration; the ID used afterwards
     // comes from current settings.
     let workspace_id = control
-        .registered_workspace(journal.snapshot().workspace_id)
-        .map(|workspace| workspace.id())
+        .session_scope_id(journal.snapshot().workspace_id)
         .ok_or_else(|| unavailable(&names[0]))?;
     let mut skills = Vec::with_capacity(names.len());
     let mut body_bytes = 0_usize;
@@ -137,8 +136,10 @@ fn load_bound(
     let control = ControlStore::open_existing_waiting(data_root)
         .map_err(|error| AppError::skill("control", error.to_string()))?
         .ok_or_else(|| bound_withdrawn(binding))?;
+    // The session's workspace is a review that is still open. A closed
+    // review withdraws the skill with it.
     if control
-        .registered_workspace(journal.snapshot().workspace_id)
+        .session_scope_id(journal.snapshot().workspace_id)
         .is_none()
     {
         return Err(bound_withdrawn(binding));
@@ -191,8 +192,8 @@ pub(super) fn recheck(
         .flatten()
         .is_some_and(|control| {
             control
-                .registered_workspace(journal.snapshot().workspace_id)
-                .is_some_and(|workspace| control.skill_selection_current(workspace.id(), skills))
+                .session_scope_id(journal.snapshot().workspace_id)
+                .is_some_and(|workspace| control.skill_selection_current(workspace, skills))
         });
     if current {
         Ok(())

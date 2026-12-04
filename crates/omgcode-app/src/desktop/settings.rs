@@ -597,36 +597,7 @@ impl DesktopService {
         request: SessionRequest,
     ) -> Result<Option<(ControlStore, WorkspaceId, bool)>, DesktopError> {
         let inner = &self.inner;
-        let recorded = inner.with_index(|state| {
-            let lookup = |state: &super::state::IndexState| {
-                state
-                    .index
-                    .session(request.session_id)
-                    .map_err(|error| DesktopError::from_index(&error))
-            };
-            let session = match lookup(state)? {
-                // A writer held the journal when the row was first written,
-                // so nothing was read from it. Read that one journal again:
-                // the writer may have finished, in this process or another.
-                Some(session)
-                    if session.state == IndexedState::Busy && session.workspace_id.is_none() =>
-                {
-                    state
-                        .index
-                        .refresh_session(request.session_id)
-                        .map_err(|error| DesktopError::from_index(&error))?
-                        .ok_or_else(|| DesktopError::not_found("session"))?
-                }
-                Some(session) => session,
-                None => {
-                    state.refresh_bounded(true)?;
-                    lookup(state)?.ok_or_else(|| DesktopError::not_found("session"))?
-                }
-            };
-            Ok(session
-                .workspace_id
-                .map(|workspace| (workspace, session.review_skill.is_some())))
-        })?;
+        let recorded = inner.session_recorded_workspace(request.session_id)?;
         let Some((recorded, bound)) = recorded else {
             return Ok(None);
         };
@@ -640,6 +611,51 @@ impl DesktopService {
             return Ok(None);
         };
         Ok(Some((store, workspace_id, bound)))
+    }
+}
+
+impl Inner {
+    /// The workspace identifier a session's journal recorded at creation, and
+    /// whether the index records a review skill binding for it (ADR-0142), or
+    /// `None` when the index holds no metadata for the session.
+    ///
+    /// An unknown session triggers one bounded refresh and a retry, and a row
+    /// that was written while a writer held the journal is read again. The
+    /// identifier only selects a record; it grants nothing.
+    pub(super) fn session_recorded_workspace(
+        &self,
+        session_id: uuid::Uuid,
+    ) -> Result<Option<(uuid::Uuid, bool)>, DesktopError> {
+        self.with_index(|state| {
+            let lookup = |state: &super::state::IndexState| {
+                state
+                    .index
+                    .session(session_id)
+                    .map_err(|error| DesktopError::from_index(&error))
+            };
+            let session = match lookup(state)? {
+                // A writer held the journal when the row was first written,
+                // so nothing was read from it. Read that one journal again:
+                // the writer may have finished, in this process or another.
+                Some(session)
+                    if session.state == IndexedState::Busy && session.workspace_id.is_none() =>
+                {
+                    state
+                        .index
+                        .refresh_session(session_id)
+                        .map_err(|error| DesktopError::from_index(&error))?
+                        .ok_or_else(|| DesktopError::not_found("session"))?
+                }
+                Some(session) => session,
+                None => {
+                    state.refresh_bounded(true)?;
+                    lookup(state)?.ok_or_else(|| DesktopError::not_found("session"))?
+                }
+            };
+            Ok(session
+                .workspace_id
+                .map(|workspace| (workspace, session.review_skill.is_some())))
+        })
     }
 }
 

@@ -24,8 +24,9 @@ use crate::error::{AppError, ErrorKind};
 /// Codes defined by this service: `busy`, `invalid_journal`, `review_expired`,
 /// `review_mismatch`, `not_found`, `invalid_request`, `archived`,
 /// `turn_running`, `turn_open`, `too_many_turns`, `not_pending`,
-/// `writers_stopped_required`, `unknown_workspace`, `shutting_down`, and
-/// `internal`. Failures that come from the application layer keep their
+/// `writers_stopped_required`, `unknown_workspace`, `shutting_down`,
+/// `review_closed`, `review_refused`, `terminal_unavailable`, the codes core
+/// gives a failed review start (`review_*`, ADR-0144), and `internal`. Failures that come from the application layer keep their
 /// [`ErrorKind`] code (`provider`, `session`, `control`, `context`,
 /// `permission`, `turn`, and the others).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -510,6 +511,19 @@ impl DesktopError {
         )
     }
 
+    /// The review host is removed and its reviews are closed, but the folders
+    /// of `left` of them were not deleted. The reviews stay in the sidebar,
+    /// closed, and removing each one runs the deletion again.
+    pub(crate) fn review_folders_left(left: usize) -> Self {
+        Self::new(
+            crate::review_close::REMOVAL_INCOMPLETE,
+            format!(
+                "The review host was removed and its reviews were closed, but {left} review {} could not be deleted. Remove each closed review from the Reviews section to try again.",
+                if left == 1 { "folder" } else { "folders" },
+            ),
+        )
+    }
+
     /// A new stored item that no profile names could not be deleted. Its
     /// opaque identifier is reported so the operator can find it; the key and
     /// the native error text are not.
@@ -643,6 +657,34 @@ impl DesktopError {
         Self::new("shutting_down", "The application is shutting down.")
     }
 
+    /// A pull request review failure with core's stable code and a fixed
+    /// message (ADR-0144). The message is never text a host or a pull request
+    /// supplied.
+    pub(crate) fn review(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(code, message)
+    }
+
+    /// The review is closed: nothing starts or dispatches for it.
+    pub(crate) fn review_closed() -> Self {
+        Self::new("review_closed", "The review is closed.")
+    }
+
+    /// Two review starts already run.
+    pub(crate) fn review_starts_running() -> Self {
+        Self::new(
+            "busy",
+            "Two reviews are already being fetched. Wait for one to finish.",
+        )
+    }
+
+    /// A review has no operator terminal.
+    pub(crate) fn terminal_unavailable() -> Self {
+        Self::new(
+            "terminal_unavailable",
+            "A review session has no terminal: its folder holds untrusted pull request content.",
+        )
+    }
+
     /// Service state or a lower layer is unavailable.
     pub(crate) fn internal(message: &'static str) -> Self {
         Self::new("internal", message)
@@ -717,6 +759,8 @@ impl DesktopError {
                 "Choose a development root before registering a workspace.",
             ),
             ControlError::WebHost(refusal) => Self::new(refusal.as_str(), refusal.to_string()),
+            ControlError::ReviewClosed => Self::review_closed(),
+            ControlError::ReviewRefused(reason) => Self::new("review_refused", *reason),
             ControlError::Io(_)
             | ControlError::Container(_)
             | ControlError::ProfileRemoval(_)

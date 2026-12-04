@@ -102,6 +102,12 @@ const ICONS = {
     ["path", { d: "M6 3h8l4 4v14H6z" }],
     ["path", { d: "M14 3v4h4" }],
   ],
+  /** A page with a tick: a pull request review (ADR-0144). */
+  review: [
+    ["path", { d: "M6 3h8l4 4v14H6z" }],
+    ["path", { d: "M14 3v4h4" }],
+    ["path", { d: "M9 15l2 2 4-4" }],
+  ],
   /** Chevrons: a directory collapsed, then expanded. */
   chevronRight: [["path", { d: "M9 6l6 6-6 6" }]],
   chevronDown: [["path", { d: "M6 9l6 6 6-6" }]],

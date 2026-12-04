@@ -180,6 +180,23 @@ impl DesktopService {
 }
 
 impl Inner {
+    /// Check a choice against the current prepared provider without using it
+    /// up: the model is acceptable, the setup is the latest and has not
+    /// expired, and the connection takes the effort. A review start calls it
+    /// before its long fetch so a choice that is already unusable fails at
+    /// once; [`Self::take_session_setup`] checks again when it redeems.
+    pub(super) fn check_session_setup(
+        &self,
+        request: &SessionSetupChoice,
+    ) -> Result<(), DesktopError> {
+        check_model(&request.model)?;
+        let setup = self
+            .session_setup
+            .lock()
+            .map_err(|_| DesktopError::poisoned())?;
+        check_choice(current_setup(setup.as_ref(), request.setup_id)?, request)
+    }
+
     /// Validate and take the prepared provider choice. The caller holds the
     /// settings-change guard until it publishes the journal.
     pub(super) fn take_session_setup(
@@ -191,14 +208,7 @@ impl Inner {
             .session_setup
             .lock()
             .map_err(|_| DesktopError::poisoned())?;
-        let prepared = current_setup(setup.as_ref(), request.setup_id)?;
-        if request.reasoning_effort.is_some_and(|effort| {
-            !reasoning_efforts(&prepared.provider.connection.endpoint).contains(&effort)
-        }) {
-            return Err(DesktopError::invalid_request(
-                "This connection does not take that reasoning effort.",
-            ));
-        }
+        check_choice(current_setup(setup.as_ref(), request.setup_id)?, &request)?;
         let prepared = setup.take().ok_or_else(DesktopError::poisoned)?;
         drop(setup);
         if inspect_provider(self, &prepared.target)? != prepared.provider {
@@ -217,6 +227,21 @@ impl Inner {
             reasoning_effort: request.reasoning_effort,
         }))
     }
+}
+
+/// Refuse an effort the prepared connection does not take.
+fn check_choice(
+    prepared: &PreparedSession,
+    request: &SessionSetupChoice,
+) -> Result<(), DesktopError> {
+    if request.reasoning_effort.is_some_and(|effort| {
+        !reasoning_efforts(&prepared.provider.connection.endpoint).contains(&effort)
+    }) {
+        return Err(DesktopError::invalid_request(
+            "This connection does not take that reasoning effort.",
+        ));
+    }
+    Ok(())
 }
 
 fn current_setup(

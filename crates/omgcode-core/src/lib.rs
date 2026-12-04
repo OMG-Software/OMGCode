@@ -20,6 +20,7 @@ pub mod project_instructions;
 pub mod prompt;
 pub mod provider;
 pub mod replacement;
+pub mod review;
 pub mod review_host;
 pub mod run;
 pub mod run_journal;

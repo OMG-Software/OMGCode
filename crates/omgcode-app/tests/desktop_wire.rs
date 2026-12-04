@@ -9,13 +9,16 @@ use omgcode_app::desktop::{
     AllowHostView, ApprovalDecideRequest, ApprovalDetail, ApprovalField, ApprovalList,
     ApprovalOperationDto, ApprovalRequest, ApprovalStateDto, ApprovalView, ApprovalsSummary,
     Binding, ChatEvent, ChatOutcome, ChatSendRequest, ChatSettingsDto, ChatState, ChatStatus,
-    ContextMeterDto, Decision, DesktopError, EntryKind, MessageRoleDto, ReasoningEffort, SearchHit,
-    SearchRequest, SearchResult, SearchRoleDto, SessionCreateRequest, SessionRequest,
-    SessionStatus, SessionSummary, SessionTree, SnippetPart, ToolOutcomeDto, ToolsMode,
-    TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest, TreeSort, TreeView,
-    WorkspaceChoice, WorkspaceGroup, WorkspaceList,
+    ContextMeterDto, Decision, DesktopError, EntryKind, MessageRoleDto, ReasoningEffort,
+    ReviewInfoView, ReviewMark, ReviewOperation, ReviewOperationError, ReviewOperationRequest,
+    ReviewOperationState, ReviewProgressView, ReviewRemoveResult, ReviewSkillList, ReviewSkillView,
+    ReviewStartRequest, SearchHit, SearchRequest, SearchResult, SearchRoleDto,
+    SessionCreateRequest, SessionRequest, SessionStatus, SessionSummary, SessionTree, SnippetPart,
+    ToolOutcomeDto, ToolsMode, TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest,
+    TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup, WorkspaceList,
 };
 use omgcode_core::policy::Access;
+use omgcode_core::review::fetch::Phase;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -77,6 +80,7 @@ fn summary(created: Option<&str>, invalid: Option<&str>) -> SessionSummary {
         archived: false,
         event_count: 3,
         invalid_code: invalid.map(str::to_owned),
+        review: None,
     }
 }
 
@@ -89,6 +93,7 @@ const SUMMARY_SHAPE: &[(&str, &str)] = &[
     ("archived", "bool"),
     ("event_count", "number"),
     ("invalid_code", "string|null"),
+    ("review", "string|null"),
 ];
 
 fn approval_view(with_labels: bool) -> ApprovalView {
@@ -121,6 +126,37 @@ const APPROVAL_VIEW_SHAPE: &[(&str, &str)] = &[
     ("writers_stopped", "bool"),
 ];
 
+fn review_skill() -> ReviewSkillView {
+    ReviewSkillView {
+        name: "pr-review".to_owned(),
+        description: "Reviews a pull request.".to_owned(),
+    }
+}
+
+fn review_info_view() -> ReviewInfoView {
+    ReviewInfoView {
+        review_id: id(),
+        open: true,
+        host_name: "acme".to_owned(),
+        host_kind: "github".to_owned(),
+        rest_origin: "https://api.github.com".to_owned(),
+        target_repository: "acme/widgets".to_owned(),
+        source_repository: "fork/widgets".to_owned(),
+        pull_request: 42,
+        base_commit: "a".repeat(40),
+        head_commit: "b".repeat(40),
+        changed_files: 3,
+        total_files: Some(3),
+        partial: false,
+        incomplete: std::iter::once(("binary".to_owned(), 1)).collect(),
+        title: None,
+        author: None,
+        state: None,
+        context: Some("context".to_owned()),
+        context_complete: Some(true),
+    }
+}
+
 fn outcome() -> ChatOutcome {
     ChatOutcome {
         finish_reason: "stop".to_owned(),
@@ -147,6 +183,19 @@ fn session_summaries_have_exactly_the_declared_keys_and_nullability() {
     let bare = json_of(&summary(None, Some("invalid_header")));
     assert_shape(&bare, SUMMARY_SHAPE);
     assert!(bare["created_at"].is_null() && bare["invalid_code"].is_string());
+    assert!(
+        bare["review"].is_null(),
+        "an ordinary session has no review"
+    );
+    for (mark, text) in [(ReviewMark::Open, "open"), (ReviewMark::Closed, "closed")] {
+        let reviewed = SessionSummary {
+            review: Some(mark),
+            ..summary(None, None)
+        };
+        let json = json_of(&reviewed);
+        assert_shape(&json, SUMMARY_SHAPE);
+        assert_eq!(json["review"], text);
+    }
 }
 
 #[test]
@@ -158,6 +207,10 @@ fn the_tree_search_and_transcript_responses_have_exactly_the_declared_keys() {
     };
     let tree = SessionTree {
         groups: vec![group],
+        reviews: vec![SessionSummary {
+            review: Some(ReviewMark::Open),
+            ..summary(None, None)
+        }],
         indexed_sessions: 1,
         skipped_entries: 0,
     };
@@ -166,10 +219,13 @@ fn the_tree_search_and_transcript_responses_have_exactly_the_declared_keys() {
         &tree,
         &[
             ("groups", "array"),
+            ("reviews", "array"),
             ("indexed_sessions", "number"),
             ("skipped_entries", "number"),
         ],
     );
+    assert_shape(&tree["reviews"][0], SUMMARY_SHAPE);
+    assert_eq!(tree["reviews"][0]["review"], "open");
     assert_shape(
         &tree["groups"][0],
         &[
@@ -642,6 +698,7 @@ fn every_serialized_interface_has_exactly_the_fields_types_ts_declares() {
             folder_display: "f".to_owned(),
             sessions: vec![summary(None, None)],
         }],
+        reviews: Vec::new(),
         indexed_sessions: 0,
         skipped_entries: 0,
     });
@@ -710,8 +767,44 @@ fn every_serialized_interface_has_exactly_the_fields_types_ts_declares() {
         now_unix: 1,
         approvals: vec![approval_view(false)],
     });
+    let progress = json_of(&ReviewProgressView {
+        operation_id: id(),
+        state: ReviewOperationState::Failed,
+        phase: Phase::Versions.as_str().to_owned(),
+        done: 1,
+        total: 2,
+        cancel_requested: false,
+        error: Some(ReviewOperationError {
+            code: "review_cancelled".to_owned(),
+            message: "the review was cancelled".to_owned(),
+        }),
+        session: None,
+    });
+    let info = json_of(&review_info_view());
     let checks: Vec<(&str, BTreeSet<String>)> = vec![
         ("IpcError", keys_of(&error)),
+        ("IpcError", keys_of(&progress["error"])),
+        ("ReviewSkillView", keys_of(&json_of(&review_skill()))),
+        (
+            "ReviewSkillList",
+            keys_of(&json_of(&ReviewSkillList {
+                skills: vec![review_skill()],
+            })),
+        ),
+        (
+            "ReviewOperation",
+            keys_of(&json_of(&ReviewOperation { operation_id: id() })),
+        ),
+        ("ReviewProgressView", keys_of(&progress)),
+        (
+            "ReviewRemoveResult",
+            keys_of(&json_of(&ReviewRemoveResult {
+                closed: true,
+                folder_deleted: false,
+                code: Some("review_removal_incomplete".to_owned()),
+            })),
+        ),
+        ("ReviewInfoView", keys_of(&info)),
         ("SessionSummary", keys_of(&tree["groups"][0]["sessions"][0])),
         ("WorkspaceGroup", keys_of(&tree["groups"][0])),
         ("SessionTree", keys_of(&tree)),
@@ -779,6 +872,45 @@ fn closed_unions_serialize_to_the_values_types_ts_declares() {
             .map(json_of)
             .collect()
         )
+    );
+    assert_eq!(
+        union("SessionReviewState"),
+        strings(
+            [ReviewMark::Open, ReviewMark::Closed]
+                .iter()
+                .map(json_of)
+                .collect()
+        )
+    );
+    assert_eq!(
+        union("ReviewOperationState"),
+        strings(
+            [
+                ReviewOperationState::Running,
+                ReviewOperationState::Done,
+                ReviewOperationState::Failed,
+                ReviewOperationState::Cancelled
+            ]
+            .iter()
+            .map(json_of)
+            .collect()
+        )
+    );
+    // The phases core reports are exactly the ones the dialog names.
+    assert_eq!(
+        union("ReviewFetchPhase"),
+        [
+            Phase::Starting,
+            Phase::PullRequest,
+            Phase::Files,
+            Phase::Tree,
+            Phase::Versions,
+            Phase::Manifest,
+            Phase::Done
+        ]
+        .iter()
+        .map(|phase| phase.as_str().to_owned())
+        .collect::<BTreeSet<String>>()
     );
     assert_eq!(
         union("ApprovalState"),
@@ -972,6 +1104,61 @@ fn requests_match_the_argument_objects_the_client_sends() {
         "host": "docs.example.com",
     }));
     assert!(with_host.is_err(), "a host from the webview is refused");
+}
+
+#[test]
+fn review_requests_match_the_argument_objects_the_client_sends() {
+    let client = fs::read_to_string(CLIENT_TS).expect("client.ts");
+    let operation = id();
+    let session = id();
+
+    assert!(client.contains("\"review_start\", { address, skill, setup }"));
+    let start: ReviewStartRequest = wire(
+        json!({"address": "https://github.com/a/b/pull/1", "skill": "pr-review", "setup": null}),
+    );
+    assert_eq!(start.skill, "pr-review");
+    assert_eq!(start.setup, None);
+    let start: ReviewStartRequest = wire(json!({
+        "address": "u",
+        "skill": "s",
+        "setup": {"setup_id": session, "model": "qwen", "reasoning_effort": null},
+    }));
+    assert_eq!(start.setup.expect("setup").setup_id, session);
+
+    assert!(client.contains("\"review_progress\", { operation_id: operationId }"));
+    assert!(client.contains("\"review_cancel\", { operation_id: operationId }"));
+    let progress: ReviewOperationRequest = wire(json!({"operation_id": operation}));
+    assert_eq!(progress.operation_id, operation);
+
+    assert!(client.contains("\"review_info\", { session_id: sessionId }"));
+    assert!(client.contains("\"review_remove\", { session_id: sessionId }"));
+    assert!(client.contains("\"review_skills\", {}"));
+}
+
+#[test]
+fn review_requests_reject_unknown_fields_and_a_path_or_host() {
+    let operation = id();
+    for rejected in [
+        json!({"address": "u", "skill": "s", "setup": null, "host": "evil"}),
+        json!({"address": "u", "skill": "s", "setup": null, "path": "C:\\x"}),
+        json!({"address": "u", "skill": "s", "setup": null, "token": "t"}),
+        json!({"address": "u", "setup": null}),
+        json!({"address": "u", "skill": "s", "setup": {"setup_id": operation}}),
+    ] {
+        assert!(
+            serde_json::from_value::<ReviewStartRequest>(rejected.clone()).is_err(),
+            "{rejected}"
+        );
+    }
+    assert!(
+        serde_json::from_value::<ReviewOperationRequest>(
+            json!({"operation_id": operation, "address": "u"})
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<ReviewOperationRequest>(json!({"operation_id": "nope"})).is_err()
+    );
 }
 
 #[test]

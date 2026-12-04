@@ -68,7 +68,12 @@ pub(super) const fn need_of(name: ToolName) -> Option<Need> {
         | ToolName::CreateDirectory
         | ToolName::RenameFile
         | ToolName::DeleteFile => Some(Need::Write),
-        ToolName::Command | ToolName::WebFetch | ToolName::GitRead | ToolName::GitWrite => None,
+        ToolName::Command
+        | ToolName::WebFetch
+        | ToolName::GitRead
+        | ToolName::GitWrite
+        | ToolName::ReviewFetchFile
+        | ToolName::ReviewDraftComment => None,
     }
 }
 
@@ -338,8 +343,8 @@ pub fn replay_authorized(
     saved_folders: &SavedFolders,
 ) -> bool {
     control
-        .workspace(workspace_id)
-        .is_some_and(|workspace| workspace.permissions().model_read().permits())
+        .session_tool_permissions(workspace_id)
+        .is_some_and(|permissions| permissions.model_read().permits())
         && folders_authorized(control, workspace_id, saved_folders, true)
 }
 
@@ -352,11 +357,13 @@ pub(super) fn live_result_folders_authorized(
     folders: &SavedFolders,
 ) -> bool {
     folders.is_empty()
-        || (control.workspace(workspace_id).is_some_and(|workspace| {
-            let permissions = workspace.permissions();
-            permissions.model_read().permits()
-                && (folders.command_scopes.is_empty() || permissions.model_command().permits())
-        }) && folders_authorized(control, workspace_id, folders, false))
+        || (control
+            .session_tool_permissions(workspace_id)
+            .is_some_and(|permissions| {
+                permissions.model_read().permits()
+                    && (folders.command_scopes.is_empty() || permissions.model_command().permits())
+            })
+            && folders_authorized(control, workspace_id, folders, false))
 }
 
 fn folders_authorized(

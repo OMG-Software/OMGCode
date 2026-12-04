@@ -317,6 +317,28 @@ pub struct CreateError {
     pub may_have_created: bool,
 }
 
+impl CreateError {
+    /// Whether the failure is that an entry already holds the name, or that a
+    /// name above it is a file instead of a folder. The volume decides this,
+    /// by its own rules for case and names, so a caller that tracks names
+    /// itself can still learn that two of them are one.
+    pub fn is_name_conflict(&self) -> bool {
+        #[cfg(windows)]
+        {
+            windows::is_name_conflict(&self.error)
+        }
+        #[cfg(not(windows))]
+        {
+            matches!(
+                self.error.kind(),
+                io::ErrorKind::AlreadyExists
+                    | io::ErrorKind::NotADirectory
+                    | io::ErrorKind::IsADirectory
+            )
+        }
+    }
+}
+
 impl std::fmt::Display for CreateError {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.error.fmt(output)
