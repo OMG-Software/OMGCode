@@ -204,7 +204,18 @@ These are the decisions that a later reader would otherwise have to rediscover.
   short of the 128 MiB limit, because `pr/files.txt` is written after them.
 - **A cancel is looked at again before the review is recorded.** The settings
   store may have been waited for, and a start the operator cancelled in that
-  wait is not recorded.
+  wait is not recorded. From the record on, the start sends nothing and
+  finishes, so a cancel then ends no start and the review is open for the
+  operator to remove.
+- **The starts end once the change is recorded.** A host's removal or a token's
+  replacement cancels the review starts in flight, which hold the token, after
+  the record is written (or may be) and not before: a change that core then
+  refused, such as a revision another writer moved, had already cancelled
+  starts that it did not need to. The shared removal calls `host_unbound` on the
+  caller's `ReviewTurns`. The cancel stays cooperative and does not wait.
+- **A review root that is not there yet refuses a directory that will hold it.**
+  The check compared only an existing root. It now compares the folder that
+  holds the root, which must exist.
 - **The settings-change flag is not held across a dialog that needs it only
   later.** **Remove review…** takes it after the confirmation, for the closing
   record, so a start that has downloaded a review and needs the flag is not

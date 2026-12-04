@@ -368,6 +368,26 @@ fn a_cancel_during_the_fetch_leaves_no_folder_record_or_ledger() {
 }
 
 #[test]
+fn a_cancel_after_the_review_is_recorded_is_too_late_and_the_start_finishes() {
+    // The cancel is looked at for the last time just before the review is
+    // recorded. From then on the start sends nothing and finishes, so a cancel
+    // that arrives while the session is prepared ends no start: the review is
+    // open, and the operator removes it.
+    let fixture = github_fixture();
+    let cancel = CancelToken::new();
+    let trip = cancel.clone();
+    let started = start(&fixture, ADDRESS, &cancel, |_| {
+        trip.cancel();
+        Ok(())
+    })
+    .expect("the start finishes");
+    assert!(cancel.is_cancelled());
+    assert_eq!(review_of(&fixture, started.review_id), Some((true, None)));
+    assert!(root(&fixture).join(started.review_id.to_string()).is_dir());
+    assert_eq!(journals(&fixture.data.join("sessions")).len(), 1);
+}
+
+#[test]
 fn a_host_that_answers_not_found_leaves_nothing_behind() {
     let fixture = fixture(ReviewHostKind::GitHub, |_| Answer::status(404));
     let error = start(&fixture, ADDRESS, &CancelToken::new(), |_| Ok(())).expect_err("refused");

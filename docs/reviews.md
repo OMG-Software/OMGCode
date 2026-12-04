@@ -119,7 +119,9 @@ A token that can read but not post still reviews; **Post** then fails with
   token, read from standard input. The contract first omitted it, but without
   it an expiring token could only be replaced by removing the host and closing
   its reviews. It stores the new item, records the binding, and then deletes
-  the old item, as for a provider's key.
+  the old item, as for a provider's key. It closes no review: a review reads
+  the new token at its next call. The desktop's **Set token…** also asks the
+  review starts in flight to stop; the CLI cannot see them.
 - **`settings` window.** **Reviews → Review hosts** has **Add host…**. Rust
   shows a native confirmation that names the kind, the REST origin, and that
   the token will be sent there and PR files downloaded from there. **Remove…**
@@ -223,7 +225,7 @@ adapter merges.
 
 Core fetches a review when the operator starts it, before the first turn. The
 dialog shows progress and can cancel. A fetch that fails or is cancelled
-removes its folder and creates no session.
+before the review is recorded removes its folder and creates no session.
 
 1. **PR metadata.** Title, description, author, state, the target repository,
    the source repository (a fork when it differs), and the head commit.
@@ -737,12 +739,17 @@ The **Skills** page lists only general skills.
    another origin, and never reaches the model, a journal, or a log. It
    crosses the `settings` webview only once, as it is typed, and is kept in
    no webview state.
-4. The review folder is outside every operator workspace and granted folder,
+4. The review folder is outside every operator workspace and granted folder
+   (a registration or a grant is refused for a directory that holds the review
+   folder root or lies inside it, also before the first review has created the
+   root: then for a directory that holds the folder the root will be created
+   in),
    is the root of its own fixed review workspace record, not an ordinary
    registration, has no container and is never granted to a sandbox, and the
    model writes only in `scratch/` and never sees `.OMGCode`.
 5. A review is bound to its host record's identifier, never its name. Removing
-   or changing that host closes the review: no tool call dispatches after the
+   that host, or finding its record changed, closes the review (replacing its
+   token closes none): no tool call dispatches after the
    closing record, and its turns are stopped and joined. Only then is its
    folder deleted. When that cannot be completed, the review stays closed with
    its folder left on disk, and the result is `review_removal_incomplete` until
@@ -777,6 +784,9 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
   workspace and the session. The session's title is `<repository>#<number>`;
   the PR's own title is shown as inert text and never used. A failure or a
   cancel deletes the folder and ledger and closes any record already written.
+  A cancel is looked at for the last time just before the review is recorded;
+  after that the start sends nothing and finishes, so a cancel that arrives
+  then ends no start, and the review is open for the operator to remove.
   A folder with no record, left by a crash, is deleted by the next start once
   it is a day old.
 - **Fetch limits.** Fetching is sequential: a large PR takes minutes, and the
@@ -841,14 +851,21 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
     name. A process of the same user that can write into the review store
     could swap the folder between the check and the deletion; the check guards
     against a stale record, not against such a process, which can already
-    read the folder.
+    read the folder. A start that fails deletes the folder it created by name
+    without the check, because no record exists yet to compare with, and a link
+    in its place is removed, not entered.
   - A start that fails after its review was recorded closes the record. When
     the settings store cannot be opened for that, the record stays open without
     its folder, and one of the 32 open reviews is used until its host is
     removed.
-  - A host's token replacement cancels the starts in flight but does not wait
+  - A host's removal or token replacement asks the starts in flight to stop
+    once it is recorded, and never for a change that is refused. It does not wait
     for them: a start sends at most the request it is in before it sees the
-    cancel, with the token it loaded, to the host's own REST address.
+    cancel, with the token it loaded, to the host's own REST address. A start
+    that passed its last check, which core makes under the settings lock just
+    before it records the review, records it: after a removal, core's check of
+    the host refuses it; after a replacement, the review reads the new token
+    from then on.
 - **Drafts.** A draft the operator edited is `draft_operator_owned` for the
   model, which can neither replace nor delete it. A path the review's diffs do
   not name, a file with no stored diff, or a line outside the stored diff is
@@ -863,8 +880,9 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
   shows it with the manifest's counts, and the header reads the title,
   author, and state from `review.json` for an open review only, through the
   review's recorded folders and only while the file's digest is the one
-  `review.started` recorded; a closed review shows none of them. They are the
-  host's words, escaped to one line and shown as inert text, and they are in no
+  `review.started` recorded; a closed review shows none of them (a read that
+  began just before the review closed may still return them once, to the
+  operator's window only). They are the host's words, escaped to one line and shown as inert text, and they are in no
   journal.
 - **Right-hand panel.** **Files** (titled "Review folder"), **Context** (the
   token estimate), and **PR context** (the recorded context message and the

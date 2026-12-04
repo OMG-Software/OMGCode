@@ -98,10 +98,25 @@ pub fn remove_review_host_with(
     let credentials = CredentialStore::open(data_root)?;
     let mut store =
         ControlStore::open_existing_waiting(data_root)?.ok_or(ControlError::UnknownReviewHost)?;
-    let unbinding = store.unbind_review_host(name, revision)?;
-    // The record is written. Release the journal before anything slower runs,
-    // so a closing review is never stalled behind this lock.
+    let unbound = store.unbind_review_host(name, revision);
+    // The record is written, or refused. Release the journal before anything
+    // slower runs, so a closing review is never stalled behind this lock.
     drop(store);
+    let unbinding = match unbound {
+        Ok(unbinding) => unbinding,
+        Err(error) => {
+            // A journal write whose outcome is uncertain may have removed the
+            // host, so the starts that hold its token end; any other refusal
+            // recorded nothing and ends none.
+            if matches!(error, ReviewHostCredentialError::RemovalUncertain { .. }) {
+                turns.host_unbound();
+            }
+            return Err(error);
+        }
+    };
+    // The record is written: a start in flight holds the token of a host that is
+    // gone, and ends now rather than at its next request.
+    turns.host_unbound();
     // The record also closed the host's reviews, so nothing starts or
     // dispatches for them. Their turns end and their folders go before the
     // token's item is deleted, so a review still reading with the token ends

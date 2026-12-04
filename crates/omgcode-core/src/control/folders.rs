@@ -244,8 +244,11 @@ impl ControlStore {
         // The broad check comes first: a drive root or the home folder also
         // contains application storage, and its own reason is the clearer one.
         check_not_broad(&directory)?;
-        self.check_not_review_folder(&directory)?;
+        // Application storage holds the review folders, and its own reason is
+        // the clearer one for the data directory, which holds the root before
+        // the first review has created it; the review check follows it.
         self.check_storage_overlap(&directory)?;
+        self.check_not_review_folder(&directory)?;
         // A Claude Code connection's sign-in folder holds its credentials. A
         // granted folder must not reach it, whatever its flags (ADR-0109).
         if self.overlaps_claude_code_sign_in(&directory, None)? {

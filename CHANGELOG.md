@@ -467,7 +467,9 @@ Changes are recorded here before a release version is assigned.
       250-byte paths could fail the whole fetch after the downloads. `review.json`
       is written compactly.
     - Registering a workspace or granting a folder fails closed when the review
-      folder root cannot be found.
+      folder root cannot be found, and, while the first review has not created
+      the root yet, refuses a directory that holds the folder it will be created
+      in.
     - `review_fetch_file`: one call at a time changes a review's ledger
       (`<id>.ledger.lock`; a second call is refused with `review_busy` and sends
       nothing), so its 500-call and 64 MiB budgets cannot be overrun. A file
@@ -488,9 +490,13 @@ Changes are recorded here before a release version is assigned.
     - A draft body with a bidirectional embedding, override, or isolate is
       refused, and a carriage return and line feed pair is accepted as a line
       feed.
-    - A token replacement or host removal that is going to be refused (a stale
-      revision, an unknown host, or settings that changed during the dialog)
-      cancels no start in flight.
+    - The review starts in flight end once a host's removal or a token's
+      replacement is recorded, or may be (an uncertain journal write), and never
+      for a change that core refuses, however late (a stale revision, an unknown
+      host, settings that changed during the dialog or while the call waited for
+      the store). The shared removal tells the desktop's `ReviewTurns`
+      (`host_unbound`); the cancel is still cooperative, and the contract says
+      what a start that passed its last check does.
     - **Remove review…** takes the settings-change flag after its confirmation,
       for the closing record only; held across the dialog it made a start that had
       finished downloading fail with `settings_change_running`.
@@ -515,6 +521,22 @@ Changes are recorded here before a release version is assigned.
       deletes no folder, because it cannot see a turn in the desktop application;
       every review is reported as `review_removal_incomplete` and removing it in
       the desktop finishes it.
+    - Fixed after a second review of this increment, each with a test:
+      - The review header drops the pull request's title the moment an open
+        review is shown as closed; a failed read of the closed review kept the
+        old title.
+      - A request with too many path segments is refused with a message that
+        says 48, not 32.
+      - The contract says that `review-host set-token` closes no review.
+      - The contract says that a cancel is looked at for the last time just
+        before the review is recorded and ends no start after it (a test cancels
+        from inside the session's preparation), that a start that fails deletes
+        the folder it created by name without the record check, and that a
+        summary read begun just before a closing may return once more.
+    - Pinned by a test, as the second review questioned them and they were
+      right: a path of control characters counts at its escaped size in the
+      room budget, and a second distinct file replaces the ledger that the first
+      wrote.
 - Version 0.91.0 implements increment 3 of the pull request review contract,
   review hosts (ADR-0143).
   - The operator can record a review host: a name, one of eight kinds

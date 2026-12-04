@@ -506,15 +506,29 @@ fn refuse_review_folder_overlap(
     directory: &DirectoryRecord,
 ) -> Result<(), ControlError> {
     let root = root?;
+    let overlap = ControlError::ReviewRefused(
+        "a workspace or granted folder cannot contain or lie inside a review folder",
+    );
     let record = match DirectoryRecord::capture(&root) {
         Ok(record) => record,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // The first review creates the root. Nothing can lie inside a folder
+            // that is not there, but a directory that contains the folder it
+            // will be created in would contain it too, so the check is made
+            // against that folder, which must be there: a root whose holder
+            // cannot be found either refuses with that reason.
+            let holder = root.parent().ok_or(ControlError::DirectoryChanged)?;
+            let holder = DirectoryRecord::capture(holder)?;
+            return if directory.contains(&holder)? {
+                Err(overlap)
+            } else {
+                Ok(())
+            };
+        }
         Err(error) => return Err(error.into()),
     };
     if record.contains(directory)? || directory.contains(&record)? {
-        return Err(ControlError::ReviewRefused(
-            "a workspace or granted folder cannot contain or lie inside a review folder",
-        ));
+        return Err(overlap);
     }
     Ok(())
 }

@@ -114,6 +114,11 @@ export function createReviewHeader(handlers: ReviewHeaderHandlers): ReviewHeader
   }
 
   function headline(): string {
+    // A review shown as closed keeps no title, not even the one an earlier read of it
+    // showed while it was open, which a late or failed read of the closed review would leave.
+    if (info !== null && closed()) {
+      return REVIEW_TITLE_GONE;
+    }
     if (info !== null) {
       return info.title ?? REVIEW_TITLE_GONE;
     }
