@@ -34,6 +34,7 @@
 //! | `turns` | the table of chat turns, their cancel tokens and thread handles |
 //! | `reviews` | outstanding single-use approval review tokens |
 //! | `events` | the one chat event subscriber and the running turns' previews |
+//! | `review_ops` | the table of pull request review starts, their cancel tokens and thread handles (ADR-0144) |
 //! | `pending_cache` | an atomic copy of the last pending-approval count read |
 //! | `approval_wait_observer` | the shell's one approval-wait observer (ADR-0105) |
 //! | `session_choices` | the read-modify-write of `session-connections.json` (ADR-0071) |
@@ -45,7 +46,8 @@
 //! while a subscriber sink runs, so a sink must not block or call the service
 //! (see [`ChatEventSink`]). The `approval_wait_observer` lock is held only to
 //! clone or replace the observer, with no other lock, and never while the
-//! observer runs. No service lock and no open
+//! observer runs. The `review_ops` lock is held for short bookkeeping only, with
+//! no other lock. No service lock and no open
 //! control store is held across provider I/O, a chat turn, a journal
 //! inspection, a thread join, or a sleep. The one deliberate exception is the
 //! `index` lock during a refresh: a refresh needs `&mut SessionIndex`, so it
@@ -86,6 +88,9 @@
 //! waiting; the abandoned thread leaves
 //! its journal with an open turn, which the operator can close later with the
 //! interrupt command or the trusted CLI. After shutdown no new turn starts.
+//! Shutdown first cancels every running pull request review start, so none
+//! begins and none is left fetching, and joins them within the same grace period;
+//! a start still running is reported in `review_starts_still_running`.
 
 mod approvals;
 mod chat;
@@ -98,6 +103,7 @@ mod instructions;
 mod preferences;
 mod processes;
 mod review_tokens;
+mod reviews;
 mod session_connections;
 mod session_setup;
 mod sessions;
@@ -138,6 +144,7 @@ pub use self::processes::{
     SessionProcesses,
 };
 use self::review_tokens::ReviewTokens;
+use self::reviews::ReviewOps;
 pub use self::settings_changes::{Confirmation, FilePurpose, FolderPurpose, SettingsPrompt};
 pub use self::settings_discovery::{
     DiscoveredProfilesRequest, MAX_SELECTED_PROPOSALS, ProposedRootView, ProposedVariableView,
@@ -181,14 +188,17 @@ pub use self::wire::{
     GitWorkerState, GitWorkerView, GitWorktreeState, GrantedFolderView, MessageRoleDto,
     ModelChoice, NewConnectionKind, PackageProfileView, PermissionFlags, PermissionsChangeRequest,
     PreferencesSource, ProviderProfileView, ReviewHostAddRequest, ReviewHostRemoveRequest,
-    ReviewHostTokenRequest, ReviewHostView, SearchHit, SearchRequest, SearchResult, SearchRoleDto,
-    SessionContext, SessionCreateRequest, SessionEffortSelectRequest, SessionModelSelectRequest,
-    SessionRequest, SessionSetup, SessionSetupChoice, SessionSetupProvider, SessionSkills,
-    SessionStatus, SessionSummary, SessionTree, SettingsOverview, SettingsRevisionRequest,
-    SettingsScope, SkillOverrideView, SkillSettingView, SnippetPart, ToolOutcomeDto,
-    ToolchainProfileView, ToolsMode, TranscriptEntry, TranscriptPage, TranscriptRequest,
-    TreeRequest, TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup, WorkspaceInstructionsRequest,
-    WorkspaceList, WorkspaceRevisionRequest, WorkspaceSettingsView,
+    ReviewHostTokenRequest, ReviewHostView, ReviewInfoView, ReviewMark, ReviewOperation,
+    ReviewOperationError, ReviewOperationRequest, ReviewOperationState, ReviewProgressView,
+    ReviewRemoveResult, ReviewSkillList, ReviewSkillView, ReviewStartRequest, SearchHit,
+    SearchRequest, SearchResult, SearchRoleDto, SessionContext, SessionCreateRequest,
+    SessionEffortSelectRequest, SessionModelSelectRequest, SessionRequest, SessionSetup,
+    SessionSetupChoice, SessionSetupProvider, SessionSkills, SessionStatus, SessionSummary,
+    SessionTree, SettingsOverview, SettingsRevisionRequest, SettingsScope, SkillOverrideView,
+    SkillSettingView, SnippetPart, ToolOutcomeDto, ToolchainProfileView, ToolsMode,
+    TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest, TreeSort, TreeView,
+    WorkspaceChoice, WorkspaceGroup, WorkspaceInstructionsRequest, WorkspaceList,
+    WorkspaceRevisionRequest, WorkspaceSettingsView,
 };
 pub use self::workspace_entries::WorkspaceEntriesRequest;
 use crate::credential_source::resolve_connection_and_kind;
@@ -347,6 +357,9 @@ struct Inner {
     index: Mutex<IndexState>,
     turns: Mutex<TurnTable>,
     reviews: Mutex<ReviewTokens>,
+    /// The pull request review starts (ADR-0144). Keep every critical section
+    /// to bookkeeping: a start's thread owns the fetch.
+    review_ops: Mutex<ReviewOps>,
     /// The one chat event subscriber and the running turns' previews.
     events: Mutex<EventHub>,
     /// The last pending-approval count read, served when the settings store is
@@ -441,6 +454,7 @@ impl DesktopService {
                 index: Mutex::new(IndexState::new(index)),
                 turns: Mutex::new(TurnTable::default()),
                 reviews: Mutex::new(ReviewTokens::default()),
+                review_ops: Mutex::new(ReviewOps::default()),
                 events: Mutex::new(EventHub::default()),
                 pending_cache: AtomicU64::new(0),
                 approval_wait_observer: Mutex::new(None),

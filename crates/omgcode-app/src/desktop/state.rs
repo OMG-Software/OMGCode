@@ -1,7 +1,7 @@
 //! Shared helpers over the service state: locks, bounded refresh, journal
 //! resolution, the settings-store opener, and session summaries.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::MutexGuard;
 use std::thread;
@@ -19,7 +19,7 @@ use super::Inner;
 use super::error::DesktopError;
 use super::review_tokens::ReviewTokens;
 use super::turns::TurnTable;
-use super::wire::{SessionStatus, SessionSummary, SettingsScope};
+use super::wire::{ReviewMark, SessionStatus, SessionSummary, SettingsScope};
 
 /// Journals inspected per `refresh` call.
 const REFRESH_CHUNK: usize = 200;
@@ -42,6 +42,28 @@ const TITLE_UNREADABLE: &str = "(unreadable session)";
 const TITLE_UNTITLED: &str = "(untitled session)";
 /// Folder text for a path that another operating system recorded.
 const FOLDER_NOT_REPRESENTABLE: &str = "(path not representable on this system)";
+
+/// Which recorded workspace identifiers are review workspaces, open or
+/// closed, as one read of the settings store showed them (ADR-0144).
+///
+/// A session is a review session exactly when its recorded workspace is one of
+/// these; the session index's skill binding only tells a caller whether the
+/// store needs to be read at all.
+#[derive(Debug, Default)]
+pub(super) struct ReviewMarks(HashMap<Uuid, ReviewMark>);
+
+impl ReviewMarks {
+    /// No review workspace is known. Only a caller that never shows a
+    /// session's review state may use this.
+    pub(super) fn none() -> Self {
+        Self::default()
+    }
+
+    /// The mark of the session whose journal recorded `workspace_id`.
+    pub(super) fn of(&self, workspace_id: Option<Uuid>) -> Option<ReviewMark> {
+        workspace_id.and_then(|id| self.0.get(&id).copied())
+    }
+}
 
 /// The index connection with its refresh bookkeeping.
 pub(super) struct IndexState {
@@ -188,6 +210,41 @@ impl Inner {
             .is_some_and(|store| store.registered_workspace(workspace).is_some()))
     }
 
+    /// Read which workspaces are review workspaces, when `needed`.
+    ///
+    /// A caller passes `needed` only when a session it is about to show
+    /// recorded a review skill binding, so a listing without reviews never
+    /// opens the settings store for this. The store is released before the
+    /// result is used.
+    ///
+    /// # Errors
+    ///
+    /// `busy` when the settings store stays held, `control` when it is invalid.
+    pub(super) fn review_marks(&self, needed: bool) -> Result<ReviewMarks, DesktopError> {
+        if !needed {
+            return Ok(ReviewMarks::none());
+        }
+        let Some(store) = self.open_control()? else {
+            return Ok(ReviewMarks::none());
+        };
+        let marks = store
+            .review_workspaces()
+            .iter()
+            .map(|review| {
+                (
+                    *review.id().as_uuid(),
+                    if review.is_active() {
+                        ReviewMark::Open
+                    } else {
+                        ReviewMark::Closed
+                    },
+                )
+            })
+            .collect();
+        drop(store);
+        Ok(ReviewMarks(marks))
+    }
+
     /// Open the settings store, creating an empty one when none exists, and
     /// wait briefly for another holder (ADR-0060).
     ///
@@ -229,7 +286,11 @@ pub(super) fn status_of(session: &IndexedSession, running: &HashSet<Uuid>) -> Se
 }
 
 /// Summarize an indexed session for the interface.
-pub(super) fn summary_of(session: &IndexedSession, running: &HashSet<Uuid>) -> SessionSummary {
+pub(super) fn summary_of(
+    session: &IndexedSession,
+    running: &HashSet<Uuid>,
+    marks: &ReviewMarks,
+) -> SessionSummary {
     let status = status_of(session, running);
     let placeholder = match status {
         SessionStatus::Invalid => TITLE_UNREADABLE,
@@ -252,6 +313,7 @@ pub(super) fn summary_of(session: &IndexedSession, running: &HashSet<Uuid>) -> S
         } else {
             None
         },
+        review: marks.of(session.workspace_id),
     }
 }
 
@@ -312,7 +374,10 @@ pub(super) fn folder_of_directory(directory: Option<PathBuf>) -> String {
 }
 
 /// Summarize a fresh inspection. No turn of this session runs here.
-pub(super) fn summary_of_inspection(inspection: &SessionInspection) -> SessionSummary {
+pub(super) fn summary_of_inspection(
+    inspection: &SessionInspection,
+    marks: &ReviewMarks,
+) -> SessionSummary {
     SessionSummary {
         session_id: inspection.session_id,
         title: display_safe_line(&inspection.title),
@@ -326,6 +391,7 @@ pub(super) fn summary_of_inspection(inspection: &SessionInspection) -> SessionSu
         archived: inspection.archived,
         event_count: inspection.event_count,
         invalid_code: None,
+        review: marks.of(Some(inspection.workspace_id)),
     }
 }
 

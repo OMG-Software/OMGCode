@@ -91,4 +91,10 @@ pub const COMMAND_NAMES: &[&str] = &[
     "settings_add_review_host",
     "settings_set_review_host_token",
     "settings_remove_review_host",
+    "review_skills",
+    "review_start",
+    "review_progress",
+    "review_cancel",
+    "review_info",
+    "review_remove",
 ];

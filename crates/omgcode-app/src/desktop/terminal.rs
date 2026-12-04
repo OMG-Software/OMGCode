@@ -1018,8 +1018,10 @@ impl DesktopService {
     /// `invalid_request` for a size out of range, when no shell was found, when
     /// four terminals are already open, or when the shell cannot start;
     /// `not_found` for an unknown session; `unknown_workspace` when its
-    /// workspace is not registered here; `cancelled` when the operator does not
-    /// confirm; `busy`, `control`, or `internal`.
+    /// workspace is not registered here; `terminal_unavailable` for a review
+    /// session, whose folder holds untrusted pull request content (ADR-0144);
+    /// `cancelled` when the operator does not confirm; `busy`, `control`, or
+    /// `internal`.
     pub fn terminal_open(
         &self,
         request: TerminalOpenRequest,
@@ -1082,6 +1084,11 @@ impl DesktopService {
     fn session_folder(&self, session_id: Uuid) -> Result<PathBuf, DesktopError> {
         let Some((store, workspace_id)) = self.session_workspace(SessionRequest { session_id })?
         else {
+            // A review's folder is not a registered workspace, and no terminal
+            // starts in it, open or closed.
+            if self.inner.is_review_session(session_id)? {
+                return Err(DesktopError::terminal_unavailable());
+            }
             return Err(DesktopError::unknown_workspace());
         };
         workspace_folder(&store, workspace_id)

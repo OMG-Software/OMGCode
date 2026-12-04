@@ -163,7 +163,24 @@ fn remove(data_root: &Path, name: &str, revision: u64) -> Result<(), CliError> {
         },
     });
     add_orphan_warning(&mut output, removal.orphan.as_ref());
+    add_review_removal_warning(&mut output, &removal.incomplete());
     print_json(&output)
+}
+
+/// Name the closed reviews whose folders were not deleted. The host and its
+/// token are removed either way; a review's folder is retried by removing the
+/// review from the desktop application, which no command here does.
+fn add_review_removal_warning(output: &mut serde_json::Value, incomplete: &[uuid::Uuid]) {
+    if let (false, Some(object)) = (incomplete.is_empty(), output.as_object_mut()) {
+        object.insert(
+            omgcode_app::REMOVAL_INCOMPLETE.to_owned(),
+            json!({
+                "code": omgcode_app::REMOVAL_INCOMPLETE,
+                "reviews": incomplete,
+                "message": "The host is removed and these reviews are closed, but their folders were not deleted. Remove each review in the desktop application to retry.",
+            }),
+        );
+    }
 }
 
 /// Stable error codes for a review host command, with the native-store codes
@@ -208,6 +225,26 @@ mod tests {
 
     fn id(text: &str) -> CredentialId {
         CredentialId::parse(text).expect("credential id")
+    }
+
+    /// A closed review whose folder stayed is named under its stable code; a
+    /// removal that left nothing adds no field.
+    #[test]
+    fn an_incomplete_review_removal_is_named_and_a_complete_one_adds_nothing() {
+        let mut output = json!({ "removed_review_host": {} });
+        add_review_removal_warning(&mut output, &[]);
+        assert!(output.get("review_removal_incomplete").is_none());
+
+        let review = uuid::Uuid::new_v4();
+        add_review_removal_warning(&mut output, &[review]);
+        let warning = &output["review_removal_incomplete"];
+        assert_eq!(warning["code"], "review_removal_incomplete");
+        assert_eq!(warning["reviews"], json!([review]));
+        assert!(
+            warning["message"]
+                .as_str()
+                .is_some_and(|text| text.contains("desktop application"))
+        );
     }
 
     /// Failures that leave an item behind name its identifier under a stable

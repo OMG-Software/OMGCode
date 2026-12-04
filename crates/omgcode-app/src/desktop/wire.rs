@@ -18,6 +18,7 @@ use omgcode_core::provider::ReasoningEffort;
 use omgcode_core::session::{MessageRole, MessageSource, ToolOutcome};
 use omgcode_core::turn::DEFAULT_MAX_TOOL_CALLS;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use super::error::DesktopError;
@@ -254,6 +255,17 @@ pub enum SessionStatus {
     Invalid,
 }
 
+/// Whether a review session's review is open or closed (ADR-0144). Read from
+/// the settings store's review workspace record, never from the journal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewMark {
+    /// The review accepts turns and tool calls.
+    Open,
+    /// The review was closed: nothing starts or dispatches for it.
+    Closed,
+}
+
 /// One session as the tree, search, and lifecycle commands show it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct SessionSummary {
@@ -273,6 +285,9 @@ pub struct SessionSummary {
     pub event_count: u64,
     /// Stable failure code for an `invalid` journal.
     pub invalid_code: Option<String>,
+    /// `open` or `closed` for a session of a review workspace, and `null` for
+    /// every other session.
+    pub review: Option<ReviewMark>,
 }
 
 /// Sessions that share a recorded workspace folder.
@@ -289,12 +304,158 @@ pub struct WorkspaceGroup {
 /// The `session_tree` response.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct SessionTree {
-    /// Groups in order of first appearance.
+    /// Groups in order of first appearance. A review session is never in one.
     pub groups: Vec<WorkspaceGroup>,
+    /// The sessions of review workspaces, open and closed, in listing order.
+    pub reviews: Vec<SessionSummary>,
     /// How many sessions the view holds before the listing limit applied.
     pub indexed_sessions: u64,
     /// Directory entries the last refresh skipped as links or unrecognized.
     pub skipped_entries: u64,
+}
+
+/// One review skill the operator enabled, as the start dialog lists it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ReviewSkillView {
+    /// The skill's name, as `review_start` takes it.
+    pub name: String,
+    /// The skill's display-safe description.
+    pub description: String,
+}
+
+/// The `review_skills` response: effectively enabled review skills only.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ReviewSkillList {
+    /// The skills in name order.
+    pub skills: Vec<ReviewSkillView>,
+}
+
+/// Arguments of `review_start`. A caller names an address and a skill and
+/// never supplies a path, a host, or a token.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewStartRequest {
+    /// The pull request address the operator typed. Core parses it.
+    pub address: String,
+    /// The name of an enabled review skill.
+    pub skill: String,
+    /// Initial provider, model, and effort from the new-session dialog.
+    pub setup: Option<SessionSetupChoice>,
+}
+
+/// The `review_start` response.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct ReviewOperation {
+    /// Names the running start for `review_progress` and `review_cancel`.
+    pub operation_id: Uuid,
+}
+
+/// Arguments of `review_progress` and `review_cancel`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewOperationRequest {
+    /// The operation `review_start` returned.
+    pub operation_id: Uuid,
+}
+
+/// Where a review start stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewOperationState {
+    /// The start is still fetching.
+    Running,
+    /// The review exists and its session was created.
+    Done,
+    /// The start failed; `error` says why.
+    Failed,
+    /// A cancel request ended the start.
+    Cancelled,
+}
+
+/// Why a review start failed. Both texts are fixed; none comes from a host.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ReviewOperationError {
+    /// The stable failure code.
+    pub code: String,
+    /// The fixed message for the code.
+    pub message: String,
+}
+
+/// The `review_progress` and `review_cancel` response.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ReviewProgressView {
+    /// The operation this describes.
+    pub operation_id: Uuid,
+    /// Where the start stands.
+    pub state: ReviewOperationState,
+    /// The fetch phase: `starting`, `pull_request`, `changed_files`,
+    /// `head_tree`, `file_versions`, `manifest`, or `done`.
+    pub phase: String,
+    /// Files done in the current phase.
+    pub done: u32,
+    /// Changed files the review fetches.
+    pub total: u32,
+    /// Whether a cancel request was made.
+    pub cancel_requested: bool,
+    /// Only when `state` is `failed`.
+    pub error: Option<ReviewOperationError>,
+    /// Only when `state` is `done`; its `review` is `open`.
+    pub session: Option<SessionSummary>,
+}
+
+/// The `review_remove` response.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ReviewRemoveResult {
+    /// Whether the review is closed. It is when the command returns at all.
+    pub closed: bool,
+    /// Whether the review folder was deleted.
+    pub folder_deleted: bool,
+    /// `review_removal_incomplete` when the folder is left, else `null`.
+    pub code: Option<String>,
+}
+
+/// The `review_info` response. Every text except the identifier and the
+/// numbers is untrusted: it came from a host or a pull request.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ReviewInfoView {
+    /// The review's identifier, which is its workspace identifier.
+    pub review_id: Uuid,
+    /// Whether the review is open.
+    pub open: bool,
+    /// The recorded review host's name.
+    pub host_name: String,
+    /// The recorded review host's kind.
+    pub host_kind: String,
+    /// The recorded review host's REST origin.
+    pub rest_origin: String,
+    /// The repository the pull request targets.
+    pub target_repository: String,
+    /// The repository the pull request comes from.
+    pub source_repository: String,
+    /// The pull request number.
+    pub pull_request: u64,
+    /// The base commit, as recorded.
+    pub base_commit: String,
+    /// The head commit, as recorded.
+    pub head_commit: String,
+    /// How many changed files the review fetched.
+    pub changed_files: u32,
+    /// How many files the host reported, when it did.
+    pub total_files: Option<u32>,
+    /// Whether the host's file list was cut short.
+    pub partial: bool,
+    /// Counts of files that were not fetched, by outcome.
+    pub incomplete: BTreeMap<String, u32>,
+    /// The pull request title, from `review.json`; `null` once closed.
+    pub title: Option<String>,
+    /// The pull request author, from `review.json`; `null` once closed.
+    pub author: Option<String>,
+    /// The pull request state, from `review.json`; `null` once closed.
+    pub state: Option<String>,
+    /// The recorded pull request context message.
+    pub context: Option<String>,
+    /// Whether that message holds the whole description.
+    pub context_complete: Option<bool>,
 }
 
 /// A run of snippet text.

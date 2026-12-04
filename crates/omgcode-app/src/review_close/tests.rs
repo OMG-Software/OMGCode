@@ -178,6 +178,8 @@ fn removing_a_host_closes_its_reviews_and_deletes_their_folders_before_its_token
         remove_review_host_with(&fixture.data, "acme", revision, &NoTurns).expect("removal");
     assert!(removal.orphan.is_none(), "the token item was deleted");
     assert!(!first_folder.exists() && !second_folder.exists());
+    assert_eq!(removal.reviews.len(), 2);
+    assert!(removal.incomplete().is_empty());
     let store = ControlStore::open(&fixture.data).expect("control store");
     for id in [first, second] {
         let workspace: WorkspaceId = id.to_string().parse().expect("id");
@@ -199,6 +201,9 @@ fn a_host_removal_stuck_on_a_turn_still_removes_the_host_and_keeps_the_folder() 
     assert!(removal.orphan.is_none());
     assert_eq!(*stuck.0.borrow(), vec![id]);
     assert!(folder.is_dir(), "the folder waits for a retry");
+    // The removal says which review was left, instead of reporting success.
+    assert_eq!(removal.incomplete(), vec![id]);
+    assert_eq!(removal.reviews[0].code(), Some(crate::REMOVAL_INCOMPLETE));
     let store = ControlStore::open(&fixture.data).expect("control store");
     assert!(store.review_host("acme").is_none());
 }

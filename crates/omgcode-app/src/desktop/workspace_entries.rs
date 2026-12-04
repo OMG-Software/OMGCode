@@ -31,14 +31,16 @@ pub struct WorkspaceEntriesRequest {
 
 impl DesktopService {
     /// List one directory of a session's registered workspace: names and kinds,
-    /// directories first, bounded, with a `truncated` flag.
+    /// directories first, bounded, with a `truncated` flag. For a session of an
+    /// open review it lists the review's folder the same way; for a closed
+    /// review it refuses with `review_closed` (ADR-0144).
     ///
     /// # Errors
     ///
     /// `not_found` for an unknown session, `unknown_workspace` when the
-    /// session's workspace is not registered here, `invalid_request` for an
-    /// unacceptable component or a directory that cannot be listed, `busy`,
-    /// `control`, or `internal`.
+    /// session's workspace is not registered here, `review_closed` for a closed
+    /// review, `invalid_request` for an unacceptable component or a directory
+    /// that cannot be listed, `busy`, `control`, or `internal`.
     pub fn workspace_entries(
         &self,
         request: WorkspaceEntriesRequest,
@@ -47,13 +49,42 @@ impl DesktopService {
             session_id: request.session_id,
         })?
         else {
-            return Err(DesktopError::unknown_workspace());
+            return self.review_entries(&request);
         };
         let scope = entries_scope(&store, workspace_id, &request.path)
             .map_err(|error| DesktopError::from_entries(&error))?;
         // The open store is the settings lock: release it before the listing
         // touches the file system, as the Git status run does, so a send or a
         // settings change is not refused as busy meanwhile.
+        drop(store);
+        list_entries(&scope).map_err(|error| DesktopError::from_entries(&error))
+    }
+}
+
+impl DesktopService {
+    /// The listing of a review session's folder, or `unknown_workspace` for a
+    /// session of no review. The folder comes from the settings store's review
+    /// record, never from the caller, and a closed review lists nothing.
+    fn review_entries(
+        &self,
+        request: &WorkspaceEntriesRequest,
+    ) -> Result<WorkspaceListing, DesktopError> {
+        let inner = &self.inner;
+        let Some((recorded, _)) = inner.session_recorded_workspace(request.session_id)? else {
+            return Err(DesktopError::unknown_workspace());
+        };
+        let Some(store) = inner.open_control()? else {
+            return Err(DesktopError::unknown_workspace());
+        };
+        let Some(review) = store.review_workspace_for(recorded) else {
+            return Err(DesktopError::unknown_workspace());
+        };
+        if !review.is_active() {
+            return Err(DesktopError::review_closed());
+        }
+        let scope = entries_scope(&store, review.id(), &request.path)
+            .map_err(|error| DesktopError::from_entries(&error))?;
+        // As for a workspace, the store is released before the listing.
         drop(store);
         list_entries(&scope).map_err(|error| DesktopError::from_entries(&error))
     }

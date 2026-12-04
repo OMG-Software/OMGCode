@@ -416,10 +416,15 @@ impl DesktopService {
     /// and may leave its journal with an open turn, which the operator can
     /// close later with the interrupt command. While a Claude Code turn runs,
     /// the wait is at least core's 30-second `CLAUDE_CODE_TURN_STOP_WAIT`,
-    /// so its process tree can stop and be observed ended (ADR-0111). After
-    /// shutdown, `chat_send` is refused.
+    /// so its process tree can stop and be observed ended (ADR-0111). Every
+    /// running review start is cancelled first and joined within the same
+    /// grace period; one that is left is reported in `review_starts_still_running`.
+    /// After shutdown, `chat_send` and `review_start` are refused.
     pub fn shutdown(&self, grace: Duration) -> ShutdownReport {
-        // Turns are stopped first: the table closes and every turn is asked to
+        // Review starts are cancelled before anything else: the table closes,
+        // so none begins, and every running one is asked to stop fetching.
+        let starts = self.inner.begin_shutdown_review_starts(grace);
+        // Turns are stopped next: the table closes and every turn is asked to
         // cancel, so none starts, and none goes on sending model requests and
         // dispatching tools, while the terminals are closed. The grace period
         // for them counts from that request.
@@ -429,8 +434,12 @@ impl DesktopService {
         // shell that the operating system did not end in that time is
         // reported, not hidden.
         let shells_still_running = self.inner.close_terminals();
+        // The starts are joined before the turns are waited for, within the
+        // grace period that began when they were cancelled.
+        let review_starts_still_running = self.inner.finish_shutdown_review_starts(starts);
         let mut report = self.inner.finish_shutdown_turns(begun);
         report.shells_still_running = shells_still_running;
+        report.review_starts_still_running = review_starts_still_running;
         // No turn starts after shutdown, so the observer is no longer needed.
         // Dropping it ends the cycle a shell observer may form with this
         // service. A poisoned lock is recovered: the value is a whole `Option`.
