@@ -3,6 +3,8 @@
 //! review with `review_host_kind_unsupported`.
 
 use super::adapter::{HostHttp, ReviewAdapter};
+use super::bitbucket_cloud::{self, BitbucketCloudAdapter};
+use super::bitbucket_data_center::{self, BitbucketDataCenterAdapter};
 use super::error::ReviewError;
 use super::github::{GitHubAdapter, Lookup};
 use super::url::PullRequestRef;
@@ -23,6 +25,10 @@ pub fn supports(kind: ReviewHostKind, pull_request: &PullRequestRef) -> Result<(
             ReviewHostKind::GitHub | ReviewHostKind::GitHubEnterprise,
             PullRequestRef::GitHub { .. },
         ) => Ok(()),
+        (ReviewHostKind::BitbucketCloud, PullRequestRef::BitbucketCloud { .. })
+        | (ReviewHostKind::BitbucketDataCenter, PullRequestRef::BitbucketDataCenter { .. }) => {
+            Ok(())
+        }
         _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),
     }
 }
@@ -49,6 +55,27 @@ pub fn adapter_for<'a>(
             },
         ) => Ok(Box::new(GitHubAdapter::new(
             http, owner, repo, *number, lookup,
+        ))),
+        (
+            ReviewHostKind::BitbucketCloud,
+            PullRequestRef::BitbucketCloud {
+                workspace,
+                repository,
+                id,
+            },
+        ) => Ok(Box::new(BitbucketCloudAdapter::new(
+            http, workspace, repository, *id,
+        ))),
+        (
+            ReviewHostKind::BitbucketDataCenter,
+            PullRequestRef::BitbucketDataCenter {
+                project,
+                repository,
+                personal,
+                id,
+            },
+        ) => Ok(Box::new(BitbucketDataCenterAdapter::new(
+            http, project, repository, *personal, *id,
         ))),
         _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),
     }
@@ -86,6 +113,12 @@ pub fn pull_request_of(
                 repo: repo.to_owned(),
                 number,
             })
+        }
+        ReviewHostKind::BitbucketCloud => {
+            bitbucket_cloud::pull_request_ref(target_repository, number)
+        }
+        ReviewHostKind::BitbucketDataCenter => {
+            bitbucket_data_center::pull_request_ref(target_repository, number)
         }
         _ => Err(ReviewError::Refused(UNSUPPORTED_CODE, UNSUPPORTED_TEXT)),
     }
