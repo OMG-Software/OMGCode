@@ -14,7 +14,7 @@ use omgcode_platform::broker::{RelativePath, Workspace};
 use uuid::Uuid;
 
 use super::error::ReviewError;
-use super::model::MAX_PR_BYTES;
+use super::model::{MAX_PR_BYTES, PR_METADATA_RESERVE};
 use crate::workspace::DirectoryRecord;
 
 /// The folders a new review folder starts with, parents first.
@@ -112,9 +112,10 @@ impl ReviewFolder {
         self.pr_bytes
     }
 
-    /// Whether `bytes` more fit the `pr/` budget.
+    /// Whether `bytes` more of a version or a diff fit the `pr/` budget, which
+    /// keeps [`PR_METADATA_RESERVE`] free for the file list written after them.
     pub const fn pr_has_room(&self, bytes: u64) -> bool {
-        self.pr_bytes.saturating_add(bytes) <= MAX_PR_BYTES
+        self.pr_bytes.saturating_add(bytes) <= MAX_PR_BYTES - PR_METADATA_RESERVE
     }
 
     /// Create the file `relative` (`/`-separated, already validated) with
@@ -194,10 +195,30 @@ impl ReviewFolder {
 /// Only core and the broker ever created entries here, and the broker makes
 /// no link, so removal follows none: a link would be removed, not entered.
 pub fn delete_folder(path: &Path) -> bool {
-    match std::fs::remove_dir_all(path) {
+    delete_folder_with(path, remove_tree)
+}
+
+fn remove_tree(path: &Path) -> io::Result<()> {
+    std::fs::remove_dir_all(path)
+}
+
+/// [`delete_folder`] with the removal given. A failure counts as success only
+/// when nothing is at `path`: a `NotFound` error can name an entry inside the
+/// folder (or, on Windows, a path component), and the folder is still there.
+fn delete_folder_with(path: &Path, remove: impl FnOnce(&Path) -> io::Result<()>) -> bool {
+    match remove(path) {
         Ok(()) => true,
-        Err(error) => error.kind() == io::ErrorKind::NotFound,
+        Err(_) => is_absent(path),
     }
+}
+
+/// Whether nothing, not even a link, is at `path`. A path that cannot be
+/// examined is not absent.
+pub fn is_absent(path: &Path) -> bool {
+    matches!(
+        std::fs::symlink_metadata(path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound
+    )
 }
 
 #[cfg(test)]
@@ -206,6 +227,17 @@ mod tests {
 
     fn data_root() -> tempfile::TempDir {
         tempfile::tempdir().expect("temp dir")
+    }
+
+    #[test]
+    fn the_pr_budget_keeps_room_for_the_file_list_written_after_the_versions() {
+        let data = data_root();
+        let root = data.path().join("reviews-v1");
+        let (folder, _) = ReviewFolder::create(&root, Uuid::new_v4()).expect("create");
+        let versions = MAX_PR_BYTES - PR_METADATA_RESERVE;
+        assert!(folder.pr_has_room(versions));
+        assert!(!folder.pr_has_room(versions + 1));
+        assert!(!folder.pr_has_room(u64::MAX), "a sum cannot wrap");
     }
 
     #[test]
@@ -261,6 +293,27 @@ mod tests {
         assert!(!is_collision(&error), "{error:?}");
         drop(folder);
         assert!(delete_folder(&path));
+    }
+
+    #[test]
+    fn a_failed_removal_counts_only_when_nothing_is_left_at_the_folder() {
+        let data = data_root();
+        let root = data.path().join("reviews-v1");
+        let (folder, path) = ReviewFolder::create(&root, Uuid::new_v4()).expect("create");
+        drop(folder);
+        let failure = |kind| move |_: &Path| Err(io::Error::from(kind));
+        // `NotFound` from inside a folder that is still there is not success.
+        assert!(!delete_folder_with(&path, failure(io::ErrorKind::NotFound)));
+        assert!(!delete_folder_with(
+            &path,
+            failure(io::ErrorKind::PermissionDenied)
+        ));
+        assert!(path.is_dir());
+        // The same error once the folder is gone is.
+        assert!(delete_folder(&path));
+        assert!(delete_folder_with(&path, failure(io::ErrorKind::NotFound)));
+        assert!(is_absent(&path));
+        assert!(!is_absent(&root));
     }
 
     #[test]

@@ -578,6 +578,38 @@ fn a_host_that_keeps_limiting_stops_the_step_and_a_long_wait_is_not_slept() {
 }
 
 #[test]
+fn a_reset_time_from_the_host_cannot_overflow_or_make_the_step_sleep_for_long() {
+    // A primary limit names the epoch second when it resets. The largest value
+    // is far past the wait limit: the step stops at once, with no overflow.
+    for reset in ["18446744073709551615", "9999999999999"] {
+        let (host, seen) = counting(vec![
+            Answer::status(403)
+                .with_header("X-RateLimit-Remaining", "0")
+                .with_header("X-RateLimit-Reset", reset),
+        ]);
+        let client = host.client(ReviewHostKind::GitHub);
+        let cancel = CancelToken::new();
+        let mut http = short_waits(HostHttp::new(&client, &cancel, 100));
+        let started = std::time::Instant::now();
+        assert_eq!(http.get(&probe()).unwrap_err(), ReviewError::RateLimited);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1, "{reset}");
+        assert!(started.elapsed() < Duration::from_secs(10), "{reset}");
+    }
+    // A reset time that has passed waits the one second that is always added,
+    // which the short limit of this test refuses.
+    let (host, seen) = counting(vec![
+        Answer::status(403)
+            .with_header("X-RateLimit-Remaining", "0")
+            .with_header("X-RateLimit-Reset", "0"),
+    ]);
+    let client = host.client(ReviewHostKind::GitHub);
+    let cancel = CancelToken::new();
+    let mut http = short_waits(HostHttp::new(&client, &cancel, 100));
+    assert_eq!(http.get(&probe()).unwrap_err(), ReviewError::RateLimited);
+    assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[test]
 fn other_statuses_are_not_retried_and_the_budget_and_cancel_stop_requests() {
     for (status, code) in [
         (401, "review_host_unauthorized"),

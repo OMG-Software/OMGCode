@@ -2,6 +2,11 @@ import type { IpcError } from "./types";
 
 /** Error code of a chat turn the operator cancelled. The core sets it; the window matches only this code. */
 export const CANCELLED_CODE = "cancelled";
+/**
+ * Core refuses a read of a session while a turn of it runs. Nothing is wrong, and the same read
+ * succeeds once the turn ends, so a view shows its loading state and asks again.
+ */
+export const BUSY_CODE = "busy";
 /** The settings window chose another model connection after this window read its endpoint. */
 export const CONNECTION_CHANGED_CODE = "connection_changed";
 

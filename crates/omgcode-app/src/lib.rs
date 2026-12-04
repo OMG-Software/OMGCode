@@ -49,7 +49,7 @@ pub use error::{AppError, ErrorKind};
 pub use model_client::ModelClient;
 pub use paths::data_root;
 pub use review_close::{
-    NoTurns, REMOVAL_INCOMPLETE, ReviewRemoval, ReviewTurns, STOP_WAIT, finish_closing,
+    NoTurns, REMOVAL_INCOMPLETE, ReviewRemoval, ReviewTurns, STOP_WAIT, UnseenTurns, finish_closing,
 };
 pub use review_host::{ReviewHostRemoved, remove_review_host, remove_review_host_with};
 pub use secrets::{StreamRedactor, read_lm_token, redact_known_secret};

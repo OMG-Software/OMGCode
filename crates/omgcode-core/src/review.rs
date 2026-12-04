@@ -13,6 +13,7 @@ pub mod adapters;
 pub mod azure_devops;
 pub mod bitbucket_cloud;
 pub mod bitbucket_data_center;
+pub mod budget;
 pub mod context;
 pub mod diff;
 pub mod error;

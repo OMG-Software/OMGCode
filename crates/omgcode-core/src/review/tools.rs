@@ -20,7 +20,7 @@ use super::adapters::{adapter_for, pull_request_of};
 use super::diff::index_unified_diff;
 use super::error::ReviewError;
 use super::fetch::classify_bytes;
-use super::folder::ReviewFolder;
+use super::folder::{ReviewFolder, is_collision};
 use super::github::Lookup;
 use super::model::{
     MAX_FETCH_REQUESTS, MAX_ON_DEMAND_BYTES, MAX_ON_DEMAND_CALLS, Manifest, Outcome,
@@ -29,7 +29,7 @@ use super::path::{PathClaims, ReviewPath};
 use crate::review_host::ReviewHostClient;
 use crate::session::{
     DraftAuthor, DraftDeleted, DraftKind, DraftSet, DraftSide, MAX_DRAFT_BODY_BYTES, MAX_DRAFTS,
-    ReviewState, draft_body_ok, sha256_hex,
+    ReviewState, draft_body_ok, normalize_draft_body, sha256_hex,
 };
 use crate::turn::CancelToken;
 
@@ -140,11 +140,12 @@ pub fn plan_draft(
             let body = call
                 .body
                 .as_deref()
+                .map(normalize_draft_body)
                 .ok_or_else(|| refuse("invalid_request", "body is required"))?;
-            if !draft_body_ok(body) {
+            if !draft_body_ok(&body) {
                 return Err(refuse(
                     "invalid_request",
-                    "body must be 1 byte to 8 KiB of text with no control character other than tab and line feed",
+                    "body must be 1 byte to 8 KiB of text with no control character other than tab and line feed (a carriage return before a line feed counts as the line feed) and no bidirectional override or isolate",
                 ));
             }
             debug_assert!(body.len() <= MAX_DRAFT_BODY_BYTES);
@@ -202,7 +203,7 @@ pub fn plan_draft(
                 side,
                 line,
                 start_line,
-                body: body.to_owned(),
+                body,
             }))
         }
     }
@@ -311,6 +312,45 @@ pub fn ledger_path(root: &Path, id: Uuid) -> PathBuf {
     root.join(format!("{id}.ledger"))
 }
 
+/// The file a ledger is written to before it replaces the ledger.
+fn ledger_temporary_path(ledger: &Path) -> PathBuf {
+    ledger.with_extension("ledger.tmp")
+}
+
+/// The file whose lock serialises the calls that change one ledger.
+fn ledger_lock_path(ledger: &Path) -> PathBuf {
+    ledger.with_extension("ledger.lock")
+}
+
+/// The review that a file in the review folder root belongs to, when the file is
+/// a ledger, its temporary file, or its lock: the name without that ending.
+pub fn ledger_stem(name: &str) -> Option<&str> {
+    [".ledger", ".ledger.tmp", ".ledger.lock"]
+        .iter()
+        .find_map(|ending| name.strip_suffix(ending))
+}
+
+/// Remove review `id`'s ledger and the two files beside it. `true` when none of
+/// them is left, which a missing file is. The ledger names every path the
+/// review fetched, so a review is not deleted while one remains. Every file is
+/// tried, so a file that stays does not keep the others.
+pub fn remove_ledger_files(root: &Path, id: Uuid) -> bool {
+    let ledger = ledger_path(root, id);
+    let mut none_left = true;
+    for path in [
+        ledger_temporary_path(&ledger),
+        ledger_lock_path(&ledger),
+        ledger,
+    ] {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => none_left = false,
+        }
+    }
+    none_left
+}
+
 impl Ledger {
     /// Read a ledger. A missing file is an empty ledger; a damaged one is an
     /// error, so a review cannot fetch past its budget by damaging it.
@@ -336,10 +376,41 @@ impl Ledger {
     pub fn save(&self, path: &Path) -> Result<(), ReviewError> {
         let bytes = serde_json::to_vec(self)
             .map_err(|_| ReviewError::Folder("the fetch ledger cannot be written"))?;
-        let temporary = path.with_extension("ledger.tmp");
+        let temporary = ledger_temporary_path(path);
         std::fs::write(&temporary, bytes)
             .and_then(|()| std::fs::rename(&temporary, path))
-            .map_err(|_| ReviewError::Folder("the fetch ledger cannot be written"))
+            .map_err(|_| {
+                // A half-written temporary file is not left behind.
+                let _ = std::fs::remove_file(&temporary);
+                ReviewError::Folder("the fetch ledger cannot be written")
+            })
+    }
+
+    /// Take the exclusive lock of the ledger at `path` for one call. The lock
+    /// ends when the returned file is dropped, or when the process ends.
+    ///
+    /// # Errors
+    ///
+    /// A [`ToolRefusal`]: `review_busy` while another call of this review holds
+    /// the lock, `review_unavailable` when the lock cannot be taken.
+    pub(super) fn lock(path: &Path) -> Result<std::fs::File, ToolRefusal> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(ledger_lock_path(path))
+            .map_err(|_| refuse("review_unavailable", "the fetch ledger cannot be used"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => Err(refuse(
+                "review_busy",
+                "another fetch of this review is running",
+            )),
+            Err(std::fs::TryLockError::Error(_)) => Err(refuse(
+                "review_unavailable",
+                "the fetch ledger cannot be used",
+            )),
+        }
     }
 }
 
@@ -400,6 +471,9 @@ pub fn fetch_on_demand(context: OnDemand<'_>, path: &str) -> Result<Fetch, ToolR
         return Err(not_listed);
     }
     let unavailable = |_| refuse("review_unavailable", "the fetch ledger cannot be used");
+    // One call at a time changes a review's ledger, so the two budgets cannot be
+    // overrun by calls that each read the ledger before the other saved it.
+    let _lock = Ledger::lock(context.ledger_path)?;
     let mut ledger = Ledger::load(context.ledger_path).map_err(unavailable)?;
     let relative = format!("fetched/{}", review_path.as_str());
     if ledger.paths.iter().any(|stored| stored == path) {
@@ -466,10 +540,19 @@ pub fn fetch_on_demand(context: OnDemand<'_>, path: &str) -> Result<Fetch, ToolR
             "this review has used its on-demand fetches",
         ));
     }
-    context
-        .folder
-        .write(&relative, &bytes)
-        .map_err(|_| refuse("review_unavailable", "the file cannot be stored"))?;
+    match context.folder.write(&relative, &bytes) {
+        Ok(()) => {}
+        // An earlier call stored this file and failed to save the ledger. The
+        // same bytes are the same fetch: count it now instead of refusing for
+        // good. Different bytes are not.
+        Err(error)
+            if is_collision(&error)
+                && context
+                    .folder
+                    .read(&relative, bytes.len().saturating_add(1))
+                    .is_ok_and(|stored| stored == bytes) => {}
+        Err(_) => return Err(refuse("review_unavailable", "the file cannot be stored")),
+    }
     ledger.bytes += bytes.len() as u64;
     ledger.paths.push(path.to_owned());
     ledger.save(context.ledger_path).map_err(unavailable)?;

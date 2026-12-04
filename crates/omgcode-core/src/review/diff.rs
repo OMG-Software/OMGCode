@@ -22,7 +22,8 @@
 //!   model can write near and the checks must not rest on a file that is not
 //!   what core wrote.
 //!
-//! Limits: each input is at most [`MAX_INPUT_BYTES`], the text at most
+//! Limits: each input is at most [`MAX_INPUT_BYTES`], two different versions
+//! at most [`MAX_COMPARED_LINES`] lines each, the text at most
 //! [`MAX_DIFF_BYTES`], and a diff has at most [`MAX_DIFF_LINES`] lines in its
 //! hunks. [`render_unified_diff`] enforces the same limits that
 //! [`index_unified_diff`] does, so every text it returns can be indexed.
@@ -41,6 +42,15 @@ pub const MAX_DIFF_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_DIFF_LINES: usize = 100_000;
 /// The most hunks one diff holds.
 pub const MAX_HUNKS: usize = 100_000;
+/// The most lines each version may have when two different versions are
+/// compared. The comparison cannot be cancelled and its time grows faster than
+/// the input: in a debug build, two random files of 20,000 lines of two to
+/// sixteen distinct values took 0.3 to 0.8 s, of 40,000 lines 1.2 to 3.3 s, and
+/// of 80,000 lines up to 6.7 s, while one of 1 MiB of such lines took over a
+/// minute. A pair over the limit has no stored diff (the `too_large` outcome),
+/// and both versions are still stored. A version added or deleted whole is not
+/// compared and has no such limit.
+pub const MAX_COMPARED_LINES: usize = 50_000;
 /// The lines of context around a change.
 const CONTEXT_LINES: u32 = 3;
 /// The line that follows a last line without a newline.
@@ -99,9 +109,11 @@ pub struct RenderedDiff {
 ///
 /// # Errors
 ///
-/// - [`DiffRefusal::TooLarge`] when an input is over [`MAX_INPUT_BYTES`], or
-///   the text over [`MAX_DIFF_BYTES`], [`MAX_DIFF_LINES`] lines, or
-///   [`MAX_HUNKS`] hunks. The sizes are checked before the encoding.
+/// - [`DiffRefusal::TooLarge`] when an input is over [`MAX_INPUT_BYTES`], when
+///   two different, non-empty inputs have a version over
+///   [`MAX_COMPARED_LINES`] lines, or when the text is over [`MAX_DIFF_BYTES`],
+///   [`MAX_DIFF_LINES`] lines, or [`MAX_HUNKS`] hunks. The sizes are checked
+///   before the encoding.
 /// - [`DiffRefusal::NotUtf8`] when an input is not valid UTF-8.
 /// - [`DiffRefusal::Malformed`] when both paths are missing, or a path is
 ///   empty or has a `\n` or `\r`.
@@ -115,6 +127,13 @@ pub fn render_unified_diff(
     let base = base.unwrap_or_default();
     let head = head.unwrap_or_default();
     if base.len() > MAX_INPUT_BYTES || head.len() > MAX_INPUT_BYTES {
+        return Err(DiffRefusal::TooLarge);
+    }
+    if base != head
+        && !base.is_empty()
+        && !head.is_empty()
+        && (line_count(base) > MAX_COMPARED_LINES || line_count(head) > MAX_COMPARED_LINES)
+    {
         return Err(DiffRefusal::TooLarge);
     }
     if std::str::from_utf8(base).is_err() || std::str::from_utf8(head).is_err() {
@@ -145,6 +164,13 @@ pub fn render_unified_diff(
         added: collector.added,
         removed: collector.removed,
     })
+}
+
+/// The lines of `bytes`: its line feeds, and one more for a last line without
+/// one.
+fn line_count(bytes: &[u8]) -> usize {
+    let feeds = bytes.iter().filter(|byte| **byte == b'\n').count();
+    feeds + usize::from(bytes.last().is_some_and(|last| *last != b'\n'))
 }
 
 /// The two header lines of a diff.

@@ -363,7 +363,10 @@ impl<'a> FileBroker<'a> {
             if from_path == to_path {
                 return Err(FileError::Invalid("rename names must differ"));
             }
-            // Both names must lie inside a review's `scratch/`.
+            // Both names must lie inside a review's `scratch/`: the new name
+            // here, and the source in `check_permissions`, which every write
+            // passes at its mutation boundary, so a fetched file cannot be
+            // moved out of the read-only trees.
             self.control
                 .check_review_write_path(to.workspace_id, &to_path.to_path_buf())?;
             // Both preferences from this live binding, as for every file write.

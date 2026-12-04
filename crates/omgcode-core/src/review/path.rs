@@ -75,8 +75,10 @@ pub enum PathRefusal {
     Backslash,
     /// The path has a NUL, a C0 or C1 control character, or DEL.
     ControlCharacter,
-    /// The path has a Unicode bidirectional override or isolate.
+    /// The path has a Unicode bidirectional mark, override, or isolate.
     BidiControl,
+    /// The path has a byte order mark (U+FEFF).
+    ByteOrderMark,
     /// The path has a line or paragraph separator.
     LineSeparator,
     /// A component is `.git` or `.OMGCode`, in any ASCII letter case.
@@ -105,7 +107,8 @@ impl PathRefusal {
             Self::DotComponent => "the path has a . or .. component",
             Self::Backslash => "the path has a backslash",
             Self::ControlCharacter => "the path has a control character",
-            Self::BidiControl => "the path has a bidirectional override or isolate",
+            Self::BidiControl => "the path has a bidirectional mark, override, or isolate",
+            Self::ByteOrderMark => "the path has a byte order mark",
             Self::LineSeparator => "the path has a line or paragraph separator",
             Self::ReservedName => "the path has a reserved folder name",
             Self::DeviceName => "the path has a Windows device name",
@@ -140,7 +143,10 @@ impl ReviewPath {
     /// The first rule the text breaks. The rules apply on every platform:
     /// an empty path; an absolute path or one that starts or ends with `/`; a
     /// backslash; a NUL, a C0 or C1 control character, or DEL; a Unicode
-    /// bidirectional override or isolate; a line or paragraph separator; an
+    /// bidirectional mark, override, or isolate; a byte order mark; a line or
+    /// paragraph separator (every character that
+    /// [`display_text`](super::model::display_text) shows as an escape, so a path
+    /// shown in the review's text is the path that was stored); an
     /// empty, `.`, or `..` component; a component over
     /// [`MAX_COMPONENT_BYTES`], a path over [`MAX_PATH_BYTES`], or one deeper
     /// than [`MAX_COMPONENTS`]; a component equal, ignoring ASCII case, to
@@ -207,12 +213,37 @@ impl ReviewPath {
     }
 }
 
+/// Whether `character` is one that review text shows as an escape instead of
+/// itself: a control, a bidirectional mark, override, or isolate, a line or
+/// paragraph separator, or a byte order mark. Every such character is refused
+/// in a [`ReviewPath`], so a path in the context, `pr/files.txt`, or a tool
+/// result is the path a draft must name; a test keeps the two in step.
+pub(super) fn is_display_escaped(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            character,
+            '\u{061C}'
+                | '\u{200E}'
+                | '\u{200F}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
 /// Refuse a character that no path may hold.
 fn check_character(character: char) -> Result<(), PathRefusal> {
     match character {
         '\\' => Err(PathRefusal::Backslash),
         _ if character.is_control() => Err(PathRefusal::ControlCharacter),
-        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => Err(PathRefusal::BidiControl),
+        '\u{061c}'
+        | '\u{200e}'
+        | '\u{200f}'
+        | '\u{202a}'..='\u{202e}'
+        | '\u{2066}'..='\u{2069}' => Err(PathRefusal::BidiControl),
+        '\u{feff}' => Err(PathRefusal::ByteOrderMark),
         '\u{2028}' | '\u{2029}' => Err(PathRefusal::LineSeparator),
         _ => Ok(()),
     }

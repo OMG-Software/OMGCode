@@ -20,10 +20,10 @@ use super::adapters::{adapter_for, pull_request_number};
 use super::context::build_context;
 use super::error::ReviewError;
 use super::fetch::{FetchProgress, fetch_review};
-use super::folder::{ReviewFolder, delete_folder};
+use super::folder::{ReviewFolder, delete_folder, is_absent};
 use super::github::Lookup;
 use super::model::{MAX_FETCH_REQUESTS, display_text};
-use super::tools::ledger_path;
+use super::tools::{ledger_stem, remove_ledger_files};
 use super::url::{UrlHost, parse_pull_request_url};
 use crate::control::{
     ControlError, ControlStore, CredentialStore, LoadedReviewHost, ReviewCloseReason,
@@ -117,7 +117,7 @@ pub(crate) fn start_with<E: From<ReviewError>>(
                 let _ = store.close_review_workspace(plan.id, ReviewCloseReason::Removed);
             }
             delete_folder(&folder_path);
-            let _ = std::fs::remove_file(ledger_path(&plan.root, *plan.id.as_uuid()));
+            remove_ledger_files(&plan.root, *plan.id.as_uuid());
             Err(error)
         }
     }
@@ -293,6 +293,9 @@ fn fetch_and_record<E: From<ReviewError>>(
         .review_skill_binding(request.skill)
         .map_err(|error| ReviewError::Refused(error.code(), "the review skill cannot be bound"))
         .map_err(fail)?;
+    // The store may have been waited for: a cancel that came meanwhile stops
+    // the start before anything is recorded.
+    cancelled(cancel).map_err(fail)?;
     store
         .create_review_workspace(plan.id, plan.host_id)
         .map_err(control_refusal)
@@ -392,9 +395,10 @@ pub(crate) fn host_use_refusal(error: ReviewHostUseError) -> ReviewError {
     }
 }
 
-/// Delete review folders no record names once they are a day old, and the
-/// ledgers of reviews no record names. Best effort: a failure leaves the
-/// folder for the next start.
+/// Delete review folders no record names once they are a day old, the ledger
+/// files of reviews no record names, and the ledger files of a closed review
+/// whose folder is gone. Best effort: a failure leaves the file for the next
+/// start.
 fn sweep_orphans(data_directory: &Path) {
     let Ok(Some(store)) = ControlStore::open_existing_waiting(data_directory) else {
         return;
@@ -411,11 +415,18 @@ fn sweep_orphans(data_directory: &Path) {
         let Some(text) = name.to_str() else {
             continue;
         };
-        let stem = text.strip_suffix(".ledger").unwrap_or(text);
+        let ledger = ledger_stem(text);
+        let stem = ledger.unwrap_or(text);
         let Ok(id) = Uuid::parse_str(stem) else {
             continue;
         };
-        if store.review_workspace_for(id).is_some() {
+        // An open review uses its ledger. A closed one is deleted with its
+        // folder, which can leave the ledger files when that step failed.
+        let leftover = match store.review_workspace_for(id) {
+            None => true,
+            Some(review) => ledger.is_some() && !review.is_active() && is_absent(&root.join(stem)),
+        };
+        if !leftover {
             continue;
         }
         let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else {
@@ -429,9 +440,9 @@ fn sweep_orphans(data_directory: &Path) {
         if !old {
             continue;
         }
-        if metadata.is_dir() && stem == text {
+        if metadata.is_dir() && ledger.is_none() {
             delete_folder(&entry.path());
-        } else if metadata.is_file() && stem != text {
+        } else if metadata.is_file() && ledger.is_some() {
             let _ = std::fs::remove_file(entry.path());
         }
     }

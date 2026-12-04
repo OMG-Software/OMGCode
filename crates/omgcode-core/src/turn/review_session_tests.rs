@@ -171,6 +171,42 @@ fn a_write_succeeds_only_inside_scratch() {
 }
 
 #[test]
+fn a_file_cannot_be_moved_or_deleted_out_of_the_read_only_trees() {
+    // The fetched files are the evidence: a rename that starts in `pr/` and
+    // ends in `scratch/`, and a delete of a fetched file, change them.
+    let mut open = open_review();
+    let stored = open
+        .fixture
+        .data
+        .join("reviews-v1")
+        .join(open.review.to_string());
+    let source = stored.join("pr").join("description.md");
+    let before = std::fs::read(&source).expect("the stored description");
+    for refused in [
+        call(
+            "workspace_rename_file",
+            &json!({"from": "pr/description.md", "to": "scratch/description.md"}),
+        ),
+        call(
+            "workspace_delete_file",
+            &json!({"path": "pr/description.md"}),
+        ),
+        call(
+            "workspace_edit_file",
+            &json!({"path": "pr/description.md", "old_text": "a", "new_text": "b"}),
+        ),
+    ] {
+        let result = open.dispatch(&refused);
+        // The control store refuses the path; it is not an approval that is
+        // missing, which would also leave the file alone.
+        assert_eq!(result.outcome, ToolOutcome::Failed, "{}", result.text);
+        assert_eq!(result.code, Some("control"), "{}", result.text);
+    }
+    assert_eq!(std::fs::read(&source).expect("still there"), before);
+    assert!(!stored.join("scratch").join("description.md").exists());
+}
+
+#[test]
 fn no_call_is_dispatched_after_the_review_closes() {
     let mut open = open_review();
     open.close(ReviewCloseReason::Removed);

@@ -91,7 +91,7 @@ documentation does not settle.
    listing, so for GitLab, Azure DevOps, and Data Center it cannot tell; it
    stores the answer as an ordinary file, which is plain text inside the review
    folder and gives nothing outside it.
-10. **No pacing governor, and no `lfs` outcome.** The contract asked for GitLab
+10. **No pacing governor, and `lfs` only on Bitbucket Cloud.** The contract asked for GitLab
     raw-file requests under 250 a minute per project. GitLab's own limit is
     documented per project and per file path for the web raw endpoints, and an
     adapter reads each path once per side, and a pacing sleep that honours the
@@ -100,6 +100,10 @@ documentation does not settle.
     within one to 16 seconds; an hourly window (Bitbucket Cloud documents
     hourly limits) ends the fetch with `review_host_rate_limited`. GitLab and
     Azure DevOps return a Git LFS pointer as text and store it as ordinary text.
+    Bitbucket Cloud refuses an LFS file with `review_host_lfs_unsupported`, and
+    the fetch records the outcome `lfs`; as a failure it counted toward the ten
+    in a row that end a fetch, and twelve LFS assets next to each other ended
+    the review of a pull request that the host had answered correctly.
 
 ## Alternatives considered
 

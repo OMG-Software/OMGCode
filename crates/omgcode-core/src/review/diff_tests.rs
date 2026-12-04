@@ -316,6 +316,47 @@ fn an_input_is_accepted_at_one_mebibyte_and_refused_one_byte_over() {
 }
 
 #[test]
+fn two_different_versions_are_compared_up_to_the_compared_line_limit_each() {
+    let render = |base: &str, head: &str| {
+        render_unified_diff(
+            Some("f.txt"),
+            Some("f.txt"),
+            Some(base.as_bytes()),
+            Some(head.as_bytes()),
+        )
+    };
+    let at_limit = numbered("l", MAX_COMPARED_LINES);
+    let changed = at_limit.replacen("l7\n", "seven\n", 1);
+    let rendered = render(&at_limit, &changed).expect("the lines at the limit");
+    assert_eq!((rendered.added, rendered.removed), (1, 1));
+    // One line over, on either side, is refused without comparing anything.
+    let over = numbered("l", MAX_COMPARED_LINES + 1);
+    assert_eq!(render(&over, &at_limit), Err(DiffRefusal::TooLarge));
+    assert_eq!(render(&at_limit, &over), Err(DiffRefusal::TooLarge));
+    // A last line without its line feed is a line.
+    let unterminated = format!("{at_limit}x");
+    assert_eq!(render(&at_limit, &unterminated), Err(DiffRefusal::TooLarge));
+    // The limit is on the comparison: a version added or deleted whole, and two
+    // equal versions, are not compared.
+    let whole = "x\n".repeat(MAX_DIFF_LINES);
+    assert!(render_unified_diff(None, Some("f.txt"), None, Some(whole.as_bytes())).is_ok());
+    assert!(render_unified_diff(Some("f.txt"), None, Some(whole.as_bytes()), None).is_ok());
+    assert!(render(&whole, &whole).is_ok());
+    // A small version against a large one is compared, so it is refused too.
+    assert_eq!(render("x\n", &over), Err(DiffRefusal::TooLarge));
+}
+
+#[test]
+fn the_line_count_counts_line_feeds_and_a_last_unterminated_line() {
+    assert_eq!(line_count(b""), 0);
+    assert_eq!(line_count(b"\n"), 1);
+    assert_eq!(line_count(b"a"), 1);
+    assert_eq!(line_count(b"a\n"), 1);
+    assert_eq!(line_count(b"a\nb"), 2);
+    assert_eq!(line_count(b"\n\n"), 2);
+}
+
+#[test]
 fn a_diff_is_accepted_at_its_line_limit_and_refused_one_line_over() {
     let limit = "x\n".repeat(MAX_DIFF_LINES);
     let rendered = render_unified_diff(None, Some("f"), None, Some(limit.as_bytes()))

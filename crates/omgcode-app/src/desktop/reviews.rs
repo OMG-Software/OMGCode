@@ -890,20 +890,33 @@ impl DesktopService {
     /// fully deleted, the review stays closed, `folder_deleted` is `false`, and
     /// `code` is `review_removal_incomplete`: the operator can run this again.
     /// No settings store, journal, or lock is held across the dialog or the
-    /// wait.
+    /// wait. The one-change-at-a-time flag is held only for the closing record,
+    /// not across the dialog.
     ///
     /// # Errors
     ///
     /// `invalid_request` for a session that is not a review, `cancelled` when
-    /// the operator does not confirm, `settings_change_running`, `busy`,
+    /// the operator does not confirm, `settings_change_running` when another
+    /// settings change still runs after the confirmation and a wait of ten
+    /// seconds (nothing is changed, and the operator confirms again), `busy`,
     /// `not_found`, or `control`.
     pub fn review_remove(
         &self,
         request: SessionRequest,
         prompt: &dyn SettingsPrompt,
     ) -> Result<ReviewRemoveResult, DesktopError> {
+        self.remove_review(request, prompt, &CancelToken::new())
+    }
+
+    /// [`Self::review_remove`] with the token that ends the wait for the
+    /// settings-change flag after the dialog.
+    fn remove_review(
+        &self,
+        request: SessionRequest,
+        prompt: &dyn SettingsPrompt,
+        cancel: &CancelToken,
+    ) -> Result<ReviewRemoveResult, DesktopError> {
         let inner = &self.inner;
-        let guard = ChangeGuard::take(&inner.settings_change)?;
         let review = inner
             .find_review(request.session_id)?
             .ok_or_else(|| DesktopError::invalid_request("This session is not a review."))?;
@@ -918,6 +931,11 @@ impl DesktopService {
             })?
             .map_or_else(|| "(unnamed)".to_owned(), |title| display_safe_line(&title));
         confirm(prompt, &remove_confirmation(&label, review.open))?;
+        // The flag that lets one settings change run at a time is taken only
+        // now, for the closing record. Held across the dialog it would make a
+        // start that has already downloaded a review fail when it needs the
+        // flag, for as long as the dialog stays open.
+        let guard = take_settings_flag(inner, cancel)?;
         // The dialog may have stayed open for a long time: the record is read
         // again, and a review that closed meanwhile (its host was removed) is
         // finished rather than refused.

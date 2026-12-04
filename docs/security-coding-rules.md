@@ -544,7 +544,24 @@ planned. These rules bind the changes that implement the
   a cancel, and never delete a folder that the record does not name at the
   place it names. A start that holds the settings lock does no network work.
 - Count a review's on-demand fetches in a ledger that a damaged file refuses
-  rather than resets, and count every retry against the request budget.
+  rather than resets, and count every retry against the request budget. Let one
+  call at a time change a ledger, with an exclusive lock that refuses a second
+  call instead of waiting, so concurrent calls cannot overrun a budget. Count a
+  file that was stored before a failed ledger save only when its bytes are the
+  bytes the host sends, and never replace a stored file.
+- Fence host text that core prints into the PR context message: mark every line
+  of a description so that no line of it can pass for a field, its own end, or a
+  file of the list, and size every file that the fetch writes (the manifest, the
+  file list) while its records are built, so that a limit is met by ending the
+  list as partial and never by failing after the downloads.
+- Keep the characters that the review text shows as escapes and the characters
+  that the path parser refuses the same set, with one shared predicate and a
+  test over every code point, so the path the context shows is the path a draft
+  names.
+- Do not let a caller that cannot see the desktop's turns delete a review
+  folder. The trusted CLI closes reviews and reports `review_removal_incomplete`;
+  the desktop, which stops its own turns first, deletes. Bound any comparison of
+  host files that cannot be cancelled by a size limit.
 - Give a review's tool only the actions its contract lists. A review session
   offers no command, web fetch, Git, or host-services tool, and the file layer
   refuses a write outside `scratch/` even when the model names a path that

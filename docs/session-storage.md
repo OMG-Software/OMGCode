@@ -197,7 +197,8 @@ in them is untrusted, and none grants anything.
   for an open review whose manifest still has that digest, and shows them as
   inert text.
 - `review.context` follows once. It carries the PR context text (1 byte to
-  16 KiB, tab and line feed the only control characters), whose SHA-256 must
+  16 KiB, tab and line feed the only control characters, and no bidirectional
+  override or isolate), whose SHA-256 must
   match the recorded digest, and a `complete` flag. Replay makes that text the
   session's first message, with the user role, before any other message.
 - `review.draft_set` adds a draft at revision 1 or replaces one at the next

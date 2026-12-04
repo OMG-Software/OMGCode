@@ -1154,6 +1154,138 @@ fn file_routes(
     table.push((src(commit, path), Answer::bytes(bytes)));
 }
 
+/// Fetch a whole review through the Bitbucket Cloud adapter and return the
+/// manifest and the host.
+fn fetch_whole(table: Vec<(String, Answer)>) -> (super::model::Manifest, TestHost) {
+    let data = tempfile::tempdir().expect("data");
+    let root = data.path().join("reviews-v1");
+    let id = Uuid::new_v4();
+    let (mut folder, _) = ReviewFolder::create(&root, id).expect("folder");
+    let host = TestHost::start(routes(table));
+    let client = host.client(ReviewHostKind::BitbucketCloud);
+    let cancel = CancelToken::new();
+    let pull_request = pull_request_of(ReviewHostKind::BitbucketCloud, "ws/repo", 7).expect("ref");
+    let mut adapter = adapter_for(
+        ReviewHostKind::BitbucketCloud,
+        HostHttp::new(&client, &cancel, 6_000),
+        &pull_request,
+        Lookup::Tree,
+    )
+    .expect("adapter");
+    let output = fetch_review(
+        adapter.as_mut(),
+        &mut folder,
+        host_ref(
+            Uuid::new_v4(),
+            "work",
+            ReviewHostKind::BitbucketCloud,
+            "https://api.bitbucket.org/2.0",
+        ),
+        id,
+        7,
+        &FetchProgress::default(),
+        &cancel,
+    )
+    .expect("a fetch that the host answered correctly");
+    (output.manifest, host)
+}
+
+#[test]
+fn many_git_lfs_files_in_a_row_are_recorded_as_lfs_and_do_not_abort_the_fetch() {
+    // Twelve added LFS files next to each other: each is answered correctly and
+    // refused by design, which is not twelve failures of the host.
+    let names: Vec<String> = (0..12)
+        .map(|number| format!("assets/m{number:02}.bin"))
+        .collect();
+    let mut table = vec![
+        (
+            "/repositories/ws/repo/pullrequests/7".to_owned(),
+            Answer::json(&same_repository_pull()),
+        ),
+        (merge_base_target(&sha(2), &sha(1)), commit_json(&sha(9))),
+        (
+            DIFFSTAT.to_owned(),
+            diffstat_page(
+                names
+                    .iter()
+                    .map(|name| stat("added", None, Some(name)))
+                    .collect(),
+                1,
+                None,
+            ),
+        ),
+        (
+            tree_target(""),
+            tree_page(
+                names
+                    .iter()
+                    .map(|name| tree_entry("commit_file", name))
+                    .collect(),
+                None,
+            ),
+        ),
+    ];
+    for name in &names {
+        file_routes(
+            &mut table,
+            2,
+            name,
+            b"version https://git-lfs",
+            json!(["lfs"]),
+        );
+    }
+    let (manifest, host) = fetch_whole(table);
+    assert_eq!(manifest.files.len(), 12);
+    for file in &manifest.files {
+        let head = file.head.as_ref().expect("a head version");
+        assert_eq!(head.outcome, Outcome::Lfs, "{:?}", file.new_path);
+        assert_eq!(head.code, None);
+        assert!(file.diff.is_none());
+    }
+    assert_eq!(manifest.incomplete_counts().get("lfs"), Some(&12));
+    // No LFS body was asked for: the meta request answered each file, and the
+    // tree listing is the only other request under the commit.
+    let files: Vec<String> = host
+        .targets()
+        .into_iter()
+        .filter(|target| target.contains("/assets/"))
+        .collect();
+    assert_eq!(files.len(), 12, "{files:?}");
+    assert!(
+        files.iter().all(|target| target.ends_with("?format=meta")),
+        "{files:?}"
+    );
+}
+
+#[test]
+fn a_file_thirty_components_deep_is_requested_and_stored() {
+    // `ReviewPath` admits 30 components, and the request adds five fixed
+    // segments to them.
+    let deep = (0..30)
+        .map(|level| format!("d{level}"))
+        .collect::<Vec<_>>()
+        .join("/");
+    let mut table = vec![
+        (
+            "/repositories/ws/repo/pullrequests/7".to_owned(),
+            Answer::json(&same_repository_pull()),
+        ),
+        (merge_base_target(&sha(2), &sha(1)), commit_json(&sha(9))),
+        (
+            DIFFSTAT.to_owned(),
+            diffstat_page(vec![stat("added", None, Some(&deep))], 1, None),
+        ),
+        (
+            tree_target(""),
+            tree_page(vec![tree_entry("commit_file", &deep)], None),
+        ),
+    ];
+    file_routes(&mut table, 2, &deep, b"deep\n", json!([]));
+    let (manifest, _) = fetch_whole(table);
+    let head = manifest.files[0].head.as_ref().expect("a head version");
+    assert_eq!(head.outcome, Outcome::Stored, "{:?}", head.code);
+}
+
 #[test]
 fn a_review_is_fetched_end_to_end_through_the_adapter_for_the_kind() {
     let mut table = vec![

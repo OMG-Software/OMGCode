@@ -344,7 +344,9 @@ impl<'a> HostHttp<'a> {
             .ok()
             .map(|elapsed| elapsed.as_secs());
         match (reset, now) {
-            (Some(reset), Some(now)) => Duration::from_secs(reset.saturating_sub(now) + 1),
+            (Some(reset), Some(now)) => {
+                Duration::from_secs(reset.saturating_sub(now).saturating_add(1))
+            }
             _ => self.backoff(retries),
         }
     }

@@ -31,7 +31,7 @@ pub use inspection::{SessionInspection, TranscriptEntry, TranscriptEntryKind};
 pub use review::{
     ContextRecord, DraftAuthor, DraftDeleted, DraftKind, DraftSet, DraftSide, INCOMPLETE_OUTCOMES,
     MAX_DRAFT_BODY_BYTES, MAX_DRAFTS, MAX_REVIEW_CONTEXT_BYTES, ReviewClosed, ReviewEntry,
-    ReviewHostRef, ReviewStarted, ReviewState, draft_body_ok,
+    ReviewHostRef, ReviewStarted, ReviewState, draft_body_ok, normalize_draft_body,
 };
 pub use review_skill::ReviewSkillBinding;
 

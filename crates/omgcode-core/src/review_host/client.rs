@@ -73,8 +73,10 @@ const CANCEL_POLL: Duration = Duration::from_millis(25);
 const MAX_URL_BYTES: usize = 16 * 1024;
 /// The longest `Location` value followed, in bytes.
 const MAX_LOCATION_BYTES: usize = 8 * 1024;
-/// The most path segments, query pairs, and the longest of each part.
-const MAX_SEGMENTS: usize = 32;
+/// The most path segments, query pairs, and the longest of each part. The
+/// segments hold an adapter's fixed prefix (at most ten) and a repository path
+/// of up to 30 components, the most a review stores.
+const MAX_SEGMENTS: usize = 48;
 const MAX_SEGMENT_BYTES: usize = 4096;
 const MAX_QUERY_PAIRS: usize = 16;
 const MAX_QUERY_KEY_BYTES: usize = 64;

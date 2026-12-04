@@ -411,14 +411,78 @@ fn a_start_sweeps_an_old_ledger_and_keeps_a_young_unrecorded_folder() {
     fs::create_dir(&young).expect("young folder");
     let old_ledger = reviews.join(format!("{}.ledger", Uuid::new_v4()));
     fs::write(&old_ledger, b"{}").expect("ledger");
-    let two_days = SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
-    fs::File::options()
-        .write(true)
-        .open(&old_ledger)
-        .expect("open ledger")
-        .set_modified(two_days)
-        .expect("set mtime");
+    make_old(&old_ledger);
     start(&fixture, ADDRESS, &CancelToken::new(), |_| Ok(())).expect("started");
     assert!(young.is_dir(), "a young folder may be a fetch in progress");
     assert!(!old_ledger.exists(), "an old unrecorded ledger is swept");
+}
+
+/// Set the modification time of `path` two days back, past the orphan age.
+fn make_old(path: &Path) {
+    let two_days = SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .expect("open for the time")
+        .set_modified(two_days)
+        .expect("set mtime");
+}
+
+/// The three files a review's ledger can leave in the review folder root.
+fn ledger_files(reviews: &Path, id: Uuid) -> [PathBuf; 3] {
+    ["ledger", "ledger.tmp", "ledger.lock"].map(|ending| reviews.join(format!("{id}.{ending}")))
+}
+
+#[test]
+fn a_start_sweeps_the_ledger_files_of_a_closed_review_whose_folder_is_gone() {
+    let fixture = github_fixture();
+    // A failed start leaves a closed review and no folder.
+    start(&fixture, ADDRESS, &CancelToken::new(), |_| {
+        Err(ReviewError::Refused("prepare_failed", "fixture"))
+    })
+    .expect_err("prepare failed");
+    let id = *ControlStore::open(&fixture.data)
+        .expect("control store")
+        .review_workspaces()[0]
+        .id()
+        .as_uuid();
+    let reviews = root(&fixture);
+    let files = ledger_files(&reviews, id);
+    for file in &files {
+        fs::write(file, b"{}").expect("ledger file");
+        make_old(file);
+    }
+    start(&fixture, ADDRESS, &CancelToken::new(), |_| Ok(())).expect("started");
+    for file in &files {
+        assert!(!file.exists(), "{} is swept", file.display());
+    }
+}
+
+#[test]
+fn a_start_keeps_the_ledger_files_of_a_closed_review_while_its_folder_is_there() {
+    let fixture = github_fixture();
+    start(&fixture, ADDRESS, &CancelToken::new(), |_| {
+        Err(ReviewError::Refused("prepare_failed", "fixture"))
+    })
+    .expect_err("prepare failed");
+    let id = *ControlStore::open(&fixture.data)
+        .expect("control store")
+        .review_workspaces()[0]
+        .id()
+        .as_uuid();
+    // The removal that deletes the folder also deletes the ledger, so a folder
+    // that is still there keeps its ledger files.
+    let reviews = root(&fixture);
+    let folder = reviews.join(id.to_string());
+    fs::create_dir(&folder).expect("the folder the removal has not deleted");
+    let files = ledger_files(&reviews, id);
+    for file in &files {
+        fs::write(file, b"{}").expect("ledger file");
+        make_old(file);
+    }
+    start(&fixture, ADDRESS, &CancelToken::new(), |_| Ok(())).expect("started");
+    assert!(folder.is_dir(), "a recorded folder is never swept");
+    for file in &files {
+        assert!(file.exists(), "{} is kept", file.display());
+    }
 }

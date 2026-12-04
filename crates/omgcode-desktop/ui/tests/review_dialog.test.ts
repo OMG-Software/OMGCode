@@ -10,6 +10,8 @@ import {
   addressProblem,
   CANCELLED_NOTE,
   createNewReviewDialog,
+  MAX_BUSY_PROGRESS_READS,
+  MAY_EXIST_NOTE,
   type NewReviewDialog,
   NO_SESSION_NOTE,
   NO_SKILLS_NOTE,
@@ -340,6 +342,60 @@ describe("new review dialog: failure", () => {
     const polled = ipc.callsTo("review_progress").length;
     await settle(REVIEW_POLL_MS * 4);
     expect(ipc.callsTo("review_progress")).toHaveLength(polled);
+  });
+
+  it("keeps following when progress is busy, and finishes once it is not", async () => {
+    // A fetch that finished while the session index was busy: the fetch is known, the
+    // list of sessions is not readable for a moment.
+    const made = session({ session_id: "r-late", title: "owner/repo#12", review: "open" });
+    let calls = 0;
+    await show({
+      review_progress: () => {
+        calls += 1;
+        return calls <= 3
+          ? rejection("busy", "Another operation is using the sessions.")
+          : progress({ state: "done", phase: "done", session: made });
+      },
+    });
+    await begin();
+    // Three busy answers: no error, the form stays locked, and nothing was created.
+    await settle(REVIEW_POLL_MS * 2);
+    expect(calls).toBe(3);
+    expect(errorLine().hidden).toBe(true);
+    expect(startButton().disabled).toBe(true);
+    expect(addressInput().disabled).toBe(true);
+    expect(created).toEqual([]);
+    await settle(REVIEW_POLL_MS);
+    expect(created).toEqual([made]);
+    expect(dialog.element.open).toBe(false);
+    const polled = ipc.callsTo("review_progress").length;
+    await settle(REVIEW_POLL_MS * 4);
+    expect(ipc.callsTo("review_progress")).toHaveLength(polled);
+  });
+
+  it("stops after too many busy answers and says the review may exist", async () => {
+    await show({ review_progress: () => rejection("busy", "Another operation is using it.") });
+    await begin();
+    await settle(REVIEW_POLL_MS * (MAX_BUSY_PROGRESS_READS + 5));
+    expect(errorLine().textContent).toBe(`Another operation is using it. (busy) ${MAY_EXIST_NOTE}`);
+    expect(ipc.callsTo("review_progress")).toHaveLength(MAX_BUSY_PROGRESS_READS);
+    expect(addressInput().disabled).toBe(false);
+  });
+
+  it("counts only busy answers in a row", async () => {
+    // Busy, a running answer, busy again: neither run of busy answers is long enough to stop.
+    let calls = 0;
+    await show({
+      review_progress: () => {
+        calls += 1;
+        return calls % 20 === 0 ? progress() : rejection("busy", "Another operation is using it.");
+      },
+    });
+    await begin();
+    await settle(REVIEW_POLL_MS * 45);
+    expect(calls).toBeGreaterThan(MAX_BUSY_PROGRESS_READS);
+    expect(errorLine().hidden).toBe(true);
+    expect(startButton().disabled).toBe(true);
   });
 
   it("shows a state it does not know as a failure", async () => {

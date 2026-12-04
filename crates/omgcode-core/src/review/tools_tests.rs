@@ -16,11 +16,12 @@ use super::model::{
 use super::test_host::{Answer, TestHost};
 use super::tools::{
     DraftCall, DraftOperation, DraftPlan, Ledger, OnDemand, fetch_on_demand, ledger_path,
-    load_manifest, plan_draft,
+    ledger_stem, load_manifest, plan_draft, remove_ledger_files,
 };
 use crate::review_host::ReviewHostKind;
 use crate::session::{
-    DraftAuthor, DraftKind, DraftSet, DraftSide, ReviewHostRef, ReviewStarted, ReviewState,
+    DraftAuthor, DraftKind, DraftSet, DraftSide, MAX_DRAFT_BODY_BYTES, ReviewHostRef,
+    ReviewStarted, ReviewState, draft_body_ok,
 };
 use crate::turn::CancelToken;
 
@@ -273,6 +274,70 @@ fn summaries_take_no_anchor_and_the_review_keeps_one_summary_and_100_drafts() {
 }
 
 #[test]
+fn a_body_with_a_bidirectional_override_or_isolate_is_refused() {
+    let empty = state(Vec::new());
+    let summary = |body: String| DraftCall {
+        operation: DraftOperation::Add,
+        draft_id: None,
+        kind: Some(DraftKind::Summary),
+        path: None,
+        side: None,
+        line: None,
+        start_line: None,
+        body: Some(body),
+    };
+    // Every embedding, override, and isolate: a body that shows the operator
+    // one comment and stores another.
+    for code in (0x202A_u32..=0x202E).chain(0x2066..=0x2069) {
+        let character = char::from_u32(code).expect("a character");
+        let body = format!("Looks fine{character}.");
+        assert_eq!(
+            plan(&summary(body.clone()), &empty),
+            Err("invalid_request"),
+            "U+{code:04X}"
+        );
+        assert!(!draft_body_ok(&body), "U+{code:04X}");
+    }
+    // Text in a right-to-left script is not refused: only the controls are.
+    let mut arabic = summary("مرحبا بالعالم".to_owned());
+    assert!(plan(&arabic, &empty).is_ok());
+    arabic.body = Some("שלום\nworld".to_owned());
+    assert!(plan(&arabic, &empty).is_ok());
+}
+
+#[test]
+fn a_carriage_return_and_line_feed_pair_is_recorded_as_one_line_feed() {
+    let empty = state(Vec::new());
+    let mut call = DraftCall {
+        operation: DraftOperation::Add,
+        draft_id: None,
+        kind: Some(DraftKind::Summary),
+        path: None,
+        side: None,
+        line: None,
+        start_line: None,
+        body: Some("first\r\nsecond\r\n\r\nthird".to_owned()),
+    };
+    let planned = set(plan(&call, &empty));
+    assert_eq!(planned.body, "first\nsecond\n\nthird");
+    assert!(draft_body_ok(&planned.body), "the recorded body is valid");
+    // A carriage return on its own, and one that follows a line feed, are not
+    // a pair: both are refused.
+    for body in ["lone\rreturn", "reverse\n\rpair", "trailing\r"] {
+        call.body = Some(body.to_owned());
+        assert_eq!(plan(&call, &empty), Err("invalid_request"), "{body:?}");
+    }
+    // The size limit is on the recorded body, so a pair costs one byte.
+    let pairs = "a\r\n".repeat(MAX_DRAFT_BODY_BYTES / 2);
+    assert!(pairs.len() > MAX_DRAFT_BODY_BYTES);
+    call.body = Some(pairs);
+    assert_eq!(
+        set(plan(&call, &empty)).body.len(),
+        MAX_DRAFT_BODY_BYTES / 2 * 2
+    );
+}
+
+#[test]
 fn replace_and_delete_follow_the_drafts_revision_and_owner() {
     let existing = set(plan(
         &inline("src/lib.rs", DraftSide::Head, 2),
@@ -358,13 +423,15 @@ struct Fixture {
 }
 
 fn fixture(extra: Vec<(String, Answer)>) -> Fixture {
+    fixture_with_tree(b"src/a.rs\nbig.bin\nsub/dir/file.rs\n", extra)
+}
+
+fn fixture_with_tree(tree: &[u8], extra: Vec<(String, Answer)>) -> Fixture {
     let data = tempfile::tempdir().expect("data");
     let root = data.path().join("reviews-v1");
     let id = Uuid::new_v4();
     let (mut folder, _path) = ReviewFolder::create(&root, id).expect("folder");
-    folder
-        .write("pr/tree.txt", b"src/a.rs\nbig.bin\nsub/dir/file.rs\n")
-        .expect("tree");
+    folder.write("pr/tree.txt", tree).expect("tree");
     let mut table: std::collections::HashMap<String, Answer> = extra.into_iter().collect();
     table.insert(
         format!("/repos/o/r/contents/src/a.rs?ref={}", sha(2)),
@@ -483,6 +550,140 @@ fn the_call_and_byte_budgets_stop_fetches_and_failed_calls_count() {
     // A damaged ledger refuses instead of resetting the budget.
     std::fs::write(&ledger, b"not json").expect("damage");
     assert_eq!(fetch(&mut fixture, "src/a.rs"), Err("review_unavailable"));
+}
+
+#[test]
+fn a_file_thirty_components_deep_is_fetched_through_the_contents_request() {
+    // `repos/o/r/contents/` and 30 components are 34 segments of one request.
+    let deep = (0..29)
+        .map(|index| format!("d{index}"))
+        .chain(["f.rs".to_owned()])
+        .collect::<Vec<_>>()
+        .join("/");
+    assert_eq!(deep.split('/').count(), 30);
+    let mut fixture = fixture_with_tree(
+        format!("{deep}\n").as_bytes(),
+        vec![(
+            format!("/repos/o/r/contents/{deep}?ref={}", sha(2)),
+            Answer::json(&json!({"type": "file", "sha": sha(5), "size": 6})),
+        )],
+    );
+    let stored = fetch(&mut fixture, &deep).expect("the deepest path is fetched");
+    assert_eq!(stored.relative, format!("fetched/{deep}"));
+    assert_eq!(
+        fixture.folder.read(&stored.relative, 100).expect("read"),
+        b"hello\n"
+    );
+}
+
+#[test]
+fn a_file_stored_before_a_failed_ledger_save_is_counted_by_the_retry_when_its_bytes_match() {
+    let mut fixture = fixture(Vec::new());
+    let ledger = ledger_path(&fixture.root, fixture.id);
+    // The state a failed second save leaves: the call counted, the file stored,
+    // the file and its bytes not in the ledger.
+    fixture
+        .folder
+        .write("fetched/src/a.rs", b"hello\n")
+        .expect("stored by the earlier call");
+    let stored = fetch(&mut fixture, "src/a.rs").expect("the retry counts the file");
+    assert!(!stored.already);
+    let counted = Ledger::load(&ledger).expect("ledger");
+    assert_eq!(
+        (counted.calls, counted.bytes, counted.paths),
+        (1, 6, vec!["src/a.rs".to_owned()])
+    );
+    assert_eq!(
+        fixture.folder.read("fetched/src/a.rs", 100).expect("read"),
+        b"hello\n"
+    );
+    assert!(fetch(&mut fixture, "src/a.rs").expect("again").already);
+}
+
+#[test]
+fn a_different_file_at_the_fetched_path_is_never_adopted_or_replaced() {
+    let mut fixture = fixture(Vec::new());
+    let ledger = ledger_path(&fixture.root, fixture.id);
+    // Something the model wrote there, or an earlier fetch of other bytes.
+    fixture
+        .folder
+        .write("fetched/src/a.rs", b"mine\n")
+        .expect("other bytes");
+    assert_eq!(fetch(&mut fixture, "src/a.rs"), Err("review_unavailable"));
+    assert_eq!(
+        fixture.folder.read("fetched/src/a.rs", 100).expect("read"),
+        b"mine\n"
+    );
+    let counted = Ledger::load(&ledger).expect("ledger");
+    assert_eq!((counted.bytes, counted.paths.len()), (0, 0));
+}
+
+#[test]
+fn a_fetch_while_another_holds_the_ledger_is_busy_and_sends_nothing() {
+    let mut fixture = fixture(Vec::new());
+    let ledger = ledger_path(&fixture.root, fixture.id);
+    let held = Ledger::lock(&ledger).expect("the first call takes the lock");
+    assert_eq!(
+        Ledger::lock(&ledger)
+            .map(|_| ())
+            .map_err(|refusal| refusal.code),
+        Err("review_busy")
+    );
+    assert_eq!(fetch(&mut fixture, "src/a.rs"), Err("review_busy"));
+    assert!(
+        fixture.host.targets().is_empty(),
+        "a busy call sends nothing"
+    );
+    assert!(!ledger.exists(), "a busy call changes no ledger");
+    drop(held);
+    assert!(fetch(&mut fixture, "src/a.rs").is_ok());
+    let counted = Ledger::load(&ledger).expect("ledger");
+    assert_eq!((counted.calls, counted.bytes), (1, 6));
+}
+
+#[test]
+fn a_ledger_that_cannot_be_replaced_leaves_no_temporary_file() {
+    let data = tempfile::tempdir().expect("data");
+    let ledger = data.path().join("review.ledger");
+    // A folder where the ledger goes: the write succeeds and the rename fails.
+    std::fs::create_dir(&ledger).expect("blocker");
+    assert!(Ledger::default().save(&ledger).is_err());
+    assert!(!data.path().join("review.ledger.tmp").exists());
+}
+
+#[test]
+fn every_ledger_file_is_removed_and_one_that_cannot_be_is_reported() {
+    let data = tempfile::tempdir().expect("data");
+    let id = Uuid::new_v4();
+    let ledger = ledger_path(data.path(), id);
+    let files = [
+        ledger.clone(),
+        ledger.with_extension("ledger.tmp"),
+        ledger.with_extension("ledger.lock"),
+    ];
+    for file in &files {
+        std::fs::write(file, b"x").expect("file");
+    }
+    assert!(remove_ledger_files(data.path(), id));
+    assert!(files.iter().all(|file| !file.exists()));
+    assert!(remove_ledger_files(data.path(), id), "nothing left is fine");
+    // A temporary entry that cannot be removed as a file is reported, and the
+    // others still go.
+    std::fs::create_dir(&files[1]).expect("blocker");
+    std::fs::write(&files[0], b"x").expect("ledger");
+    assert!(!remove_ledger_files(data.path(), id));
+    assert!(!files[0].exists());
+}
+
+#[test]
+fn only_the_three_ledger_endings_name_a_review() {
+    let id = Uuid::new_v4().to_string();
+    for ending in [".ledger", ".ledger.tmp", ".ledger.lock"] {
+        assert_eq!(ledger_stem(&format!("{id}{ending}")), Some(id.as_str()));
+    }
+    for name in [id.as_str(), "x.ledger.old", "x.ledgers", ".lock"] {
+        assert_eq!(ledger_stem(name), None, "{name}");
+    }
 }
 
 #[test]

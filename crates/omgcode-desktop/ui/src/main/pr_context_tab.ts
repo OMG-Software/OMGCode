@@ -1,8 +1,8 @@
 import { el, replaceChildren } from "../dom";
-import { api } from "../ipc/client";
-import { toIpcError } from "../ipc/errors";
 import type { ReviewInfoView } from "../ipc/types";
 import type { PanelView } from "./panel_tab";
+import { incompleteOutcomes, outcomeLabel } from "./review_entries";
+import { createReviewInfoReader } from "./review_info_reader";
 
 export const PR_CONTEXT_EMPTY = "Open a review session to see its pull request context.";
 export const PR_CONTEXT_LOADING = "Reading the pull request…";
@@ -12,18 +12,6 @@ export const PR_CONTEXT_CUT_SHORT =
 export const PR_CONTEXT_CLOSED = "This review is closed, so its pull request details are gone.";
 /** How many characters of a commit the tab shows. */
 const COMMIT_SHORT = 12;
-
-/** The incomplete outcomes core counts, as words. An outcome this list lacks shows its own name. */
-const OUTCOME_LABELS: Readonly<Record<string, string>> = {
-  too_large: "Too large",
-  binary: "Binary",
-  unportable_path: "Unportable path",
-  link: "Link",
-  submodule: "Submodule",
-  lfs: "Git LFS",
-  budget_exhausted: "Fetch budget used up",
-  fetch_failed: "Fetch failed",
-};
 
 function row(label: string, value: string): HTMLElement {
   return el("div", { class: "ctx-total" }, el("dt", { text: label }), el("dd", { text: value }));
@@ -35,7 +23,7 @@ function shortCommit(commit: string): string {
 
 /** The changed-file counts: how many, whether the list was cut, and how many lack content. */
 function counts(info: ReviewInfoView): HTMLElement {
-  const outcomes = Object.entries(info.incomplete).filter(([, files]) => files > 0);
+  const outcomes = incompleteOutcomes(info.incomplete);
   const incomplete = outcomes.reduce((sum, [, files]) => sum + files, 0);
   return el(
     "dl",
@@ -49,7 +37,7 @@ function counts(info: ReviewInfoView): HTMLElement {
     row("Partial", info.partial ? "Yes, only the first changed files were kept" : "No"),
     row("Incomplete", String(incomplete)),
     ...outcomes.map(([outcome, files]) =>
-      row(`Incomplete: ${OUTCOME_LABELS[outcome] ?? outcome}`, String(files)),
+      row(`Incomplete: ${outcomeLabel(outcome)}`, String(files)),
     ),
   );
 }
@@ -95,7 +83,6 @@ function report(info: ReviewInfoView): HTMLElement {
  */
 export function createPrContextTab(): PanelView {
   let sessionId: string | null = null;
-  let generation = 0;
   let disposed = false;
 
   const refreshButton = el("button", { class: "ctx-refresh", text: "Refresh" });
@@ -119,43 +106,45 @@ export function createPrContextTab(): PanelView {
     replaceChildren(body, el("p", { class: "ctx-empty", text: PR_CONTEXT_EMPTY }));
   }
 
+  /**
+   * Core answers `busy` while a turn of the review runs. The reader asks again every second, so
+   * the loading state `load` showed stays up (and a report already shown stays below it) until the
+   * turn ends or the attempts run out.
+   */
+  const reader = createReviewInfoReader({
+    busy() {
+      // Nothing to change: replacing the text each second would only repeat the announcement.
+    },
+    loaded(info) {
+      body.removeAttribute("aria-busy");
+      replaceChildren(body, report(info));
+    },
+    failed(failure) {
+      body.removeAttribute("aria-busy");
+      replaceChildren(
+        body,
+        el("p", {
+          class: "ctx-error",
+          attrs: { role: "alert" },
+          text: `The pull request could not be read: ${failure.message} (${failure.code})`,
+        }),
+      );
+    },
+  });
+
   function load(): void {
-    generation += 1;
-    const mine = generation;
     if (sessionId === null) {
+      // A hidden tab or no session: no read, and no retry of an earlier one.
+      reader.cancel();
       showEmpty();
       return;
     }
-    const target = sessionId;
     refreshButton.disabled = false;
     body.setAttribute("aria-busy", "true");
     if (body.querySelector(".ctx-report") === null) {
       replaceChildren(body, el("p", { class: "ctx-empty", text: PR_CONTEXT_LOADING }));
     }
-    api.reviewInfo(target).then(
-      (info) => {
-        if (disposed || mine !== generation) {
-          return;
-        }
-        body.removeAttribute("aria-busy");
-        replaceChildren(body, report(info));
-      },
-      (reason: unknown) => {
-        if (disposed || mine !== generation) {
-          return;
-        }
-        body.removeAttribute("aria-busy");
-        const failure = toIpcError(reason);
-        replaceChildren(
-          body,
-          el("p", {
-            class: "ctx-error",
-            attrs: { role: "alert" },
-            text: `The pull request could not be read: ${failure.message} (${failure.code})`,
-          }),
-        );
-      },
-    );
+    reader.read(sessionId);
   }
 
   refreshButton.addEventListener("click", load);
@@ -181,7 +170,7 @@ export function createPrContextTab(): PanelView {
     },
     dispose() {
       disposed = true;
-      generation += 1;
+      reader.cancel();
     },
   };
 }

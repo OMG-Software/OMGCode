@@ -339,6 +339,32 @@ fn review_folders_are_refused_as_workspaces_and_grants() {
     assert!(store.check_not_review_folder(&outside).is_ok());
 }
 
+/// A security check that cannot find the review folder root refuses; it never passes.
+#[test]
+fn a_review_folder_root_that_cannot_be_found_refuses_the_directory() {
+    let outside = tempfile::tempdir().expect("outside");
+    let outside = DirectoryRecord::capture(outside.path()).expect("capture");
+    assert!(matches!(
+        refuse_review_folder_overlap(Err(ControlError::DirectoryChanged), &outside),
+        Err(ControlError::DirectoryChanged)
+    ));
+    assert!(matches!(
+        refuse_review_folder_overlap(Err(ControlError::ReviewClosed), &outside),
+        Err(ControlError::ReviewClosed)
+    ));
+    // A root that does not exist yet has nothing to overlap.
+    let missing = outside_path_that_does_not_exist();
+    assert!(refuse_review_folder_overlap(Ok(missing), &outside).is_ok());
+}
+
+fn outside_path_that_does_not_exist() -> std::path::PathBuf {
+    let base = tempfile::tempdir().expect("base");
+    let missing = base.path().join("reviews-v1");
+    // The temporary folder is deleted when `base` drops; the path then names nothing.
+    drop(base);
+    missing
+}
+
 /// A review's checkpoint folder record goes with its closing.
 #[test]
 fn closing_drops_the_checkpoint_folder_record() {

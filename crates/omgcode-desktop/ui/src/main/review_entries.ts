@@ -3,6 +3,7 @@ import type {
   ReviewDraftAuthor,
   ReviewDraftSet,
   ReviewEvent,
+  ReviewInfoView,
   ReviewStarted,
   TranscriptEntry,
 } from "../ipc/types";
@@ -32,6 +33,61 @@ function count(value: number, one: string, many: string): string {
 /** The number of changed files left without stored content, summed over the outcomes. */
 export function incompleteTotal(incomplete: { [outcome: string]: number } | undefined): number {
   return Object.values(incomplete ?? {}).reduce((sum, files) => sum + files, 0);
+}
+
+/**
+ * The incomplete outcomes core counts, as words. An outcome this table lacks shows its own name.
+ * It is a `Map`, so a host-supplied name such as `constructor` cannot reach an object's own
+ * members.
+ */
+const OUTCOME_LABELS: ReadonlyMap<string, string> = new Map([
+  ["too_large", "Too large"],
+  ["binary", "Binary"],
+  ["unportable_path", "Unportable path"],
+  ["link", "Link"],
+  ["submodule", "Submodule"],
+  ["lfs", "Git LFS"],
+  ["budget_exhausted", "Fetch budget used up"],
+  ["fetch_failed", "Fetch failed"],
+]);
+
+/** The words for an outcome, or its own name. The caller shows the result as a text node only. */
+export function outcomeLabel(outcome: string): string {
+  return OUTCOME_LABELS.get(outcome) ?? outcome;
+}
+
+/** The outcomes with at least one changed file, in the order `review_info` gave them. */
+export function incompleteOutcomes(incomplete: {
+  [outcome: string]: number;
+}): Array<[string, number]> {
+  return Object.entries(incomplete).filter(([, files]) => files > 0);
+}
+
+/**
+ * The session header's note for a review whose changed-file list was cut (ADR-0144), or `null`.
+ * Core keeps the first 1,000 files and records the host's total when the host reports one.
+ */
+export function partialNote(info: ReviewInfoView): string | null {
+  if (!info.partial) {
+    return null;
+  }
+  return info.total_files === null
+    ? `Partial: ${info.changed_files} changed files, the host listed more`
+    : `Partial: ${info.changed_files} of ${info.total_files} changed files`;
+}
+
+/**
+ * The session header's note for changed files whose base or head content was not stored, with the
+ * counts by outcome, or `null` when there are none.
+ */
+export function incompleteNote(info: ReviewInfoView): string | null {
+  const outcomes = incompleteOutcomes(info.incomplete);
+  const files = outcomes.reduce((sum, [, count]) => sum + count, 0);
+  if (files <= 0) {
+    return null;
+  }
+  const byOutcome = outcomes.map(([outcome, count]) => `${outcomeLabel(outcome)}: ${count}`);
+  return `Incomplete: ${files} changed files without stored content (${byOutcome.join(", ")})`;
 }
 
 function filesText(started: ReviewStarted): string {

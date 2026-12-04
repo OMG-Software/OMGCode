@@ -26,6 +26,7 @@ import {
   REMOVAL_INCOMPLETE_NOTE,
   REMOVE_LABEL,
   RETRY_LABEL,
+  REVIEW_LOADING,
 } from "../src/main/review_header";
 import {
   buttonByText,
@@ -274,6 +275,49 @@ describe("review session: the header", () => {
     expect(bar().querySelector(".review-title")?.textContent).toBe(
       "The pull request could not be read: The review could not be read. (internal)",
     );
+  });
+
+  it("says a review is partial and incomplete, with its counts, for an open review only", async () => {
+    await start({
+      review_info: (args) =>
+        info({
+          open: args.session_id !== "r-2",
+          partial: true,
+          total_files: 1500,
+          changed_files: 1000,
+          incomplete: { binary: 2, too_large: 1 },
+        }),
+    });
+    await open("r-1");
+    expect(
+      Array.from(bar().querySelectorAll(".review-counts"), (line) => line.textContent),
+    ).toEqual([
+      "Partial: 1000 of 1500 changed files",
+      "Incomplete: 3 changed files without stored content (Binary: 2, Too large: 1)",
+    ]);
+    await open("r-2");
+    expect(bar().querySelector(".review-counts")).toBeNull();
+  });
+
+  it("shows no count line for a complete review", async () => {
+    await start();
+    await open("r-1");
+    expect(bar().querySelector(".review-counts")).toBeNull();
+  });
+
+  it("shows the loading text while a turn of the review runs, and the pull request after", async () => {
+    let reads = 0;
+    await start({
+      review_info: () => {
+        reads += 1;
+        return reads === 1 ? rejection("busy", "The review is in use.") : info();
+      },
+    });
+    await open("r-1");
+    expect(bar().querySelector(".review-title")?.textContent).toBe(REVIEW_LOADING);
+    expect(bar().querySelector(".review-title.error")).toBeNull();
+    await settle(1000);
+    expect(bar().querySelector(".review-title")?.textContent).toBe("Fix the flaky test");
   });
 
   it("shows a closed review as closed, with no Remove button", async () => {
