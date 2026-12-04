@@ -4,8 +4,10 @@
 //! starts and no tool call dispatches for the review. Then, in this order:
 //!
 //! 1. every turn of the review's sessions is cancelled and joined, which also
-//!    ends a fetch it started. Nothing is deleted before they have ended, and
-//!    when that is not observed within [`STOP_WAIT`] the folder is left;
+//!    ends a fetch it started. Nothing of a review is deleted before its turns
+//!    have ended, and when that is not observed within [`STOP_WAIT`] its folder
+//!    is left, and only its own: another review of the same removal whose
+//!    turns ended is finished;
 //! 2. the folder is deleted only if it is still the directory the review's
 //!    record names, at its place. Something else at that place is never
 //!    deleted;
@@ -34,8 +36,10 @@ pub const REMOVAL_INCOMPLETE: &str = "review_removal_incomplete";
 /// say that none runs: it answers `false` ([`UnseenTurns`]).
 pub trait ReviewTurns {
     /// Cancel every running turn of the sessions of `reviews` and wait up to
-    /// `wait` for them to end. `true` only when none is left running.
-    fn stop(&self, reviews: &[Uuid], wait: Duration) -> bool;
+    /// `wait`, for all of them together, for them to end. Returns the reviews
+    /// of which no turn is left running, and none that was not given: a review
+    /// that is left out keeps its folder, and the others are finished.
+    fn stop(&self, reviews: &[Uuid], wait: Duration) -> Vec<Uuid>;
 
     /// Called once the removal of a review host is recorded, or may be (a
     /// journal write whose outcome is uncertain), before any turn is stopped
@@ -51,8 +55,8 @@ pub trait ReviewTurns {
 pub struct NoTurns;
 
 impl ReviewTurns for NoTurns {
-    fn stop(&self, _reviews: &[Uuid], _wait: Duration) -> bool {
-        true
+    fn stop(&self, reviews: &[Uuid], _wait: Duration) -> Vec<Uuid> {
+        reviews.to_vec()
     }
 }
 
@@ -67,8 +71,8 @@ impl ReviewTurns for NoTurns {
 pub struct UnseenTurns;
 
 impl ReviewTurns for UnseenTurns {
-    fn stop(&self, _reviews: &[Uuid], _wait: Duration) -> bool {
-        false
+    fn stop(&self, _reviews: &[Uuid], _wait: Duration) -> Vec<Uuid> {
+        Vec::new()
     }
 }
 
@@ -96,18 +100,24 @@ impl ReviewRemoval {
 /// Stop the turns of the closed `reviews` and delete their folders.
 ///
 /// Every review is attempted; one that cannot be finished does not stop the
-/// others. A review that is not closed is never touched.
+/// others. The turns of each review are judged on their own: a review whose
+/// turns did not end keeps its folder, and the others lose theirs. A review
+/// that is not closed is never touched.
 pub fn finish_closing(
     data_root: &Path,
     reviews: &[Uuid],
     turns: &dyn ReviewTurns,
 ) -> Vec<ReviewRemoval> {
-    let stopped = reviews.is_empty() || turns.stop(reviews, STOP_WAIT);
+    let ended = if reviews.is_empty() {
+        Vec::new()
+    } else {
+        turns.stop(reviews, STOP_WAIT)
+    };
     reviews
         .iter()
         .map(|review| ReviewRemoval {
             review_id: *review,
-            folder_deleted: stopped && delete_review_folder(data_root, *review),
+            folder_deleted: ended.contains(review) && delete_review_folder(data_root, *review),
         })
         .collect()
 }

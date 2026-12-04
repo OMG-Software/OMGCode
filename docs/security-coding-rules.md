@@ -523,10 +523,14 @@ planned. These rules bind the changes that implement the
   join its turns, then delete its downloaded files. Report a deletion that
   cannot be completed as `review_removal_incomplete`, never as success, and
   keep the review closed until a retry deletes them. Report that for every
-  review a host's removal closes, and end every review start in flight as soon
-  as a host's removal or its token's replacement is recorded (never for a
-  change that was refused), because a start holds the token in memory. The end
-  is a request: a start stops at its next check, and the contract says so.
+  review a host's removal closes, and ask every review start in flight to stop
+  as soon as a host's removal or its token's replacement is recorded (never for
+  a change that was refused), because a start holds the token in memory. The
+  request is cooperative and recalls nothing: a start sends at most the request
+  it is in, with the token it loaded, and the contract says so. Never describe
+  it as ending the start or revoking the token, which stays valid at the host
+  until the operator revokes it there. Judge the turns of each closing review on
+  their own, so one that does not end leaves only its own folder.
   Check that the review is
   open at every tool dispatch, under the lock that closes it, so a running
   turn cannot make another call after the close.

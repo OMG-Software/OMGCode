@@ -395,7 +395,9 @@ reporting success.
    ledger and the two files beside it (`<id>.ledger.tmp` and
    `<id>.ledger.lock`). When cleanup is not observed within 60 seconds, or the
    folder or a ledger file cannot be deleted, the review stays closed and the
-   result is `review_removal_incomplete`, which the operator can retry. A
+   result is `review_removal_incomplete`, which the operator can retry. Each
+   review is judged on its own: a host's removal that closes several reviews
+   finishes those whose turns ended and leaves only the others. A
    folder counts as deleted when nothing is left at its place, not when the
    deletion fails with a name that is not found. A start also deletes the
    ledger files of a closed review whose folder is gone, and the folder of a
@@ -865,7 +867,15 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
     that passed its last check, which core makes under the settings lock just
     before it records the review, records it: after a removal, core's check of
     the host refuses it; after a replacement, the review reads the new token
-    from then on.
+    from then on. Replacing a token here does not revoke the old one at the
+    host, which stays valid there until the operator revokes it.
+  - A start that has recorded its review writes nothing into the review
+    folder: it writes the fetched files before the record, and after it only
+    creates the session. A host's removal that closes the review and deletes
+    its folder in between therefore meets no writer, and the removal does not
+    join the start. The start then fails with `review_session_failed` because
+    its folder is gone, or it creates a session for a closed review, and
+    removing that review records what is missing.
 - **Drafts.** A draft the operator edited is `draft_operator_owned` for the
   model, which can neither replace nor delete it. A path the review's diffs do
   not name, a file with no stored diff, or a line outside the stored diff is

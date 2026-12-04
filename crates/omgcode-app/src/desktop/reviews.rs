@@ -518,29 +518,44 @@ impl Inner {
     }
 
     /// Cancel every running turn of the sessions of `reviews` and wait up to
-    /// `wait` for them to end. `true` only when none is left running. A running
-    /// turn that cannot be matched to a session is not a proof that no turn
-    /// of a review runs, so it ends the wait with `false`.
-    fn stop_review_turns(&self, reviews: &[Uuid], wait: Duration) -> bool {
+    /// `wait` for them to end. Returns the reviews of which no turn is left
+    /// running, so a turn that does not end leaves only its own review's
+    /// folder. A running turn that cannot be matched to a session is not a
+    /// proof that no turn of a review runs, so it ends the wait with none
+    /// returned.
+    fn stop_review_turns(&self, reviews: &[Uuid], wait: Duration) -> Vec<Uuid> {
         let deadline = Instant::now().checked_add(wait);
         loop {
             if self.reap().is_err() {
-                return false;
+                return Vec::new();
             }
             let running = match self.lock_turns() {
                 Ok(turns) => turns.running_ids(),
-                Err(_) => return false,
+                Err(_) => return Vec::new(),
             };
             let mut belonging = Vec::new();
+            let mut held = Vec::new();
             for session_id in running {
                 match self.review_of_session(session_id) {
-                    Ok(Some(review)) if reviews.contains(&review) => belonging.push(session_id),
+                    Ok(Some(review)) if reviews.contains(&review) => {
+                        belonging.push(session_id);
+                        if !held.contains(&review) {
+                            held.push(review);
+                        }
+                    }
                     Ok(_) => {}
-                    Err(_) => return false,
+                    Err(_) => return Vec::new(),
                 }
             }
+            let ended = || -> Vec<Uuid> {
+                reviews
+                    .iter()
+                    .copied()
+                    .filter(|review| !held.contains(review))
+                    .collect()
+            };
             if belonging.is_empty() {
-                return true;
+                return ended();
             }
             match self.lock_turns() {
                 Ok(mut turns) => {
@@ -548,10 +563,10 @@ impl Inner {
                         turns.request_cancel(*session_id);
                     }
                 }
-                Err(_) => return false,
+                Err(_) => return Vec::new(),
             }
             if deadline.is_none_or(|limit| Instant::now() >= limit) {
-                return false;
+                return ended();
             }
             thread::sleep(STOP_POLL);
         }
@@ -623,7 +638,7 @@ impl Inner {
 pub(super) struct DesktopTurns<'a>(pub(super) &'a Inner);
 
 impl ReviewTurns for DesktopTurns<'_> {
-    fn stop(&self, reviews: &[Uuid], wait: Duration) -> bool {
+    fn stop(&self, reviews: &[Uuid], wait: Duration) -> Vec<Uuid> {
         self.0.stop_review_turns(reviews, wait)
     }
 

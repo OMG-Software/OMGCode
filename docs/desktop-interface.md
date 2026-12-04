@@ -2018,11 +2018,16 @@ waits. The window shows:
   **Remove…** calls `settings_remove_review_host` after a
   native confirmation that says the token is deleted and, when reviews would
   close, how many. The record is removed first, the host's reviews close next
-  (the desktop cancels every review start in flight as soon as the record is
-  written, then cancels and waits for the running turns of those reviews,
-  before it deletes their folders), and the native item is deleted last.
-  Replacing a token cancels the starts in flight too, once the new binding is
-  recorded; a removal or a replacement that is refused cancels none. An
+  (the desktop asks every review start in flight to stop as soon as the record
+  is written, and does not wait for them; it then cancels and waits for the
+  running turns of each review, and deletes the folder of each review whose
+  turns ended, so a review whose turns did not end leaves only its own folder),
+  and the native item is deleted last. Replacing a token asks the starts in
+  flight to stop too, once the new binding is recorded. A removal or a
+  replacement that core refuses before it records anything (a stale revision,
+  an unknown host, or settings that changed) asks none; a replacement whose
+  journal write has an uncertain outcome may have recorded the binding, so it
+  asks them and still reports the error. An
   item that cannot be deleted is `credential_orphaned` and inert, and a closed
   review whose folder stayed is `review_removal_incomplete`: the host is gone,
   and removing that review from the Reviews section tries again. The page

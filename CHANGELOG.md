@@ -528,6 +528,20 @@ Changes are recorded here before a release version is assigned.
       - A request with too many path segments is refused with a message that
         says 48, not 32.
       - The contract says that `review-host set-token` closes no review.
+      - A host removal that closes several reviews judges the turns of each on
+        its own (`ReviewTurns::stop` returns the reviews whose turns ended):
+        one turn that does not end within 60 seconds left every review's folder
+        in place, against the contract that one review that cannot be finished
+        does not stop the others.
+      - The documents no longer say that a removal or a replacement ends a
+        review start or revokes the old token: the start is asked to stop, a
+        request already sent completes with the token it loaded, and the old
+        token stays valid at the host until the operator revokes it there. They
+        also say that a replacement whose journal write is uncertain cancels
+        the starts and still reports the error.
+      - The contract says that a start writes nothing into the review folder
+        after its review is recorded, so a removal that deletes the folder then
+        meets no writer.
       - The contract says that a cancel is looked at for the last time just
         before the review is recorded and ends no start after it (a test cancels
         from inside the session's preparation), that a start that fails deletes
@@ -537,6 +551,12 @@ Changes are recorded here before a release version is assigned.
       right: a path of control characters counts at its escaped size in the
       room budget, and a second distinct file replaces the ledger that the first
       wrote.
+    - Questioned by the third review and found to be as designed. A new test
+      pins that a start whose folder a removal deletes after the review is
+      recorded finishes and nothing brings the folder back. An existing test
+      already pins that a directory that holds the folder a first review will
+      create the root in, or any ancestor of it, is refused while a sibling is
+      allowed.
 - Version 0.91.0 implements increment 3 of the pull request review contract,
   review hosts (ADR-0143).
   - The operator can record a review host: a name, one of eight kinds

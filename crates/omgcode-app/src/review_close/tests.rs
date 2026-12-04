@@ -92,13 +92,29 @@ fn close(fixture: &Fixture, id: Uuid, reason: ReviewCloseReason) {
         .expect("close");
 }
 
-/// A caller whose turns do not end in time.
-struct Stuck(RefCell<Vec<Uuid>>);
+/// A caller whose turns do not end in time for the reviews it holds.
+struct Stuck {
+    asked: RefCell<Vec<Uuid>>,
+    holding: Vec<Uuid>,
+}
+
+impl Stuck {
+    fn holding(reviews: &[Uuid]) -> Self {
+        Self {
+            asked: RefCell::new(Vec::new()),
+            holding: reviews.to_vec(),
+        }
+    }
+}
 
 impl ReviewTurns for Stuck {
-    fn stop(&self, reviews: &[Uuid], _wait: Duration) -> bool {
-        self.0.borrow_mut().extend_from_slice(reviews);
-        false
+    fn stop(&self, reviews: &[Uuid], _wait: Duration) -> Vec<Uuid> {
+        self.asked.borrow_mut().extend_from_slice(reviews);
+        reviews
+            .iter()
+            .copied()
+            .filter(|review| !self.holding.contains(review))
+            .collect()
     }
 }
 
@@ -144,14 +160,40 @@ fn turns_that_do_not_end_leave_the_folder_and_a_retry_deletes_it() {
     let fixture = fixture();
     let (id, folder, _) = open_review(&fixture);
     close(&fixture, id, ReviewCloseReason::Removed);
-    let stuck = Stuck(RefCell::new(Vec::new()));
+    let stuck = Stuck::holding(&[id]);
     let removals = finish_closing(&fixture.data, &[id], &stuck);
-    assert_eq!(*stuck.0.borrow(), vec![id]);
+    assert_eq!(*stuck.asked.borrow(), vec![id]);
     assert!(!removals[0].folder_deleted);
     assert_eq!(removals[0].code(), Some(REMOVAL_INCOMPLETE));
     assert!(folder.join("review.json").is_file(), "nothing was deleted");
     assert!(finish_closing(&fixture.data, &[id], &NoTurns)[0].folder_deleted);
     assert!(!folder.exists());
+}
+
+#[test]
+fn a_review_whose_turns_do_not_end_leaves_only_its_own_folder() {
+    let fixture = fixture();
+    let (held, held_folder, held_ledger) = open_review(&fixture);
+    let (free, free_folder, free_ledger) = open_review(&fixture);
+    close(&fixture, held, ReviewCloseReason::Removed);
+    close(&fixture, free, ReviewCloseReason::Removed);
+    let stuck = Stuck::holding(&[held]);
+
+    let removals = finish_closing(&fixture.data, &[held, free], &stuck);
+
+    assert_eq!(
+        *stuck.asked.borrow(),
+        vec![held, free],
+        "one call, both asked"
+    );
+    assert!(!removals[0].folder_deleted);
+    assert_eq!(removals[0].code(), Some(REMOVAL_INCOMPLETE));
+    assert!(held_folder.join("review.json").is_file() && held_ledger.is_file());
+    assert!(removals[1].folder_deleted);
+    assert!(!free_folder.exists() && !free_ledger.exists());
+    // A retry finishes the one that was left.
+    assert!(finish_closing(&fixture.data, &[held], &NoTurns)[0].folder_deleted);
+    assert!(!held_folder.exists());
 }
 
 #[test]
@@ -259,7 +301,7 @@ fn a_caller_that_cannot_see_turns_deletes_nothing_and_never_says_they_ended() {
     let fixture = fixture();
     let (id, folder, ledger) = open_review(&fixture);
     close(&fixture, id, ReviewCloseReason::Removed);
-    assert!(!UnseenTurns.stop(&[id], Duration::ZERO));
+    assert!(UnseenTurns.stop(&[id], Duration::ZERO).is_empty());
     let removals = finish_closing(&fixture.data, &[id], &UnseenTurns);
     assert!(!removals[0].folder_deleted);
     assert_eq!(removals[0].code(), Some(REMOVAL_INCOMPLETE));
@@ -273,11 +315,11 @@ fn a_host_removal_stuck_on_a_turn_still_removes_the_host_and_keeps_the_folder() 
     let store = ControlStore::open(&fixture.data).expect("control store");
     let revision = store.revision();
     drop(store);
-    let stuck = Stuck(RefCell::new(Vec::new()));
+    let stuck = Stuck::holding(&[id]);
     let removal =
         remove_review_host_with(&fixture.data, "acme", revision, &stuck).expect("removal");
     assert!(removal.orphan.is_none());
-    assert_eq!(*stuck.0.borrow(), vec![id]);
+    assert_eq!(*stuck.asked.borrow(), vec![id]);
     assert!(folder.is_dir(), "the folder waits for a retry");
     // The removal says which review was left, instead of reporting success.
     assert_eq!(removal.incomplete(), vec![id]);

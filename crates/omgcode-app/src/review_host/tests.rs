@@ -146,8 +146,8 @@ fn a_refused_removal_changes_nothing() {
 struct Counting(Cell<u32>);
 
 impl ReviewTurns for Counting {
-    fn stop(&self, _reviews: &[Uuid], _wait: Duration) -> bool {
-        true
+    fn stop(&self, reviews: &[Uuid], _wait: Duration) -> Vec<Uuid> {
+        reviews.to_vec()
     }
 
     fn host_unbound(&self) {

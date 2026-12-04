@@ -213,6 +213,18 @@ These are the decisions that a later reader would otherwise have to rediscover.
   refused, such as a revision another writer moved, had already cancelled
   starts that it did not need to. The shared removal calls `host_unbound` on the
   caller's `ReviewTurns`. The cancel stays cooperative and does not wait.
+- **A closing judges the turns of each review on its own.** `ReviewTurns::stop`
+  returns the reviews whose turns ended, not one flag for the batch, so a host
+  removal that closes several reviews leaves only the folder of a review whose
+  turn did not end within 60 seconds. The contract already said that one review
+  that cannot be finished does not stop the others.
+- **The starts are asked to stop and are not joined by a removal.** Rejected:
+  waiting for the starts before the folders are deleted. A start writes the
+  fetched files before it records the review and, after it, only creates the
+  session, so a removal that deletes the folder meets no writer, and a wait
+  would hold the removal for a host's request timeout without taking back a
+  token the start already loaded. A replaced token stays valid at the host
+  until the operator revokes it there, which the contract says.
 - **A review root that is not there yet refuses a directory that will hold it.**
   The check compared only an existing root. It now compares the folder that
   holds the root, which must exist.
