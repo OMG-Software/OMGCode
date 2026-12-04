@@ -247,6 +247,7 @@ mod tests {
                 status: FileStatus::Modified,
                 old_path: Some(path.clone()),
                 new_path: Some(path.clone()),
+                reported: None,
             };
             if !budget.admits(number, &listing) {
                 break;
