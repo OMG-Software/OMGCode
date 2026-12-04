@@ -131,9 +131,10 @@ describe("the session tabs in the main window", () => {
     const root = mountRoot();
     app = startMain(root);
     await settle();
-    const labels = Array.from(root.querySelectorAll(".side-tabs [role='tab']")).map(
-      (tab) => tab.textContent,
-    );
+    // The PR context tab belongs to a review session and stays hidden for any other (ADR-0144).
+    const labels = Array.from(root.querySelectorAll<HTMLElement>(".side-tabs [role='tab']"))
+      .filter((tab) => !tab.hidden)
+      .map((tab) => tab.textContent);
     expect(labels).toEqual(["Terminal", "Files", "Git", "Processes", "Web", "Context"]);
     for (const name of ["git", "processes", "web", "context"]) {
       expect(railButton(root, `Show ${name} panel`)).not.toBeNull();

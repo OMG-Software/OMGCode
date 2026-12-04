@@ -10,6 +10,7 @@ import {
 import type {
   ChatSettings,
   ChatStatus,
+  ReviewRemoveResult,
   SessionSummary,
   TranscriptEntry,
   TranscriptPage,
@@ -29,6 +30,8 @@ import {
   TRANSCRIPT_PAGE_SIZE,
 } from "./model";
 import type { ModelBox } from "./model_box";
+import { folderLeftAfterClosing } from "./review_entries";
+import { createReviewHeader } from "./review_header";
 import {
   createLiveEntry,
   endsInReplyPart,
@@ -70,6 +73,12 @@ export interface ConversationDeps {
   connection: ConnectionModel;
   /** The provider and model choice in the side panel footer, which the composer reads (ADR-0089). */
   modelBox: ModelBox;
+  /**
+   * Called with the summary the pane shows whenever it is drawn again, so the side panel can offer
+   * the tabs of a review session or of any other session. Calling it again with the same kind of
+   * session must change nothing.
+   */
+  onSessionShown?: (session: SessionSummary) => void;
 }
 
 export interface Conversation {
@@ -129,6 +138,10 @@ export function createConversation(deps: ConversationDeps): Conversation {
   );
 
   const header = el("header", { class: "pane-header" });
+  // A review session's pull request, host, and Remove review… (ADR-0144); hidden for any other.
+  const reviewHeader = createReviewHeader({
+    onRemoved: (id, result) => handleRemoved(id, result),
+  });
   const transcript = el("div", { class: "transcript", attrs: { tabindex: "-1" } });
   // The composer's top edge moves: it sets the message box's height, which the transcript gives
   // up (ADR-0101). It sits inside the composer, so it hides with it.
@@ -151,6 +164,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     "div",
     { class: "pane-content" },
     header,
+    reviewHeader.element,
     transcript,
     noticeLine,
     composer.element,
@@ -251,7 +265,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       el(
         "div",
         { class: "pane-heading" },
-        el("p", { class: "eyebrow", text: "Session" }),
+        el("p", { class: "eyebrow", text: current.review === null ? "Session" : "Review session" }),
         el("h2", {
           class: "clamp-2",
           text: current.title,
@@ -260,11 +274,14 @@ export function createConversation(deps: ConversationDeps): Conversation {
         el(
           "div",
           { class: "pane-sub" },
-          el("span", {
-            class: "pane-folder clamp-1",
-            text: folder,
-            attrs: { title: neutralise(folder) },
-          }),
+          // A review session has no workspace folder; the review bar below names its pull request.
+          current.review === null
+            ? el("span", {
+                class: "pane-folder clamp-1",
+                text: folder,
+                attrs: { title: neutralise(folder) },
+              })
+            : null,
           label === null ? null : el("span", { class: `chip chip-${current.status}`, text: label }),
           current.archived ? el("span", { class: "chip chip-archived", text: "Archived" }) : null,
           el("span", { text: `Updated ${formatUpdated(current.updated_at)}` }),
@@ -272,6 +289,28 @@ export function createConversation(deps: ConversationDeps): Conversation {
       ),
       buttons,
     );
+    reviewHeader.setSession(current.review === null ? null : current);
+    deps.onSessionShown?.(current);
+  }
+
+  /**
+   * `review_remove` answered for a session: a closed review shows as closed at once, the list and
+   * the side panel read again, and the transcript is read to its end for the `review.closed`
+   * entry. A refusal or a declined confirmation changes nothing.
+   */
+  function handleRemoved(id: string, result: ReviewRemoveResult): void {
+    if (!result.closed) {
+      return;
+    }
+    if (session?.session_id === id) {
+      session = { ...session, review: "closed" };
+      renderHeader();
+      renderComposer();
+    }
+    deps.onTreeChanged();
+    if (session?.session_id === id) {
+      void reload(true);
+    }
   }
 
   function renderBody(): void {
@@ -307,6 +346,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
       const contexts = entryContexts(shown);
       nodes.push(...renderEntries(shown, contexts));
       lastTurnModel = contexts[contexts.length - 1]?.model ?? null;
+      if (session?.review !== null && session !== null) {
+        reviewHeader.setFolderLeft(folderLeftAfterClosing(entries));
+      }
       if (nextAfter !== null) {
         nodes.push(button("Load more", () => void loadMore(), { class: "load-more" }));
       }
@@ -732,6 +774,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       frame = null;
       resizeObserver?.disconnect();
       messageSplitter.dispose();
+      reviewHeader.dispose();
       runner.dispose();
       composer.dispose();
     },

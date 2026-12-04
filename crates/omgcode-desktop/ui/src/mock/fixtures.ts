@@ -72,6 +72,7 @@ function summary(
     archived: false,
     event_count: 0,
     invalid_code: null,
+    review: null,
     ...overrides,
   };
 }

@@ -62,6 +62,7 @@ import {
   MOCK_WORKSPACE_TREE,
   OMGCODE_MOCK_FIXTURE_MARKER,
 } from "./fixtures";
+import { createMockReviews } from "./review";
 
 /** In-memory stand-in for the Rust core. Used only by the development server. */
 export const MOCK_BACKEND_NAME = OMGCODE_MOCK_FIXTURE_MARKER;
@@ -574,6 +575,9 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     const sink = args.on_event;
     const sessionId = str(args, "session_id");
     session(sessionId);
+    if (reviews.isReview(sessionId)) {
+      fail("terminal_unavailable", "A review session has no terminal.");
+    }
     if (!isSubscriber(sink)) {
       fail("invalid_argument", "Missing on_event.");
     }
@@ -654,15 +658,30 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           .sort((a, b) => key(a).localeCompare(key(b)) * (descending ? -1 : 1)),
       }))
       .filter((g) => g.sessions.length > 0);
-    return clone({ groups: out, indexed_sessions: sessions.length, skipped_entries: 1 });
+    // A review session is never in a group (ADR-0144): the tree lists it under `reviews`.
+    const reviewList = reviews
+      .sessions()
+      .map((item) => item.summary)
+      .filter((s) => (view === "archived") === s.archived)
+      .sort((a, b) => key(a).localeCompare(key(b)) * (descending ? -1 : 1));
+    return clone({
+      groups: out,
+      reviews: reviewList,
+      indexed_sessions: sessions.length,
+      skipped_entries: 1,
+    });
   }
 
   function search(query: string, view: TreeView, limit: number): unknown {
     const hits: SearchHit[] = [];
     let truncated = false;
     const q = query.trim();
-    for (const group of groups) {
-      for (const id of group.session_ids) {
+    const places: Array<{ folder: string; ids: string[] }> = [
+      ...groups.map((g) => ({ folder: g.folder_display, ids: g.session_ids })),
+      { folder: "", ids: reviews.sessions().map((item) => item.summary.session_id) },
+    ];
+    for (const group of places) {
+      for (const id of group.ids) {
         const item = session(id);
         if ((view === "archived") !== item.summary.archived) {
           continue;
@@ -690,7 +709,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             truncated = true;
             break;
           }
-          hits.push({ session: clone(item.summary), folder_display: group.folder_display, ...hit });
+          hits.push({ session: clone(item.summary), folder_display: group.folder, ...hit });
         }
       }
     }
@@ -794,6 +813,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
 
   function chatSend(id: string, message: string, settings: ChatSettings): ChatStatus {
     const item = session(id);
+    reviews.requireOpen(id);
     if (item.summary.status !== "idle" || item.summary.archived) {
       fail("session_not_idle", "The session cannot take a message now.");
     }
@@ -816,6 +836,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     if (effort !== null && !acceptedEfforts(id).includes(effort)) {
       fail("invalid_request", "This connection does not take a reasoning effort.");
     }
+    reviews.noteTurn(id);
     appendManifest(item, settings.model);
     append(item, "user", message);
     item.summary.status = "running";
@@ -962,6 +983,45 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     return clone(view);
   }
 
+  /**
+   * Redeems the new-session dialog's setup, which is single use, as core's `take_session_setup`
+   * does for `session_create` and `review_start`: it takes the setup first, then inspects the
+   * provider again, so a profile removed or replaced since the setup refuses the call and the
+   * operator has to choose the provider again.
+   */
+  function redeemSetup(selected: SessionSetupChoice): SessionChoice {
+    if (sessionSetup === null || selected.setup_id !== sessionSetup.result.setup_id) {
+      fail("invalid_request", "Provider setup expired. Choose the provider again.");
+    }
+    const effort = selected.reasoning_effort;
+    if (effort !== null && !sessionSetup.result.reasoning_efforts.includes(effort)) {
+      fail("invalid_request", "This connection does not take that reasoning effort.");
+    }
+    const prepared = sessionSetup;
+    sessionSetup = null;
+    if (!setupProfileCurrent(prepared.choices)) {
+      fail("stale_revision", STALE_PROFILE_MESSAGE);
+    }
+    return { ...prepared.choices, model: selected.model, effort };
+  }
+
+  /** The pull request reviews (ADR-0144): the six `review_*` commands and the sessions they make. */
+  const reviews = createMockReviews<SessionChoice>({
+    now,
+    settings,
+    sessions,
+    byId,
+    redeem: redeemSetup,
+    adopt: (sessionId, choice) => {
+      sessionChoices.set(sessionId, choice);
+    },
+    stopTurn: (sessionId) => {
+      if (chats.get(sessionId)?.status.state === "running") {
+        chatCancel(sessionId);
+      }
+    },
+  });
+
   const invoke: Invoker = (command, args) => {
     try {
       return Promise.resolve(handle(command, args));
@@ -994,6 +1054,19 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         item.summary.archived = false;
         return clone(item.summary);
       }
+      // Pull request reviews (ADR-0144). A fetch advances one step for each progress call.
+      case "review_skills":
+        return reviews.skills();
+      case "review_start":
+        return reviews.start(args);
+      case "review_progress":
+        return reviews.progress(args);
+      case "review_cancel":
+        return reviews.cancel(args);
+      case "review_info":
+        return reviews.info(args);
+      case "review_remove":
+        return reviews.remove(args);
       case "session_interrupt": {
         const item = session(str(args, "session_id"));
         item.summary.status = "idle";
@@ -1073,23 +1146,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       case "session_create": {
         const id = `00000000-0000-4000-8000-${String(100 + sessions.length).padStart(12, "0")}`;
         if (args.setup !== undefined && args.setup !== null) {
-          const selected = args.setup as SessionSetupChoice;
-          if (sessionSetup === null || selected.setup_id !== sessionSetup.result.setup_id) {
-            fail("invalid_request", "Provider setup expired. Choose the provider again.");
-          }
-          const effort = selected.reasoning_effort;
-          if (effort !== null && !sessionSetup.result.reasoning_efforts.includes(effort)) {
-            fail("invalid_request", "This connection does not take that reasoning effort.");
-          }
-          // Core takes the setup first, then inspects the provider again (`take_session_setup`), so
-          // a profile removed or replaced since the setup refuses the create and the operator
-          // has to choose the provider again.
-          const prepared = sessionSetup;
-          sessionSetup = null;
-          if (!setupProfileCurrent(prepared.choices)) {
-            fail("stale_revision", STALE_PROFILE_MESSAGE);
-          }
-          sessionChoices.set(id, { ...prepared.choices, model: selected.model, effort });
+          sessionChoices.set(id, redeemSetup(args.setup as SessionSetupChoice));
         }
         const created: FixtureSession = {
           summary: {
@@ -1101,6 +1158,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             archived: false,
             event_count: 0,
             invalid_code: null,
+            review: null,
           },
           entries: [],
           incomplete_tail: false,
@@ -1226,7 +1284,9 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         return overviewView();
       }
       case "session_skills":
-        str(args, "session_id");
+        if (reviews.isReview(str(args, "session_id"))) {
+          return { workspace_registered: false, skills: [] };
+        }
         return { workspace_registered: true, skills: ["review-checklist", "release-notes"] };
       case "settings_show_window":
         settings.scope = null;
@@ -1234,6 +1294,9 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       case "settings_show_workspace": {
         const id = str(args, "session_id");
         session(id);
+        if (reviews.isReview(id)) {
+          return fail("unknown_workspace", "The workspace is not registered.");
+        }
         // A session created here names its workspace; a fixture session uses the first one.
         const wanted = sessionWorkspaces.get(id) ?? settings.workspaces[0]?.workspace_id;
         const found = settings.workspaces.find((w) => w.workspace_id === wanted);
@@ -1362,12 +1425,21 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         return changeSettings(args, () => selectConnection(args.profile));
       // The Files tab (ADR-0083): one directory of a small fake workspace, validated like Rust.
       case "workspace_entries": {
-        session(str(args, "session_id"));
+        const id = str(args, "session_id");
+        session(id);
+        // A review session lists its review folder, and a closed review has none (ADR-0144).
+        reviews.requireOpen(id);
         return mockWorkspaceEntries(args.path);
       }
       // The main window's status bar (ADR-0064). The mock's workspace is on a fixed branch.
       case "session_context":
-        str(args, "session_id");
+        if (reviews.isReview(str(args, "session_id"))) {
+          // A review has no registered workspace, so there is no branch to read.
+          return {
+            workspace_registered: false,
+            branch: { state: "none", name: null, note: null },
+          };
+        }
         return {
           workspace_registered: true,
           branch: { state: "branch", name: "main", note: null },

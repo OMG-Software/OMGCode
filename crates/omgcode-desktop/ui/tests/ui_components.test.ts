@@ -129,6 +129,32 @@ describe("tabs", () => {
     expect(tabs.element.querySelector('[data-tab="pending"]')?.textContent).toBe("Pending (3)");
   });
 
+  it("hides a tab, skips it with the arrow keys, and shows it again", () => {
+    const onSelect = vi.fn();
+    const three = [
+      { id: "a", label: "A" },
+      { id: "b", label: "B" },
+      { id: "c", label: "C" },
+    ] as const;
+    const tabs = createTabs("Three", three, "a", onSelect);
+    document.body.append(tabs.element);
+    const [a, b, c] = Array.from(tabs.element.querySelectorAll("button"));
+    tabs.setHidden("b", true);
+    expect(b?.hidden).toBe(true);
+    key(a as Element, "ArrowRight");
+    expect(tabs.current()).toBe("c");
+    expect(document.activeElement).toBe(c);
+    key(c as Element, "ArrowRight");
+    expect(tabs.current()).toBe("a");
+    tabs.setHidden("b", false);
+    expect(b?.hidden).toBe(false);
+    key(a as Element, "ArrowRight");
+    expect(tabs.current()).toBe("b");
+    // An unknown id is ignored.
+    tabs.setHidden("zzz" as never, true);
+    expect(onSelect).toHaveBeenCalledTimes(3);
+  });
+
   it("links a tab to its panel only when the spec names one", () => {
     const tabs = createTabs(
       "Approvals",

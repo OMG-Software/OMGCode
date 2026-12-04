@@ -177,6 +177,7 @@ export function session(overrides: Partial<SessionSummary> = {}): SessionSummary
     archived: false,
     event_count: 3,
     invalid_code: null,
+    review: null,
     ...overrides,
   };
 }
@@ -184,6 +185,7 @@ export function session(overrides: Partial<SessionSummary> = {}): SessionSummary
 export function tree(
   groups: Array<{ id: string; folder: string; sessions: SessionSummary[] }>,
   skipped = 0,
+  reviews: SessionSummary[] = [],
 ): SessionTree {
   return {
     groups: groups.map((g) => ({
@@ -191,7 +193,8 @@ export function tree(
       folder_display: g.folder,
       sessions: g.sessions,
     })),
-    indexed_sessions: groups.reduce((n, g) => n + g.sessions.length, 0),
+    reviews,
+    indexed_sessions: groups.reduce((n, g) => n + g.sessions.length, 0) + reviews.length,
     skipped_entries: skipped,
   };
 }

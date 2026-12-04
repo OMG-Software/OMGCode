@@ -60,6 +60,12 @@ export interface SidePanel {
   select(id: string): void;
   /** The selected tab's id. */
   current(): string;
+  /**
+   * Offers only the tabs named, in their usual order, or every tab with `null`. A tab left out has
+   * no tab button and no rail icon, and its content is never visible. When the selected tab is left
+   * out, the first one offered is selected. An unknown id is ignored.
+   */
+  setAvailable(ids: readonly string[] | null): void;
   dispose(): void;
 }
 
@@ -81,7 +87,9 @@ export function createSidePanel(
   }
   let collapsed = true;
   let selected = first.id;
+  let available: ReadonlySet<string> | null = null;
   const shown = new Map<string, boolean>();
+  const offered = (id: string): boolean => available === null || available.has(id);
 
   const panes = new Map<string, HTMLElement>();
   for (const spec of specs) {
@@ -109,7 +117,7 @@ export function createSidePanel(
   /** Tells each tab whether it is now visible, only when that changed. */
   function syncVisibility(): void {
     for (const spec of specs) {
-      const visible = !collapsed && spec.id === selected;
+      const visible = !collapsed && spec.id === selected && offered(spec.id);
       if ((shown.get(spec.id) ?? false) !== visible) {
         shown.set(spec.id, visible);
         spec.onVisible?.(visible);
@@ -200,6 +208,29 @@ export function createSidePanel(
           ? railButtons.get(selected)
           : full.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
         target?.focus();
+      }
+    },
+    setAvailable(ids) {
+      const next = ids === null ? null : new Set(ids.filter((id) => panes.has(id)));
+      if (next !== null && next.size === 0) {
+        return;
+      }
+      available = next;
+      for (const spec of specs) {
+        tabs.setHidden(spec.id, !offered(spec.id));
+        const railButton = railButtons.get(spec.id);
+        if (railButton !== undefined) {
+          railButton.hidden = !offered(spec.id);
+        }
+      }
+      if (offered(selected)) {
+        syncVisibility();
+        return;
+      }
+      const replacement = specs.find((spec) => offered(spec.id));
+      if (replacement !== undefined) {
+        tabs.select(replacement.id);
+        choose(replacement.id);
       }
     },
     dispose() {
