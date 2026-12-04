@@ -210,6 +210,22 @@ pub struct DiffRecord {
     pub removed: u32,
 }
 
+/// The path fields of one changed file exactly as the host reported them, for
+/// a host whose posting call needs the pair even for an added or a deleted file
+/// (GitLab, whose `text` position takes both `old_path` and `new_path`). Kept
+/// apart from [`ChangedFile::old_path`] and [`ChangedFile::new_path`], which
+/// are absent where the file has no such version.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportedPaths {
+    /// The host's `old_path`, when it sent one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    /// The host's `new_path`, when it sent one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_path: Option<String>,
+}
+
 /// One changed file.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ChangedFile {
@@ -225,6 +241,11 @@ pub struct ChangedFile {
     /// deleted file, and when the path was refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_path: Option<String>,
+    /// The path fields as the host reported them, for the hosts whose posting
+    /// call needs them (GitLab); absent for the others, and for a path that was
+    /// refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported: Option<ReportedPaths>,
     /// The base version, for a file that has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<VersionRecord>,
@@ -484,6 +505,7 @@ mod tests {
             status: FileStatus::Added,
             old_path: None,
             new_path: Some("a.rs".to_owned()),
+            reported: None,
             base: None,
             head: Some(VersionRecord::stored(3)),
             diff: Some(DiffRecord {
@@ -503,6 +525,36 @@ mod tests {
         assert_eq!(file.incomplete_outcome(), None);
         assert_eq!(file.review_path(), Some("b.rs"));
         assert_eq!(file.diff_file(), "pr/diff/0001.diff");
+    }
+
+    #[test]
+    fn the_paths_a_host_reported_round_trip_and_are_left_out_when_absent() {
+        let file = ChangedFile {
+            number: 1,
+            status: FileStatus::Added,
+            old_path: None,
+            new_path: Some("a.rs".to_owned()),
+            reported: Some(ReportedPaths {
+                old_path: Some("a.rs".to_owned()),
+                new_path: Some("a.rs".to_owned()),
+            }),
+            base: None,
+            head: Some(VersionRecord::stored(3)),
+            diff: None,
+        };
+        let text = serde_json::to_string(&file).expect("serialise");
+        assert!(text.contains("\"reported\""));
+        let back: ChangedFile = serde_json::from_str(&text).expect("read");
+        assert_eq!(back, file);
+        let plain = ChangedFile {
+            reported: None,
+            ..file
+        };
+        let text = serde_json::to_string(&plain).expect("serialise");
+        assert!(!text.contains("reported"));
+        // A manifest written before the field existed still reads.
+        let back: ChangedFile = serde_json::from_str(&text).expect("read");
+        assert_eq!(back.reported, None);
     }
 
     #[test]
@@ -534,6 +586,7 @@ mod tests {
                 status: FileStatus::Modified,
                 old_path: Some("a".to_owned()),
                 new_path: Some("a".to_owned()),
+                reported: None,
                 base: Some(VersionRecord::stored(1)),
                 head: Some(VersionRecord::failed("review_host_timeout")),
                 diff: None,

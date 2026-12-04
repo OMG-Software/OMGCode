@@ -198,6 +198,7 @@ mod tests {
                     status: FileStatus::Added,
                     old_path: None,
                     new_path: Some(format!("dir/{}/{}.rs", "x".repeat(100), number)),
+                    reported: None,
                     base: None,
                     head: Some(VersionRecord::stored(1)),
                     diff: None,

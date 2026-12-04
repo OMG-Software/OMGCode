@@ -21,7 +21,7 @@ use super::folder::ReviewFolder;
 use super::model::{
     ChangedFile, DiffRecord, MANIFEST_FORMAT, MAX_CHANGED_FILES, MAX_DESCRIPTION_BYTES,
     MAX_FETCH_REQUESTS, MAX_NAME_BYTES, MAX_TITLE_BYTES, MAX_TREE_ENTRIES, MAX_VERSION_BYTES,
-    Manifest, Outcome, TreeRecord, VersionRecord, display_text, recordable_path,
+    Manifest, Outcome, ReportedPaths, TreeRecord, VersionRecord, display_text, recordable_path,
 };
 use super::path::{PathClaims, ReviewPath};
 use crate::session::ReviewHostRef;
@@ -347,6 +347,7 @@ fn fetch_file(
         status,
         old_path,
         new_path,
+        reported,
     } = raw;
     let (base_claims, head_claims) = claims;
     let mut base_bytes = None;
@@ -407,6 +408,14 @@ fn fetch_file(
         status,
         old_path: old_path.and_then(|path| recordable_path(&path)),
         new_path: new_path.and_then(|path| recordable_path(&path)),
+        reported: reported.and_then(|paths| {
+            // A refused path is left out, as for `old_path` and `new_path`.
+            let reported = ReportedPaths {
+                old_path: paths.old_path.and_then(|path| recordable_path(&path)),
+                new_path: paths.new_path.and_then(|path| recordable_path(&path)),
+            };
+            (reported != ReportedPaths::default()).then_some(reported)
+        }),
         base,
         head,
         diff,
