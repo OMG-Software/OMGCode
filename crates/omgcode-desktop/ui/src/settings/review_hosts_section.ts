@@ -37,18 +37,18 @@ export const TOKEN_STEPS_NOTE =
 const GITHUB_STEPS: ReadonlyArray<string> = [
   "Open github.com/settings/personal-access-tokens/new (Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token).",
   "Enter a name and choose an expiration.",
-  "Resource owner: choose the organization that owns the repository, not your own account.",
+  "Resource owner: choose whoever owns the repository: your own account for a personal repository, or the organization for an organization's repository.",
   "Repository access: choose Only select repositories, then pick the repositories to review.",
   "Repository permissions: Pull requests Read and Contents Read (Pull requests Write to post).",
-  "Select Generate token and copy it. If the organization requires approval, the token reads only public repositories until an owner approves it.",
+  "Select Generate token and copy it. If the owner is an organization that requires approval, the token reads only public repositories until an organization owner approves it.",
   "A private repository the token cannot see answers 404, not 401: check the owner, the repositories, and the approval.",
 ];
 const GITHUB_ENTERPRISE_STEPS: ReadonlyArray<string> = [
   "Open <base URL>/settings/personal-access-tokens/new (Settings > Developer settings > Personal access tokens > Fine-grained tokens).",
-  "Enter a name and an expiration, choose the organization that owns the repository as the resource owner, and Only select repositories.",
+  "Enter a name and an expiration, choose the repository's owner (your own account or its organization) as the resource owner, and Only select repositories.",
   "Grant Pull requests Read and Contents Read (Pull requests Write to post), then select Generate token and copy it.",
   "A server without fine-grained tokens: use Tokens (classic) > Generate new token (classic) with the repo scope.",
-  "If the organization requires approval, the token works only after an owner approves it. A private repository it cannot see answers 404.",
+  "If the owner is an organization that requires approval, the token works only after an organization owner approves it. A private repository it cannot see answers 404.",
 ];
 const gitlabSteps = (origin: string): ReadonlyArray<string> => [
   `Open ${origin}/-/user_settings/personal_access_tokens (your avatar > Edit profile > Access > Personal access tokens).`,

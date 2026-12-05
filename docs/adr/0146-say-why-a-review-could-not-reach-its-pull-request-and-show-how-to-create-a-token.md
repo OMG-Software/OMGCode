@@ -50,8 +50,10 @@ Even with a host recorded, the texts did not help:
    to 7 numbered steps, shown under the **Kind** select of the add form and
    changed with the kind, and in each host's **Set token…**. They are plain text
    with no link, dated 2026-12-05, and drawn from the hosts' documentation:
-   GitHub (fine-grained token, organization as resource owner, selected
-   repositories, Pull requests and Contents read, approval), GitHub Enterprise
+   GitHub (fine-grained token, the repository's owner as resource owner,
+   which is the operator's own account for a personal repository and the
+   organization otherwise, selected repositories, Pull requests and Contents
+   read, and approval only where an organization requires it), GitHub Enterprise
    Server (the same, or a classic `repo` token on an older server), GitLab and
    self-managed GitLab (`read_api`), Azure DevOps Services (one organization,
    Code read) and Server (the collection, IIS Basic authentication off),

@@ -28,8 +28,9 @@ Changes are recorded here before a release version is assigned.
   - The **Add host** form shows numbered steps for creating a token on the
     chosen kind's host under **Kind** and changes them with the kind; each
     host's **Set token…** shows its kind's steps. For GitHub they cover the
-    organization as resource owner, selected repositories, Pull requests and
-    Contents read, and an organization's approval. They are plain text,
+    repository's owner (the operator's own account or the organization) as
+    resource owner, selected repositories, Pull requests and Contents read,
+    and an organization's approval. They are plain text,
     dated 2026-12-05; the GitHub and Bitbucket Cloud addresses in them were
     not confirmed on the documentation pages read.
   - No error code changes, no host text reaches a message, and no host was
