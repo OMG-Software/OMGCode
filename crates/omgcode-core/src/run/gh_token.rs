@@ -153,11 +153,14 @@ pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'sta
             argument,
             repository_positionals && index >= 2,
         );
+        // A file flag's value is read from disk, so the host-name checks do
+        // not apply to it; a URL and a repository operand are still refused.
+        let file_value = is_file_value(previous.copied(), argument);
         if lower.contains("://")
-            || OTHER_TOKEN_HOSTS.iter().any(|host| lower.contains(host))
+            || (!file_value && OTHER_TOKEN_HOSTS.iter().any(|host| lower.contains(host)))
             || flag_named(argument, "--hostname")
             || operand.is_some_and(names_another_repository_host)
-            || (!is_file_value(previous.copied(), argument) && names_another_host(argument))
+            || (!file_value && names_another_host(argument))
         {
             return Some(OTHER_HOST);
         }

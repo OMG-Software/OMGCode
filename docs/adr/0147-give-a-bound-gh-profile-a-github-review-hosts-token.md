@@ -48,7 +48,8 @@ runs without the operator seeing it.
    (`intranet/owner/repo` too); any other argument is refused when it looks
    like `example.com/owner/repo`. A path that starts with `.`, and the value
    of `--body-file`, `--notes-file`, `--input`, or `-F`, which `gh` reads as
-   a local file or field, is not a host.
+   a local file or field, is not a host, and the `ghe.com` and
+   `github.localhost` name checks skip that value too; a URL is refused in it.
    `gh` already sends `GH_TOKEN` to its own hosts only; these rules keep it on
    `github.com`. The runner sets `GH_HOST=github.com`.
 3. **Only the profile's own `gh`, only from a model command.** The program must

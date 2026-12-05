@@ -165,6 +165,17 @@ fn another_token_host_is_refused() {
         ],
         &["pr", "create", "--body-file=docs.example/templates/bug.md"],
         &[
+            "issue",
+            "create",
+            "--repo",
+            "owner/repo",
+            "--title",
+            "Bug",
+            "--body-file",
+            "docs.ghe.com/templates/bug.md",
+        ],
+        &["pr", "create", "--body-file=github.localhost/bug.md"],
+        &[
             "release",
             "create",
             "v1",
