@@ -50,6 +50,7 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
         git_worker: { state: "ready", folder_display: null },
         granted_folders: [],
         profiles: [],
+        gh_token_bindings: [],
         write_tools: {
           edit: "allow",
           multi_edit: "allow",
@@ -482,6 +483,56 @@ describe("mock execution commands", () => {
     await expect(
       change("settings_unassign_toolchain_profile", unassigned.revision),
     ).rejects.toMatchObject({ code: "control" });
+  });
+
+  it("binds an assigned profile to a github host and ends the binding with its assignment (ADR-0147)", async () => {
+    const { invoke } = createMockBackend();
+    const start0 = await overviewOf(invoke);
+    const workspace = start0.workspaces[0]?.workspace_id ?? "";
+    const change = async (command: string, extra: Record<string, unknown>) => {
+      const { revision } = await overviewOf(invoke);
+      return (await invoke(command, {
+        revision,
+        workspace_id: workspace,
+        ...extra,
+      })) as SettingsOverview;
+    };
+    const addHost = async (name: string, kind: string) => {
+      const { revision } = await overviewOf(invoke);
+      return (await invoke("settings_add_review_host", {
+        revision,
+        name,
+        kind,
+        base_url: kind === "github" ? null : "https://git.example.com",
+        organization: null,
+        token: "token",
+      })) as SettingsOverview;
+    };
+    await addHost("work", "github");
+    await addHost("corp", "github_enterprise");
+
+    // An unassigned profile is refused.
+    await expect(
+      change("settings_bind_gh_token", { profile: "rust", host: "work" }),
+    ).rejects.toMatchObject({ code: "control" });
+    await change("settings_assign_toolchain_profile", { name: "rust" });
+    // A host that is not github.com is refused.
+    await expect(
+      change("settings_bind_gh_token", { profile: "rust", host: "corp" }),
+    ).rejects.toMatchObject({ code: "control" });
+
+    const bound = await change("settings_bind_gh_token", { profile: "rust", host: "work" });
+    expect(bound.workspaces[0]?.gh_token_bindings).toEqual([{ profile: "rust", host: "work" }]);
+    const unbound = await change("settings_unbind_gh_token", { profile: "rust" });
+    expect(unbound.workspaces[0]?.gh_token_bindings).toEqual([]);
+    await expect(change("settings_unbind_gh_token", { profile: "rust" })).rejects.toMatchObject({
+      code: "control",
+    });
+
+    // Unassigning ends a binding without an event of its own.
+    await change("settings_bind_gh_token", { profile: "rust", host: "work" });
+    const unassigned = await change("settings_unassign_toolchain_profile", { name: "rust" });
+    expect(unassigned.workspaces[0]?.gh_token_bindings).toEqual([]);
   });
 
   it("grants a registered workspace its folder and never reuses a revoked grant's identifier", async () => {

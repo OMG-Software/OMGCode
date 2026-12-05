@@ -1458,3 +1458,151 @@ fn a_linux_runs_change_to_the_checkpoint_folder_is_detected() {
     assert!(error_message(&checkpoints).contains("replaced"));
     scene.close();
 }
+
+/// A workspace's `gh` profile is bound to a `github` review host's token,
+/// listed by names only, refused for an unknown host or a profile the
+/// workspace does not run, and unbound (ADR-0147). No token appears in any
+/// output.
+#[test]
+fn gh_tokens_are_bound_listed_and_unbound() {
+    const TOKEN: &str = "github_pat_omgcode_cli_test_0147";
+    let scene = Scene::new();
+    // Dropped before the scene, so a failed assertion still deletes the token.
+    let mut cleanup = HostTokenCleanup {
+        data: scene.data.clone(),
+        id: None,
+    };
+    assert_success(&scene.add_profile("gh", &[]));
+    assert_success(&scene.record_profile("other", &[]));
+    // A stored credential needs a private data root (ADR-0073).
+    #[cfg(windows)]
+    support::workspace_fixture::restrict_existing_to_current_user(&scene.data);
+
+    let input = scene.temporary.path().join("token-input");
+    fs::write(&input, format!("{TOKEN}\n")).expect("token input");
+    let revision = scene.revision().to_string();
+    let mut command = cli_command(
+        &scene.data,
+        &[
+            "review-host",
+            "add",
+            "work",
+            "--kind",
+            "github",
+            "--revision",
+            &revision,
+        ],
+    );
+    command.stdin(std::process::Stdio::from(
+        fs::File::open(&input).expect("open token input"),
+    ));
+    let added = run_with_deadline(command, CLI_DEADLINE).expect("run CLI");
+    // Record the token's identifier before any assertion, so the guard can
+    // delete it even after the host is gone.
+    cleanup.record(&scene.data, "work");
+    assert!(!added.timed_out, "CLI timed out");
+    assert_success(&added.output);
+    fs::remove_file(&input).expect("remove token input");
+
+    let bind = |profile: &str, host: &str| {
+        let revision = scene.revision().to_string();
+        scene.cli(&[
+            "workspace",
+            "gh-token-bind",
+            &scene.id,
+            profile,
+            host,
+            "--revision",
+            &revision,
+        ])
+    };
+    assert_control_error(&bind("gh", "absent"));
+    assert_control_error(&bind("other", "work"));
+    let bound = bind("gh", "work");
+    assert_success(&bound);
+    let expected = serde_json::json!([{"profile": "gh", "host": "work"}]);
+    assert_eq!(json_output(&bound)["gh_tokens"], expected);
+    let listed = scene.cli(&["workspace", "gh-token-list", &scene.id]);
+    assert_success(&listed);
+    assert_eq!(json_output(&listed)["gh_tokens"], expected);
+    for output in [&bound, &listed] {
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(TOKEN));
+    }
+
+    let revision = scene.revision().to_string();
+    let unbound = scene.settings_cli(&[
+        "workspace",
+        "gh-token-unbind",
+        &scene.id,
+        "gh",
+        "--revision",
+        &revision,
+    ]);
+    assert_success(&unbound);
+    assert_eq!(json_output(&unbound)["gh_tokens"], serde_json::json!([]));
+
+    // Removing the host deletes its stored token, with no orphan warning.
+    let revision = scene.revision().to_string();
+    let removed = scene.cli(&["review-host", "remove", "work", "--revision", &revision]);
+    assert_success(&removed);
+    assert!(
+        json_output(&removed).get("warning").is_none(),
+        "the token was not deleted: {}",
+        String::from_utf8_lossy(&removed.stdout)
+    );
+    scene.close();
+}
+
+/// Deletes a review host's stored token when a test ends, by the identifier
+/// recorded right after the host was added, so it also covers a removal
+/// that left the token behind. A token the CLI already deleted is fine.
+struct HostTokenCleanup {
+    data: std::path::PathBuf,
+    id: Option<omgcode_core::control::CredentialId>,
+}
+
+impl HostTokenCleanup {
+    /// Record the token identifier of review host `host`, if one is bound.
+    fn record(&mut self, data: &std::path::Path, host: &str) {
+        // The control store holds a lock a child could inherit, so it is
+        // opened and dropped while no test thread can start one.
+        let found = spawn_gate::without_child_spawns(|| {
+            ControlStore::open_existing(data).map(|control| {
+                control.and_then(|control| {
+                    control
+                        .review_host(host)
+                        .map(|host| host.binding().id().clone())
+                })
+            })
+        });
+        match found {
+            Ok(id) => self.id = id,
+            Err(error) => report(format_args!(
+                "could not read the settings to record a test token: {error}"
+            )),
+        }
+    }
+}
+
+impl Drop for HostTokenCleanup {
+    fn drop(&mut self) {
+        let Some(id) = self.id.take() else {
+            return;
+        };
+        let deleted = omgcode_core::control::CredentialStore::open(&self.data)
+            .and_then(|credentials| credentials.delete(&id));
+        match deleted {
+            Ok(()) | Err(omgcode_core::control::CredentialError::NotFound) => {}
+            Err(error) => report(format_args!(
+                "could not delete a test review host token: {error}"
+            )),
+        }
+    }
+}
+
+/// Write a cleanup failure to standard error without panicking, which
+/// `eprintln!` would do if the stream fails.
+fn report(message: std::fmt::Arguments<'_>) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr(), "{message}");
+}

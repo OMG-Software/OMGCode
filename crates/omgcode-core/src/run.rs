@@ -37,9 +37,13 @@ use crate::session::{NativePath, SessionError};
 use crate::storage::{self, StorageError};
 use crate::workspace::DirectoryRecord;
 
+mod gh_token;
 mod git_reads;
 mod refusal;
 
+#[cfg(test)]
+pub(crate) use gh_token::bound_github_host;
+pub(crate) use gh_token::{argument_refusal as gh_argument_refusal, is_gh_program};
 pub(crate) use git_reads::{GitReadLease, watch_git_read};
 
 use refusal::ListedPaths;
@@ -105,6 +109,18 @@ pub struct RunRequest {
     /// whole life, so narrowing it to `prompt` or `deny` refuses or withdraws
     /// the run. Requires `model_tools`.
     pub standing_allow: bool,
+    /// The `github` review host whose token this run of a bound `gh` gets as
+    /// `GH_TOKEN` (ADR-0147). The runner requires the workspace to bind the
+    /// profile to this host, the program to be the profile's `gh`, the
+    /// arguments to pass the `gh` rules, and `network`. `None` passes no
+    /// token.
+    pub github_host: Option<String>,
+    /// That host's immutable identifier, read under the settings lock that
+    /// admitted the call. The runner refuses the run unless the live binding
+    /// names this identifier, so a host replaced under the same name between
+    /// admission and the run never lends its token. Required with
+    /// `github_host`.
+    pub github_host_id: Option<Uuid>,
     /// Deadline, output, cleanup, and tree bounds. Tree limits are required;
     /// a request without them is refused before anything is recorded.
     pub limits: ProcessLimits,
@@ -291,6 +307,9 @@ struct Prepared {
     scratch: Option<Scratch>,
     /// What each path core listed is for, to name a refused one.
     listed: ListedPaths,
+    /// The GitHub token a bound `gh` run got, kept to replace it in the
+    /// run's output (ADR-0147).
+    gh_token: Option<crate::control::Zeroizing<String>>,
 }
 
 /// The Linux per-run scratch directory, removed after the run.
@@ -421,7 +440,7 @@ pub fn run(
     ) = {
         let control = open_control(data_root)?;
         let (journal_root, store_id) = control.file_audit_context()?;
-        let prepared = prepare(&control, request, platform, &journal_root)?;
+        let prepared = prepare(&control, request, platform, &journal_root, data_root)?;
         // Taken under the control lock, so every later change is seen.
         let baseline = stamp(&control_path)?;
         let events = control.event_count();
@@ -474,17 +493,13 @@ pub fn run(
     let report = RunReport {
         start: prepared.start,
         finish,
-        stdout: CapturedText::from_output(
-            &outcome
-                .as_ref()
-                .map(|o| o.stdout.clone())
-                .unwrap_or_default(),
+        stdout: captured(
+            outcome.as_ref().map(|o| &o.stdout),
+            prepared.gh_token.as_deref(),
         ),
-        stderr: CapturedText::from_output(
-            &outcome
-                .as_ref()
-                .map(|o| o.stderr.clone())
-                .unwrap_or_default(),
+        stderr: captured(
+            outcome.as_ref().map(|o| &o.stderr),
+            prepared.gh_token.as_deref(),
         ),
         granted_folder_ids: prepared.granted_folder_ids,
         scratch_removed,
@@ -505,6 +520,22 @@ pub fn run(
         Some(error) => Err(error),
         None => Ok(report),
     }
+}
+
+/// The text of one captured stream, with a bound `gh` run's token replaced
+/// (ADR-0147). The byte count and whether bytes were discarded are those of
+/// what the run wrote, not of the replaced text.
+fn captured(output: Option<&CapturedOutput>, token: Option<&String>) -> CapturedText {
+    let Some(output) = output else {
+        return CapturedText::from_output(&CapturedOutput::default());
+    };
+    let mut captured = CapturedText::from_output(output);
+    if let Some(token) = token {
+        let redacted = gh_token::redact(&output.bytes, token.as_bytes(), output.truncated());
+        captured.utf8 = std::str::from_utf8(&redacted).is_ok();
+        captured.text = String::from_utf8_lossy(&redacted).into_owned();
+    }
+    captured
 }
 
 /// The size and modification time of the control journal.
@@ -623,8 +654,21 @@ fn withdrawn(control: &ControlStore, start: &RunStart) -> Option<&'static str> {
     if start.model_origin && !registration.permissions().model_tools {
         return Some("the workspace model_tools preference is disabled");
     }
-    if start.standing_allow && !allows_unattended(registration.permissions()) {
+    if start.standing_allow
+        && !allows_unattended(registration.permissions(), start.network.is_some())
+    {
         return Some(STANDING_ALLOW_WITHDRAWN);
+    }
+    // The binding is compared by the host's immutable identifier, so a host
+    // removed and added again under the same name never keeps an old run.
+    if start.github_host.is_some()
+        && start.github_host_id.is_none_or(|host_id| {
+            control
+                .gh_token_host(start.workspace_id, start.profile_id)
+                .is_none_or(|bound| bound.id() != host_id)
+        })
+    {
+        return Some("the workspace no longer binds this profile to that GitHub review host");
     }
     match (
         start.package_cache_root.as_ref(),
@@ -654,8 +698,11 @@ const PROFILE_NOT_ASSIGNED: &str = "the toolchain profile is not assigned to thi
 /// Whether the settings still let a model command run without an approval.
 /// A standing-allow run is checked against this under the runner's settings
 /// lock, because the turn released its own lock before the run (ADR-0063).
-const fn allows_unattended(permissions: PermissionSet) -> bool {
+/// A networked model run, which only a bound `gh` is, also needs
+/// `task_network` at `allow`, as the turn required (ADR-0147).
+const fn allows_unattended(permissions: PermissionSet, network: bool) -> bool {
     matches!(permissions.model_command(), Access::Allow)
+        && (!network || matches!(permissions.task_network, Access::Allow))
 }
 
 /// The preferences a run needs for its whole life. A run writes inside the
@@ -988,6 +1035,7 @@ fn prepare(
     request: &RunRequest,
     platform: ProfilePlatform,
     data_root: &Path,
+    credential_root: &Path,
 ) -> Result<Prepared, RunError> {
     // The platform runner checks these again, but only after the intent is
     // recorded; check them here so an out-of-range value records nothing.
@@ -1016,7 +1064,9 @@ fn prepare(
     // The turn chose a standing allow under a settings lock it released
     // before calling the runner. Recheck it under this lock so a change to
     // `prompt` or `deny` in between cannot start an unapproved run.
-    if request.standing_allow && !(request.model_tools && allows_unattended(permissions)) {
+    if request.standing_allow
+        && !(request.model_tools && allows_unattended(permissions, request.network))
+    {
         return Err(RunError::Refused(STANDING_ALLOW_WITHDRAWN));
     }
     permitted(permissions, request.host_services, request.network).map_err(RunError::Refused)?;
@@ -1059,6 +1109,28 @@ fn prepare(
         &scope.workspace,
         &workspace,
     )?;
+    // A bound `gh` run is checked and its token read under this settings
+    // lock, before anything is recorded (ADR-0147).
+    let github = request
+        .github_host
+        .as_deref()
+        .map(|host| {
+            gh_token::prepare(&gh_token::GhTokenRequest {
+                control,
+                data_root: credential_root,
+                workspace_id: request.workspace_id,
+                workspace: &scope.workspace,
+                profile,
+                path_entries: &path_entries,
+                requested_program: &request.program,
+                program: &program,
+                arguments: &request.arguments,
+                network: request.network,
+                host,
+                host_id: request.github_host_id,
+            })
+        })
+        .transpose()?;
     let run_id = Uuid::new_v4();
     let search_path = std::env::join_paths(&path_entries)
         .map_err(|_| RunError::Refused("a PATH entry contains the platform's list separator"))?;
@@ -1086,8 +1158,20 @@ fn prepare(
         if crate::control::is_reserved_variable(variable.name()) {
             continue;
         }
+        // A bound `gh` run's own variables replace any the profile sets
+        // that could redirect the token or its configuration (ADR-0147).
+        if github.is_some() && gh_token::replaced_variable(variable.name()) {
+            continue;
+        }
         environment.push((variable.name().into(), variable.value().into()));
     }
+    let (github_host, github_host_id, gh_token) = match github {
+        Some(github) => {
+            environment.extend(github.environment);
+            (Some(github.host), Some(github.host_id), Some(github.token))
+        }
+        None => (None, None, None),
+    };
     // Folders granted to the workspace with `execute` join the sandbox after
     // every other entry, so the profile roots keep their positions (ADR-0118).
     let granted = granted_folder_roots(control, request.workspace_id)?;
@@ -1141,6 +1225,8 @@ fn prepare(
         package_cache_root,
         model_origin: request.model_tools,
         standing_allow: request.standing_allow,
+        github_host,
+        github_host_id,
     };
     let listed = ListedPaths {
         profile: profile.name().to_owned(),
@@ -1161,6 +1247,7 @@ fn prepare(
         granted_folder_ids: granted.ids,
         scratch,
         listed,
+        gh_token,
     })
 }
 
@@ -1758,6 +1845,8 @@ mod tests {
             package_cache_root: None,
             model_origin: false,
             standing_allow: false,
+            github_host: None,
+            github_host_id: None,
         }
     }
 
@@ -1918,6 +2007,8 @@ mod tests {
                 network: false,
                 model_tools: false,
                 standing_allow: false,
+                github_host: None,
+                github_host_id: None,
                 limits: ProcessLimits {
                     tree: Some(tree),
                     ..ProcessLimits::default()
@@ -2297,6 +2388,8 @@ mod tests {
                 network: false,
                 model_tools,
                 standing_allow: true,
+                github_host: None,
+                github_host_id: None,
                 limits: ProcessLimits {
                     tree: Some(process::TreeLimits {
                         max_memory_bytes: 1024 * 1024 * 1024,
@@ -2346,6 +2439,8 @@ mod tests {
             network: false,
             model_tools: false,
             standing_allow: false,
+            github_host: None,
+            github_host_id: None,
             limits: ProcessLimits {
                 tree: Some(process::TreeLimits {
                     max_memory_bytes: 1024 * 1024 * 1024,
@@ -2364,6 +2459,36 @@ mod tests {
         assert!(!journal_root.join("runs-v1.jsonl").exists());
     }
 
+    /// A bound `gh` run's token is replaced in its captured text, while the
+    /// byte count and the truncation flag stay those of what it wrote
+    /// (ADR-0147). Without a token the text is unchanged.
+    #[test]
+    fn captured_text_replaces_the_token_and_keeps_the_counts() {
+        let token = String::from("github_pat_0123456789abcdefghij");
+        let output = CapturedOutput {
+            bytes: format!("user: {token}\n").into_bytes(),
+            total_bytes: 38,
+        };
+        let replaced = captured(Some(&output), Some(&token));
+        assert!(!replaced.text.contains(&token));
+        assert!(replaced.text.contains("[redacted GitHub token]"));
+        assert!(replaced.utf8);
+        assert_eq!(replaced.total_bytes, 38);
+        assert!(!replaced.truncated);
+        let plain = captured(Some(&output), None);
+        assert!(plain.text.contains(&token));
+        assert_eq!(captured(None, Some(&token)).text, "");
+
+        let cut = CapturedOutput {
+            bytes: b"user: gith".to_vec(),
+            total_bytes: 38,
+        };
+        let replaced = captured(Some(&cut), Some(&token));
+        assert_eq!(replaced.text, "user: [redacted GitHub token]");
+        assert!(replaced.truncated);
+        assert_eq!(replaced.total_bytes, 38);
+    }
+
     /// Only an effective `allow` lets a model command run unattended.
     #[test]
     fn unattended_runs_need_every_command_preference_at_allow() {
@@ -2374,7 +2499,7 @@ mod tests {
             write: Access::Allow,
             ..PermissionSet::default()
         };
-        assert!(allows_unattended(all));
+        assert!(allows_unattended(all, false));
         for narrowed in [
             PermissionSet {
                 model_tools: false,
@@ -2393,8 +2518,24 @@ mod tests {
                 ..all
             },
         ] {
-            assert!(!allows_unattended(narrowed), "{narrowed:?}");
+            assert!(!allows_unattended(narrowed, false), "{narrowed:?}");
         }
+        // A networked run, a bound `gh` (ADR-0147), also needs `task_network`
+        // at `allow`; `prompt` still permits an approved one.
+        assert!(!allows_unattended(all, true));
+        for task_network in [Access::Deny, Access::Prompt] {
+            let networked = PermissionSet {
+                task_network,
+                ..all
+            };
+            assert!(!allows_unattended(networked, true), "{task_network:?}");
+        }
+        let networked = PermissionSet {
+            task_network: Access::Allow,
+            ..all
+        };
+        assert!(allows_unattended(networked, true));
+        assert!(allows_unattended(networked, false));
     }
 
     /// A standing-allow run is withdrawn once its preferences leave `allow`,
@@ -2531,6 +2672,25 @@ mod tests {
         assert_eq!(
             withdrawn(&control, &start),
             Some("the toolchain profile was unassigned from the workspace")
+        );
+    }
+
+    /// A run that got a review host's token is withdrawn once the workspace
+    /// no longer binds its profile to that host (ADR-0147); the same start
+    /// without a token is not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_token_run_without_its_binding_is_withdrawn() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let (data, workspace_id, _journal_root, _store_id) = store(directory.path());
+        let mut start = allowed_start(&data, directory.path(), workspace_id);
+        let control = open_control(&data).expect("control");
+        assert_eq!(withdrawn(&control, &start), None);
+        start.github_host = Some("work".into());
+        start.github_host_id = Some(Uuid::new_v4());
+        assert_eq!(
+            withdrawn(&control, &start),
+            Some("the workspace no longer binds this profile to that GitHub review host")
         );
     }
 

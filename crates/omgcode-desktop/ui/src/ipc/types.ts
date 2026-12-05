@@ -493,6 +493,12 @@ export interface FolderFlags {
   execute: boolean;
 }
 
+/** One toolchain profile of a workspace bound to a review host's token (ADR-0147). */
+export interface GhTokenBindingView {
+  profile: string;
+  host: string;
+}
+
 export interface WorkspaceSettingsView {
   workspace_id: string;
   folder_display: string;
@@ -522,6 +528,11 @@ export interface WorkspaceSettingsView {
    * (ADR-0107). Its commands can use only these.
    */
   profiles: string[];
+  /**
+   * The workspace's GitHub token bindings (ADR-0147): a toolchain profile whose `gh` gets the
+   * token of a `github` review host. Names only; the token stays in Rust.
+   */
+  gh_token_bindings: GhTokenBindingView[];
   package_cache_root: string | null;
   /** The workspace's custom instructions (ADR-0080); `null` when the saved file is unreadable. */
   instructions: string | null;

@@ -42,6 +42,7 @@ function workspace(worker: GitWorkerView) {
     web_fetch_hosts: [],
     granted_folders: [],
     profiles: [],
+    gh_token_bindings: [],
     write_tools: {
       edit: "allow",
       multi_edit: "allow",

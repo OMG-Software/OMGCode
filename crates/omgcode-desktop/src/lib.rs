@@ -261,6 +261,8 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::settings::settings_add_discovered_profiles,
             commands::settings::settings_assign_toolchain_profile,
             commands::settings::settings_unassign_toolchain_profile,
+            commands::settings::settings_bind_gh_token,
+            commands::settings::settings_unbind_gh_token,
             commands::settings::settings_add_review_host,
             commands::settings::settings_set_review_host_token,
             commands::settings::settings_remove_review_host,

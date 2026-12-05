@@ -1354,6 +1354,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
               create_directory: "allow",
             },
             profiles: [],
+            gh_token_bindings: [],
             package_cache_root: null,
             instructions: "",
             instructions_max_bytes: 0,
@@ -1895,7 +1896,13 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           if (index < 0) {
             fail("control", "review host is not recorded");
           }
-          settings.review_hosts.splice(index, 1);
+          const [removed] = settings.review_hosts.splice(index, 1);
+          // Like core (ADR-0147): a binding to the removed host ends with it.
+          for (const workspace of settings.workspaces) {
+            workspace.gh_token_bindings = workspace.gh_token_bindings.filter(
+              (binding) => binding.host !== removed?.name,
+            );
+          }
         });
       // The mock stands in for the native folder dialogs and confirmations (ADR-0088): each
       // root, PATH entry, or granted folder "chosen" is the next sample folder, and every
@@ -1977,6 +1984,34 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             fail("control", "the profile is not assigned to this workspace");
           }
           mockUnassign(workspace, profile);
+        });
+      // Like core (ADR-0147): the profile must be assigned and the host of kind `github`; the
+      // system confirmation that names them is accepted here.
+      case "settings_bind_gh_token":
+        return changeSettings(args, () => {
+          const workspace = mockWorkspace(args);
+          const profile = mockProfile(str(args, "profile"));
+          if (!mockAssigned(workspace, profile.name)) {
+            fail("control", "the toolchain profile is not assigned to this workspace");
+          }
+          const host = settings.review_hosts.find((entry) => entry.name === str(args, "host"));
+          if (host === undefined) {
+            fail("control", "review host is not recorded");
+          }
+          if (host.kind !== "github") {
+            fail("control", "only a review host of kind github (github.com) can give gh a token");
+          }
+          mockUnbind(workspace, profile.name);
+          workspace.gh_token_bindings.push({ profile: profile.name, host: host.name });
+        });
+      case "settings_unbind_gh_token":
+        return changeSettings(args, () => {
+          const workspace = mockWorkspace(args);
+          const profile = mockProfile(str(args, "profile"));
+          if (!workspace.gh_token_bindings.some((b) => mockSameName(b.profile, profile.name))) {
+            fail("control", "this workspace profile has no GitHub token binding");
+          }
+          mockUnbind(workspace, profile.name);
         });
       case "settings_add_package_profile":
         return changeSettings(args, () => {
@@ -2577,6 +2612,17 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     return workspace.profiles.some((p) => p.toLowerCase() === name.toLowerCase());
   }
 
+  function mockSameName(left: string, right: string): boolean {
+    return left.toLowerCase() === right.toLowerCase();
+  }
+
+  /** Ends the GitHub token binding of `name` in `workspace`, if any (ADR-0147). */
+  function mockUnbind(workspace: WorkspaceSettingsView, name: string): void {
+    workspace.gh_token_bindings = workspace.gh_token_bindings.filter(
+      (binding) => !mockSameName(binding.profile, name),
+    );
+  }
+
   function mockGrantId(): string {
     grantsMade += 1;
     return `00000000-0000-4000-8001-${String(grantsMade).padStart(12, "0")}`;
@@ -2601,6 +2647,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     workspace.profiles = workspace.profiles.filter(
       (name) => name.toLowerCase() !== profile.name.toLowerCase(),
     );
+    // Like core (ADR-0147): the binding of an unassigned profile ends with the assignment.
+    mockUnbind(workspace, profile.name);
     const needs = settings.toolchain_profiles
       .filter((other) => mockAssigned(workspace, other.name))
       .flatMap((other) => other.read_only_roots);
@@ -2799,6 +2847,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             create_directory: "allow",
           },
           profiles: [],
+          gh_token_bindings: [],
           package_cache_root: null,
           instructions: "Run the tests before answering.",
           instructions_max_bytes: 0,
@@ -2826,6 +2875,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             create_directory: "allow",
           },
           profiles: [],
+          gh_token_bindings: [],
           package_cache_root: null,
           instructions: "",
           instructions_max_bytes: 0,
