@@ -420,6 +420,9 @@ describe("adding a review host", () => {
     expect(steps().textContent).toContain("your own account for a personal repository");
     expect(steps().textContent).toContain("the organization for an organization's repository");
     expect(steps().textContent).toContain("If the owner is an organization that requires approval");
+    // An outside collaborator cannot use a fine-grained token for the organization's repository.
+    expect(steps().textContent).toContain("An outside collaborator");
+    expect(steps().textContent).toContain("Generate new token (classic) with the repo scope");
     expect(steps().textContent).toContain("answers 404, not 401");
     expect(steps().textContent).toContain(TOKEN_STEPS_NOTE);
     // Every step is plain text: nothing in the list is a link.

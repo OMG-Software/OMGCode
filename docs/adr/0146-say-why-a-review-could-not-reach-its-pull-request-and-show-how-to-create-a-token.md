@@ -53,8 +53,10 @@ Even with a host recorded, the texts did not help:
    GitHub (fine-grained token, the repository's owner as resource owner,
    which is the operator's own account for a personal repository and the
    organization otherwise, selected repositories, Pull requests and Contents
-   read, and approval only where an organization requires it), GitHub Enterprise
-   Server (the same, or a classic `repo` token on an older server), GitLab and
+   read, approval only where an organization requires it, and a classic `repo`
+   token for an outside collaborator, who cannot choose the organization as a
+   fine-grained token's owner), GitHub Enterprise Server (the same, or a
+   classic `repo` token on an older server), GitLab and
    self-managed GitLab (`read_api`), Azure DevOps Services (one organization,
    Code read) and Server (the collection, IIS Basic authentication off),
    Bitbucket Cloud (API token with scopes), and Bitbucket Data Center (HTTP

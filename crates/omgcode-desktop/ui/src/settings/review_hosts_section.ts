@@ -41,13 +41,14 @@ const GITHUB_STEPS: ReadonlyArray<string> = [
   "Repository access: choose Only select repositories, then pick the repositories to review.",
   "Repository permissions: Pull requests Read and Contents Read (Pull requests Write to post).",
   "Select Generate token and copy it. If the owner is an organization that requires approval, the token reads only public repositories until an organization owner approves it.",
+  "An outside collaborator on an organization's repository cannot choose that organization: use Tokens (classic) > Generate new token (classic) with the repo scope instead, if the organization allows classic tokens.",
   "A private repository the token cannot see answers 404, not 401: check the owner, the repositories, and the approval.",
 ];
 const GITHUB_ENTERPRISE_STEPS: ReadonlyArray<string> = [
   "Open <base URL>/settings/personal-access-tokens/new (Settings > Developer settings > Personal access tokens > Fine-grained tokens).",
   "Enter a name and an expiration, choose the repository's owner (your own account or its organization) as the resource owner, and Only select repositories.",
   "Grant Pull requests Read and Contents Read (Pull requests Write to post), then select Generate token and copy it.",
-  "A server without fine-grained tokens: use Tokens (classic) > Generate new token (classic) with the repo scope.",
+  "A server without fine-grained tokens, or an outside collaborator on an organization's repository: use Tokens (classic) > Generate new token (classic) with the repo scope, if the organization allows it.",
   "If the owner is an organization that requires approval, the token works only after an organization owner approves it. A private repository it cannot see answers 404.",
 ];
 const gitlabSteps = (origin: string): ReadonlyArray<string> => [
