@@ -921,7 +921,9 @@ Under the lock that admits the call, before any approval is requested:
   first segment there as the host, `intranet/owner/repo` included. Any
   other argument or flag value after `=` with three or more `/` segments
   whose first is a host name with a dot or a port, or `localhost`, is
-  refused too; a path that starts with `.` is not a host. A refusal is
+  refused too. A path that starts with `.`, and the value of `--body-file`,
+  `--notes-file`, `--input`, or `-F`, which `gh` reads as a local file or
+  field, is not a host. A refusal is
   answered with
   `gh_arguments_refused`;
 - the workspace's `task_network` preference must permit network access, or the

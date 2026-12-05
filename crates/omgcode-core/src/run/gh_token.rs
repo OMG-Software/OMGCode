@@ -157,7 +157,7 @@ pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'sta
             || OTHER_TOKEN_HOSTS.iter().any(|host| lower.contains(host))
             || flag_named(argument, "--hostname")
             || operand.is_some_and(names_another_repository_host)
-            || names_another_host(argument)
+            || (!is_file_value(previous.copied(), argument) && names_another_host(argument))
         {
             return Some(OTHER_HOST);
         }
@@ -212,6 +212,23 @@ fn repository_operand<'a>(
     (positional && !argument.starts_with('-') && !argument.contains(char::is_whitespace))
         .then_some(argument)
 }
+
+/// Whether `argument` is the value of a flag that names a local file, which
+/// `gh` reads from disk and never takes as a host: `--body-file`,
+/// `--notes-file`, `--input`, and `-F`, whose value is a file in `issue` and
+/// `pr` and a `key=value` field in `api`.
+fn is_file_value(previous: Option<&str>, argument: &str) -> bool {
+    previous.is_some_and(|flag| FILE_FLAGS.contains(&flag))
+        || FILE_FLAGS.iter().any(|flag| {
+            flag.starts_with("--")
+                && argument
+                    .strip_prefix(flag)
+                    .is_some_and(|rest| rest.starts_with('='))
+        })
+}
+
+/// Flags whose value is a local file (or, for `api -F`, a field).
+const FILE_FLAGS: [&str; 4] = ["--body-file", "--notes-file", "--input", "-F"];
 
 /// Whether a repository operand names a host other than `github.com`. `gh`
 /// reads three `/` segments as `HOST/OWNER/REPO`, whatever the host looks

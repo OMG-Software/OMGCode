@@ -151,6 +151,32 @@ fn another_token_host_is_refused() {
             "--body-file",
             ".github/ISSUE_TEMPLATE/bug_report.md",
         ],
+        // A file flag's value is a local path, even when its first folder
+        // looks like a host.
+        &[
+            "issue",
+            "create",
+            "--repo",
+            "owner/repo",
+            "--title",
+            "Bug",
+            "--body-file",
+            "docs.example/templates/bug.md",
+        ],
+        &["pr", "create", "--body-file=docs.example/templates/bug.md"],
+        &[
+            "release",
+            "create",
+            "v1",
+            "--notes-file",
+            "docs.example/a/notes.md",
+        ],
+        &[
+            "api",
+            "repos/a/b/issues",
+            "--input",
+            "docs.example/a/body.json",
+        ],
         &["pr", "view", "feature/a/b"],
         &["repo", "edit", "owner/repo", "--description", "a b/c/d"],
         &["api", "repos/a/b/issues", "-F", "body=@./notes/a/b.md"],

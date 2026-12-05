@@ -46,8 +46,9 @@ runs without the operator seeing it.
    an operand of `repo`, `label clone`, or `issue transfer`, is checked by
    `gh`'s own grammar, where any first of three segments is the host
    (`intranet/owner/repo` too); any other argument is refused when it looks
-   like `example.com/owner/repo`, and a path that starts with `.` is not a
-   host.
+   like `example.com/owner/repo`. A path that starts with `.`, and the value
+   of `--body-file`, `--notes-file`, `--input`, or `-F`, which `gh` reads as
+   a local file or field, is not a host.
    `gh` already sends `GH_TOKEN` to its own hosts only; these rules keep it on
    `github.com`. The runner sets `GH_HOST=github.com`.
 3. **Only the profile's own `gh`, only from a model command.** The program must
