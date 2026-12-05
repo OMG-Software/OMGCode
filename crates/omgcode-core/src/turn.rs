@@ -4874,7 +4874,11 @@ impl WorkspaceToolDispatcher<'_> {
                     ToolOutcome::Failed,
                     "github_network_disabled",
                     json!({
-                        "message": "This profile's gh is bound to a GitHub token, but the                             workspace task_network preference is off, so gh cannot reach                             GitHub. Nothing ran and no approval was requested. Do not retry;                             tell the user that the operator must enable task networking for                             this workspace.",
+                        "message": "This profile's gh is bound to a GitHub token, but the \
+                         workspace task_network preference is off, so gh cannot reach \
+                         GitHub. Nothing ran and no approval was requested. Do not retry; \
+                         tell the user that the operator must enable task networking for \
+                         this workspace.",
                     }),
                     max_result_bytes,
                 );

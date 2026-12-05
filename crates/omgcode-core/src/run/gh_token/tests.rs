@@ -160,6 +160,30 @@ fn editor_flags_are_refused() {
     assert_eq!(refusal(&["release", "list", "-e"]), None);
 }
 
+/// Every refusal reads as one sentence: a line continuation lost in an edit
+/// would leave a run of spaces in the text a model sees.
+#[test]
+fn refusal_texts_have_no_runs_of_spaces() {
+    for text in [
+        NOT_GH,
+        NO_COMMAND,
+        FLAG_BEFORE_SUBCOMMAND,
+        STARTS_GIT,
+        OTHER_HOST,
+        OPENS_BROWSER,
+        READS_ENVIRONMENT,
+        OPENS_EDITOR,
+        NOT_BOUND,
+        OUTSIDE_ROOTS,
+        HOLDS_CONFIG,
+        HOLDS_GIT,
+        TOKEN_UNUSABLE,
+        NEEDS_NETWORK,
+    ] {
+        assert!(!text.contains("  "), "{text}");
+    }
+}
+
 /// Only `gh` by its bare name is the profile's `gh`.
 #[test]
 fn only_the_bare_name_is_gh() {

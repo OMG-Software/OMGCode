@@ -63,16 +63,19 @@ pub(crate) const REDACTED: &[u8] = b"[redacted GitHub token]";
 pub(crate) const NOT_GH: &str = "a GitHub token run must start the profile's gh by its bare name";
 const NO_COMMAND: &str = "gh with a GitHub token must name one of the commands pr, issue, repo, \
      api, run, workflow, release, search, label, or status first";
-const FLAG_BEFORE_SUBCOMMAND: &str =
-    "gh with a GitHub token needs the subcommand directly      after the command, before any flag";
+const FLAG_BEFORE_SUBCOMMAND: &str = "gh with a GitHub token needs a subcommand directly after \
+     the command, before any flag";
 const STARTS_GIT: &str = "gh repo clone and gh pr checkout start Git, which a GitHub token run \
      does not offer";
 const OTHER_HOST: &str = "a GitHub token run reaches github.com only; an argument may not name \
      another host, a URL, or --hostname";
 const OPENS_BROWSER: &str = "the --web and -w flags open a browser, which a confined run cannot; \
      use the long form of another flag that -w abbreviates";
-const READS_ENVIRONMENT: &str = "the --jq and -q flags run a jq filter that can read the run's      environment, which holds the token; print JSON with --json and no filter, and use the long      form of another flag that -q abbreviates";
-const OPENS_EDITOR: &str = "the --editor and -e flags open a text editor, which a GitHub token      run does not offer; pass the text with --body or --body-file";
+const READS_ENVIRONMENT: &str = "the --jq and -q flags run a jq filter that can read the run's \
+     environment, which holds the token; print JSON with --json and no filter, and use the long \
+     form of another flag that -q abbreviates";
+const OPENS_EDITOR: &str = "the --editor and -e flags open a text editor, which a GitHub token \
+     run does not offer; pass the text with --body or --body-file";
 const NOT_BOUND: &str = "the workspace no longer binds this profile to that GitHub review host";
 const OUTSIDE_ROOTS: &str = "the profile's gh must lie in a read-only profile root, outside the workspace and every \
      writable granted folder";
