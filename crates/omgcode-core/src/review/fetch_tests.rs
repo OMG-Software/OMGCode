@@ -414,6 +414,10 @@ fn an_unauthorised_blob_ends_the_fetch_instead_of_recording_every_file_as_failed
     );
     let error = run.output.as_ref().unwrap_err();
     assert_eq!(error.code(), "review_host_failing");
+    // The operator is told that the token was refused, not that the host fails.
+    let text = error.to_string();
+    assert!(text.contains("refused the token"), "{text}");
+    assert!(text.contains("status 401"), "{text}");
     assert!(!run.folder.join("review.json").exists());
 }
 
