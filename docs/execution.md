@@ -841,7 +841,8 @@ program the approved profile exposes, including an interpreter such as `sh` or
 `cmd`; that program's own parsing is part of the exact request the operator
 approves. The tool fixes its limits: a 20-second deadline, 4 KiB retained from each
 output stream, 1 GiB memory, 64 processes, 20 seconds of CPU, and 256 MiB of
-disk growth. It selects no network or host services.
+disk growth. It selects no host services, and no network except for a bound
+`gh` ([GitHub token for gh](#github-token-for-gh)).
 
 Since 0.65.0 (tool schema 0.9.0) the `profile` parameter lists, as an `enum`,
 the names of the profiles recorded for the running platform, in the order
@@ -880,6 +881,67 @@ one approved command through the real chat process, a mock provider, and the
 trusted runner on both Linux and Windows, and asserts a successful exit, the
 bounded output, and the consumed approval. On Linux the chat process starts in
 a delegated cgroup; on Windows the test scene grants the workspace.
+
+#### GitHub token for gh
+
+Since 0.95.0 a workspace can bind one of its assigned toolchain profiles to a
+recorded review host of kind `github` ([ADR-0147](adr/0147-give-a-bound-gh-profile-a-github-review-hosts-token.md)):
+`omgcode workspace gh-token-bind <workspace> <profile> <host> --revision <n>`,
+`gh-token-unbind`, and `gh-token-list`, or the **GitHub token** select beside
+each assigned profile on the workspace's page of the `settings` window, which
+asks for a native confirmation before it binds. A binding is configuration:
+it advances the settings revision, so pending command approvals of the
+workspace go stale, and it ends when the workspace is unregistered, the
+profile is unassigned or removed, or the host is removed. A GitHub Enterprise
+host is refused, because `gh` sends `GH_ENTERPRISE_TOKEN` to any host a
+command names.
+
+A model command gets the token only when its `program` is `gh` by its bare
+name (also `gh.exe` on Windows) and the workspace binds the named profile.
+Under the lock that admits the call, before any approval is requested:
+
+- the arguments must start with `pr`, `issue`, `repo`, `api`, `run`,
+  `workflow`, `release`, `search`, `label`, or `status`, and must not be
+  `repo clone` or `pr checkout`, which start Git. No argument may contain
+  `://`, `ghe.com`, or `github.localhost` in any case, or be `--hostname`,
+  `--web`, or a short-flag group that contains `w`. A refusal is answered with
+  `gh_arguments_refused`;
+- the workspace's `task_network` preference must permit network access, or the
+  call is answered with `github_network_disabled`.
+
+The run then selects network access, and its effective state is the most
+restrictive of the model command state and `task_network`: it runs without an
+approval only when both are `allow`. The runner refuses such a standing-allow
+run under its own lock, and its watcher withdraws it, once either leaves
+`allow`. The approval's digest appends the host's
+name to the command digest (every other command's digest is unchanged), and its
+review shows **Network** on and a **GitHub token** field that names the host,
+never the token. The trusted CLI `run` passes no token.
+
+Under its own settings lock the runner checks the binding, the program, and the
+arguments again, and refuses the run unless the resolved `gh` lies in a
+read-only profile root outside the workspace and every granted folder the run
+may write, that folder holds no `config.yml`, `hosts.yml`, or `state.yml`, and
+no `PATH` entry of the profile holds `git`, which would let `gh` choose a host
+from a repository's remotes. It reads the token through the review host's
+credential binding and adds `GH_TOKEN`, `GH_HOST=github.com`, `GH_CONFIG_DIR`
+set to the folder that holds `gh`, `GH_PROMPT_DISABLED`,
+`GH_NO_UPDATE_NOTIFIER`, `GH_NO_EXTENSION_UPDATE_NOTIFIER`,
+`GH_SPINNER_DISABLED`, `GH_TELEMETRY=false`, `DO_NOT_TRACK`, `GH_PAGER=cat`,
+and `NO_COLOR` after the profile's variables, leaving out any profile variable
+named `GH_*`, `GITHUB_*`, `*_PROXY`, `PAGER`, `BROWSER`, `EDITOR`, `VISUAL`,
+`DEBUG`, `DO_NOT_TRACK`, `NO_COLOR`, `SSL_CERT_FILE`, or `SSL_CERT_DIR`. Every
+occurrence of the token's bytes in the retained output, and a prefix of eight
+bytes or more that ends it, is replaced with `[redacted GitHub token]`; the
+byte counts are those the run wrote. The run journal records the host's name
+in `github_host`, and the watcher withdraws the run when the workspace no
+longer binds its profile to that host.
+
+`gh` can do with the token what the token's own scopes allow. The token the
+review host steps recommend reads pull requests and contents only, so a
+command that writes, such as `gh pr comment`, is refused by GitHub unless the
+operator gives the token more. No `gh` run with a token was made against
+GitHub, and no confined acceptance run was made with `gh`.
 
 The approval-gated `workspace_edit_file` tool (0.28.0, ADR-0043) uses the same
 approval records with the `file_write` operation, but never starts a process:
@@ -1386,7 +1448,8 @@ nothing. Adding proposals with a workspace chosen also assigns them to it
   and a link to a file of another name, compares Windows folders ignoring
   case, sets `GH_PROMPT_DISABLED=1` and `GH_NO_UPDATE_NOTIFIER=1`, records no
   token, and is not qualified. Model runs have no network, so its commands that call GitHub,
-  such as `gh pr view`, fail.
+  such as `gh pr view`, fail, unless the workspace binds the profile to a
+  GitHub review host ([GitHub token for gh](#github-token-for-gh), ADR-0147).
 - **Inputs:** the standard install folders, the operator's `PATH`,
   `JAVA_HOME`, `GOROOT`, and `RUSTUP_HOME`, and small files the installers
   wrote (rustup's `settings.toml`, a JDK's `release`, Go's `VERSION`), each
@@ -1439,7 +1502,8 @@ nothing. Adding proposals with a workspace chosen also assigns them to it
   when it is a runtime without a compiler, and that offline runs cannot
   download dependencies.
 
-Known limits: a model command runs with no network, a 20-second deadline, and
+Known limits: a model command runs with no network (apart from a bound `gh`,
+ADR-0147), a 20-second deadline, and
 1 GiB of memory, so a `cargo` build that needs crates.io dependencies fails
 unless they are already present. Only a trusted CLI `run --network` under the
 workspace's `task_network` preference can fetch them. Toolchains installed in

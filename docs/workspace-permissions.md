@@ -824,7 +824,8 @@ with `profile_not_recorded` before any approval is requested
 Its first call records a pending approval
 and does not run; after `approvals approve <id>`, a second identical call
 consumes the approval and starts the trusted run. The model cannot approve.
-The tool uses fixed limits and no network or host services. See
+The tool uses fixed limits and no network or host services, except that a
+bound `gh` selects the network (ADR-0147). See
 [model command tool](execution.md#model-command-tool) and
 [ADR-0040](adr/0040-gate-the-model-command-tool-with-approvals-and-the-trusted-runner.md).
 The tool schema version is 0.12.0, which adds `workspace_git_write` (ADR-0134,

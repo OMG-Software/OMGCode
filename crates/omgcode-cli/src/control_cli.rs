@@ -13,7 +13,7 @@ use omgcode_core::policy::{
     Access, Operation, PermissionSet, PolicyRequest, WorkspaceId, WriteTool,
 };
 use omgcode_core::run;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::thread;
@@ -194,6 +194,34 @@ pub(crate) enum WorkspaceCommand {
         #[arg(long)]
         revision: u64,
     },
+    /// Give a workspace's toolchain profile the token of a review host of
+    /// kind `github` (ADR-0147). A model command in the workspace whose
+    /// program is that profile's `gh` then gets the token as `GH_TOKEN` and
+    /// network access. It still needs the command preferences and
+    /// `task_network`; under `allow` for both it runs without an approval.
+    /// `gh` sends the token to github.com only, and the runner refuses
+    /// arguments that could name another host. Binding again replaces the
+    /// profile's binding. Running this command is the consent.
+    GhTokenBind {
+        workspace: String,
+        /// The toolchain profile name, assigned to the workspace.
+        profile: String,
+        /// The review host name, of kind `github`.
+        host: String,
+        #[arg(long)]
+        revision: u64,
+    },
+    /// End a workspace profile's GitHub token binding. Runs that use it are
+    /// withdrawn.
+    GhTokenUnbind {
+        workspace: String,
+        /// The toolchain profile name.
+        profile: String,
+        #[arg(long)]
+        revision: u64,
+    },
+    /// List a workspace's GitHub token bindings by profile and host name.
+    GhTokenList { workspace: String },
     /// Record a package-network profile. Configuration only: no run accepts it.
     PackageProfileAdd(PackageProfileAddArgs),
     /// Show one recorded package-network profile.
@@ -946,6 +974,57 @@ pub(crate) fn run(action: WorkspaceCommand, data_root: &Path) -> Result<(), CliE
                 RevokingChange::Recorded,
             )?;
             print_json(&output)
+        }
+        WorkspaceCommand::GhTokenBind {
+            workspace,
+            profile,
+            host,
+            revision,
+        } => {
+            let workspace_id = parse_workspace_id(&workspace)?;
+            let mut store = open_existing(data_root)?
+                .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
+            store
+                .bind_gh_token(workspace_id, &profile, &host, revision)
+                .map_err(control_error)?;
+            print_json(&json!({
+                "gh_tokens": gh_token_bindings(&store, workspace_id),
+                "revision": store.revision(),
+            }))
+        }
+        WorkspaceCommand::GhTokenUnbind {
+            workspace,
+            profile,
+            revision,
+        } => {
+            let workspace_id = parse_workspace_id(&workspace)?;
+            let mut store = open_existing(data_root)?
+                .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
+            store
+                .unbind_gh_token(workspace_id, &profile, revision)
+                .map_err(control_error)?;
+            let output = json!({
+                "gh_tokens": gh_token_bindings(&store, workspace_id),
+                "revision": store.revision(),
+            });
+            let listed = withdrawn_runs(&store);
+            drop(store);
+            stop_withdrawn_runs(data_root, listed.as_deref().unwrap_or(&[]))?;
+            listed?;
+            print_json(&output)
+        }
+        WorkspaceCommand::GhTokenList { workspace } => {
+            let workspace_id = parse_workspace_id(&workspace)?;
+            let store = open_existing(data_root)?
+                .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
+            if store.workspace(workspace_id).is_none() {
+                return Err(CliError::new("control", "Workspace is not registered"));
+            }
+            print_json(&json!({
+                "workspace_id": workspace_id,
+                "gh_tokens": gh_token_bindings(&store, workspace_id),
+                "revision": store.revision(),
+            }))
         }
         WorkspaceCommand::PackageProfileAdd(args) => package_profile_add(args, data_root),
         WorkspaceCommand::PackageProfileShow { name } => {
@@ -1782,6 +1861,24 @@ fn waiting<T>(mut open: impl FnMut() -> Result<T, ControlError>) -> Result<T, Cl
             result => return result.map_err(control_error),
         }
     }
+}
+
+/// A workspace's GitHub token bindings as profile and host names (ADR-0147).
+/// Never a token or a credential identifier.
+fn gh_token_bindings(store: &ControlStore, workspace_id: WorkspaceId) -> Vec<Value> {
+    store
+        .gh_token_bindings()
+        .iter()
+        .filter(|binding| binding.workspace_id() == workspace_id)
+        .filter_map(|binding| {
+            let profile = store
+                .profiles()
+                .iter()
+                .find(|status| status.profile().id() == binding.profile_id())?;
+            let host = store.gh_token_host(workspace_id, binding.profile_id())?;
+            Some(json!({"profile": profile.profile().name(), "host": host.name()}))
+        })
+        .collect()
 }
 
 fn parse_workspace_id(value: &str) -> Result<WorkspaceId, CliError> {

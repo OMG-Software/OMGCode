@@ -1,0 +1,310 @@
+//! The GitHub token a bound `gh` run gets (ADR-0147).
+//!
+//! A workspace profile bound to a `github` review host
+//! ([`crate::control::GhTokenBinding`]) gives a model command whose program
+//! is that profile's `gh` the host's token as `GH_TOKEN`, with network
+//! access. `gh` sends `GH_TOKEN` only to `github.com`, `*.ghe.com`, and
+//! `github.localhost`, so every argument that could name another GitHub host
+//! is refused, as are the commands that start other programs, change `gh`'s
+//! own setup, or print a credential. The run gets an empty, read-only `gh`
+//! configuration folder, and the token's bytes are replaced in what the run
+//! prints.
+
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::control::{
+    ControlStore, CredentialStore, ReviewHostStatus, ToolchainProfile, Zeroizing,
+};
+use crate::policy::WorkspaceId;
+use crate::review_host::ReviewHostKind;
+use crate::workspace::DirectoryRecord;
+
+use super::{RunError, native_form};
+
+/// The `gh` commands a bound run may start. Each reads or changes pull
+/// requests, issues, repositories, Actions runs, releases, or labels through
+/// GitHub's API and starts no other program.
+const ALLOWED_COMMANDS: [&str; 10] = [
+    "pr", "issue", "repo", "api", "run", "workflow", "release", "search", "label", "status",
+];
+
+/// Subcommands of an allowed command that start Git.
+const REFUSED_SUBCOMMANDS: [(&str, &str); 2] = [("repo", "clone"), ("pr", "checkout")];
+
+/// Text that names a host `gh` would send `GH_TOKEN` to other than
+/// `github.com`, compared without regard to case.
+const OTHER_TOKEN_HOSTS: [&str; 2] = ["ghe.com", "github.localhost"];
+
+/// The files `gh` reads from its configuration folder.
+const CONFIG_FILES: [&str; 3] = ["config.yml", "hosts.yml", "state.yml"];
+
+/// The marker that replaces the token's bytes in a run's output.
+pub(crate) const REDACTED: &[u8] = b"[redacted GitHub token]";
+
+/// The shortest token prefix redacted at the end of truncated output.
+const MIN_PREFIX: usize = 8;
+
+/// Refusals. The command tool sends these to a model, so none names a path,
+/// host address, or token.
+pub(crate) const NOT_GH: &str = "a GitHub token run must start the profile's gh by its bare name";
+const NO_COMMAND: &str = "gh with a GitHub token must name one of the commands pr, issue, repo, \
+     api, run, workflow, release, search, label, or status first";
+const STARTS_GIT: &str = "gh repo clone and gh pr checkout start Git, which a GitHub token run \
+     does not offer";
+const OTHER_HOST: &str = "a GitHub token run reaches github.com only; an argument may not name \
+     another host, a URL, or --hostname";
+const OPENS_BROWSER: &str = "the --web and -w flags open a browser, which a confined run cannot; \
+     use the long form of another flag that -w abbreviates";
+const NOT_BOUND: &str = "the workspace no longer binds this profile to that GitHub review host";
+const OUTSIDE_ROOTS: &str = "the profile's gh must lie in a read-only profile root, outside the workspace and every \
+     writable granted folder";
+const HOLDS_CONFIG: &str = "the folder that holds the profile's gh contains a gh configuration \
+     file, so a GitHub token run cannot use it as an empty configuration";
+const HOLDS_GIT: &str = "the profile's PATH holds git, which would let gh choose a host from a \
+     repository's remotes";
+const TOKEN_UNUSABLE: &str = "the review host's token cannot be passed to gh";
+const NEEDS_NETWORK: &str = "a GitHub token run needs network access";
+
+/// Whether `program` is `gh` by its bare name: `gh`, or on Windows also
+/// `gh.exe` in any case.
+pub(crate) fn is_gh_program(program: &Path) -> bool {
+    let Some(name) = program.to_str() else {
+        return false;
+    };
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case("gh") || name.eq_ignore_ascii_case("gh.exe")
+    } else {
+        name == "gh"
+    }
+}
+
+/// Why a bound `gh` run may not take these arguments, or `None`.
+pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'static str> {
+    let text: Vec<&str> = match arguments
+        .iter()
+        .map(|argument| argument.as_ref().to_str())
+        .collect::<Option<Vec<_>>>()
+    {
+        Some(text) => text,
+        None => return Some(OTHER_HOST),
+    };
+    let Some(command) = text.first() else {
+        return Some(NO_COMMAND);
+    };
+    if !ALLOWED_COMMANDS.contains(command) {
+        return Some(NO_COMMAND);
+    }
+    if let Some(subcommand) = text.get(1)
+        && REFUSED_SUBCOMMANDS.contains(&(command, subcommand))
+    {
+        return Some(STARTS_GIT);
+    }
+    for argument in &text {
+        let lower = argument.to_ascii_lowercase();
+        if lower.contains("://")
+            || OTHER_TOKEN_HOSTS.iter().any(|host| lower.contains(host))
+            || flag_named(argument, "--hostname")
+        {
+            return Some(OTHER_HOST);
+        }
+        if flag_named(argument, "--web") || short_flags_include(argument, 'w') {
+            return Some(OPENS_BROWSER);
+        }
+    }
+    None
+}
+
+/// Whether `argument` is the long flag `name`, alone or with `=value`.
+fn flag_named(argument: &str, name: &str) -> bool {
+    argument
+        .strip_prefix(name)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+}
+
+/// Whether `argument` is a group of short flags that includes `flag`. A value
+/// attached to a short flag is counted too, which can refuse an argument that
+/// only looks like one; the long form avoids that.
+fn short_flags_include(argument: &str, flag: char) -> bool {
+    argument
+        .strip_prefix('-')
+        .is_some_and(|rest| !rest.starts_with('-') && rest.contains(flag))
+}
+
+/// What a bound run adds to the runner's preparation.
+pub(super) struct GhTokenRun {
+    /// The host's name, recorded with the run.
+    pub(super) host: String,
+    /// The token, kept to replace it in the run's output.
+    pub(super) token: Zeroizing<String>,
+    /// The variables the run gets, after the profile's own.
+    pub(super) environment: Vec<(OsString, OsString)>,
+}
+
+/// The inputs of [`prepare`], all read under the runner's settings lock.
+pub(super) struct GhTokenRequest<'a> {
+    pub(super) control: &'a ControlStore,
+    pub(super) data_root: &'a Path,
+    pub(super) workspace_id: WorkspaceId,
+    pub(super) workspace: &'a DirectoryRecord,
+    pub(super) profile: &'a ToolchainProfile,
+    pub(super) path_entries: &'a [PathBuf],
+    pub(super) requested_program: &'a Path,
+    pub(super) program: &'a Path,
+    pub(super) arguments: &'a [OsString],
+    pub(super) network: bool,
+    pub(super) host: &'a str,
+}
+
+/// Check a bound run and read the host's token. Nothing is recorded.
+///
+/// The control store must stay open across the call, as
+/// [`ControlStore::load_review_host`] requires.
+pub(super) fn prepare(request: &GhTokenRequest<'_>) -> Result<GhTokenRun, RunError> {
+    if !request.network {
+        return Err(RunError::Refused(NEEDS_NETWORK));
+    }
+    if !is_gh_program(request.requested_program) {
+        return Err(RunError::Program(NOT_GH));
+    }
+    if let Some(reason) = argument_refusal(request.arguments) {
+        return Err(RunError::Refused(reason));
+    }
+    let host = bound_host(request)?;
+    if request
+        .path_entries
+        .iter()
+        .any(|entry| super::search(Path::new("git"), std::slice::from_ref(entry)).is_some())
+    {
+        return Err(RunError::Refused(HOLDS_GIT));
+    }
+    let config = config_folder(request)?;
+    let credentials =
+        CredentialStore::open(request.data_root).map_err(|_| RunError::Refused(TOKEN_UNUSABLE))?;
+    let loaded = request
+        .control
+        .load_review_host(&credentials, host.id(), host.rest_origin())
+        .map_err(|_| RunError::Refused(TOKEN_UNUSABLE))?;
+    let token = loaded.gh_token().ok_or(RunError::Refused(TOKEN_UNUSABLE))?;
+    let mut environment: Vec<(OsString, OsString)> = vec![
+        ("GH_TOKEN".into(), token.as_str().into()),
+        ("GH_HOST".into(), "github.com".into()),
+        ("GH_CONFIG_DIR".into(), config.into_os_string()),
+    ];
+    for (name, value) in [
+        ("GH_PROMPT_DISABLED", "1"),
+        ("GH_NO_UPDATE_NOTIFIER", "1"),
+        ("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1"),
+        ("GH_SPINNER_DISABLED", "1"),
+        ("GH_TELEMETRY", "false"),
+        ("DO_NOT_TRACK", "1"),
+        ("GH_PAGER", "cat"),
+        ("NO_COLOR", "1"),
+    ] {
+        environment.push((name.into(), value.into()));
+    }
+    Ok(GhTokenRun {
+        host: host.name().to_owned(),
+        token,
+        environment,
+    })
+}
+
+/// The `github` host the workspace binds this profile to, which must be the
+/// one the request names.
+fn bound_host<'a>(request: &GhTokenRequest<'a>) -> Result<&'a ReviewHostStatus, RunError> {
+    request
+        .control
+        .gh_token_host(request.workspace_id, request.profile.id())
+        .filter(|host| host.name() == request.host && host.kind() == ReviewHostKind::GitHub)
+        .ok_or(RunError::Refused(NOT_BOUND))
+}
+
+/// The folder that holds the resolved `gh`, used as its configuration folder.
+///
+/// It must lie in a read-only profile root and outside the workspace and
+/// every granted folder the run may write, so the run cannot put a
+/// configuration file there, and it must hold none now.
+fn config_folder(request: &GhTokenRequest<'_>) -> Result<PathBuf, RunError> {
+    let resolved =
+        fs::canonicalize(request.program).map_err(|_| RunError::Program(OUTSIDE_ROOTS))?;
+    let parent = resolved.parent().ok_or(RunError::Program(OUTSIDE_ROOTS))?;
+    let directory = DirectoryRecord::capture(parent)?;
+    let mut in_root = false;
+    for root in request.profile.read_only_roots() {
+        in_root = in_root || root.contains(&directory)?;
+    }
+    let mut writable = request.workspace.contains(&directory)?;
+    for folder in request.control.granted_folders(request.workspace_id) {
+        if folder.access().write {
+            writable = writable || folder.directory().contains(&directory)?;
+        }
+    }
+    if !in_root || writable {
+        return Err(RunError::Program(OUTSIDE_ROOTS));
+    }
+    let folder = native_form(directory.live_path()?)?;
+    if CONFIG_FILES
+        .iter()
+        .any(|name| fs::symlink_metadata(folder.join(name)).is_ok())
+    {
+        return Err(RunError::Refused(HOLDS_CONFIG));
+    }
+    Ok(folder)
+}
+
+/// Whether the runner must leave a profile variable out of a bound run, so
+/// the profile cannot redirect the token, its host, or its configuration.
+/// Names are compared without regard to case, as Windows compares them.
+pub(super) fn replaced_variable(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("GH_")
+        || upper.starts_with("GITHUB_")
+        || upper.ends_with("_PROXY")
+        || matches!(
+            upper.as_str(),
+            "PAGER"
+                | "BROWSER"
+                | "EDITOR"
+                | "VISUAL"
+                | "DEBUG"
+                | "DO_NOT_TRACK"
+                | "NO_COLOR"
+                | "SSL_CERT_FILE"
+                | "SSL_CERT_DIR"
+        )
+}
+
+/// Replace every occurrence of `token` in `bytes` with [`REDACTED`], and a
+/// prefix of it of at least [`MIN_PREFIX`] bytes that ends `bytes`, which
+/// output truncated inside the token leaves.
+pub(super) fn redact(bytes: &[u8], token: &[u8]) -> Vec<u8> {
+    if token.is_empty() {
+        return bytes.to_vec();
+    }
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while let Some(index) = rest.windows(token.len()).position(|window| window == token) {
+        let (before, after) = rest.split_at(index);
+        output.extend_from_slice(before);
+        output.extend_from_slice(REDACTED);
+        rest = after.get(token.len()..).unwrap_or_default();
+    }
+    let longest = token.len().saturating_sub(1).min(rest.len());
+    let tail = (MIN_PREFIX..=longest)
+        .rev()
+        .find(|length| rest.ends_with(token.get(..*length).unwrap_or_default()));
+    match tail {
+        Some(length) => {
+            let keep = rest.len().saturating_sub(length);
+            output.extend_from_slice(rest.get(..keep).unwrap_or_default());
+            output.extend_from_slice(REDACTED);
+        }
+        None => output.extend_from_slice(rest),
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests;

@@ -387,6 +387,29 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.95.0 lets a workspace give its `gh` profile a GitHub review host's
+  token (ADR-0147). `omgcode workspace gh-token-bind <workspace> <profile>
+  <host>`, `gh-token-unbind`, and `gh-token-list`, or the **GitHub token**
+  select beside each assigned profile on a workspace's page of the `settings`
+  window (a native confirmation binds; unbinding needs none), bind a profile
+  to a review host of kind `github`. A model command whose program is that
+  profile's `gh` then gets the token as `GH_TOKEN` and network access. The
+  workspace's `task_network` preference must permit it, and the call runs
+  without an approval only when the command state and `task_network` are both
+  `allow`; the approval shows **Network** on and the host's name, and the
+  digest includes the host. Commands are limited to `pr`, `issue`, `repo`,
+  `api`, `run`, `workflow`, `release`, `search`, `label`, and `status`
+  (without `repo clone` and `pr checkout`); a URL, `--hostname`, a `ghe.com`
+  or `github.localhost` name, and `--web` or `-w` are refused before an
+  approval (`gh_arguments_refused`), as is a call while `task_network` is off
+  (`github_network_disabled`). The run gets an empty, read-only `gh`
+  configuration folder, the profile cannot override the `GH_*` variables or
+  proxies, a profile whose `PATH` holds `git` is refused, the token's bytes
+  are replaced in the output, the run journal records the host's name only,
+  and the run stops when the binding ends. GitHub Enterprise hosts are
+  refused. The security rules record this as the one credential allowed in a
+  task environment. **No `gh` run with a token was made against GitHub**, and
+  `gh` has passed no confined acceptance run.
 - Version 0.93.0 implements increment 4b of the pull request review contract,
   the GitLab, Azure DevOps, and Bitbucket fetch adapters (ADR-0145). Every host
   kind now has an adapter. **No adapter has run against a real host**: each was

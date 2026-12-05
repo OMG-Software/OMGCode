@@ -29,7 +29,7 @@ use uuid::Uuid;
 
 use super::credential::{
     CredentialBackend, CredentialBinding, CredentialError, CredentialId, CredentialStore,
-    OrphanedCredential, ProviderCredentialError, Secret, binding_write_uncertain,
+    OrphanedCredential, ProviderCredentialError, Secret, Zeroizing, binding_write_uncertain,
     delete_unbound_credential, store_failure,
 };
 use super::{Action, ControlError, ControlSnapshot, ControlStore, valid_uuid};
@@ -415,6 +415,18 @@ impl LoadedReviewHost {
     /// value.
     pub fn client(&self) -> Result<ReviewHostClient, ReviewHostError> {
         ReviewHostClient::new(&self.endpoint, &self.secret)
+    }
+
+    /// The token as text for a bound `gh` run's `GH_TOKEN` (ADR-0147), and
+    /// only for a `github` host, whose token `gh` sends to `github.com`.
+    /// `None` for another kind or a token that is not UTF-8 text.
+    pub(crate) fn gh_token(&self) -> Option<Zeroizing<String>> {
+        if self.endpoint.kind() != ReviewHostKind::GitHub {
+            return None;
+        }
+        std::str::from_utf8(self.secret.expose())
+            .ok()
+            .map(|token| Zeroizing::new(token.to_owned()))
     }
 }
 

@@ -1458,3 +1458,83 @@ fn a_linux_runs_change_to_the_checkpoint_folder_is_detected() {
     assert!(error_message(&checkpoints).contains("replaced"));
     scene.close();
 }
+
+/// A workspace's `gh` profile is bound to a `github` review host's token,
+/// listed by names only, refused for an unknown host or a profile the
+/// workspace does not run, and unbound (ADR-0147). No token appears in any
+/// output.
+#[test]
+fn gh_tokens_are_bound_listed_and_unbound() {
+    const TOKEN: &str = "github_pat_omgcode_cli_test_0147";
+    let scene = Scene::new();
+    assert_success(&scene.add_profile("gh", &[]));
+    assert_success(&scene.record_profile("other", &[]));
+    // A stored credential needs a private data root (ADR-0073).
+    #[cfg(windows)]
+    support::workspace_fixture::restrict_existing_to_current_user(&scene.data);
+
+    let input = scene.temporary.path().join("token-input");
+    fs::write(&input, format!("{TOKEN}\n")).expect("token input");
+    let revision = scene.revision().to_string();
+    let mut command = cli_command(
+        &scene.data,
+        &[
+            "review-host",
+            "add",
+            "work",
+            "--kind",
+            "github",
+            "--revision",
+            &revision,
+        ],
+    );
+    command.stdin(std::process::Stdio::from(
+        fs::File::open(&input).expect("open token input"),
+    ));
+    let added = run_with_deadline(command, CLI_DEADLINE).expect("run CLI");
+    assert!(!added.timed_out, "CLI timed out");
+    assert_success(&added.output);
+    fs::remove_file(&input).expect("remove token input");
+
+    let bind = |profile: &str, host: &str| {
+        let revision = scene.revision().to_string();
+        scene.cli(&[
+            "workspace",
+            "gh-token-bind",
+            &scene.id,
+            profile,
+            host,
+            "--revision",
+            &revision,
+        ])
+    };
+    assert_control_error(&bind("gh", "absent"));
+    assert_control_error(&bind("other", "work"));
+    let bound = bind("gh", "work");
+    assert_success(&bound);
+    let expected = serde_json::json!([{"profile": "gh", "host": "work"}]);
+    assert_eq!(json_output(&bound)["gh_tokens"], expected);
+    let listed = scene.cli(&["workspace", "gh-token-list", &scene.id]);
+    assert_success(&listed);
+    assert_eq!(json_output(&listed)["gh_tokens"], expected);
+    for output in [&bound, &listed] {
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(TOKEN));
+    }
+
+    let revision = scene.revision().to_string();
+    let unbound = scene.settings_cli(&[
+        "workspace",
+        "gh-token-unbind",
+        &scene.id,
+        "gh",
+        "--revision",
+        &revision,
+    ]);
+    assert_success(&unbound);
+    assert_eq!(json_output(&unbound)["gh_tokens"], serde_json::json!([]));
+
+    // Removing the host deletes its stored token.
+    let revision = scene.revision().to_string();
+    assert_success(&scene.cli(&["review-host", "remove", "work", "--revision", &revision]));
+    scene.close();
+}

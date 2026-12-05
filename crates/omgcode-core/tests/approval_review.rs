@@ -1763,3 +1763,203 @@ fn a_network_approval_needs_no_writers_stopped_acknowledgement() {
     drop(control);
     assert_eq!(fixture.state(approval.id), ApprovalState::Approved);
 }
+
+/// A `github` review host recorded with a token, and the workspace's `gh`
+/// profile bound to it (ADR-0147). The token's native item is deleted when
+/// this is dropped, also after a failed assertion.
+struct BoundGh {
+    data: PathBuf,
+}
+
+impl BoundGh {
+    /// Record a `gh` profile, a `github` host named `work`, and the binding,
+    /// with the workspace's `task_network` preference set to `task_network`.
+    fn new(fixture: &Fixture, task_network: Access) -> Self {
+        let tools = fixture.data.with_file_name("gh-tools");
+        fs::create_dir_all(&tools).expect("create the gh root");
+        let credentials =
+            omgcode_core::control::CredentialStore::open(&fixture.data).expect("credential store");
+        let mut control = ControlStore::open_existing(&fixture.data)
+            .expect("open control")
+            .expect("control store");
+        let permissions = control
+            .workspace(fixture.workspace_id)
+            .expect("workspace")
+            .permissions();
+        control
+            .set_permissions(
+                fixture.workspace_id,
+                PermissionSet {
+                    task_network,
+                    ..permissions
+                },
+                control.revision(),
+            )
+            .expect("set task_network");
+        control
+            .add_profile(
+                &ProfileDeclaration {
+                    name: "gh".into(),
+                    read_only_roots: vec![tools],
+                    path_entries: Vec::new(),
+                    environment: Vec::new(),
+                },
+                control.revision(),
+            )
+            .expect("declare the gh profile");
+        control
+            .assign_profile(fixture.workspace_id, "gh", control.revision())
+            .expect("assign the gh profile");
+        let token = omgcode_core::control::Secret::new(b"github_pat_omgcode_test_0147".to_vec())
+            .expect("token");
+        let guard = Self {
+            data: fixture.data.clone(),
+        };
+        let _added = control
+            .add_review_host(
+                &credentials,
+                &omgcode_core::control::NewReviewHost {
+                    name: "work",
+                    kind: omgcode_core::review_host::ReviewHostKind::GitHub,
+                    base_url: None,
+                    organization: None,
+                },
+                &token,
+                control.revision(),
+            )
+            .expect("record the review host");
+        control
+            .bind_gh_token(fixture.workspace_id, "gh", "work", control.revision())
+            .expect("bind the gh profile");
+        guard
+    }
+
+    /// End the binding, which changes the settings revision.
+    fn unbind(&self, workspace_id: WorkspaceId) {
+        let mut control = ControlStore::open_existing(&self.data)
+            .expect("open control")
+            .expect("control store");
+        control
+            .unbind_gh_token(workspace_id, "gh", control.revision())
+            .expect("unbind");
+    }
+}
+
+impl Drop for BoundGh {
+    fn drop(&mut self) {
+        let Ok(credentials) = omgcode_core::control::CredentialStore::open(&self.data) else {
+            return;
+        };
+        let Ok(Some(mut control)) = ControlStore::open_existing(&self.data) else {
+            return;
+        };
+        let revision = control.revision();
+        if let Ok(unbinding) = control.unbind_review_host("work", revision) {
+            drop(control);
+            let _ = unbinding.finish(&credentials);
+        }
+    }
+}
+
+/// A command whose program is the bound profile's `gh` is reviewed with
+/// network on and the host whose token it gets; an unbound `gh` keeps the
+/// offline fields. Ending the binding makes the approval stale.
+#[test]
+fn a_bound_gh_command_reviews_its_network_and_token_host() {
+    let mut fixture = Fixture::new();
+    let bound = BoundGh::new(&fixture, Access::Prompt);
+    fixture.turn(vec![command_call(
+        "gh-1",
+        json!({"profile": "gh", "program": "gh", "arguments": ["pr", "list"]}),
+    )]);
+    let approval = fixture.pending(ApprovalOperation::Command);
+    let recorded = fixture.recorded();
+
+    let request = exact(fixture.review(&approval, &recorded));
+    let labels: Vec<&str> = request.fields.iter().map(|field| field.label).collect();
+    assert_eq!(
+        labels,
+        [
+            "Profile",
+            "Program",
+            "Arguments",
+            "Working directory",
+            "Network",
+            "GitHub token",
+            "Host services",
+            "Time limit",
+            "Output limit",
+        ]
+    );
+    assert_eq!(field(&request, "Network").value, "on");
+    assert_eq!(
+        field(&request, "GitHub token").value,
+        "review host work, sent by gh to github.com"
+    );
+    // The token itself is in no field.
+    assert!(
+        request
+            .fields
+            .iter()
+            .all(|field| !field.value.contains("github_pat_omgcode_test_0147"))
+    );
+
+    bound.unbind(fixture.workspace_id);
+    assert!(!matches!(
+        fixture.review(&approval, &recorded),
+        Ok(ApprovalReview::Exact(_))
+    ));
+}
+
+/// With `task_network` off, or with arguments the `gh` rules refuse, a bound
+/// `gh` is answered before any approval is requested.
+#[test]
+fn a_bound_gh_is_refused_before_an_approval() {
+    let mut fixture = Fixture::new();
+    let _bound = BoundGh::new(&fixture, Access::Deny);
+    fixture.turn(vec![command_call(
+        "gh-1",
+        json!({"profile": "gh", "program": "gh", "arguments": ["pr", "list"]}),
+    )]);
+    assert!(fixture.approvals().is_empty());
+    assert!(
+        fixture
+            .journal
+            .snapshot()
+            .messages
+            .iter()
+            .any(|message| message.text.contains("github_network_disabled"))
+    );
+
+    let mut control = ControlStore::open_existing(&fixture.data)
+        .expect("open control")
+        .expect("control store");
+    let permissions = control
+        .workspace(fixture.workspace_id)
+        .expect("workspace")
+        .permissions();
+    control
+        .set_permissions(
+            fixture.workspace_id,
+            PermissionSet {
+                task_network: Access::Prompt,
+                ..permissions
+            },
+            control.revision(),
+        )
+        .expect("set task_network");
+    drop(control);
+    fixture.turn(vec![command_call(
+        "gh-2",
+        json!({"profile": "gh", "program": "gh", "arguments": ["auth", "token"]}),
+    )]);
+    assert!(fixture.approvals().is_empty());
+    assert!(
+        fixture
+            .journal
+            .snapshot()
+            .messages
+            .iter()
+            .any(|message| message.text.contains("gh_arguments_refused"))
+    );
+}

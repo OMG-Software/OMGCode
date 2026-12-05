@@ -112,6 +112,8 @@ pub enum Command {
     SettingsAddDiscoveredProfiles,
     SettingsAssignToolchainProfile,
     SettingsUnassignToolchainProfile,
+    SettingsBindGhToken,
+    SettingsUnbindGhToken,
     SettingsAddClaudeCode,
     SettingsGrantClaudeCode,
     SettingsRevokeClaudeCode,
@@ -136,7 +138,7 @@ pub enum Command {
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 93] = [
+    pub const ALL: [Self; 95] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -210,6 +212,8 @@ impl Command {
         Self::SettingsAddDiscoveredProfiles,
         Self::SettingsAssignToolchainProfile,
         Self::SettingsUnassignToolchainProfile,
+        Self::SettingsBindGhToken,
+        Self::SettingsUnbindGhToken,
         Self::SettingsAddClaudeCode,
         Self::SettingsGrantClaudeCode,
         Self::SettingsRevokeClaudeCode,
@@ -309,6 +313,8 @@ impl Command {
             Self::SettingsAddDiscoveredProfiles => "settings_add_discovered_profiles",
             Self::SettingsAssignToolchainProfile => "settings_assign_toolchain_profile",
             Self::SettingsUnassignToolchainProfile => "settings_unassign_toolchain_profile",
+            Self::SettingsBindGhToken => "settings_bind_gh_token",
+            Self::SettingsUnbindGhToken => "settings_unbind_gh_token",
             Self::SettingsAddClaudeCode => "settings_add_claude_code",
             Self::SettingsGrantClaudeCode => "settings_grant_claude_code",
             Self::SettingsRevokeClaudeCode => "settings_revoke_claude_code",
@@ -377,6 +383,8 @@ impl Command {
             | Self::SettingsAddDiscoveredProfiles
             | Self::SettingsAssignToolchainProfile
             | Self::SettingsUnassignToolchainProfile
+            | Self::SettingsBindGhToken
+            | Self::SettingsUnbindGhToken
             | Self::SettingsAddClaudeCode
             | Self::SettingsGrantClaudeCode
             | Self::SettingsRevokeClaudeCode
@@ -466,10 +474,10 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 93);
+        assert_eq!(Command::ALL.len(), 95);
         assert_eq!(with_window(WindowLabel::Main).len(), 43);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
-        assert_eq!(with_window(WindowLabel::Settings).len(), 47);
+        assert_eq!(with_window(WindowLabel::Settings).len(), 49);
     }
 
     #[test]
@@ -615,8 +623,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 93);
-        assert_eq!(shared.len(), 93);
+        assert_eq!(COMMAND_NAMES.len(), 95);
+        assert_eq!(shared.len(), 95);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

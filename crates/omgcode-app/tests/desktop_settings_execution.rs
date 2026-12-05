@@ -19,18 +19,21 @@ use std::path::{Path, PathBuf};
 use omgcode_app::TokenSource;
 use omgcode_app::desktop::{
     Confirmation, ContainerGrantRequest, DesktopConfig, DesktopError, DesktopService,
-    FolderPurpose, GitWorkerGrantRequest, GitWorkerState, GitWorkerView, PackageProfileAddRequest,
+    FolderPurpose, GhTokenBindRequest, GhTokenBindingView, GhTokenUnbindRequest,
+    GitWorkerGrantRequest, GitWorkerState, GitWorkerView, PackageProfileAddRequest,
     ProfileAssignmentRequest, ProfileRemoveRequest, SettingsOverview, SettingsPrompt,
     ToolchainProfileAddRequest, WebHostChangeRequest,
 };
 use omgcode_core::control::{
-    ContainerGrantAccess, ContainerGrantState, ControlStore, PackageProfileDeclaration,
+    ContainerGrantAccess, ContainerGrantState, ControlStore, CredentialId, CredentialStore,
+    NewReviewHost, PackageProfileDeclaration, Secret,
 };
+use omgcode_core::review_host::ReviewHostKind;
 use omgcode_core::turn::display_safe_line;
 use serde_json::json;
 use uuid::Uuid;
 
-use common::{Fixture, wire};
+use common::{Fixture, text_of, wire};
 
 #[derive(Debug, PartialEq)]
 enum Asked {
@@ -1622,4 +1625,249 @@ mod windows {
         assert_eq!(error.code(), "stale_revision");
         assert!(silent.asked().is_empty());
     }
+}
+
+/// A made-up token. It never reaches a host.
+const HOST_TOKEN: &str = "gh_tok_0123456789abcdefABCDEF";
+
+/// Deletes the native credential items of the review hosts a test added, also
+/// after a failed assertion, and nothing else: another test or a real profile
+/// may hold items in the same native store.
+struct HostCredentials {
+    data: PathBuf,
+    ids: Vec<CredentialId>,
+}
+
+impl Drop for HostCredentials {
+    fn drop(&mut self) {
+        let Ok(credentials) = CredentialStore::open(&self.data) else {
+            return;
+        };
+        for id in &self.ids {
+            // The item may already be gone.
+            let _ = credentials.delete(id);
+        }
+    }
+}
+
+/// Record a review host directly through core, with a real native item that
+/// the returned guard deletes.
+fn review_host_added(fixture: &Fixture, name: &str, kind: ReviewHostKind) -> HostCredentials {
+    let mut store = ControlStore::open_existing(&fixture.data)
+        .expect("open")
+        .expect("exists");
+    let revision = store.revision();
+    let credentials = CredentialStore::open(&fixture.data).expect("credential store");
+    let secret = Secret::new(HOST_TOKEN.as_bytes().to_vec()).expect("a secret");
+    let base_url = (kind == ReviewHostKind::GitLabSelfManaged).then_some("https://git.example.com");
+    let added = store
+        .add_review_host(
+            &credentials,
+            &NewReviewHost {
+                name,
+                kind,
+                base_url,
+                organization: None,
+            },
+            &secret,
+            revision,
+        )
+        .expect("a review host");
+    HostCredentials {
+        data: fixture.data.clone(),
+        ids: vec![added.binding.id().clone()],
+    }
+}
+
+fn gh_bind(revision: u64, workspace: Uuid, profile: &str, host: &str) -> GhTokenBindRequest {
+    wire(json!({
+        "revision": revision,
+        "workspace_id": workspace,
+        "profile": profile,
+        "host": host,
+    }))
+}
+
+fn gh_unbind(revision: u64, workspace: Uuid, profile: &str) -> GhTokenUnbindRequest {
+    wire(json!({ "revision": revision, "workspace_id": workspace, "profile": profile }))
+}
+
+fn binding(profile: &str, host: &str) -> GhTokenBindingView {
+    GhTokenBindingView {
+        profile: profile.to_owned(),
+        host: host.to_owned(),
+    }
+}
+
+/// Binding needs a native confirmation that names the workspace, the profile,
+/// and the host; a declined one records nothing; core refuses a profile that
+/// is not assigned and a host that is not github.com; unbinding needs no
+/// dialog; and the overview lists the binding by names only (ADR-0147).
+#[test]
+fn binding_a_gh_token_is_confirmed_and_listed_by_names_and_unbinding_is_not() {
+    let fixture = Fixture::new();
+    let workspace = with_workspace(&fixture);
+    profile_added(&fixture, "rust");
+    let _credentials = [
+        review_host_added(&fixture, "work", ReviewHostKind::GitHub),
+        review_host_added(&fixture, "lab", ReviewHostKind::GitLabSelfManaged),
+    ];
+    let desktop = service(&fixture.data);
+    let silent = ScriptedPrompt::new();
+
+    // An unassigned profile is refused by core after the confirmation.
+    let before = current_revision(&fixture.data);
+    let accepted = ScriptedPrompt::new().answer(true);
+    let error = error_of(
+        desktop.settings_bind_gh_token(gh_bind(before, workspace, "rust", "work"), &accepted),
+    );
+    assert_eq!(error.code(), "control", "{error}");
+    assert!(
+        error.message().contains("not assigned"),
+        "{}",
+        error.message()
+    );
+    assert_eq!(current_revision(&fixture.data), before);
+
+    let assigned = desktop
+        .settings_assign_toolchain_profile(
+            assignment(before, workspace, "rust"),
+            &ScriptedPrompt::new().answer(true),
+        )
+        .expect("assigned");
+
+    // A declined confirmation records nothing.
+    let declined = ScriptedPrompt::new().answer(false);
+    let error = error_of(desktop.settings_bind_gh_token(
+        gh_bind(assigned.revision, workspace, "rust", "work"),
+        &declined,
+    ));
+    assert_eq!(error.code(), "cancelled");
+    let confirmation = declined.confirmations().remove(0);
+    assert_eq!(confirmation.title, "Give gh a GitHub token");
+    for part in [
+        "project",
+        "rust",
+        "work",
+        "GH_TOKEN",
+        "network access",
+        "github.com only",
+    ] {
+        assert!(
+            confirmation.message.contains(part),
+            "{part}: {}",
+            confirmation.message
+        );
+    }
+    assert!(!confirmation.message.contains(HOST_TOKEN));
+    assert_eq!(current_revision(&fixture.data), assigned.revision);
+
+    // A host of another kind is refused by core after the confirmation.
+    let accepted = ScriptedPrompt::new().answer(true);
+    let error = error_of(desktop.settings_bind_gh_token(
+        gh_bind(assigned.revision, workspace, "rust", "lab"),
+        &accepted,
+    ));
+    assert_eq!(error.code(), "control", "{error}");
+    assert_eq!(current_revision(&fixture.data), assigned.revision);
+
+    // A stale revision, an unknown workspace, profile, or host are refused
+    // before any dialog.
+    for (request, code) in [
+        (
+            gh_bind(assigned.revision + 1, workspace, "rust", "work"),
+            "stale_revision",
+        ),
+        (
+            gh_bind(assigned.revision, Uuid::new_v4(), "rust", "work"),
+            "unknown_workspace",
+        ),
+        (
+            gh_bind(assigned.revision, workspace, "missing", "work"),
+            "control",
+        ),
+        (
+            gh_bind(assigned.revision, workspace, "rust", "missing"),
+            "control",
+        ),
+    ] {
+        let error = error_of(desktop.settings_bind_gh_token(request, &silent));
+        assert_eq!(error.code(), code, "{error}");
+    }
+    assert!(silent.asked().is_empty());
+
+    // An accepted confirmation records the binding, and the overview lists it
+    // by names and shows no token.
+    let accepted = ScriptedPrompt::new().answer(true);
+    let bound = desktop
+        .settings_bind_gh_token(
+            gh_bind(assigned.revision, workspace, "rust", "work"),
+            &accepted,
+        )
+        .expect("bound");
+    assert_eq!(accepted.confirmations().len(), 1);
+    assert_eq!(bound.revision, assigned.revision + 1);
+    assert_eq!(
+        bound.workspaces[0].gh_token_bindings,
+        [binding("rust", "work")]
+    );
+    assert!(
+        !text_of(&bound).contains(HOST_TOKEN),
+        "no token reaches the overview"
+    );
+
+    // Binding again replaces the profile's binding, never adds a second.
+    let rebound = desktop
+        .settings_bind_gh_token(
+            gh_bind(bound.revision, workspace, "rust", "work"),
+            &ScriptedPrompt::new().answer(true),
+        )
+        .expect("rebound");
+    assert_eq!(
+        rebound.workspaces[0].gh_token_bindings,
+        [binding("rust", "work")]
+    );
+
+    // Unbinding opens no dialog (the method takes no prompt) and records.
+    let unbound = desktop
+        .settings_unbind_gh_token(gh_unbind(rebound.revision, workspace, "rust"))
+        .expect("unbound");
+    assert_eq!(unbound.revision, rebound.revision + 1);
+    assert!(unbound.workspaces[0].gh_token_bindings.is_empty());
+    // A profile with no binding, a stale revision, and an unknown workspace
+    // are refused.
+    for (request, code) in [
+        (gh_unbind(unbound.revision, workspace, "rust"), "control"),
+        (
+            gh_unbind(unbound.revision + 1, workspace, "rust"),
+            "stale_revision",
+        ),
+        (
+            gh_unbind(unbound.revision, Uuid::new_v4(), "rust"),
+            "unknown_workspace",
+        ),
+    ] {
+        let error = error_of(desktop.settings_unbind_gh_token(request));
+        assert_eq!(error.code(), code, "{error}");
+    }
+
+    // Unassigning the profile ends a binding with no event of its own.
+    let bound = desktop
+        .settings_bind_gh_token(
+            gh_bind(unbound.revision, workspace, "rust", "work"),
+            &ScriptedPrompt::new().answer(true),
+        )
+        .expect("bound again");
+    assert_eq!(bound.workspaces[0].gh_token_bindings.len(), 1);
+    let unassigned = desktop
+        .settings_unassign_toolchain_profile(
+            assignment(bound.revision, workspace, "rust"),
+            &ScriptedPrompt::new().answer(true),
+        )
+        .expect("unassigned");
+    assert!(unassigned.workspaces[0].gh_token_bindings.is_empty());
+
+    fixture
+        .revoke_grants()
+        .expect("every container grant is revoked");
 }

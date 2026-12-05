@@ -28,6 +28,7 @@ mod claude_code;
 mod container;
 mod credential;
 mod folders;
+mod gh_token;
 mod git_identity;
 mod package;
 mod profile;
@@ -70,6 +71,7 @@ pub use credential::{
 };
 pub(crate) use folders::broad_folder;
 pub use folders::{FolderAccess, GrantedFolder, MAX_FOLDER_NAME_BYTES, MAX_GRANTED_FOLDERS};
+pub use gh_token::GhTokenBinding;
 /// Whether this platform can record and apply container grants.
 pub use git_identity::{
     GitIdentity, MAX_GIT_IDENTITY_EMAIL_CHARS, MAX_GIT_IDENTITY_NAME_CHARS,
@@ -407,6 +409,10 @@ pub struct ControlSnapshot {
     /// configuration, never authority.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     review_workspaces: Vec<ReviewWorkspace>,
+    /// Workspace `gh` profiles bound to a `github` review host's token
+    /// (ADR-0147). Configuration, never authority and never a token.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    gh_token_bindings: Vec<GhTokenBinding>,
     /// The recorded local provider profile a desktop process started without
     /// a connection argument uses (ADR-0064). `None` means the default
     /// endpoint. It always names a profile in `provider_profiles`.
@@ -742,6 +748,17 @@ enum Action {
         /// to the host (ADR-0144).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         closed_reviews: Vec<Uuid>,
+    },
+    /// A workspace's toolchain profile was bound to a `github` review host's
+    /// token (ADR-0147), replacing any binding the profile had there.
+    GhTokenBound {
+        binding: GhTokenBinding,
+    },
+    /// A workspace profile's token binding ended.
+    GhTokenUnbound {
+        #[serde(deserialize_with = "deserialize_workspace_id")]
+        workspace_id: WorkspaceId,
+        profile_id: Uuid,
     },
     /// A review workspace was created for a fetched review folder
     /// (ADR-0144). It changes no setting, so the revision stays.
@@ -1100,6 +1117,7 @@ impl ControlStore {
                 provider_profiles: Vec::new(),
                 review_hosts: Vec::new(),
                 review_workspaces: Vec::new(),
+                gh_token_bindings: Vec::new(),
                 active_provider: None,
                 subscription_host: None,
                 git_identity: None,
@@ -2139,6 +2157,9 @@ impl ControlStore {
             Action::ReviewWorkspaceCreated { .. } | Action::ReviewWorkspaceClosed { .. } => {
                 review_workspace::apply(state, &entry.action)?;
             }
+            Action::GhTokenBound { .. } | Action::GhTokenUnbound { .. } => {
+                gh_token::apply(state, &entry.action)?;
+            }
             Action::SkillAdded(_) | Action::SkillRemoved { .. } => {
                 skill::apply(state, &entry.action)?;
             }
@@ -2153,6 +2174,9 @@ impl ControlStore {
                 approval::apply_legacy(state, &entry.action, revision)?;
             }
         }
+        // A binding ends with its workspace, profile assignment, or host
+        // (ADR-0147), whichever event ended it.
+        gh_token::prune(state);
         state.revision = revision;
         Ok(())
     }

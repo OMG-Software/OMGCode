@@ -24,11 +24,71 @@ function assigned(workspace: WorkspaceSettingsView, name: string): boolean {
   return workspace.profiles.some((profile) => profile.toLowerCase() === wanted);
 }
 
+/** What the token select shows for no binding. */
+export const GH_TOKEN_NONE = "None";
+
+/** Shown instead of the select when no `github` review host is recorded. */
+export const GH_TOKEN_NOTE = "To give gh a GitHub token, add a GitHub review host under Reviews.";
+
+/** The accessible name of one profile's GitHub token select. */
+export function ghTokenLabel(name: string): string {
+  return `GitHub token for ${name}`;
+}
+
+/**
+ * One assigned profile's GitHub token control (ADR-0147): a select of "None" and each recorded
+ * `github` review host by name, showing the recorded binding. Choosing a host asks Rust to bind
+ * it, after a system confirmation; choosing "None" asks Rust to unbind it. The window sends names
+ * only, and the select shows the recorded state again after every change.
+ */
+function ghTokenRow(
+  workspace: WorkspaceSettingsView,
+  profile: ToolchainProfileView,
+  { overview, submit, actions }: SectionContext,
+): HTMLElement {
+  const hosts = overview.review_hosts.filter((host) => host.kind === "github");
+  if (hosts.length === 0) {
+    return el("p", { class: "muted workspace-profile-token", text: GH_TOKEN_NOTE });
+  }
+  const wanted = profile.name.toLowerCase();
+  const bound =
+    workspace.gh_token_bindings.find((binding) => binding.profile.toLowerCase() === wanted)?.host ??
+    "";
+  const select = el("select", {
+    attrs: { id: `workspace-gh-token-${profile.name}`, "aria-label": ghTokenLabel(profile.name) },
+  });
+  select.append(el("option", { text: GH_TOKEN_NONE, attrs: { value: "" } }));
+  const names = hosts.map((host) => host.name);
+  if (bound !== "" && !names.includes(bound)) {
+    // Show the recorded binding even if the list does not name its host.
+    names.push(bound);
+  }
+  for (const name of names) {
+    select.append(el("option", { text: name, attrs: { value: name } }));
+  }
+  select.value = bound;
+  select.addEventListener("change", () => {
+    const id = workspace.workspace_id;
+    submit(
+      select.value === ""
+        ? actions.unbindGhToken(id, profile.name)
+        : actions.bindGhToken(id, profile.name, select.value),
+    );
+  });
+  return el(
+    "div",
+    { class: "workspace-profile-token" },
+    el("label", { class: "muted", text: "GitHub token", attrs: { for: select.id } }),
+    select,
+  );
+}
+
 function profileSwitch(
   workspace: WorkspaceSettingsView,
   profile: ToolchainProfileView,
-  { submit, actions }: SectionContext,
-): HTMLElement {
+  ctx: SectionContext,
+): HTMLElement[] {
+  const { submit, actions } = ctx;
   const box = el("input", {
     class: "switch",
     attrs: {
@@ -46,7 +106,7 @@ function profileSwitch(
         : actions.unassignToolchainProfile(id, profile.name),
     );
   });
-  return el(
+  const toggle = el(
     "div",
     { class: "toggle workspace-profile" },
     box,
@@ -59,6 +119,7 @@ function profileSwitch(
       el("label", { class: "perm-label", text: profile.name, attrs: { for: box.id } }),
     ),
   );
+  return box.checked ? [toggle, ghTokenRow(workspace, profile, ctx)] : [toggle];
 }
 
 /**
@@ -85,7 +146,7 @@ export function workspaceProfilesBlock(
       : el(
           "div",
           { class: "workspace-profile-list" },
-          ...profiles.map((profile) => profileSwitch(workspace, profile, ctx)),
+          ...profiles.flatMap((profile) => profileSwitch(workspace, profile, ctx)),
         ),
   );
 }

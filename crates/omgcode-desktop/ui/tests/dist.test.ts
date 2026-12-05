@@ -110,8 +110,8 @@ suite(
     });
 
     it("reads every settings-window command from the settings client", () => {
-      // 47 in `settings`, as `policy.rs` and the guide count them.
-      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(47);
+      // 49 in `settings`, as `policy.rs` and the guide count them.
+      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(49);
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_overview");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_import_review_skill");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_add_review_host");
@@ -122,6 +122,8 @@ suite(
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_add_discovered_profiles");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_assign_toolchain_profile");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_unassign_toolchain_profile");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_bind_gh_token");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_unbind_gh_token");
       expect(SETTINGS_WINDOW_COMMANDS).not.toContain("settings_grant_discovered_roots");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_add_web_fetch_host");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_remove_web_fetch_host");

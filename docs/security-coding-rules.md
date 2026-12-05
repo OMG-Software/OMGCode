@@ -451,6 +451,12 @@ crate.
 - Keep model/API keys and Git credentials out of frontend state, model context,
   task environments, process arguments, logs, and error reports. Use narrow
   host-side credential services and redact before recording diagnostics.
+  One reviewed exception exists ([ADR-0147](adr/0147-give-a-bound-gh-profile-a-github-review-hosts-token.md)):
+  a `github` review host's token may be `GH_TOKEN` in the environment of a
+  model command whose program is the `gh` of a workspace profile the operator
+  bound to that host, under that decision's argument, configuration, network,
+  and output-redaction rules. No other task environment may hold a
+  credential, and the trusted CLI `run` passes none.
 - Apply the same protections to subscription access/refresh tokens, login codes,
   and verifier values. Do not import unrelated client login caches or silently
   switch subscription requests to separately billed API usage.

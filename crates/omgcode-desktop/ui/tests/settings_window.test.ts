@@ -84,6 +84,7 @@ function workspace(overrides: Partial<WorkspaceSettingsView> = {}): WorkspaceSet
     git_worker: { state: "ready", folder_display: null },
     granted_folders: [],
     profiles: [],
+    gh_token_bindings: [],
     write_tools: { ...ALL_TOOLS },
     package_cache_root: null,
     instructions: "",

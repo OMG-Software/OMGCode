@@ -21,9 +21,10 @@ use super::git_write_tool;
 use super::granted_folder;
 use super::{
     PreparedEdit, ReadRequest, TextEdit, ToolArguments, ToolCall, ToolName, artifact,
-    command_digest, command_run_request, create_digest, create_directory_digest, delete_digest,
-    edit_digest, edit_target, is_hidden_format, list_parent, multi_edit_digest, normalized_path,
-    prepare_edit, prepare_multi_edit, read_edit_source, rename_digest, web_fetch_digest,
+    command_digest, command_github_host, command_run_request, create_digest,
+    create_directory_digest, delete_digest, edit_digest, edit_target, is_hidden_format,
+    list_parent, multi_edit_digest, normalized_path, prepare_edit, prepare_multi_edit,
+    read_edit_source, rename_digest, web_fetch_digest,
 };
 use crate::control::{
     ApprovalOperation, ApprovalStatus, ControlError, ControlStore, ReviewedHost, WebHostRefusal,
@@ -245,8 +246,9 @@ pub fn review_approval(
     }
     let found = match approval.operation {
         ApprovalOperation::Command => {
+            let found = review_command(&control, approval, relevant);
             drop(control);
-            review_command(approval, relevant)
+            found
         }
         ApprovalOperation::FileRead => {
             let found = review_file_read(&control, approval, relevant);
@@ -286,6 +288,7 @@ fn parse_candidate(candidate: &ReviewCandidate<'_>, tool: ToolName) -> Option<To
 
 /// Find the newest command candidate that reproduces the approval's digest.
 fn review_command<'a>(
+    control: &ControlStore,
     approval: &ApprovalStatus,
     candidates: impl Iterator<Item = &'a ReviewCandidate<'a>>,
 ) -> Option<ReviewedRequest> {
@@ -302,12 +305,17 @@ fn review_command<'a>(
         else {
             continue;
         };
+        // The binding is read from the settings the approval was requested
+        // under (the revision is checked above), so a bound `gh` reproduces
+        // its digest with the host's name in it (ADR-0147).
+        let github_host = command_github_host(control, approval.workspace_id, profile, program);
         let request = command_run_request(
             approval.workspace_id,
             profile,
             program,
             arguments,
             cwd.as_ref(),
+            github_host.as_deref(),
         );
         if command_digest(approval.session_id, &request) == approval.request_sha256 {
             return Some(ReviewedRequest {
@@ -869,7 +877,7 @@ fn command_fields(request: &crate::run::RunRequest) -> Vec<ReviewField> {
             limits.max_stdout_bytes, limits.max_stderr_bytes
         )
     };
-    vec![
+    let mut fields = vec![
         single("Profile", display_safe_line(&request.profile)),
         single(
             "Program",
@@ -888,7 +896,22 @@ fn command_fields(request: &crate::run::RunRequest) -> Vec<ReviewField> {
             format!("{} seconds", limits.deadline.as_secs()),
         ),
         single("Output limit", output),
-    ]
+    ];
+    // A bound `gh` gets a review host's token (ADR-0147). The field sits
+    // beside Network so the reviewer sees both.
+    if let Some(host) = &request.github_host {
+        fields.insert(
+            5,
+            single(
+                "GitHub token",
+                format!(
+                    "review host {}, sent by gh to github.com",
+                    display_safe_line(host)
+                ),
+            ),
+        );
+    }
+    fields
 }
 
 /// Edit fields. The path, sizes, and digests come from the prepared edit and

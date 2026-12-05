@@ -190,6 +190,10 @@ const ACTIONS: Omit<Actions, "signInChatGpt" | "signOutChatGpt"> = {
     settingsApi.assignToolchainProfile(revision, workspaceId, name),
   unassignToolchainProfile: (workspaceId, name) => (revision) =>
     settingsApi.unassignToolchainProfile(revision, workspaceId, name),
+  bindGhToken: (workspaceId, profile, host) => (revision) =>
+    settingsApi.bindGhToken(revision, workspaceId, profile, host),
+  unbindGhToken: (workspaceId, profile) => (revision) =>
+    settingsApi.unbindGhToken(revision, workspaceId, profile),
 };
 
 /**

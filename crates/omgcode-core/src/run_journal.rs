@@ -200,6 +200,10 @@ pub struct RunStart {
     /// leaves `allow`. Approved and trusted CLI runs omit it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub standing_allow: bool,
+    /// The `github` review host whose token a bound `gh` run got
+    /// (ADR-0147), by name only. Absent for every other run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_host: Option<String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -755,6 +759,9 @@ impl RunJournal {
                     })
                     || start.network.as_ref().is_some_and(|network| {
                         network.support_paths.len() > MAX_NETWORK_SUPPORT_PATHS
+                    })
+                    || start.github_host.as_deref().is_some_and(|host| {
+                        start.network.is_none() || !crate::review_host::valid_review_host_name(host)
                     })
                 {
                     return Err(RunJournalError::Invalid("invalid or duplicate run start"));

@@ -1203,6 +1203,9 @@ pub struct WorkspaceSettingsView {
     /// The names of the toolchain profiles assigned to the workspace, in the
     /// order assigned (ADR-0107). Only these can run in it.
     pub profiles: Vec<String>,
+    /// The workspace's GitHub token bindings (ADR-0147), in the order made.
+    /// Names only.
+    pub gh_token_bindings: Vec<GhTokenBindingView>,
     /// Display-safe text of the selected package cache root, if any.
     pub package_cache_root: Option<String>,
     /// The workspace's custom instructions (ADR-0080), empty when none are
@@ -1214,6 +1217,16 @@ pub struct WorkspaceSettingsView {
     /// `None` when the saved global text cannot be read now, so the room is
     /// unknown and a save of non-empty text is refused.
     pub instructions_max_bytes: Option<usize>,
+}
+
+/// One toolchain profile of a workspace bound to a review host's token
+/// (ADR-0147). Names only: never a token or a credential identifier.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct GhTokenBindingView {
+    /// The toolchain profile's name.
+    pub profile: String,
+    /// The review host's name.
+    pub host: String,
 }
 
 /// Whether the Git tools are offered for a workspace, as the `settings` window
