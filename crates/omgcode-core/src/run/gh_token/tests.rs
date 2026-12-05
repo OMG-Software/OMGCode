@@ -74,6 +74,23 @@ fn other_commands_are_refused() {
     assert_eq!(refusal(&["api", "--method", "GET", "user"]), None);
     assert_eq!(refusal(&["status", "--org", "octo"]), None);
     assert_eq!(refusal(&["pr", "checkout", "1"]), Some(STARTS_GIT));
+    // Flags that ask gh to start Git are refused too; `-c` only where it
+    // means `--clone` or `--checkout`.
+    for arguments in [
+        &["repo", "fork", "owner/repo", "--clone"][..],
+        &["repo", "fork", "owner/repo", "--clone=true"],
+        &["repo", "fork", "owner/repo", "--remote"],
+        &["repo", "create", "name", "--public", "-c"],
+        &["issue", "develop", "12", "--checkout"],
+        &["issue", "develop", "12", "-c"],
+    ] {
+        assert_eq!(refusal(arguments), Some(STARTS_GIT), "{arguments:?}");
+    }
+    assert_eq!(
+        refusal(&["repo", "fork", "owner/repo", "--remote-name", "upstream"]),
+        None
+    );
+    assert_eq!(refusal(&["pr", "list", "-c"]), None);
 }
 
 /// An argument that could send the token to another host is refused: a URL,
@@ -95,16 +112,50 @@ fn another_token_host_is_refused() {
         &["repo", "view", "localhost/owner/repo"],
         &["repo", "view", "10.0.0.1:8443/owner/repo"],
         &["issue", "list", "-R", "WWW.GITHUB.COM/owner/repo"],
+        // gh reads any first of three segments of a repository operand as
+        // its host, so a bare name such as `intranet` is a host too.
+        &["pr", "list", "--repo", "intranet/owner/repo"],
+        &["pr", "list", "--repo=intranet/owner/repo"],
+        &["pr", "list", "-R", "intranet/owner/repo"],
+        &["pr", "list", "-Rintranet/owner/repo"],
+        &["repo", "view", "intranet/owner/repo"],
+        &["repo", "delete", "--yes", "intranet/owner/repo"],
+        &["repo", "sync", "--source", "intranet/owner/repo"],
+        &["repo", "create", "name", "--template=intranet/owner/repo"],
+        &[
+            "issue",
+            "develop",
+            "1",
+            "--branch-repo",
+            "intranet/owner/repo",
+        ],
+        &["issue", "transfer", "1", "intranet/owner/repo"],
+        &["label", "clone", "intranet/owner/repo"],
     ] {
         assert_eq!(refusal(arguments), Some(OTHER_HOST), "{arguments:?}");
     }
-    // `github.com`, an API path, a relative file, and a field are not hosts.
+    // `github.com`, an API path, a relative file, a dot-folder file, a
+    // branch name, white-space text, and a field are not hosts.
     for arguments in [
         &["pr", "list", "--repo", "GitHub.com/owner/repo"][..],
+        &["repo", "view", "github.com/owner/repo"],
         &["api", "repos/owner/repo/contents/a.txt"],
         &["pr", "create", "--body-file", "./notes/pr/body.md"],
+        &[
+            "issue",
+            "create",
+            "--repo",
+            "owner/repo",
+            "--title",
+            "Bug",
+            "--body-file",
+            ".github/ISSUE_TEMPLATE/bug_report.md",
+        ],
+        &["pr", "view", "feature/a/b"],
+        &["repo", "edit", "owner/repo", "--description", "a b/c/d"],
         &["api", "repos/a/b/issues", "-F", "body=@./notes/a/b.md"],
         &["pr", "list", "--repo", "owner/repo"],
+        &["issue", "transfer", "1", "owner/repo"],
     ] {
         assert_eq!(refusal(arguments), None, "{arguments:?}");
     }

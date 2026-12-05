@@ -402,7 +402,8 @@ Changes are recorded here before a release version is assigned.
   (without `repo clone` and `pr checkout`, and with the subcommand directly
   after the command); a URL, `--hostname`, a `ghe.com`
   or `github.localhost` name, a repository qualified by any host other than
-  `github.com`, `--web` or `-w`, a jq filter (`--jq` or `-q`), which could
+  `github.com` (a `--repo` value such as `intranet/owner/repo` too), the
+  Git-starting flags `--clone`, `--remote`, and `--checkout`, `--web` or `-w`, a jq filter (`--jq` or `-q`), which could
   read the token from the environment, and editor mode (`--editor`, or `-e`
   where it means that) are refused before an
   approval (`gh_arguments_refused`), as is a call while `task_network` is off

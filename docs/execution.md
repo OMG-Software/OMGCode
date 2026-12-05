@@ -902,7 +902,9 @@ Under the lock that admits the call, before any approval is requested:
 
 - the arguments must start with `pr`, `issue`, `repo`, `api`, `run`,
   `workflow`, `release`, `search`, `label`, or `status`, and must not be
-  `repo clone` or `pr checkout`, which start Git. Every allowed command but
+  `repo clone` or `pr checkout`, or hold `--clone`, `--remote`, or
+  `--checkout`, or `-c` in `repo create` or `issue develop`, which start Git.
+  Every allowed command but
   `api` and `status` must name its subcommand directly after it, so a flag
   such as `--repo` before the subcommand cannot hide it from these rules. No
   argument may contain
@@ -911,12 +913,16 @@ Under the lock that admits the call, before any approval is requested:
   short-flag group that contains `q` (a jq filter, which `gh` runs with the
   process environment, so it could read the token), or `--editor`, or in
   `issue create`, `issue comment`, `pr create`, and `pr comment` a short-flag
-  group that contains `e` (a text editor, which would inherit the token). No
-  argument, flag value
-  after `=`, or value attached to `-R` may be a host-qualified repository
-  such as `example.com/owner/repo`: three or more `/` segments whose first is
-  a host name with a dot or a port, or `localhost`, other than `github.com`
-  in any case. A refusal is answered with
+  group that contains `e` (a text editor, which would inherit the token). A
+  repository operand (the value of `--repo`, `-R`, `--source`, `--template`,
+  or `--branch-repo`, and a white-space-free argument that is not a flag of
+  `repo`, `label clone`, or `issue transfer`) with three or more `/`
+  segments must start with `github.com` in any case, because `gh` reads any
+  first segment there as the host, `intranet/owner/repo` included. Any
+  other argument or flag value after `=` with three or more `/` segments
+  whose first is a host name with a dot or a port, or `localhost`, is
+  refused too; a path that starts with `.` is not a host. A refusal is
+  answered with
   `gh_arguments_refused`;
 - the workspace's `task_network` preference must permit network access, or the
   call is answered with `github_network_disabled`.

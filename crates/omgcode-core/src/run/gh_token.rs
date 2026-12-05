@@ -39,6 +39,17 @@ const LEAF_COMMANDS: [&str; 2] = ["api", "status"];
 /// Subcommands of an allowed command that start Git.
 const REFUSED_SUBCOMMANDS: [(&str, &str); 2] = [("repo", "clone"), ("pr", "checkout")];
 
+/// Long flags that ask `gh` to start Git: `repo fork --clone` and `--remote`,
+/// `repo create --clone`, and `issue develop --checkout`.
+const GIT_FLAGS: [&str; 3] = ["--clone", "--remote", "--checkout"];
+
+/// Subcommands whose `-c` short flag is `--clone` or `--checkout`.
+const GIT_SHORT_SUBCOMMANDS: [(&str, &str); 2] = [("repo", "create"), ("issue", "develop")];
+
+/// Flags whose value `gh` reads as a repository, `[HOST/]OWNER/REPO`, with
+/// `-R` as the short form of `--repo`.
+const REPOSITORY_FLAGS: [&str; 4] = ["--repo", "--source", "--template", "--branch-repo"];
+
 /// Subcommands whose `-e` short flag is `--editor`, which starts a text
 /// editor that would inherit the run's environment and so the token.
 const EDITOR_SUBCOMMANDS: [(&str, &str); 4] = [
@@ -65,8 +76,8 @@ const NO_COMMAND: &str = "gh with a GitHub token must name one of the commands p
      api, run, workflow, release, search, label, or status first";
 const FLAG_BEFORE_SUBCOMMAND: &str = "gh with a GitHub token needs a subcommand directly after \
      the command, before any flag";
-const STARTS_GIT: &str = "gh repo clone and gh pr checkout start Git, which a GitHub token run \
-     does not offer";
+const STARTS_GIT: &str = "gh repo clone, gh pr checkout, and the --clone, --remote, and \
+     --checkout flags start Git, which a GitHub token run does not offer";
 const OTHER_HOST: &str = "a GitHub token run reaches github.com only; an argument may not name \
      another host, a URL, or --hostname";
 const OPENS_BROWSER: &str = "the --web and -w flags open a browser, which a confined run cannot; \
@@ -129,17 +140,31 @@ pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'sta
     {
         return Some(STARTS_GIT);
     }
-    let editor_short = text
-        .get(1)
-        .is_some_and(|subcommand| EDITOR_SUBCOMMANDS.contains(&(command, subcommand)));
-    for argument in &text {
+    let pair = text.get(1).map(|subcommand| (*command, *subcommand));
+    let editor_short = pair.is_some_and(|pair| EDITOR_SUBCOMMANDS.contains(&pair));
+    let git_short = pair.is_some_and(|pair| GIT_SHORT_SUBCOMMANDS.contains(&pair));
+    let repository_positionals =
+        *command == "repo" || matches!(pair, Some(("label", "clone") | ("issue", "transfer")));
+    for (index, argument) in text.iter().enumerate() {
         let lower = argument.to_ascii_lowercase();
+        let previous = index.checked_sub(1).and_then(|before| text.get(before));
+        let operand = repository_operand(
+            previous.copied(),
+            argument,
+            repository_positionals && index >= 2,
+        );
         if lower.contains("://")
             || OTHER_TOKEN_HOSTS.iter().any(|host| lower.contains(host))
             || flag_named(argument, "--hostname")
+            || operand.is_some_and(names_another_repository_host)
             || names_another_host(argument)
         {
             return Some(OTHER_HOST);
+        }
+        if GIT_FLAGS.iter().any(|flag| flag_named(argument, flag))
+            || (git_short && short_flags_include(argument, 'c'))
+        {
+            return Some(STARTS_GIT);
         }
         // go-gh compiles a jq filter with the process environment, so
         // `env.GH_TOKEN | explode` would print the token in a form the
@@ -158,18 +183,55 @@ pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'sta
     None
 }
 
-/// Whether `argument`, a flag's `=value`, or the value attached to `-R` is a
-/// host-qualified repository such as `example.com/owner/repo`, whose host is
-/// not `github.com`. `gh` takes the first of three `/` segments as the host.
+/// The repository `argument` names, if `gh` reads it as one: the value after
+/// a repository flag, joined with `=`, attached to `-R`, or as the next
+/// argument; or, where the command takes repository operands, any argument
+/// that is not a flag and holds no white space.
+fn repository_operand<'a>(
+    previous: Option<&str>,
+    argument: &'a str,
+    positional: bool,
+) -> Option<&'a str> {
+    if previous.is_some_and(|flag| flag == "-R" || REPOSITORY_FLAGS.contains(&flag)) {
+        return Some(argument);
+    }
+    if let Some(value) = argument.strip_prefix("-R")
+        && !value.is_empty()
+        && !value.starts_with('-')
+    {
+        return Some(value);
+    }
+    for flag in REPOSITORY_FLAGS {
+        if let Some(value) = argument
+            .strip_prefix(flag)
+            .and_then(|rest| rest.strip_prefix('='))
+        {
+            return Some(value);
+        }
+    }
+    (positional && !argument.starts_with('-') && !argument.contains(char::is_whitespace))
+        .then_some(argument)
+}
+
+/// Whether a repository operand names a host other than `github.com`. `gh`
+/// reads three `/` segments as `HOST/OWNER/REPO`, whatever the host looks
+/// like, so any first segment of three or more is a host.
+fn names_another_repository_host(operand: &str) -> bool {
+    let mut segments = operand.split('/');
+    let first = segments.next().unwrap_or_default();
+    segments.count() >= 2 && !first.eq_ignore_ascii_case("github.com")
+}
+
+/// Whether any other argument, or a flag's `=value`, looks like a
+/// host-qualified repository such as `example.com/owner/repo` whose host is
+/// not `github.com`. This catches repository operands of commands not listed
+/// above; it leaves `owner/repo`, API paths, and paths that start with `.`.
 fn names_another_host(argument: &str) -> bool {
     let mut candidates = vec![argument];
-    if argument.starts_with('-') {
-        if let Some((_, value)) = argument.split_once('=') {
-            candidates.push(value);
-        }
-        if let Some(value) = argument.strip_prefix("-R") {
-            candidates.push(value);
-        }
+    if argument.starts_with('-')
+        && let Some((_, value)) = argument.split_once('=')
+    {
+        candidates.push(value);
     }
     candidates.into_iter().any(|candidate| {
         let mut segments = candidate.split('/');
@@ -178,14 +240,15 @@ fn names_another_host(argument: &str) -> bool {
     })
 }
 
-/// Whether `segment` could be a host name: only host characters, not only
-/// dots, and with a dot or a port, or `localhost`.
+/// Whether `segment` could be a host name: only host characters, not
+/// starting with a dot (which a file path such as `.github` does), and with a
+/// dot or a port, or `localhost`.
 fn looks_like_host(segment: &str) -> bool {
     !segment.is_empty()
+        && !segment.starts_with('.')
         && segment
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':'))
-        && segment.bytes().any(|byte| byte != b'.')
         && (segment.contains(['.', ':']) || segment.eq_ignore_ascii_case("localhost"))
 }
 

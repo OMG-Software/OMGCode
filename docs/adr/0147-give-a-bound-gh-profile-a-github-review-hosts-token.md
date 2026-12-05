@@ -41,8 +41,13 @@ runs without the operator seeing it.
    `GH_ENTERPRISE_TOKEN` goes to whatever host a command names and cannot be
    pinned. Every argument containing `://`, `ghe.com`, or `github.localhost`,
    in any case, and `--hostname` are refused, and so is a host-qualified
-   repository such as `example.com/owner/repo`, as an argument, a flag's
-   `=value`, or a value attached to `-R`, unless its host is `github.com`.
+   repository unless its host is `github.com`. A repository operand, the
+   value of `--repo`, `-R`, `--source`, `--template`, or `--branch-repo` or
+   an operand of `repo`, `label clone`, or `issue transfer`, is checked by
+   `gh`'s own grammar, where any first of three segments is the host
+   (`intranet/owner/repo` too); any other argument is refused when it looks
+   like `example.com/owner/repo`, and a path that starts with `.` is not a
+   host.
    `gh` already sends `GH_TOKEN` to its own hosts only; these rules keep it on
    `github.com`. The runner sets `GH_HOST=github.com`.
 3. **Only the profile's own `gh`, only from a model command.** The program must
@@ -53,7 +58,9 @@ runs without the operator seeing it.
    `api`, `run`, `workflow`, `release`, `search`, `label`, or `status`, and
    every one but `api` and `status` must name its subcommand next, so a flag
    placed before it cannot hide it from these rules; `repo
-   clone` and `pr checkout`, which start Git, are refused, and so are `--web`
+   clone` and `pr checkout`, and the flags `--clone`, `--remote`, and
+   `--checkout`, and `-c` in `repo create` and `issue develop`, which start
+   Git, are refused, and so are `--web`
    and a short-flag group that contains `w`, which open a browser; `--jq`
    and a short-flag group that contains `q`, because `gh` runs a jq filter
    with the process environment and so could print the token in a form the
@@ -135,10 +142,12 @@ runs without the operator seeing it.
   contents only, so a write such as `gh pr comment` fails at GitHub unless the
   operator gives the token more.
 - The token is in the run's environment block and in the runner's memory for
-  the run's life. A process `gh` started could read it; the argument rules
-  refuse the browser, the editor, and Git, which are the children an allowed
-  command can start, and nothing else is on the run's `PATH` but the
-  profile's entries.
+  the run's life. A process `gh` started could read it. The argument rules
+  refuse every command and flag known to ask for the browser, the editor, or
+  Git. `gh` can also look for Git on its own, for example to find the
+  current branch, and that is stopped only by the runner's refusal of a
+  profile whose `PATH` holds `git`: nothing else is on the run's `PATH` but
+  the profile's entries.
 - Redaction matches the token's exact bytes. An encoded form, such as base64
   or a jq `explode`, is not replaced; with jq filters refused, no allowed
   command is known to print one.

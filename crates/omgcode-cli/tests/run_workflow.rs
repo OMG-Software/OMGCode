@@ -1553,18 +1553,30 @@ struct HostTokenCleanup {
 
 impl Drop for HostTokenCleanup {
     fn drop(&mut self) {
-        let Ok(Some(control)) = ControlStore::open_existing(&self.data) else {
-            return;
+        // The control store holds a lock a child could inherit, so it is
+        // opened and dropped while no test thread can start one.
+        let found = spawn_gate::without_child_spawns(|| {
+            ControlStore::open_existing(&self.data).map(|control| {
+                control.and_then(|control| {
+                    control
+                        .review_host(self.host)
+                        .map(|host| host.binding().id().clone())
+                })
+            })
+        });
+        let id = match found {
+            Ok(Some(id)) => id,
+            // The host was removed, or the scene never recorded one.
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("could not read the settings to clean up a test token: {error}");
+                return;
+            }
         };
-        let Some(id) = control
-            .review_host(self.host)
-            .map(|host| host.binding().id().clone())
-        else {
-            return;
-        };
-        drop(control);
-        if let Ok(credentials) = omgcode_core::control::CredentialStore::open(&self.data) {
-            let _ = credentials.delete(&id);
+        let deleted = omgcode_core::control::CredentialStore::open(&self.data)
+            .and_then(|credentials| credentials.delete(&id));
+        if let Err(error) = deleted {
+            eprintln!("could not delete a test review host token: {error}");
         }
     }
 }
