@@ -1468,9 +1468,9 @@ fn gh_tokens_are_bound_listed_and_unbound() {
     const TOKEN: &str = "github_pat_omgcode_cli_test_0147";
     let scene = Scene::new();
     // Dropped before the scene, so a failed assertion still deletes the token.
-    let _cleanup = HostTokenCleanup {
+    let mut cleanup = HostTokenCleanup {
         data: scene.data.clone(),
-        host: "work",
+        id: None,
     };
     assert_success(&scene.add_profile("gh", &[]));
     assert_success(&scene.record_profile("other", &[]));
@@ -1497,6 +1497,9 @@ fn gh_tokens_are_bound_listed_and_unbound() {
         fs::File::open(&input).expect("open token input"),
     ));
     let added = run_with_deadline(command, CLI_DEADLINE).expect("run CLI");
+    // Record the token's identifier before any assertion, so the guard can
+    // delete it even after the host is gone.
+    cleanup.record(&scene.data, "work");
     assert!(!added.timed_out, "CLI timed out");
     assert_success(&added.output);
     fs::remove_file(&input).expect("remove token input");
@@ -1538,45 +1541,68 @@ fn gh_tokens_are_bound_listed_and_unbound() {
     assert_success(&unbound);
     assert_eq!(json_output(&unbound)["gh_tokens"], serde_json::json!([]));
 
-    // Removing the host deletes its stored token.
+    // Removing the host deletes its stored token, with no orphan warning.
     let revision = scene.revision().to_string();
-    assert_success(&scene.cli(&["review-host", "remove", "work", "--revision", &revision]));
+    let removed = scene.cli(&["review-host", "remove", "work", "--revision", &revision]);
+    assert_success(&removed);
+    assert!(
+        json_output(&removed).get("warning").is_none(),
+        "the token was not deleted: {}",
+        String::from_utf8_lossy(&removed.stdout)
+    );
     scene.close();
 }
 
-/// Deletes a review host's stored token when a test ends before
-/// `review-host remove` has. Once the host is removed it names nothing.
+/// Deletes a review host's stored token when a test ends, by the identifier
+/// recorded right after the host was added, so it also covers a removal
+/// that left the token behind. A token the CLI already deleted is fine.
 struct HostTokenCleanup {
     data: std::path::PathBuf,
-    host: &'static str,
+    id: Option<omgcode_core::control::CredentialId>,
 }
 
-impl Drop for HostTokenCleanup {
-    fn drop(&mut self) {
+impl HostTokenCleanup {
+    /// Record the token identifier of review host `host`, if one is bound.
+    fn record(&mut self, data: &std::path::Path, host: &str) {
         // The control store holds a lock a child could inherit, so it is
         // opened and dropped while no test thread can start one.
         let found = spawn_gate::without_child_spawns(|| {
-            ControlStore::open_existing(&self.data).map(|control| {
+            ControlStore::open_existing(data).map(|control| {
                 control.and_then(|control| {
                     control
-                        .review_host(self.host)
+                        .review_host(host)
                         .map(|host| host.binding().id().clone())
                 })
             })
         });
-        let id = match found {
-            Ok(Some(id)) => id,
-            // The host was removed, or the scene never recorded one.
-            Ok(None) => return,
-            Err(error) => {
-                eprintln!("could not read the settings to clean up a test token: {error}");
-                return;
-            }
+        match found {
+            Ok(id) => self.id = id,
+            Err(error) => report(format_args!(
+                "could not read the settings to record a test token: {error}"
+            )),
+        }
+    }
+}
+
+impl Drop for HostTokenCleanup {
+    fn drop(&mut self) {
+        let Some(id) = self.id.take() else {
+            return;
         };
         let deleted = omgcode_core::control::CredentialStore::open(&self.data)
             .and_then(|credentials| credentials.delete(&id));
-        if let Err(error) = deleted {
-            eprintln!("could not delete a test review host token: {error}");
+        match deleted {
+            Ok(()) | Err(omgcode_core::control::CredentialError::NotFound) => {}
+            Err(error) => report(format_args!(
+                "could not delete a test review host token: {error}"
+            )),
         }
     }
+}
+
+/// Write a cleanup failure to standard error without panicking, which
+/// `eprintln!` would do if the stream fails.
+fn report(message: std::fmt::Arguments<'_>) {
+    use std::io::Write as _;
+    let _ = writeln!(std::io::stderr(), "{message}");
 }
