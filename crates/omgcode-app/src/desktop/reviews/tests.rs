@@ -1837,7 +1837,12 @@ fn a_failed_start_reports_core_s_fixed_code_and_text_only() {
         (
             StartError::Status(404),
             "review_host_not_found",
-            "the review host answered with status 404",
+            "the review host answered 404: the pull request does not exist, or the token cannot see its repository (a private repository the token has no access to answers 404)",
+        ),
+        (
+            StartError::Status(502),
+            "review_host_server_error",
+            "the review host answered with status 502",
         ),
         (
             StartError::Malformed,
