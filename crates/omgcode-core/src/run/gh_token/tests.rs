@@ -62,6 +62,8 @@ fn other_commands_are_refused() {
         &["pr", "-R", "a/b", "checkout", "1"],
         &["repo", "--help", "clone", "a/b"],
         &["pr", "--", "list"],
+        &["pr"],
+        &["issue"],
     ] {
         assert_eq!(
             refusal(arguments),

@@ -115,10 +115,12 @@ pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'sta
     if !ALLOWED_COMMANDS.contains(command) {
         return Some(NO_COMMAND);
     }
+    // A missing subcommand is refused too: what `gh` then runs is left to
+    // its version's defaults.
     if !LEAF_COMMANDS.contains(command)
-        && text
+        && !text
             .get(1)
-            .is_some_and(|subcommand| subcommand.starts_with('-'))
+            .is_some_and(|subcommand| !subcommand.starts_with('-'))
     {
         return Some(FLAG_BEFORE_SUBCOMMAND);
     }
