@@ -43,9 +43,6 @@ const CONFIG_FILES: [&str; 3] = ["config.yml", "hosts.yml", "state.yml"];
 /// The marker that replaces the token's bytes in a run's output.
 pub(crate) const REDACTED: &[u8] = b"[redacted GitHub token]";
 
-/// The shortest token prefix redacted at the end of truncated output.
-const MIN_PREFIX: usize = 8;
-
 /// Refusals. The command tool sends these to a model, so none names a path,
 /// host address, or token.
 pub(crate) const NOT_GH: &str = "a GitHub token run must start the profile's gh by its bare name";
@@ -106,6 +103,7 @@ pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'sta
         if lower.contains("://")
             || OTHER_TOKEN_HOSTS.iter().any(|host| lower.contains(host))
             || flag_named(argument, "--hostname")
+            || names_another_host(argument)
         {
             return Some(OTHER_HOST);
         }
@@ -114,6 +112,37 @@ pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'sta
         }
     }
     None
+}
+
+/// Whether `argument`, a flag's `=value`, or the value attached to `-R` is a
+/// host-qualified repository such as `example.com/owner/repo`, whose host is
+/// not `github.com`. `gh` takes the first of three `/` segments as the host.
+fn names_another_host(argument: &str) -> bool {
+    let mut candidates = vec![argument];
+    if argument.starts_with('-') {
+        if let Some((_, value)) = argument.split_once('=') {
+            candidates.push(value);
+        }
+        if let Some(value) = argument.strip_prefix("-R") {
+            candidates.push(value);
+        }
+    }
+    candidates.into_iter().any(|candidate| {
+        let mut segments = candidate.split('/');
+        let first = segments.next().unwrap_or_default();
+        segments.count() >= 2 && looks_like_host(first) && !first.eq_ignore_ascii_case("github.com")
+    })
+}
+
+/// Whether `segment` could be a host name: only host characters, not only
+/// dots, and with a dot or a port, or `localhost`.
+fn looks_like_host(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':'))
+        && segment.bytes().any(|byte| byte != b'.')
+        && (segment.contains(['.', ':']) || segment.eq_ignore_ascii_case("localhost"))
 }
 
 /// Whether `argument` is the long flag `name`, alone or with `=value`.
@@ -136,6 +165,8 @@ fn short_flags_include(argument: &str, flag: char) -> bool {
 pub(super) struct GhTokenRun {
     /// The host's name, recorded with the run.
     pub(super) host: String,
+    /// The host's immutable identifier, recorded with the run.
+    pub(super) host_id: uuid::Uuid,
     /// The token, kept to replace it in the run's output.
     pub(super) token: Zeroizing<String>,
     /// The variables the run gets, after the profile's own.
@@ -206,6 +237,7 @@ pub(super) fn prepare(request: &GhTokenRequest<'_>) -> Result<GhTokenRun, RunErr
     }
     Ok(GhTokenRun {
         host: host.name().to_owned(),
+        host_id: host.id(),
         token,
         environment,
     })
@@ -276,10 +308,10 @@ pub(super) fn replaced_variable(name: &str) -> bool {
         )
 }
 
-/// Replace every occurrence of `token` in `bytes` with [`REDACTED`], and a
-/// prefix of it of at least [`MIN_PREFIX`] bytes that ends `bytes`, which
-/// output truncated inside the token leaves.
-pub(super) fn redact(bytes: &[u8], token: &[u8]) -> Vec<u8> {
+/// Replace every occurrence of `token` in `bytes` with [`REDACTED`], and,
+/// when the output was truncated, any prefix of it that ends `bytes`, which
+/// truncation inside the token leaves.
+pub(super) fn redact(bytes: &[u8], token: &[u8], truncated: bool) -> Vec<u8> {
     if token.is_empty() {
         return bytes.to_vec();
     }
@@ -291,8 +323,14 @@ pub(super) fn redact(bytes: &[u8], token: &[u8]) -> Vec<u8> {
         output.extend_from_slice(REDACTED);
         rest = after.get(token.len()..).unwrap_or_default();
     }
+    // Only a truncated output can end inside the token, so only then is a
+    // trailing prefix of any length replaced.
+    if !truncated {
+        output.extend_from_slice(rest);
+        return output;
+    }
     let longest = token.len().saturating_sub(1).min(rest.len());
-    let tail = (MIN_PREFIX..=longest)
+    let tail = (1..=longest)
         .rev()
         .find(|length| rest.ends_with(token.get(..*length).unwrap_or_default()));
     match tail {

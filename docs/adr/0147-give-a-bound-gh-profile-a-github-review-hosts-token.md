@@ -38,7 +38,10 @@ runs without the operator seeing it.
 2. **github.com only.** A GitHub Enterprise host is refused, because
    `GH_ENTERPRISE_TOKEN` goes to whatever host a command names and cannot be
    pinned. Every argument containing `://`, `ghe.com`, or `github.localhost`,
-   in any case, and `--hostname` are refused, so `GH_TOKEN` can only go to
+   in any case, and `--hostname` are refused, and so is a host-qualified
+   repository such as `example.com/owner/repo`, as an argument, a flag's
+   `=value`, or a value attached to `-R`, unless its host is `github.com`.
+   `gh` already sends `GH_TOKEN` to its own hosts only; these rules keep it on
    `github.com`. The runner sets `GH_HOST=github.com`.
 3. **Only the profile's own `gh`, only from a model command.** The program must
    be `gh` by its bare name (`gh.exe` too on Windows), found on the profile's
@@ -80,10 +83,13 @@ runs without the operator seeing it.
    host's token converts to text for `GH_TOKEN`. A token that cannot be read
    refuses the run; there is no fallback to no token.
 9. **Output and records.** Every occurrence of the token's bytes in the
-   retained output, and a prefix of eight bytes or more that ends it, is
-   replaced with `[redacted GitHub token]`. The run journal records the host's
-   name as `github_host`, never the token, and the run's watcher withdraws
-   the run when the workspace no longer binds its profile to that host.
+   retained output is replaced with `[redacted GitHub token]`, and, when the
+   output was truncated, any prefix of the token that ends it, whatever its
+   length. The run journal records the host's name as `github_host` and its
+   identifier as `github_host_id`, never the token, and the run's watcher
+   withdraws the run when the workspace no longer binds its profile to that
+   host identifier, so a host removed and added again under the same name
+   does not keep the run. A rebind waits for the runs it withdraws.
 10. **The security rules name this as the one exception** to keeping
     credentials out of task environments.
 

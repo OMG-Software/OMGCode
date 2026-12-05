@@ -71,8 +71,24 @@ fn another_token_host_is_refused() {
         &["pr", "list", "-Rtenant.GHE.COM/a/b"],
         &["repo", "view", "GitHub.localhost/a/b"],
         &["api", "repos/a/b", "-H", "Host: x.ghe.com"],
+        &["pr", "list", "--repo", "evil.example/owner/repo"],
+        &["pr", "list", "--repo=evil.example/owner/repo"],
+        &["pr", "list", "-Revil.example/owner/repo"],
+        &["repo", "view", "localhost/owner/repo"],
+        &["repo", "view", "10.0.0.1:8443/owner/repo"],
+        &["issue", "list", "-R", "WWW.GITHUB.COM/owner/repo"],
     ] {
         assert_eq!(refusal(arguments), Some(OTHER_HOST), "{arguments:?}");
+    }
+    // `github.com`, an API path, a relative file, and a field are not hosts.
+    for arguments in [
+        &["pr", "list", "--repo", "GitHub.com/owner/repo"][..],
+        &["api", "repos/owner/repo/contents/a.txt"],
+        &["pr", "create", "--body-file", "./notes/pr/body.md"],
+        &["api", "repos/a/b/issues", "-F", "body=@./notes/a/b.md"],
+        &["pr", "list", "--repo", "owner/repo"],
+    ] {
+        assert_eq!(refusal(arguments), None, "{arguments:?}");
     }
     // `--hostnames` is not `--hostname`.
     assert_eq!(refusal(&["api", "--hostnames"]), None);
@@ -103,23 +119,43 @@ fn only_the_bare_name_is_gh() {
     }
 }
 
-/// Every whole occurrence is replaced, and a prefix of at least eight bytes
-/// that ends the output; a shorter prefix and other text are kept.
+/// Every whole occurrence is replaced, and, only in truncated output, a
+/// prefix of any length that ends it; other text is kept.
 #[test]
 fn redaction_replaces_the_token_and_a_truncated_prefix() {
     let token = b"ghp_0123456789abcdef";
     let marker = String::from_utf8_lossy(REDACTED).into_owned();
-    let redact_text = |text: &[u8]| String::from_utf8(redact(text, token)).expect("UTF-8");
+    let redact_text = |text: &[u8], truncated: bool| {
+        String::from_utf8(redact(text, token, truncated)).expect("UTF-8")
+    };
 
+    for truncated in [false, true] {
+        assert_eq!(
+            redact_text(b"a ghp_0123456789abcdef b ghp_0123456789abcdef", truncated),
+            format!("a {marker} b {marker}")
+        );
+        assert_eq!(redact_text(b"nothing here", truncated), "nothing here");
+        assert_eq!(redact_text(b"", truncated), "");
+        assert_eq!(redact(b"abc", b"", truncated), b"abc");
+    }
     assert_eq!(
-        redact_text(b"a ghp_0123456789abcdef b ghp_0123456789abcdef"),
-        format!("a {marker} b {marker}")
+        redact_text(b"head ghp_01234", true),
+        format!("head {marker}")
     );
-    assert_eq!(redact_text(b"head ghp_01234"), format!("head {marker}"));
-    assert_eq!(redact_text(b"head ghp_012"), "head ghp_012");
-    assert_eq!(redact_text(b"nothing here"), "nothing here");
-    assert_eq!(redact_text(b""), "");
-    assert_eq!(redact(b"abc", b""), b"abc");
+    assert_eq!(redact_text(b"head ghp_012", true), format!("head {marker}"));
+    assert_eq!(redact_text(b"head g", true), format!("head {marker}"));
+    assert_eq!(redact_text(b"head ghp_01234", false), "head ghp_01234");
+}
+
+/// A token shorter than eight bytes cut by truncation is still replaced.
+#[test]
+fn a_short_token_cut_by_truncation_is_replaced() {
+    let marker = String::from_utf8_lossy(REDACTED).into_owned();
+    let redacted = redact(b"out abcd", b"abcdef", true);
+    assert_eq!(
+        String::from_utf8(redacted).expect("UTF-8"),
+        format!("out {marker}")
+    );
 }
 
 /// The variables that could redirect the token or its configuration are

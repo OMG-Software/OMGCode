@@ -523,7 +523,7 @@ fn captured(output: Option<&CapturedOutput>, token: Option<&String>) -> Captured
     };
     let mut captured = CapturedText::from_output(output);
     if let Some(token) = token {
-        let redacted = gh_token::redact(&output.bytes, token.as_bytes());
+        let redacted = gh_token::redact(&output.bytes, token.as_bytes(), output.truncated());
         captured.utf8 = std::str::from_utf8(&redacted).is_ok();
         captured.text = String::from_utf8_lossy(&redacted).into_owned();
     }
@@ -651,10 +651,14 @@ fn withdrawn(control: &ControlStore, start: &RunStart) -> Option<&'static str> {
     {
         return Some(STANDING_ALLOW_WITHDRAWN);
     }
-    if let Some(host) = &start.github_host
-        && control
-            .gh_token_host(start.workspace_id, start.profile_id)
-            .is_none_or(|bound| bound.name() != host)
+    // The binding is compared by the host's immutable identifier, so a host
+    // removed and added again under the same name never keeps an old run.
+    if start.github_host.is_some()
+        && start.github_host_id.is_none_or(|host_id| {
+            control
+                .gh_token_host(start.workspace_id, start.profile_id)
+                .is_none_or(|bound| bound.id() != host_id)
+        })
     {
         return Some("the workspace no longer binds this profile to that GitHub review host");
     }
@@ -1152,12 +1156,12 @@ fn prepare(
         }
         environment.push((variable.name().into(), variable.value().into()));
     }
-    let (github_host, gh_token) = match github {
+    let (github_host, github_host_id, gh_token) = match github {
         Some(github) => {
             environment.extend(github.environment);
-            (Some(github.host), Some(github.token))
+            (Some(github.host), Some(github.host_id), Some(github.token))
         }
-        None => (None, None),
+        None => (None, None, None),
     };
     // Folders granted to the workspace with `execute` join the sandbox after
     // every other entry, so the profile roots keep their positions (ADR-0118).
@@ -1213,6 +1217,7 @@ fn prepare(
         model_origin: request.model_tools,
         standing_allow: request.standing_allow,
         github_host,
+        github_host_id,
     };
     let listed = ListedPaths {
         profile: profile.name().to_owned(),
@@ -1832,6 +1837,7 @@ mod tests {
             model_origin: false,
             standing_allow: false,
             github_host: None,
+            github_host_id: None,
         }
     }
 
@@ -2460,6 +2466,15 @@ mod tests {
         let plain = captured(Some(&output), None);
         assert!(plain.text.contains(&token));
         assert_eq!(captured(None, Some(&token)).text, "");
+
+        let cut = CapturedOutput {
+            bytes: b"user: gith".to_vec(),
+            total_bytes: 38,
+        };
+        let replaced = captured(Some(&cut), Some(&token));
+        assert_eq!(replaced.text, "user: [redacted GitHub token]");
+        assert!(replaced.truncated);
+        assert_eq!(replaced.total_bytes, 38);
     }
 
     /// Only an effective `allow` lets a model command run unattended.
@@ -2660,6 +2675,7 @@ mod tests {
         let control = open_control(&data).expect("control");
         assert_eq!(withdrawn(&control, &start), None);
         start.github_host = Some("work".into());
+        start.github_host_id = Some(Uuid::new_v4());
         assert_eq!(
             withdrawn(&control, &start),
             Some("the workspace no longer binds this profile to that GitHub review host")

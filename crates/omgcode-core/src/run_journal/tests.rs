@@ -30,6 +30,7 @@ fn start(run_id: Uuid) -> RunStart {
         model_origin: false,
         standing_allow: false,
         github_host: None,
+        github_host_id: None,
     }
 }
 
@@ -181,6 +182,45 @@ fn network_access_is_recorded_and_bounded_on_replay() {
         ),
         Err(RunJournalError::Invalid(_))
     ));
+}
+
+/// A bound `gh` start records its host's name and identifier together, with
+/// network access; a start with one and not the other is refused on replay.
+#[test]
+fn a_github_host_is_recorded_with_its_identifier() {
+    let store = store_id();
+    let support = NativePath::from_path(&std::env::temp_dir().join("hosts")).expect("native path");
+    let github = |name: Option<&str>, id: Option<Uuid>| {
+        let mut start = start(Uuid::new_v4());
+        start.network = Some(NetworkRecord {
+            support_paths: vec![support.clone()],
+        });
+        start.github_host = name.map(str::to_owned);
+        start.github_host_id = id;
+        start
+    };
+    let replay = |start: RunStart| {
+        RunJournal::apply(
+            &mut ReplayState::default(),
+            &entry(
+                store,
+                1,
+                RunAction::RunStarted {
+                    start: Box::new(start),
+                },
+            ),
+            1,
+            store,
+        )
+    };
+    assert!(replay(github(Some("work"), Some(Uuid::new_v4()))).is_ok());
+    for refused in [
+        github(Some("work"), None),
+        github(None, Some(Uuid::new_v4())),
+        github(Some("work"), Some(Uuid::nil())),
+    ] {
+        assert!(matches!(replay(refused), Err(RunJournalError::Invalid(_))));
+    }
 }
 
 /// Intent and outcome pairs replay; several runs can be in flight at once.

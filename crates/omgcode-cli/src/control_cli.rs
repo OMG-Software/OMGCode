@@ -201,7 +201,8 @@ pub(crate) enum WorkspaceCommand {
     /// `task_network`; under `allow` for both it runs without an approval.
     /// `gh` sends the token to github.com only, and the runner refuses
     /// arguments that could name another host. Binding again replaces the
-    /// profile's binding. Running this command is the consent.
+    /// profile's binding, and runs that use the replaced one are withdrawn.
+    /// Running this command is the consent.
     GhTokenBind {
         workspace: String,
         /// The toolchain profile name, assigned to the workspace.
@@ -987,10 +988,17 @@ pub(crate) fn run(action: WorkspaceCommand, data_root: &Path) -> Result<(), CliE
             store
                 .bind_gh_token(workspace_id, &profile, &host, revision)
                 .map_err(control_error)?;
-            print_json(&json!({
+            let output = json!({
                 "gh_tokens": gh_token_bindings(&store, workspace_id),
                 "revision": store.revision(),
-            }))
+            });
+            // A rebind to another host withdraws the runs that hold the old
+            // host's token; wait for them as the unbind does.
+            let listed = withdrawn_runs(&store);
+            drop(store);
+            stop_withdrawn_runs(data_root, listed.as_deref().unwrap_or(&[]))?;
+            listed?;
+            print_json(&output)
         }
         WorkspaceCommand::GhTokenUnbind {
             workspace,

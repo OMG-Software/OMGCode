@@ -904,7 +904,11 @@ Under the lock that admits the call, before any approval is requested:
   `workflow`, `release`, `search`, `label`, or `status`, and must not be
   `repo clone` or `pr checkout`, which start Git. No argument may contain
   `://`, `ghe.com`, or `github.localhost` in any case, or be `--hostname`,
-  `--web`, or a short-flag group that contains `w`. A refusal is answered with
+  `--web`, or a short-flag group that contains `w`. No argument, flag value
+  after `=`, or value attached to `-R` may be a host-qualified repository
+  such as `example.com/owner/repo`: three or more `/` segments whose first is
+  a host name with a dot or a port, or `localhost`, other than `github.com`
+  in any case. A refusal is answered with
   `gh_arguments_refused`;
 - the workspace's `task_network` preference must permit network access, or the
   call is answered with `github_network_disabled`.
@@ -931,11 +935,15 @@ set to the folder that holds `gh`, `GH_PROMPT_DISABLED`,
 and `NO_COLOR` after the profile's variables, leaving out any profile variable
 named `GH_*`, `GITHUB_*`, `*_PROXY`, `PAGER`, `BROWSER`, `EDITOR`, `VISUAL`,
 `DEBUG`, `DO_NOT_TRACK`, `NO_COLOR`, `SSL_CERT_FILE`, or `SSL_CERT_DIR`. Every
-occurrence of the token's bytes in the retained output, and a prefix of eight
-bytes or more that ends it, is replaced with `[redacted GitHub token]`; the
-byte counts are those the run wrote. The run journal records the host's name
-in `github_host`, and the watcher withdraws the run when the workspace no
-longer binds its profile to that host.
+occurrence of the token's bytes in the retained output, and, when the output
+was truncated, any prefix of the token that ends it, is replaced with
+`[redacted GitHub token]`; the byte counts are those the run wrote. The run
+journal records the host's name in `github_host` and its identifier in
+`github_host_id`, and the watcher withdraws the run when the workspace no
+longer binds its profile to that host identifier, so a host removed and added
+again under the same name does not keep the run. Binding the profile again,
+from the trusted CLI or the `settings` window, waits for the runs it
+withdraws.
 
 `gh` can do with the token what the token's own scopes allow. The token the
 review host steps recommend reads pull requests and contents only, so a

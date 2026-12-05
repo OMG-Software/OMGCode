@@ -400,13 +400,16 @@ Changes are recorded here before a release version is assigned.
   digest includes the host. Commands are limited to `pr`, `issue`, `repo`,
   `api`, `run`, `workflow`, `release`, `search`, `label`, and `status`
   (without `repo clone` and `pr checkout`); a URL, `--hostname`, a `ghe.com`
-  or `github.localhost` name, and `--web` or `-w` are refused before an
+  or `github.localhost` name, a repository qualified by any host other than
+  `github.com`, and `--web` or `-w` are refused before an
   approval (`gh_arguments_refused`), as is a call while `task_network` is off
   (`github_network_disabled`). The run gets an empty, read-only `gh`
   configuration folder, the profile cannot override the `GH_*` variables or
   proxies, a profile whose `PATH` holds `git` is refused, the token's bytes
-  are replaced in the output, the run journal records the host's name only,
-  and the run stops when the binding ends. GitHub Enterprise hosts are
+  are replaced in the output (with any trailing prefix when it was
+  truncated), the run journal records the host's name and identifier only,
+  and the run stops when the binding ends or names another host, even one
+  added again under the same name. GitHub Enterprise hosts are
   refused. The security rules record this as the one credential allowed in a
   task environment. **No `gh` run with a token was made against GitHub**, and
   `gh` has passed no confined acceptance run.
