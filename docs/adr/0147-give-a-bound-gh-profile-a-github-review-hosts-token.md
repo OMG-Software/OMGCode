@@ -50,7 +50,9 @@ runs without the operator seeing it.
    `PATH`. Any other program of the profile runs as before, without a token
    or a network. The trusted CLI `run` passes no token.
 4. **Allowed commands.** The first argument must be `pr`, `issue`, `repo`,
-   `api`, `run`, `workflow`, `release`, `search`, `label`, or `status`; `repo
+   `api`, `run`, `workflow`, `release`, `search`, `label`, or `status`, and
+   every one but `api` and `status` must name its subcommand next, so a flag
+   placed before it cannot hide it from these rules; `repo
    clone` and `pr checkout`, which start Git, are refused, and so are `--web`
    and a short-flag group that contains `w`, which open a browser; `--jq`
    and a short-flag group that contains `q`, because `gh` runs a jq filter

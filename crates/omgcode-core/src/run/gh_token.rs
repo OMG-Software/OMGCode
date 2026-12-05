@@ -30,6 +30,12 @@ const ALLOWED_COMMANDS: [&str; 10] = [
     "pr", "issue", "repo", "api", "run", "workflow", "release", "search", "label", "status",
 ];
 
+/// The allowed commands without subcommands. Every other allowed command
+/// must name its subcommand directly after it, so the rules below always see
+/// the subcommand `gh` runs: `gh` also accepts flags such as `--repo` before
+/// the subcommand.
+const LEAF_COMMANDS: [&str; 2] = ["api", "status"];
+
 /// Subcommands of an allowed command that start Git.
 const REFUSED_SUBCOMMANDS: [(&str, &str); 2] = [("repo", "clone"), ("pr", "checkout")];
 
@@ -57,6 +63,8 @@ pub(crate) const REDACTED: &[u8] = b"[redacted GitHub token]";
 pub(crate) const NOT_GH: &str = "a GitHub token run must start the profile's gh by its bare name";
 const NO_COMMAND: &str = "gh with a GitHub token must name one of the commands pr, issue, repo, \
      api, run, workflow, release, search, label, or status first";
+const FLAG_BEFORE_SUBCOMMAND: &str =
+    "gh with a GitHub token needs the subcommand directly      after the command, before any flag";
 const STARTS_GIT: &str = "gh repo clone and gh pr checkout start Git, which a GitHub token run \
      does not offer";
 const OTHER_HOST: &str = "a GitHub token run reaches github.com only; an argument may not name \
@@ -103,6 +111,13 @@ pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'sta
     };
     if !ALLOWED_COMMANDS.contains(command) {
         return Some(NO_COMMAND);
+    }
+    if !LEAF_COMMANDS.contains(command)
+        && text
+            .get(1)
+            .is_some_and(|subcommand| subcommand.starts_with('-'))
+    {
+        return Some(FLAG_BEFORE_SUBCOMMAND);
     }
     if let Some(subcommand) = text.get(1)
         && REFUSED_SUBCOMMANDS.contains(&(command, subcommand))

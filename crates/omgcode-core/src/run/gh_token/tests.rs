@@ -55,6 +55,22 @@ fn other_commands_are_refused() {
         assert_eq!(refusal(arguments), Some(NO_COMMAND), "{arguments:?}");
     }
     assert_eq!(refusal(&["repo", "clone", "a/b"]), Some(STARTS_GIT));
+    // A flag before the subcommand would hide it from the rules, so it is
+    // refused; the commands without subcommands take flags anywhere.
+    for arguments in [
+        &["issue", "--repo=octo/example", "comment", "12", "-e"][..],
+        &["pr", "-R", "a/b", "checkout", "1"],
+        &["repo", "--help", "clone", "a/b"],
+        &["pr", "--", "list"],
+    ] {
+        assert_eq!(
+            refusal(arguments),
+            Some(FLAG_BEFORE_SUBCOMMAND),
+            "{arguments:?}"
+        );
+    }
+    assert_eq!(refusal(&["api", "--method", "GET", "user"]), None);
+    assert_eq!(refusal(&["status", "--org", "octo"]), None);
     assert_eq!(refusal(&["pr", "checkout", "1"]), Some(STARTS_GIT));
 }
 

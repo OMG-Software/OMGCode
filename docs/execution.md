@@ -902,7 +902,10 @@ Under the lock that admits the call, before any approval is requested:
 
 - the arguments must start with `pr`, `issue`, `repo`, `api`, `run`,
   `workflow`, `release`, `search`, `label`, or `status`, and must not be
-  `repo clone` or `pr checkout`, which start Git. No argument may contain
+  `repo clone` or `pr checkout`, which start Git. Every allowed command but
+  `api` and `status` must name its subcommand directly after it, so a flag
+  such as `--repo` before the subcommand cannot hide it from these rules. No
+  argument may contain
   `://`, `ghe.com`, or `github.localhost` in any case, or be `--hostname`,
   `--web`, or a short-flag group that contains `w` (a browser), `--jq` or a
   short-flag group that contains `q` (a jq filter, which `gh` runs with the

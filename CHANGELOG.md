@@ -399,7 +399,8 @@ Changes are recorded here before a release version is assigned.
   `allow`; the approval shows **Network** on and the host's name, and the
   digest includes the host. Commands are limited to `pr`, `issue`, `repo`,
   `api`, `run`, `workflow`, `release`, `search`, `label`, and `status`
-  (without `repo clone` and `pr checkout`); a URL, `--hostname`, a `ghe.com`
+  (without `repo clone` and `pr checkout`, and with the subcommand directly
+  after the command); a URL, `--hostname`, a `ghe.com`
   or `github.localhost` name, a repository qualified by any host other than
   `github.com`, `--web` or `-w`, a jq filter (`--jq` or `-q`), which could
   read the token from the environment, and editor mode (`--editor`, or `-e`
