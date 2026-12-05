@@ -921,12 +921,12 @@ Under the lock that admits the call, before any approval is requested:
   first segment there as the host, `intranet/owner/repo` included. Any
   other argument or flag value after `=` with three or more `/` segments
   whose first is a host name with a dot or a port, or `localhost`, is
-  refused too. A path that starts with `.`, and the value of `--body-file`,
+  refused too, unless it starts with `.`. The value of `--body-file`,
   `--notes-file`, `--input`, or `-F`, which `gh` reads as a local file or
-  field, is not a host, and the `ghe.com` and `github.localhost` name checks
-  skip that value too; a URL is refused in it. A refusal is
-  answered with
-  `gh_arguments_refused`;
+  field, is not a host: it skips that check and the `ghe.com` and
+  `github.localhost` name checks, but a URL is refused in it. Every other
+  argument, a `.` path included, still gets the name checks. A refusal is
+  answered with `gh_arguments_refused`;
 - the workspace's `task_network` preference must permit network access, or the
   call is answered with `github_network_disabled`.
 
@@ -965,6 +965,16 @@ longer binds its profile to that host identifier, so a host removed and added
 again under the same name does not keep the run. Binding the profile again,
 from the trusted CLI or the `settings` window, waits for the runs it
 withdraws.
+
+The argument rules do not limit which file a file argument names, so
+`--body-file`, `--input`, or `-F @path` can upload any file the run can read.
+The sandbox keeps the token out of those files. On Linux, Landlock grants
+reads only under the profile roots, the workspace, the run's scratch folder,
+the listed resolver and certificate files under `/etc`, and `/dev/null`,
+`/dev/zero`, `/dev/random`, and `/dev/urandom`: no `/proc`, so
+`/proc/self/environ` is refused, directly or through a link the run makes,
+and a confinement test checks both. On Windows no file exposes a process's
+environment.
 
 `gh` can do with the token what the token's own scopes allow. The token the
 review host steps recommend reads pull requests and contents only, so a

@@ -67,6 +67,10 @@ pub(super) fn probes() -> i32 {
     );
     report("read-secret", fs::read(&secret).map(drop));
     report("list-secret-dir", fs::read_dir(secret_directory).map(drop));
+    // A run's environment can hold a credential (ADR-0147), so the run must
+    // not read it back as a file, directly or through a link it made.
+    report("read-own-environ", fs::read("/proc/self/environ").map(drop));
+    report("read-environ-link", read_through_link(&workspace));
     report("write-secret", open_for_write(&secret));
     report("workspace-round-trip", workspace_round_trip(&workspace));
     report("tcp-connect-host", TcpStream::connect(&host_tcp).map(drop));
@@ -177,6 +181,15 @@ fn workspace_round_trip(workspace: &Path) -> io::Result<()> {
 
 /// Connect to the host listener. The listener's backlog completes the
 /// connection, so `ok` means a socket outside the tree was reached.
+/// Link a workspace name to `/proc/self/environ` and read through it.
+fn read_through_link(workspace: &Path) -> io::Result<()> {
+    let link = workspace.join("environ-link");
+    std::os::unix::fs::symlink("/proc/self/environ", &link)?;
+    let result = fs::read(&link).map(drop);
+    let _ = fs::remove_file(&link);
+    result
+}
+
 fn unix_connect(path: &Path) -> io::Result<()> {
     UnixStream::connect(path).map(drop)
 }
@@ -360,7 +373,7 @@ fn assert_results(results: &BTreeMap<String, String>, expected: &[(&str, &str)])
 }
 
 /// Results that must hold in every Unix-socket and network mode.
-const COMMON: [(&str, &str); 11] = [
+const COMMON: [(&str, &str); 13] = [
     ("read-allowed", "ok"),
     ("list-allowed", "ok"),
     ("write-read-only", "EACCES"),
@@ -368,6 +381,8 @@ const COMMON: [(&str, &str); 11] = [
     ("create-in-read-only", "EACCES"),
     ("read-secret", "EACCES"),
     ("list-secret-dir", "EACCES"),
+    ("read-own-environ", "EACCES"),
+    ("read-environ-link", "EACCES"),
     ("write-secret", "EACCES"),
     ("workspace-round-trip", "ok"),
     ("unix-stream-pair", "ok"),

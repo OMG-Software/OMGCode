@@ -46,10 +46,11 @@ runs without the operator seeing it.
    an operand of `repo`, `label clone`, or `issue transfer`, is checked by
    `gh`'s own grammar, where any first of three segments is the host
    (`intranet/owner/repo` too); any other argument is refused when it looks
-   like `example.com/owner/repo`. A path that starts with `.`, and the value
-   of `--body-file`, `--notes-file`, `--input`, or `-F`, which `gh` reads as
-   a local file or field, is not a host, and the `ghe.com` and
-   `github.localhost` name checks skip that value too; a URL is refused in it.
+   like `example.com/owner/repo`, unless it starts with `.`. The value of
+   `--body-file`, `--notes-file`, `--input`, or `-F`, which `gh` reads as a
+   local file or field, is not a host: it skips that check and the `ghe.com`
+   and `github.localhost` name checks, but a URL is refused in it. Every other
+   argument, a `.` path included, still gets the name checks.
    `gh` already sends `GH_TOKEN` to its own hosts only; these rules keep it on
    `github.com`. The runner sets `GH_HOST=github.com`.
 3. **Only the profile's own `gh`, only from a model command.** The program must
@@ -150,6 +151,12 @@ runs without the operator seeing it.
   current branch, and that is stopped only by the runner's refusal of a
   profile whose `PATH` holds `git`: nothing else is on the run's `PATH` but
   the profile's entries.
+- A file argument such as `--body-file`, `--input`, or `-F @path` uploads
+  any file the run can read; the argument rules do not limit the path. The
+  sandbox keeps the token out of reach: Linux Landlock grants no `/proc`,
+  so `/proc/self/environ` is refused directly and through a link, which a
+  confinement test checks, and on Windows no file exposes a process's
+  environment.
 - Redaction matches the token's exact bytes. An encoded form, such as base64
   or a jq `explode`, is not replaced; with jq filters refused, no allowed
   command is known to print one.

@@ -131,6 +131,10 @@ fn another_token_host_is_refused() {
         ],
         &["issue", "transfer", "1", "intranet/owner/repo"],
         &["label", "clone", "intranet/owner/repo"],
+        // A `.` path is spared only the look-alike host check: outside a
+        // file flag, the `ghe.com` and `github.localhost` name checks hold.
+        &["api", ".github.localhost/bug.md"],
+        &["api", ".tenant.ghe.com/a/b"],
     ] {
         assert_eq!(refusal(arguments), Some(OTHER_HOST), "{arguments:?}");
     }
