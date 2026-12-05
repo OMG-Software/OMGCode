@@ -41,6 +41,8 @@ mod gh_token;
 mod git_reads;
 mod refusal;
 
+#[cfg(test)]
+pub(crate) use gh_token::bound_github_host;
 pub(crate) use gh_token::{argument_refusal as gh_argument_refusal, is_gh_program};
 pub(crate) use git_reads::{GitReadLease, watch_git_read};
 
@@ -113,6 +115,12 @@ pub struct RunRequest {
     /// arguments to pass the `gh` rules, and `network`. `None` passes no
     /// token.
     pub github_host: Option<String>,
+    /// That host's immutable identifier, read under the settings lock that
+    /// admitted the call. The runner refuses the run unless the live binding
+    /// names this identifier, so a host replaced under the same name between
+    /// admission and the run never lends its token. Required with
+    /// `github_host`.
+    pub github_host_id: Option<Uuid>,
     /// Deadline, output, cleanup, and tree bounds. Tree limits are required;
     /// a request without them is refused before anything is recorded.
     pub limits: ProcessLimits,
@@ -1119,6 +1127,7 @@ fn prepare(
                 arguments: &request.arguments,
                 network: request.network,
                 host,
+                host_id: request.github_host_id,
             })
         })
         .transpose()?;
@@ -1999,6 +2008,7 @@ mod tests {
                 model_tools: false,
                 standing_allow: false,
                 github_host: None,
+                github_host_id: None,
                 limits: ProcessLimits {
                     tree: Some(tree),
                     ..ProcessLimits::default()
@@ -2379,6 +2389,7 @@ mod tests {
                 model_tools,
                 standing_allow: true,
                 github_host: None,
+                github_host_id: None,
                 limits: ProcessLimits {
                     tree: Some(process::TreeLimits {
                         max_memory_bytes: 1024 * 1024 * 1024,
@@ -2429,6 +2440,7 @@ mod tests {
             model_tools: false,
             standing_allow: false,
             github_host: None,
+            github_host_id: None,
             limits: ProcessLimits {
                 tree: Some(process::TreeLimits {
                     max_memory_bytes: 1024 * 1024 * 1024,

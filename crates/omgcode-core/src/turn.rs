@@ -4887,7 +4887,7 @@ impl WorkspaceToolDispatcher<'_> {
             program,
             arguments,
             cwd.as_ref(),
-            github_host.as_deref(),
+            github_host.as_ref().map(|(name, id)| (name.as_str(), *id)),
         );
         let digest = command_digest(self.session_id, &request);
         if access == Access::Allow {
@@ -5138,7 +5138,7 @@ fn command_run_request(
     program: &str,
     arguments: &[String],
     cwd: Option<&String>,
-    github_host: Option<&str>,
+    github_host: Option<(&str, Uuid)>,
 ) -> crate::run::RunRequest {
     crate::run::RunRequest {
         workspace_id,
@@ -5150,7 +5150,8 @@ fn command_run_request(
         network: github_host.is_some(),
         model_tools: true,
         standing_allow: false,
-        github_host: github_host.map(str::to_owned),
+        github_host: github_host.map(|(name, _)| name.to_owned()),
+        github_host_id: github_host.map(|(_, id)| id),
         limits: command_limits(),
     }
 }
@@ -5216,26 +5217,30 @@ fn command_digest(session_id: Uuid, request: &crate::run::RunRequest) -> String 
     if let Some(host) = &request.github_host {
         push_field(&mut bytes, b"github-token");
         push_field(&mut bytes, host.as_bytes());
+        if let Some(id) = request.github_host_id {
+            push_field(&mut bytes, id.as_bytes());
+        }
     }
     sha256_hex(&bytes)
 }
 
-/// The `github` review host whose token a model command gets (ADR-0147):
-/// the program is `gh` by its bare name and the workspace binds the named
-/// profile to the host. `None` otherwise, and the command runs as before.
+/// The `github` review host whose token a model command gets (ADR-0147), by
+/// name and identifier: the program is `gh` by its bare name and the
+/// workspace binds the named profile to the host. `None` otherwise, and the
+/// command runs as before.
 pub(crate) fn command_github_host(
     control: &ControlStore,
     workspace_id: WorkspaceId,
     profile: &str,
     program: &str,
-) -> Option<String> {
+) -> Option<(String, Uuid)> {
     if !crate::run::is_gh_program(Path::new(program)) {
         return None;
     }
     let profile_id = control.profile(profile)?.profile().id();
     control
         .gh_token_host(workspace_id, profile_id)
-        .map(|host| host.name().to_owned())
+        .map(|host| (host.name().to_owned(), host.id()))
 }
 
 fn push_field(bytes: &mut Vec<u8>, value: &[u8]) {

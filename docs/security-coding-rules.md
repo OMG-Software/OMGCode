@@ -455,7 +455,10 @@ crate.
   a `github` review host's token may be `GH_TOKEN` in the environment of a
   model command whose program is the `gh` of a workspace profile the operator
   bound to that host, under that decision's argument, configuration, network,
-  and output-redaction rules. No other task environment may hold a
+  and output-redaction rules. Those rules must refuse every feature of `gh`
+  that can read its environment into output, such as a jq filter, or start a
+  child that inherits it, such as the editor or browser, because redaction
+  matches only the token's exact bytes. No other task environment may hold a
   credential, and the trusted CLI `run` passes none.
 - Apply the same protections to subscription access/refresh tokens, login codes,
   and verifier values. Do not import unrelated client login caches or silently

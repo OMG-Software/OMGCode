@@ -315,7 +315,7 @@ fn review_command<'a>(
             program,
             arguments,
             cwd.as_ref(),
-            github_host.as_deref(),
+            github_host.as_ref().map(|(name, id)| (name.as_str(), *id)),
         );
         if command_digest(approval.session_id, &request) == approval.request_sha256 {
             return Some(ReviewedRequest {

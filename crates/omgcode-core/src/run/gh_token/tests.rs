@@ -108,6 +108,42 @@ fn browser_flags_are_refused() {
     assert_eq!(refusal(&["pr", "list", "--workflow-free"]), None);
 }
 
+/// A jq filter, which can read the token from the environment, is refused in
+/// every command.
+#[test]
+fn jq_filters_are_refused() {
+    for arguments in [
+        &["api", "user", "--jq", "env.GH_TOKEN | explode"][..],
+        &["api", "user", "--jq=.login"],
+        &["pr", "list", "--json", "number", "-q", ".[]"],
+        &["run", "list", "-q.[]"],
+        &["issue", "list", "-Lq", "5"],
+    ] {
+        assert_eq!(refusal(arguments), Some(READS_ENVIRONMENT), "{arguments:?}");
+    }
+    assert_eq!(refusal(&["pr", "list", "--json", "number"]), None);
+    assert_eq!(refusal(&["api", "--jqx"]), None);
+}
+
+/// Editor mode, which starts a child that would inherit the token, is refused;
+/// `-e` only where it means `--editor`.
+#[test]
+fn editor_flags_are_refused() {
+    for arguments in [
+        &["issue", "comment", "12", "--editor"][..],
+        &["issue", "comment", "12", "-e"],
+        &["pr", "comment", "12", "--editor=true"],
+        &["pr", "create", "-de"],
+        &["issue", "create", "-e"],
+        &["api", "user", "--editor"],
+    ] {
+        assert_eq!(refusal(arguments), Some(OPENS_EDITOR), "{arguments:?}");
+    }
+    assert_eq!(refusal(&["pr", "comment", "12", "--body", "text"]), None);
+    // `-e` in another command is not `--editor`.
+    assert_eq!(refusal(&["release", "list", "-e"]), None);
+}
+
 /// Only `gh` by its bare name is the profile's `gh`.
 #[test]
 fn only_the_bare_name_is_gh() {

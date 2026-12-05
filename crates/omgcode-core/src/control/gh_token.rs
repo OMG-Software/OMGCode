@@ -50,6 +50,17 @@ impl GhTokenBinding {
     }
 }
 
+/// A `gh_token_unbound` event is about 330 bytes. Each binding keeps one such
+/// event free, so a full journal can always end it
+/// (`the_largest_unbind_event_fits_its_reserve` checks the bound).
+pub(super) const UNBIND_RESERVE_BYTES: usize = 512;
+
+/// The events and bytes the recorded bindings keep free so each can end.
+pub(super) fn unbind_reserve(snapshot: &ControlSnapshot) -> (usize, usize) {
+    let events = snapshot.gh_token_bindings.len();
+    (events, events.saturating_mul(UNBIND_RESERVE_BYTES))
+}
+
 /// Why a binding was refused. The texts name no path, host address, or token.
 const NOT_GITHUB: &str = "only a review host of kind github (github.com) can give gh a token; \
      GitHub Enterprise is refused because gh sends GH_ENTERPRISE_TOKEN to any host a command names";

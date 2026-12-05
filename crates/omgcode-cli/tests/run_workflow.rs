@@ -1467,6 +1467,11 @@ fn a_linux_runs_change_to_the_checkpoint_folder_is_detected() {
 fn gh_tokens_are_bound_listed_and_unbound() {
     const TOKEN: &str = "github_pat_omgcode_cli_test_0147";
     let scene = Scene::new();
+    // Dropped before the scene, so a failed assertion still deletes the token.
+    let _cleanup = HostTokenCleanup {
+        data: scene.data.clone(),
+        host: "work",
+    };
     assert_success(&scene.add_profile("gh", &[]));
     assert_success(&scene.record_profile("other", &[]));
     // A stored credential needs a private data root (ADR-0073).
@@ -1537,4 +1542,29 @@ fn gh_tokens_are_bound_listed_and_unbound() {
     let revision = scene.revision().to_string();
     assert_success(&scene.cli(&["review-host", "remove", "work", "--revision", &revision]));
     scene.close();
+}
+
+/// Deletes a review host's stored token when a test ends before
+/// `review-host remove` has. Once the host is removed it names nothing.
+struct HostTokenCleanup {
+    data: std::path::PathBuf,
+    host: &'static str,
+}
+
+impl Drop for HostTokenCleanup {
+    fn drop(&mut self) {
+        let Ok(Some(control)) = ControlStore::open_existing(&self.data) else {
+            return;
+        };
+        let Some(id) = control
+            .review_host(self.host)
+            .map(|host| host.binding().id().clone())
+        else {
+            return;
+        };
+        drop(control);
+        if let Ok(credentials) = omgcode_core::control::CredentialStore::open(&self.data) {
+            let _ = credentials.delete(&id);
+        }
+    }
 }

@@ -33,6 +33,15 @@ const ALLOWED_COMMANDS: [&str; 10] = [
 /// Subcommands of an allowed command that start Git.
 const REFUSED_SUBCOMMANDS: [(&str, &str); 2] = [("repo", "clone"), ("pr", "checkout")];
 
+/// Subcommands whose `-e` short flag is `--editor`, which starts a text
+/// editor that would inherit the run's environment and so the token.
+const EDITOR_SUBCOMMANDS: [(&str, &str); 4] = [
+    ("issue", "create"),
+    ("issue", "comment"),
+    ("pr", "create"),
+    ("pr", "comment"),
+];
+
 /// Text that names a host `gh` would send `GH_TOKEN` to other than
 /// `github.com`, compared without regard to case.
 const OTHER_TOKEN_HOSTS: [&str; 2] = ["ghe.com", "github.localhost"];
@@ -54,6 +63,8 @@ const OTHER_HOST: &str = "a GitHub token run reaches github.com only; an argumen
      another host, a URL, or --hostname";
 const OPENS_BROWSER: &str = "the --web and -w flags open a browser, which a confined run cannot; \
      use the long form of another flag that -w abbreviates";
+const READS_ENVIRONMENT: &str = "the --jq and -q flags run a jq filter that can read the run's      environment, which holds the token; print JSON with --json and no filter, and use the long      form of another flag that -q abbreviates";
+const OPENS_EDITOR: &str = "the --editor and -e flags open a text editor, which a GitHub token      run does not offer; pass the text with --body or --body-file";
 const NOT_BOUND: &str = "the workspace no longer binds this profile to that GitHub review host";
 const OUTSIDE_ROOTS: &str = "the profile's gh must lie in a read-only profile root, outside the workspace and every \
      writable granted folder";
@@ -98,6 +109,9 @@ pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'sta
     {
         return Some(STARTS_GIT);
     }
+    let editor_short = text
+        .get(1)
+        .is_some_and(|subcommand| EDITOR_SUBCOMMANDS.contains(&(command, subcommand)));
     for argument in &text {
         let lower = argument.to_ascii_lowercase();
         if lower.contains("://")
@@ -106,6 +120,16 @@ pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'sta
             || names_another_host(argument)
         {
             return Some(OTHER_HOST);
+        }
+        // go-gh compiles a jq filter with the process environment, so
+        // `env.GH_TOKEN | explode` would print the token in a form the
+        // redaction does not match.
+        if flag_named(argument, "--jq") || short_flags_include(argument, 'q') {
+            return Some(READS_ENVIRONMENT);
+        }
+        if flag_named(argument, "--editor") || (editor_short && short_flags_include(argument, 'e'))
+        {
+            return Some(OPENS_EDITOR);
         }
         if flag_named(argument, "--web") || short_flags_include(argument, 'w') {
             return Some(OPENS_BROWSER);
@@ -186,6 +210,7 @@ pub(super) struct GhTokenRequest<'a> {
     pub(super) arguments: &'a [OsString],
     pub(super) network: bool,
     pub(super) host: &'a str,
+    pub(super) host_id: Option<uuid::Uuid>,
 }
 
 /// Check a bound run and read the host's token. Nothing is recorded.
@@ -244,13 +269,37 @@ pub(super) fn prepare(request: &GhTokenRequest<'_>) -> Result<GhTokenRun, RunErr
 }
 
 /// The `github` host the workspace binds this profile to, which must be the
-/// one the request names.
+/// one the request names, by name and by the identifier read at admission.
 fn bound_host<'a>(request: &GhTokenRequest<'a>) -> Result<&'a ReviewHostStatus, RunError> {
     request
-        .control
-        .gh_token_host(request.workspace_id, request.profile.id())
-        .filter(|host| host.name() == request.host && host.kind() == ReviewHostKind::GitHub)
+        .host_id
+        .and_then(|host_id| {
+            bound_github_host(
+                request.control,
+                request.workspace_id,
+                request.profile.id(),
+                request.host,
+                host_id,
+            )
+        })
         .ok_or(RunError::Refused(NOT_BOUND))
+}
+
+/// The `github` host the workspace binds this profile to, when it has both
+/// this name and this identifier. A host removed and added again under the
+/// same name has another identifier, so it does not match.
+pub(crate) fn bound_github_host<'a>(
+    control: &'a ControlStore,
+    workspace_id: WorkspaceId,
+    profile_id: uuid::Uuid,
+    name: &str,
+    host_id: uuid::Uuid,
+) -> Option<&'a ReviewHostStatus> {
+    control
+        .gh_token_host(workspace_id, profile_id)
+        .filter(|host| {
+            host.name() == name && host.id() == host_id && host.kind() == ReviewHostKind::GitHub
+        })
 }
 
 /// The folder that holds the resolved `gh`, used as its configuration folder.

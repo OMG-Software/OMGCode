@@ -1664,6 +1664,7 @@ impl ControlStore {
         let skill_bytes = skill_events.saturating_mul(SKILL_REMOVAL_RESERVE_BYTES);
         let (host_events, host_bytes) = review_host::removal_reserve(&self.snapshot);
         let (review_events, review_bytes) = review_workspace::closing_reserve(&self.snapshot);
+        let (binding_events, binding_bytes) = gh_token::unbind_reserve(&self.snapshot);
         let events = self
             .entries
             .len()
@@ -1671,14 +1672,16 @@ impl ControlStore {
             .and_then(|count| count.checked_add(grant_events))
             .and_then(|count| count.checked_add(skill_events))
             .and_then(|count| count.checked_add(host_events))
-            .and_then(|count| count.checked_add(review_events));
+            .and_then(|count| count.checked_add(review_events))
+            .and_then(|count| count.checked_add(binding_events));
         let bytes = self
             .bytes
             .checked_add(PERMISSION_EVENT_RESERVE_BYTES)
             .and_then(|size| size.checked_add(grant_bytes))
             .and_then(|size| size.checked_add(skill_bytes))
             .and_then(|size| size.checked_add(host_bytes))
-            .and_then(|size| size.checked_add(review_bytes));
+            .and_then(|size| size.checked_add(review_bytes))
+            .and_then(|size| size.checked_add(binding_bytes));
         events.is_some_and(|count| count <= MAX_EVENTS)
             && bytes.is_some_and(|size| size <= MAX_BYTES)
     }
@@ -1824,6 +1827,9 @@ impl ControlStore {
         // And for open reviews: a closing drops its own review from the open
         // count, so it uses the slot that review reserved.
         let (review_events, review_bytes) = review_workspace::closing_reserve(&next);
+        // And for `gh` token bindings: an unbind drops its own binding from
+        // `next`, so it uses the slot that binding reserved (ADR-0147).
+        let (binding_events, binding_bytes) = gh_token::unbind_reserve(&next);
         let events_after = self
             .entries
             .len()
@@ -1831,12 +1837,14 @@ impl ControlStore {
             .and_then(|count| count.checked_add(grant_events))
             .and_then(|count| count.checked_add(skill_events))
             .and_then(|count| count.checked_add(host_events))
-            .and_then(|count| count.checked_add(review_events));
+            .and_then(|count| count.checked_add(review_events))
+            .and_then(|count| count.checked_add(binding_events));
         let bytes_after = bytes
             .checked_add(grant_bytes)
             .and_then(|size| size.checked_add(skill_bytes))
             .and_then(|size| size.checked_add(host_bytes))
-            .and_then(|size| size.checked_add(review_bytes));
+            .and_then(|size| size.checked_add(review_bytes))
+            .and_then(|size| size.checked_add(binding_bytes));
         if events_after.is_none_or(|count| count > MAX_EVENTS)
             || bytes_after.is_none_or(|size| size > MAX_BYTES)
         {

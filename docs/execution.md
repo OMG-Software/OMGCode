@@ -904,7 +904,12 @@ Under the lock that admits the call, before any approval is requested:
   `workflow`, `release`, `search`, `label`, or `status`, and must not be
   `repo clone` or `pr checkout`, which start Git. No argument may contain
   `://`, `ghe.com`, or `github.localhost` in any case, or be `--hostname`,
-  `--web`, or a short-flag group that contains `w`. No argument, flag value
+  `--web`, or a short-flag group that contains `w` (a browser), `--jq` or a
+  short-flag group that contains `q` (a jq filter, which `gh` runs with the
+  process environment, so it could read the token), or `--editor`, or in
+  `issue create`, `issue comment`, `pr create`, and `pr comment` a short-flag
+  group that contains `e` (a text editor, which would inherit the token). No
+  argument, flag value
   after `=`, or value attached to `-R` may be a host-qualified repository
   such as `example.com/owner/repo`: three or more `/` segments whose first is
   a host name with a dot or a port, or `localhost`, other than `github.com`
@@ -918,9 +923,13 @@ restrictive of the model command state and `task_network`: it runs without an
 approval only when both are `allow`. The runner refuses such a standing-allow
 run under its own lock, and its watcher withdraws it, once either leaves
 `allow`. The approval's digest appends the host's
-name to the command digest (every other command's digest is unchanged), and its
-review shows **Network** on and a **GitHub token** field that names the host,
-never the token. The trusted CLI `run` passes no token.
+name and identifier to the command digest (every other command's digest is
+unchanged), and its review shows **Network** on and a **GitHub token** field
+that names the host, never the token. The turn passes the identifier it read
+under the lock that admitted the call, and the runner refuses the run unless
+the live binding names it. The trusted CLI `run` passes no token. Each binding
+keeps room for its unbind event in the settings journal, so a full journal can
+still end it.
 
 Under its own settings lock the runner checks the binding, the program, and the
 arguments again, and refuses the run unless the resolved `gh` lies in a

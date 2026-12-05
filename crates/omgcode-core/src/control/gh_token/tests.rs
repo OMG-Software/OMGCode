@@ -6,6 +6,7 @@ use super::*;
 use std::fs;
 use std::path::PathBuf;
 
+use super::super::{AuditEntry, MAX_BYTES};
 use crate::control::{
     CredentialBackend, CredentialBinding, CredentialId, ProfileDeclaration, ReviewHostRecord,
 };
@@ -172,6 +173,94 @@ fn a_binding_is_recorded_replaced_replayed_and_removed() {
     assert!(scene.store.gh_token_host(app, gh).is_none());
     scene = scene.reopened();
     assert!(scene.store.gh_token_bindings().is_empty());
+}
+
+/// The largest unbind event fits the reserve each binding keeps free.
+#[test]
+fn the_largest_unbind_event_fits_its_reserve() {
+    let entry = AuditEntry {
+        schema_version: u32::MAX,
+        store_id: Uuid::new_v4(),
+        event_id: Uuid::new_v4(),
+        sequence: u64::MAX,
+        timestamp: "2026-11-18T19:15:40.641064900+14:00".into(),
+        revision: u64::MAX,
+        action: Action::GhTokenUnbound {
+            workspace_id: WorkspaceId::from_uuid(Uuid::new_v4()).expect("workspace id"),
+            profile_id: Uuid::new_v4(),
+        },
+    };
+    let encoded = serde_json::to_vec(&entry).expect("event JSON");
+    assert!(
+        encoded.len() < UNBIND_RESERVE_BYTES,
+        "{} bytes",
+        encoded.len()
+    );
+}
+
+/// A journal filled to the reserve still ends a binding, and refuses a
+/// binding that would take the last free room.
+#[test]
+fn a_full_journal_still_ends_a_binding() {
+    let mut scene = scene();
+    let app = scene.register("app");
+    let gh = scene.assigned_profile(app, "gh");
+    scene.host("work", ReviewHostKind::GitHub, None);
+    scene.bind(app, "gh", "work").expect("bind");
+    let (_, reserved) = super::super::review_host::removal_reserve(&scene.store.snapshot());
+    // Leave the unbind and host-removal reserves plus a little.
+    scene.store.bytes = MAX_BYTES - UNBIND_RESERVE_BYTES - reserved - 64;
+
+    assert!(matches!(
+        scene.bind(app, "gh", "work"),
+        Err(ControlError::LimitReached)
+    ));
+    let revision = scene.store.revision();
+    scene
+        .store
+        .unbind_gh_token(app, "gh", revision)
+        .expect("the reserved unbind fits");
+    assert!(scene.store.gh_token_host(app, gh).is_none());
+}
+
+/// The runner matches a binding by the host's name and identifier, so a host
+/// removed and added again under the same name does not lend its token to a
+/// run admitted with the old one.
+#[test]
+fn the_runner_matches_the_admitted_host_identifier() {
+    let mut scene = scene();
+    let app = scene.register("app");
+    let gh = scene.assigned_profile(app, "gh");
+    let old = scene.host("work", ReviewHostKind::GitHub, None);
+    scene.bind(app, "gh", "work").expect("bind");
+    let matched = |scene: &Scene, name: &str, id: Uuid| {
+        crate::run::bound_github_host(&scene.store, app, gh, name, id).map(ReviewHostStatus::id)
+    };
+    assert_eq!(matched(&scene, "work", old), Some(old));
+    assert_eq!(matched(&scene, "other", old), None);
+
+    let credential = scene
+        .store
+        .review_host("work")
+        .map(|status| status.binding().id().clone())
+        .expect("host");
+    let revision = scene.store.next_revision().expect("revision");
+    scene
+        .store
+        .append(
+            Action::ReviewHostRemoved {
+                host_id: old,
+                credential_id: credential,
+                closed_reviews: Vec::new(),
+            },
+            revision,
+        )
+        .expect("remove host");
+    let new = scene.host("work", ReviewHostKind::GitHub, None);
+    scene.bind(app, "gh", "work").expect("bind the replacement");
+
+    assert_eq!(matched(&scene, "work", old), None);
+    assert_eq!(matched(&scene, "work", new), Some(new));
 }
 
 fn json(id: Uuid) -> serde_json::Value {

@@ -34,7 +34,9 @@ runs without the operator seeing it.
    settings revision, so pending command approvals go stale. The trusted CLI
    has `workspace gh-token-bind`, `gh-token-unbind`, and `gh-token-list`; the
    `settings` window has a **GitHub token** select beside each assigned profile,
-   which needs a native confirmation to bind and none to unbind.
+   which needs a native confirmation to bind and none to unbind. Each binding
+   keeps room for its `gh_token_unbound` event in the settings journal, so a
+   full journal can still end it.
 2. **github.com only.** A GitHub Enterprise host is refused, because
    `GH_ENTERPRISE_TOKEN` goes to whatever host a command names and cannot be
    pinned. Every argument containing `://`, `ghe.com`, or `github.localhost`,
@@ -50,7 +52,12 @@ runs without the operator seeing it.
 4. **Allowed commands.** The first argument must be `pr`, `issue`, `repo`,
    `api`, `run`, `workflow`, `release`, `search`, `label`, or `status`; `repo
    clone` and `pr checkout`, which start Git, are refused, and so are `--web`
-   and a short-flag group that contains `w`, which open a browser. Everything
+   and a short-flag group that contains `w`, which open a browser; `--jq`
+   and a short-flag group that contains `q`, because `gh` runs a jq filter
+   with the process environment and so could print the token in a form the
+   redaction does not match; and `--editor`, and in `issue create`, `issue
+   comment`, `pr create`, and `pr comment` a short-flag group that contains
+   `e`, which start a text editor that would inherit the token. Everything
    else, including `auth`, `alias`, `extension`, `config`, `codespace`,
    `browse`, `gist`, and `copilot`, is refused. The turn checks this before
    any approval and answers `gh_arguments_refused`; the runner checks it again.
@@ -75,8 +82,12 @@ runs without the operator seeing it.
    `task_network`, so it runs without an approval only when both are `allow`;
    the runner refuses such a run, and its watcher withdraws it, once either
    leaves `allow`.
-   The command digest appends the host's name, and only for a bound `gh`, so
-   every other digest is unchanged. The approval review shows **Network** on
+   The command digest appends the host's name and identifier, and only for a
+   bound `gh`, so every other digest is unchanged. The turn passes the
+   identifier it read under the lock that admitted the call to the runner,
+   which refuses the run unless the live binding names that identifier, so a
+   host replaced under the same name between admission and the run lends no
+   token. The approval review shows **Network** on
    and a **GitHub token** field that names the host, never the token.
 8. **The token.** The runner reads it under its settings lock through
    `load_review_host`, the review host's checked load, and only a `github`
@@ -123,10 +134,12 @@ runs without the operator seeing it.
   operator gives the token more.
 - The token is in the run's environment block and in the runner's memory for
   the run's life. A process `gh` started could read it; the argument rules
-  leave no allowed command that starts one, and nothing else is on the run's
-  `PATH` but the profile's entries.
-- Redaction matches the token's exact bytes. An encoded form, such as base64,
-  is not replaced; no allowed command prints one.
+  refuse the browser, the editor, and Git, which are the children an allowed
+  command can start, and nothing else is on the run's `PATH` but the
+  profile's entries.
+- Redaction matches the token's exact bytes. An encoded form, such as base64
+  or a jq `explode`, is not replaced; with jq filters refused, no allowed
+  command is known to print one.
 - A profile whose `gh` sits beside other tools in a writable folder, or whose
   `PATH` holds Git, cannot be bound usefully: the runner refuses it.
 - No `gh` run with a token was made against GitHub, and no confined
