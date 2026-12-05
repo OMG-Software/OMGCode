@@ -1430,7 +1430,13 @@ fn a_start_for_an_address_no_host_recognises_fails_with_a_fixed_text() {
     assert_eq!(view.state, ReviewOperationState::Failed);
     let error = view.error.expect("an error");
     assert_eq!(error.code, "review_address_unrecognised");
-    assert_eq!(error.message, UrlRefusal::Unrecognised.reason());
+    // Core's fixed text says nothing was sent and where a host is added (ADR-0146).
+    assert!(
+        error.message.contains("nothing was sent")
+            && error.message.contains("Settings > Reviews > Review hosts"),
+        "{}",
+        error.message
+    );
     for text in [&error.code, &error.message] {
         assert!(!text.contains("example.invalid") && !text.contains("secret-value"));
     }
