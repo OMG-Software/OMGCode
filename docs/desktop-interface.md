@@ -2012,7 +2012,9 @@ waits. The window shows:
   write-only password field for the token. The form does not show a fixed
   cloud address: the native confirmation names the derived REST origin. The
   scopes the kind's documentation recommends sit behind an information button,
-  and say OMGCode cannot check them. **Add host** sends
+  and say OMGCode cannot check them. Under the kind select, numbered plain-text
+  steps say how to create a token on that kind's host and change with the
+  kind; each host's **Set token…** shows them too (ADR-0146). **Add host** sends
   `settings_add_review_host`. Rust checks every field's shape and length and
   the token's form before any dialog, so a bad field, a duplicate host, or a
   token with a space opens none. A native confirmation then names the kind,

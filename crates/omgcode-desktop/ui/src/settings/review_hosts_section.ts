@@ -26,7 +26,45 @@ interface KindInfo {
   credential: string;
   read: string;
   post: string;
+  /** How to create the token on the host, in the order the host's own pages take. */
+  steps: ReadonlyArray<string>;
 }
+
+/** Said under every kind's steps (ADR-0146). */
+export const TOKEN_STEPS_NOTE =
+  "These steps follow each host’s documentation as read on 2026-12-05; a host can change its pages. OMGCode never opens them for you.";
+
+const GITHUB_STEPS: ReadonlyArray<string> = [
+  "Open github.com/settings/personal-access-tokens/new (Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token).",
+  "Enter a name and choose an expiration.",
+  "Resource owner: choose whoever owns the repository: your own account for a personal repository, or the organization for an organization's repository.",
+  "Repository access: choose Only select repositories, then pick the repositories to review.",
+  "Repository permissions: Pull requests Read and Contents Read (Pull requests Write to post).",
+  "Select Generate token and copy it. If the owner is an organization that requires approval, the token reads only public repositories until an organization owner approves it.",
+  "An outside collaborator on an organization's repository cannot choose that organization: use Tokens (classic) > Generate new token (classic) with the repo scope instead, if the organization allows classic tokens.",
+  "A private repository the token cannot see answers 404, not 401: check the owner, the repositories, and the approval.",
+];
+const GITHUB_ENTERPRISE_STEPS: ReadonlyArray<string> = [
+  "Open <base URL>/settings/personal-access-tokens/new (Settings > Developer settings > Personal access tokens > Fine-grained tokens).",
+  "Enter a name and an expiration, choose the repository's owner (your own account or its organization) as the resource owner, and Only select repositories.",
+  "Grant Pull requests Read and Contents Read (Pull requests Write to post), then select Generate token and copy it.",
+  "A server without fine-grained tokens, or an outside collaborator on an organization's repository: use Tokens (classic) > Generate new token (classic) with the repo scope, if the organization allows it.",
+  "If the owner is an organization that requires approval, the token works only after an organization owner approves it. A private repository it cannot see answers 404.",
+];
+const gitlabSteps = (origin: string): ReadonlyArray<string> => [
+  `Open ${origin}/-/user_settings/personal_access_tokens (your avatar > Edit profile > Access > Personal access tokens).`,
+  "Start a new token (where the page offers a choice, Generate token > Legacy token).",
+  "Enter a name and an expiration date (at most 365 days unless an administrator changed it).",
+  "Select the read_api scope (api to post), then select Generate token.",
+  "Copy the token now: it is shown once. A project or group access token with the same scope also works.",
+];
+const azureSteps = (portal: string, scope: string): ReadonlyArray<string> => [
+  `Sign in at ${portal}, open User settings (the icon beside your picture) > Personal access tokens.`,
+  "Select New Token.",
+  `Enter a name, choose ${scope}, and set an expiration date.`,
+  "Scopes: Custom defined, then Code: Read (to post, also the pull request threads scope).",
+  "Select Create and copy the token: it is shown once.",
+];
 
 const GITHUB_CREDENTIAL =
   "Fine-grained personal access token; a classic repo token where a server does not support fine-grained tokens";
@@ -49,6 +87,7 @@ const KINDS: Readonly<Record<ReviewHostKind, KindInfo>> = {
     credential: GITHUB_CREDENTIAL,
     read: GITHUB_READ,
     post: GITHUB_POST,
+    steps: GITHUB_STEPS,
   },
   github_enterprise: {
     label: "GitHub Enterprise Server",
@@ -57,6 +96,7 @@ const KINDS: Readonly<Record<ReviewHostKind, KindInfo>> = {
     credential: GITHUB_CREDENTIAL,
     read: GITHUB_READ,
     post: GITHUB_POST,
+    steps: GITHUB_ENTERPRISE_STEPS,
   },
   gitlab: {
     label: "GitLab",
@@ -65,6 +105,7 @@ const KINDS: Readonly<Record<ReviewHostKind, KindInfo>> = {
     credential: GITLAB_CREDENTIAL,
     read: "read_api",
     post: "api",
+    steps: gitlabSteps("gitlab.com"),
   },
   gitlab_self_managed: {
     label: "GitLab (self-managed)",
@@ -73,6 +114,7 @@ const KINDS: Readonly<Record<ReviewHostKind, KindInfo>> = {
     credential: GITLAB_CREDENTIAL,
     read: "read_api",
     post: "api",
+    steps: gitlabSteps("<base URL>"),
   },
   azure_devops: {
     label: "Azure DevOps Services",
@@ -81,6 +123,10 @@ const KINDS: Readonly<Record<ReviewHostKind, KindInfo>> = {
     credential: AZURE_CREDENTIAL,
     read: AZURE_READ,
     post: AZURE_POST,
+    steps: azureSteps(
+      "dev.azure.com/<organization>",
+      "this one organization (not All accessible organizations)",
+    ),
   },
   azure_devops_server: {
     label: "Azure DevOps Server",
@@ -89,6 +135,10 @@ const KINDS: Readonly<Record<ReviewHostKind, KindInfo>> = {
     credential: AZURE_CREDENTIAL,
     read: AZURE_READ,
     post: AZURE_POST,
+    steps: [
+      ...azureSteps("<base URL>", "the collection"),
+      "The server's IIS Basic authentication must stay disabled, or the token is refused.",
+    ],
   },
   bitbucket_cloud: {
     label: "Bitbucket Cloud",
@@ -98,6 +148,13 @@ const KINDS: Readonly<Record<ReviewHostKind, KindInfo>> = {
       "API token with scopes; Atlassian announced that app passwords would be permanently disabled on 2026-06-09",
     read: "read:pullrequest:bitbucket, read:repository:bitbucket",
     post: "write:pullrequest:bitbucket (unconfirmed)",
+    steps: [
+      "Open id.atlassian.com/manage-profile/security/api-tokens (Atlassian account > Security > Create and manage API tokens).",
+      "Select Create API token with scopes, enter a name and an expiry date, then select Next.",
+      "Choose Bitbucket as the app, then select Next.",
+      "Select read:pullrequest:bitbucket and read:repository:bitbucket (write:pullrequest:bitbucket to post), then Create token.",
+      "Copy the token now: it is shown once. An app password is not accepted.",
+    ],
   },
   bitbucket_data_center: {
     label: "Bitbucket Data Center",
@@ -106,6 +163,13 @@ const KINDS: Readonly<Record<ReviewHostKind, KindInfo>> = {
     credential: "HTTP access token",
     read: "Repository read",
     post: "Repository read",
+    steps: [
+      "In Bitbucket, open your profile picture > Manage account > HTTP access tokens.",
+      "Select Create token and enter a name.",
+      "Permissions: Repository read. Set an expiry if you want one: it cannot be changed later.",
+      "Select Create and copy the token: it is shown once.",
+      "A project or repository administrator can instead create one under Project or Repository settings > HTTP access tokens.",
+    ],
   },
 };
 
@@ -171,6 +235,21 @@ function scopesInfo(kind: ReviewHostKind): HTMLElement {
   );
 }
 
+/** The steps that create a token on a kind's host, as plain text: nothing here is a link. */
+function tokenSteps(kind: ReviewHostKind): HTMLElement {
+  const list = el("ol", {});
+  for (const step of kindInfo(kind).steps) {
+    list.append(el("li", { text: step }));
+  }
+  return el(
+    "div",
+    { class: "field token-steps" },
+    el("p", { text: `How to create a ${kindInfo(kind).label} token` }),
+    list,
+    el("p", { class: "muted", text: TOKEN_STEPS_NOTE }),
+  );
+}
+
 /** The add form, shown after the header button opens it. The token is never kept in view state. */
 function addForm({ view, submit, actions, rerender }: SectionContext): HTMLElement {
   const draft = view.reviewHostDraft;
@@ -213,6 +292,7 @@ function addForm({ view, submit, actions, rerender }: SectionContext): HTMLEleme
   const baseUrlField = labelled("Base URL", "new-review-host-base-url", baseUrl);
   const organizationField = labelled("Organization", "new-review-host-organization", organization);
   const scopes = el("div", { class: "field" });
+  const steps = el("div", {});
   // Shows the fields the chosen kind takes. They are hidden, not rebuilt, so what was typed stays.
   const arrange = (): void => {
     const chosen = kind.value as ReviewHostKind;
@@ -222,6 +302,7 @@ function addForm({ view, submit, actions, rerender }: SectionContext): HTMLEleme
     baseUrl.placeholder = info.takes === "base_url" ? info.example : "";
     organization.placeholder = info.takes === "organization" ? info.example : "";
     replaceChildren(scopes, scopesInfo(chosen));
+    replaceChildren(steps, tokenSteps(chosen));
   };
   const remember = (): void => {
     view.reviewHostDraft = {
@@ -271,6 +352,7 @@ function addForm({ view, submit, actions, rerender }: SectionContext): HTMLEleme
       "div",
       { class: "form" },
       labelled("Kind", "new-review-host-kind", kind),
+      steps,
       labelled("Name", "new-review-host-name", name),
       baseUrlField,
       organizationField,
@@ -308,6 +390,7 @@ function setTokenDisclosure(
       class: "muted",
       text: "Replaces the stored token. It is sent once, then cleared, and is never shown again. It goes only to this host’s REST address.",
     }),
+    tokenSteps(host.kind),
     el("div", { class: "form" }, token.field, el("div", { class: "row-actions" }, save)),
   );
 }

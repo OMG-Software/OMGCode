@@ -525,6 +525,32 @@ fn a_path_over_the_recorded_limit_is_refused_before_the_host_or_the_ledger_is_to
 }
 
 #[test]
+fn a_404_tells_the_model_the_token_may_not_see_the_repository() {
+    let mut fixture = fixture(Vec::new());
+    let client = fixture.host.client(ReviewHostKind::GitHub);
+    let manifest = manifest();
+    let cancel = CancelToken::new();
+    let ledger = ledger_path(&fixture.root, fixture.id);
+    let refusal = fetch_on_demand(
+        OnDemand {
+            folder: &mut fixture.folder,
+            manifest: &manifest,
+            client: &client,
+            ledger_path: &ledger,
+            cancel: &cancel,
+        },
+        "big.bin",
+    )
+    .expect_err("the host answers 404");
+    assert_eq!(refusal.code, "review_host_not_found");
+    assert!(
+        refusal.text.contains("token cannot see the repository"),
+        "{}",
+        refusal.text
+    );
+}
+
+#[test]
 fn the_call_and_byte_budgets_stop_fetches_and_failed_calls_count() {
     let mut fixture = fixture(Vec::new());
     let ledger = ledger_path(&fixture.root, fixture.id);

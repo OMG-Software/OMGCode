@@ -1430,7 +1430,13 @@ fn a_start_for_an_address_no_host_recognises_fails_with_a_fixed_text() {
     assert_eq!(view.state, ReviewOperationState::Failed);
     let error = view.error.expect("an error");
     assert_eq!(error.code, "review_address_unrecognised");
-    assert_eq!(error.message, UrlRefusal::Unrecognised.reason());
+    // Core's fixed text says nothing was sent and where a host is added (ADR-0146).
+    assert!(
+        error.message.contains("nothing was sent")
+            && error.message.contains("Settings > Reviews > Review hosts"),
+        "{}",
+        error.message
+    );
     for text in [&error.code, &error.message] {
         assert!(!text.contains("example.invalid") && !text.contains("secret-value"));
     }
@@ -1837,7 +1843,12 @@ fn a_failed_start_reports_core_s_fixed_code_and_text_only() {
         (
             StartError::Status(404),
             "review_host_not_found",
-            "the review host answered with status 404",
+            "the review host answered 404: the pull request does not exist, or the token cannot see its repository (a private repository the token has no access to answers 404)",
+        ),
+        (
+            StartError::Status(502),
+            "review_host_server_error",
+            "the review host answered with status 502",
         ),
         (
             StartError::Malformed,

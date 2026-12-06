@@ -193,15 +193,22 @@ pub fn fetch_review(
                     continue;
                 }
                 failures += 1;
-                if matches!(
-                    record.code.as_deref(),
-                    Some("review_host_unauthorized" | "review_host_rate_limited")
-                ) || failures >= MAX_CONSECUTIVE_FAILURES
-                {
-                    return Err(ReviewError::Refused(
-                        "review_host_failing",
-                        "the host keeps refusing or failing requests",
-                    ));
+                // The code stays `review_host_failing`; the text keeps the cause,
+                // so a refused token is not reported as a failing host.
+                let stop = match record.code.as_deref() {
+                    Some("review_host_unauthorized") => Some(
+                        "the review host refused the token while the files were fetched (status 401); set a new token for the host in Settings > Reviews > Review hosts",
+                    ),
+                    Some("review_host_rate_limited") => Some(
+                        "the review host's rate limit stopped the file fetch; start the review again later",
+                    ),
+                    _ if failures >= MAX_CONSECUTIVE_FAILURES => Some(
+                        "ten file requests in a row failed; the host keeps refusing or failing requests",
+                    ),
+                    _ => None,
+                };
+                if let Some(text) = stop {
+                    return Err(ReviewError::Refused("review_host_failing", text));
                 }
             } else {
                 failures = 0;
