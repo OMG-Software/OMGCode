@@ -82,7 +82,8 @@ runs without the operator seeing it.
    can place an alias, extension setting, or Unix-socket redirect there. On
    Windows the workspace's container must not be able to change the resolved
    `gh` or any folder above it, by any write, add, delete, attribute, or
-   security right of its own or of all application packages, so a `gh`
+   security right of its own or of all application packages, counting allow
+   entries and not deny entries, which an earlier allow can override, so a `gh`
    beneath the container's own profile folder is refused. It
    also refuses a profile whose `PATH` holds `git`, which would let `gh`
    choose a host from a repository's remotes.

@@ -303,10 +303,14 @@ pub(crate) fn granted_access(path: &Path, sid: &Sid) -> io::Result<Option<Contai
 }
 
 /// Whether the container may change the object at `path` through any allow
-/// entry for its SID or for all application packages, less deny entries.
+/// entry for its SID or for all application packages. Deny entries are not
+/// counted: Windows grants a right from an allow entry that comes before a
+/// deny for it, as an explicit entry comes before an inherited one, so only
+/// ignoring them is never too permissive.
 pub(crate) fn may_change(path: &Path, sid: &Sid) -> io::Result<bool> {
     let object = open_object(path)?;
-    Ok(allowed_mask(&object, &[sid, &all_packages_sid()?])? & CHANGE_MASK != 0)
+    let (allowed, _) = entry_masks(&object, &[sid, &all_packages_sid()?])?;
+    Ok(allowed & CHANGE_MASK != 0)
 }
 
 /// Whether the directory at `path` can be opened with the access a grant
@@ -415,6 +419,13 @@ fn explicit_entries(object: &File, sid: &Sid) -> io::Result<Vec<Explicit>> {
 /// Rights allowed to any of `sids` on this object, less rights denied to them.
 /// Inherit-only entries do not apply to the object itself.
 fn allowed_mask(object: &File, sids: &[&Sid]) -> io::Result<u32> {
+    let (allowed, denied) = entry_masks(object, sids)?;
+    Ok(allowed & !denied)
+}
+
+/// The union of the effective allow masks and of the deny masks for `sids`
+/// in the object's DACL, ignoring inherit-only entries.
+fn entry_masks(object: &File, sids: &[&Sid]) -> io::Result<(u32, u32)> {
     let security = ObjectSecurity::read(object)?;
     let mut allowed = 0u32;
     let mut denied = 0u32;
@@ -433,7 +444,7 @@ fn allowed_mask(object: &File, sids: &[&Sid]) -> io::Result<u32> {
             _ => {}
         }
     }
-    Ok(allowed & !denied)
+    Ok((allowed, denied))
 }
 
 /// A DACL allocated by `SetEntriesInAclW`; freed once on drop.

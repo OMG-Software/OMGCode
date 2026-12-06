@@ -136,6 +136,53 @@ fn any_change_right_counts_and_read_execute_does_not() {
     );
 }
 
+/// An explicit allow comes before an inherited deny for the same right, so
+/// Windows grants the right; the change check counts the allow and ignores
+/// the deny, which the subtracting mask would not.
+#[test]
+fn an_explicit_allow_before_an_inherited_deny_counts_as_a_change_right() {
+    let root = tempfile::tempdir().expect("root");
+    let parent = root.path().join("tools");
+    let child = parent.join("gh");
+    fs::create_dir_all(&child).expect("folders");
+    let name = unique_name();
+    let sid = derive_sid(&name).expect("sid");
+    grant(
+        &parent,
+        identity(&parent),
+        &name,
+        ContainerAccess::ReadExecute,
+    )
+    .expect("creates the profile");
+    let directory = open_granted_directory(&parent, identity(&parent)).expect("parent");
+    set_entry(
+        &directory,
+        &sid,
+        windows_sys::Win32::Security::Authorization::DENY_ACCESS,
+        FILE_WRITE_DATA,
+    )
+    .expect("inherited deny");
+    drop(directory);
+    let directory = open_granted_directory(&child, identity(&child)).expect("child");
+    set_entry(
+        &directory,
+        &sid,
+        SET_ACCESS,
+        READ_EXECUTE_MASK | FILE_WRITE_DATA,
+    )
+    .expect("explicit allow");
+    drop(directory);
+    let object = open_object(&child).expect("child");
+    let (allowed, denied) = entry_masks(&object, &[&sid]).expect("masks");
+    assert_ne!(allowed & FILE_WRITE_DATA, 0, "the explicit allow is read");
+    assert_ne!(denied & FILE_WRITE_DATA, 0, "the deny is inherited");
+    assert_eq!(
+        allowed_mask(&object, &[&sid]).expect("mask") & FILE_WRITE_DATA,
+        0
+    );
+    assert!(may_change(&child, &sid).expect("change check"));
+}
+
 #[test]
 fn grants_propagate_to_children_and_revocation_removes_them() {
     let root = tempfile::tempdir().expect("root");

@@ -951,7 +951,8 @@ may write, that folder holds no `config.yml`, `hosts.yml`, or `state.yml`, on
 Windows the workspace's container may change neither the resolved `gh` nor
 any folder above it (write, append, add or delete an entry, or change its
 attributes or security, through its own or the all-application-packages
-entries, as beneath its own profile folder), and no `PATH` entry of the profile holds `git`, which would let `gh` choose a host
+allow entries, with deny entries not counted, as beneath its own profile
+folder), and no `PATH` entry of the profile holds `git`, which would let `gh` choose a host
 from a repository's remotes. It reads the token through the review host's
 credential binding and adds `GH_TOKEN`, `GH_HOST=github.com`, `GH_CONFIG_DIR`
 set to the folder that holds `gh`, `GH_PROMPT_DISABLED`,
