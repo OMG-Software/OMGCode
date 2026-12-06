@@ -35,6 +35,11 @@ use crate::session::{ReviewStarted, SessionError, SessionJournal};
 use crate::skills::SkillName;
 use crate::turn::CancelToken;
 
+/// The refusal when no review host is recorded at all: nothing was sent.
+pub(crate) const NO_HOST_TEXT: &str = "no review host is recorded, so nothing was sent; add the code host and a token for it in Settings > Reviews > Review hosts, then start the review again";
+/// The refusal when hosts are recorded but none owns the address.
+pub(crate) const UNMATCHED_TEXT: &str = "the address is not a pull request address of a recorded review host, so nothing was sent; check the address, or add its host in Settings > Reviews > Review hosts";
+
 /// How old an unrecorded review folder must be before a start deletes it.
 const ORPHAN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// The most entries of the reviews folder one sweep looks at.
@@ -152,15 +157,20 @@ fn plan(request: &StartRequest<'_>, make_client: MakeClient<'_>) -> Result<Plan,
             endpoint: status.endpoint(),
         })
         .collect();
-    let parsed = parse_pull_request_url(request.address, &hosts).map_err(|refusal| {
-        ReviewError::Refused(
-            match refusal {
-                super::url::UrlRefusal::Unrecognised => "review_address_unrecognised",
-                super::url::UrlRefusal::Ambiguous => "review_address_ambiguous",
-            },
-            refusal.reason(),
-        )
-    })?;
+    let parsed =
+        parse_pull_request_url(request.address, &hosts).map_err(|refusal| match refusal {
+            // Nothing has been sent, so the text says what to record, not what a
+            // host answered.
+            super::url::UrlRefusal::Unrecognised if hosts.is_empty() => {
+                ReviewError::Refused("review_address_unrecognised", NO_HOST_TEXT)
+            }
+            super::url::UrlRefusal::Unrecognised => {
+                ReviewError::Refused("review_address_unrecognised", UNMATCHED_TEXT)
+            }
+            super::url::UrlRefusal::Ambiguous => {
+                ReviewError::Refused("review_address_ambiguous", refusal.reason())
+            }
+        })?;
     let status = store
         .review_hosts()
         .iter()

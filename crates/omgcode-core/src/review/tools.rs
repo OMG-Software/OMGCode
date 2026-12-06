@@ -587,6 +587,20 @@ fn refuse_for(error: ReviewError) -> ToolRefusal {
             "the host's rate limit was reached; try again later",
         ),
         ReviewError::Refused(code, text) => refuse(code, text),
+        // The model is told what an access status means, so it can tell the
+        // operator that the token, not the file, is the problem.
+        ReviewError::Status(401) => refuse(
+            "review_host_unauthorized",
+            "the host refused the review host's token (status 401); the operator must set a new token for the host",
+        ),
+        ReviewError::Status(403) => refuse(
+            "review_host_forbidden",
+            "the host refused access to the file (status 403); the token may lack a scope the review needs",
+        ),
+        ReviewError::Status(404) => refuse(
+            "review_host_not_found",
+            "the host answered 404: the file is not at that commit, or the token cannot see the repository",
+        ),
         other => refuse(other.code(), "the host did not return the file"),
     }
 }

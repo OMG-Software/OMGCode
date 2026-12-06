@@ -7,8 +7,10 @@ import { HOSTILE } from "../src/mock/fixtures";
 import { type SettingsApp, startSettings } from "../src/settings/app";
 import {
   ADD_REVIEW_HOST_LABEL,
+  kindInfo,
   REVIEW_HOST_KINDS,
   SCOPES_NOTE,
+  TOKEN_STEPS_NOTE,
   UNREADABLE_NOTE,
 } from "../src/settings/review_hosts_section";
 import {
@@ -400,6 +402,42 @@ describe("adding a review host", () => {
     expect(form()).toContain("read:pullrequest:bitbucket");
     choose(kindSelect(), "bitbucket_data_center");
     expect(form()).toContain("HTTP access token");
+  });
+
+  it("shows how to create a token on the chosen kind's host, and changes with the kind (ADR-0146)", async () => {
+    await start(() => overview([]));
+    openForm();
+    const steps = (): HTMLElement => {
+      const found = root.querySelector("section.block .form .token-steps");
+      if (!(found instanceof HTMLElement)) {
+        throw new Error("No token steps");
+      }
+      return found;
+    };
+    // GitHub is the first kind, so its steps show before any choice.
+    expect(steps().textContent).toContain("How to create a GitHub token");
+    // The owner may be the operator's own account or an organization.
+    expect(steps().textContent).toContain("your own account for a personal repository");
+    expect(steps().textContent).toContain("the organization for an organization's repository");
+    expect(steps().textContent).toContain("If the owner is an organization that requires approval");
+    // An outside collaborator cannot use a fine-grained token for the organization's repository.
+    expect(steps().textContent).toContain("An outside collaborator");
+    expect(steps().textContent).toContain("Generate new token (classic) with the repo scope");
+    expect(steps().textContent).toContain("answers 404, not 401");
+    expect(steps().textContent).toContain(TOKEN_STEPS_NOTE);
+    // Every step is plain text: nothing in the list is a link.
+    expect(steps().querySelector("a")).toBeNull();
+    for (const kind of REVIEW_HOST_KINDS) {
+      choose(kindSelect(), kind);
+      expect(steps().querySelectorAll("li").length).toBe(kindInfo(kind).steps.length);
+      expect(kindInfo(kind).steps.length).toBeGreaterThanOrEqual(4);
+      expect(steps().textContent).toContain(`How to create a ${kindInfo(kind).label} token`);
+    }
+    choose(kindSelect(), "gitlab");
+    expect(steps().textContent).toContain("gitlab.com/-/user_settings/personal_access_tokens");
+    expect(steps().textContent).toContain("read_api");
+    choose(kindSelect(), "azure_devops");
+    expect(steps().textContent).toContain("not All accessible organizations");
   });
 });
 

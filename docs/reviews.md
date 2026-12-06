@@ -707,7 +707,15 @@ two pages. Increment 2 added the group with **Review skills**, and increment 3
 
 - **Review hosts**: **Add host…** in the page header and one card per host with
   its name, kind, REST origin, organization, whether its token is readable, the
-  recommended scopes behind the information button, and **Remove…**.
+  recommended scopes behind the information button, and **Remove…**. The
+  add form shows numbered steps for creating a token on the chosen kind's
+  host under the **Kind** select and changes them with the kind, and each
+  host's **Set token…** shows its kind's steps (ADR-0146). The steps are
+  plain text with no link and follow each host's documentation as read on
+  2026-12-05. The menu path is from that documentation. The GitLab address
+  pattern is documented; the GitHub and Bitbucket Cloud addresses were not on
+  the pages read and are unverified, and Azure DevOps and Bitbucket Data
+  Center get the menu path only.
 - **Review skills**: **Import review skill…** in the page header, which opens a
   native folder dialog and imports with the `review` purpose, disabled. Each
   skill has the application enablement select, confirmed natively before it
@@ -815,7 +823,19 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
   a 502 to 504 are retried at most five times. A wait over 60 seconds ends the
   fetch with `review_host_rate_limited`. Each attempt counts against the 6,000
   requests. A 401, a rate limit, or ten failed versions in a row end the fetch
-  with `review_host_failing`.
+  with `review_host_failing`, whose text names which of the three it was
+  ([ADR-0146](adr/0146-say-why-a-review-could-not-reach-its-pull-request-and-show-how-to-create-a-token.md)).
+- **Failure text.** The start dialog shows core's text and code. The text
+  says what an access status usually means, because GitHub, GitLab, and
+  Bitbucket answer a private repository the token cannot see with 404, not
+  401: a 401 says the token was refused and should be replaced, a 403 that the
+  token lacks a scope or the organization has not approved or authorized it,
+  and a 404 that the pull request does not exist or the token cannot see its
+  repository. An address that no recorded host owns says that nothing was
+  sent and names **Settings > Reviews > Review hosts**, with its own text when
+  no host is recorded at all. `review_fetch_file` gives the model the same
+  meaning for 401, 403, and 404. The codes are unchanged, and no text holds
+  the host's words, the address, or the token (ADR-0146).
 - **On-demand fetch budget.** `review_fetch_file` is limited to 500 calls and
   64 MiB for a review, counted in `reviews-v1/<id>.ledger`. A damaged ledger
   refuses the call instead of resetting the count. A path over 256 bytes is

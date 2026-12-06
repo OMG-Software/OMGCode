@@ -351,9 +351,37 @@ fn an_address_no_recorded_host_matches_is_refused() {
     ] {
         let error = start(&fixture, address, &CancelToken::new(), |_| Ok(())).expect_err("refused");
         assert_eq!(error.code(), "review_address_unrecognised", "{address}");
+        let text = error.to_string();
+        assert!(text.contains("nothing was sent"), "{text}");
+        assert!(text.contains("Review hosts"), "{text}");
     }
     assert!(entries(&root(&fixture)).is_empty());
     assert!(fixture.host.targets().is_empty());
+}
+
+#[test]
+fn with_no_recorded_host_the_refusal_says_to_add_one() {
+    let fixture = github_fixture();
+    let mut store = ControlStore::open(&fixture.data).expect("control store");
+    let revision = store.revision();
+    // The removal's report is not needed: only the missing record matters here.
+    let _removal = store
+        .unbind_review_host("work", revision)
+        .expect("removal recorded")
+        .finish(&fixture.credentials);
+    drop(store);
+    let error = start(
+        &fixture,
+        "https://github.com/o/r/pull/7",
+        &CancelToken::new(),
+        |_| Ok(()),
+    )
+    .expect_err("refused");
+    assert_eq!(error.code(), "review_address_unrecognised");
+    let text = error.to_string();
+    assert!(text.starts_with("no review host is recorded"), "{text}");
+    assert!(text.contains("add the code host and a token"), "{text}");
+    assert!(fixture.host.targets().is_empty(), "nothing was sent");
 }
 
 #[test]
