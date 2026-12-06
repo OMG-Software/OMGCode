@@ -134,6 +134,8 @@ fn another_token_host_is_refused() {
         &["pr", "list", "-R=intranet/owner/repo"],
         // A text flag's value is skipped, but the operand after it is not.
         &["repo", "view", "--branch", "main", "intranet/owner/repo"],
+        // Text flag values are skipped only where the flag list was checked.
+        &["pr", "create", "--title", "example.com/owner/repo"],
         // A flag that takes no value leaves the next argument an operand.
         &["repo", "delete", "--yes", "evil/owner/repo"],
         // A `.` path is spared only the look-alike host check: outside a
@@ -154,6 +156,15 @@ fn another_token_host_is_refused() {
         // A text flag's value with slashes is not a repository operand.
         &["repo", "edit", "owner/repo", "--description", "a/b/c"],
         &["repo", "create", "name", "--homepage", "docs/v1/index"],
+        // Nor is it a host-qualified repository, in either form.
+        &[
+            "repo",
+            "create",
+            "owner/repo",
+            "--description",
+            "example.com/owner/repo",
+        ],
+        &["repo", "edit", "--description=example.com/owner/repo"],
         &["api", "repos/owner/repo/contents/a.txt"],
         &["pr", "create", "--body-file", "./notes/pr/body.md"],
         &[

@@ -922,7 +922,8 @@ Under the lock that admits the call, before any approval is requested:
   first segment there as the host, `intranet/owner/repo` included. Any
   other argument or flag value after `=` with three or more `/` segments
   whose first is a host name with a dot or a port, or `localhost`, is
-  refused too, unless it starts with `.`. The value of `--body-file`,
+  refused too, unless it starts with `.` or is the value of such a text flag
+  in those commands. The value of `--body-file`,
   `--notes-file`, `--input`, or `-F`, which `gh` reads as a local file or
   field, is not a host: it skips that check and the `ghe.com` and
   `github.localhost` name checks, but a URL is refused in it. Every other
@@ -951,7 +952,8 @@ may write, that folder holds no `config.yml`, `hosts.yml`, or `state.yml`, on
 Windows the workspace's container may change neither the resolved `gh` nor
 any folder above it (write, append, add or delete an entry, or change its
 attributes or security, through its own or the all-application-packages
-allow entries, with deny entries not counted, as beneath its own profile
+allow entries, with deny entries not counted and an entry of another type,
+such as a conditional allow, counted as a change, as beneath its own profile
 folder), and no `PATH` entry of the profile holds `git`, which would let `gh` choose a host
 from a repository's remotes. It reads the token through the review host's
 credential binding and adds `GH_TOKEN`, `GH_HOST=github.com`, `GH_CONFIG_DIR`

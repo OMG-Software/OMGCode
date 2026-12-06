@@ -48,7 +48,8 @@ runs without the operator seeing it.
    checked by
    `gh`'s own grammar, where any first of three segments is the host
    (`intranet/owner/repo` too); any other argument is refused when it looks
-   like `example.com/owner/repo`, unless it starts with `.`. The value of
+   like `example.com/owner/repo`, unless it starts with `.` or is the value
+   of such a text flag in those commands. The value of
    `--body-file`, `--notes-file`, `--input`, or `-F`, which `gh` reads as a
    local file or field, is not a host: it skips that check and the `ghe.com`
    and `github.localhost` name checks, but a URL is refused in it. Every other
@@ -83,7 +84,8 @@ runs without the operator seeing it.
    Windows the workspace's container must not be able to change the resolved
    `gh` or any folder above it, by any write, add, delete, attribute, or
    security right of its own or of all application packages, counting allow
-   entries and not deny entries, which an earlier allow can override, so a `gh`
+   entries and not deny entries, which an earlier allow can override, and
+   counting an entry of another type, such as a conditional allow, so a `gh`
    beneath the container's own profile folder is refused. It
    also refuses a profile whose `PATH` holds `git`, which would let `gh`
    choose a host from a repository's remotes.

@@ -151,10 +151,10 @@ pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'sta
     for (index, argument) in text.iter().enumerate() {
         let lower = argument.to_ascii_lowercase();
         let previous = index.checked_sub(1).and_then(|before| text.get(before));
-        // The value of a flag that takes text is not a repository operand.
-        let positional = repository_positionals
-            && index >= 2
-            && !previous.is_some_and(|flag| TEXT_VALUE_FLAGS.contains(flag));
+        // The value of a flag that takes text is neither a repository
+        // operand nor a host-qualified repository.
+        let text_value = repository_positionals && is_text_value(previous.copied(), argument);
+        let positional = repository_positionals && index >= 2 && !text_value;
         let operand = repository_operand(previous.copied(), argument, positional);
         // A file flag's value is read from disk, so the host-name checks do
         // not apply to it; a URL and a repository operand are still refused.
@@ -163,7 +163,7 @@ pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'sta
             || (!file_value && OTHER_TOKEN_HOSTS.iter().any(|host| lower.contains(host)))
             || flag_named(argument, "--hostname")
             || operand.is_some_and(names_another_repository_host)
-            || (!file_value && names_another_host(argument))
+            || (!file_value && !text_value && names_another_host(argument))
         {
             return Some(OTHER_HOST);
         }
@@ -218,6 +218,17 @@ fn repository_operand<'a>(
     }
     (positional && !argument.starts_with('-') && !argument.contains(char::is_whitespace))
         .then_some(argument)
+}
+
+/// Whether `argument` is the value of a [`TEXT_VALUE_FLAGS`] flag: the
+/// argument after one, or one joined to it with `=`.
+fn is_text_value(previous: Option<&str>, argument: &str) -> bool {
+    previous.is_some_and(|flag| TEXT_VALUE_FLAGS.contains(&flag))
+        || TEXT_VALUE_FLAGS.iter().any(|flag| {
+            argument
+                .strip_prefix(flag)
+                .is_some_and(|rest| rest.starts_with('='))
+        })
 }
 
 /// Whether `argument` is the value of a flag that names a local file, which

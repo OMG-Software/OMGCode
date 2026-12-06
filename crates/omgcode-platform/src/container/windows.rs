@@ -306,11 +306,13 @@ pub(crate) fn granted_access(path: &Path, sid: &Sid) -> io::Result<Option<Contai
 /// entry for its SID or for all application packages. Deny entries are not
 /// counted: Windows grants a right from an allow entry that comes before a
 /// deny for it, as an explicit entry comes before an inherited one, so only
-/// ignoring them is never too permissive.
+/// ignoring them is never too permissive. An entry of any other type, such as
+/// a conditional or object allow, whose trustee and rights are not read here,
+/// counts as a change right, as the private-store check refuses one.
 pub(crate) fn may_change(path: &Path, sid: &Sid) -> io::Result<bool> {
     let object = open_object(path)?;
-    let (allowed, _) = entry_masks(&object, &[sid, &all_packages_sid()?])?;
-    Ok(allowed & CHANGE_MASK != 0)
+    let masks = entry_masks(&object, &[sid, &all_packages_sid()?])?;
+    Ok(masks.other || masks.allowed & CHANGE_MASK != 0)
 }
 
 /// Whether the directory at `path` can be opened with the access a grant
@@ -419,16 +421,28 @@ fn explicit_entries(object: &File, sid: &Sid) -> io::Result<Vec<Explicit>> {
 /// Rights allowed to any of `sids` on this object, less rights denied to them.
 /// Inherit-only entries do not apply to the object itself.
 fn allowed_mask(object: &File, sids: &[&Sid]) -> io::Result<u32> {
-    let (allowed, denied) = entry_masks(object, sids)?;
-    Ok(allowed & !denied)
+    let masks = entry_masks(object, sids)?;
+    Ok(masks.allowed & !masks.denied)
 }
 
-/// The union of the effective allow masks and of the deny masks for `sids`
-/// in the object's DACL, ignoring inherit-only entries.
-fn entry_masks(object: &File, sids: &[&Sid]) -> io::Result<(u32, u32)> {
+/// What the entries of an object's DACL that apply to it give some SIDs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EntryMasks {
+    /// The union of the allow masks for the SIDs.
+    allowed: u32,
+    /// The union of the deny masks for the SIDs.
+    denied: u32,
+    /// Whether an entry of another type applies, whatever its trustee.
+    other: bool,
+}
+
+/// The allow and deny masks for `sids` in the object's DACL, and whether an
+/// entry of another type applies, ignoring inherit-only entries.
+fn entry_masks(object: &File, sids: &[&Sid]) -> io::Result<EntryMasks> {
     let security = ObjectSecurity::read(object)?;
     let mut allowed = 0u32;
     let mut denied = 0u32;
+    let mut other = false;
     for ace in security.aces_within(MAX_GRANT_ACES)? {
         match ace {
             Ace::Allowed { flags, mask, sid }
@@ -441,10 +455,15 @@ fn entry_masks(object: &File, sids: &[&Sid]) -> io::Result<(u32, u32)> {
             {
                 denied |= mask;
             }
+            Ace::Other { flags } if flags & INHERIT_ONLY_ACE == 0 => other = true,
             _ => {}
         }
     }
-    Ok((allowed, denied))
+    Ok(EntryMasks {
+        allowed,
+        denied,
+        other,
+    })
 }
 
 /// A DACL allocated by `SetEntriesInAclW`; freed once on drop.

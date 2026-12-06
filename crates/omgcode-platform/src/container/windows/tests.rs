@@ -173,14 +173,58 @@ fn an_explicit_allow_before_an_inherited_deny_counts_as_a_change_right() {
     .expect("explicit allow");
     drop(directory);
     let object = open_object(&child).expect("child");
-    let (allowed, denied) = entry_masks(&object, &[&sid]).expect("masks");
-    assert_ne!(allowed & FILE_WRITE_DATA, 0, "the explicit allow is read");
-    assert_ne!(denied & FILE_WRITE_DATA, 0, "the deny is inherited");
+    let masks = entry_masks(&object, &[&sid]).expect("masks");
+    assert_ne!(
+        masks.allowed & FILE_WRITE_DATA,
+        0,
+        "the explicit allow is read"
+    );
+    assert_ne!(masks.denied & FILE_WRITE_DATA, 0, "the deny is inherited");
     assert_eq!(
         allowed_mask(&object, &[&sid]).expect("mask") & FILE_WRITE_DATA,
         0
     );
     assert!(may_change(&child, &sid).expect("change check"));
+}
+
+/// A conditional allow entry, whose trustee and rights are not read here,
+/// counts as a change right, so a folder that carries one is refused.
+#[test]
+fn a_conditional_allow_entry_counts_as_a_change_right() {
+    use crate::private_store::windows::{apply_security, read_security};
+    use windows_sys::Win32::Storage::FileSystem::WRITE_OWNER;
+
+    let root = tempfile::tempdir().expect("root");
+    let folder = root.path().join("gh");
+    fs::create_dir(&folder).expect("folder");
+    let name = unique_name();
+    let sid = derive_sid(&name).expect("sid");
+    grant(
+        &folder,
+        identity(&folder),
+        &name,
+        ContainerAccess::ReadExecute,
+    )
+    .expect("creates the profile");
+    assert!(!may_change(&folder, &sid).expect("read-execute"));
+    let handle = OpenOptions::new()
+        .access_mode(READ_CONTROL | WRITE_DAC | WRITE_OWNER)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(&folder)
+        .expect("security handle");
+    let current = read_security(&handle).expect("security");
+    let text = sid_string(&sid).expect("sid text");
+    apply_security(
+        &handle,
+        &format!("{current}(XA;;FW;;;{text};(@User.Title == \"x\"))"),
+    )
+    .expect("conditional allow");
+    drop(handle);
+    let object = open_object(&folder).expect("folder");
+    let masks = entry_masks(&object, &[&sid]).expect("masks");
+    assert!(masks.other, "the conditional entry is read as another type");
+    assert_eq!(masks.allowed & FILE_WRITE_DATA, 0);
+    assert!(may_change(&folder, &sid).expect("change check"));
 }
 
 #[test]
