@@ -95,6 +95,47 @@ fn the_first_grant_creates_a_profile_that_can_be_deleted() {
     assert!(!profile_exists(&name).expect("lookup"));
 }
 
+/// A read-execute grant does not let the container change a folder or its
+/// files; a read-write grant does, and so does one right alone, such as
+/// adding a subdirectory, which a full write grant check would miss.
+#[test]
+fn any_change_right_counts_and_read_execute_does_not() {
+    let root = tempfile::tempdir().expect("root");
+    let folder = root.path().join("tools");
+    fs::create_dir(&folder).expect("folder");
+    let file = folder.join("gh.exe");
+    fs::write(&file, b"program").expect("file");
+    let name = unique_name();
+    let sid = derive_sid(&name).expect("sid");
+    let expected = identity(&folder);
+    for path in [&folder, &file] {
+        assert!(!may_change(path, &sid).expect("ungranted"));
+    }
+    grant(&folder, expected, &name, ContainerAccess::ReadExecute).expect("read grant");
+    for path in [&folder, &file] {
+        assert!(!may_change(path, &sid).expect("read-execute"));
+    }
+    grant(&folder, expected, &name, ContainerAccess::ReadWrite).expect("write grant");
+    for path in [&folder, &file] {
+        assert!(may_change(path, &sid).expect("read-write"));
+    }
+    let directory = open_granted_directory(&folder, expected).expect("directory");
+    set_entry(
+        &directory,
+        &sid,
+        SET_ACCESS,
+        READ_EXECUTE_MASK | FILE_APPEND_DATA,
+    )
+    .expect("narrow entry");
+    drop(directory);
+    assert_eq!(access(&folder, &name), Some(ContainerAccess::ReadExecute));
+    assert!(may_change(&folder, &sid).expect("add a subdirectory"));
+    assert!(
+        crate::container::may_change(&folder, &name).expect("public check"),
+        "the public check reads the same entries"
+    );
+}
+
 #[test]
 fn grants_propagate_to_children_and_revocation_removes_them() {
     let root = tempfile::tempdir().expect("root");

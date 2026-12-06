@@ -916,7 +916,8 @@ Under the lock that admits the call, before any approval is requested:
   group that contains `e` (a text editor, which would inherit the token). A
   repository operand (the value of `--repo`, `-R`, `--source`, `--template`,
   or `--branch-repo`, and a white-space-free argument that is not a flag of
-  `repo`, `label clone`, or `issue transfer`) with three or more `/`
+  `repo`, `label clone`, or `issue transfer`, other than the value of a long
+  flag that takes text, such as `--description`) with three or more `/`
   segments must start with `github.com` in any case, because `gh` reads any
   first segment there as the host, `intranet/owner/repo` included. Any
   other argument or flag value after `=` with three or more `/` segments
@@ -946,8 +947,11 @@ still end it.
 Under its own settings lock the runner checks the binding, the program, and the
 arguments again, and refuses the run unless the resolved `gh` lies in a
 read-only profile root outside the workspace and every granted folder the run
-may write, that folder holds no `config.yml`, `hosts.yml`, or `state.yml`, and
-no `PATH` entry of the profile holds `git`, which would let `gh` choose a host
+may write, that folder holds no `config.yml`, `hosts.yml`, or `state.yml`, on
+Windows the workspace's container may change neither the resolved `gh` nor
+any folder above it (write, append, add or delete an entry, or change its
+attributes or security, through its own or the all-application-packages
+entries, as beneath its own profile folder), and no `PATH` entry of the profile holds `git`, which would let `gh` choose a host
 from a repository's remotes. It reads the token through the review host's
 credential binding and adds `GH_TOKEN`, `GH_HOST=github.com`, `GH_CONFIG_DIR`
 set to the folder that holds `gh`, `GH_PROMPT_DISABLED`,
@@ -968,13 +972,18 @@ withdraws.
 
 The argument rules do not limit which file a file argument names, so
 `--body-file`, `--input`, or `-F @path` can upload any file the run can read.
-The sandbox keeps the token out of those files. On Linux, Landlock grants
-reads only under the profile roots, the workspace, the run's scratch folder,
+Such a file can be anything the run may read, which is everything the
+[Linux](#linux-confinement) or [Windows](#windows-confinement) confinement
+exposes: on Linux the profile roots, the workspace, every granted folder with
+`execute` (ADR-0118), the workspace's package cache, the run's scratch folder,
 the listed resolver and certificate files under `/etc`, and `/dev/null`,
-`/dev/zero`, `/dev/random`, and `/dev/urandom`: no `/proc`, so
-`/proc/self/environ` is refused, directly or through a link the run makes,
-and a confinement test checks both. On Windows no file exposes a process's
-environment.
+`/dev/zero`, `/dev/random`, and `/dev/urandom`; on Windows whatever the
+container's grants and the entries for all application packages allow.
+
+The sandbox keeps the token itself out of those files. On Linux, Landlock
+grants no `/proc`, so `/proc/self/environ` is refused, directly or through a
+link the run makes, and a confinement test checks both. On Windows no file
+exposes a process's environment.
 
 `gh` can do with the token what the token's own scopes allow. The token the
 review host steps recommend reads pull requests and contents only, so a

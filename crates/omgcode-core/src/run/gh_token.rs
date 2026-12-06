@@ -90,6 +90,9 @@ const OPENS_EDITOR: &str = "the --editor and -e flags open a text editor, which 
 const NOT_BOUND: &str = "the workspace no longer binds this profile to that GitHub review host";
 const OUTSIDE_ROOTS: &str = "the profile's gh must lie in a read-only profile root, outside the workspace and every \
      writable granted folder";
+#[cfg(windows)]
+const CONTAINER_MAY_CHANGE: &str = "the workspace's container may change the profile's gh or a \
+     folder above it, so a GitHub token run cannot trust it";
 const HOLDS_CONFIG: &str = "the folder that holds the profile's gh contains a gh configuration \
      file, so a GitHub token run cannot use it as an empty configuration";
 const HOLDS_GIT: &str = "the profile's PATH holds git, which would let gh choose a host from a \
@@ -148,11 +151,11 @@ pub(crate) fn argument_refusal<S: AsRef<OsStr>>(arguments: &[S]) -> Option<&'sta
     for (index, argument) in text.iter().enumerate() {
         let lower = argument.to_ascii_lowercase();
         let previous = index.checked_sub(1).and_then(|before| text.get(before));
-        let operand = repository_operand(
-            previous.copied(),
-            argument,
-            repository_positionals && index >= 2,
-        );
+        // The value of a flag that takes text is not a repository operand.
+        let positional = repository_positionals
+            && index >= 2
+            && !previous.is_some_and(|flag| TEXT_VALUE_FLAGS.contains(flag));
+        let operand = repository_operand(previous.copied(), argument, positional);
         // A file flag's value is read from disk, so the host-name checks do
         // not apply to it; a URL and a repository operand are still refused.
         let file_value = is_file_value(previous.copied(), argument);
@@ -202,7 +205,8 @@ fn repository_operand<'a>(
         && !value.is_empty()
         && !value.starts_with('-')
     {
-        return Some(value);
+        // pflag reads `-R=value` as `value`.
+        return Some(value.strip_prefix('=').unwrap_or(value));
     }
     for flag in REPOSITORY_FLAGS {
         if let Some(value) = argument
@@ -229,6 +233,30 @@ fn is_file_value(previous: Option<&str>, argument: &str) -> bool {
                     .is_some_and(|rest| rest.starts_with('='))
         })
 }
+
+/// Long flags of `repo`, `label clone`, and `issue transfer` subcommands that
+/// take a value in every subcommand that has them, so the next argument is
+/// that value. A flag missing here leaves its value checked as an operand,
+/// which can only refuse more.
+const TEXT_VALUE_FLAGS: [&str; 17] = [
+    "--add-topic",
+    "--branch",
+    "--default-branch",
+    "--description",
+    "--fork-name",
+    "--gitignore",
+    "--homepage",
+    "--json",
+    "--language",
+    "--license",
+    "--limit",
+    "--org",
+    "--remote-name",
+    "--remove-topic",
+    "--team",
+    "--title",
+    "--topic",
+];
 
 /// Flags whose value is a local file (or, for `api -F`, a field).
 const FILE_FLAGS: [&str; 4] = ["--body-file", "--notes-file", "--input", "-F"];
@@ -279,13 +307,15 @@ fn flag_named(argument: &str, name: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
 }
 
-/// Whether `argument` is a group of short flags that includes `flag`. A value
-/// attached to a short flag is counted too, which can refuse an argument that
-/// only looks like one; the long form avoids that.
+/// Whether `argument` is a group of short flags that includes `flag`. The
+/// scan stops at `R`, which takes the rest of the group as its repository,
+/// as pflag reads it. A value attached to any other short flag is counted
+/// too, which can refuse an argument that only looks like one; the long form
+/// avoids that.
 fn short_flags_include(argument: &str, flag: char) -> bool {
-    argument
-        .strip_prefix('-')
-        .is_some_and(|rest| !rest.starts_with('-') && rest.contains(flag))
+    argument.strip_prefix('-').is_some_and(|rest| {
+        !rest.starts_with('-') && rest.chars().take_while(|&c| c != 'R').any(|c| c == flag)
+    })
 }
 
 /// What a bound run adds to the runner's preparation.
@@ -428,6 +458,8 @@ fn config_folder(request: &GhTokenRequest<'_>) -> Result<PathBuf, RunError> {
     if !in_root || writable {
         return Err(RunError::Program(OUTSIDE_ROOTS));
     }
+    #[cfg(windows)]
+    container_cannot_change(request.workspace_id, &resolved)?;
     let folder = native_form(directory.live_path()?)?;
     if CONFIG_FILES
         .iter()
@@ -436,6 +468,25 @@ fn config_folder(request: &GhTokenRequest<'_>) -> Result<PathBuf, RunError> {
         return Err(RunError::Refused(HOLDS_CONFIG));
     }
     Ok(folder)
+}
+
+/// Refuse the run unless the workspace's container can change neither the
+/// resolved `gh` nor any folder above it. A folder that the container may
+/// write through an inherited entry, such as one beneath its own profile
+/// folder, or that lets it add, delete, or rename an entry, could otherwise
+/// hold a configuration file or another `gh` at the next run. A folder whose
+/// entries cannot be read refuses the run too.
+#[cfg(windows)]
+fn container_cannot_change(workspace_id: WorkspaceId, resolved: &Path) -> Result<(), RunError> {
+    let name = crate::control::container_name(workspace_id)?;
+    for path in resolved.ancestors() {
+        if omgcode_platform::container::may_change(path, &name)
+            .map_err(|_| RunError::Program(CONTAINER_MAY_CHANGE))?
+        {
+            return Err(RunError::Program(CONTAINER_MAY_CHANGE));
+        }
+    }
+    Ok(())
 }
 
 /// Whether the runner must leave a profile variable out of a bound run, so

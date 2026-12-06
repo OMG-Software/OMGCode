@@ -450,8 +450,11 @@ Changes are recorded here before a release version is assigned.
   for its unbind in the settings journal. A file argument such as
   `--body-file` can name any file the run can read; Linux Landlock grants no
   `/proc`, so `/proc/self/environ` stays out of reach, which a new
-  confinement probe checks directly and through a link. GitHub Enterprise
-  hosts are refused. The security rules record this as the one credential allowed in a
+  confinement probe checks directly and through a link. On Windows a `gh`
+  that the workspace's container could change, or that sits in a folder it
+  could change, is refused; `-R=owner/repo` is read as pflag reads it; and
+  the value of a text flag such as `--description` is not taken for a
+  repository. GitHub Enterprise hosts are refused. The security rules record this as the one credential allowed in a
   task environment. **No `gh` run with a token was made against GitHub**, and
   `gh` has passed no confined acceptance run.
 - Version 0.93.0 implements increment 4b of the pull request review contract,

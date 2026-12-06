@@ -43,7 +43,9 @@ runs without the operator seeing it.
    in any case, and `--hostname` are refused, and so is a host-qualified
    repository unless its host is `github.com`. A repository operand, the
    value of `--repo`, `-R`, `--source`, `--template`, or `--branch-repo` or
-   an operand of `repo`, `label clone`, or `issue transfer`, is checked by
+   an operand of `repo`, `label clone`, or `issue transfer` that is not the
+   value of a long flag known to take text, such as `--description`, is
+   checked by
    `gh`'s own grammar, where any first of three segments is the host
    (`intranet/owner/repo` too); any other argument is refused when it looks
    like `example.com/owner/repo`, unless it starts with `.`. The value of
@@ -77,7 +79,11 @@ runs without the operator seeing it.
    that holds the resolved `gh`. The runner requires it to lie in a read-only
    profile root, outside the workspace and every granted folder the run may
    write, and to hold no `config.yml`, `hosts.yml`, or `state.yml`, so no run
-   can place an alias, extension setting, or Unix-socket redirect there. It
+   can place an alias, extension setting, or Unix-socket redirect there. On
+   Windows the workspace's container must not be able to change the resolved
+   `gh` or any folder above it, by any write, add, delete, attribute, or
+   security right of its own or of all application packages, so a `gh`
+   beneath the container's own profile folder is refused. It
    also refuses a profile whose `PATH` holds `git`, which would let `gh`
    choose a host from a repository's remotes.
 6. **The environment.** After the profile's variables the runner adds
@@ -152,8 +158,9 @@ runs without the operator seeing it.
   profile whose `PATH` holds `git`: nothing else is on the run's `PATH` but
   the profile's entries.
 - A file argument such as `--body-file`, `--input`, or `-F @path` uploads
-  any file the run can read; the argument rules do not limit the path. The
-  sandbox keeps the token out of reach: Linux Landlock grants no `/proc`,
+  any file the run can read, which includes granted folders with `execute`
+  and the workspace's package cache; the argument rules do not limit the
+  path. The sandbox keeps the token itself out of reach: Linux Landlock grants no `/proc`,
   so `/proc/self/environ` is refused directly and through a link, which a
   confinement test checks, and on Windows no file exposes a process's
   environment.

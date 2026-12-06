@@ -21,7 +21,7 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{HANDLE, LocalFree};
+use windows_sys::Win32::Foundation::{GENERIC_ALL, GENERIC_WRITE, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, EXPLICIT_ACCESS_W, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT,
     SET_ACCESS, SetEntriesInAclW, SetSecurityInfo, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
@@ -36,10 +36,11 @@ use windows_sys::Win32::Security::{
     UNPROTECTED_DACL_SECURITY_INFORMATION, WinBuiltinAnyPackageSid,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    DELETE, FILE_ACCESS_RIGHTS, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
-    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, READ_CONTROL,
-    SYNCHRONIZE, WRITE_DAC,
+    DELETE, FILE_ACCESS_RIGHTS, FILE_APPEND_DATA, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DELETE_CHILD,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE,
+    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA,
+    READ_CONTROL, SYNCHRONIZE, WRITE_DAC, WRITE_OWNER,
 };
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::core::HRESULT;
@@ -55,6 +56,20 @@ use crate::{DirectoryIdentity, directory_identity};
 pub(crate) const READ_EXECUTE_MASK: u32 = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
 /// Modify without `WRITE_DAC`, `WRITE_OWNER`, or `FILE_DELETE_CHILD`.
 pub(crate) const READ_WRITE_MASK: u32 = READ_EXECUTE_MASK | FILE_GENERIC_WRITE | DELETE;
+/// Any right that changes an object: write or append data (in a directory,
+/// add a file or a subdirectory), write its attributes or extended
+/// attributes, delete it or a child, change its security, or the generic
+/// write and all rights.
+const CHANGE_MASK: u32 = FILE_WRITE_DATA
+    | FILE_APPEND_DATA
+    | FILE_WRITE_EA
+    | FILE_WRITE_ATTRIBUTES
+    | FILE_DELETE_CHILD
+    | DELETE
+    | WRITE_DAC
+    | WRITE_OWNER
+    | GENERIC_WRITE
+    | GENERIC_ALL;
 /// Directories and files beneath the granted directory inherit the entry.
 const GRANT_INHERITANCE: ACE_FLAGS = CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE;
 /// Longest accepted container folder path, in UTF-16 units.
@@ -285,6 +300,13 @@ pub(crate) fn granted_access(path: &Path, sid: &Sid) -> io::Result<Option<Contai
     } else {
         None
     })
+}
+
+/// Whether the container may change the object at `path` through any allow
+/// entry for its SID or for all application packages, less deny entries.
+pub(crate) fn may_change(path: &Path, sid: &Sid) -> io::Result<bool> {
+    let object = open_object(path)?;
+    Ok(allowed_mask(&object, &[sid, &all_packages_sid()?])? & CHANGE_MASK != 0)
 }
 
 /// Whether the directory at `path` can be opened with the access a grant

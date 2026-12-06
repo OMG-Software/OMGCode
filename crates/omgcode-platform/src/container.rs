@@ -208,6 +208,23 @@ pub fn granted_access(path: &Path, name: &ContainerName) -> io::Result<Option<Co
     }
 }
 
+/// Whether the container `name` may change the object at `path`: write or
+/// append to it, add an entry to it, change its attributes or security, or
+/// delete it or a child, through explicit or inherited allow entries for its
+/// SID or for all application packages, less any deny entries for them.
+/// Unlike [`granted_access`], any one such right counts.
+pub fn may_change(path: &Path, name: &ContainerName) -> io::Result<bool> {
+    #[cfg(windows)]
+    {
+        windows::may_change(path, &windows::derive_sid(name)?)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, name);
+        Err(unsupported())
+    }
+}
+
 /// Whether this process could change the access-control list of the
 /// directory at `path`. It opens the directory for `WRITE_DAC`, the access a
 /// grant needs, and closes it at once; nothing is changed. `Ok(false)` means

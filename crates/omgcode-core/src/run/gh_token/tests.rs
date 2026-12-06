@@ -131,6 +131,11 @@ fn another_token_host_is_refused() {
         ],
         &["issue", "transfer", "1", "intranet/owner/repo"],
         &["label", "clone", "intranet/owner/repo"],
+        &["pr", "list", "-R=intranet/owner/repo"],
+        // A text flag's value is skipped, but the operand after it is not.
+        &["repo", "view", "--branch", "main", "intranet/owner/repo"],
+        // A flag that takes no value leaves the next argument an operand.
+        &["repo", "delete", "--yes", "evil/owner/repo"],
         // A `.` path is spared only the look-alike host check: outside a
         // file flag, the `ghe.com` and `github.localhost` name checks hold.
         &["api", ".github.localhost/bug.md"],
@@ -143,6 +148,12 @@ fn another_token_host_is_refused() {
     for arguments in [
         &["pr", "list", "--repo", "GitHub.com/owner/repo"][..],
         &["repo", "view", "github.com/owner/repo"],
+        // pflag reads `-R=value` as `value`.
+        &["pr", "list", "-R=github.com/owner/repo"],
+        &["pr", "list", "-R=owner/repo"],
+        // A text flag's value with slashes is not a repository operand.
+        &["repo", "edit", "owner/repo", "--description", "a/b/c"],
+        &["repo", "create", "name", "--homepage", "docs/v1/index"],
         &["api", "repos/owner/repo/contents/a.txt"],
         &["pr", "create", "--body-file", "./notes/pr/body.md"],
         &[
@@ -212,10 +223,13 @@ fn browser_flags_are_refused() {
         &["pr", "view", "1", "--web=true"],
         &["pr", "create", "-w"],
         &["pr", "create", "-dw"],
+        // A `w` before `R` is a flag; after it, part of the repository.
+        &["pr", "view", "-wRowner/repo"],
     ] {
         assert_eq!(refusal(arguments), Some(OPENS_BROWSER), "{arguments:?}");
     }
     assert_eq!(refusal(&["pr", "list", "--workflow-free"]), None);
+    assert_eq!(refusal(&["pr", "list", "-Rowner/www"]), None);
 }
 
 /// A jq filter, which can read the token from the environment, is refused in
@@ -350,4 +364,43 @@ fn redirecting_variables_are_replaced() {
     for name in ["PATH", "LANG", "TZ", "RUSTUP_HOME"] {
         assert!(!replaced_variable(name), "{name}");
     }
+}
+
+/// On Windows a `gh` that the workspace's container could change, through a
+/// grant on its folder or on a folder above it, refuses the run; the same
+/// `gh` with no such grant does not.
+#[cfg(windows)]
+#[test]
+fn a_gh_the_container_may_change_is_refused() {
+    use omgcode_platform::container::{ContainerAccess, delete_profile, grant, revoke};
+
+    let root = tempfile::tempdir().expect("root");
+    let above = root.path().join("tools");
+    let folder = above.join("gh");
+    fs::create_dir_all(&folder).expect("folder");
+    let program = folder.join("gh.exe");
+    fs::write(&program, b"program").expect("program");
+    let resolved = fs::canonicalize(&program).expect("resolved");
+    let workspace_id = WorkspaceId::from_uuid(uuid::Uuid::new_v4()).expect("workspace");
+    let name = crate::control::container_name(workspace_id).expect("name");
+    assert!(container_cannot_change(workspace_id, &resolved).is_ok());
+    for (directory, access) in [
+        (&folder, ContainerAccess::ReadExecute),
+        (&above, ContainerAccess::ReadWrite),
+        (&folder, ContainerAccess::ReadWrite),
+    ] {
+        let record = DirectoryRecord::capture(directory).expect("record");
+        let live = record.live_path().expect("live");
+        grant(&live, record.native_identity(), &name, access).expect("grant");
+        let refused = container_cannot_change(workspace_id, &resolved).is_err();
+        revoke(&live, record.native_identity(), &name).expect("revoke");
+        assert_eq!(
+            refused,
+            access == ContainerAccess::ReadWrite,
+            "{access:?} on {}",
+            directory.display()
+        );
+    }
+    assert!(container_cannot_change(workspace_id, &resolved).is_ok());
+    delete_profile(&name).expect("delete profile");
 }
