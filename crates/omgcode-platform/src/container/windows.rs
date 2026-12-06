@@ -302,17 +302,60 @@ pub(crate) fn granted_access(path: &Path, sid: &Sid) -> io::Result<Option<Contai
     })
 }
 
-/// Whether the container may change the object at `path` through any allow
-/// entry for its SID or for all application packages. Deny entries are not
-/// counted: Windows grants a right from an allow entry that comes before a
-/// deny for it, as an explicit entry comes before an inherited one, so only
-/// ignoring them is never too permissive. An entry of any other type, such as
-/// a conditional or object allow, whose trustee and rights are not read here,
-/// counts as a change right, as the private-store check refuses one.
+/// Whether the container may change the object at `path`.
+///
+/// A container's access needs both the user's check and a second check that
+/// only package and capability SIDs can pass, so an entry for `Everyone` or
+/// `Users` alone gives it nothing. The entries for the container's own SID,
+/// all application packages (`S-1-15-2-1`), all restricted application
+/// packages (`S-1-15-2-2`), and `internetClient` (`S-1-15-3-1`), the only
+/// capability a run is started with, are read in their stored order, as
+/// Windows reads them: a right is granted by the first entry that names it
+/// unless an earlier one denied it. Only the second check is read, which can
+/// only grant more. An entry of any other type, such as a conditional or
+/// object allow, whose trustee and rights are not read here, counts as a
+/// change, as the private-store check refuses one.
 pub(crate) fn may_change(path: &Path, sid: &Sid) -> io::Result<bool> {
     let object = open_object(path)?;
-    let masks = entry_masks(&object, &[sid, &all_packages_sid()?])?;
-    Ok(masks.other || masks.allowed & CHANGE_MASK != 0)
+    let security = ObjectSecurity::read(&object)?;
+    let mut granted = 0u32;
+    let mut denied = 0u32;
+    for ace in security.aces_within(MAX_GRANT_ACES)? {
+        match ace {
+            Ace::Allowed {
+                flags,
+                mask,
+                sid: trustee,
+            } if flags & INHERIT_ONLY_ACE == 0 && reaches_container(&trustee, sid)? => {
+                granted |= mask & !denied;
+            }
+            Ace::Denied {
+                flags,
+                mask,
+                sid: trustee,
+            } if flags & INHERIT_ONLY_ACE == 0 && reaches_container(&trustee, sid)? => {
+                denied |= mask & !granted;
+            }
+            Ace::Other { flags } if flags & INHERIT_ONLY_ACE == 0 => return Ok(true),
+            _ => {}
+        }
+    }
+    Ok(granted & CHANGE_MASK != 0)
+}
+
+/// Whether an entry for `trustee` can pass the package check of the container
+/// `sid`: its own SID, a SID for all (or all restricted) application
+/// packages, or the `internetClient` capability, which a networked run holds.
+/// A run is started with no other capability, so an entry for one, such as
+/// another app's capability on a user folder, does not reach it.
+fn reaches_container(trustee: &Sid, sid: &Sid) -> io::Result<bool> {
+    if trustee.equals(sid) {
+        return Ok(true);
+    }
+    Ok(matches!(
+        sid_string(trustee)?.as_str(),
+        "S-1-15-2-1" | "S-1-15-2-2" | "S-1-15-3-1"
+    ))
 }
 
 /// Whether the directory at `path` can be opened with the access a grant
@@ -432,17 +475,14 @@ struct EntryMasks {
     allowed: u32,
     /// The union of the deny masks for the SIDs.
     denied: u32,
-    /// Whether an entry of another type applies, whatever its trustee.
-    other: bool,
 }
 
-/// The allow and deny masks for `sids` in the object's DACL, and whether an
-/// entry of another type applies, ignoring inherit-only entries.
+/// The allow and deny masks for `sids` in the object's DACL, ignoring
+/// inherit-only entries.
 fn entry_masks(object: &File, sids: &[&Sid]) -> io::Result<EntryMasks> {
     let security = ObjectSecurity::read(object)?;
     let mut allowed = 0u32;
     let mut denied = 0u32;
-    let mut other = false;
     for ace in security.aces_within(MAX_GRANT_ACES)? {
         match ace {
             Ace::Allowed { flags, mask, sid }
@@ -455,15 +495,10 @@ fn entry_masks(object: &File, sids: &[&Sid]) -> io::Result<EntryMasks> {
             {
                 denied |= mask;
             }
-            Ace::Other { flags } if flags & INHERIT_ONLY_ACE == 0 => other = true,
             _ => {}
         }
     }
-    Ok(EntryMasks {
-        allowed,
-        denied,
-        other,
-    })
+    Ok(EntryMasks { allowed, denied })
 }
 
 /// A DACL allocated by `SetEntriesInAclW`; freed once on drop.

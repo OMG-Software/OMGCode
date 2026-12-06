@@ -222,9 +222,91 @@ fn a_conditional_allow_entry_counts_as_a_change_right() {
     drop(handle);
     let object = open_object(&folder).expect("folder");
     let masks = entry_masks(&object, &[&sid]).expect("masks");
-    assert!(masks.other, "the conditional entry is read as another type");
-    assert_eq!(masks.allowed & FILE_WRITE_DATA, 0);
+    assert_eq!(masks.allowed & FILE_WRITE_DATA, 0, "no plain write entry");
     assert!(may_change(&folder, &sid).expect("change check"));
+}
+
+/// Add one entry, as SDDL, after the folder's current entries.
+fn append_entry(folder: &Path, entry: &str) {
+    use crate::private_store::windows::{apply_security, read_security};
+    use windows_sys::Win32::Storage::FileSystem::WRITE_OWNER;
+
+    let handle = OpenOptions::new()
+        .access_mode(READ_CONTROL | WRITE_DAC | WRITE_OWNER)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(folder)
+        .expect("security handle");
+    let current = read_security(&handle).expect("security");
+    apply_security(&handle, &format!("{current}{entry}")).expect("entry");
+}
+
+/// A write entry for a principal that only the user's check reads, such as
+/// `Everyone`, or for a capability a run never holds, gives the container
+/// nothing; one for all (or all restricted) application packages or for
+/// `internetClient`, which a networked run holds, does.
+#[test]
+fn broad_principals_count_only_when_they_reach_the_container() {
+    let name = unique_name();
+    let sid = derive_sid(&name).expect("sid");
+    for (entry, changes) in [
+        ("(A;;FW;;;WD)", false),
+        ("(A;;FW;;;BU)", false),
+        ("(A;;FW;;;S-1-15-2-1)", true),
+        ("(A;;FW;;;S-1-15-2-2)", true),
+        ("(A;;FW;;;S-1-15-3-1)", true),
+        // A capability a run is never started with, as another app's on a
+        // user folder.
+        (
+            "(A;;FW;;;S-1-15-3-3557520199-3666692283-3112367039-3524159787-2791857073-3163583606-3692855932)",
+            false,
+        ),
+    ] {
+        let root = tempfile::tempdir().expect("root");
+        let folder = root.path().join("gh");
+        fs::create_dir(&folder).expect("folder");
+        assert!(!may_change(&folder, &sid).expect("before"), "{entry}");
+        append_entry(&folder, entry);
+        assert_eq!(
+            may_change(&folder, &sid).expect("after"),
+            changes,
+            "{entry}"
+        );
+    }
+}
+
+/// A deny read before an allow removes the rights it names: an explicit deny
+/// of every write right keeps an inherited read-write grant from changing the
+/// folder, while a deny of one right leaves the others.
+#[test]
+fn a_deny_before_an_allow_removes_the_rights_it_names() {
+    let root = tempfile::tempdir().expect("root");
+    let parent = root.path().join("tools");
+    let child = parent.join("gh");
+    fs::create_dir_all(&child).expect("folders");
+    let name = unique_name();
+    let sid = derive_sid(&name).expect("sid");
+    grant(
+        &parent,
+        identity(&parent),
+        &name,
+        ContainerAccess::ReadWrite,
+    )
+    .expect("grant");
+    assert!(may_change(&child, &sid).expect("inherited read-write"));
+    let deny = |mask| {
+        let directory = open_granted_directory(&child, identity(&child)).expect("child");
+        set_entry(
+            &directory,
+            &sid,
+            windows_sys::Win32::Security::Authorization::DENY_ACCESS,
+            mask,
+        )
+        .expect("explicit deny");
+    };
+    deny(FILE_WRITE_DATA);
+    assert!(may_change(&child, &sid).expect("other write rights remain"));
+    deny(CHANGE_MASK);
+    assert!(!may_change(&child, &sid).expect("every write right denied"));
 }
 
 #[test]

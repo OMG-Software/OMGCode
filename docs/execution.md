@@ -951,11 +951,15 @@ read-only profile root outside the workspace and every granted folder the run
 may write, that folder holds no `config.yml`, `hosts.yml`, or `state.yml`, on
 Windows the workspace's container may change neither the resolved `gh` nor
 any folder above it (write, append, add or delete an entry, or change its
-attributes or security, through its own or the all-application-packages
-allow entries, with deny entries not counted and an entry of another type,
-such as a conditional allow, counted as a change, as beneath its own profile
-folder), and no `PATH` entry of the profile holds `git`, which would let `gh` choose a host
-from a repository's remotes. It reads the token through the review host's
+attributes or security). The entries for the container's own SID, all
+application packages, all restricted application packages, and the
+`internetClient` capability are read in their stored order, as Windows reads
+them, so an earlier deny removes a right; an entry for `Everyone` or `Users`
+alone cannot pass a container's package check and is not counted; and an
+entry of another type, such as a conditional allow, counts as a change. A
+`gh` beneath the container's own profile folder is refused. No `PATH` entry
+of the profile may hold `git`, which would let `gh` choose a host from a
+repository's remotes. It reads the token through the review host's
 credential binding and adds `GH_TOKEN`, `GH_HOST=github.com`, `GH_CONFIG_DIR`
 set to the folder that holds `gh`, `GH_PROMPT_DISABLED`,
 `GH_NO_UPDATE_NOTIFIER`, `GH_NO_EXTENSION_UPDATE_NOTIFIER`,
