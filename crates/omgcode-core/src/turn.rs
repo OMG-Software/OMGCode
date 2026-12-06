@@ -4841,8 +4841,58 @@ impl WorkspaceToolDispatcher<'_> {
                 max_result_bytes,
             );
         }
-        let request =
-            command_run_request(self.workspace_id, profile, program, arguments, cwd.as_ref());
+        // A bound `gh` gets the review host's token and the network
+        // (ADR-0147). Its arguments and `task_network` are checked under this
+        // lock, before any approval is requested or consumed; the runner
+        // checks both again under its own.
+        let github_host = command_github_host(&control, self.workspace_id, profile, program);
+        let mut access = access;
+        if github_host.is_some() {
+            if let Some(reason) = crate::run::gh_argument_refusal(arguments) {
+                drop(control);
+                return status_result(
+                    call,
+                    ToolOutcome::Failed,
+                    "gh_arguments_refused",
+                    json!({
+                        "message": format!(
+                            "{reason}. Nothing ran and no approval was requested."
+                        ),
+                    }),
+                    max_result_bytes,
+                );
+            }
+            let network = control
+                .workspace(self.workspace_id)
+                .map_or(Access::Deny, |workspace| {
+                    workspace.permissions().task_network
+                });
+            if !network.permits() {
+                drop(control);
+                return status_result(
+                    call,
+                    ToolOutcome::Failed,
+                    "github_network_disabled",
+                    json!({
+                        "message": "This profile's gh is bound to a GitHub token, but the \
+                         workspace task_network preference is off, so gh cannot reach \
+                         GitHub. Nothing ran and no approval was requested. Do not retry; \
+                         tell the user that the operator must enable task networking for \
+                         this workspace.",
+                    }),
+                    max_result_bytes,
+                );
+            }
+            access = access.most_restrictive(network);
+        }
+        let request = command_run_request(
+            self.workspace_id,
+            profile,
+            program,
+            arguments,
+            cwd.as_ref(),
+            github_host.as_ref().map(|(name, id)| (name.as_str(), *id)),
+        );
         let digest = command_digest(self.session_id, &request);
         if access == Access::Allow {
             // The live preference, read under the settings lock that admitted
@@ -5084,13 +5134,15 @@ fn platform_profile_names(control: &ControlStore, workspace_id: WorkspaceId) -> 
 /// This is the only place that turns parsed command arguments into a
 /// [`crate::run::RunRequest`]. Dispatch runs and digests the result, and
 /// approval review recomputes the same digest from it, so the two cannot
-/// diverge. Network and host services are always off and the limits are fixed.
+/// diverge. Host services are always off and the limits are fixed. Network is
+/// on only for a bound `gh`, which gets `github_host`'s token (ADR-0147).
 fn command_run_request(
     workspace_id: WorkspaceId,
     profile: &str,
     program: &str,
     arguments: &[String],
     cwd: Option<&String>,
+    github_host: Option<(&str, Uuid)>,
 ) -> crate::run::RunRequest {
     crate::run::RunRequest {
         workspace_id,
@@ -5099,9 +5151,11 @@ fn command_run_request(
         arguments: arguments.iter().map(OsString::from).collect(),
         working_directory: cwd.map(PathBuf::from),
         host_services: false,
-        network: false,
+        network: github_host.is_some(),
         model_tools: true,
         standing_allow: false,
+        github_host: github_host.map(|(name, _)| name.to_owned()),
+        github_host_id: github_host.map(|(_, id)| id),
         limits: command_limits(),
     }
 }
@@ -5162,7 +5216,35 @@ fn command_digest(session_id: Uuid, request: &crate::run::RunRequest) -> String 
     for number in numbers {
         push_field(&mut bytes, &number.to_le_bytes());
     }
+    // Appended only for a bound `gh` (ADR-0147), so every other command's
+    // digest is unchanged.
+    if let Some(host) = &request.github_host {
+        push_field(&mut bytes, b"github-token");
+        push_field(&mut bytes, host.as_bytes());
+        if let Some(id) = request.github_host_id {
+            push_field(&mut bytes, id.as_bytes());
+        }
+    }
     sha256_hex(&bytes)
+}
+
+/// The `github` review host whose token a model command gets (ADR-0147), by
+/// name and identifier: the program is `gh` by its bare name and the
+/// workspace binds the named profile to the host. `None` otherwise, and the
+/// command runs as before.
+pub(crate) fn command_github_host(
+    control: &ControlStore,
+    workspace_id: WorkspaceId,
+    profile: &str,
+    program: &str,
+) -> Option<(String, Uuid)> {
+    if !crate::run::is_gh_program(Path::new(program)) {
+        return None;
+    }
+    let profile_id = control.profile(profile)?.profile().id();
+    control
+        .gh_token_host(workspace_id, profile_id)
+        .map(|host| (host.name().to_owned(), host.id()))
 }
 
 fn push_field(bytes: &mut Vec<u8>, value: &[u8]) {

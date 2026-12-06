@@ -162,6 +162,8 @@ pub(crate) fn run(args: RunArgs, data_root: &Path) -> Result<(), CliError> {
         network: args.network,
         model_tools: false,
         standing_allow: false,
+        github_host: None,
+        github_host_id: None,
         limits: ProcessLimits {
             deadline,
             max_stdout_bytes: args.max_output_bytes,

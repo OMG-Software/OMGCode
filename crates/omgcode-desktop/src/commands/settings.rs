@@ -14,13 +14,14 @@ use omgcode_app::desktop::{
     ChatGptSignInAddress, ChatGptSignOutResult, ClaudeCodeAddRequest, ClaudeCodeConnectionRequest,
     ConnectionAddRequest, ConnectionRemoveRequest, ConnectionSelectRequest, ContainerAccessChoice,
     ContainerGrantRequest, ContainerRevokeRequest, DiscoveredProfilesRequest, EnvironmentEntry,
-    FolderAddRequest, FolderRemoveRequest, FolderSetRequest, GitIdentityRequest,
-    GitWorkerGrantRequest, NewConnectionKind, PackageProfileAddRequest, PermissionFlags,
-    PermissionsChangeRequest, ProfileAssignmentRequest, ProfileRemoveRequest, ReviewHostAddRequest,
-    ReviewHostKind, ReviewHostRemoveRequest, ReviewHostTokenRequest, SettingsOverview,
-    SettingsRevisionRequest, SkillChoice, SkillRemoveRequest, SkillStateRequest,
-    ToolchainDiscovery, ToolchainDiscoveryRequest, ToolchainProfileAddRequest,
-    WebHostChangeRequest, WorkspaceInstructionsRequest, WorkspaceRevisionRequest, discovery_host,
+    FolderAddRequest, FolderRemoveRequest, FolderSetRequest, GhTokenBindRequest,
+    GhTokenUnbindRequest, GitIdentityRequest, GitWorkerGrantRequest, NewConnectionKind,
+    PackageProfileAddRequest, PermissionFlags, PermissionsChangeRequest, ProfileAssignmentRequest,
+    ProfileRemoveRequest, ReviewHostAddRequest, ReviewHostKind, ReviewHostRemoveRequest,
+    ReviewHostTokenRequest, SettingsOverview, SettingsRevisionRequest, SkillChoice,
+    SkillRemoveRequest, SkillStateRequest, ToolchainDiscovery, ToolchainDiscoveryRequest,
+    ToolchainProfileAddRequest, WebHostChangeRequest, WorkspaceInstructionsRequest,
+    WorkspaceRevisionRequest, discovery_host,
 };
 use tauri::Webview;
 use uuid::Uuid;
@@ -808,6 +809,65 @@ pub async fn settings_unassign_toolchain_profile(
     };
     blocking(&state, move |service| {
         service.settings_unassign_toolchain_profile(request, &prompt)
+    })
+    .await
+}
+
+/// `settings` only. After a native confirmation that names the workspace,
+/// the profile, and the review host, binds the profile's `gh` to the host's
+/// token (ADR-0147). The token never reaches the window.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`unknown_workspace`,
+/// `cancelled`, `stale_revision`, or `control` with core's reason).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_bind_gh_token(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    workspace_id: Uuid,
+    profile: String,
+    host: String,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsBindGhToken, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    let request = GhTokenBindRequest {
+        revision,
+        workspace_id,
+        profile,
+        host,
+    };
+    blocking(&state, move |service| {
+        service.settings_bind_gh_token(request, &prompt)
+    })
+    .await
+}
+
+/// `settings` only. Ends a profile's GitHub token binding without a dialog,
+/// because it narrows access, and stops the runs that used it (ADR-0147).
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`unknown_workspace`,
+/// `stale_revision`, `runs_not_stopped`, `runs_unchecked`, or `control` with
+/// core's reason).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_unbind_gh_token(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    workspace_id: Uuid,
+    profile: String,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsUnbindGhToken, webview.label())?;
+    let request = GhTokenUnbindRequest {
+        revision,
+        workspace_id,
+        profile,
+    };
+    blocking(&state, move |service| {
+        service.settings_unbind_gh_token(request)
     })
     .await
 }

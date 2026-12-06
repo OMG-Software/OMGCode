@@ -102,7 +102,12 @@ A token that can read but not post still reviews; **Post** then fails with
   checked load, as the [security rules](security-coding-rules.md#git-and-credentials)
   require for every stored credential.
 - The token is sent only to the host's REST origin. A request to any other
-  origin never carries it.
+  origin never carries it. The one exception is a `github` host that a
+  workspace binds to its `gh` profile (ADR-0147): a model command that starts
+  that `gh` gets the token as `GH_TOKEN` in its environment, and `gh` sends it
+  to `github.com` and GitHub's API hosts only. The run's output has the
+  token's bytes replaced, and the run journal names the host, never the token.
+  See [GitHub token for gh](execution.md#github-token-for-gh).
 - A token that cannot be read stops the operation. There is no fallback to
   another token or to no token, and a host without a token cannot be used.
 

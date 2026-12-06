@@ -289,6 +289,11 @@ than `deny` the `web_fetch` tool. `web-host-add`, `web-host-remove`, and
 which lets `--web-fetch allow` skip the approval for those hosts
 ([ADR-0098](adr/0098-add-a-model-web-fetch-tool-behind-a-host-allowlist.md),
 [ADR-0110](adr/0110-allow-a-web-host-from-a-fetch-approval-and-list-100-hosts.md)).
+`gh-token-bind <workspace> <profile> <host>`, `gh-token-unbind`, and
+`gh-token-list` bind an assigned profile to a review host of kind `github`, so
+a model command that starts that profile's `gh` gets the host's token and,
+under `task_network`, the network
+([GitHub token for gh](execution.md#github-token-for-gh), ADR-0147).
 See [model tools](workspace-permissions.md#model-readlist-and-command-tools).
 See the [workspace contract](workspace-permissions.md) for limits and failures.
 `container-grant` and `container-revoke` work on Windows only. They change ACLs

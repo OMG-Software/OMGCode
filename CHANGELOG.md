@@ -418,6 +418,45 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.95.0 lets a workspace give its `gh` profile a GitHub review host's
+  token (ADR-0147). `omgcode workspace gh-token-bind <workspace> <profile>
+  <host>`, `gh-token-unbind`, and `gh-token-list`, or the **GitHub token**
+  select beside each assigned profile on a workspace's page of the `settings`
+  window (a native confirmation binds; unbinding needs none), bind a profile
+  to a review host of kind `github`. A model command whose program is that
+  profile's `gh` then gets the token as `GH_TOKEN` and network access. The
+  workspace's `task_network` preference must permit it, and the call runs
+  without an approval only when the command state and `task_network` are both
+  `allow`; the approval shows **Network** on and the host's name, and the
+  digest includes the host. Commands are limited to `pr`, `issue`, `repo`,
+  `api`, `run`, `workflow`, `release`, `search`, `label`, and `status`
+  (without `repo clone` and `pr checkout`, and with the subcommand directly
+  after the command); a URL, `--hostname`, a `ghe.com`
+  or `github.localhost` name, a repository qualified by any host other than
+  `github.com` (a `--repo` value such as `intranet/owner/repo` too), the
+  Git-starting flags `--clone`, `--remote`, and `--checkout`, `--web` or
+  `-w`, a jq filter (`--jq` or `-q`), which could read the token from the
+  environment, and editor mode (`--editor`, or `-e`
+  where it means that) are refused before an
+  approval (`gh_arguments_refused`), as is a call while `task_network` is off
+  (`github_network_disabled`). The run gets an empty, read-only `gh`
+  configuration folder, the profile cannot override the `GH_*` variables or
+  proxies, a profile whose `PATH` holds `git` is refused, the token's bytes
+  are replaced in the output (with any trailing prefix when it was
+  truncated), the run journal records the host's name and identifier only,
+  and the run stops when the binding ends or names another host, even one
+  added again under the same name; the runner also refuses a run whose bound
+  host identifier changed after the turn admitted it. Each binding keeps room
+  for its unbind in the settings journal. A file argument such as
+  `--body-file` can name any file the run can read; Linux Landlock grants no
+  `/proc`, so `/proc/self/environ` stays out of reach, which a new
+  confinement probe checks directly and through a link. On Windows a `gh`
+  that the workspace's container could change, or that sits in a folder it
+  could change, is refused; `-R=owner/repo` is read as pflag reads it; and
+  the value of a text flag such as `--description` is not taken for a
+  repository. GitHub Enterprise hosts are refused. The security rules record this as the one credential allowed in a
+  task environment. **No `gh` run with a token was made against GitHub**, and
+  `gh` has passed no confined acceptance run.
 - Version 0.93.0 implements increment 4b of the pull request review contract,
   the GitLab, Azure DevOps, and Bitbucket fetch adapters (ADR-0145). Every host
   kind now has an adapter. **No adapter has run against a real host**: each was

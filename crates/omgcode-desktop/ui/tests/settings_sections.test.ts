@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setInvoker } from "../src/ipc/client";
 import type {
   ProviderProfileView,
+  ReviewHostView,
   SettingsOverview,
   ToolchainProfileView,
   WorkspaceSettingsView,
@@ -25,7 +26,14 @@ import {
   WEB_HOSTS_HELP,
   webHostMessage,
 } from "../src/settings/web_hosts";
-import { PROFILES_EMPTY, PROFILES_HELP, useProfileLabel } from "../src/settings/workspace_profiles";
+import {
+  GH_TOKEN_NONE,
+  GH_TOKEN_NOTE,
+  ghTokenLabel,
+  PROFILES_EMPTY,
+  PROFILES_HELP,
+  useProfileLabel,
+} from "../src/settings/workspace_profiles";
 import {
   ALL_TOOLS_LABEL,
   PACKAGE_CACHE_HELP,
@@ -71,6 +79,7 @@ function workspace(id: string, folder: string, extra: Partial<WorkspaceSettingsV
     git_worker: { state: "ready", folder_display: null },
     granted_folders: [],
     profiles: [],
+    gh_token_bindings: [],
     write_tools: { ...ALL_TOOLS },
     package_cache_root: null,
     instructions: "",
@@ -1827,5 +1836,159 @@ describe("toolchain profiles on the workspace page (ADR-0107)", () => {
     await start(() => overview({ toolchain_profiles: [toolchain("msvc", "windows")] }));
     expect(root.textContent).toContain(PROFILES_EMPTY);
     expect(root.querySelector(".workspace-profile")).toBeNull();
+  });
+
+  describe("GitHub token binding (ADR-0147)", () => {
+    const host = (name: string, kind: ReviewHostView["kind"]): ReviewHostView => ({
+      name,
+      kind,
+      kind_label: kind,
+      base_url: null,
+      organization: null,
+      rest_origin: "https://api.github.com",
+      token_readable: true,
+    });
+    const HOSTS = [
+      host("work", "github"),
+      host("corp", "github_enterprise"),
+      host("lab", "gitlab"),
+      host("home", "github"),
+    ];
+
+    function tokenSelect(name: string): HTMLSelectElement | null {
+      return root.querySelector<HTMLSelectElement>(`select[aria-label="${ghTokenLabel(name)}"]`);
+    }
+
+    it("offers None and each github host by name, for an assigned profile only", async () => {
+      await start(() =>
+        overview({
+          toolchain_profiles: RECORDED,
+          review_hosts: HOSTS,
+          workspaces: [workspace(A, "/home/dev/a", { profiles: ["rust"] })],
+        }),
+      );
+      const select = tokenSelect("rust");
+      expect(Array.from(select?.options ?? [], (option) => option.text)).toEqual([
+        GH_TOKEN_NONE,
+        "work",
+        "home",
+      ]);
+      expect(select?.value).toBe("");
+      // The profile that is not assigned has no control.
+      expect(tokenSelect("go")).toBeNull();
+      expect(root.textContent).not.toContain(GH_TOKEN_NOTE);
+    });
+
+    it("shows the recorded binding as the selected value", async () => {
+      await start(() =>
+        overview({
+          toolchain_profiles: RECORDED,
+          review_hosts: HOSTS,
+          workspaces: [
+            workspace(A, "/home/dev/a", {
+              profiles: ["rust"],
+              gh_token_bindings: [{ profile: "rust", host: "home" }],
+            }),
+          ],
+        }),
+      );
+      expect(tokenSelect("rust")?.value).toBe("home");
+    });
+
+    it("binds a chosen host with names only, and unbinds on None", async () => {
+      await start(
+        () =>
+          overview({
+            toolchain_profiles: RECORDED,
+            review_hosts: HOSTS,
+            workspaces: [workspace(A, "/home/dev/a", { profiles: ["rust"] })],
+          }),
+        {
+          settings_bind_gh_token: () =>
+            overview({
+              revision: 4,
+              toolchain_profiles: RECORDED,
+              review_hosts: HOSTS,
+              workspaces: [
+                workspace(A, "/home/dev/a", {
+                  profiles: ["rust"],
+                  gh_token_bindings: [{ profile: "rust", host: "work" }],
+                }),
+              ],
+            }),
+          settings_unbind_gh_token: () =>
+            overview({
+              revision: 5,
+              toolchain_profiles: RECORDED,
+              review_hosts: HOSTS,
+              workspaces: [workspace(A, "/home/dev/a", { profiles: ["rust"] })],
+            }),
+        },
+      );
+      const choose = (value: string) => {
+        const select = tokenSelect("rust");
+        if (select === null) {
+          throw new Error("No token select");
+        }
+        select.value = value;
+        select.dispatchEvent(new Event("change"));
+      };
+      choose("work");
+      await settle();
+      expect(ipc.callsTo("settings_bind_gh_token")[0]?.args).toEqual({
+        revision: 3,
+        workspace_id: A,
+        profile: "rust",
+        host: "work",
+      });
+      expect(ipc.callsTo("settings_unbind_gh_token")).toHaveLength(0);
+      expect(tokenSelect("rust")?.value).toBe("work");
+
+      choose("");
+      await settle();
+      expect(ipc.callsTo("settings_unbind_gh_token")[0]?.args).toEqual({
+        revision: 4,
+        workspace_id: A,
+        profile: "rust",
+      });
+      expect(tokenSelect("rust")?.value).toBe("");
+    });
+
+    it("shows the recorded state again when the operator declines", async () => {
+      await start(
+        () =>
+          overview({
+            toolchain_profiles: RECORDED,
+            review_hosts: HOSTS,
+            workspaces: [workspace(A, "/home/dev/a", { profiles: ["rust"] })],
+          }),
+        { settings_bind_gh_token: () => rejection("cancelled", "No change was made.") },
+      );
+      const select = tokenSelect("rust");
+      if (select === null) {
+        throw new Error("No token select");
+      }
+      select.value = "work";
+      select.dispatchEvent(new Event("change"));
+      await settle();
+      expect(ipc.callsTo("settings_bind_gh_token")).toHaveLength(1);
+      expect(tokenSelect("rust")?.value).toBe("");
+    });
+
+    it("says where to add a host when no github host is recorded", async () => {
+      await start(() =>
+        overview({
+          toolchain_profiles: RECORDED,
+          review_hosts: [host("corp", "github_enterprise"), host("lab", "gitlab")],
+          workspaces: [workspace(A, "/home/dev/a", { profiles: ["rust"] })],
+        }),
+      );
+      expect(tokenSelect("rust")).toBeNull();
+      expect(root.textContent).toContain(GH_TOKEN_NOTE);
+      expect(GH_TOKEN_NOTE).toBe(
+        "To give gh a GitHub token, add a GitHub review host under Reviews.",
+      );
+      expect(root.querySelector(".workspace-profile-token a")).toBeNull();
+    });
   });
 });

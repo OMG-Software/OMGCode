@@ -334,7 +334,7 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 93 commands (43 in `main`, 3 in `approvals`, and 47 in `settings`). No other command exists.
+The shell has three webview windows and 95 commands (43 in `main`, 3 in `approvals`, and 49 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -426,6 +426,8 @@ their registered identifier, and approvals by identifier.
 | `settings_remove_toolchain_profile` | settings | Remove a toolchain profile after a native confirmation that names each workspace it is assigned to and the grants revoked there; the runs the settings then withdraw are stopped (ADR-0088, ADR-0107) |
 | `settings_assign_toolchain_profile` | settings | Assign a toolchain profile to one workspace after a native confirmation that names the workspace, the profile, each folder the workspace's container is granted read and execute, and the folders it cannot grant (ADR-0107) |
 | `settings_unassign_toolchain_profile` | settings | End one assignment after a native confirmation that names the grants it revokes and says the workspace's runs stop (ADR-0107) |
+| `settings_bind_gh_token` | settings | Bind an assigned toolchain profile's `gh` to a recorded `github` review host's token after a native confirmation that names the workspace folder, the profile, and the host; names only, no token reaches the window (ADR-0147) |
+| `settings_unbind_gh_token` | settings | End that binding with no dialog, because it narrows access; the runs that used it are stopped (ADR-0147) |
 | `settings_add_package_profile` | settings | Record a package-network profile (configuration only) after a native confirmation that lists the origins core parsed (ADR-0088) |
 | `settings_remove_package_profile` | settings | Remove a package-network profile, which also unbinds and deletes the credentials bound to its origins, after a native confirmation (ADR-0088) |
 | `settings_grant_container_folder` | settings | Windows only. Open a native folder dialog and, after a native confirmation that names the workspace, folder, and access and says the folder's access-control list changes, grant it to the workspace's container (ADR-0088) |
@@ -1747,7 +1749,16 @@ waits. The window shows:
   when only the AppContainer profile could not be deleted. Turning one off calls
   `settings_unassign_toolchain_profile`, whose confirmation names the grants
   it revokes and says the workspace's running commands stop. A declined
-  confirmation or a refusal shows the recorded state again. Then **Granted
+  confirmation or a refusal shows the recorded state again. Under each
+  assigned profile a **GitHub token** select offers **None** and each recorded
+  review host of kind `github` by name (ADR-0147). Choosing a host calls
+  `settings_bind_gh_token`, whose confirmation names the workspace folder, the
+  profile, and the host and says that a model command starting the profile's
+  `gh` then gets the host's token as `GH_TOKEN` and network access; choosing
+  **None** calls `settings_unbind_gh_token`, which opens no dialog. The
+  overview lists each binding by profile and host name only. With no `github`
+  host recorded, the select is replaced by a note that points to **Reviews**.
+  Then **Granted
   folders** (since 0.80.0,
   [ADR-0118](adr/0118-grant-a-workspace-access-to-folders-outside-it.md)) lists the folders outside the workspace
   that the operator granted to it, up to 16, as `n of 16`. Each row shows the
@@ -2949,7 +2960,7 @@ What it does not do:
 
 | Item | Value |
 | --- | --- |
-| Commands | 93 |
+| Commands | 95 |
 | Git status changed paths | 1,000, and a 10-second deadline |
 | Sessions per listing | 5,000 |
 | Search terms and length | 16 terms, 256 characters |

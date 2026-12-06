@@ -95,6 +95,220 @@ fn the_first_grant_creates_a_profile_that_can_be_deleted() {
     assert!(!profile_exists(&name).expect("lookup"));
 }
 
+/// A read-execute grant does not let the container change a folder or its
+/// files; a read-write grant does, and so does one right alone, such as
+/// adding a subdirectory, which a full write grant check would miss.
+#[test]
+fn any_change_right_counts_and_read_execute_does_not() {
+    let root = tempfile::tempdir().expect("root");
+    let folder = root.path().join("tools");
+    fs::create_dir(&folder).expect("folder");
+    let file = folder.join("gh.exe");
+    fs::write(&file, b"program").expect("file");
+    let name = unique_name();
+    let sid = derive_sid(&name).expect("sid");
+    let expected = identity(&folder);
+    for path in [&folder, &file] {
+        assert!(!may_change(path, &sid).expect("ungranted"));
+    }
+    grant(&folder, expected, &name, ContainerAccess::ReadExecute).expect("read grant");
+    for path in [&folder, &file] {
+        assert!(!may_change(path, &sid).expect("read-execute"));
+    }
+    grant(&folder, expected, &name, ContainerAccess::ReadWrite).expect("write grant");
+    for path in [&folder, &file] {
+        assert!(may_change(path, &sid).expect("read-write"));
+    }
+    let directory = open_granted_directory(&folder, expected).expect("directory");
+    set_entry(
+        &directory,
+        &sid,
+        SET_ACCESS,
+        READ_EXECUTE_MASK | FILE_APPEND_DATA,
+    )
+    .expect("narrow entry");
+    drop(directory);
+    assert_eq!(access(&folder, &name), Some(ContainerAccess::ReadExecute));
+    assert!(may_change(&folder, &sid).expect("add a subdirectory"));
+    assert!(
+        crate::container::may_change(&folder, &name).expect("public check"),
+        "the public check reads the same entries"
+    );
+}
+
+/// An explicit allow comes before an inherited deny for the same right, so
+/// Windows grants the right; the change check counts the allow and ignores
+/// the deny, which the subtracting mask would not.
+#[test]
+fn an_explicit_allow_before_an_inherited_deny_counts_as_a_change_right() {
+    let root = tempfile::tempdir().expect("root");
+    let parent = root.path().join("tools");
+    let child = parent.join("gh");
+    fs::create_dir_all(&child).expect("folders");
+    let name = unique_name();
+    let sid = derive_sid(&name).expect("sid");
+    grant(
+        &parent,
+        identity(&parent),
+        &name,
+        ContainerAccess::ReadExecute,
+    )
+    .expect("creates the profile");
+    let directory = open_granted_directory(&parent, identity(&parent)).expect("parent");
+    set_entry(
+        &directory,
+        &sid,
+        windows_sys::Win32::Security::Authorization::DENY_ACCESS,
+        FILE_WRITE_DATA,
+    )
+    .expect("inherited deny");
+    drop(directory);
+    let directory = open_granted_directory(&child, identity(&child)).expect("child");
+    set_entry(
+        &directory,
+        &sid,
+        SET_ACCESS,
+        READ_EXECUTE_MASK | FILE_WRITE_DATA,
+    )
+    .expect("explicit allow");
+    drop(directory);
+    let object = open_object(&child).expect("child");
+    let masks = entry_masks(&object, &[&sid]).expect("masks");
+    assert_ne!(
+        masks.allowed & FILE_WRITE_DATA,
+        0,
+        "the explicit allow is read"
+    );
+    assert_ne!(masks.denied & FILE_WRITE_DATA, 0, "the deny is inherited");
+    assert_eq!(
+        allowed_mask(&object, &[&sid]).expect("mask") & FILE_WRITE_DATA,
+        0
+    );
+    assert!(may_change(&child, &sid).expect("change check"));
+}
+
+/// A conditional allow entry, whose trustee and rights are not read here,
+/// counts as a change right, so a folder that carries one is refused.
+#[test]
+fn a_conditional_allow_entry_counts_as_a_change_right() {
+    use crate::private_store::windows::{apply_security, read_security};
+    use windows_sys::Win32::Storage::FileSystem::WRITE_OWNER;
+
+    let root = tempfile::tempdir().expect("root");
+    let folder = root.path().join("gh");
+    fs::create_dir(&folder).expect("folder");
+    let name = unique_name();
+    let sid = derive_sid(&name).expect("sid");
+    grant(
+        &folder,
+        identity(&folder),
+        &name,
+        ContainerAccess::ReadExecute,
+    )
+    .expect("creates the profile");
+    assert!(!may_change(&folder, &sid).expect("read-execute"));
+    let handle = OpenOptions::new()
+        .access_mode(READ_CONTROL | WRITE_DAC | WRITE_OWNER)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(&folder)
+        .expect("security handle");
+    let current = read_security(&handle).expect("security");
+    let text = sid_string(&sid).expect("sid text");
+    apply_security(
+        &handle,
+        &format!("{current}(XA;;FW;;;{text};(@User.Title == \"x\"))"),
+    )
+    .expect("conditional allow");
+    drop(handle);
+    let object = open_object(&folder).expect("folder");
+    let masks = entry_masks(&object, &[&sid]).expect("masks");
+    assert_eq!(masks.allowed & FILE_WRITE_DATA, 0, "no plain write entry");
+    assert!(may_change(&folder, &sid).expect("change check"));
+}
+
+/// Add one entry, as SDDL, after the folder's current entries.
+fn append_entry(folder: &Path, entry: &str) {
+    use crate::private_store::windows::{apply_security, read_security};
+    use windows_sys::Win32::Storage::FileSystem::WRITE_OWNER;
+
+    let handle = OpenOptions::new()
+        .access_mode(READ_CONTROL | WRITE_DAC | WRITE_OWNER)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(folder)
+        .expect("security handle");
+    let current = read_security(&handle).expect("security");
+    apply_security(&handle, &format!("{current}{entry}")).expect("entry");
+}
+
+/// A write entry for a principal that only the user's check reads, such as
+/// `Everyone`, or for a capability a run never holds, gives the container
+/// nothing; one for all (or all restricted) application packages or for
+/// `internetClient`, which a networked run holds, does.
+#[test]
+fn broad_principals_count_only_when_they_reach_the_container() {
+    let name = unique_name();
+    let sid = derive_sid(&name).expect("sid");
+    for (entry, changes) in [
+        ("(A;;FW;;;WD)", false),
+        ("(A;;FW;;;BU)", false),
+        ("(A;;FW;;;S-1-15-2-1)", true),
+        ("(A;;FW;;;S-1-15-2-2)", true),
+        ("(A;;FW;;;S-1-15-3-1)", true),
+        // A capability a run is never started with, as another app's on a
+        // user folder.
+        (
+            "(A;;FW;;;S-1-15-3-3557520199-3666692283-3112367039-3524159787-2791857073-3163583606-3692855932)",
+            false,
+        ),
+    ] {
+        let root = tempfile::tempdir().expect("root");
+        let folder = root.path().join("gh");
+        fs::create_dir(&folder).expect("folder");
+        assert!(!may_change(&folder, &sid).expect("before"), "{entry}");
+        append_entry(&folder, entry);
+        assert_eq!(
+            may_change(&folder, &sid).expect("after"),
+            changes,
+            "{entry}"
+        );
+    }
+}
+
+/// A deny read before an allow removes the rights it names: an explicit deny
+/// of every write right keeps an inherited read-write grant from changing the
+/// folder, while a deny of one right leaves the others.
+#[test]
+fn a_deny_before_an_allow_removes_the_rights_it_names() {
+    let root = tempfile::tempdir().expect("root");
+    let parent = root.path().join("tools");
+    let child = parent.join("gh");
+    fs::create_dir_all(&child).expect("folders");
+    let name = unique_name();
+    let sid = derive_sid(&name).expect("sid");
+    grant(
+        &parent,
+        identity(&parent),
+        &name,
+        ContainerAccess::ReadWrite,
+    )
+    .expect("grant");
+    assert!(may_change(&child, &sid).expect("inherited read-write"));
+    let deny = |mask| {
+        let directory = open_granted_directory(&child, identity(&child)).expect("child");
+        set_entry(
+            &directory,
+            &sid,
+            windows_sys::Win32::Security::Authorization::DENY_ACCESS,
+            mask,
+        )
+        .expect("explicit deny");
+    };
+    deny(FILE_WRITE_DATA);
+    assert!(may_change(&child, &sid).expect("other write rights remain"));
+    deny(CHANGE_MASK);
+    assert!(!may_change(&child, &sid).expect("every write right denied"));
+}
+
 #[test]
 fn grants_propagate_to_children_and_revocation_removes_them() {
     let root = tempfile::tempdir().expect("root");

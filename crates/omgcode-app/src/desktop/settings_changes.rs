@@ -1382,7 +1382,7 @@ impl DesktopService {
 
     /// As [`apply_checked`](Self::apply_checked) for a change that fails only
     /// with a core settings error.
-    fn apply(
+    pub(super) fn apply(
         &self,
         change: impl FnOnce(&mut ControlStore) -> Result<(), ControlError>,
     ) -> Result<SettingsOverview, DesktopError> {

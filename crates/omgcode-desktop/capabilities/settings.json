@@ -16,6 +16,7 @@
     "allow-settings-add-toolchain-profile",
     "allow-settings-add-web-fetch-host",
     "allow-settings-assign-toolchain-profile",
+    "allow-settings-bind-gh-token",
     "allow-settings-cancel-chatgpt-sign-in",
     "allow-settings-chatgpt-sign-in-address",
     "allow-settings-choose-package-cache",
@@ -53,6 +54,7 @@
     "allow-settings-sign-in-chatgpt",
     "allow-settings-sign-out-chatgpt",
     "allow-settings-unassign-toolchain-profile",
+    "allow-settings-unbind-gh-token",
     "allow-settings-unregister-workspace"
   ]
 }

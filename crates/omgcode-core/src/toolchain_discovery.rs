@@ -155,7 +155,8 @@ pub enum ProposalNote {
     /// Git without a network: commands that reach a remote fail.
     GitRemotes,
     /// The GitHub CLI without a network or a token: commands that call GitHub
-    /// fail.
+    /// fail unless the workspace binds the profile to a GitHub review host
+    /// (ADR-0147).
     GithubOffline,
 }
 
@@ -184,7 +185,7 @@ impl ProposalNote {
                 "Runs are offline unless the trusted CLI passes --network, and model runs never are. Commands that reach a remote, such as clone, fetch, pull, and push, fail. Git is told not to ask for a credential on a terminal; a credential helper or askpass program it is configured with can still run."
             }
             Self::GithubOffline => {
-                "Runs are offline unless the trusted CLI passes --network, and model runs never are, so gh commands that call GitHub, such as gh pr view, fail. The profile records no GitHub token."
+                "Runs are offline unless the trusted CLI passes --network. Model runs are offline too, so gh commands that call GitHub, such as gh pr view, fail, unless the workspace binds this profile to a GitHub review host, which gives its gh that host's token and network access. The profile itself records no GitHub token."
             }
         }
     }

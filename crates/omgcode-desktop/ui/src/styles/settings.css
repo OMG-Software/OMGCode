@@ -616,6 +616,16 @@
   align-items: center;
 }
 
+/* The GitHub token choice (ADR-0147), indented under its profile's switch. */
+.workspace-profile-token {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px 50px;
+  font-size: var(--settings-secondary-size);
+}
+
 .granted-folders,
 .package-cache,
 .workspace-instructions {

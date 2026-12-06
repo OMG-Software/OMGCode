@@ -341,4 +341,23 @@ export const settingsApi = {
       workspace_id: workspaceId,
       name,
     }),
+  /**
+   * Binds a toolchain profile's `gh` to a `github` review host's token (ADR-0147) after a system
+   * confirmation that names the workspace, the profile, and the host. Sends names only; the token
+   * never reaches the window.
+   */
+  bindGhToken: (revision: number, workspaceId: string, profile: string, host: string) =>
+    invokeCommand<SettingsOverview>("settings_bind_gh_token", {
+      revision,
+      workspace_id: workspaceId,
+      profile,
+      host,
+    }),
+  /** Ends a profile's token binding. It narrows access, so no dialog opens; Rust stops its runs. */
+  unbindGhToken: (revision: number, workspaceId: string, profile: string) =>
+    invokeCommand<SettingsOverview>("settings_unbind_gh_token", {
+      revision,
+      workspace_id: workspaceId,
+      profile,
+    }),
 };

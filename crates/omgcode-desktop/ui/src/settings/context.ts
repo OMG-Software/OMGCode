@@ -148,6 +148,13 @@ export interface Actions {
   assignToolchainProfile(workspaceId: string, name: string): Change;
   /** Unassigns a toolchain profile and revokes the grants it alone needed; Rust confirms natively. */
   unassignToolchainProfile(workspaceId: string, name: string): Change;
+  /**
+   * Gives a workspace profile's `gh` the token of a `github` review host (ADR-0147). Rust names
+   * the workspace, profile, and host in a system confirmation; the confirmation is the consent.
+   */
+  bindGhToken(workspaceId: string, profile: string, host: string): Change;
+  /** Ends the binding. It narrows access, so Rust asks nothing and stops the runs that used it. */
+  unbindGhToken(workspaceId: string, profile: string): Change;
 }
 
 /**

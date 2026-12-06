@@ -152,8 +152,8 @@ pub use self::settings_discovery::{
 };
 pub use self::settings_execution::{
     ContainerAccessChoice, ContainerGrantRequest, ContainerRevokeRequest, EnvironmentEntry,
-    GitWorkerGrantRequest, PackageProfileAddRequest, ProfileAssignmentRequest,
-    ProfileRemoveRequest, ToolchainProfileAddRequest,
+    GhTokenBindRequest, GhTokenUnbindRequest, GitWorkerGrantRequest, PackageProfileAddRequest,
+    ProfileAssignmentRequest, ProfileRemoveRequest, ToolchainProfileAddRequest,
 };
 pub use self::settings_folders::{FolderAddRequest, FolderRemoveRequest, FolderSetRequest};
 pub use self::settings_skills::{SkillChoice, SkillRemoveRequest, SkillStateRequest};
@@ -184,19 +184,19 @@ pub use self::wire::{
     ConnectionOrigin, ConnectionRemoveRequest, ConnectionSelectRequest, ConnectionSourceView,
     ConnectionStatus, ConnectionStatusRequest, ConnectionView, ContainerGrantView,
     ContextBreakdown, ContextMeterDto, ContextPartDto, ContextPartId, Decision, EntryKind,
-    GitIdentityRequest, GitIdentityView, GitIndexState, GitPathView, GitStatusState, GitStatusView,
-    GitWorkerState, GitWorkerView, GitWorktreeState, GrantedFolderView, MessageRoleDto,
-    ModelChoice, NewConnectionKind, PackageProfileView, PermissionFlags, PermissionsChangeRequest,
-    PreferencesSource, ProviderProfileView, ReviewHostAddRequest, ReviewHostRemoveRequest,
-    ReviewHostTokenRequest, ReviewHostView, ReviewInfoView, ReviewMark, ReviewOperation,
-    ReviewOperationError, ReviewOperationRequest, ReviewOperationState, ReviewProgressView,
-    ReviewRemoveResult, ReviewSkillList, ReviewSkillView, ReviewStartRequest, SearchHit,
-    SearchRequest, SearchResult, SearchRoleDto, SessionContext, SessionCreateRequest,
-    SessionEffortSelectRequest, SessionModelSelectRequest, SessionRequest, SessionSetup,
-    SessionSetupChoice, SessionSetupProvider, SessionSkills, SessionStatus, SessionSummary,
-    SessionTree, SettingsOverview, SettingsRevisionRequest, SettingsScope, SkillOverrideView,
-    SkillSettingView, SnippetPart, ToolOutcomeDto, ToolchainProfileView, ToolsMode,
-    TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest, TreeSort, TreeView,
+    GhTokenBindingView, GitIdentityRequest, GitIdentityView, GitIndexState, GitPathView,
+    GitStatusState, GitStatusView, GitWorkerState, GitWorkerView, GitWorktreeState,
+    GrantedFolderView, MessageRoleDto, ModelChoice, NewConnectionKind, PackageProfileView,
+    PermissionFlags, PermissionsChangeRequest, PreferencesSource, ProviderProfileView,
+    ReviewHostAddRequest, ReviewHostRemoveRequest, ReviewHostTokenRequest, ReviewHostView,
+    ReviewInfoView, ReviewMark, ReviewOperation, ReviewOperationError, ReviewOperationRequest,
+    ReviewOperationState, ReviewProgressView, ReviewRemoveResult, ReviewSkillList, ReviewSkillView,
+    ReviewStartRequest, SearchHit, SearchRequest, SearchResult, SearchRoleDto, SessionContext,
+    SessionCreateRequest, SessionEffortSelectRequest, SessionModelSelectRequest, SessionRequest,
+    SessionSetup, SessionSetupChoice, SessionSetupProvider, SessionSkills, SessionStatus,
+    SessionSummary, SessionTree, SettingsOverview, SettingsRevisionRequest, SettingsScope,
+    SkillOverrideView, SkillSettingView, SnippetPart, ToolOutcomeDto, ToolchainProfileView,
+    ToolsMode, TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest, TreeSort, TreeView,
     WorkspaceChoice, WorkspaceGroup, WorkspaceInstructionsRequest, WorkspaceList,
     WorkspaceRevisionRequest, WorkspaceSettingsView,
 };
