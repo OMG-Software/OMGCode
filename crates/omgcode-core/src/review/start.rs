@@ -106,9 +106,13 @@ pub(crate) fn start_with<E: From<ReviewError>>(
     make_client: MakeClient<'_>,
 ) -> Result<StartedReview, E> {
     let data_directory = request.data_directory;
-    // A GitHub sign-in's token is refreshed before it is loaded, outside the
-    // settings lock (ADR-0148). A failure shows when the load refuses it.
-    let _failures = crate::control::refresh_github_sign_ins(data_directory, cancel);
+    // The addressed host's GitHub sign-in is refreshed before its token is
+    // loaded, outside the settings lock (ADR-0148). No other host is
+    // contacted, and a failure shows when the load refuses the token.
+    if let Some(host_id) = addressed_host(request) {
+        let _failures =
+            crate::control::refresh_github_sign_in_of_host(data_directory, host_id, cancel);
+    }
     let plan = plan(request, make_client)?;
     sweep_orphans(data_directory);
     cancelled(cancel)?;
@@ -129,6 +133,27 @@ pub(crate) fn start_with<E: From<ReviewError>>(
             Err(error)
         }
     }
+}
+
+/// The recorded host the request's address names, read with the settings
+/// released at once. `None` for any refusal, which [`plan`] reports itself.
+fn addressed_host(request: &StartRequest<'_>) -> Option<Uuid> {
+    let store = ControlStore::open_existing_waiting(request.data_directory)
+        .ok()
+        .flatten()?;
+    let hosts: Vec<UrlHost<'_>> = store
+        .review_hosts()
+        .iter()
+        .map(|status| UrlHost {
+            id: status.id(),
+            name: status.name(),
+            kind: status.kind(),
+            endpoint: status.endpoint(),
+        })
+        .collect();
+    parse_pull_request_url(request.address, &hosts)
+        .ok()
+        .map(|parsed| parsed.host_id)
 }
 
 /// What the first look at the settings decided.

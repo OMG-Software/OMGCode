@@ -603,8 +603,7 @@ async fn post_form(
     // zeroed when dropped, like every other copy of them in this module.
     let body = read_error_body(&mut response, cancel)
         .await
-        .map_err(provider_to_sign_in)?
-        .map(Zeroizing::new);
+        .map_err(provider_to_sign_in)?;
     Ok((status, body))
 }
 

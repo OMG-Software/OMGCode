@@ -31,7 +31,7 @@ use omgcode_core::control::{
 };
 use omgcode_core::provider::github_device::{
     self, DeviceCode, DeviceEndpoints, GitHubAccount, GitHubSignInError, GitHubTokens,
-    REVOKE_PAGE_PREFIX, VERIFICATION_ADDRESS, valid_client_id,
+    REVOKE_PAGE_PREFIX, SCOPE, VERIFICATION_ADDRESS, valid_client_id,
 };
 use omgcode_core::review_host::{ReviewHostClient, ReviewHostEndpoint, ReviewHostKind};
 use omgcode_core::turn::CancelToken;
@@ -47,17 +47,27 @@ pub trait GitHubDeviceFlow {
     fn start(&mut self, client_id: &str, cancel: &CancelToken)
     -> Result<String, GitHubSignInError>;
 
-    /// Wait until the operator approves the code, then read the account the
-    /// token belongs to.
+    /// Wait until the operator approves the code and GitHub issues a token.
     ///
     /// # Errors
     ///
-    /// The wait's or the account read's failure.
+    /// The wait's failure.
     fn finish(
         &mut self,
         client_id: &str,
         cancel: &CancelToken,
-    ) -> Result<(GitHubTokens, GitHubAccount), GitHubSignInError>;
+    ) -> Result<GitHubTokens, GitHubSignInError>;
+
+    /// Read the account `tokens` belong to.
+    ///
+    /// # Errors
+    ///
+    /// The account read's failure.
+    fn account(
+        &mut self,
+        tokens: &GitHubTokens,
+        cancel: &CancelToken,
+    ) -> Result<GitHubAccount, GitHubSignInError>;
 }
 
 /// The device flow against github.com.
@@ -83,23 +93,29 @@ impl GitHubDeviceFlow for GitHubDotCom {
         &mut self,
         client_id: &str,
         cancel: &CancelToken,
-    ) -> Result<(GitHubTokens, GitHubAccount), GitHubSignInError> {
+    ) -> Result<GitHubTokens, GitHubSignInError> {
         let code = self.code.take().ok_or(GitHubSignInError::Expired)?;
-        let tokens = github_device::wait_for_tokens(
+        github_device::wait_for_tokens(
             &DeviceEndpoints::github(),
             client_id,
             &code,
             &github_device::pause,
             cancel,
-        )?;
+        )
+    }
+
+    fn account(
+        &mut self,
+        tokens: &GitHubTokens,
+        cancel: &CancelToken,
+    ) -> Result<GitHubAccount, GitHubSignInError> {
         let endpoint = ReviewHostEndpoint::new(ReviewHostKind::GitHub, None, None)
             .map_err(|_| GitHubSignInError::AccountUnreadable)?;
         let secret = Secret::new(tokens.access_token.as_bytes().to_vec())
             .map_err(|_| GitHubSignInError::Malformed)?;
         let client =
             ReviewHostClient::new(&endpoint, &secret).map_err(|_| GitHubSignInError::Malformed)?;
-        let account = github_device::read_account(&client, cancel)?;
-        Ok((tokens, account))
+        github_device::read_account(&client, cancel)
     }
 }
 
@@ -113,8 +129,14 @@ pub enum GitHubSignInFailure {
     Settings(ControlError),
     /// No protected credential store can hold the tokens. Nothing was sent.
     Store(CredentialError),
-    /// GitHub, the operator, or the browser ended the sign-in.
+    /// GitHub, the operator, or the browser ended the sign-in before GitHub
+    /// issued a token.
     SignIn(GitHubSignInError),
+    /// GitHub issued a token, and the sign-in ended before recording it: a
+    /// cancel, a token without the `repo` scope, or an account or record that
+    /// could not be used. The token stays valid on GitHub until the operator
+    /// ends it on [`revoke_page`].
+    Unrecorded(GitHubSignInError),
     /// GitHub issued a token, and recording it failed or may have failed.
     /// The unrecorded token stays valid on GitHub until the operator ends it
     /// on [`revoke_page`].
@@ -127,6 +149,11 @@ impl std::fmt::Display for GitHubSignInFailure {
             Self::Settings(error) => write!(formatter, "settings: {error}"),
             Self::Store(error) => write!(formatter, "credential store: {error}"),
             Self::SignIn(error) => write!(formatter, "{}: {error}", error.code()),
+            Self::Unrecorded(error) => write!(
+                formatter,
+                "{}: {error}; GitHub issued a token that was not recorded",
+                error.code()
+            ),
             Self::Record(error) => write!(formatter, "{error}"),
         }
     }
@@ -218,9 +245,11 @@ pub fn plan_github_sign_in(
 ///
 /// # Errors
 ///
-/// See [`GitHubSignInFailure`]. A cancel after GitHub issued the token but
-/// before it is recorded leaves it unrecorded, and is reported as
-/// `cancelled`.
+/// See [`GitHubSignInFailure`]. A cancel after GitHub issued the token and
+/// before recording starts leaves it unrecorded, as
+/// [`GitHubSignInFailure::Unrecorded`]. Recording is the commit point: a
+/// cancel that arrives once it has started is too late, and the sign-in is
+/// recorded and returned as a success.
 pub fn sign_in_with_github(
     data_root: &Path,
     name: &str,
@@ -239,18 +268,33 @@ pub fn sign_in_with_github(
         .start(client_id, cancel)
         .map_err(GitHubSignInFailure::SignIn)?;
     show_code(&user_code).map_err(GitHubSignInFailure::SignIn)?;
-    let (tokens, account) = flow
+    let tokens = flow
         .finish(client_id, cancel)
         .map_err(GitHubSignInFailure::SignIn)?;
+    // From here GitHub has issued a token, so every failure says how to end it.
+    let account = flow
+        .account(&tokens, cancel)
+        .map_err(GitHubSignInFailure::Unrecorded)?;
     if cancel.is_cancelled() {
-        return Err(GitHubSignInFailure::SignIn(GitHubSignInError::Cancelled));
+        return Err(GitHubSignInFailure::Unrecorded(
+            GitHubSignInError::Cancelled,
+        ));
     }
+    // The confirmation promised the `repo` scope; a token without it is not
+    // recorded as if it had it.
+    if !tokens.scopes.iter().any(|scope| scope == SCOPE) {
+        return Err(GitHubSignInFailure::Unrecorded(
+            GitHubSignInError::ScopeMissing,
+        ));
+    }
+    let unrecorded = || GitHubSignInFailure::Unrecorded(GitHubSignInError::TokenStore);
     let sign_in = GitHubSignIn::new(client_id, account.id, &account.login, &tokens.scopes)
-        .map_err(|_| GitHubSignInFailure::SignIn(GitHubSignInError::Malformed))?;
+        .map_err(|_| GitHubSignInFailure::Unrecorded(GitHubSignInError::Malformed))?;
     let first_record = github_device::record::initial_record(client_id, account.id, &tokens)
-        .map_err(GitHubSignInFailure::Store)?;
-    let credentials = CredentialStore::open(data_root).map_err(GitHubSignInFailure::Store)?;
-    let mut store = open_settings(data_root)?;
+        .map_err(|_| unrecorded())?;
+    let credentials = CredentialStore::open(data_root).map_err(|_| unrecorded())?;
+    let mut store = open_settings(data_root).map_err(|_| unrecorded())?;
+    // Recording starts here and is not cancelled.
     let (credential_id, orphans) = if exists {
         let set = store
             .sign_in_review_host(

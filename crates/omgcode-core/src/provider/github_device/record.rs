@@ -59,7 +59,9 @@ struct RecordOut<'a> {
     scopes: &'a [String],
 }
 
-/// The persisted record, owned for reading.
+/// The persisted record, owned for reading. Each token moves into zeroing
+/// storage as it is read, so a record refused at a later field drops it
+/// zeroed.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecordIn {
@@ -67,14 +69,29 @@ struct RecordIn {
     generation: u64,
     client_id: String,
     account_id: u64,
-    access_token: String,
-    #[serde(default)]
-    refresh_token: Option<String>,
+    #[serde(deserialize_with = "zeroing")]
+    access_token: Zeroizing<String>,
+    #[serde(default, deserialize_with = "zeroing_option")]
+    refresh_token: Option<Zeroizing<String>>,
     #[serde(default)]
     expires_at: Option<u64>,
     #[serde(default)]
     refresh_expires_at: Option<u64>,
     scopes: Vec<String>,
+}
+
+fn zeroing<'de, D>(deserializer: D) -> Result<Zeroizing<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Zeroizing::new)
+}
+
+fn zeroing_option<'de, D>(deserializer: D) -> Result<Option<Zeroizing<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer).map(|token| token.map(Zeroizing::new))
 }
 
 /// The current record of one sign-in and the slot that holds it.
@@ -142,8 +159,8 @@ fn decode(secret: &Secret, slots: SignInSlots<'_>) -> Option<(u64, GitHubTokens)
         scopes,
     } = record;
     let tokens = GitHubTokens {
-        access_token: Zeroizing::new(access_token),
-        refresh_token: refresh_token.map(Zeroizing::new),
+        access_token,
+        refresh_token,
         expires_at,
         refresh_expires_at,
         scopes,

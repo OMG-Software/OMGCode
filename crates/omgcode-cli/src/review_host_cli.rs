@@ -228,13 +228,34 @@ fn sign_in_error(failure: omgcode_app::GitHubSignInFailure, client_id: &str) -> 
         Failure::Settings(error) => control_error(error),
         Failure::Store(error) => credential_error(error),
         Failure::SignIn(error) => CliError::new(error.code(), error.to_string()),
-        Failure::Record(error) => {
-            let mut error = review_host_error(error);
-            error.message = format!(
-                "{} GitHub issued a token that was not recorded; end it at {}.",
-                error.message,
+        Failure::Unrecorded(error) => CliError::new(
+            error.code(),
+            format!(
+                "{error}. GitHub issued a token that was not recorded; end it at {}.",
                 omgcode_app::revoke_page(client_id)
+            ),
+        ),
+        Failure::Record(error) => {
+            // An uncertain binding may be the host's usable token once
+            // replayed, so it is not called unrecorded.
+            let uncertain = matches!(
+                error,
+                omgcode_core::control::ReviewHostCredentialError::BindingUncertain { .. }
             );
+            let mut error = review_host_error(error);
+            error.message = if uncertain {
+                format!(
+                    "{} If `review-host list` does not show the sign-in, GitHub issued a token that was not recorded; end it at {}.",
+                    error.message,
+                    omgcode_app::revoke_page(client_id)
+                )
+            } else {
+                format!(
+                    "{} GitHub issued a token that was not recorded; end it at {}.",
+                    error.message,
+                    omgcode_app::revoke_page(client_id)
+                )
+            };
             error
         }
     }
@@ -370,6 +391,18 @@ mod tests {
             "Ov23liClient",
         );
         assert_eq!(error.code, "control");
+        assert!(
+            error
+                .message
+                .contains("https://github.com/settings/connections/applications/Ov23liClient"),
+            "{}",
+            error.message
+        );
+        let error = sign_in_error(
+            Failure::Unrecorded(GitHubSignInError::ScopeMissing),
+            "Ov23liClient",
+        );
+        assert_eq!(error.code, "github_scope_missing");
         assert!(
             error
                 .message

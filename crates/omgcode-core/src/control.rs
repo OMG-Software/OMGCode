@@ -103,7 +103,8 @@ pub use provider::{
 pub use review_host::{
     GitHubSignIn, LoadedReviewHost, MAX_REVIEW_HOSTS, NewReviewHost, ReviewHostAdded,
     ReviewHostCredentialError, ReviewHostRecord, ReviewHostRemoval, ReviewHostStatus,
-    ReviewHostTokenSet, ReviewHostUnbinding, ReviewHostUseError, refresh_github_sign_ins,
+    ReviewHostTokenSet, ReviewHostUnbinding, ReviewHostUseError, refresh_github_sign_in_of_host,
+    refresh_github_sign_ins_for_workspace,
 };
 
 pub use review_workspace::{

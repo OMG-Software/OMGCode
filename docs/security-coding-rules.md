@@ -522,7 +522,10 @@ planned. These rules bind the changes that implement the
   journal, and output. Never hold the settings lock across a GitHub request,
   record the tokens with the revision the operator started from, and refresh
   only under the binding's session lock after checking its signed-out marker.
-  Write the marker before deleting a replaced or removed sign-in's slots.
+  Write the marker before deleting a replaced or removed sign-in's slots,
+  and keep the slots when the lock or the marker fails. Refresh only the
+  sign-ins the operation can load. Do not record a token without the scope
+  the confirmation named.
 - Let only an operator-recorded self-hosted review host resolve to a private
   address. Refuse loopback, link-local, unspecified, multicast, and broadcast
   addresses for every host, and pin the connection to the checked addresses.

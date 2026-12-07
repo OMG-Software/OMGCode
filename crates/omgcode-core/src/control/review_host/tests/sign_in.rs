@@ -233,6 +233,58 @@ fn removing_a_signed_in_host_deletes_both_slots() {
     }
 }
 
+/// A refresh contacts only the sign-ins its caller selects: a review start's
+/// addressed host, or the hosts a chat turn's workspace can load.
+#[test]
+fn a_refresh_contacts_only_the_selected_sign_ins() {
+    let fixture = fixture();
+    let mut store = fixture.store();
+    let revision = store.revision();
+    // Half an hour left: inside the refresh margin, so a selected sign-in is
+    // refreshed.
+    let record =
+        initial_record(CLIENT, ACCOUNT, &tokens(ACCESS, REFRESH, 30 * 60)).expect("record");
+    let added = fixture.stored(
+        "add",
+        store.add_signed_in_review_host(
+            &fixture.credentials,
+            "github",
+            &record,
+            sign_in(),
+            revision,
+        ),
+    );
+    track_slots(&fixture, added.binding.id());
+    let host_id = store.review_host("github").expect("host").id();
+    // The refresh opens the store itself; Windows locks it while open.
+    drop(store);
+    // A loopback port with nothing listening: a selected refresh fails there.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+    let base = format!("http://{}", closed.local_addr().expect("address"));
+    drop(closed);
+    let endpoints = crate::provider::github_device::DeviceEndpoints::loopback(&base);
+    let cancel = crate::turn::CancelToken::new();
+
+    let none = refresh_github_sign_ins_at(&fixture.data, &endpoints, &|_, _| false, &cancel);
+    assert!(none.is_empty(), "{none:?}");
+    // Nothing is selected for an unknown host or a workspace bound to none,
+    // so GitHub's own addresses are never contacted.
+    let other_host = refresh_github_sign_in_of_host(&fixture.data, uuid::Uuid::new_v4(), &cancel);
+    assert!(other_host.is_empty(), "{other_host:?}");
+    let unbound = crate::policy::WorkspaceId::from_uuid(uuid::Uuid::new_v4()).expect("workspace");
+    let unbound = refresh_github_sign_ins_for_workspace(&fixture.data, unbound, &cancel);
+    assert!(unbound.is_empty(), "{unbound:?}");
+
+    let selected = refresh_github_sign_ins_at(
+        &fixture.data,
+        &endpoints,
+        &|_, status| status.id() == host_id,
+        &cancel,
+    );
+    assert_eq!(selected.len(), 1, "{selected:?}");
+    assert_eq!(selected[0].0, "github");
+}
+
 #[test]
 fn only_a_github_name_can_sign_in() {
     let fixture = fixture();

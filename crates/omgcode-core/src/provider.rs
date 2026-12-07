@@ -1134,6 +1134,7 @@ impl LocalModelClient {
             let failure = read_error_body(&mut response, cancel)
                 .await?
                 .as_deref()
+                .map(Vec::as_slice)
                 .and_then(responses::failure_in_error_body);
             return Err(failure.map_or(
                 ProviderError::HttpStatus(status.as_u16()),
@@ -1167,11 +1168,16 @@ impl LocalModelClient {
 /// HTTP/1, the only protocol this client speaks, one piece is one socket
 /// read, which hyper 1.12.0 caps at its 417,792-byte read buffer
 /// (`proto/h1/io.rs`, `DEFAULT_MAX_BUFFER_SIZE`).
+///
+/// A sign-in's answer holds tokens, so the body is kept in a zeroing buffer
+/// from the first piece, sized for the limit so it never moves: every exit,
+/// a cancel or a body that is too long included, zeroes what was read.
 async fn read_error_body(
     response: &mut Response,
     cancel: &CancelToken,
-) -> Result<Option<Vec<u8>>, ProviderError> {
-    let mut bytes = Vec::new();
+) -> Result<Option<Zeroizing<Vec<u8>>>, ProviderError> {
+    let capacity = usize::try_from(MAX_ERROR_BODY_BYTES).unwrap_or(usize::MAX);
+    let mut bytes = Zeroizing::new(Vec::with_capacity(capacity));
     loop {
         if cancel.is_cancelled() {
             return Err(ProviderError::Cancelled);

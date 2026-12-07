@@ -277,8 +277,25 @@ fn retire_binding(
     if sign_in.is_none() {
         return (delete_unbound_credential(credentials, binding), None);
     }
-    // Held until both slots are deleted.
-    let _session = storage_root.and_then(|root| github_device::end_session(root, binding.id()));
+    // Held until both slots are deleted. Without the lock and a written
+    // signed-out marker a refresh that is waiting could write a new token
+    // after the deletion, so both slots are kept and reported instead: no
+    // record names them, so nothing loads them, and their identifiers cover
+    // every slot such a refresh could write.
+    let Some(_session) =
+        storage_root.and_then(|root| github_device::end_session(root, binding.id()).ok())
+    else {
+        let kept = |id: CredentialId| OrphanedCredential {
+            id,
+            error: CredentialError::Io(std::io::Error::other(
+                "the sign-in could not be ended under its session lock, so its token slot was kept",
+            )),
+        };
+        return (
+            Some(kept(binding.id().clone())),
+            Some(kept(github_device::record::companion_id(binding.id()))),
+        );
+    };
     let mut bound = None;
     let mut companion = None;
     for orphan in delete_github_slots(credentials, binding) {
@@ -1031,30 +1048,62 @@ impl ControlStore {
     }
 }
 
-/// Refresh every recorded GitHub sign-in whose token has less than an hour
-/// left (ADR-0148). A review start and a chat turn call this first, so a
-/// token they load later has at least that long to run.
-///
-/// The settings store is opened only to list the sign-ins and is released
-/// before any request: each refresh runs under its own session lock alone. A
-/// sign-in whose binding changed meanwhile finds its session ended and sends
-/// nothing. Failures are returned and stop nothing else; an operation that
-/// then loads an expired token is refused with `github_token_expired`.
-pub fn refresh_github_sign_ins(
+/// Refresh the GitHub sign-in of the review host `host_id`, if it has one
+/// and its token has less than an hour left (ADR-0148). A review start calls
+/// this for the host its address names, so the token it loads has at least
+/// that long to run. See [`refresh_github_sign_ins_for_workspace`].
+pub fn refresh_github_sign_in_of_host(
     data_directory: &Path,
+    host_id: Uuid,
     cancel: &crate::turn::CancelToken,
 ) -> Vec<(String, GitHubSignInError)> {
     refresh_github_sign_ins_at(
         data_directory,
         &github_device::DeviceEndpoints::github(),
+        &|_, status| status.id() == host_id,
         cancel,
     )
 }
 
-/// [`refresh_github_sign_ins`] against `endpoints`; tests give a loopback one.
+/// Refresh the GitHub sign-ins a turn in `workspace_id` can load: the hosts
+/// bound to the workspace's `gh` profiles (ADR-0147) and, for a review
+/// workspace, its own host. Hosts the workspace cannot use are not contacted.
+///
+/// The settings store is opened only to list the sign-ins and is released
+/// before any request: each refresh runs under its own session lock alone. A
+/// sign-in whose replacement or removal has written its signed-out marker
+/// sends nothing. A refresh that listed the sign-in before a removal was
+/// recorded, and takes the lock before the removal writes the marker, can
+/// still send one refresh request and store the new pair; the removal then
+/// waits for the lock and deletes both slots, so nothing loads that pair,
+/// and a slot it cannot delete is reported. Failures are returned and stop
+/// nothing else; an operation that then loads an expired token is refused
+/// with `github_token_expired`.
+pub fn refresh_github_sign_ins_for_workspace(
+    data_directory: &Path,
+    workspace_id: crate::policy::WorkspaceId,
+    cancel: &crate::turn::CancelToken,
+) -> Vec<(String, GitHubSignInError)> {
+    refresh_github_sign_ins_at(
+        data_directory,
+        &github_device::DeviceEndpoints::github(),
+        &|store, status| {
+            store.gh_token_bindings().iter().any(|binding| {
+                binding.workspace_id() == workspace_id && binding.host_id() == status.id()
+            }) || store
+                .review_workspace(workspace_id)
+                .is_some_and(|review| review.host_id() == status.id())
+        },
+        cancel,
+    )
+}
+
+/// Refresh the recorded sign-ins `select` picks, one after another, against
+/// `endpoints`; tests give a loopback one.
 pub(crate) fn refresh_github_sign_ins_at(
     data_directory: &Path,
     endpoints: &github_device::DeviceEndpoints,
+    select: &dyn Fn(&ControlStore, &ReviewHostStatus) -> bool,
     cancel: &crate::turn::CancelToken,
 ) -> Vec<(String, GitHubSignInError)> {
     let signed_in: Vec<(String, CredentialBinding, GitHubSignIn)> =
@@ -1062,6 +1111,7 @@ pub(crate) fn refresh_github_sign_ins_at(
             Ok(Some(store)) => store
                 .review_hosts()
                 .iter()
+                .filter(|status| select(&store, status))
                 .filter_map(|status| {
                     status
                         .sign_in

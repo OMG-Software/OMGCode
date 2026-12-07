@@ -409,6 +409,27 @@ impl DesktopError {
         }
     }
 
+    /// Add that GitHub issued a token the sign-in did not record, and where
+    /// the operator ends it (ADR-0148). The code is kept.
+    pub(crate) fn with_unrecorded_github_token(mut self, revoke_page: &str) -> Self {
+        self.message = format!(
+            "{} GitHub issued a token that was not recorded; end the app's access at {revoke_page}.",
+            self.message
+        );
+        self
+    }
+
+    /// Add, for a sign-in whose binding is uncertain, what to do if replay
+    /// shows it was not recorded (ADR-0148). The token may be the host's
+    /// usable one, so it is not called unrecorded. The code is kept.
+    pub(crate) fn with_uncertain_github_token(mut self, revoke_page: &str) -> Self {
+        self.message = format!(
+            "{} If the host does not show the sign-in, GitHub issued a token that was not recorded; end the app's access at {revoke_page}.",
+            self.message
+        );
+        self
+    }
+
     /// A ChatGPT sign-out was recorded, but the settings could not be read
     /// again for the window. `revoked` says whether OpenAI confirmed it.
     pub(crate) fn signed_out_unread(revoked: bool) -> Self {
@@ -508,25 +529,29 @@ impl DesktopError {
         )
     }
 
-    /// The new token is bound, but the one it replaced was not deleted. The
-    /// host now names the new token, so only this identifier finds the old one.
-    pub(crate) fn replaced_token_orphaned(old: &CredentialId) -> Self {
+    /// The new token is bound, but items of the one it replaced were not
+    /// deleted: its bound item, a GitHub sign-in's second slot (ADR-0148), or
+    /// both. The host now names the new token, so only these identifiers find
+    /// the old items.
+    pub(crate) fn replaced_token_orphaned(old: &[&CredentialId]) -> Self {
         Self::new(
             "credential_orphaned",
             format!(
-                "The new token is set, but the token it replaced, {old}, could not be deleted and may remain in the operating system's credential store with no review host naming it. Delete it there."
+                "The new token is set, but the replaced token's stored {} could not be deleted and may remain in the operating system's credential store with no review host naming them. Delete them there.",
+                orphan_list(old)
             ),
         )
     }
 
-    /// The review host is removed, but its stored token was not deleted. No
-    /// record names the item any more, so nothing sends it, and its opaque
-    /// identifier is reported.
-    pub(crate) fn removed_token_orphaned(credential_id: &CredentialId) -> Self {
+    /// The review host is removed, but items of its stored token were not
+    /// deleted. No record names them any more, so nothing sends them, and
+    /// their opaque identifiers are reported.
+    pub(crate) fn removed_token_orphaned(items: &[&CredentialId]) -> Self {
         Self::new(
             "credential_orphaned",
             format!(
-                "The review host was removed, but its stored token {credential_id} could not be deleted and may remain in the operating system's credential store with no review host naming it. Nothing sends it. Delete it there."
+                "The review host was removed, but its stored {} could not be deleted and may remain in the operating system's credential store with no review host naming them. Nothing sends them. Delete them there.",
+                orphan_list(items)
             ),
         )
     }
@@ -807,6 +832,15 @@ impl fmt::Display for DesktopError {
 }
 
 impl std::error::Error for DesktopError {}
+
+/// "item a" or "items a, b", for an orphaned-token message.
+fn orphan_list(items: &[&CredentialId]) -> String {
+    let names: Vec<String> = items.iter().map(ToString::to_string).collect();
+    match names.as_slice() {
+        [one] => format!("item {one}"),
+        _ => format!("items {}", names.join(", ")),
+    }
+}
 
 #[cfg(test)]
 mod tests {

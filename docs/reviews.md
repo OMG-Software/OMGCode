@@ -121,9 +121,10 @@ pasted token
   Flow** ticked, and gives OMGCode its client ID, which is public. No client
   secret is asked for or stored. The steps are on the `settings` card.
 - The sign-in uses GitHub's device flow and asks for the `repo` scope: read
-  and write access to every repository the account can reach, private ones
-  included, and to repositories of organizations that allow the app. A
-  native confirmation, or the CLI's own command, says so first.
+  access to every repository the account can reach, private ones included,
+  and write access wherever the account itself may write, in repositories of
+  organizations that allow the app as well. A native confirmation, or the
+  CLI's own command, says so first.
 - Requests go only to `https://github.com/login/device/code`,
   `https://github.com/login/oauth/access_token`, and
   `https://api.github.com/user`. A device code that names any other
@@ -132,18 +133,28 @@ pasted token
   interval is 5 to 60 seconds and a code lives at most 30 minutes.
 - No settings lock is held while the operator is on GitHub. The tokens are
   recorded with the revision the operator started from, so a settings change
-  made meanwhile is refused as stale and nothing is recorded.
+  made meanwhile is refused as stale and nothing is recorded; GitHub has
+  issued the token by then, so the error names the revoke page below.
 - A name no host has adds a `github` host. A `github` host's pasted token or
   earlier sign-in is replaced, and its items deleted. Pasting a token with
   **Set token…** or `review-host set-token` ends the sign-in. Another kind
   is refused.
 - The record names the client ID, the account identifier and login, and the
   granted scopes. Expiring tokens are kept in two rotating slots under a
-  per-binding lock, as the ChatGPT sign-in keeps its own. A review start and a
-  chat turn refresh a token with less than an hour left first, with the
-  settings store released. A token with less than a minute left is refused as
-  `github_token_expired`, and an ended sign-in as `signin_required`; both say
-  to sign in again.
+  per-binding lock, as the ChatGPT sign-in keeps its own. A review start
+  tries to refresh the addressed host's token, and a chat turn with tools the
+  tokens of hosts its workspace can load, when less than an hour is left,
+  with the settings store released; no other host is contacted. A refresh
+  that fails, for example while GitHub is unreachable, leaves the old token
+  in place and stops nothing. A token with less than a minute left is
+  refused as `github_token_expired`, and an ended sign-in as
+  `signin_required`; both say to sign in again. A refresh also ends the old
+  access token on GitHub, so an operation that loaded it earlier may be
+  refused there and has to be run again.
+- A token granted without the `repo` scope is not recorded
+  (`github_scope_missing`). A cancel or failure after GitHub issued the token
+  and before recording starts leaves it unrecorded, and the error names the
+  revoke page below; once recording has started, a cancel is too late.
 - OMGCode cannot revoke a token on GitHub, because that needs the app's
   client secret. Removing or replacing a host deletes its tokens here only;
   the operator ends the app's access at

@@ -179,6 +179,11 @@ pub enum GitHubSignInError {
     /// The protected token store or the session lock could not be used.
     #[error("the GitHub sign-in's protected token store could not be used")]
     TokenStore,
+    /// GitHub issued a token without the `repo` scope the sign-in asked for.
+    #[error(
+        "GitHub granted the token without the repo scope; check the OAuth app and sign in again"
+    )]
+    ScopeMissing,
 }
 
 impl GitHubSignInError {
@@ -200,6 +205,7 @@ impl GitHubSignInError {
             Self::SignInRequired => "signin_required",
             Self::TokenExpired => "github_token_expired",
             Self::TokenStore => "token_store_unavailable",
+            Self::ScopeMissing => "github_scope_missing",
         }
     }
 }
@@ -268,6 +274,9 @@ pub struct DeviceCode {
     user_code: String,
     expires_in: u64,
     interval: u64,
+    /// When the code expires, counted from when its answer arrived, so time
+    /// spent opening the browser comes out of its lifetime.
+    deadline: Instant,
 }
 
 impl DeviceCode {
@@ -349,8 +358,14 @@ pub fn request_device_code(
         return Err(GitHubSignInError::ClientRefused);
     }
     let form = form_body(&[("client_id", client_id), ("scope", SCOPE)]);
-    let (status, body) = exchange(endpoints, &endpoints.device_code, form, cancel)?;
-    let mut answer = parse_answer(body.as_deref().map(Vec::as_slice))?;
+    let (status, body) = exchange(
+        endpoints,
+        &endpoints.device_code,
+        form,
+        REQUEST_TIMEOUT,
+        cancel,
+    )?;
+    let mut answer = parse_answer(status, body.as_deref().map(Vec::as_slice))?;
     if let Some(code) = answer.error.take() {
         return Err(oauth_refusal(&code));
     }
@@ -382,11 +397,14 @@ pub fn request_device_code(
     {
         return Err(GitHubSignInError::Malformed);
     }
+    let expires_in = expires_in.min(MAX_CODE_LIFETIME);
     Ok(DeviceCode {
         device_code,
         user_code,
-        expires_in: expires_in.min(MAX_CODE_LIFETIME),
+        expires_in,
         interval: interval.clamp(MIN_INTERVAL, MAX_INTERVAL),
+        // At most half an hour ahead, which every clock can represent.
+        deadline: Instant::now() + Duration::from_secs(expires_in),
     })
 }
 
@@ -395,28 +413,37 @@ pub fn request_device_code(
 pub type Pause<'a> = &'a dyn Fn(Duration, &CancelToken) -> Result<(), GitHubSignInError>;
 
 /// Sleep for `duration` in short steps, stopping early when `cancel` is set.
+/// A duration too long for the clock to represent waits until `cancel` is
+/// set.
 ///
 /// # Errors
 ///
 /// [`GitHubSignInError::Cancelled`] when `cancel` is set.
 pub fn pause(duration: Duration, cancel: &CancelToken) -> Result<(), GitHubSignInError> {
-    let end = Instant::now() + duration;
+    let end = Instant::now().checked_add(duration);
     loop {
         if cancel.is_cancelled() {
             return Err(GitHubSignInError::Cancelled);
         }
-        let now = Instant::now();
-        if now >= end {
-            return Ok(());
-        }
-        std::thread::sleep(PAUSE_STEP.min(end - now));
+        let step = match end {
+            Some(end) => {
+                let now = Instant::now();
+                if now >= end {
+                    return Ok(());
+                }
+                PAUSE_STEP.min(end - now)
+            }
+            None => PAUSE_STEP,
+        };
+        std::thread::sleep(step);
     }
 }
 
 /// Poll for the tokens of `code` until the operator approves or refuses it,
 /// the code expires, or `cancel` is set. Each poll waits GitHub's interval
 /// first, and a `slow_down` lengthens it by five seconds, or to the interval
-/// the answer names if that is longer, up to one minute.
+/// the answer names if that is longer, up to one minute. The code's lifetime
+/// counts from when GitHub issued it, and no wait or request runs past it.
 ///
 /// # Errors
 ///
@@ -431,11 +458,15 @@ pub fn wait_for_tokens(
     pause: Pause<'_>,
     cancel: &CancelToken,
 ) -> Result<GitHubTokens, GitHubSignInError> {
-    let deadline = Instant::now() + Duration::from_secs(code.expires_in);
+    let deadline = code.deadline;
+    let left = || deadline.saturating_duration_since(Instant::now());
     let mut interval = code.interval;
     loop {
-        pause(Duration::from_secs(interval), cancel)?;
-        if Instant::now() >= deadline {
+        if left().is_zero() {
+            return Err(GitHubSignInError::Expired);
+        }
+        pause(Duration::from_secs(interval).min(left()), cancel)?;
+        if left().is_zero() {
             return Err(GitHubSignInError::Expired);
         }
         let form = form_body(&[
@@ -443,8 +474,16 @@ pub fn wait_for_tokens(
             ("device_code", &code.device_code),
             ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
         ]);
-        let (status, body) = exchange(endpoints, &endpoints.token, form, cancel)?;
-        let mut answer = parse_answer(body.as_deref().map(Vec::as_slice))?;
+        let limit = REQUEST_TIMEOUT.min(left());
+        let (status, body) = match exchange(endpoints, &endpoints.token, form, limit, cancel) {
+            Ok(answered) => answered,
+            // A request cut short by the code's end reports the expiry.
+            Err(_) if left().is_zero() && !cancel.is_cancelled() => {
+                return Err(GitHubSignInError::Expired);
+            }
+            Err(error) => return Err(error),
+        };
+        let mut answer = parse_answer(status, body.as_deref().map(Vec::as_slice))?;
         match answer.error.take().as_deref() {
             None => return checked_tokens(status, &mut answer, now_seconds()),
             Some("authorization_pending") => {}
@@ -482,8 +521,8 @@ pub fn refresh(
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh_token),
     ]);
-    let (status, body) = exchange(endpoints, &endpoints.token, form, cancel)?;
-    let mut answer = parse_answer(body.as_deref().map(Vec::as_slice))?;
+    let (status, body) = exchange(endpoints, &endpoints.token, form, REQUEST_TIMEOUT, cancel)?;
+    let mut answer = parse_answer(status, body.as_deref().map(Vec::as_slice))?;
     match answer.error.take().as_deref() {
         None => {}
         Some("bad_refresh_token" | "invalid_grant") => {
@@ -605,8 +644,14 @@ pub fn refresh_if_due(
     }
     let fresh = refresh(endpoints, slots.client_id, refresh_token, cancel)?;
     // The old refresh token is spent from here: a failure to store the new
-    // pair ends the sign-in, and the operator signs in again.
-    store_next(store, slots, &current, &fresh).map_err(|_| GitHubSignInError::TokenStore)?;
+    // pair ends the sign-in under the lock, so no later refresh spends the old
+    // token again and every load says to sign in again. A marker that cannot
+    // be written leaves the old record, whose refresh GitHub then refuses
+    // with the same outcome.
+    if store_next(store, slots, &current, &fresh).is_err() {
+        let _ = lock.mark_signed_out();
+        return Err(GitHubSignInError::SignInRequired);
+    }
     drop(lock);
     Ok(RefreshOutcome::Refreshed)
 }
@@ -651,18 +696,20 @@ pub fn stored_access_token(
 /// no later refresh reads or writes its slots. The caller deletes both slots
 /// while it holds the returned lock.
 ///
-/// `None` when the lock cannot be taken. The slots are deleted all the same:
-/// a refresh then finds nothing to spend. The marker is best effort for the
-/// same reason.
-#[must_use]
+/// # Errors
+///
+/// [`GitHubSignInError::TokenStore`] when the lock cannot be taken or the
+/// marker cannot be written. The caller then keeps both slots: deleting them
+/// without the marker could let a waiting refresh write a token afterwards.
 pub fn end_session(
     storage_root: &Path,
     binding_id: &omgcode_platform::credentials::CredentialId,
-) -> Option<SessionLock> {
-    let lock = SessionLock::acquire(storage_root, binding_id, &CancelToken::new()).ok()?;
-    // A marker that cannot be written leaves the deletion to stop a refresh.
-    let _ = lock.mark_signed_out();
-    Some(lock)
+) -> Result<SessionLock, GitHubSignInError> {
+    let lock = SessionLock::acquire(storage_root, binding_id, &CancelToken::new())
+        .map_err(|_| GitHubSignInError::TokenStore)?;
+    lock.mark_signed_out()
+        .map_err(|_| GitHubSignInError::TokenStore)?;
+    Ok(lock)
 }
 
 fn lock_failure(cancel: &CancelToken) -> GitHubSignInError {
@@ -844,10 +891,17 @@ where
         .map(|text| text.map(Zeroizing::new))
 }
 
-fn parse_answer(body: Option<&[u8]>) -> Result<Answer, GitHubSignInError> {
+/// Parse an answer. A failed status whose body is not an OAuth answer, such
+/// as an empty or HTML 503 page, is reported by its status; a success must
+/// parse. A recognised OAuth refusal is kept whatever the status.
+fn parse_answer(status: u16, body: Option<&[u8]>) -> Result<Answer, GitHubSignInError> {
     // `from_slice` also refuses trailing data.
-    serde_json::from_slice(body.ok_or(GitHubSignInError::Malformed)?)
-        .map_err(|_| GitHubSignInError::Malformed)
+    let parsed = body.and_then(|body| serde_json::from_slice::<Answer>(body).ok());
+    match parsed {
+        Some(answer) => Ok(answer),
+        None if (200..300).contains(&status) => Err(GitHubSignInError::Malformed),
+        None => Err(GitHubSignInError::HttpStatus(status)),
+    }
 }
 
 /// Encode a form body without placing secrets in a temporary URL.
@@ -880,12 +934,13 @@ fn form_body(pairs: &[(&str, &str)]) -> Zeroizing<String> {
 type Answered = (u16, Option<Zeroizing<Vec<u8>>>);
 
 /// Post one form on a single-thread runtime made for it, with no proxy, no
-/// redirect, no retry, and a 30-second deadline, and read at most 64 KiB of
-/// the answer. A longer body is returned as `None`.
+/// redirect, no retry, and a deadline of `limit`, at most 30 seconds, and
+/// read at most 64 KiB of the answer. A longer body is returned as `None`.
 fn exchange(
     endpoints: &DeviceEndpoints,
     url: &Url,
     body: Zeroizing<String>,
+    limit: Duration,
     cancel: &CancelToken,
 ) -> Result<Answered, GitHubSignInError> {
     if cancel.is_cancelled() {
@@ -918,15 +973,14 @@ fn exchange(
                 .header(reqwest::header::USER_AGENT, "OMGCode")
                 .body(Bytes::from_owner(Zeroizing::new(body.as_bytes().to_vec())))
         };
-        let mut response = send_request(REQUEST_TIMEOUT, build, cancel)
+        let mut response = send_request(limit.min(REQUEST_TIMEOUT), build, cancel)
             .await
             .map_err(|error| provider_to_sign_in(&error))?;
         let status = response.status().as_u16();
-        // A token answer holds both tokens, so it is zeroed when dropped.
+        // A token answer holds both tokens; the reader zeroes it on every exit.
         let body = read_error_body(&mut response, cancel)
             .await
-            .map_err(|error| provider_to_sign_in(&error))?
-            .map(Zeroizing::new);
+            .map_err(|error| provider_to_sign_in(&error))?;
         Ok((status, body))
     })
 }

@@ -25,20 +25,49 @@ type Routes = Arc<Mutex<HashMap<String, VecDeque<(u16, String)>>>>;
 
 struct MockGitHub {
     base: String,
+    address: std::net::SocketAddr,
     routes: Routes,
     requests: Arc<Mutex<Vec<(String, String, String)>>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    server: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for MockGitHub {
+    /// Stop the server and join it, after a failed assertion too: a wake-up
+    /// connection ends its wait in `incoming`.
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _wake = TcpStream::connect(self.address);
+        if let Some(server) = self.server.take() {
+            // A panic in the server already failed the test that saw it.
+            let _ = server.join();
+        }
+    }
 }
 
 impl MockGitHub {
     fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let base = format!("http://{}", listener.local_addr().expect("address"));
+        let address = listener.local_addr().expect("address");
+        let base = format!("http://{address}");
         let routes: Routes = Arc::default();
         let requests: Arc<Mutex<Vec<(String, String, String)>>> = Arc::default();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (served_routes, served_requests) = (Arc::clone(&routes), Arc::clone(&requests));
-        std::thread::spawn(move || {
+        let stopped = Arc::clone(&stop);
+        let server = std::thread::spawn(move || {
             for stream in listener.incoming() {
+                if stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
                 let Ok(mut stream) = stream else { return };
+                // A client that stops sending cannot hold the server.
+                if stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .is_err()
+                {
+                    continue;
+                }
                 let Some((path, head, body)) = read_request(&mut stream) else {
                     continue;
                 };
@@ -61,8 +90,11 @@ impl MockGitHub {
         });
         Self {
             base,
+            address,
             routes,
             requests,
+            stop,
+            server: Some(server),
         }
     }
 

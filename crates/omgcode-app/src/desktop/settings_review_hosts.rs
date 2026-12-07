@@ -220,11 +220,19 @@ impl DesktopService {
             match store.set_review_host_token(&credentials, &name, &secret, revision) {
                 Ok(set) => {
                     recorded.set(true);
-                    match set.orphan {
-                        None => Ok(()),
-                        // The host now names the new token, so only this
-                        // identifier finds the old one.
-                        Some(orphan) => Err(DesktopError::replaced_token_orphaned(&orphan.id)),
+                    // The host now names the new token, so only these
+                    // identifiers find the old one's items, a GitHub
+                    // sign-in's second slot included (ADR-0148).
+                    let orphans: Vec<&omgcode_core::control::CredentialId> =
+                        [&set.orphan, &set.slot_orphan]
+                            .into_iter()
+                            .flatten()
+                            .map(|orphan| &orphan.id)
+                            .collect();
+                    if orphans.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(DesktopError::replaced_token_orphaned(&orphans))
                     }
                 }
                 Err(error) => {
@@ -294,8 +302,14 @@ impl DesktopService {
             &DesktopTurns(&self.inner),
         )
         .map_err(|error| DesktopError::from_review_host_credential(&error))?;
-        if let Some(orphan) = &removal.orphan {
-            return Err(DesktopError::removed_token_orphaned(&orphan.id));
+        let orphans: Vec<&omgcode_core::control::CredentialId> =
+            [&removal.orphan, &removal.slot_orphan]
+                .into_iter()
+                .flatten()
+                .map(|orphan| &orphan.id)
+                .collect();
+        if !orphans.is_empty() {
+            return Err(DesktopError::removed_token_orphaned(&orphans));
         }
         // The host is gone either way. A closed review whose folder stayed is
         // retried from its own session, so say how many are waiting.

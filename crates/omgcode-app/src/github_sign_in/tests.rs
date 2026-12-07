@@ -156,6 +156,8 @@ struct FakeFlow<'a> {
     /// Run while "waiting on GitHub", after the code was shown.
     during_wait: Option<Box<dyn FnMut() + 'a>>,
     finish_error: Option<GitHubSignInError>,
+    /// The scopes GitHub grants.
+    scopes: Vec<String>,
 }
 
 impl FakeFlow<'_> {
@@ -167,6 +169,7 @@ impl FakeFlow<'_> {
             expiring: true,
             during_wait: None,
             finish_error: None,
+            scopes: vec!["repo".to_owned()],
         }
     }
 }
@@ -186,7 +189,7 @@ impl GitHubDeviceFlow for FakeFlow<'_> {
         &mut self,
         _client_id: &str,
         _cancel: &CancelToken,
-    ) -> Result<(GitHubTokens, GitHubAccount), GitHubSignInError> {
+    ) -> Result<GitHubTokens, GitHubSignInError> {
         self.finished.set(self.finished.get() + 1);
         if let Some(during) = self.during_wait.as_mut() {
             during();
@@ -205,13 +208,21 @@ impl GitHubDeviceFlow for FakeFlow<'_> {
                 .then(|| Zeroizing::new("ghr_app_sign_in_refresh_8e01".to_owned())),
             expires_at: self.expiring.then_some(now + 8 * 60 * 60),
             refresh_expires_at: self.expiring.then_some(now + 180 * 24 * 60 * 60),
-            scopes: vec!["repo".to_owned()],
+            scopes: self.scopes.clone(),
         };
-        let account = GitHubAccount {
+        Ok(tokens)
+    }
+
+    fn account(
+        &mut self,
+        tokens: &GitHubTokens,
+        _cancel: &CancelToken,
+    ) -> Result<GitHubAccount, GitHubSignInError> {
+        assert_eq!(tokens.access_token.as_str(), ACCESS);
+        Ok(GitHubAccount {
             id: 583_231,
             login: "octo-cat".to_owned(),
-        };
-        Ok((tokens, account))
+        })
     }
 }
 
@@ -393,13 +404,35 @@ fn a_cancel_or_a_refusal_on_github_records_nothing() {
     let error = fixture
         .sign_in("github", &mut flow, &cancel)
         .expect_err("cancelled");
+    // GitHub issued the token before the cancel was seen, so the failure
+    // says that it was not recorded.
     assert!(
         matches!(
             error,
-            GitHubSignInFailure::SignIn(GitHubSignInError::Cancelled)
+            GitHubSignInFailure::Unrecorded(GitHubSignInError::Cancelled)
         ),
         "{error:?}"
     );
+    let store = ControlStore::open(&fixture.data).expect("control store");
+    assert!(store.review_host("github").is_none());
+}
+
+#[test]
+fn a_token_without_the_repo_scope_is_not_recorded() {
+    let fixture = fixture();
+    let mut flow = FakeFlow::new();
+    flow.scopes = vec!["read:user".to_owned()];
+    let error = fixture
+        .sign_in("github", &mut flow, &CancelToken::new())
+        .expect_err("scope");
+    assert!(
+        matches!(
+            error,
+            GitHubSignInFailure::Unrecorded(GitHubSignInError::ScopeMissing)
+        ),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("not recorded"), "{error}");
     let store = ControlStore::open(&fixture.data).expect("control store");
     assert!(store.review_host("github").is_none());
 }

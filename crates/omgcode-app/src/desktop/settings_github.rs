@@ -95,13 +95,26 @@ fn sign_in_confirmation(name: &str, exists: bool, client_id: &str) -> Confirmati
     }
 }
 
-/// Map a failed sign-in to the window's error.
-fn sign_in_error(failure: &GitHubSignInFailure) -> DesktopError {
+/// Map a failed sign-in to the window's error. A failure after GitHub issued
+/// the token names the page where the operator ends it.
+fn sign_in_error(failure: &GitHubSignInFailure, client_id: &str) -> DesktopError {
     match failure {
         GitHubSignInFailure::Settings(error) => DesktopError::from_control(error),
         GitHubSignInFailure::Store(error) => DesktopError::from_credential(error),
         GitHubSignInFailure::SignIn(error) => DesktopError::from_github_sign_in(*error),
-        GitHubSignInFailure::Record(error) => DesktopError::from_review_host_credential(error),
+        GitHubSignInFailure::Unrecorded(error) => DesktopError::from_github_sign_in(*error)
+            .with_unrecorded_github_token(&revoke_page(client_id)),
+        GitHubSignInFailure::Record(error) => {
+            let mapped = DesktopError::from_review_host_credential(error);
+            if matches!(
+                error,
+                omgcode_core::control::ReviewHostCredentialError::BindingUncertain { .. }
+            ) {
+                mapped.with_uncertain_github_token(&revoke_page(client_id))
+            } else {
+                mapped.with_unrecorded_github_token(&revoke_page(client_id))
+            }
+        }
     }
 }
 
@@ -147,7 +160,7 @@ impl DesktopService {
         // asked to consent for a name or client ID that would be refused.
         drop(self.inner.open_or_create_control()?);
         let exists = crate::plan_github_sign_in(&self.inner.data_root, &name, &client_id, revision)
-            .map_err(|failure| sign_in_error(&failure))?;
+            .map_err(|failure| sign_in_error(&failure, &client_id))?;
         omgcode_core::control::CredentialStore::open(&self.inner.data_root)
             .map(|_store| ())
             .map_err(|error| DesktopError::from_credential(&error))?;
@@ -159,7 +172,13 @@ impl DesktopService {
         let code = CodeSlot(&self.inner.github_sign_in_code);
         let mut show = |user_code: &str| {
             code.publish(user_code);
-            opener(&cancel)
+            // The window shows the code and the fixed page with **Copy code**,
+            // so a browser that does not open leaves the operator to open the
+            // page by hand and the sign-in keeps waiting. Only a cancel ends it.
+            match opener(&cancel) {
+                Ok(()) | Err(GitHubSignInError::Browser) => Ok(()),
+                Err(other) => Err(other),
+            }
         };
         let mut flow = (self.inner.github_flow)();
         let signed_in = crate::sign_in_with_github(
@@ -185,9 +204,11 @@ impl DesktopService {
         if recorded && exists {
             self.inner.cancel_review_starts();
         }
-        let signed_in = signed_in.map_err(|failure| sign_in_error(&failure))?;
-        if let Some(orphan) = signed_in.orphans.first() {
-            return Err(DesktopError::replaced_token_orphaned(orphan));
+        let signed_in = signed_in.map_err(|failure| sign_in_error(&failure, &client_id))?;
+        if !signed_in.orphans.is_empty() {
+            let orphans: Vec<&omgcode_core::control::CredentialId> =
+                signed_in.orphans.iter().collect();
+            return Err(DesktopError::replaced_token_orphaned(&orphans));
         }
         // The sign-in is recorded; a failed read must not report it as failed.
         let store = self
@@ -198,8 +219,11 @@ impl DesktopService {
     }
 
     /// `settings` only. Cancel the running GitHub sign-in, if any. It only
-    /// sets that sign-in's cancel token; the sign-in returns `cancelled` and
-    /// records nothing. With none running it does nothing.
+    /// sets that sign-in's cancel token. Before GitHub issues the token the
+    /// sign-in returns `cancelled` and records nothing; after that and before
+    /// recording starts it returns `cancelled` naming the revoke page; once
+    /// recording has started the cancel is too late and the sign-in is
+    /// recorded (ADR-0148). With none running it does nothing.
     pub fn settings_cancel_github_sign_in(&self) {
         if let Ok(slot) = self.inner.github_sign_in.lock()
             && let Some(cancel) = slot.as_ref()

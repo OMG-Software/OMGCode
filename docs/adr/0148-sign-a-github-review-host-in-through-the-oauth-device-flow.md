@@ -53,7 +53,12 @@ tokens (eight hours, with a six-month refresh token).
    fixed address is the only one OMGCode opens in the system browser. The
    clients use no proxy, follow no redirect, retry nothing, and time out
    after 30 seconds. The poll interval is clamped to 5 to 60 seconds, and a
-   code lives at most 30 minutes, whatever GitHub answers.
+   code lives at most 30 minutes, whatever GitHub answers, counted from when
+   its answer arrived; no wait or poll runs past it. A failed status whose
+   body is not an OAuth answer is reported by its status. Answers are read
+   into zeroing buffers. In the `settings` window a browser that does not
+   open does not end the sign-in: the window shows the code and the page, and
+   the operator opens it by hand.
 3. **The settings lock is never held on the network.** The settings are read
    to check the revision, the name, and the client ID, then released. The
    protected credential store is opened once before GitHub is asked, so an
@@ -61,7 +66,12 @@ tokens (eight hours, with a six-month refresh token).
    the account read run with no lock. The first token record is then stored
    and bound with the revision the operator started from, so a settings
    change made meanwhile is refused as stale and the tokens are not
-   recorded.
+   recorded. A token GitHub granted without the `repo` scope is not
+   recorded and fails as `github_scope_missing`. Recording is the commit
+   point: a cancel or failure after GitHub issued the token and before
+   recording starts leaves it unrecorded, and the error names the page that
+   ends it; a cancel that arrives once recording has started is too late, and
+   the sign-in is recorded.
 4. **Two rotating slots and a session lock.** A sign-in keeps one record in
    the host's bound credential item and a second slot whose identifier is
    derived from the binding by SHA-256. Each record names its client ID,
@@ -71,11 +81,20 @@ tokens (eight hours, with a six-month refresh token).
    and writes the next generation to the other slot, as the ChatGPT sign-in
    does (ADR-0093). Replacing or removing the host's token writes the marker
    under that lock and deletes both slots, so a refresh that was running
-   cannot write a token back.
-5. **Refresh before use, never under the settings lock.** A review start and
-   a chat turn first refresh every recorded sign-in whose token has less than
-   an hour left. The settings store is opened only to list the sign-ins and
-   is released before any request. A failure, such as a refresh token GitHub
+   cannot write a token back. When the lock cannot be taken or the marker
+   cannot be written, both slots are kept and reported as orphaned items
+   instead: no record names them, so nothing loads them, and deleting them
+   could let a waiting refresh write a token afterwards. A refresh whose new
+   pair cannot be stored has already spent the old refresh token, so it
+   writes the marker and fails as `signin_required`.
+5. **Refresh before use, never under the settings lock.** A review start
+   first refreshes the sign-in of the host its address names, and a chat
+   turn with tools the sign-ins its workspace can load: the hosts bound to
+   its `gh` profiles (ADR-0147) and a review workspace's own host. Each is
+   refreshed when its token has less than an hour left, one after another;
+   no other host is contacted, and a turn without tools contacts none. The
+   settings store is opened only to list the sign-ins and is released before
+   any request. A failure, such as a refresh token GitHub
    refused or one past its own expiry, stops nothing; the load that follows
    refuses a token with less than a minute left as `github_token_expired`,
    and a sign-in that was ended as `signin_required`. Either says to sign in
@@ -125,6 +144,12 @@ tokens (eight hours, with a six-month refresh token).
 - **Refresh in the background.** A timer would need its own lifecycle and
   would contact GitHub when nothing uses the token. Refreshing before a
   review start or a chat turn is enough for an eight-hour token.
+- **Refresh every sign-in before each operation.** It would make every turn
+  wait on GitHub for hosts it cannot use. Rejected for the scoped refresh.
+- **Check the `repo` scope on each refresh.** The old refresh token is
+  already spent when the answer arrives, so a refusal could only end the
+  sign-in, and a refresh keeps the grant the operator approved. The scope is
+  checked once, at sign-in.
 
 ## Consequences
 
@@ -133,6 +158,13 @@ tokens (eight hours, with a six-month refresh token).
 - `repo` is broad: a bound `gh` under `allow` can write to every repository
   the account can reach, within ADR-0147's command rules. The confirmation
   says so.
+- GitHub ends the old access token when it refreshes a pair. An operation
+  that loaded the old token before another operation's refresh can be
+  refused by GitHub and has to be run again; the next load reads the new
+  token. Refresh is not serialised with every reader of the token.
+- A refresh that listed a sign-in before its removal was recorded, and takes
+  the lock before the removal writes the marker, can still send one refresh
+  request. The removal then deletes both slots under the lock.
 - A refresh holds the binding's lock for at most one request. A settings
   overview or review start that loads the token meanwhile waits for it while
   holding the settings lock, for at most the lock's 40-second wait.

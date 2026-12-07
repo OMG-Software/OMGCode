@@ -434,8 +434,16 @@ Changes are recorded here before a release version is assigned.
   host (ADR-0147) use it at once. A name no host has adds a `github` host; a
   pasted token or an earlier sign-in is replaced and deleted, and pasting a
   token later ends the sign-in. Expiring tokens are kept in two rotating
-  slots and refreshed before a review starts and before each chat turn when
-  less than an hour is left, never while the settings lock is held. Host
+  slots and refreshed when less than an hour is left, never while the
+  settings lock is held: a review start refreshes only the addressed host,
+  and a tool-enabled chat turn only the hosts its workspace can load. A token
+  without the `repo` scope is not recorded (`github_scope_missing`), and a
+  cancel or failure after GitHub issued the token names the revoke page. A
+  sign-in whose lock or signed-out marker fails keeps its slots and reports
+  them, and a refresh whose new tokens cannot be stored ends the sign-in. A
+  browser that does not open leaves the code on the window to enter by hand.
+  The desktop now names every orphaned slot when a review host's token is
+  replaced or removed, as the CLI does. Host
   cards show the login, scopes, client ID, the revoke page as text, and
   **Sign in again**. No token, device code, or client secret is journaled,
   shown, or logged; OMGCode uses no client secret, so it cannot revoke a

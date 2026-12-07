@@ -1,29 +1,31 @@
 //! Tests for the GitHub sign-in settings commands (ADR-0148).
 //!
 //! No test reaches GitHub or starts a browser: every service here replaces the
-//! device flow and the page opener. The one test that records a sign-in uses
-//! the real control journal and the real native credential store, and deletes
-//! the items it stored.
+//! device flow and the page opener. The tests that store items use the real
+//! control journal and the real native credential store, delete the items
+//! they stored, and fail when one is left.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use omgcode_core::control::{
-    ControlStore, CredentialId, CredentialStore, NewReviewHost, Secret, Zeroizing,
+    ControlStore, CredentialError, CredentialId, CredentialStore, NewReviewHost, Secret, Zeroizing,
 };
 use omgcode_core::provider::github_device::record::companion_id;
 use omgcode_core::provider::github_device::{GitHubAccount, GitHubSignInError, GitHubTokens};
 use omgcode_core::review_host::ReviewHostKind;
 use omgcode_core::turn::CancelToken;
 
+use super::super::error::DesktopError;
 use super::super::settings_changes::{Confirmation, FolderPurpose, SettingsPrompt};
+use super::super::wire::SettingsOverview;
 use super::super::{DesktopConfig, DesktopService};
 use super::{GitHubFlowFactory, GitHubPageOpener, GitHubSignInRequest};
 use crate::TokenSource;
 use crate::github_sign_in::GitHubDeviceFlow;
-use crate::test_support::{journal_credential_ids, private_data_root};
+use crate::test_support::{journal_credential_ids, private_data_root, reported_credential_ids};
 
 const CLIENT: &str = "Ov23liDesktopTest01";
 
@@ -66,39 +68,21 @@ impl GitHubDeviceFlow for Untouched {
         panic!("GitHub must not be asked");
     }
 
-    fn finish(
-        &mut self,
-        _: &str,
-        _: &CancelToken,
-    ) -> Result<(GitHubTokens, GitHubAccount), GitHubSignInError> {
+    fn finish(&mut self, _: &str, _: &CancelToken) -> Result<GitHubTokens, GitHubSignInError> {
         panic!("GitHub must not be polled");
+    }
+
+    fn account(
+        &mut self,
+        _: &GitHubTokens,
+        _: &CancelToken,
+    ) -> Result<GitHubAccount, GitHubSignInError> {
+        panic!("GitHub must not be asked for the account");
     }
 }
 
 fn untouched() -> Box<dyn GitHubDeviceFlow> {
     Box::new(Untouched)
-}
-
-/// A flow that issues a code and must not be polled.
-struct CodeOnly;
-
-impl GitHubDeviceFlow for CodeOnly {
-    fn start(&mut self, client_id: &str, _: &CancelToken) -> Result<String, GitHubSignInError> {
-        assert_eq!(client_id, CLIENT);
-        Ok("WDJB-MJHT".to_owned())
-    }
-
-    fn finish(
-        &mut self,
-        _: &str,
-        _: &CancelToken,
-    ) -> Result<(GitHubTokens, GitHubAccount), GitHubSignInError> {
-        panic!("GitHub must not be polled");
-    }
-}
-
-fn code_only() -> Box<dyn GitHubDeviceFlow> {
-    Box::new(CodeOnly)
 }
 
 /// A flow that GitHub approves at once.
@@ -109,24 +93,25 @@ impl GitHubDeviceFlow for Approved {
         Ok("WDJB-MJHT".to_owned())
     }
 
-    fn finish(
+    fn finish(&mut self, _: &str, _: &CancelToken) -> Result<GitHubTokens, GitHubSignInError> {
+        Ok(GitHubTokens {
+            access_token: Zeroizing::new("ghu_desktop_sign_in_access_0b7e".to_owned()),
+            refresh_token: None,
+            expires_at: None,
+            refresh_expires_at: None,
+            scopes: vec!["repo".to_owned()],
+        })
+    }
+
+    fn account(
         &mut self,
-        _: &str,
+        _: &GitHubTokens,
         _: &CancelToken,
-    ) -> Result<(GitHubTokens, GitHubAccount), GitHubSignInError> {
-        Ok((
-            GitHubTokens {
-                access_token: Zeroizing::new("ghu_desktop_sign_in_access_0b7e".to_owned()),
-                refresh_token: None,
-                expires_at: None,
-                refresh_expires_at: None,
-                scopes: vec!["repo".to_owned()],
-            },
-            GitHubAccount {
-                id: 77,
-                login: "octo-cat".to_owned(),
-            },
-        ))
+    ) -> Result<GitHubAccount, GitHubSignInError> {
+        Ok(GitHubAccount {
+            id: 77,
+            login: "octo-cat".to_owned(),
+        })
     }
 }
 
@@ -144,20 +129,21 @@ fn refused(_: &CancelToken) -> Result<(), GitHubSignInError> {
 
 struct Fixture {
     data: PathBuf,
+    /// Items an error named, which an incomplete record may not name.
+    reported: RefCell<Vec<CredentialId>>,
+    cleaned: Cell<bool>,
     _directory: tempfile::TempDir,
 }
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let Ok(credentials) = CredentialStore::open(&self.data) else {
+        if self.cleaned.get() {
             return;
-        };
-        let ids: Vec<CredentialId> = journal_credential_ids(&self.data);
-        for id in ids
-            .iter()
-            .chain(ids.iter().map(companion_id).collect::<Vec<_>>().iter())
-        {
-            let _ = credentials.delete(id);
+        }
+        // A failed assertion got here first: report what stayed rather than
+        // panic again while unwinding.
+        for failure in self.clean_up() {
+            eprintln!("a native item was left: {failure}");
         }
     }
 }
@@ -170,8 +156,57 @@ impl Fixture {
         drop(ControlStore::open(&data).expect("control store"));
         Self {
             data,
+            reported: RefCell::new(Vec::new()),
+            cleaned: Cell::new(false),
             _directory: directory,
         }
+    }
+
+    /// Delete every item the journal or an error names, with each sign-in's
+    /// second slot, and return each deletion that failed. An absent item, such
+    /// as a second slot no refresh filled, is not a failure.
+    fn clean_up(&self) -> Vec<String> {
+        self.cleaned.set(true);
+        let mut ids = journal_credential_ids(&self.data);
+        ids.extend(self.reported.borrow().iter().cloned());
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let credentials = match CredentialStore::open(&self.data) {
+            Ok(credentials) => credentials,
+            Err(error) => return vec![format!("the credential store did not open: {error}")],
+        };
+        let companions: Vec<CredentialId> = ids.iter().map(companion_id).collect();
+        ids.into_iter()
+            .chain(companions)
+            .filter_map(|id| match credentials.delete(&id) {
+                Ok(()) | Err(CredentialError::NotFound) => None,
+                Err(error) => Some(format!("{id}: {error}")),
+            })
+            .collect()
+    }
+
+    /// End a test that stored items: every one must be deleted.
+    fn finish(self) {
+        let failures = self.clean_up();
+        assert!(failures.is_empty(), "native items were left: {failures:?}");
+    }
+
+    /// Sign `name` in, keeping any item the error names for the cleanup.
+    fn sign_in(
+        &self,
+        service: &DesktopService,
+        name: &str,
+        client_id: &str,
+        answers: &Answers,
+    ) -> Result<SettingsOverview, DesktopError> {
+        let result = service.settings_sign_in_github(self.request(name, client_id), answers);
+        if let Err(error) = &result {
+            self.reported
+                .borrow_mut()
+                .extend(reported_credential_ids(error.code(), error.message()));
+        }
+        result
     }
 
     fn service(&self, flow: GitHubFlowFactory, opener: GitHubPageOpener) -> DesktopService {
@@ -204,8 +239,8 @@ fn a_declined_confirmation_asks_github_nothing() {
     let fixture = Fixture::new();
     let service = fixture.service(untouched, opened);
     let answers = Answers::with(&[false]);
-    let error = service
-        .settings_sign_in_github(fixture.request("github", CLIENT), &answers)
+    let error = fixture
+        .sign_in(&service, "github", CLIENT, &answers)
         .expect_err("declined");
     assert_eq!(error.code(), "cancelled");
     let shown = answers.shown.take();
@@ -226,8 +261,8 @@ fn a_refused_client_id_or_host_kind_shows_no_confirmation() {
     let fixture = Fixture::new();
     let service = fixture.service(untouched, opened);
     let answers = Answers::with(&[]);
-    let error = service
-        .settings_sign_in_github(fixture.request("github", "bad id!"), &answers)
+    let error = fixture
+        .sign_in(&service, "github", "bad id!", &answers)
         .expect_err("client id");
     assert_eq!(error.code(), "control");
     {
@@ -248,30 +283,34 @@ fn a_refused_client_id_or_host_kind_shows_no_confirmation() {
             )
             .expect("gitlab host");
     }
-    let error = service
-        .settings_sign_in_github(fixture.request("gitlab", CLIENT), &answers)
+    let error = fixture
+        .sign_in(&service, "gitlab", CLIENT, &answers)
         .expect_err("kind");
     assert_eq!(error.code(), "control");
     assert!(answers.shown.take().is_empty());
+    fixture.finish();
 }
 
+/// The window shows the code and the fixed page, so a browser that does not
+/// open leaves the operator to open the page by hand, and the sign-in waits.
 #[test]
-fn a_browser_that_does_not_open_ends_the_sign_in_and_clears_the_code() {
+fn a_browser_that_does_not_open_still_waits_for_the_code() {
     let fixture = Fixture::new();
-    let service = fixture.service(code_only, refused);
+    let service = fixture.service(approved, refused);
     let answers = Answers::with(&[true]);
-    let error = service
-        .settings_sign_in_github(fixture.request("github", CLIENT), &answers)
-        .expect_err("browser");
-    assert_eq!(error.code(), "credential");
+    let overview = fixture
+        .sign_in(&service, "github", CLIENT, &answers)
+        .expect("signed in");
     assert!(
-        error.message().starts_with("browser_unavailable"),
-        "{}",
-        error.message()
+        overview
+            .review_hosts
+            .iter()
+            .any(|host| host.name == "github")
     );
     let code = service.settings_github_sign_in_code();
     assert_eq!(code.code, None);
     assert_eq!(code.address, None);
+    fixture.finish();
 }
 
 #[test]
@@ -279,8 +318,8 @@ fn an_approved_sign_in_adds_a_host_the_overview_shows_as_signed_in() {
     let fixture = Fixture::new();
     let service = fixture.service(approved, opened);
     let answers = Answers::with(&[true]);
-    let overview = service
-        .settings_sign_in_github(fixture.request("github", CLIENT), &answers)
+    let overview = fixture
+        .sign_in(&service, "github", CLIENT, &answers)
         .expect("signed in");
     let host = overview
         .review_hosts
@@ -295,6 +334,7 @@ fn an_approved_sign_in_adds_a_host_the_overview_shows_as_signed_in() {
     assert_eq!(service.settings_github_sign_in_code().code, None);
     let serialized = serde_json::to_string(&overview).expect("json");
     assert!(!serialized.contains("ghu_desktop_sign_in_access_0b7e"));
+    fixture.finish();
 }
 
 #[test]
