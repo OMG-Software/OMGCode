@@ -179,6 +179,12 @@ pub enum GitHubSignInError {
     /// The protected token store or the session lock could not be used.
     #[error("the GitHub sign-in's protected token store could not be used")]
     TokenStore,
+    /// A refresh request was sent and its outcome was not recorded, so the
+    /// stored access token may be one GitHub has ended.
+    #[error(
+        "a GitHub token refresh did not finish; the next review or tool turn tries it again, or sign in again"
+    )]
+    RefreshUnfinished,
     /// GitHub issued a token without the `repo` scope the sign-in asked for.
     #[error(
         "GitHub granted the token without the repo scope; check the OAuth app and sign in again"
@@ -206,6 +212,7 @@ impl GitHubSignInError {
             Self::TokenExpired => "github_token_expired",
             Self::TokenStore => "token_store_unavailable",
             Self::ScopeMissing => "github_scope_missing",
+            Self::RefreshUnfinished => "github_refresh_unfinished",
         }
     }
 }
@@ -598,15 +605,24 @@ pub struct SignInSlots<'a> {
 }
 
 /// Refresh the sign-in's token when fewer than [`REFRESH_MARGIN`] seconds are
-/// left. The session lock is held across the request, so two processes never
-/// spend the same refresh token, and the caller must hold no settings lock:
-/// a reader of the token takes the settings lock first and then this one.
+/// left, or when an earlier refresh did not finish. The session lock is held
+/// across the request, so two processes never spend the same refresh token,
+/// and the caller must hold no settings lock: a reader of the token takes the
+/// settings lock first and then this one.
+///
+/// A refresh marker is written durably before the request is sent, because
+/// GitHub ends the old pair when it answers. Readers refuse the old token
+/// while it is there. It is removed once the new pair is stored, or once an
+/// answer shows GitHub kept the old pair; a request with no answer, a spent
+/// refresh token, or a pair that could not be stored leaves it.
 ///
 /// # Errors
 ///
-/// [`GitHubSignInError::SignInRequired`] for an ended sign-in or a refused
-/// refresh token, [`GitHubSignInError::TokenStore`] for a store or lock that
-/// cannot be used, and the request's other failures.
+/// [`GitHubSignInError::SignInRequired`] for an ended sign-in, a refused
+/// refresh token, or a new pair that could not be stored;
+/// [`GitHubSignInError::ScopeMissing`] for a new pair that names scopes
+/// without `repo`; [`GitHubSignInError::TokenStore`] for a store, lock, or
+/// marker that cannot be used; and the request's other failures.
 pub fn refresh_if_due(
     storage_root: &Path,
     store: &dyn SlotStore,
@@ -623,11 +639,16 @@ pub fn refresh_if_due(
         return Err(GitHubSignInError::SignInRequired);
     }
     let current = load_current(store, slots)?;
+    // A refresh that did not finish may have spent the pair on GitHub, so it
+    // is tried again whether or not the token is due.
+    let unfinished = lock
+        .is_refreshing()
+        .map_err(|_| GitHubSignInError::TokenStore)?;
     let now = now_seconds();
     let Some(expires_at) = current.tokens.expires_at else {
         return Ok(RefreshOutcome::NotDue);
     };
-    if expires_at > now.saturating_add(REFRESH_MARGIN) {
+    if !unfinished && expires_at > now.saturating_add(REFRESH_MARGIN) {
         return Ok(RefreshOutcome::NotDue);
     }
     let refresh_token = current
@@ -642,18 +663,60 @@ pub fn refresh_if_due(
     {
         return Err(GitHubSignInError::SignInRequired);
     }
-    let fresh = refresh(endpoints, slots.client_id, refresh_token, cancel)?;
-    // The old refresh token is spent from here: a failure to store the new
-    // pair ends the sign-in under the lock, so no later refresh spends the old
-    // token again and every load says to sign in again. A marker that cannot
-    // be written leaves the old record, whose refresh GitHub then refuses
-    // with the same outcome.
+    lock.mark_refreshing()
+        .map_err(|_| GitHubSignInError::TokenStore)?;
+    let mut fresh = match refresh(endpoints, slots.client_id, refresh_token, cancel) {
+        Ok(fresh) => fresh,
+        Err(error) => {
+            if kept_the_pair(error) {
+                // GitHub answered and kept the old pair, so readers may use
+                // it again. A marker left by a failed removal only makes them
+                // refuse until the next refresh, which this token still passes.
+                let _ = lock.clear_refreshing();
+            } else if error == GitHubSignInError::SignInRequired {
+                // The refresh token is dead; nothing can renew this sign-in.
+                // The refresh marker stays even if this one cannot be written.
+                let _ = lock.mark_signed_out();
+            }
+            return Err(error);
+        }
+    };
+    // The old pair is spent from here. An answer that names scopes without
+    // `repo` narrowed the grant the operator confirmed, so it is not stored
+    // and the sign-in ends; one that names none keeps the recorded scopes.
+    if fresh.scopes.is_empty() {
+        fresh.scopes.clone_from(&current.tokens.scopes);
+    } else if !fresh.scopes.iter().any(|scope| scope == SCOPE) {
+        // The refresh marker stays if the sign-out marker cannot be written.
+        let _ = lock.mark_signed_out();
+        return Err(GitHubSignInError::ScopeMissing);
+    }
+    // A pair that cannot be stored ends the sign-in under the lock. The
+    // refresh marker stays either way, so no reader gets the ended token even
+    // if the sign-out marker cannot be written.
     if store_next(store, slots, &current, &fresh).is_err() {
         let _ = lock.mark_signed_out();
         return Err(GitHubSignInError::SignInRequired);
     }
+    // Until the marker is removed readers refuse the new token too, and the
+    // next refresh renews it again.
+    lock.clear_refreshing()
+        .map_err(|_| GitHubSignInError::TokenStore)?;
     drop(lock);
     Ok(RefreshOutcome::Refreshed)
+}
+
+/// Whether a failed refresh shows that GitHub answered and kept the old pair.
+/// A request with no answer, or a success answer that could not be used, may
+/// have spent it.
+const fn kept_the_pair(error: GitHubSignInError) -> bool {
+    matches!(
+        error,
+        GitHubSignInError::HttpStatus(_)
+            | GitHubSignInError::Refused
+            | GitHubSignInError::ClientRefused
+            | GitHubSignInError::DeviceFlowDisabled
+    )
 }
 
 /// The sign-in's current access token, read with no request. The session
@@ -663,7 +726,8 @@ pub fn refresh_if_due(
 /// # Errors
 ///
 /// [`GitHubSignInError::SignInRequired`] for an ended sign-in,
-/// [`GitHubSignInError::TokenExpired`] for a token with less than
+/// [`GitHubSignInError::RefreshUnfinished`] while a refresh's outcome is not
+/// recorded, [`GitHubSignInError::TokenExpired`] for a token with less than
 /// [`USE_MARGIN`] seconds left, and [`GitHubSignInError::TokenStore`] for a
 /// store or lock that cannot be used.
 pub fn stored_access_token(
@@ -678,6 +742,14 @@ pub fn stored_access_token(
         .map_err(|_| GitHubSignInError::TokenStore)?
     {
         return Err(GitHubSignInError::SignInRequired);
+    }
+    // GitHub may have ended this token in a refresh whose new pair was not
+    // stored.
+    if lock
+        .is_refreshing()
+        .map_err(|_| GitHubSignInError::TokenStore)?
+    {
+        return Err(GitHubSignInError::RefreshUnfinished);
     }
     let current: StoredGitHubTokens = load_current(store, slots)?;
     if current

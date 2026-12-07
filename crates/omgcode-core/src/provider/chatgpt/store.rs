@@ -320,6 +320,7 @@ pub struct SessionLock {
     _file: File,
     directory: PathBuf,
     signed_out: PathBuf,
+    refreshing: PathBuf,
 }
 
 impl SessionLock {
@@ -356,6 +357,7 @@ impl SessionLock {
                     return Ok(Self {
                         _file: file,
                         signed_out: directory.join(format!("{}.signed-out", binding_id.as_str())),
+                        refreshing: directory.join(format!("{}.refreshing", binding_id.as_str())),
                         directory,
                     });
                 }
@@ -394,6 +396,53 @@ impl SessionLock {
             let _ = std::fs::remove_file(&self.signed_out);
         }
         written
+    }
+
+    /// Record durably that a refresh request is about to be sent, so a
+    /// reader refuses the old access token until the outcome is known
+    /// (ADR-0148). A marker already there is kept.
+    ///
+    /// # Errors
+    ///
+    /// `TokenStore` when the marker cannot be written and synced. Nothing
+    /// may then be sent.
+    pub fn mark_refreshing(&self) -> Result<(), SignInError> {
+        OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&self.refreshing)
+            .and_then(|file| file.sync_all())
+            .map_err(|_| SignInError::TokenStore)?;
+        sync_parent_directory(&self.directory).map_err(|_| SignInError::TokenStore)
+    }
+
+    /// Whether a refresh request was sent and its outcome not recorded. Any
+    /// entry at the marker's path counts.
+    ///
+    /// # Errors
+    ///
+    /// `TokenStore` when the marker's path cannot be checked.
+    pub fn is_refreshing(&self) -> Result<bool, SignInError> {
+        match std::fs::symlink_metadata(&self.refreshing) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(_) => Err(SignInError::TokenStore),
+        }
+    }
+
+    /// Remove the refresh marker once the outcome is recorded.
+    ///
+    /// # Errors
+    ///
+    /// `TokenStore` when it cannot be removed; readers then keep refusing
+    /// until a later refresh removes it.
+    pub fn clear_refreshing(&self) -> Result<(), SignInError> {
+        match std::fs::remove_file(&self.refreshing) {
+            Ok(()) => sync_parent_directory(&self.directory).map_err(|_| SignInError::TokenStore),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(SignInError::TokenStore),
+        }
     }
 
     /// Whether this session was signed out. Any entry at the marker's path

@@ -102,8 +102,9 @@ fn sign_in_error(failure: &GitHubSignInFailure, client_id: &str) -> DesktopError
         GitHubSignInFailure::Settings(error) => DesktopError::from_control(error),
         GitHubSignInFailure::Store(error) => DesktopError::from_credential(error),
         GitHubSignInFailure::SignIn(error) => DesktopError::from_github_sign_in(*error),
-        GitHubSignInFailure::Unrecorded(error) => DesktopError::from_github_sign_in(*error)
-            .with_unrecorded_github_token(&revoke_page(client_id)),
+        GitHubSignInFailure::Unrecorded(error) => {
+            DesktopError::github_token_unrecorded(*error, &revoke_page(client_id))
+        }
         GitHubSignInFailure::Record(error) => {
             let mapped = DesktopError::from_review_host_credential(error);
             if matches!(

@@ -930,6 +930,168 @@ fn an_ended_or_unrefreshable_sign_in_gives_no_token_and_sends_nothing() {
     );
 }
 
+/// A store whose writes fail, to stand for a protected store that breaks
+/// after GitHub answered a refresh.
+struct UnwritableStore(MemoryStore);
+
+impl SlotStore for UnwritableStore {
+    fn load(&self, id: &CredentialId) -> Result<Secret, CredentialError> {
+        self.0.load(id)
+    }
+
+    fn store(&self, _: &CredentialId, _: &Secret) -> Result<(), CredentialError> {
+        Err(CredentialError::Unavailable("injected failure".to_owned()))
+    }
+
+    fn delete(&self, id: &CredentialId) -> Result<(), CredentialError> {
+        self.0.delete(id)
+    }
+}
+
+/// An address nothing can listen on, so a request to it never gets an
+/// answer and no other test can take it.
+fn unanswered() -> DeviceEndpoints {
+    DeviceEndpoints::loopback("http://127.0.0.1:0")
+}
+
+fn due_in(seconds: u64) -> GitHubTokens {
+    tokens("ghu_old", Some("ghr_old"), Some(now_seconds() + seconds))
+}
+
+#[test]
+fn a_refresh_with_no_answer_is_refused_to_readers_and_tried_again() {
+    let root = tempfile::tempdir().expect("root");
+    let store = MemoryStore::default();
+    let id = binding_id();
+    signed_in(&store, &id, &due_in(30 * 60));
+    // No answer: GitHub may or may not have spent the pair.
+    assert!(
+        refresh_if_due(
+            root.path(),
+            &store,
+            &unanswered(),
+            slots(&id),
+            &CancelToken::new()
+        )
+        .is_err()
+    );
+    assert_eq!(
+        stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
+        GitHubSignInError::RefreshUnfinished
+    );
+    // The next refresh tries again and its stored pair is read.
+    let service = MockGitHub::start();
+    service.answer(TOKEN_PATH, 200, &expiring_answer("ghu_new", "ghr_new"));
+    assert_eq!(
+        refresh_if_due(
+            root.path(),
+            &store,
+            &service.endpoints(),
+            slots(&id),
+            &CancelToken::new()
+        ),
+        Ok(RefreshOutcome::Refreshed)
+    );
+    let token = stored_access_token(root.path(), &store, slots(&id)).expect("token");
+    assert_eq!(token.expose(), b"ghu_new");
+}
+
+#[test]
+fn a_refresh_github_refused_keeps_the_old_token_usable() {
+    let root = tempfile::tempdir().expect("root");
+    let service = MockGitHub::start();
+    let store = MemoryStore::default();
+    let id = binding_id();
+    signed_in(&store, &id, &due_in(30 * 60));
+    service.answer(TOKEN_PATH, 503, &json!({}));
+    assert_eq!(
+        refresh_if_due(
+            root.path(),
+            &store,
+            &service.endpoints(),
+            slots(&id),
+            &CancelToken::new()
+        ),
+        Err(GitHubSignInError::HttpStatus(503))
+    );
+    let token = stored_access_token(root.path(), &store, slots(&id)).expect("token");
+    assert_eq!(token.expose(), b"ghu_old");
+}
+
+#[test]
+fn a_refreshed_pair_that_cannot_be_stored_ends_the_sign_in() {
+    let root = tempfile::tempdir().expect("root");
+    let service = MockGitHub::start();
+    let store = UnwritableStore(MemoryStore::default());
+    let id = binding_id();
+    signed_in(&store.0, &id, &due_in(30 * 60));
+    service.answer(TOKEN_PATH, 200, &expiring_answer("ghu_new", "ghr_new"));
+    assert_eq!(
+        refresh_if_due(
+            root.path(),
+            &store,
+            &service.endpoints(),
+            slots(&id),
+            &CancelToken::new()
+        ),
+        Err(GitHubSignInError::SignInRequired)
+    );
+    // The old token, which GitHub ended, is never handed out.
+    assert_eq!(
+        stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
+        GitHubSignInError::SignInRequired
+    );
+}
+
+#[test]
+fn a_refreshed_pair_with_narrower_scopes_is_not_stored() {
+    let root = tempfile::tempdir().expect("root");
+    let service = MockGitHub::start();
+    let store = MemoryStore::default();
+    let id = binding_id();
+    signed_in(&store, &id, &due_in(30 * 60));
+    let mut narrowed = expiring_answer("ghu_new", "ghr_new");
+    narrowed["scope"] = json!("read:user");
+    service.answer(TOKEN_PATH, 200, &narrowed);
+    assert_eq!(
+        refresh_if_due(
+            root.path(),
+            &store,
+            &service.endpoints(),
+            slots(&id),
+            &CancelToken::new()
+        ),
+        Err(GitHubSignInError::ScopeMissing)
+    );
+    assert_eq!(
+        load_current(&store, slots(&id)).expect("kept").generation(),
+        1
+    );
+    assert_eq!(
+        stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
+        GitHubSignInError::SignInRequired
+    );
+    // An answer that names no scopes keeps the recorded ones.
+    let store = MemoryStore::default();
+    let id = binding_id();
+    signed_in(&store, &id, &due_in(30 * 60));
+    let mut unnamed = expiring_answer("ghu_new", "ghr_new");
+    unnamed["scope"] = json!("");
+    service.answer(TOKEN_PATH, 200, &unnamed);
+    assert_eq!(
+        refresh_if_due(
+            root.path(),
+            &store,
+            &service.endpoints(),
+            slots(&id),
+            &CancelToken::new()
+        ),
+        Ok(RefreshOutcome::Refreshed)
+    );
+    let current = load_current(&store, slots(&id)).expect("current");
+    assert_eq!(current.tokens.scopes, ["repo"]);
+}
+
 #[test]
 fn every_error_has_a_stable_code_and_no_token_text() {
     for error in [
@@ -947,6 +1109,8 @@ fn every_error_has_a_stable_code_and_no_token_text() {
         GitHubSignInError::SignInRequired,
         GitHubSignInError::TokenExpired,
         GitHubSignInError::TokenStore,
+        GitHubSignInError::ScopeMissing,
+        GitHubSignInError::RefreshUnfinished,
     ] {
         assert!(!error.code().is_empty());
         assert!(!error.to_string().is_empty());

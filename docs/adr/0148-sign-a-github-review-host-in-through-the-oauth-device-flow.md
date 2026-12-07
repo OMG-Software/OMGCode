@@ -84,9 +84,18 @@ tokens (eight hours, with a six-month refresh token).
    cannot write a token back. When the lock cannot be taken or the marker
    cannot be written, both slots are kept and reported as orphaned items
    instead: no record names them, so nothing loads them, and deleting them
-   could let a waiting refresh write a token afterwards. A refresh whose new
-   pair cannot be stored has already spent the old refresh token, so it
-   writes the marker and fails as `signin_required`.
+   could let a waiting refresh write a token afterwards. Before a refresh
+   request is sent, a refresh marker is written durably beside the lock,
+   because GitHub ends the old pair when it answers. Readers refuse the
+   token as `github_refresh_unfinished` while the marker is there. It is
+   removed once the new pair is stored, or once an HTTP or OAuth refusal
+   shows GitHub kept the old pair. A request with no answer leaves it, and
+   the next refresh is sent whether the token is due or not. A refresh
+   token GitHub refuses, a new pair that cannot be stored, or a new pair
+   whose answer names scopes without `repo` also writes the sign-out marker
+   and fails; the refresh marker stays even if that write fails, so the old
+   token is never handed out again. An answer that names no scopes keeps the
+   recorded ones.
 5. **Refresh before use, never under the settings lock.** A review start
    first refreshes the sign-in of the host its address names, and a chat
    turn with tools the sign-ins its workspace can load: the hosts bound to
@@ -146,10 +155,13 @@ tokens (eight hours, with a six-month refresh token).
   review start or a chat turn is enough for an eight-hour token.
 - **Refresh every sign-in before each operation.** It would make every turn
   wait on GitHub for hosts it cannot use. Rejected for the scoped refresh.
-- **Check the `repo` scope on each refresh.** The old refresh token is
-  already spent when the answer arrives, so a refusal could only end the
-  sign-in, and a refresh keeps the grant the operator approved. The scope is
-  checked once, at sign-in.
+- **Require the `repo` scope in every refresh answer.** It would end every
+  sign-in if GitHub left the scopes out of a refresh answer. Rejected: an
+  answer that names scopes must include `repo`, and one that names none
+  keeps the recorded scopes.
+- **Hand out the old token after a refresh without an answer.** It may be
+  one GitHub has ended. Rejected for the refresh marker, which can make a
+  read wait for the next refresh after a network failure.
 
 ## Consequences
 

@@ -145,12 +145,16 @@ pasted token
   tries to refresh the addressed host's token, and a chat turn with tools the
   tokens of hosts its workspace can load, when less than an hour is left,
   with the settings store released; no other host is contacted. A refresh
-  that fails, for example while GitHub is unreachable, leaves the old token
-  in place and stops nothing. A token with less than a minute left is
+  that GitHub refuses with an HTTP or OAuth error leaves the old token in
+  place and stops nothing. One that gets no answer, for example while GitHub
+  is unreachable, may have ended the old token there, so the token is
+  refused as `github_refresh_unfinished` until the next refresh, which the
+  next review or tool turn sends. A token with less than a minute left is
   refused as `github_token_expired`, and an ended sign-in as
   `signin_required`; both say to sign in again. A refresh also ends the old
   access token on GitHub, so an operation that loaded it earlier may be
-  refused there and has to be run again.
+  refused there and has to be run again. A refresh answer that names scopes
+  without `repo` is not stored, and the sign-in ends.
 - A token granted without the `repo` scope is not recorded
   (`github_scope_missing`). A cancel or failure after GitHub issued the token
   and before recording starts leaves it unrecorded, and the error names the

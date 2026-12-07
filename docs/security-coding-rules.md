@@ -523,7 +523,9 @@ planned. These rules bind the changes that implement the
   record the tokens with the revision the operator started from, and refresh
   only under the binding's session lock after checking its signed-out marker.
   Write the marker before deleting a replaced or removed sign-in's slots,
-  and keep the slots when the lock or the marker fails. Refresh only the
+  and keep the slots when the lock or the marker fails. Write the refresh
+  marker before a refresh request and refuse the token while it remains.
+  Refresh only the
   sign-ins the operation can load. Do not record a token without the scope
   the confirmation named.
 - Let only an operator-recorded self-hosted review host resolve to a private

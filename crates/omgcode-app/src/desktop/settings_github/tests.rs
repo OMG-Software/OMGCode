@@ -119,6 +119,36 @@ fn approved() -> Box<dyn GitHubDeviceFlow> {
     Box::new(Approved)
 }
 
+/// A flow that GitHub approves, cancelled while the account is read: after
+/// the token was issued and before it is recorded.
+struct CancelledAfterIssue;
+
+impl GitHubDeviceFlow for CancelledAfterIssue {
+    fn start(&mut self, _: &str, _: &CancelToken) -> Result<String, GitHubSignInError> {
+        Ok("WDJB-MJHT".to_owned())
+    }
+
+    fn finish(
+        &mut self,
+        client_id: &str,
+        cancel: &CancelToken,
+    ) -> Result<GitHubTokens, GitHubSignInError> {
+        Approved.finish(client_id, cancel)
+    }
+
+    fn account(
+        &mut self,
+        _: &GitHubTokens,
+        _: &CancelToken,
+    ) -> Result<GitHubAccount, GitHubSignInError> {
+        Err(GitHubSignInError::Cancelled)
+    }
+}
+
+fn cancelled_after_issue() -> Box<dyn GitHubDeviceFlow> {
+    Box::new(CancelledAfterIssue)
+}
+
 fn opened(_: &CancelToken) -> Result<(), GitHubSignInError> {
     Ok(())
 }
@@ -334,6 +364,36 @@ fn an_approved_sign_in_adds_a_host_the_overview_shows_as_signed_in() {
     assert_eq!(service.settings_github_sign_in_code().code, None);
     let serialized = serde_json::to_string(&overview).expect("json");
     assert!(!serialized.contains("ghu_desktop_sign_in_access_0b7e"));
+    fixture.finish();
+}
+
+/// A cancel after GitHub issued the token is not the shared `cancelled` code,
+/// which the window would show as "No change was made.": the error keeps the
+/// page where the operator ends the token.
+#[test]
+fn a_cancel_after_github_issued_the_token_names_the_revoke_page() {
+    let fixture = Fixture::new();
+    let service = fixture.service(cancelled_after_issue, opened);
+    let answers = Answers::with(&[true]);
+    let error = fixture
+        .sign_in(&service, "github", CLIENT, &answers)
+        .expect_err("cancelled");
+    assert_eq!(error.code(), "credential");
+    assert!(
+        error.message().starts_with("cancelled"),
+        "{}",
+        error.message()
+    );
+    assert!(
+        error
+            .message()
+            .contains("https://github.com/settings/connections/applications/Ov23liDesktopTest01"),
+        "{}",
+        error.message()
+    );
+    let store = ControlStore::open(&fixture.data).expect("store");
+    assert!(store.review_host("github").is_none());
+    drop(store);
     fixture.finish();
 }
 

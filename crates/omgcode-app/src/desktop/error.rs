@@ -409,6 +409,15 @@ impl DesktopError {
         }
     }
 
+    /// A sign-in that ended after GitHub issued its token and before it was
+    /// recorded (ADR-0148). A cancel keeps its `cancelled` text but not the
+    /// shared code, which the window shows as "No change was made." and
+    /// would hide the token GitHub issued.
+    pub(crate) fn github_token_unrecorded(error: GitHubSignInError, revoke_page: &str) -> Self {
+        Self::new("credential", format!("{}: {error}", error.code()))
+            .with_unrecorded_github_token(revoke_page)
+    }
+
     /// Add that GitHub issued a token the sign-in did not record, and where
     /// the operator ends it (ADR-0148). The code is kept.
     pub(crate) fn with_unrecorded_github_token(mut self, revoke_page: &str) -> Self {

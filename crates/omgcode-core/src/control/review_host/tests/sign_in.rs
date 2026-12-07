@@ -258,11 +258,9 @@ fn a_refresh_contacts_only_the_selected_sign_ins() {
     let host_id = store.review_host("github").expect("host").id();
     // The refresh opens the store itself; Windows locks it while open.
     drop(store);
-    // A loopback port with nothing listening: a selected refresh fails there.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
-    let base = format!("http://{}", closed.local_addr().expect("address"));
-    drop(closed);
-    let endpoints = crate::provider::github_device::DeviceEndpoints::loopback(&base);
+    // Port 0, which nothing can listen on, so no other test can answer: a
+    // selected refresh fails there.
+    let endpoints = crate::provider::github_device::DeviceEndpoints::loopback("http://127.0.0.1:0");
     let cancel = crate::turn::CancelToken::new();
 
     let none = refresh_github_sign_ins_at(&fixture.data, &endpoints, &|_, _| false, &cancel);

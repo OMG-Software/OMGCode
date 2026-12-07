@@ -109,11 +109,30 @@ pub(crate) fn start_with<E: From<ReviewError>>(
     // The addressed host's GitHub sign-in is refreshed before its token is
     // loaded, outside the settings lock (ADR-0148). No other host is
     // contacted, and a failure shows when the load refuses the token.
-    if let Some(host_id) = addressed_host(request) {
+    let refresh = |host_id: Uuid| {
         let _failures =
             crate::control::refresh_github_sign_in_of_host(data_directory, host_id, cancel);
+    };
+    let refreshed = addressed_host(request);
+    if let Some(host_id) = refreshed {
+        refresh(host_id);
     }
-    let plan = plan(request, make_client)?;
+    let first = plan(request, make_client);
+    // The host can be replaced or added between that look and the plan's. Then
+    // the host the plan now names is refreshed once and the plan made again,
+    // so its token is the refreshed one.
+    let now_named = match &first {
+        Ok(plan) => Some(plan.host_id),
+        Err(_) => addressed_host(request),
+    };
+    let plan = match now_named {
+        Some(host_id) if Some(host_id) != refreshed => {
+            drop(first);
+            refresh(host_id);
+            plan(request, make_client)?
+        }
+        _ => first?,
+    };
     sweep_orphans(data_directory);
     cancelled(cancel)?;
 
