@@ -148,10 +148,9 @@ impl DesktopService {
         drop(self.inner.open_or_create_control()?);
         let exists = crate::plan_github_sign_in(&self.inner.data_root, &name, &client_id, revision)
             .map_err(|failure| sign_in_error(&failure))?;
-        drop(
-            omgcode_core::control::CredentialStore::open(&self.inner.data_root)
-                .map_err(|error| DesktopError::from_credential(&error))?,
-        );
+        omgcode_core::control::CredentialStore::open(&self.inner.data_root)
+            .map(|_store| ())
+            .map_err(|error| DesktopError::from_credential(&error))?;
         confirm(prompt, &sign_in_confirmation(&name, exists, &client_id))?;
         if cancel.is_cancelled() {
             return Err(DesktopError::cancelled());

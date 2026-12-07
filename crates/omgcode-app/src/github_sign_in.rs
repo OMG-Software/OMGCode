@@ -232,7 +232,9 @@ pub fn sign_in_with_github(
 ) -> Result<GitHubSignedIn, GitHubSignInFailure> {
     let exists = plan_github_sign_in(data_root, name, client_id, expected_revision)?;
     // Fail before GitHub is asked when no protected store can hold tokens.
-    drop(CredentialStore::open(data_root).map_err(GitHubSignInFailure::Store)?);
+    CredentialStore::open(data_root)
+        .map(|_store| ())
+        .map_err(GitHubSignInFailure::Store)?;
     let user_code = flow
         .start(client_id, cancel)
         .map_err(GitHubSignInFailure::SignIn)?;
