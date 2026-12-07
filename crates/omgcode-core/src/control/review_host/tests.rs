@@ -175,6 +175,7 @@ fn added(host: &ReviewHostRecord, id: &CredentialId) -> Action {
     Action::ReviewHostAdded {
         host: host.clone(),
         binding: bound(id),
+        sign_in: None,
     }
 }
 
@@ -815,6 +816,7 @@ fn a_binding_from_another_backend_is_refused() {
             Action::ReviewHostAdded {
                 host: host.clone(),
                 binding: CredentialBinding::new(new_id(), other_backend),
+                sign_in: None,
             },
             revision,
         )
@@ -1018,6 +1020,7 @@ fn replay_rejects_inconsistent_token_and_removal_events() {
     let rebind = |host_id: Uuid, id: &CredentialId| Action::ReviewHostTokenBound {
         host_id,
         binding: bound(id),
+        sign_in: None,
     };
     // An unknown host, and the identifier the host already holds.
     invalid(apply(
@@ -1253,3 +1256,5 @@ fn a_full_journal_still_removes_a_review_host() {
     assert!(removal.orphan.is_none());
     assert!(store.review_hosts().is_empty());
 }
+
+mod sign_in;

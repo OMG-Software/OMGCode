@@ -64,6 +64,7 @@ fn add_host_of(
             Action::ReviewHostAdded {
                 host,
                 binding: CredentialBinding::new(credential(), CredentialBackend::WindowsDpapi),
+                sign_in: None,
             },
             revision,
         )

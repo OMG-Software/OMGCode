@@ -418,6 +418,33 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.96.0 adds **Sign in with GitHub** for a `github` review host
+  (ADR-0148), so a GitHub token no longer has to be created and pasted by
+  hand. The Review hosts page of the `settings` window has a card that takes
+  a host name and the client ID of an OAuth app the operator registers once
+  with **Enable Device Flow** ticked (its steps are on the card); the trusted
+  CLI has `omgcode review-host sign-in-github <name> --client-id <id>
+  --revision <n>`. After a native confirmation that names GitHub, the `repo`
+  scope (read and write access to every repository the account can reach,
+  private ones included), what then acts with the token, and the page that
+  ends the app's access, Rust asks GitHub for a code, opens
+  `https://github.com/login/device`, and waits while the window shows the
+  code with **Copy code** and **Cancel sign-in**. The token is stored in
+  protected storage as the host's token, so reviews and a `gh` bound to the
+  host (ADR-0147) use it at once. A name no host has adds a `github` host; a
+  pasted token or an earlier sign-in is replaced and deleted, and pasting a
+  token later ends the sign-in. Expiring tokens are kept in two rotating
+  slots and refreshed before a review starts and before each chat turn when
+  less than an hour is left, never while the settings lock is held. Host
+  cards show the login, scopes, client ID, the revoke page as text, and
+  **Sign in again**. No token, device code, or client secret is journaled,
+  shown, or logged; OMGCode uses no client secret, so it cannot revoke a
+  token on GitHub. Three `settings` commands were added (98 in all). No real
+  GitHub sign-in, refresh, or account read was run: the flow was tested
+  against a loopback server, a fake flow, and a fake backend.
+  `review-host set-token` and `remove` also report a sign-in's second slot
+  that could not be deleted as `slot_warning`.
+
 - Version 0.95.0 lets a workspace give its `gh` profile a GitHub review host's
   token (ADR-0147). `omgcode workspace gh-token-bind <workspace> <profile>
   <host>`, `gh-token-unbind`, and `gh-token-list`, or the **GitHub token**

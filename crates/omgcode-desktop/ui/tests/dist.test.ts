@@ -110,8 +110,8 @@ suite(
     });
 
     it("reads every settings-window command from the settings client", () => {
-      // 49 in `settings`, as `policy.rs` and the guide count them.
-      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(49);
+      // 52 in `settings`, as `policy.rs` and the guide count them.
+      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(52);
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_overview");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_import_review_skill");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_add_review_host");
@@ -135,6 +135,9 @@ suite(
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_cancel_chatgpt_sign_in");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_chatgpt_sign_in_address");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_sign_out_chatgpt");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_sign_in_github");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_cancel_github_sign_in");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_github_sign_in_code");
     });
 
     it("settings window bundle reads the overview and never decides or subscribes", () => {

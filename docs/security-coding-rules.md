@@ -515,6 +515,14 @@ planned. These rules bind the changes that implement the
   that is emptied when the button is pressed. Record a host's removal and the
   closing of its reviews before deleting the native item, and report an item
   that cannot be deleted as `credential_orphaned`, never as success.
+- A GitHub sign-in (ADR-0148) sends its device and token requests only to
+  GitHub's fixed sign-in addresses, opens only `https://github.com/login/device`,
+  and refuses any other verification address GitHub names. Store no client
+  secret, and keep the device code and every token out of the webview, the
+  journal, and output. Never hold the settings lock across a GitHub request,
+  record the tokens with the revision the operator started from, and refresh
+  only under the binding's session lock after checking its signed-out marker.
+  Write the marker before deleting a replaced or removed sign-in's slots.
 - Let only an operator-recorded self-hosted review host resolve to a private
   address. Refuse loopback, link-local, unspecified, multicast, and broadcast
   addresses for every host, and pin the connection to the checked addresses.

@@ -46,11 +46,11 @@ use super::state::folder_of_directory;
 use super::wire::{
     BranchState, BranchView, ClaudeCodeGrantView, ClaudeCodeView, ConnectionChoice,
     ConnectionOrigin, ConnectionSourceView, ConnectionStatus, ConnectionStatusRequest,
-    ConnectionView, ContainerGrantView, GhTokenBindingView, GitIdentityView, GitIndexState,
-    GitPathView, GitStatusState, GitStatusView, GitWorkerState, GitWorkerView, GitWorktreeState,
-    GrantedFolderView, PackageProfileView, ProviderProfileView, ReviewHostView, SessionContext,
-    SessionRequest, SessionSkills, SettingsOverview, SkillOverrideView, SkillSettingView,
-    ToolchainProfileView, WorkspaceSettingsView,
+    ConnectionView, ContainerGrantView, GhTokenBindingView, GitHubSignInView, GitIdentityView,
+    GitIndexState, GitPathView, GitStatusState, GitStatusView, GitWorkerState, GitWorkerView,
+    GitWorktreeState, GrantedFolderView, PackageProfileView, ProviderProfileView, ReviewHostView,
+    SessionContext, SessionRequest, SessionSkills, SettingsOverview, SkillOverrideView,
+    SkillSettingView, ToolchainProfileView, WorkspaceSettingsView,
 };
 use super::{DesktopService, Inner, TokenResolver};
 use crate::TokenSource;
@@ -143,6 +143,16 @@ fn review_host_views(inner: &Inner, store: &ControlStore) -> Vec<ReviewHostView>
                 store
                     .check_review_host_token(credentials, status.name())
                     .is_ok()
+            }),
+            sign_in: status.sign_in().map(|sign_in| GitHubSignInView {
+                login: display_safe_line(sign_in.login()),
+                scopes: sign_in
+                    .scopes()
+                    .iter()
+                    .map(|scope| display_safe_line(scope))
+                    .collect(),
+                client_id: display_safe_line(sign_in.client_id()),
+                revoke_page: display_safe_line(&crate::revoke_page(sign_in.client_id())),
             }),
         })
         .collect()

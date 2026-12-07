@@ -6,7 +6,9 @@
 //! and is never echoed, logged, or written to a journal or to output. Output
 //! names the host, its endpoint, the opaque credential identifier, and the
 //! backend, never a token. The commands only record configuration: no command
-//! contacts a host, and no host is claimed to work.
+//! contacts a host, and no host is claimed to work, except `sign-in-github`,
+//! which runs GitHub's device flow against github.com and api.github.com
+//! (ADR-0148) and prints the user code, never a token.
 #![forbid(unsafe_code)]
 
 use clap::Subcommand;
@@ -50,6 +52,22 @@ pub(crate) enum ReviewHostCommand {
         #[arg(long)]
         revision: u64,
     },
+    /// Sign a review host in with GitHub through your own OAuth app, with
+    /// Device Flow enabled (ADR-0148). It asks for the `repo` scope: read and
+    /// write access to every repository the account can reach. A name no
+    /// host has adds a `github` host; a `github` host's pasted token or
+    /// earlier sign-in is replaced and deleted. The command prints GitHub's
+    /// code, opens https://github.com/login/device, and waits until you
+    /// approve; Ctrl-C cancels.
+    SignInGithub {
+        name: String,
+        /// The OAuth app's client ID, which is public.
+        #[arg(long)]
+        client_id: String,
+        /// The settings revision the change expects.
+        #[arg(long)]
+        revision: u64,
+    },
     /// List the recorded hosts without their tokens.
     List,
     /// Remove a host and its token. The removal is recorded first and the
@@ -79,6 +97,11 @@ pub(crate) fn run(command: ReviewHostCommand, data_root: &Path) -> Result<(), Cl
             revision,
         ),
         ReviewHostCommand::SetToken { name, revision } => set_token(data_root, &name, revision),
+        ReviewHostCommand::SignInGithub {
+            name,
+            client_id,
+            revision,
+        } => sign_in_github(data_root, &name, &client_id, revision),
         ReviewHostCommand::List => list(data_root),
         ReviewHostCommand::Remove { name, revision } => remove(data_root, &name, revision),
     }
@@ -140,7 +163,102 @@ fn set_token(data_root: &Path, name: &str, revision: u64) -> Result<(), CliError
         "replaced_credential_id": set.replaced.as_str(),
     });
     add_orphan_warning(&mut output, set.orphan.as_ref());
+    add_slot_orphan_warning(&mut output, set.slot_orphan.as_ref());
     print_json(&output)
+}
+
+/// Sign a host in with GitHub (ADR-0148). The settings store is not held while
+/// the operator is on GitHub. The code goes to standard error with the page
+/// to enter it on; standard output gets the JSON result alone.
+fn sign_in_github(
+    data_root: &Path,
+    name: &str,
+    client_id: &str,
+    revision: u64,
+) -> Result<(), CliError> {
+    let cancel = omgcode_core::turn::CancelToken::new();
+    let interrupts = crate::cancel_on_interrupt(&cancel)?;
+    let mut show = |code: &str| {
+        eprintln!(
+            "Enter the code {code} at {} and approve the app. Ctrl-C cancels.",
+            omgcode_core::provider::github_device::VERIFICATION_ADDRESS
+        );
+        if omgcode_app::open_verification_page(&cancel).is_err() {
+            eprintln!("The system browser could not be opened; open the address yourself.");
+        }
+        Ok(())
+    };
+    let mut flow = omgcode_app::GitHubDotCom::default();
+    let result = omgcode_app::sign_in_with_github(
+        data_root, name, client_id, revision, &mut flow, &mut show, &cancel,
+    );
+    crate::stop_interrupts(interrupts);
+    let signed_in = result.map_err(|failure| sign_in_error(failure, client_id))?;
+    let mut output = json!({
+        "review_host_sign_in": {
+            "host": signed_in.host,
+            "added": signed_in.added,
+            "login": signed_in.login,
+            "scopes": signed_in.scopes,
+            "expiring": signed_in.expiring,
+            "credential_id": signed_in.credential_id.as_str(),
+            "revision": signed_in.revision,
+            "revoke_page": omgcode_app::revoke_page(client_id),
+        },
+    });
+    if !signed_in.orphans.is_empty() {
+        output["orphaned_credential_ids"] = json!(
+            signed_in
+                .orphans
+                .iter()
+                .map(omgcode_core::control::CredentialId::as_str)
+                .collect::<Vec<_>>()
+        );
+    }
+    print_json(&output)
+}
+
+/// Stable codes for a failed GitHub sign-in: the sign-in's own code (such as
+/// `access_denied` or `github_code_expired`), `cancelled`, or a settings,
+/// store, or recording code. A failure after GitHub issued a token names the
+/// page where the operator ends it.
+fn sign_in_error(failure: omgcode_app::GitHubSignInFailure, client_id: &str) -> CliError {
+    use omgcode_app::GitHubSignInFailure as Failure;
+    match failure {
+        Failure::Settings(error) => control_error(error),
+        Failure::Store(error) => credential_error(error),
+        Failure::SignIn(error) => CliError::new(error.code(), error.to_string()),
+        Failure::Record(error) => {
+            let mut error = review_host_error(error);
+            error.message = format!(
+                "{} GitHub issued a token that was not recorded; end it at {}.",
+                error.message,
+                omgcode_app::revoke_page(client_id)
+            );
+            error
+        }
+    }
+}
+
+/// Name the companion slot of an ended GitHub sign-in that could not be
+/// deleted (ADR-0148). No record names it, so nothing sends it.
+fn add_slot_orphan_warning(
+    output: &mut serde_json::Value,
+    orphan: Option<&omgcode_core::control::OrphanedCredential>,
+) {
+    if let (Some(orphan), Some(object)) = (orphan, output.as_object_mut()) {
+        object.insert(
+            "slot_warning".to_owned(),
+            json!({
+                "code": "credential_orphaned",
+                "credential_id": orphan.id.as_str(),
+                "message": format!(
+                    "The ended GitHub sign-in's second token slot could not be deleted: {}. Remove it manually.",
+                    orphan.error
+                ),
+            }),
+        );
+    }
 }
 
 fn list(data_root: &Path) -> Result<(), CliError> {
@@ -163,6 +281,7 @@ fn remove(data_root: &Path, name: &str, revision: u64) -> Result<(), CliError> {
         },
     });
     add_orphan_warning(&mut output, removal.orphan.as_ref());
+    add_slot_orphan_warning(&mut output, removal.slot_orphan.as_ref());
     add_review_removal_warning(&mut output, &removal.incomplete());
     print_json(&output)
 }
@@ -225,6 +344,39 @@ mod tests {
 
     fn id(text: &str) -> CredentialId {
         CredentialId::parse(text).expect("credential id")
+    }
+
+    /// A sign-in GitHub ended keeps the sign-in's own code; a token GitHub
+    /// issued but that was not recorded names the page that ends it.
+    #[test]
+    fn a_failed_github_sign_in_keeps_its_code_and_names_the_revoke_page() {
+        use omgcode_app::GitHubSignInFailure as Failure;
+        use omgcode_core::provider::github_device::GitHubSignInError;
+        let error = sign_in_error(
+            Failure::SignIn(GitHubSignInError::AccessDenied),
+            "Ov23liClient",
+        );
+        assert_eq!(error.code, "access_denied");
+        let error = sign_in_error(
+            Failure::SignIn(GitHubSignInError::Cancelled),
+            "Ov23liClient",
+        );
+        assert_eq!(error.code, "cancelled");
+        let error = sign_in_error(
+            Failure::Record(ReviewHostCredentialError::Control(ControlError::Conflict {
+                expected: 3,
+                actual: 4,
+            })),
+            "Ov23liClient",
+        );
+        assert_eq!(error.code, "control");
+        assert!(
+            error
+                .message
+                .contains("https://github.com/settings/connections/applications/Ov23liClient"),
+            "{}",
+            error.message
+        );
     }
 
     /// A closed review whose folder stayed is named under its stable code; a

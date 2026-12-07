@@ -109,6 +109,16 @@ export const SIGN_IN_ADDRESS_LABEL = "Sign-in address";
 export const SIGN_IN_ADDRESS_POLL_MS = 500;
 
 /**
+ * Shown for the whole GitHub sign-in (ADR-0148): first the native confirmation, then the wait on
+ * GitHub, which ends when GitHub's code expires.
+ */
+export const GITHUB_SIGN_IN_WAITING =
+  "Confirm the sign-in, then enter the code on GitHub and approve the app. It ends when GitHub's code expires.";
+/** What the bar says before GitHub's page and code (ADR-0148). The code is not a secret alone. */
+export const GITHUB_CODE_LEAD = "Enter this code at";
+export const GITHUB_CODE_LABEL = "GitHub sign-in code";
+
+/**
  * Shown while a ChatGPT sign-out runs. Its Cancel ends the wait for the session lock, or, once
  * OpenAI has been asked, the wait for OpenAI; the sign-out is then still recorded here.
  */
@@ -124,7 +134,7 @@ export const SIGN_OUT_UNCONFIRMED =
  * ChatGPT sign-in and sign-out drive the window's wait bar and notice, so `startSettings` defines
  * them beside those elements and they have no entry here.
  */
-const ACTIONS: Omit<Actions, "signInChatGpt" | "signOutChatGpt"> = {
+const ACTIONS: Omit<Actions, "signInChatGpt" | "signOutChatGpt" | "signInGitHub"> = {
   chooseRoot: () => (revision) => settingsApi.chooseRoot(revision),
   registerWorkspace: () => (revision) => settingsApi.registerWorkspace(revision),
   setPermissions: (workspaceId, permissions) => (revision) =>
@@ -218,6 +228,7 @@ export function startSettings(root: HTMLElement): SettingsApp {
     executionForms: newExecutionForms(),
     addReviewHostOpen: false,
     reviewHostDraft: newReviewHostDraft(),
+    gitHubSignInDraft: { name: "github", clientId: "" },
   };
   // A change's error stays until the next change starts; a read's failure until a read succeeds.
   // Two elements, so neither outcome can overwrite or clear the other.
@@ -236,8 +247,10 @@ export function startSettings(root: HTMLElement): SettingsApp {
   // body, so its Cancel button stays usable while the change runs. One Rust command cancels
   // whichever is running.
   const waitText = el("span");
+  // The running sign-in's own cancel: ChatGPT's or GitHub's, set by `whileWaiting`.
+  let cancelRunning: () => Promise<unknown> = () => settingsApi.cancelChatGptSignIn();
   const cancelWait = button("", () => {
-    void settingsApi.cancelChatGptSignIn().catch(() => undefined);
+    void cancelRunning().catch(() => undefined);
   });
   // The sign-in address, for an operator whose browser did not open (ADR-0127). It appears when
   // Rust has the address and goes with the bar. The field is read-only and selects its text when
@@ -261,12 +274,28 @@ export function startSettings(root: HTMLElement): SettingsApp {
     copyAddress,
   );
   addressRow.hidden = true;
+  // GitHub's user code and its fixed page, while a GitHub sign-in waits (ADR-0148).
+  const codeField = el("input", {
+    class: "sign-in-address-field",
+    attrs: {
+      type: "text",
+      readonly: "readonly",
+      spellcheck: "false",
+      "aria-label": GITHUB_CODE_LABEL,
+    },
+  });
+  codeField.addEventListener("focus", () => codeField.select());
+  const codePage = el("span", { class: "sign-in-address-lead" });
+  const copyCode = feedbackButton("Copy code", "Copied", () => copyText(codeField.value));
+  const codeRow = el("div", { class: "sign-in-address" }, codePage, codeField, copyCode);
+  codeRow.hidden = true;
   const signInBar = el(
     "div",
     { class: "notice sign-in-wait", attrs: { role: "status" } },
     waitText,
     cancelWait,
     addressRow,
+    codeRow,
   );
   signInBar.hidden = true;
 
@@ -294,18 +323,48 @@ export function startSettings(root: HTMLElement): SettingsApp {
     }
   }
 
+  /**
+   * Asks Rust for the running GitHub sign-in's code until it has one, then shows it with GitHub's
+   * device page as text (ADR-0148). Rust has none until GitHub issued it.
+   */
+  async function showCodeWhenKnown(stillWaiting: () => boolean): Promise<void> {
+    while (stillWaiting()) {
+      try {
+        const { code, address } = await settingsApi.gitHubSignInCode();
+        if (!stillWaiting()) {
+          return;
+        }
+        if (code !== null && address !== null) {
+          replaceChildren(codePage, `${GITHUB_CODE_LEAD} ${address}:`);
+          codeField.value = code;
+          codeRow.hidden = false;
+          return;
+        }
+      } catch {
+        // GitHub has not issued the code yet; ask again.
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, SIGN_IN_ADDRESS_POLL_MS));
+    }
+  }
+
   async function whileWaiting<T>(
     text: string,
     cancelLabel: string,
     run: () => Promise<T>,
-    withAddress = false,
+    show: "nothing" | "address" | "github_code" = "nothing",
   ) {
     replaceChildren(waitText, text);
     replaceChildren(cancelWait, cancelLabel);
+    cancelRunning =
+      show === "github_code"
+        ? () => settingsApi.cancelGitHubSignIn()
+        : () => settingsApi.cancelChatGptSignIn();
     signInBar.hidden = false;
-    let waiting = withAddress;
-    if (withAddress) {
+    let waiting = show !== "nothing";
+    if (show === "address") {
       void showAddressWhenKnown(() => waiting);
+    } else if (show === "github_code") {
+      void showCodeWhenKnown(() => waiting);
     }
     try {
       return await run();
@@ -313,6 +372,8 @@ export function startSettings(root: HTMLElement): SettingsApp {
       waiting = false;
       addressRow.hidden = true;
       addressField.value = "";
+      codeRow.hidden = true;
+      codeField.value = "";
       signInBar.hidden = true;
     }
   }
@@ -323,7 +384,14 @@ export function startSettings(root: HTMLElement): SettingsApp {
         SIGN_IN_WAITING,
         "Cancel sign-in",
         () => settingsApi.signInChatGpt(revision, name),
-        true,
+        "address",
+      ),
+    signInGitHub: (name, clientId) => (revision) =>
+      whileWaiting(
+        GITHUB_SIGN_IN_WAITING,
+        "Cancel sign-in",
+        () => settingsApi.signInGitHub(revision, name, clientId),
+        "github_code",
       ),
     signOutChatGpt: (name) => async (revision) => {
       const result = await whileWaiting(SIGN_OUT_WAITING, "Cancel sign-out", () =>

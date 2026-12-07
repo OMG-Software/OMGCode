@@ -295,6 +295,13 @@ impl WorkspaceToolDispatcher<'_> {
                     "The review's host record changed, so the review is closed. Nothing was sent.",
                 );
             }
+            Err(error @ ReviewHostUseError::SignIn(_)) => {
+                return ToolExecution::review_refusal(
+                    call,
+                    error.code(),
+                    "The host's GitHub sign-in has ended or its token has expired. The operator must sign in with GitHub again. Nothing was sent.",
+                );
+            }
             Err(error) => {
                 return ToolExecution::review_refusal(
                     call,

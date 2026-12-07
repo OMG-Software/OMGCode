@@ -1049,6 +1049,30 @@ export interface ReviewHostView {
    * every operation on the host, with no fallback.
    */
   token_readable: boolean;
+  /** The GitHub sign-in that holds the token, or `null` for a pasted token (ADR-0148). */
+  sign_in: GitHubSignInView | null;
+}
+
+/** A review host's GitHub sign-in (ADR-0148). It holds no token. */
+export interface GitHubSignInView {
+  /** The account's login, display-safe. */
+  login: string;
+  /** The scopes GitHub granted. */
+  scopes: string[];
+  /** The OAuth app's client ID, which is public. */
+  client_id: string;
+  /** The page where the operator ends the app's access on GitHub. Shown as text, never a link. */
+  revoke_page: string;
+}
+
+/**
+ * The answer to `settings_github_sign_in_code` (ADR-0148): the code of the running GitHub sign-in
+ * and the fixed page to type it on, or `null`s before GitHub issued it or when none runs. The
+ * device code and every token stay in Rust.
+ */
+export interface GitHubSignInCode {
+  code: string | null;
+  address: string | null;
 }
 
 export interface SettingsOverview {

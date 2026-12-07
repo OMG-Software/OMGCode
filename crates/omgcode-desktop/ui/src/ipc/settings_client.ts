@@ -4,6 +4,7 @@ import type {
   ChatGptSignInAddress,
   ChatGptSignOutResult,
   FolderFlags,
+  GitHubSignInCode,
   NewConnectionKind,
   PermissionFlags,
   ReviewHostKind,
@@ -194,6 +195,21 @@ export const settingsApi = {
   /** Removes a review host and its token after a native confirmation that says so. */
   removeReviewHost: (revision: number, name: string) =>
     invokeCommand<SettingsOverview>("settings_remove_review_host", { revision, name }),
+  /**
+   * Signs a review host in with GitHub through the operator's OAuth app (ADR-0148), adding a
+   * `github` host when `name` names none. Rust confirms natively, asks GitHub for a code, opens
+   * GitHub's device page, and waits; this window never sees the device code or a token.
+   */
+  signInGitHub: (revision: number, name: string, clientId: string) =>
+    invokeCommand<SettingsOverview>("settings_sign_in_github", {
+      revision,
+      name,
+      client_id: clientId,
+    }),
+  /** Ends the running GitHub sign-in's wait, if any. */
+  cancelGitHubSignIn: () => invokeCommand<null>("settings_cancel_github_sign_in", {}),
+  /** The running GitHub sign-in's user code and page, or `null`s (ADR-0148). */
+  gitHubSignInCode: () => invokeCommand<GitHubSignInCode>("settings_github_sign_in_code", {}),
   /**
    * Asks Rust to open a system folder dialog for each read-only root and each `PATH` entry
    * (`rootCount`, `pathEntryCount`), then confirm natively, and record a toolchain profile

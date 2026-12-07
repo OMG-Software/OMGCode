@@ -1,6 +1,7 @@
 pub mod chatgpt;
 pub mod claude_code;
 mod effort;
+pub mod github_device;
 mod hosted;
 mod models;
 mod responses;

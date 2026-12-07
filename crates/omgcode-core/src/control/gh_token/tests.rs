@@ -87,6 +87,7 @@ impl Scene {
                         organization: None,
                     },
                     binding: binding(),
+                    sign_in: None,
                 },
                 revision,
             )

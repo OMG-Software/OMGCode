@@ -15,13 +15,13 @@ use omgcode_app::desktop::{
     ConnectionAddRequest, ConnectionRemoveRequest, ConnectionSelectRequest, ContainerAccessChoice,
     ContainerGrantRequest, ContainerRevokeRequest, DiscoveredProfilesRequest, EnvironmentEntry,
     FolderAddRequest, FolderRemoveRequest, FolderSetRequest, GhTokenBindRequest,
-    GhTokenUnbindRequest, GitIdentityRequest, GitWorkerGrantRequest, NewConnectionKind,
-    PackageProfileAddRequest, PermissionFlags, PermissionsChangeRequest, ProfileAssignmentRequest,
-    ProfileRemoveRequest, ReviewHostAddRequest, ReviewHostKind, ReviewHostRemoveRequest,
-    ReviewHostTokenRequest, SettingsOverview, SettingsRevisionRequest, SkillChoice,
-    SkillRemoveRequest, SkillStateRequest, ToolchainDiscovery, ToolchainDiscoveryRequest,
-    ToolchainProfileAddRequest, WebHostChangeRequest, WorkspaceInstructionsRequest,
-    WorkspaceRevisionRequest, discovery_host,
+    GhTokenUnbindRequest, GitHubSignInCode, GitHubSignInRequest, GitIdentityRequest,
+    GitWorkerGrantRequest, NewConnectionKind, PackageProfileAddRequest, PermissionFlags,
+    PermissionsChangeRequest, ProfileAssignmentRequest, ProfileRemoveRequest, ReviewHostAddRequest,
+    ReviewHostKind, ReviewHostRemoveRequest, ReviewHostTokenRequest, SettingsOverview,
+    SettingsRevisionRequest, SkillChoice, SkillRemoveRequest, SkillStateRequest,
+    ToolchainDiscovery, ToolchainDiscoveryRequest, ToolchainProfileAddRequest,
+    WebHostChangeRequest, WorkspaceInstructionsRequest, WorkspaceRevisionRequest, discovery_host,
 };
 use tauri::Webview;
 use uuid::Uuid;
@@ -1339,6 +1339,81 @@ pub async fn settings_clear_git_identity(
     let request = SettingsRevisionRequest { revision };
     blocking(&state, move |service| {
         service.settings_clear_git_identity(request)
+    })
+    .await
+}
+
+/// `settings` only. After a native confirmation that names GitHub, the
+/// `repo` scope, and what then acts with the token, signs the named review
+/// host in with GitHub through the operator's OAuth app (ADR-0148), adding a
+/// `github` host when `name` names none. Rust asks GitHub for a device code,
+/// opens `https://github.com/login/device` in the system browser, and waits
+/// until the operator approves; the webview never sees the device code or a
+/// token. `settings_cancel_github_sign_in` ends the wait.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`invalid_request`,
+/// `cancelled`, `stale_revision`, `settings_change_running`, `control`,
+/// `credential`, and the credential store codes).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_sign_in_github(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    name: String,
+    client_id: String,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsSignInGitHub, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    let request = GitHubSignInRequest {
+        revision,
+        name,
+        client_id,
+    };
+    blocking(&state, move |service| {
+        service.settings_sign_in_github(request, &prompt)
+    })
+    .await
+}
+
+/// `settings` only. Cancels the running GitHub sign-in, if any, including
+/// one still waiting for its native confirmation. With no sign-in running it
+/// does nothing. It takes nothing and grants nothing.
+///
+/// # Errors
+///
+/// `forbidden_window`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_cancel_github_sign_in(
+    webview: Webview,
+    state: Service<'_>,
+) -> Result<(), CommandError> {
+    authorize(Command::SettingsCancelGitHubSignIn, webview.label())?;
+    blocking(&state, move |service| {
+        service.settings_cancel_github_sign_in();
+        Ok(())
+    })
+    .await
+}
+
+/// `settings` only. Returns the user code of the running GitHub sign-in and
+/// the fixed page to enter it on, or `null`s when none is running or GitHub
+/// has not issued the code yet (ADR-0148). It takes nothing and grants
+/// nothing: the code is useless without the device code, which stays in
+/// Rust.
+///
+/// # Errors
+///
+/// `forbidden_window`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_github_sign_in_code(
+    webview: Webview,
+    state: Service<'_>,
+) -> Result<GitHubSignInCode, CommandError> {
+    authorize(Command::SettingsGitHubSignInCode, webview.label())?;
+    blocking(&state, move |service| {
+        Ok(service.settings_github_sign_in_code())
     })
     .await
 }

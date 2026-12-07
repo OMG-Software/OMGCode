@@ -334,7 +334,7 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 95 commands (43 in `main`, 3 in `approvals`, and 49 in `settings`). No other command exists.
+The shell has three webview windows and 98 commands (43 in `main`, 3 in `approvals`, and 52 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -420,6 +420,9 @@ their registered identifier, and approvals by identifier.
 | `settings_add_review_host` | settings | Record a review host and store its token. Rust checks the name, kind, base URL, organization, and token before any dialog; a native confirmation then names the kind, the one REST origin the token is sent to, and that PR files are downloaded from there. The token is typed once into a write-only field and never returned (ADR-0143) |
 | `settings_set_review_host_token` | settings | Replace a review host's token: store the new item, record the binding, then delete the old item. It shows no dialog, because the token goes only to the origin the host already records; a failure to delete the old item is `credential_orphaned` (ADR-0143) |
 | `settings_remove_review_host` | settings | Remove a review host after a native confirmation that says its token is deleted and how many reviews it closes: the removal is recorded first, then the reviews close, then the native item is deleted (ADR-0143) |
+| `settings_sign_in_github` | settings | Sign a review host in with GitHub through the operator's OAuth app (`name`, `client_id`): Rust checks both, asks a native confirmation that names GitHub, the `repo` scope, what then acts with the token, and the revoke page, then runs GitHub's device flow, opens only `https://github.com/login/device`, and records the token as the host's, adding a `github` host when none has the name (ADR-0148) |
+| `settings_cancel_github_sign_in` | settings | Cancel the running GitHub sign-in, also while its confirmation is open; with none running it does nothing (ADR-0148) |
+| `settings_github_sign_in_code` | settings | Return the running GitHub sign-in's user code and `https://github.com/login/device`, or `null`s before GitHub issued the code or when none runs; the device code and tokens stay in Rust (ADR-0148) |
 | `settings_set_skill_state` | settings | Set a skill's application setting or one workspace's override (`enabled`, `disabled`, `inherit`); a change that leaves it enabled needs a native confirmation that names it (ADR-0082); a review skill takes only the application setting (`review_skill_application_only`, ADR-0142) |
 | `settings_remove_skill` | settings | Remove a skill and delete its stored copy after a native confirmation that names it; the source folder is kept (ADR-0082) |
 | `settings_add_toolchain_profile` | settings | Open a native folder dialog for each read-only root and `PATH` entry, then, after a native confirmation that lists them and the variable names, record a toolchain profile as `workspace profile-add` does (ADR-0088) |
@@ -2046,7 +2049,16 @@ waits. The window shows:
   review whose folder stayed is `review_removal_incomplete`: the host is gone,
   and removing that review from the Reviews section tries again. The page
   help says that every kind has a fetch adapter and none has run against a
-  real host (ADR-0144, ADR-0145).
+  real host (ADR-0144, ADR-0145). A **Sign in with GitHub** card above the
+  hosts, hidden while the add form is open, takes a host name (`github` at
+  first) and an OAuth app's client ID and lists how to register the app; its
+  button sends `settings_sign_in_github`. While it runs, the window's sign-in
+  bar polls `settings_github_sign_in_code` and shows **Enter this code at
+  https://github.com/login/device:** with the code in a read-only field,
+  **Copy code**, and **Cancel sign-in**, which sends
+  `settings_cancel_github_sign_in`; the code goes with the bar. A signed-in
+  host's card adds its login, scopes, client ID, and revoke page as text, and
+  **Sign in again** with the recorded client ID (ADR-0148).
 - **Workspace scope** (ADR-0071). **Workspace settings**, an icon button
   with a folder beside **Send** (ADR-0080), calls `settings_show_workspace` with
   the open session's identifier and nothing else; it is disabled until a
@@ -2960,7 +2972,7 @@ What it does not do:
 
 | Item | Value |
 | --- | --- |
-| Commands | 95 |
+| Commands | 98 |
 | Git status changed paths | 1,000, and a 10-second deadline |
 | Sessions per listing | 5,000 |
 | Search terms and length | 16 terms, 256 characters |

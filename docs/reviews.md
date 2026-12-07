@@ -111,6 +111,46 @@ A token that can read but not post still reviews; **Post** then fails with
 - A token that cannot be read stops the operation. There is no fallback to
   another token or to no token, and a host without a token cannot be used.
 
+### GitHub sign-in
+
+A `github` host's token can come from **Sign in with GitHub** instead of a
+pasted token
+([ADR-0148](adr/0148-sign-a-github-review-host-in-through-the-oauth-device-flow.md)).
+
+- The operator registers an OAuth app on GitHub once, with **Enable Device
+  Flow** ticked, and gives OMGCode its client ID, which is public. No client
+  secret is asked for or stored. The steps are on the `settings` card.
+- The sign-in uses GitHub's device flow and asks for the `repo` scope: read
+  and write access to every repository the account can reach, private ones
+  included, and to repositories of organizations that allow the app. A
+  native confirmation, or the CLI's own command, says so first.
+- Requests go only to `https://github.com/login/device/code`,
+  `https://github.com/login/oauth/access_token`, and
+  `https://api.github.com/user`. A device code that names any other
+  verification address is refused, and only
+  `https://github.com/login/device` is opened in the browser. The poll
+  interval is 5 to 60 seconds and a code lives at most 30 minutes.
+- No settings lock is held while the operator is on GitHub. The tokens are
+  recorded with the revision the operator started from, so a settings change
+  made meanwhile is refused as stale and nothing is recorded.
+- A name no host has adds a `github` host. A `github` host's pasted token or
+  earlier sign-in is replaced, and its items deleted. Pasting a token with
+  **Set token…** or `review-host set-token` ends the sign-in. Another kind
+  is refused.
+- The record names the client ID, the account identifier and login, and the
+  granted scopes. Expiring tokens are kept in two rotating slots under a
+  per-binding lock, as the ChatGPT sign-in keeps its own. A review start and a
+  chat turn refresh a token with less than an hour left first, with the
+  settings store released. A token with less than a minute left is refused as
+  `github_token_expired`, and an ended sign-in as `signin_required`; both say
+  to sign in again.
+- OMGCode cannot revoke a token on GitHub, because that needs the app's
+  client secret. Removing or replacing a host deletes its tokens here only;
+  the operator ends the app's access at
+  `https://github.com/settings/connections/applications/<client ID>`, which
+  the confirmation, the CLI output, and the host card name.
+- No real GitHub sign-in, refresh, or account read has been run.
+
 ### Registration
 
 - **Trusted CLI.** `omgcode review-host add <name> --kind <kind>
@@ -129,6 +169,10 @@ A token that can read but not post still reviews; **Post** then fails with
   the old item, as for a provider's key. It closes no review: a review reads
   the new token at its next call. The desktop's **Set token…** also asks the
   review starts in flight to stop; the CLI cannot see them.
+  `review-host sign-in-github <name> --client-id <id> --revision <n>` signs a
+  `github` host in ([GitHub sign-in](#github-sign-in)): it prints the code and
+  `https://github.com/login/device` to standard error, opens the browser, and
+  cancels on Ctrl-C.
 - **`settings` window.** **Reviews → Review hosts** has **Add host…**. Rust
   shows a native confirmation that names the kind, the REST origin, and that
   the token will be sent there and PR files downloaded from there. **Remove…**
@@ -137,7 +181,10 @@ A token that can read but not post still reviews; **Post** then fails with
   confirmation, because the token goes only to the origin the host already
   records. The window checks a token's shape before any dialog (not empty, not
   over 16 KiB, no control character), and core then accepts only 1 to 4,096
-  bytes of visible ASCII without a space.
+  bytes of visible ASCII without a space. The **Sign in with GitHub** card
+  above the hosts, hidden while **Add host…** is open, takes a host name and a
+  client ID; a signed-in host's card shows its login, scopes, client ID, the
+  revoke page as text, and **Sign in again**.
 - **Identity.** Each host record gets an immutable identifier when it is
   added. A review binds that identifier, not the name (see
   [the review's binding](#binding-a-review-to-its-host)). A name is 1 to 32

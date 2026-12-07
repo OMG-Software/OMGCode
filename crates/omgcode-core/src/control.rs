@@ -101,9 +101,9 @@ pub use provider::{
     ProviderKind, ProviderProfile, ProviderProfileDeclaration, ProviderProfileStatus,
 };
 pub use review_host::{
-    LoadedReviewHost, MAX_REVIEW_HOSTS, NewReviewHost, ReviewHostAdded, ReviewHostCredentialError,
-    ReviewHostRecord, ReviewHostRemoval, ReviewHostStatus, ReviewHostTokenSet, ReviewHostUnbinding,
-    ReviewHostUseError,
+    GitHubSignIn, LoadedReviewHost, MAX_REVIEW_HOSTS, NewReviewHost, ReviewHostAdded,
+    ReviewHostCredentialError, ReviewHostRecord, ReviewHostRemoval, ReviewHostStatus,
+    ReviewHostTokenSet, ReviewHostUnbinding, ReviewHostUseError, refresh_github_sign_ins,
 };
 
 pub use review_workspace::{
@@ -732,11 +732,18 @@ enum Action {
     ReviewHostAdded {
         host: ReviewHostRecord,
         binding: CredentialBinding,
+        /// Present when the binding names a GitHub sign-in's token slots
+        /// rather than a pasted token (ADR-0148).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_in: Option<GitHubSignIn>,
     },
     /// A review host's token binding was replaced.
     ReviewHostTokenBound {
         host_id: Uuid,
         binding: CredentialBinding,
+        /// As for `ReviewHostAdded`; a binding without it is a pasted token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_in: Option<GitHubSignIn>,
     },
     /// A review host and its token binding were removed, together with every
     /// review bound to it. The token's native item is deleted afterwards.

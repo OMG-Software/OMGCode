@@ -128,6 +128,9 @@ pub enum Command {
     SettingsAddReviewHost,
     SettingsSetReviewHostToken,
     SettingsRemoveReviewHost,
+    SettingsSignInGitHub,
+    SettingsCancelGitHubSignIn,
+    SettingsGitHubSignInCode,
     ReviewSkills,
     ReviewStart,
     ReviewProgress,
@@ -138,7 +141,7 @@ pub enum Command {
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 95] = [
+    pub const ALL: [Self; 98] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -228,6 +231,9 @@ impl Command {
         Self::SettingsAddReviewHost,
         Self::SettingsSetReviewHostToken,
         Self::SettingsRemoveReviewHost,
+        Self::SettingsSignInGitHub,
+        Self::SettingsCancelGitHubSignIn,
+        Self::SettingsGitHubSignInCode,
         Self::ReviewSkills,
         Self::ReviewStart,
         Self::ReviewProgress,
@@ -329,6 +335,9 @@ impl Command {
             Self::SettingsAddReviewHost => "settings_add_review_host",
             Self::SettingsSetReviewHostToken => "settings_set_review_host_token",
             Self::SettingsRemoveReviewHost => "settings_remove_review_host",
+            Self::SettingsSignInGitHub => "settings_sign_in_github",
+            Self::SettingsCancelGitHubSignIn => "settings_cancel_github_sign_in",
+            Self::SettingsGitHubSignInCode => "settings_github_sign_in_code",
             Self::ReviewSkills => "review_skills",
             Self::ReviewStart => "review_start",
             Self::ReviewProgress => "review_progress",
@@ -393,7 +402,10 @@ impl Command {
             | Self::SettingsGrantGitWorkerFolder
             | Self::SettingsAddReviewHost
             | Self::SettingsSetReviewHostToken
-            | Self::SettingsRemoveReviewHost => WindowLabel::Settings,
+            | Self::SettingsRemoveReviewHost
+            | Self::SettingsSignInGitHub
+            | Self::SettingsCancelGitHubSignIn
+            | Self::SettingsGitHubSignInCode => WindowLabel::Settings,
             Self::AppInfo
             | Self::SessionTree
             | Self::SessionSearch
@@ -474,10 +486,10 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 95);
+        assert_eq!(Command::ALL.len(), 98);
         assert_eq!(with_window(WindowLabel::Main).len(), 43);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
-        assert_eq!(with_window(WindowLabel::Settings).len(), 49);
+        assert_eq!(with_window(WindowLabel::Settings).len(), 52);
     }
 
     #[test]
@@ -623,8 +635,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 95);
-        assert_eq!(shared.len(), 95);
+        assert_eq!(COMMAND_NAMES.len(), 98);
+        assert_eq!(shared.len(), 98);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

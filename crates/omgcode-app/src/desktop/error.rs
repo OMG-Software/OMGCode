@@ -12,6 +12,7 @@ use std::fmt;
 use omgcode_core::control::{
     ControlError, CredentialError, CredentialId, ProviderCredentialError, ReviewHostCredentialError,
 };
+use omgcode_core::provider::github_device::GitHubSignInError;
 use omgcode_core::session::SessionError;
 use omgcode_core::session_index::IndexError;
 use omgcode_core::turn::ReviewError;
@@ -387,6 +388,25 @@ impl DesktopError {
             "signed_in_unread",
             "The connection is signed in with ChatGPT, but OMGCode could not read its settings again. Close and reopen this window.",
         )
+    }
+
+    /// A GitHub sign-in was recorded, but the settings could not be read
+    /// again for the window (ADR-0148).
+    pub(crate) fn github_signed_in_unread() -> Self {
+        Self::new(
+            "signed_in_unread",
+            "The review host is signed in with GitHub, but OMGCode could not read its settings again. Close and reopen this window.",
+        )
+    }
+
+    /// A GitHub sign-in that GitHub, the operator, or the browser ended
+    /// (ADR-0148). A cancel keeps the shared `cancelled` code; every other
+    /// failure is a `credential` error naming the sign-in's stable code.
+    pub(crate) fn from_github_sign_in(error: GitHubSignInError) -> Self {
+        match error {
+            GitHubSignInError::Cancelled => Self::cancelled(),
+            other => Self::new("credential", format!("{}: {other}", other.code())),
+        }
     }
 
     /// A ChatGPT sign-out was recorded, but the settings could not be read

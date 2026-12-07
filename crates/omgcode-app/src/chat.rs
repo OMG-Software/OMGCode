@@ -417,6 +417,10 @@ pub fn run_chat_turn_with_clients(
             "A reasoning effort can be chosen only in a version 3 session",
         ));
     }
+    // A bound `gh` may load a GitHub sign-in's token during the turn
+    // (ADR-0147), so it is refreshed now, outside every settings lock
+    // (ADR-0148). A failure shows when a load refuses an expired token.
+    let _failures = omgcode_core::control::refresh_github_sign_ins(data_root, &cancel);
     // The front end can cancel from here on, which covers the compaction
     // requests below as well as the turn's own requests.
     if let Some(hook) = hooks.on_cancel_token.as_deref_mut() {

@@ -1887,7 +1887,41 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             fail("control", "review host is not recorded");
           }
           host.token_readable = true;
+          // Like core (ADR-0148): a pasted token ends a sign-in.
+          host.sign_in = null;
         });
+      // The mock signs in at once as a made-up account; nothing is sent anywhere.
+      case "settings_sign_in_github":
+        return changeSettings(args, () => {
+          const name = str(args, "name");
+          const clientId = str(args, "client_id");
+          if (!/^[A-Za-z0-9._-]{1,64}$/.test(clientId)) {
+            fail(
+              "control",
+              "review host refused: a GitHub client ID is 1 to 64 letters, digits, dots, hyphens, and underscores",
+            );
+          }
+          let host = settings.review_hosts.find((entry) => entry.name === name);
+          if (host !== undefined && host.kind !== "github") {
+            fail("control", "review host refused: only a github host can sign in with GitHub");
+          }
+          if (host === undefined) {
+            host = reviewHostFor({ ...args, kind: "github" });
+            settings.review_hosts.push(host);
+          }
+          host.token_readable = true;
+          host.sign_in = {
+            login: "octo-cat",
+            scopes: ["repo"],
+            client_id: clientId,
+            revoke_page: `https://github.com/settings/connections/applications/${clientId}`,
+          };
+        });
+      case "settings_cancel_github_sign_in":
+        return null;
+      // The mock signs in at once, so no sign-in is ever running to have a code.
+      case "settings_github_sign_in_code":
+        return { code: null, address: null };
       case "settings_remove_review_host":
         return changeSettings(args, () => {
           const index = settings.review_hosts.findIndex(
@@ -3273,6 +3307,7 @@ function reviewHostFor(args: Record<string, unknown>): ReviewHostView {
     rest_origin:
       recordedBase === null ? (FIXED_REVIEW_ORIGINS[kind] ?? "") : new URL(recordedBase).origin,
     token_readable: true,
+    sign_in: null,
   };
 }
 

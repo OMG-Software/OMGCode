@@ -99,6 +99,11 @@ export interface Actions {
   /** Removes a review host and its token; Rust confirms natively and says what closes. */
   removeReviewHost(name: string): Change;
   /**
+   * Signs a review host in with GitHub through the OAuth app `clientId` (ADR-0148). Rust confirms
+   * natively, opens GitHub's device page, and waits while the window shows the code.
+   */
+  signInGitHub(name: string, clientId: string): Change;
+  /**
    * Records a toolchain profile (ADR-0088). Rust opens `rootCount` folder dialogs, then
    * `pathEntryCount` more, and confirms natively; the window sends no path.
    */
@@ -216,6 +221,8 @@ export interface ViewState {
   addReviewHostOpen: boolean;
   /** What the operator has typed into that form, kept until an add succeeds. */
   reviewHostDraft: ReviewHostDraft;
+  /** The GitHub sign-in card's host name and OAuth app client ID (ADR-0148). Neither is secret. */
+  gitHubSignInDraft: { name: string; clientId: string };
 }
 
 /** The add-host form's values. It never holds a token: that stays in its input. */

@@ -106,6 +106,9 @@ pub(crate) fn start_with<E: From<ReviewError>>(
     make_client: MakeClient<'_>,
 ) -> Result<StartedReview, E> {
     let data_directory = request.data_directory;
+    // A GitHub sign-in's token is refreshed before it is loaded, outside the
+    // settings lock (ADR-0148). A failure shows when the load refuses it.
+    let _failures = crate::control::refresh_github_sign_ins(data_directory, cancel);
     let plan = plan(request, make_client)?;
     sweep_orphans(data_directory);
     cancelled(cancel)?;
@@ -397,6 +400,12 @@ pub(crate) fn host_use_refusal(error: ReviewHostUseError) -> ReviewError {
         ReviewHostUseError::Changed => ReviewError::Refused(
             "review_host_changed",
             "the review host was removed or changed; nothing was sent",
+        ),
+        // ADR-0148: the token is refreshed before a review starts, so this is
+        // an ended sign-in or a refresh that failed.
+        ReviewHostUseError::SignIn(error) => ReviewError::Refused(
+            error.code(),
+            "the host's GitHub sign-in has ended or its token has expired; sign in with GitHub again under Settings > Reviews > Review hosts; nothing was sent",
         ),
         other => ReviewError::Refused(
             other.code(),
