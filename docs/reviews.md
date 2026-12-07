@@ -145,11 +145,16 @@ pasted token
   tries to refresh the addressed host's token, and a chat turn with tools the
   tokens of hosts its workspace can load, when less than an hour is left,
   with the settings store released; no other host is contacted. A refresh
-  that GitHub refuses with an HTTP or OAuth error leaves the old token in
-  place and stops nothing. One that gets no answer, for example while GitHub
-  is unreachable, may have ended the old token there, so the token is
-  refused as `github_refresh_unfinished` until the next refresh, which the
-  next review or tool turn sends. A token with less than a minute left is
+  that GitHub refuses with an HTTP error status, `incorrect_client_credentials`,
+  `device_flow_disabled`, or an OAuth error OMGCode does not name leaves the
+  old token in place and stops nothing. A `bad_refresh_token` or
+  `invalid_grant` answer ends the sign-in. Any other outcome, such as no
+  answer while GitHub is unreachable, `access_denied`, `expired_token`, or a
+  success answer that cannot be used, may have ended the old token there, so
+  the token is refused as `github_refresh_unfinished` until a later refresh
+  stores a new pair; the next review or tool turn sends one, even for a token
+  without an expiry. Until then a refusal of that retry, of any kind, keeps
+  the old token refused. A token with less than a minute left is
   refused as `github_token_expired`, and an ended sign-in as
   `signin_required`; both say to sign in again. A refresh also ends the old
   access token on GitHub, so an operation that loaded it earlier may be

@@ -88,9 +88,15 @@ tokens (eight hours, with a six-month refresh token).
    request is sent, a refresh marker is written durably beside the lock,
    because GitHub ends the old pair when it answers. Readers refuse the
    token as `github_refresh_unfinished` while the marker is there. It is
-   removed once the new pair is stored, or once an HTTP or OAuth refusal
-   shows GitHub kept the old pair. A request with no answer leaves it, and
-   the next refresh is sent whether the token is due or not. A refresh
+   removed once the new pair is stored, or once a refusal that shows GitHub
+   kept the old pair (an HTTP error status, `incorrect_client_credentials`,
+   `device_flow_disabled`, or an unnamed OAuth error) answers a refresh
+   that started without a marker. A request with no answer, `access_denied`,
+   `expired_token`, or an unusable success answer leaves it. A retry's
+   refusal leaves it too, because it does not show what became of the
+   earlier request, which may have spent the pair. While it is there the
+   next refresh is sent whether the token is due or not, and whether or not
+   it has an expiry. A refresh
    token GitHub refuses, a new pair that cannot be stored, or a new pair
    whose answer names scopes without `repo` also writes the sign-out marker
    and fails; the refresh marker stays even if that write fails, so the old

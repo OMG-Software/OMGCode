@@ -1019,6 +1019,81 @@ fn a_refresh_github_refused_keeps_the_old_token_usable() {
 }
 
 #[test]
+fn a_refused_retry_keeps_an_unfinished_refresh_marker() {
+    let root = tempfile::tempdir().expect("root");
+    let store = MemoryStore::default();
+    let id = binding_id();
+    signed_in(&store, &id, &due_in(30 * 60));
+    // The first refresh gets no answer, so GitHub may have spent the pair.
+    assert!(
+        refresh_if_due(
+            root.path(),
+            &store,
+            &unanswered(),
+            slots(&id),
+            &CancelToken::new()
+        )
+        .is_err()
+    );
+    // A refusal of the retry does not show what became of the first request.
+    let service = MockGitHub::start();
+    service.answer(TOKEN_PATH, 503, &json!({}));
+    assert_eq!(
+        refresh_if_due(
+            root.path(),
+            &store,
+            &service.endpoints(),
+            slots(&id),
+            &CancelToken::new()
+        ),
+        Err(GitHubSignInError::HttpStatus(503))
+    );
+    assert_eq!(
+        stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
+        GitHubSignInError::RefreshUnfinished
+    );
+}
+
+#[test]
+fn an_unfinished_refresh_of_a_token_without_an_expiry_is_tried_again() {
+    let root = tempfile::tempdir().expect("root");
+    let service = MockGitHub::start();
+    let store = MemoryStore::default();
+    let id = binding_id();
+    signed_in(&store, &id, &tokens("ghu_old", Some("ghr_old"), None));
+    // Not due, and no earlier refresh: nothing is sent.
+    assert_eq!(
+        refresh_if_due(
+            root.path(),
+            &store,
+            &service.endpoints(),
+            slots(&id),
+            &CancelToken::new()
+        ),
+        Ok(RefreshOutcome::NotDue)
+    );
+    assert!(service.forms_to(TOKEN_PATH).is_empty(), "nothing was sent");
+    // A marker left by a refresh that did not finish is tried again.
+    SessionLock::acquire(root.path(), &id, &CancelToken::new())
+        .expect("lock")
+        .mark_refreshing()
+        .expect("marker");
+    service.answer(TOKEN_PATH, 200, &expiring_answer("ghu_new", "ghr_new"));
+    assert_eq!(
+        refresh_if_due(
+            root.path(),
+            &store,
+            &service.endpoints(),
+            slots(&id),
+            &CancelToken::new()
+        ),
+        Ok(RefreshOutcome::Refreshed)
+    );
+    let token = stored_access_token(root.path(), &store, slots(&id)).expect("token");
+    assert_eq!(token.expose(), b"ghu_new");
+}
+
+#[test]
 fn a_refreshed_pair_that_cannot_be_stored_ends_the_sign_in() {
     let root = tempfile::tempdir().expect("root");
     let service = MockGitHub::start();
@@ -1041,6 +1116,10 @@ fn a_refreshed_pair_that_cannot_be_stored_ends_the_sign_in() {
         stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
         GitHubSignInError::SignInRequired
     );
+    // The refresh marker stays too, so readers still refuse the old token
+    // if the sign-out marker could not be written.
+    let lock = SessionLock::acquire(root.path(), &id, &CancelToken::new()).expect("lock");
+    assert!(lock.is_refreshing().expect("marker"));
 }
 
 #[test]

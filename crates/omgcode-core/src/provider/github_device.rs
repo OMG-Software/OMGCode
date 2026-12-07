@@ -613,8 +613,9 @@ pub struct SignInSlots<'a> {
 /// A refresh marker is written durably before the request is sent, because
 /// GitHub ends the old pair when it answers. Readers refuse the old token
 /// while it is there. It is removed once the new pair is stored, or once an
-/// answer shows GitHub kept the old pair; a request with no answer, a spent
-/// refresh token, or a pair that could not be stored leaves it.
+/// answer to a refresh that started without it shows GitHub kept the old
+/// pair; a request with no answer, a spent refresh token, a pair that could
+/// not be stored, or any refusal of a retry leaves it.
 ///
 /// # Errors
 ///
@@ -645,10 +646,11 @@ pub fn refresh_if_due(
         .is_refreshing()
         .map_err(|_| GitHubSignInError::TokenStore)?;
     let now = now_seconds();
-    let Some(expires_at) = current.tokens.expires_at else {
-        return Ok(RefreshOutcome::NotDue);
-    };
-    if !unfinished && expires_at > now.saturating_add(REFRESH_MARGIN) {
+    let due = current
+        .tokens
+        .expires_at
+        .is_some_and(|expires_at| expires_at <= now.saturating_add(REFRESH_MARGIN));
+    if !unfinished && !due {
         return Ok(RefreshOutcome::NotDue);
     }
     let refresh_token = current
@@ -668,10 +670,11 @@ pub fn refresh_if_due(
     let mut fresh = match refresh(endpoints, slots.client_id, refresh_token, cancel) {
         Ok(fresh) => fresh,
         Err(error) => {
-            if kept_the_pair(error) {
+            if kept_the_pair(error) && !unfinished {
                 // GitHub answered and kept the old pair, so readers may use
-                // it again. A marker left by a failed removal only makes them
-                // refuse until the next refresh, which this token still passes.
+                // it again. A retry's refusal does not show what became of
+                // the earlier request, which may have spent the pair, so a
+                // marker that was already there stays until a pair is stored.
                 let _ = lock.clear_refreshing();
             } else if error == GitHubSignInError::SignInRequired {
                 // The refresh token is dead; nothing can renew this sign-in.
