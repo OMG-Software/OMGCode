@@ -152,9 +152,10 @@ pasted token
   answer while GitHub is unreachable, `access_denied`, `expired_token`, or a
   success answer that cannot be used, may have ended the old token there, so
   the token is refused as `github_refresh_unfinished` until a later refresh
-  stores a new pair; the next review or tool turn sends one, even for a token
-  without an expiry. Until then a refusal of that retry, of any kind, keeps
-  the old token refused. A token with less than a minute left is
+  stores a new pair; the next review or tool turn sends one. Until then a
+  refusal of that retry, of any kind, keeps the old token refused. A token
+  without an expiry has no refresh token, so such a marker on it is reported
+  as `signin_required`. A token with less than a minute left is
   refused as `github_token_expired`, and an ended sign-in as
   `signin_required`; both say to sign in again. A refresh also ends the old
   access token on GitHub, so an operation that loaded it earlier may be

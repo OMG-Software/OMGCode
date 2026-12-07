@@ -95,8 +95,9 @@ tokens (eight hours, with a six-month refresh token).
    `expired_token`, or an unusable success answer leaves it. A retry's
    refusal leaves it too, because it does not show what became of the
    earlier request, which may have spent the pair. While it is there the
-   next refresh is sent whether the token is due or not, and whether or not
-   it has an expiry. A refresh
+   next refresh is sent whether the token is due or not; a token without an
+   expiry has no refresh token, so the refresh reports `signin_required`
+   instead of skipping it as not due. A refresh
    token GitHub refuses, a new pair that cannot be stored, or a new pair
    whose answer names scopes without `repo` also writes the sign-out marker
    and fails; the refresh marker stays even if that write fails, so the old

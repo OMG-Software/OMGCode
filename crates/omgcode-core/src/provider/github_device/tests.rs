@@ -1055,12 +1055,13 @@ fn a_refused_retry_keeps_an_unfinished_refresh_marker() {
 }
 
 #[test]
-fn an_unfinished_refresh_of_a_token_without_an_expiry_is_tried_again() {
+fn an_unfinished_refresh_of_a_token_without_an_expiry_asks_for_a_sign_in() {
     let root = tempfile::tempdir().expect("root");
     let service = MockGitHub::start();
     let store = MemoryStore::default();
     let id = binding_id();
-    signed_in(&store, &id, &tokens("ghu_old", Some("ghr_old"), None));
+    // A token without an expiry has no refresh token to renew it with.
+    signed_in(&store, &id, &tokens("ghu_old", None, None));
     // Not due, and no earlier refresh: nothing is sent.
     assert_eq!(
         refresh_if_due(
@@ -1073,12 +1074,13 @@ fn an_unfinished_refresh_of_a_token_without_an_expiry_is_tried_again() {
         Ok(RefreshOutcome::NotDue)
     );
     assert!(service.forms_to(TOKEN_PATH).is_empty(), "nothing was sent");
-    // A marker left by a refresh that did not finish is tried again.
+    // A marker that a refresh left is not skipped as not due: nothing can
+    // renew the token, so the refresh says to sign in again rather than
+    // leave readers refusing it with no way out.
     SessionLock::acquire(root.path(), &id, &CancelToken::new())
         .expect("lock")
         .mark_refreshing()
         .expect("marker");
-    service.answer(TOKEN_PATH, 200, &expiring_answer("ghu_new", "ghr_new"));
     assert_eq!(
         refresh_if_due(
             root.path(),
@@ -1087,10 +1089,13 @@ fn an_unfinished_refresh_of_a_token_without_an_expiry_is_tried_again() {
             slots(&id),
             &CancelToken::new()
         ),
-        Ok(RefreshOutcome::Refreshed)
+        Err(GitHubSignInError::SignInRequired)
     );
-    let token = stored_access_token(root.path(), &store, slots(&id)).expect("token");
-    assert_eq!(token.expose(), b"ghu_new");
+    assert!(service.forms_to(TOKEN_PATH).is_empty(), "nothing was sent");
+    assert_eq!(
+        stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
+        GitHubSignInError::RefreshUnfinished
+    );
 }
 
 #[test]

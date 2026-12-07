@@ -443,8 +443,7 @@ Changes are recorded here before a release version is assigned.
   them, and a refresh whose new tokens cannot be stored ends the sign-in. A
   refresh writes a durable marker before its request, so a token GitHub may
   have ended is refused as `github_refresh_unfinished` until a later refresh
-  stores a new pair, even when that retry is refused or the token has no
-  expiry, and a refresh answer that names scopes without `repo` is not
+  stores a new pair, even when that retry is refused, and a refresh answer that names scopes without `repo` is not
   stored. A cancel after GitHub issued the token is shown with the revoke
   page in the `settings` window rather than as "No change was made." A
   browser that does not open leaves the code on the window to enter by hand.
