@@ -110,7 +110,9 @@ tokens (eight hours, with a six-month refresh token).
    token GitHub refuses or whose recorded expiry has passed, a new pair
    that cannot be stored, or a new pair
    whose answer names scopes without `repo` also writes the sign-out marker
-   and fails; the refresh marker stays even if that write fails, so the old
+   and fails; the refresh marker stays even if that write fails. A load
+   also refuses a token whose refresh token is past its recorded expiry as
+   `signin_required`, whether or not that marker was written, so the old
    token is never handed out again. An answer that names no scopes keeps the
    recorded ones.
 5. **Refresh before use, never under the settings lock.** A review start
@@ -125,8 +127,8 @@ tokens (eight hours, with a six-month refresh token).
    any request. A failure, such as a refresh token GitHub
    refused or one past its own expiry, stops nothing; the load that follows
    refuses a token with less than a minute left as `github_token_expired`,
-   and a sign-in that was ended as `signin_required`. Either says to sign in
-   again. A token that does not expire is never refreshed.
+   and a sign-in that was ended, or whose refresh token is past its
+   recorded expiry, as `signin_required`. Either says to sign in again. A token that does not expire is never refreshed.
 6. **One journal shape.** `review_host_added` and `review_host_token_bound`
    gain an optional `sign_in` (client ID, account identifier, login, and
    granted scopes). Replay refuses it on a host of another kind or with an

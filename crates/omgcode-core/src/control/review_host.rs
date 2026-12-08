@@ -1125,6 +1125,12 @@ pub(crate) fn workspace_can_load(
 
 /// Refresh the recorded sign-ins `select` picks, one after another, against
 /// `endpoints`; tests give a loopback one.
+///
+/// Only a `github` host can sign in, and a second host with its kind and
+/// endpoint is refused, so at most one sign-in exists and a call sends at
+/// most one refresh: no refresh waits behind another's request on settings
+/// it read before that request. The settings are read for the selection and
+/// released before the request, because no request is sent under them.
 pub(crate) fn refresh_github_sign_ins_at(
     data_directory: &Path,
     endpoints: &github_device::DeviceEndpoints,

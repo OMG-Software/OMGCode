@@ -1237,6 +1237,28 @@ fn an_expired_refresh_token_ends_the_sign_in() {
     );
 }
 
+/// A reader refuses a token whose refresh token has expired even when no
+/// refresh ran to write the signed-out marker, so the old access token is
+/// not handed out until its own expiry.
+#[test]
+fn a_reader_refuses_a_token_whose_refresh_token_expired_without_a_marker() {
+    let root = tempfile::tempdir().expect("root");
+    let store = MemoryStore::default();
+    let id = binding_id();
+    let mut tokens = due_in(30 * 60);
+    tokens.refresh_expires_at = Some(now_seconds() - 1);
+    signed_in(&store, &id, &tokens);
+    assert_eq!(
+        stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
+        GitHubSignInError::SignInRequired
+    );
+    // The same token with a live refresh token is still handed out.
+    let live = binding_id();
+    tokens.refresh_expires_at = Some(now_seconds() + 24 * 60 * 60);
+    signed_in(&store, &live, &tokens);
+    assert!(stored_access_token(root.path(), &store, slots(&live)).is_ok());
+}
+
 #[test]
 fn an_unfinished_refresh_of_a_token_without_an_expiry_asks_for_a_sign_in() {
     let root = tempfile::tempdir().expect("root");

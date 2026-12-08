@@ -783,7 +783,8 @@ const fn kept_the_pair(error: GitHubSignInError) -> bool {
 ///
 /// # Errors
 ///
-/// [`GitHubSignInError::SignInRequired`] for an ended sign-in,
+/// [`GitHubSignInError::SignInRequired`] for an ended sign-in or a refresh
+/// token past its recorded expiry,
 /// [`GitHubSignInError::RefreshUnfinished`] while a refresh's outcome is not
 /// recorded, [`GitHubSignInError::TokenExpired`] for a token with less than
 /// [`USE_MARGIN`] seconds left, and [`GitHubSignInError::TokenStore`] for a
@@ -810,10 +811,20 @@ pub fn stored_access_token(
         return Err(GitHubSignInError::RefreshUnfinished);
     }
     let current: StoredGitHubTokens = load_current(store, slots)?;
+    let now = now_seconds();
+    // A refresh token past its recorded expiry ends the sign-in, whether or
+    // not a refresh managed to write the signed-out marker.
+    if current
+        .tokens
+        .refresh_expires_at
+        .is_some_and(|refresh_expires_at| refresh_expires_at <= now)
+    {
+        return Err(GitHubSignInError::SignInRequired);
+    }
     if current
         .tokens
         .expires_at
-        .is_some_and(|expires_at| expires_at <= now_seconds().saturating_add(USE_MARGIN))
+        .is_some_and(|expires_at| expires_at <= now.saturating_add(USE_MARGIN))
     {
         return Err(GitHubSignInError::TokenExpired);
     }

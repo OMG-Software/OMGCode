@@ -163,8 +163,9 @@ pasted token
   request is sent leaves no marker. A token without an expiry has no refresh
   token, so such a marker on it is reported as `signin_required`. A token
   with less than a minute left is
-  refused as `github_token_expired`, and an ended sign-in as
-  `signin_required`; both say to sign in again. A refresh also ends the old
+  refused as `github_token_expired`, and an ended sign-in, or one whose
+  refresh token is past its recorded expiry, as `signin_required`; both say
+  to sign in again. A refresh also ends the old
   access token on GitHub, so an operation that loaded it earlier may be
   refused there and has to be run again. A refresh answer that names scopes
   without `repo` is not stored, and the sign-in ends.
