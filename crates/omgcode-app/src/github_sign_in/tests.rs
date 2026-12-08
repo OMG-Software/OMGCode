@@ -155,8 +155,6 @@ struct FakeFlow<'a> {
     expiring: bool,
     /// Run while "waiting on GitHub", after the code was shown.
     during_wait: Option<Box<dyn FnMut() + 'a>>,
-    /// Told once the account was read, just before the sign-in records.
-    after_account: Option<std::sync::mpsc::Sender<()>>,
     finish_error: Option<GitHubSignInError>,
     /// The scopes GitHub grants.
     scopes: Vec<String>,
@@ -170,7 +168,6 @@ impl FakeFlow<'_> {
             finished: Cell::new(0),
             expiring: true,
             during_wait: None,
-            after_account: None,
             finish_error: None,
             scopes: vec!["repo".to_owned()],
         }
@@ -222,10 +219,6 @@ impl GitHubDeviceFlow for FakeFlow<'_> {
         _cancel: &CancelToken,
     ) -> Result<GitHubAccount, GitHubSignInError> {
         assert_eq!(tokens.access_token.as_str(), ACCESS);
-        if let Some(read) = &self.after_account {
-            // The receiver may have given up; the sign-in goes on either way.
-            let _ = read.send(());
-        }
         Ok(GitHubAccount {
             id: 583_231,
             login: "octo-cat".to_owned(),
@@ -429,44 +422,52 @@ fn a_cancel_while_recording_waits_for_the_settings_leaves_the_token_unrecorded()
     let fixture = fixture();
     let cancel = CancelToken::new();
     // While GitHub is "waiting", another writer takes the settings store and
-    // keeps it until the sign-in has read the account, the last step before
-    // it opens the settings to record. The writer then cancels and only after
-    // that lets the store go, so whenever the sign-in gets the store, the
-    // cancel is already set. The sign-in checks the cancel only once after
-    // reading the account, after it got the store, so without that check
-    // this sign-in would be recorded. Every wait is bounded: the writer waits
-    // at most ten seconds for the signal, and the sign-in at most
-    // `CONTROL_BUSY_WAIT` for the store.
+    // keeps it. Right before the sign-in opens the settings to record, its
+    // thread tries the store once, finds it busy, and tells the writer, which
+    // cancels and only after that lets the store go. A cancel check anywhere
+    // before that attempt misses the cancel, so only the check after the
+    // settings were opened stops this sign-in from being recorded. Every wait
+    // is bounded: the writer waits at most ten seconds for the attempt, and
+    // the sign-in at most `CONTROL_BUSY_WAIT` for the store.
     let data = fixture.data.clone();
     let canceller = cancel.clone();
-    let (account_read, account_seen) = std::sync::mpsc::channel();
-    let account_seen = Cell::new(Some(account_seen));
-    let holder: RefCell<Option<std::thread::JoinHandle<bool>>> = RefCell::new(None);
+    let (attempted, attempt_seen) = std::sync::mpsc::channel();
+    let attempt_seen = Cell::new(Some(attempt_seen));
+    let holder: RefCell<Option<std::thread::JoinHandle<Option<bool>>>> = RefCell::new(None);
+    let probe = fixture.data.clone();
+    super::BEFORE_RECORDING_OPEN.set(Some(Box::new(move || {
+        let busy = matches!(ControlStore::open_existing(&probe), Err(ControlError::Busy));
+        // The writer may have given up; the sign-in goes on either way.
+        let _ = attempted.send(busy);
+    })));
     let mut flow = FakeFlow::new();
-    flow.after_account = Some(account_read);
     flow.during_wait = Some(Box::new(|| {
         let store = ControlStore::open(&data).expect("held store");
         let canceller = canceller.clone();
-        let account_seen = account_seen.take().expect("one wait");
+        let attempt_seen = attempt_seen.take().expect("one wait");
         *holder.borrow_mut() = Some(std::thread::spawn(move || {
-            let signalled = account_seen
+            let busy = attempt_seen
                 .recv_timeout(std::time::Duration::from_secs(10))
-                .is_ok();
+                .ok();
             canceller.cancel();
             drop(store);
-            signalled
+            busy
         }));
     }));
     let error = fixture
         .sign_in("github", &mut flow, &cancel)
         .expect_err("cancelled");
-    let signalled = holder
+    let busy = holder
         .borrow_mut()
         .take()
         .expect("the writer started")
         .join()
         .expect("writer");
-    assert!(signalled, "the sign-in read the account");
+    assert_eq!(
+        busy,
+        Some(true),
+        "the sign-in found the store busy right before opening it to record"
+    );
     assert!(
         matches!(
             error,

@@ -197,6 +197,14 @@ fn open_settings(data_root: &Path) -> Result<ControlStore, GitHubSignInFailure> 
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Run once on the signing-in thread right before it opens the settings
+    /// to record, so a test can order a cancel against that wait.
+    static BEFORE_RECORDING_OPEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// What a [`GitHubSignInFailure::Unrecorded`] failure left on GitHub: a token
 /// it issued, or for a poll whose answer was lost, one it may have issued.
 #[must_use]
@@ -307,6 +315,10 @@ pub fn sign_in_with_github(
     let first_record = github_device::record::initial_record(client_id, account.id, &tokens)
         .map_err(|_| unrecorded())?;
     let credentials = CredentialStore::open(data_root).map_err(|_| unrecorded())?;
+    #[cfg(test)]
+    if let Some(hook) = BEFORE_RECORDING_OPEN.with_borrow_mut(Option::take) {
+        hook();
+    }
     let mut store = open_settings(data_root).map_err(|_| unrecorded())?;
     // The one cancel check after the account was read, and the last before
     // recording: it comes after opening the settings, which may have waited
