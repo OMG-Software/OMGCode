@@ -373,6 +373,9 @@ pub fn request_device_code(
         return Err(GitHubSignInError::ClientRefused);
     }
     let form = form_body(&[("client_id", client_id), ("scope", SCOPE)]);
+    if cancel.is_cancelled() {
+        return Err(GitHubSignInError::Cancelled);
+    }
     let (status, body) = exchange(
         endpoints,
         &endpoints.device_code,
@@ -539,6 +542,21 @@ pub fn refresh(
     refresh_token: &str,
     cancel: &CancelToken,
 ) -> Result<GitHubTokens, GitHubSignInError> {
+    if cancel.is_cancelled() {
+        return Err(GitHubSignInError::Cancelled);
+    }
+    send_refresh(endpoints, client_id, refresh_token, cancel)
+}
+
+/// Send the refresh request at once: the caller has checked `cancel`, so a
+/// [`GitHubSignInError::Cancelled`] from here cut a request that may have
+/// been sent.
+fn send_refresh(
+    endpoints: &DeviceEndpoints,
+    client_id: &str,
+    refresh_token: &str,
+    cancel: &CancelToken,
+) -> Result<GitHubTokens, GitHubSignInError> {
     let form = form_body(&[
         ("client_id", client_id),
         ("grant_type", "refresh_token"),
@@ -692,17 +710,18 @@ pub fn refresh_if_due(
     }
     lock.mark_refreshing()
         .map_err(|_| GitHubSignInError::TokenStore)?;
-    // A cancel that arrived while the marker was written stops the refresh
-    // before anything is sent, so a marker this refresh wrote is removed. One
-    // that arrives later may cut a request GitHub received, and the marker
-    // then stays.
+    // This is the last check before the request: a cancel seen here stops
+    // the refresh with nothing sent, so a marker this refresh wrote is
+    // removed. Nothing checks `cancel` again before the request is sent, so a
+    // cancel the request reports may have cut one GitHub received, and the
+    // marker then stays.
     if cancel.is_cancelled() {
         if !unfinished {
             let _ = lock.clear_refreshing();
         }
         return Err(GitHubSignInError::Cancelled);
     }
-    let mut fresh = match refresh(endpoints, slots.client_id, refresh_token, cancel) {
+    let mut fresh = match send_refresh(endpoints, slots.client_id, refresh_token, cancel) {
         Ok(fresh) => fresh,
         Err(error) => {
             if kept_the_pair(error) && !unfinished {
@@ -1047,6 +1066,10 @@ type Answered = (u16, Option<Zeroizing<Vec<u8>>>);
 /// Post one form on a single-thread runtime made for it, with no proxy, no
 /// redirect, no retry, and a deadline of `limit`, at most 30 seconds, and
 /// read at most 64 KiB of the answer. A longer body is returned as `None`.
+///
+/// Callers check `cancel` just before calling, so every request they decide
+/// not to send is stopped there; a cancel seen in here may cut a request
+/// that was already sent.
 fn exchange(
     endpoints: &DeviceEndpoints,
     url: &Url,
@@ -1054,9 +1077,6 @@ fn exchange(
     limit: Duration,
     cancel: &CancelToken,
 ) -> Result<Answered, GitHubSignInError> {
-    if cancel.is_cancelled() {
-        return Err(GitHubSignInError::Cancelled);
-    }
     let client = Client::builder()
         .no_proxy()
         .https_only(endpoints.https_only)

@@ -86,6 +86,17 @@ impl MockGitHub {
                 if status == 0 {
                     continue;
                 }
+                // Status 1: 200 headers and part of the body, then nothing
+                // until the client has given up.
+                if status == 1 {
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: 64\r\nConnection: close\r\n\r\n{{\"access_"
+                    );
+                    let _ = stream.flush();
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    continue;
+                }
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
@@ -125,6 +136,17 @@ impl MockGitHub {
             .entry(path.to_owned())
             .or_default()
             .push_back((0, String::new()));
+    }
+
+    /// Answer the next request to `path` with 200 headers and a body that
+    /// stops partway, as when GitHub's answer was cut short in transit.
+    fn stall_body(&self, path: &str) {
+        self.routes
+            .lock()
+            .expect("routes")
+            .entry(path.to_owned())
+            .or_default()
+            .push_back((1, String::new()));
     }
 
     fn forms_to(&self, path: &str) -> Vec<HashMap<String, String>> {
@@ -532,6 +554,32 @@ fn a_poll_whose_answer_is_lost_or_not_an_oauth_answer_may_have_issued_a_token() 
         GitHubSignInError::TokenUncertain
     );
     assert_eq!(service.forms_to(TOKEN_PATH).len(), 1, "the poll arrived");
+    // GitHub sent 200 headers and the body read ran past the code's end: the
+    // answer may have held a token, so it is uncertain, not malformed or
+    // expired.
+    let service = MockGitHub::start();
+    let mut answer = device_answer();
+    answer["expires_in"] = json!(1);
+    service.answer(DEVICE_PATH, 200, &answer);
+    let short =
+        request_device_code(&service.endpoints(), CLIENT, &CancelToken::new()).expect("code");
+    service.stall_body(TOKEN_PATH);
+    let started = std::time::Instant::now();
+    assert_eq!(
+        wait_for_tokens(
+            &service.endpoints(),
+            CLIENT,
+            &short,
+            &pause,
+            &CancelToken::new()
+        )
+        .unwrap_err(),
+        GitHubSignInError::TokenUncertain
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the code's end cut the read short"
+    );
     // A failed status with no OAuth answer.
     let service = MockGitHub::start();
     let code = code_from(&service);

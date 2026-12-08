@@ -565,32 +565,33 @@ impl DesktopError {
 
     /// The review host is removed, but items of its stored token were not
     /// deleted. No record names them any more, so nothing sends them, and
-    /// their opaque identifiers are reported. `folders_left` closed reviews
-    /// whose folders were not deleted are reported too, so neither cleanup
-    /// hides the other.
-    pub(crate) fn removed_token_orphaned(items: &[&CredentialId], folders_left: usize) -> Self {
-        let mut message = format!(
-            "The review host was removed, but its stored {} could not be deleted and may remain in the operating system's credential store with no review host naming them. Nothing sends them. Delete them there.",
-            orphan_list(items)
-        );
-        if folders_left > 0 {
-            message.push_str(" Its reviews were closed, but ");
-            message.push_str(&folders_left_text(folders_left));
-        }
-        Self::new("credential_orphaned", message)
+    /// their opaque identifiers are reported.
+    pub(crate) fn removed_token_orphaned(items: &[&CredentialId]) -> Self {
+        Self::new(
+            "credential_orphaned",
+            format!(
+                "The review host was removed, but its {}",
+                orphaned_text(items)
+            ),
+        )
     }
 
     /// The review host is removed and its reviews are closed, but the folders
     /// of `left` of them were not deleted. The reviews stay in the sidebar,
-    /// closed, and removing each one runs the deletion again.
-    pub(crate) fn review_folders_left(left: usize) -> Self {
-        Self::new(
-            crate::review_close::REMOVAL_INCOMPLETE,
-            format!(
-                "The review host was removed and its reviews were closed, but {}",
-                folders_left_text(left)
-            ),
-        )
+    /// closed, and removing each one runs the deletion again. The code is
+    /// `review_removal_incomplete` whenever a folder stayed; items of the
+    /// host's token that were not deleted are named in the same message, so
+    /// neither cleanup hides the other.
+    pub(crate) fn review_folders_left(left: usize, orphans: &[&CredentialId]) -> Self {
+        let mut message = format!(
+            "The review host was removed and its reviews were closed, but {}",
+            folders_left_text(left)
+        );
+        if !orphans.is_empty() {
+            message.push_str(" Its ");
+            message.push_str(&orphaned_text(orphans));
+        }
+        Self::new(crate::review_close::REMOVAL_INCOMPLETE, message)
     }
 
     /// A new stored item that no profile names could not be deleted. Its
@@ -858,6 +859,15 @@ impl fmt::Display for DesktopError {
 impl std::error::Error for DesktopError {}
 
 /// "item a" or "items a, b", for an orphaned-token message.
+/// Which items of a removed host's token stayed, and what to do with them.
+/// It follows "its" in the message.
+fn orphaned_text(items: &[&CredentialId]) -> String {
+    format!(
+        "stored {} could not be deleted and may remain in the operating system's credential store with no review host naming them. Nothing sends them. Delete them there.",
+        orphan_list(items)
+    )
+}
+
 /// How many closed reviews' folders stayed, and how to retry them.
 fn folders_left_text(left: usize) -> String {
     format!(
@@ -986,8 +996,10 @@ mod tests {
     /// so neither cleanup hides the other.
     #[test]
     fn a_removal_names_orphaned_items_and_review_folders_left() {
-        let both = DesktopError::removed_token_orphaned(&[&id(KEPT), &id(REPLACED)], 2);
-        assert_eq!(both.code(), "credential_orphaned");
+        // A folder left is reported as an incomplete removal, the code the
+        // review contract requires, and the message names the items too.
+        let both = DesktopError::review_folders_left(2, &[&id(KEPT), &id(REPLACED)]);
+        assert_eq!(both.code(), crate::review_close::REMOVAL_INCOMPLETE);
         assert!(both.message().contains(KEPT), "{}", both.message());
         assert!(both.message().contains(REPLACED), "{}", both.message());
         assert!(
@@ -997,13 +1009,21 @@ mod tests {
             both.message()
         );
         assert!(both.message().contains("Remove each closed review"));
-        let items_only = DesktopError::removed_token_orphaned(&[&id(KEPT)], 0);
+        let items_only = DesktopError::removed_token_orphaned(&[&id(KEPT)]);
+        assert_eq!(items_only.code(), "credential_orphaned");
+        assert!(items_only.message().contains(KEPT));
         assert!(
             !items_only.message().contains("folder"),
             "{}",
             items_only.message()
         );
-        let folders_only = DesktopError::review_folders_left(1);
+        let folders_only = DesktopError::review_folders_left(1, &[]);
+        assert_eq!(folders_only.code(), crate::review_close::REMOVAL_INCOMPLETE);
+        assert!(
+            !folders_only.message().contains("credential store"),
+            "{}",
+            folders_only.message()
+        );
         assert!(
             folders_only
                 .message()

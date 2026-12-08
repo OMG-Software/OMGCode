@@ -418,6 +418,48 @@ fn a_cancel_or_a_refusal_on_github_records_nothing() {
 }
 
 #[test]
+fn a_cancel_while_recording_waits_for_the_settings_leaves_the_token_unrecorded() {
+    let fixture = fixture();
+    let cancel = CancelToken::new();
+    // While GitHub is "waiting", another writer takes the settings store. It
+    // cancels the sign-in while holding it, then lets it go, so the sign-in
+    // waits in `open_settings` and sees the cancel only after it.
+    let data = fixture.data.clone();
+    let canceller = cancel.clone();
+    let holder: RefCell<Option<std::thread::JoinHandle<()>>> = RefCell::new(None);
+    let mut flow = FakeFlow::new();
+    flow.during_wait = Some(Box::new(|| {
+        let store = ControlStore::open(&data).expect("held store");
+        let canceller = canceller.clone();
+        *holder.borrow_mut() = Some(std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            canceller.cancel();
+            drop(store);
+        }));
+    }));
+    let started = std::time::Instant::now();
+    let error = fixture
+        .sign_in("github", &mut flow, &cancel)
+        .expect_err("cancelled");
+    if let Some(holder) = holder.borrow_mut().take() {
+        holder.join().expect("holder");
+    }
+    assert!(
+        matches!(
+            error,
+            GitHubSignInFailure::Unrecorded(GitHubSignInError::Cancelled)
+        ),
+        "{error:?}"
+    );
+    assert!(
+        started.elapsed() >= std::time::Duration::from_millis(500),
+        "the sign-in waited for the settings store"
+    );
+    let store = ControlStore::open(&fixture.data).expect("control store");
+    assert!(store.review_host("github").is_none());
+}
+
+#[test]
 fn a_poll_whose_answer_was_lost_names_the_revoke_page() {
     let fixture = fixture();
     let mut flow = FakeFlow::new();

@@ -2047,7 +2047,9 @@ waits. The window shows:
   asks them and still reports the error. An
   item that cannot be deleted is `credential_orphaned` and inert, and a closed
   review whose folder stayed is `review_removal_incomplete`: the host is gone,
-  and removing that review from the Reviews section tries again. The page
+  and removing that review from the Reviews section tries again. When both
+  happen the code is `review_removal_incomplete` and the message also names
+  each item that stayed. The page
   help says that every kind has a fetch adapter and none has run against a
   real host (ADR-0144, ADR-0145). A **Sign in with GitHub** card above the
   hosts, hidden while the add form is open, takes a host name (`github` at

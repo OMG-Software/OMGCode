@@ -266,7 +266,8 @@ impl DesktopService {
     /// checked before anything is removed); `credential_orphaned` (the host is
     /// removed but its native item was not deleted); `review_removal_incomplete`
     /// (the host is removed and its reviews are closed, but a review's folder
-    /// was not deleted; removing the review retries); `settings_change_running`;
+    /// was not deleted; removing the review retries; the message also names
+    /// any item that was not deleted); `settings_change_running`;
     /// `busy`.
     pub fn settings_remove_review_host(
         &self,
@@ -311,12 +312,14 @@ impl DesktopService {
         // The host is gone either way. A closed review whose folder stayed is
         // retried from its own session, so say how many are waiting, beside
         // any item that could not be deleted.
+        // A folder left is `review_removal_incomplete`, which names any item
+        // left too.
         let left = removal.incomplete().len();
-        if !orphans.is_empty() {
-            return Err(DesktopError::removed_token_orphaned(&orphans, left));
-        }
         if left > 0 {
-            return Err(DesktopError::review_folders_left(left));
+            return Err(DesktopError::review_folders_left(left, &orphans));
+        }
+        if !orphans.is_empty() {
+            return Err(DesktopError::removed_token_orphaned(&orphans));
         }
         let store = self.inner.open_or_create_control()?;
         Ok(overview_of(&self.inner, store))

@@ -407,9 +407,13 @@ impl SessionLock {
     ///
     /// `TokenStore` when the marker cannot be written and synced. Nothing
     /// may then be sent. A marker this call created is removed again, so
-    /// readers are not refused a token no request was sent for; if that
-    /// removal also fails, they refuse it until a later refresh, which the
-    /// marker makes run, removes it.
+    /// readers are not refused a token no request was sent for. If that
+    /// removal also fails, the marker stays and is treated as one an earlier
+    /// request left: readers refuse the token, and the next refresh, which
+    /// the marker makes run, removes it only by storing a new pair; a refusal
+    /// of that refresh keeps it, and an ended sign-in needs a new sign-in.
+    /// The caller cannot tell the two failures apart, and needs not: in both
+    /// nothing was sent.
     pub fn mark_refreshing(&self) -> Result<(), SignInError> {
         if self.is_refreshing()? {
             return Ok(());
