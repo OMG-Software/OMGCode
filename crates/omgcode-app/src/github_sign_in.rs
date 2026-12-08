@@ -184,9 +184,13 @@ pub struct GitHubSignedIn {
     pub revision: u64,
 }
 
-/// Open the existing settings store, waiting for a writer, and never create one.
-fn open_settings(data_root: &Path) -> Result<ControlStore, GitHubSignInFailure> {
-    match ControlStore::open_existing_waiting(data_root) {
+/// Open the existing settings store, waiting for a writer, and never create
+/// one. `on_busy` runs after each attempt that found the store held.
+fn open_settings(
+    data_root: &Path,
+    on_busy: &mut dyn FnMut(),
+) -> Result<ControlStore, GitHubSignInFailure> {
+    match ControlStore::open_existing_waiting_observed(data_root, on_busy) {
         Ok(Some(store)) => Ok(store),
         Ok(None) => Err(GitHubSignInFailure::Settings(
             ControlError::ReviewHostRefused(
@@ -199,10 +203,20 @@ fn open_settings(data_root: &Path) -> Result<ControlStore, GitHubSignInFailure> 
 
 #[cfg(test)]
 thread_local! {
-    /// Run once on the signing-in thread right before it opens the settings
-    /// to record, so a test can order a cancel against that wait.
-    static BEFORE_RECORDING_OPEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+    /// Run once on the signing-in thread when its settings wait before
+    /// recording first finds the store held, so a test can cancel during
+    /// that wait.
+    static ON_RECORDING_WAIT_BUSY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// Called after each attempt of the settings wait before recording that
+/// found the store held. It does nothing outside tests.
+fn recording_wait_busy() {
+    #[cfg(test)]
+    if let Some(hook) = ON_RECORDING_WAIT_BUSY.with_borrow_mut(Option::take) {
+        hook();
+    }
 }
 
 /// What a [`GitHubSignInFailure::Unrecorded`] failure left on GitHub: a token
@@ -243,7 +257,7 @@ pub fn plan_github_sign_in(
             ),
         ));
     }
-    let store = open_settings(data_root)?;
+    let store = open_settings(data_root, &mut || {})?;
     if store.revision() != expected_revision {
         return Err(GitHubSignInFailure::Settings(ControlError::Conflict {
             expected: expected_revision,
@@ -315,11 +329,7 @@ pub fn sign_in_with_github(
     let first_record = github_device::record::initial_record(client_id, account.id, &tokens)
         .map_err(|_| unrecorded())?;
     let credentials = CredentialStore::open(data_root).map_err(|_| unrecorded())?;
-    #[cfg(test)]
-    if let Some(hook) = BEFORE_RECORDING_OPEN.with_borrow_mut(Option::take) {
-        hook();
-    }
-    let mut store = open_settings(data_root).map_err(|_| unrecorded())?;
+    let mut store = open_settings(data_root, &mut recording_wait_busy).map_err(|_| unrecorded())?;
     // The one cancel check after the account was read, and the last before
     // recording: it comes after opening the settings, which may have waited
     // for another writer, so a cancel that arrived at any point since the

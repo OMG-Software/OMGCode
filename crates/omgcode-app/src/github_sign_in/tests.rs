@@ -422,51 +422,48 @@ fn a_cancel_while_recording_waits_for_the_settings_leaves_the_token_unrecorded()
     let fixture = fixture();
     let cancel = CancelToken::new();
     // While GitHub is "waiting", another writer takes the settings store and
-    // keeps it. Right before the sign-in opens the settings to record, its
-    // thread tries the store once, finds it busy, and tells the writer, which
-    // cancels and only after that lets the store go. A cancel check anywhere
-    // before that attempt misses the cancel, so only the check after the
-    // settings were opened stops this sign-in from being recorded. Every wait
-    // is bounded: the writer waits at most ten seconds for the attempt, and
-    // the sign-in at most `CONTROL_BUSY_WAIT` for the store.
+    // keeps it. When the sign-in's own settings wait before recording finds
+    // the store held, the wait tells the writer, which cancels and only after
+    // that lets the store go. The cancel is therefore set while the sign-in
+    // is inside that wait, so only a check after the wait stops this sign-in
+    // from being recorded. Every wait is bounded: the writer waits at most
+    // ten seconds to hear from the wait, and the sign-in at most
+    // `CONTROL_BUSY_WAIT` for the store.
     let data = fixture.data.clone();
     let canceller = cancel.clone();
-    let (attempted, attempt_seen) = std::sync::mpsc::channel();
-    let attempt_seen = Cell::new(Some(attempt_seen));
-    let holder: RefCell<Option<std::thread::JoinHandle<Option<bool>>>> = RefCell::new(None);
-    let probe = fixture.data.clone();
-    super::BEFORE_RECORDING_OPEN.set(Some(Box::new(move || {
-        let busy = matches!(ControlStore::open_existing(&probe), Err(ControlError::Busy));
+    let (waiting, wait_seen) = std::sync::mpsc::channel();
+    let wait_seen = Cell::new(Some(wait_seen));
+    let holder: RefCell<Option<std::thread::JoinHandle<bool>>> = RefCell::new(None);
+    super::ON_RECORDING_WAIT_BUSY.set(Some(Box::new(move || {
         // The writer may have given up; the sign-in goes on either way.
-        let _ = attempted.send(busy);
+        let _ = waiting.send(());
     })));
     let mut flow = FakeFlow::new();
     flow.during_wait = Some(Box::new(|| {
         let store = ControlStore::open(&data).expect("held store");
         let canceller = canceller.clone();
-        let attempt_seen = attempt_seen.take().expect("one wait");
+        let wait_seen = wait_seen.take().expect("one wait");
         *holder.borrow_mut() = Some(std::thread::spawn(move || {
-            let busy = attempt_seen
+            let waited = wait_seen
                 .recv_timeout(std::time::Duration::from_secs(10))
-                .ok();
+                .is_ok();
             canceller.cancel();
             drop(store);
-            busy
+            waited
         }));
     }));
     let error = fixture
         .sign_in("github", &mut flow, &cancel)
         .expect_err("cancelled");
-    let busy = holder
+    let waited = holder
         .borrow_mut()
         .take()
         .expect("the writer started")
         .join()
         .expect("writer");
-    assert_eq!(
-        busy,
-        Some(true),
-        "the sign-in found the store busy right before opening it to record"
+    assert!(
+        waited,
+        "the sign-in's settings wait before recording found the store held"
     );
     assert!(
         matches!(
