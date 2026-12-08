@@ -1078,28 +1078,40 @@ fn a_refresh_github_refused_keeps_the_old_token_usable() {
 }
 
 #[test]
-fn a_refresh_failed_status_with_no_oauth_answer_keeps_the_marker() {
-    let root = tempfile::tempdir().expect("root");
-    let service = MockGitHub::start();
-    let store = MemoryStore::default();
-    let id = binding_id();
-    signed_in(&store, &id, &due_in(30 * 60));
-    // A proxy may send this after GitHub handled the request.
-    service.answer(TOKEN_PATH, 503, &json!({}));
-    assert_eq!(
-        refresh_if_due(
-            root.path(),
-            &store,
-            &service.endpoints(),
-            slots(&id),
-            &CancelToken::new()
+fn a_refresh_failure_that_does_not_show_the_pair_kept_keeps_the_marker() {
+    // A failed status with no OAuth answer, which a proxy may send after
+    // GitHub handled the request, and an OAuth error code OMGCode does not
+    // name, whose meaning it cannot know.
+    for (status, answer, expected) in [
+        (503, json!({}), GitHubSignInError::HttpStatus(503)),
+        (
+            200,
+            json!({"error": "something_new"}),
+            GitHubSignInError::Refused,
         ),
-        Err(GitHubSignInError::HttpStatus(503))
-    );
-    assert_eq!(
-        stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
-        GitHubSignInError::RefreshUnfinished
-    );
+    ] {
+        let root = tempfile::tempdir().expect("root");
+        let service = MockGitHub::start();
+        let store = MemoryStore::default();
+        let id = binding_id();
+        signed_in(&store, &id, &due_in(30 * 60));
+        service.answer(TOKEN_PATH, status, &answer);
+        assert_eq!(
+            refresh_if_due(
+                root.path(),
+                &store,
+                &service.endpoints(),
+                slots(&id),
+                &CancelToken::new()
+            ),
+            Err(expected)
+        );
+        assert_eq!(
+            stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
+            GitHubSignInError::RefreshUnfinished,
+            "{answer}"
+        );
+    }
 }
 
 #[test]

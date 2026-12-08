@@ -147,14 +147,16 @@ pasted token
   with the settings store released; no other host is contacted. A host bound
   to a `gh` profile counts only while the workspace's `execute`, `read`,
   `write`, and `task_network` preferences let it run `gh`. A refresh that
-  GitHub refuses with an OAuth error answer, `incorrect_client_credentials`,
-  `device_flow_disabled`, or one OMGCode does not name, leaves the old token
-  in place and stops nothing. A `bad_refresh_token` or `invalid_grant`
-  answer, or a refresh token past its recorded expiry, ends the sign-in. Any
-  other outcome, such as no answer while GitHub is unreachable, a failed
-  status with no OAuth answer, which a proxy may send after GitHub handled
-  the request, `access_denied`, `expired_token`, or a success answer that
-  cannot be used, may have ended the old token there, so the token is
+  GitHub refuses with `incorrect_client_credentials` or
+  `device_flow_disabled`, which refuse the client before any token is
+  looked at, leaves the old token usable and stops nothing. A
+  `bad_refresh_token` or `invalid_grant` answer, or a refresh token past
+  its recorded expiry, ends the sign-in. Any other outcome, such as no
+  answer while GitHub is unreachable, a failed status with no OAuth answer,
+  which a proxy may send after GitHub handled the request, `access_denied`,
+  `expired_token`, an OAuth error code OMGCode does not name, or a success
+  answer that cannot be used, may have ended the old token there, so the
+  token is
   refused as `github_refresh_unfinished` until a later refresh stores a new
   pair; the next review or tool turn sends one. Until then a refusal of that
   retry, of any kind, keeps the old token refused. A cancel before the

@@ -630,10 +630,11 @@ pub struct SignInSlots<'a> {
 /// GitHub ends the old pair when it answers. Readers refuse the old token
 /// while it is there. It is removed once the new pair is stored, once an
 /// OAuth error answer to a refresh that started without it shows GitHub kept
-/// the old pair, or when a cancel stops that refresh before its request; a
-/// request with no answer, a failed status with no OAuth answer, a spent
-/// refresh token, a pair that could not be stored, or any refusal of a retry
-/// leaves it.
+/// the old pair (see `kept_the_pair`), or when a cancel stops that refresh
+/// before its request; a request with no answer, a failed status with no
+/// OAuth answer, an OAuth error code OMGCode does not name, a spent refresh
+/// token, a pair that could not be stored, or any refusal of a retry leaves
+/// it.
 ///
 /// # Errors
 ///
@@ -744,16 +745,16 @@ pub fn refresh_if_due(
 }
 
 /// Whether a failed refresh shows that GitHub answered and kept the old pair:
-/// an OAuth error answer that refuses the request. A request with no answer,
-/// a failed status with no OAuth answer, which a proxy may send after GitHub
-/// handled the request, or a success answer that could not be used may have
-/// spent it.
+/// an OAuth error answer that refuses the client before any token is looked
+/// at, `incorrect_client_credentials` or `device_flow_disabled`. Anything
+/// else may have spent it: a request with no answer, a failed status with no
+/// OAuth answer, which a proxy may send after GitHub handled the request, a
+/// success answer that could not be used, or an OAuth error code OMGCode does
+/// not name, whose meaning it cannot know.
 const fn kept_the_pair(error: GitHubSignInError) -> bool {
     matches!(
         error,
-        GitHubSignInError::Refused
-            | GitHubSignInError::ClientRefused
-            | GitHubSignInError::DeviceFlowDisabled
+        GitHubSignInError::ClientRefused | GitHubSignInError::DeviceFlowDisabled
     )
 }
 

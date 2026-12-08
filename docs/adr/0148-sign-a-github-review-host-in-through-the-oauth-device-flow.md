@@ -92,15 +92,16 @@ tokens (eight hours, with a six-month refresh token).
    request is sent, a refresh marker is written durably beside the lock,
    because GitHub ends the old pair when it answers. Readers refuse the
    token as `github_refresh_unfinished` while the marker is there. It is
-   removed once the new pair is stored, once an OAuth error answer that
-   shows GitHub kept the old pair (`incorrect_client_credentials`,
-   `device_flow_disabled`, or an unnamed OAuth error) answers a refresh
-   that started without a marker, or when a cancel stops that refresh
-   before its request. A marker this refresh created and could not sync is
-   removed again. A request with no answer, a failed status with no OAuth
-   answer, which a proxy may send after GitHub handled the request,
-   `access_denied`, `expired_token`, or an unusable success answer leaves
-   it. A retry's
+   removed, and the old token is usable again, once the new pair is
+   stored, once `incorrect_client_credentials` or `device_flow_disabled`,
+   which refuse the client before any token is looked at, answers a
+   refresh that started without a marker, or when a cancel stops that
+   refresh before its request. A marker this refresh created and could not
+   sync is removed again. A request with no answer, a failed status with no
+   OAuth answer, which a proxy may send after GitHub handled the request,
+   `access_denied`, `expired_token`, an OAuth error code OMGCode does not
+   name, whose meaning it cannot know, or an unusable success answer
+   leaves it. A retry's
    refusal leaves it too, because it does not show what became of the
    earlier request, which may have spent the pair. While it is there the
    next refresh is sent whether the token is due or not; a token without an
