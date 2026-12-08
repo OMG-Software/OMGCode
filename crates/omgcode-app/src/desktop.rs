@@ -115,6 +115,7 @@ mod settings_claude_code;
 mod settings_discovery;
 mod settings_execution;
 mod settings_folders;
+mod settings_github;
 mod settings_review_hosts;
 mod settings_skills;
 mod settings_web_hosts;
@@ -184,19 +185,20 @@ pub use self::wire::{
     ConnectionOrigin, ConnectionRemoveRequest, ConnectionSelectRequest, ConnectionSourceView,
     ConnectionStatus, ConnectionStatusRequest, ConnectionView, ContainerGrantView,
     ContextBreakdown, ContextMeterDto, ContextPartDto, ContextPartId, Decision, EntryKind,
-    GhTokenBindingView, GitIdentityRequest, GitIdentityView, GitIndexState, GitPathView,
-    GitStatusState, GitStatusView, GitWorkerState, GitWorkerView, GitWorktreeState,
-    GrantedFolderView, MessageRoleDto, ModelChoice, NewConnectionKind, PackageProfileView,
-    PermissionFlags, PermissionsChangeRequest, PreferencesSource, ProviderProfileView,
-    ReviewHostAddRequest, ReviewHostRemoveRequest, ReviewHostTokenRequest, ReviewHostView,
-    ReviewInfoView, ReviewMark, ReviewOperation, ReviewOperationError, ReviewOperationRequest,
-    ReviewOperationState, ReviewProgressView, ReviewRemoveResult, ReviewSkillList, ReviewSkillView,
-    ReviewStartRequest, SearchHit, SearchRequest, SearchResult, SearchRoleDto, SessionContext,
-    SessionCreateRequest, SessionEffortSelectRequest, SessionModelSelectRequest, SessionRequest,
-    SessionSetup, SessionSetupChoice, SessionSetupProvider, SessionSkills, SessionStatus,
-    SessionSummary, SessionTree, SettingsOverview, SettingsRevisionRequest, SettingsScope,
-    SkillOverrideView, SkillSettingView, SnippetPart, ToolOutcomeDto, ToolchainProfileView,
-    ToolsMode, TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest, TreeSort, TreeView,
+    GhTokenBindingView, GitHubSignInCode, GitHubSignInRequest, GitHubSignInView,
+    GitIdentityRequest, GitIdentityView, GitIndexState, GitPathView, GitStatusState, GitStatusView,
+    GitWorkerState, GitWorkerView, GitWorktreeState, GrantedFolderView, MessageRoleDto,
+    ModelChoice, NewConnectionKind, PackageProfileView, PermissionFlags, PermissionsChangeRequest,
+    PreferencesSource, ProviderProfileView, ReviewHostAddRequest, ReviewHostRemoveRequest,
+    ReviewHostTokenRequest, ReviewHostView, ReviewInfoView, ReviewMark, ReviewOperation,
+    ReviewOperationError, ReviewOperationRequest, ReviewOperationState, ReviewProgressView,
+    ReviewRemoveResult, ReviewSkillList, ReviewSkillView, ReviewStartRequest, SearchHit,
+    SearchRequest, SearchResult, SearchRoleDto, SessionContext, SessionCreateRequest,
+    SessionEffortSelectRequest, SessionModelSelectRequest, SessionRequest, SessionSetup,
+    SessionSetupChoice, SessionSetupProvider, SessionSkills, SessionStatus, SessionSummary,
+    SessionTree, SettingsOverview, SettingsRevisionRequest, SettingsScope, SkillOverrideView,
+    SkillSettingView, SnippetPart, ToolOutcomeDto, ToolchainProfileView, ToolsMode,
+    TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest, TreeSort, TreeView,
     WorkspaceChoice, WorkspaceGroup, WorkspaceInstructionsRequest, WorkspaceList,
     WorkspaceRevisionRequest, WorkspaceSettingsView,
 };
@@ -399,6 +401,16 @@ struct Inner {
     chatgpt_sign_in_address: Mutex<Option<String>>,
     /// Opens the ChatGPT sign-in address. Tests replace it.
     open_browser: settings_chatgpt::BrowserOpener,
+    /// The cancel token of the running GitHub sign-in, if any (ADR-0148).
+    github_sign_in: Mutex<Option<omgcode_core::turn::CancelToken>>,
+    /// The user code of the running GitHub sign-in, held from the moment
+    /// GitHub issues it until the sign-in ends, so the `settings` window can
+    /// show it. Never stored, logged, or journaled.
+    github_sign_in_code: Mutex<Option<String>>,
+    /// Makes the GitHub side of a sign-in. Tests replace it.
+    github_flow: settings_github::GitHubFlowFactory,
+    /// Opens GitHub's device page. Tests replace it.
+    open_github: settings_github::GitHubPageOpener,
     /// The operator's open terminals (ADR-0124). Closed by
     /// [`DesktopService::shutdown`]; each owns its threads.
     terminals: TerminalHub,
@@ -466,6 +478,10 @@ impl DesktopService {
                 chatgpt_sign_in: Mutex::new(None),
                 chatgpt_sign_in_address: Mutex::new(None),
                 open_browser: crate::open_system_browser,
+                github_sign_in: Mutex::new(None),
+                github_sign_in_code: Mutex::new(None),
+                github_flow: settings_github::github_dot_com,
+                open_github: crate::open_verification_page,
                 terminals: TerminalHub::default(),
             }),
         })

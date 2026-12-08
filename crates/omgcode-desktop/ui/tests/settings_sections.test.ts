@@ -1847,6 +1847,7 @@ describe("toolchain profiles on the workspace page (ADR-0107)", () => {
       organization: null,
       rest_origin: "https://api.github.com",
       token_readable: true,
+      sign_in: null,
     });
     const HOSTS = [
       host("work", "github"),

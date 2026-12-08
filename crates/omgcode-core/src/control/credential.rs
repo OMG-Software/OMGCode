@@ -824,6 +824,23 @@ pub fn delete_unbound_slots(
         .collect()
 }
 
+/// Delete an unbound GitHub sign-in's native items (ADR-0148), as
+/// [`delete_unbound_slots`] does for a ChatGPT session: the companion first,
+/// then the bound slot, returning each that could not be deleted.
+pub fn delete_github_slots(
+    credentials: &CredentialStore,
+    binding: &CredentialBinding,
+) -> Vec<OrphanedCredential> {
+    let companion = crate::provider::github_device::record::companion_id(&binding.id);
+    [companion, binding.id.clone()]
+        .into_iter()
+        .filter_map(|id| {
+            unreachable_backend(credentials, binding, id.clone())
+                .or_else(|| delete_item(credentials, id))
+        })
+        .collect()
+}
+
 /// `id`, recorded with `binding` by another backend, which this store
 /// cannot reach.
 fn unreachable_backend(

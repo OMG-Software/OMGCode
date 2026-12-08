@@ -384,6 +384,8 @@ describe("settings window", () => {
       "new-toolchain-environment",
       "new-package-name",
       "new-package-origins",
+      "Review host name for the GitHub sign-in",
+      "OAuth app client ID",
     ]);
     // Two dropdowns choose a provider. Every permission, tool limit, and the Set all control for
     // the tool limits is a Deny, Ask, Allow group, and the three labels are the same everywhere.

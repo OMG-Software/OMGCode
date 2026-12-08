@@ -162,3 +162,4 @@ meaningful alternative does not need an ADR.
 | [0145: Fetch reviews from GitLab, Azure DevOps, and Bitbucket](0145-fetch-reviews-from-gitlab-azure-devops-and-bitbucket.md) | Accepted | 2026-12-04 |
 | [0146: Say why a review could not reach its pull request, and show how to create a token](0146-say-why-a-review-could-not-reach-its-pull-request-and-show-how-to-create-a-token.md) | Accepted | 2026-12-05 |
 | [0147: Give a bound gh profile a GitHub review host's token](0147-give-a-bound-gh-profile-a-github-review-hosts-token.md) | Accepted | 2026-12-05 |
+| [0148: Sign a GitHub review host in through the OAuth device flow](0148-sign-a-github-review-host-in-through-the-oauth-device-flow.md) | Accepted | 2026-12-07 |

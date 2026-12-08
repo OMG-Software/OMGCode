@@ -15,6 +15,19 @@ export const SCOPES_NOTE =
 export const UNREADABLE_NOTE =
   "The stored token cannot be read, so nothing can use this host. Set a token again, or remove the host.";
 
+/** The GitHub sign-in card's title and button (ADR-0148). */
+export const GITHUB_SIGN_IN_TITLE = "Sign in with GitHub";
+export const GITHUB_SIGN_IN_HELP =
+  "Sign in once and OMGCode stores a GitHub token for you: no token to create or paste. It asks for the repo scope, which reads and writes every repository your account can reach, private ones included. Reviews of the host and a gh bound to it (Workspace settings) then use it. A token that expires is refreshed before a review starts and before each chat turn. GitHub needs an OAuth app of your own for this; its client ID is public.";
+/** How to register the OAuth app, as plain text: nothing here is a link (ADR-0148). */
+export const GITHUB_APP_STEPS: ReadonlyArray<string> = [
+  "Open github.com/settings/applications/new (Settings > Developer settings > OAuth Apps > New OAuth App).",
+  "Application name: OMGCode, or any name. Homepage URL and Authorization callback URL: any https address, such as your GitHub profile; the device flow never uses the callback.",
+  "Tick Enable Device Flow, then select Register application.",
+  "Copy the Client ID into the field below. Do not generate a client secret: OMGCode does not use one.",
+  "An organization that restricts OAuth apps shows its repositories only after an owner approves the app; GitHub offers to request that when you approve the sign-in.",
+];
+
 /** What a kind asks the operator for besides its name and token. */
 type Takes = "nothing" | "base_url" | "organization";
 
@@ -395,6 +408,74 @@ function setTokenDisclosure(
   );
 }
 
+/**
+ * The GitHub sign-in card (ADR-0148): a host name, the OAuth app's client ID, and the button. Rust
+ * shows a system confirmation, then the window's bar shows GitHub's code until the sign-in ends.
+ */
+function gitHubSignInCard({ view, submit, actions }: SectionContext): HTMLElement {
+  const draft = view.gitHubSignInDraft;
+  const name = el("input", {
+    attrs: {
+      id: "github-sign-in-name",
+      type: "text",
+      "aria-label": "Review host name for the GitHub sign-in",
+      spellcheck: "false",
+    },
+  });
+  const clientId = el("input", {
+    attrs: {
+      id: "github-sign-in-client-id",
+      type: "text",
+      "aria-label": "OAuth app client ID",
+      placeholder: "Ov23li…",
+      spellcheck: "false",
+      autocomplete: "off",
+    },
+  });
+  name.value = draft.name;
+  clientId.value = draft.clientId;
+  const remember = (): void => {
+    view.gitHubSignInDraft = { name: name.value, clientId: clientId.value };
+  };
+  name.addEventListener("input", remember);
+  clientId.addEventListener("input", remember);
+  const steps = el("ol", {});
+  for (const step of GITHUB_APP_STEPS) {
+    steps.append(el("li", { text: step }));
+  }
+  const signIn = button(
+    GITHUB_SIGN_IN_TITLE,
+    () => submit(actions.signInGitHub(name.value.trim(), clientId.value.trim())),
+    { class: "primary" },
+  );
+  return card(
+    GITHUB_SIGN_IN_TITLE,
+    el(
+      "div",
+      { class: "form" },
+      el("p", { text: GITHUB_SIGN_IN_HELP }),
+      el(
+        "details",
+        { class: "disclosure" },
+        el("summary", { text: "Register the OAuth app (once)" }),
+        el(
+          "div",
+          { class: "field token-steps" },
+          steps,
+          el("p", { class: "muted", text: TOKEN_STEPS_NOTE }),
+        ),
+      ),
+      labelled("Host name", "github-sign-in-name", name),
+      labelled("Client ID", "github-sign-in-client-id", clientId),
+      el("p", {
+        class: "muted",
+        text: "A name no host has adds a GitHub host. A GitHub host's pasted token, or its earlier sign-in, is replaced and deleted.",
+      }),
+      el("div", { class: "row-actions" }, signIn),
+    ),
+  );
+}
+
 /** One host: its facts, the scopes it recommends, and its two controls. */
 function hostCard(host: ReviewHostView, ctx: SectionContext): HTMLElement {
   const pairs: Array<[string, string]> = [
@@ -408,16 +489,32 @@ function hostCard(host: ReviewHostView, ctx: SectionContext): HTMLElement {
     pairs.push(["Organization", host.organization]);
   }
   pairs.push(["Token", host.token_readable ? "Stored and readable" : "Cannot be read"]);
+  const signedIn = host.sign_in;
+  if (signedIn !== null) {
+    pairs.push(["Signed in with GitHub as", `@${signedIn.login}`]);
+    pairs.push(["Scopes", signedIn.scopes.length === 0 ? "none" : signedIn.scopes.join(", ")]);
+    pairs.push(["OAuth app", signedIn.client_id]);
+    pairs.push(["End its access on GitHub at", signedIn.revoke_page]);
+  }
   // Rust names the host, its address, and how many reviews close, in a system Yes/No.
   const remove = button("Remove…", () => ctx.submit(ctx.actions.removeReviewHost(host.name)));
   remove.setAttribute("aria-label", neutralise(`Remove ${host.name}`));
+  const again =
+    signedIn === null
+      ? null
+      : button("Sign in again", () =>
+          ctx.submit(ctx.actions.signInGitHub(host.name, signedIn.client_id)),
+        );
+  if (again !== null) {
+    again.setAttribute("aria-label", neutralise(`Sign ${host.name} in with GitHub again`));
+  }
   return card(
     host.name,
     facts(pairs),
     host.token_readable ? null : el("p", { class: "error", text: UNREADABLE_NOTE }),
-    scopesInfo(host.kind),
+    signedIn === null ? scopesInfo(host.kind) : null,
     setTokenDisclosure(host, ctx),
-    el("div", { class: "row-actions" }, remove),
+    el("div", { class: "row-actions" }, again, remove),
   );
 }
 
@@ -439,7 +536,8 @@ export function renderReviewHosts(ctx: SectionContext): HTMLElement[] {
   const hosts = overview.review_hosts;
   return [
     pageHead("Reviews", "Review hosts", REVIEW_HOSTS_HELP, open),
-    ...(view.addReviewHostOpen ? [addForm(ctx)] : []),
+    // The add form replaces the sign-in card while it is open, so one way to add a host shows.
+    view.addReviewHostOpen ? addForm(ctx) : gitHubSignInCard(ctx),
     ...(hosts.length === 0
       ? [card("Recorded review hosts", emptyLine("No review host is recorded."))]
       : hosts.map((host) => hostCard(host, ctx))),

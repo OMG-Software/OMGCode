@@ -423,6 +423,18 @@ pub fn run_chat_turn_with_clients(
         hook(cancel.clone());
     }
     let mode = select(data_root, journal)?;
+    // A bound `gh` (ADR-0147) or a review's own fetch may load a GitHub
+    // sign-in's token during a tool turn, so the sign-ins this workspace can
+    // use are refreshed now, outside every settings lock (ADR-0148). A turn
+    // without tools and hosts the workspace cannot use contact nothing. A
+    // failure shows when a load refuses an expired token.
+    if let ToolMode::Enabled { workspace_id, .. } = &mode {
+        let _failures = omgcode_core::control::refresh_github_sign_ins_for_workspace(
+            data_root,
+            *workspace_id,
+            &cancel,
+        );
+    }
     // Loading precedes the compaction check and every model request. A skill
     // that is unavailable or changed refuses the turn with nothing recorded.
     let loaded_skills = skills::load_selected(data_root, journal, input.skills, input.token)?;

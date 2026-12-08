@@ -101,9 +101,10 @@ pub use provider::{
     ProviderKind, ProviderProfile, ProviderProfileDeclaration, ProviderProfileStatus,
 };
 pub use review_host::{
-    LoadedReviewHost, MAX_REVIEW_HOSTS, NewReviewHost, ReviewHostAdded, ReviewHostCredentialError,
-    ReviewHostRecord, ReviewHostRemoval, ReviewHostStatus, ReviewHostTokenSet, ReviewHostUnbinding,
-    ReviewHostUseError,
+    GitHubSignIn, LoadedReviewHost, MAX_REVIEW_HOSTS, NewReviewHost, ReviewHostAdded,
+    ReviewHostCredentialError, ReviewHostRecord, ReviewHostRemoval, ReviewHostStatus,
+    ReviewHostTokenSet, ReviewHostUnbinding, ReviewHostUseError, refresh_github_sign_in_of_host,
+    refresh_github_sign_ins_for_workspace,
 };
 
 pub use review_workspace::{
@@ -732,11 +733,18 @@ enum Action {
     ReviewHostAdded {
         host: ReviewHostRecord,
         binding: CredentialBinding,
+        /// Present when the binding names a GitHub sign-in's token slots
+        /// rather than a pasted token (ADR-0148).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_in: Option<GitHubSignIn>,
     },
     /// A review host's token binding was replaced.
     ReviewHostTokenBound {
         host_id: Uuid,
         binding: CredentialBinding,
+        /// As for `ReviewHostAdded`; a binding without it is a pasted token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_in: Option<GitHubSignIn>,
     },
     /// A review host and its token binding were removed, together with every
     /// review bound to it. The token's native item is deleted afterwards.
@@ -1007,10 +1015,21 @@ impl ControlStore {
     /// avoids failing an operation for contention alone. Every other error,
     /// and `Busy` after the wait, is returned as is.
     pub fn open_existing_waiting(data_directory: &Path) -> Result<Option<Self>, ControlError> {
+        Self::open_existing_waiting_observed(data_directory, &mut || {})
+    }
+
+    /// Open existing state like [`Self::open_existing_waiting`], calling
+    /// `on_busy` after each attempt that found the store held and before
+    /// waiting to try again, so a caller can tell that it is waiting.
+    pub fn open_existing_waiting_observed(
+        data_directory: &Path,
+        on_busy: &mut dyn FnMut(),
+    ) -> Result<Option<Self>, ControlError> {
         let started = std::time::Instant::now();
         loop {
             match Self::open_existing(data_directory) {
                 Err(ControlError::Busy) if started.elapsed() < CONTROL_BUSY_WAIT => {
+                    on_busy();
                     std::thread::sleep(CONTROL_BUSY_POLL);
                 }
                 other => return other,
@@ -2221,6 +2240,30 @@ mod tests {
             .read_to_end(&mut bytes)
             .expect("read owned handle");
         bytes
+    }
+
+    /// A waiting open reports each attempt that found the store held, and
+    /// opens it once the holder lets it go.
+    #[test]
+    fn a_waiting_open_reports_each_busy_attempt() {
+        let directory = tempfile::tempdir().expect("private temporary directory");
+        let data = directory.path().join("data");
+        let mut held = Some(ControlStore::open(&data).expect("control store"));
+        let mut busy = 0;
+        let opened = ControlStore::open_existing_waiting_observed(&data, &mut || {
+            busy += 1;
+            held = None;
+        })
+        .expect("open")
+        .expect("existing store");
+        assert_eq!(busy, 1);
+        assert!(held.is_none());
+        drop(opened);
+        let mut quiet = 0;
+        ControlStore::open_existing_waiting_observed(&data, &mut || quiet += 1)
+            .expect("open")
+            .expect("existing store");
+        assert_eq!(quiet, 0);
     }
 
     /// Exhausted settings cannot leave operational authority that cannot be revoked.

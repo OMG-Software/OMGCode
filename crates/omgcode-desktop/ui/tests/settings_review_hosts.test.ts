@@ -38,6 +38,7 @@ function host(overrides: Partial<ReviewHostView> = {}): ReviewHostView {
     organization: null,
     rest_origin: "https://api.github.com",
     token_readable: true,
+    sign_in: null,
     ...overrides,
   };
 }
@@ -491,7 +492,7 @@ describe("a recorded review host", () => {
     ]);
     expect(root.textContent).toContain("Revision 6");
     expect(Array.from(root.querySelectorAll("section.block h3")).map((h) => h.textContent)).toEqual(
-      ["other"],
+      ["Sign in with GitHub", "other"],
     );
   });
 
@@ -641,7 +642,8 @@ describe("the mock backend", () => {
 
     buttonByLabel(cardOf("work"), "Remove work").click();
     await settle();
-    expect(root.querySelector("section.block h3")?.textContent).toBe("ghe");
+    // The GitHub sign-in card leads the page; the first host card follows it.
+    expect(root.querySelectorAll("section.block h3")[1]?.textContent).toBe("ghe");
   });
 
   it("refuses what core would: a duplicate, a bad name, a bad address, a spaced token", async () => {
@@ -697,5 +699,103 @@ describe("the mock backend", () => {
       ["Add a review host", "work"],
     );
     expect(pageHolds(TOKEN)).toBe(false);
+  });
+});
+
+describe("signing in with GitHub (ADR-0148)", () => {
+  const CLIENT = "Ov23liUiTestClient01";
+  const signedIn = (): ReviewHostView =>
+    host({
+      name: "github",
+      sign_in: {
+        login: "octo-cat",
+        scopes: ["repo"],
+        client_id: CLIENT,
+        revoke_page: `https://github.com/settings/connections/applications/${CLIENT}`,
+      },
+    });
+
+  it("sends the name and client ID, then shows the signed-in host and its revoke page as text", async () => {
+    await start(() => overview([]), {
+      settings_sign_in_github: () => overview([signedIn()], { revision: 6 }),
+      settings_github_sign_in_code: () => ({ code: null, address: null }),
+    });
+    const signInCard = cardOf("Sign in with GitHub");
+    expect(signInCard.textContent).toContain("repo scope");
+    expect(signInCard.textContent).toContain("Tick Enable Device Flow");
+    expect(field("Review host name for the GitHub sign-in").value).toBe("github");
+    typeInto(field("OAuth app client ID"), ` ${CLIENT} `);
+    exactButton(signInCard, "Sign in with GitHub").click();
+    await settle();
+    expect(ipc.callsTo("settings_sign_in_github").map((call) => call.args)).toEqual([
+      { revision: 5, name: "github", client_id: CLIENT },
+    ]);
+    const hostCard = cardOf("github");
+    expect(hostCard.textContent).toContain("@octo-cat");
+    expect(hostCard.textContent).toContain(
+      `https://github.com/settings/connections/applications/${CLIENT}`,
+    );
+    // The revoke page is text, never a link the window could follow.
+    expect(hostCard.querySelector("a")).toBeNull();
+    buttonByLabel(hostCard, "Sign github in with GitHub again").click();
+    await settle();
+    expect(ipc.callsTo("settings_sign_in_github")[1]?.args).toEqual({
+      revision: 6,
+      name: "github",
+      client_id: CLIENT,
+    });
+  });
+
+  it("shows GitHub's code while the sign-in waits, and cancels GitHub's sign-in", async () => {
+    let finish: (value: SettingsOverview) => void = () => undefined;
+    await start(() => overview([]), {
+      settings_sign_in_github: () =>
+        new Promise<SettingsOverview>((resolve) => {
+          finish = resolve;
+        }),
+      settings_github_sign_in_code: () => ({
+        code: "WDJB-MJHT",
+        address: "https://github.com/login/device",
+      }),
+      settings_cancel_github_sign_in: () => null,
+    });
+    typeInto(field("OAuth app client ID"), CLIENT);
+    exactButton(cardOf("Sign in with GitHub"), "Sign in with GitHub").click();
+    await settle();
+    const code = field("GitHub sign-in code");
+    expect(code.value).toBe("WDJB-MJHT");
+    expect(code.readOnly).toBe(true);
+    const bar = code.closest<HTMLElement>(".sign-in-wait");
+    if (bar === null) {
+      throw new Error("No sign-in bar");
+    }
+    expect(bar.textContent).toContain("https://github.com/login/device");
+    expect(bar.querySelector("a")).toBeNull();
+    buttonByText(bar, "Cancel sign-in").click();
+    await settle();
+    expect(ipc.callsTo("settings_cancel_github_sign_in")).toHaveLength(1);
+    expect(ipc.callsTo("settings_cancel_chatgpt_sign_in")).toHaveLength(0);
+    finish(overview([]));
+    await settle();
+    // The code goes with the bar and is not kept.
+    expect(code.value).toBe("");
+    expect(bar.hidden).toBe(true);
+  });
+
+  it("the mock signs a GitHub host in and refuses another kind's name", async () => {
+    setInvoker(createMockBackend().invoke);
+    root = mountRoot();
+    app = startSettings(root);
+    await settle();
+    goToHosts();
+    typeInto(field("Review host name for the GitHub sign-in"), "gh");
+    typeInto(field("OAuth app client ID"), CLIENT);
+    exactButton(cardOf("Sign in with GitHub"), "Sign in with GitHub").click();
+    await settle();
+    expect(cardOf("gh").textContent).toContain("@octo-cat");
+    typeInto(field("OAuth app client ID"), "bad id!");
+    exactButton(cardOf("Sign in with GitHub"), "Sign in with GitHub").click();
+    await settle();
+    expect(root.textContent).toContain("a GitHub client ID is 1 to 64");
   });
 });

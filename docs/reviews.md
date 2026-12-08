@@ -111,6 +111,81 @@ A token that can read but not post still reviews; **Post** then fails with
 - A token that cannot be read stops the operation. There is no fallback to
   another token or to no token, and a host without a token cannot be used.
 
+### GitHub sign-in
+
+A `github` host's token can come from **Sign in with GitHub** instead of a
+pasted token
+([ADR-0148](adr/0148-sign-a-github-review-host-in-through-the-oauth-device-flow.md)).
+
+- The operator registers an OAuth app on GitHub once, with **Enable Device
+  Flow** ticked, and gives OMGCode its client ID, which is public. No client
+  secret is asked for or stored. The steps are on the `settings` card.
+- The sign-in uses GitHub's device flow and asks for the `repo` scope: read
+  access to every repository the account can reach, private ones included,
+  and write access wherever the account itself may write, in repositories of
+  organizations that allow the app as well. A native confirmation, or the
+  CLI's own command, says so first.
+- Requests go only to `https://github.com/login/device/code`,
+  `https://github.com/login/oauth/access_token`, and
+  `https://api.github.com/user`. A device code that names any other
+  verification address is refused, and only
+  `https://github.com/login/device` is opened in the browser. The poll
+  interval is 5 to 60 seconds and a code lives at most 30 minutes.
+- No settings lock is held while the operator is on GitHub. The tokens are
+  recorded with the revision the operator started from, so a settings change
+  made meanwhile is refused as stale and nothing is recorded; GitHub has
+  issued the token by then, so the error names the revoke page below.
+- A name no host has adds a `github` host. A `github` host's pasted token or
+  earlier sign-in is replaced, and its items deleted. Pasting a token with
+  **Set token…** or `review-host set-token` ends the sign-in. Another kind
+  is refused.
+- The record names the client ID, the account identifier and login, and the
+  granted scopes. Expiring tokens are kept in two rotating slots under a
+  per-binding lock, as the ChatGPT sign-in keeps its own. A review start
+  tries to refresh the addressed host's token, and a chat turn with tools the
+  tokens of hosts its workspace can load, when less than an hour is left,
+  with the settings store released; no other host is contacted. A host bound
+  to a `gh` profile counts only while the workspace's `execute`, `read`,
+  `write`, and `task_network` preferences let it run `gh`. A refresh that
+  GitHub refuses with `incorrect_client_credentials` or
+  `device_flow_disabled`, which refuse the client before any token is
+  looked at, leaves the old token usable and stops nothing. A
+  `bad_refresh_token` or `invalid_grant` answer, or a refresh token past
+  its recorded expiry, ends the sign-in. Any other outcome, such as no
+  answer while GitHub is unreachable, a failed status with no OAuth answer,
+  which a proxy may send after GitHub handled the request, `access_denied`,
+  `expired_token`, an OAuth error code OMGCode does not name, or a success
+  answer that cannot be used, may have ended the old token there, so the
+  token is
+  refused as `github_refresh_unfinished` until a later refresh stores a new
+  pair; the next review or tool turn sends one. Until then a refusal of that
+  retry, of any kind, keeps the old token refused. A cancel before the
+  request is sent leaves no marker. A token without an expiry has no refresh
+  token, so such a marker on it is reported as `signin_required`. A token
+  with less than a minute left is
+  refused as `github_token_expired`, and an ended sign-in, or one whose
+  refresh token is past its recorded expiry (even while a refresh marker
+  remains), as `signin_required`; both say to sign in again. A refresh also ends the old
+  access token on GitHub, so an operation that loaded it earlier may be
+  refused there and has to be run again. A refresh answer that names scopes
+  without `repo` is not stored, and the sign-in ends.
+- A token granted without the `repo` scope is not recorded
+  (`github_scope_missing`). A cancel or failure after GitHub issued the token
+  and before recording starts leaves it unrecorded, and the error names the
+  revoke page below; once recording has started, a cancel is too late. A
+  token poll whose answer was lost, cut short, a failed status, or not the
+  documented shape may have carried a token, so it fails as
+  `github_token_uncertain` and names the revoke page too; only an OAuth
+  error answer, or an expiry or cancel between polls, shows none was issued.
+  A binding write that may not be recorded names the new item, which
+  `review-host list` shows if it was.
+- OMGCode cannot revoke a token on GitHub, because that needs the app's
+  client secret. Removing or replacing a host deletes its tokens here only;
+  the operator ends the app's access at
+  `https://github.com/settings/connections/applications/<client ID>`, which
+  the confirmation, the CLI output, and the host card name.
+- No real GitHub sign-in, refresh, or account read has been run.
+
 ### Registration
 
 - **Trusted CLI.** `omgcode review-host add <name> --kind <kind>
@@ -129,6 +204,10 @@ A token that can read but not post still reviews; **Post** then fails with
   the old item, as for a provider's key. It closes no review: a review reads
   the new token at its next call. The desktop's **Set token…** also asks the
   review starts in flight to stop; the CLI cannot see them.
+  `review-host sign-in-github <name> --client-id <id> --revision <n>` signs a
+  `github` host in ([GitHub sign-in](#github-sign-in)): it prints the code and
+  `https://github.com/login/device` to standard error, opens the browser, and
+  cancels on Ctrl-C.
 - **`settings` window.** **Reviews → Review hosts** has **Add host…**. Rust
   shows a native confirmation that names the kind, the REST origin, and that
   the token will be sent there and PR files downloaded from there. **Remove…**
@@ -137,7 +216,10 @@ A token that can read but not post still reviews; **Post** then fails with
   confirmation, because the token goes only to the origin the host already
   records. The window checks a token's shape before any dialog (not empty, not
   over 16 KiB, no control character), and core then accepts only 1 to 4,096
-  bytes of visible ASCII without a space.
+  bytes of visible ASCII without a space. The **Sign in with GitHub** card
+  above the hosts, hidden while **Add host…** is open, takes a host name and a
+  client ID; a signed-in host's card shows its login, scopes, client ID, the
+  revoke page as text, and **Sign in again**.
 - **Identity.** Each host record gets an immutable identifier when it is
   added. A review binds that identifier, not the name (see
   [the review's binding](#binding-a-review-to-its-host)). A name is 1 to 32

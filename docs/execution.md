@@ -894,7 +894,10 @@ it advances the settings revision, so pending command approvals of the
 workspace go stale, and it ends when the workspace is unregistered, the
 profile is unassigned or removed, or the host is removed. A GitHub Enterprise
 host is refused, because `gh` sends `GH_ENTERPRISE_TOKEN` to any host a
-command names.
+command names. A host signed in with GitHub (ADR-0148) gives `gh` its current
+access token, refreshed before a tool-enabled chat turn in the bound
+workspace when it had less than an hour left; a token that has expired or a sign-in that ended refuses the command
+before it starts.
 
 A model command gets the token only when its `program` is `gh` by its bare
 name (also `gh.exe` on Windows) and the workspace binds the named profile.

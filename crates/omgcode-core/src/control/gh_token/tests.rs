@@ -87,6 +87,7 @@ impl Scene {
                         organization: None,
                     },
                     binding: binding(),
+                    sign_in: None,
                 },
                 revision,
             )
@@ -423,4 +424,54 @@ fn replay_refuses_an_invalid_binding() {
         );
     }
     assert!(scene.store.gh_token_bindings().is_empty());
+}
+
+/// A turn refreshes a bound host's sign-in only while the workspace can run
+/// `gh`, so a workspace with `execute` or `task_network` disabled does not
+/// contact GitHub for it (ADR-0148).
+#[test]
+fn a_bound_host_is_refreshed_only_while_the_workspace_can_run_gh() {
+    use crate::control::review_host::workspace_can_load;
+    use crate::policy::Access;
+
+    let mut scene = scene();
+    let app = scene.register("app");
+    scene.assigned_profile(app, "gh");
+    scene.host("work", ReviewHostKind::GitHub, None);
+    scene.bind(app, "gh", "work").expect("bind");
+    let mut permissions = scene.store.workspace(app).expect("workspace").permissions();
+    permissions.execute = Access::Allow;
+    permissions.read = Access::Allow;
+    permissions.write = Access::Allow;
+    permissions.task_network = Access::Prompt;
+    let revision = scene.store.revision();
+    scene
+        .store
+        .set_permissions(app, permissions, revision)
+        .expect("enable");
+    let loads = |scene: &Scene| {
+        let host = scene.store.review_host("work").expect("host");
+        workspace_can_load(&scene.store, app, host)
+    };
+    assert!(loads(&scene));
+
+    for disable in [
+        |permissions: &mut crate::policy::PermissionSet| permissions.execute = Access::Deny,
+        |permissions: &mut crate::policy::PermissionSet| permissions.task_network = Access::Deny,
+    ] {
+        let mut narrowed = permissions;
+        disable(&mut narrowed);
+        let revision = scene.store.revision();
+        scene
+            .store
+            .set_permissions(app, narrowed, revision)
+            .expect("narrow");
+        assert!(!loads(&scene));
+        let revision = scene.store.revision();
+        scene
+            .store
+            .set_permissions(app, permissions, revision)
+            .expect("restore");
+        assert!(loads(&scene));
+    }
 }

@@ -12,6 +12,7 @@ use std::fmt;
 use omgcode_core::control::{
     ControlError, CredentialError, CredentialId, ProviderCredentialError, ReviewHostCredentialError,
 };
+use omgcode_core::provider::github_device::GitHubSignInError;
 use omgcode_core::session::SessionError;
 use omgcode_core::session_index::IndexError;
 use omgcode_core::turn::ReviewError;
@@ -389,6 +390,66 @@ impl DesktopError {
         )
     }
 
+    /// A GitHub sign-in was recorded, but the settings could not be read
+    /// again for the window (ADR-0148).
+    pub(crate) fn github_signed_in_unread() -> Self {
+        Self::new(
+            "signed_in_unread",
+            "The review host is signed in with GitHub, but OMGCode could not read its settings again. Close and reopen this window.",
+        )
+    }
+
+    /// A GitHub sign-in that GitHub, the operator, or the browser ended
+    /// (ADR-0148). A cancel keeps the shared `cancelled` code; every other
+    /// failure is a `credential` error naming the sign-in's stable code.
+    pub(crate) fn from_github_sign_in(error: GitHubSignInError) -> Self {
+        match error {
+            GitHubSignInError::Cancelled => Self::cancelled(),
+            other => Self::new("credential", format!("{}: {other}", other.code())),
+        }
+    }
+
+    /// A sign-in that ended after GitHub issued its token and before it was
+    /// recorded (ADR-0148). A cancel keeps its `cancelled` text but not the
+    /// shared code, which the window shows as "No change was made." and
+    /// would hide the token GitHub issued.
+    pub(crate) fn github_token_unrecorded(error: GitHubSignInError, revoke_page: &str) -> Self {
+        let mut mapped = Self::new("credential", format!("{}: {error}", error.code()));
+        mapped.message = format!(
+            "{} {}; end the app's access at {revoke_page}.",
+            mapped.message,
+            crate::github_sign_in::unrecorded_token_text(error)
+        );
+        mapped
+    }
+
+    /// Add that GitHub issued a token the sign-in did not record, and where
+    /// the operator ends it (ADR-0148). The code is kept.
+    pub(crate) fn with_unrecorded_github_token(mut self, revoke_page: &str) -> Self {
+        self.message = format!(
+            "{} GitHub issued a token that was not recorded; end the app's access at {revoke_page}.",
+            self.message
+        );
+        self
+    }
+
+    /// Add, for a sign-in whose binding of `credential_id` is uncertain, what
+    /// to do if replay shows it was not recorded (ADR-0148). The token may be
+    /// the host's usable one, so it is not called unrecorded. A host signed
+    /// in before still shows its earlier sign-in either way, so the check
+    /// names the new item. The code is kept.
+    pub(crate) fn with_uncertain_github_token(
+        mut self,
+        credential_id: &CredentialId,
+        revoke_page: &str,
+    ) -> Self {
+        self.message = format!(
+            "{} If `omgcode review-host list` does not show item {credential_id} for the host, GitHub issued a token that was not recorded; end the app's access at {revoke_page}.",
+            self.message
+        );
+        self
+    }
+
     /// A ChatGPT sign-out was recorded, but the settings could not be read
     /// again for the window. `revoked` says whether OpenAI confirmed it.
     pub(crate) fn signed_out_unread(revoked: bool) -> Self {
@@ -488,40 +549,49 @@ impl DesktopError {
         )
     }
 
-    /// The new token is bound, but the one it replaced was not deleted. The
-    /// host now names the new token, so only this identifier finds the old one.
-    pub(crate) fn replaced_token_orphaned(old: &CredentialId) -> Self {
+    /// The new token is bound, but items of the one it replaced were not
+    /// deleted: its bound item, a GitHub sign-in's second slot (ADR-0148), or
+    /// both. The host now names the new token, so only these identifiers find
+    /// the old items.
+    pub(crate) fn replaced_token_orphaned(old: &[&CredentialId]) -> Self {
         Self::new(
             "credential_orphaned",
             format!(
-                "The new token is set, but the token it replaced, {old}, could not be deleted and may remain in the operating system's credential store with no review host naming it. Delete it there."
+                "The new token is set, but the replaced token's stored {} could not be deleted and may remain in the operating system's credential store with no review host naming them. Delete them there.",
+                orphan_list(old)
             ),
         )
     }
 
-    /// The review host is removed, but its stored token was not deleted. No
-    /// record names the item any more, so nothing sends it, and its opaque
-    /// identifier is reported.
-    pub(crate) fn removed_token_orphaned(credential_id: &CredentialId) -> Self {
+    /// The review host is removed, but items of its stored token were not
+    /// deleted. No record names them any more, so nothing sends them, and
+    /// their opaque identifiers are reported.
+    pub(crate) fn removed_token_orphaned(items: &[&CredentialId]) -> Self {
         Self::new(
             "credential_orphaned",
             format!(
-                "The review host was removed, but its stored token {credential_id} could not be deleted and may remain in the operating system's credential store with no review host naming it. Nothing sends it. Delete it there."
+                "The review host was removed, but its {}",
+                orphaned_text(items)
             ),
         )
     }
 
     /// The review host is removed and its reviews are closed, but the folders
     /// of `left` of them were not deleted. The reviews stay in the sidebar,
-    /// closed, and removing each one runs the deletion again.
-    pub(crate) fn review_folders_left(left: usize) -> Self {
-        Self::new(
-            crate::review_close::REMOVAL_INCOMPLETE,
-            format!(
-                "The review host was removed and its reviews were closed, but {left} review {} could not be deleted. Remove each closed review from the Reviews section to try again.",
-                if left == 1 { "folder" } else { "folders" },
-            ),
-        )
+    /// closed, and removing each one runs the deletion again. The code is
+    /// `review_removal_incomplete` whenever a folder stayed; items of the
+    /// host's token that were not deleted are named in the same message, so
+    /// neither cleanup hides the other.
+    pub(crate) fn review_folders_left(left: usize, orphans: &[&CredentialId]) -> Self {
+        let mut message = format!(
+            "The review host was removed and its reviews were closed, but {}",
+            folders_left_text(left)
+        );
+        if !orphans.is_empty() {
+            message.push_str(" Its ");
+            message.push_str(&orphaned_text(orphans));
+        }
+        Self::new(crate::review_close::REMOVAL_INCOMPLETE, message)
     }
 
     /// A new stored item that no profile names could not be deleted. Its
@@ -788,6 +858,32 @@ impl fmt::Display for DesktopError {
 
 impl std::error::Error for DesktopError {}
 
+/// "item a" or "items a, b", for an orphaned-token message.
+/// Which items of a removed host's token stayed, and what to do with them.
+/// It follows "its" in the message.
+fn orphaned_text(items: &[&CredentialId]) -> String {
+    format!(
+        "stored {} could not be deleted and may remain in the operating system's credential store with no review host naming them. Nothing sends them. Delete them there.",
+        orphan_list(items)
+    )
+}
+
+/// How many closed reviews' folders stayed, and how to retry them.
+fn folders_left_text(left: usize) -> String {
+    format!(
+        "{left} review {} could not be deleted. Remove each closed review from the Reviews section to try again.",
+        if left == 1 { "folder" } else { "folders" },
+    )
+}
+
+fn orphan_list(items: &[&CredentialId]) -> String {
+    let names: Vec<String> = items.iter().map(ToString::to_string).collect();
+    match names.as_slice() {
+        [one] => format!("item {one}"),
+        _ => format!("items {}", names.join(", ")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io;
@@ -894,6 +990,57 @@ mod tests {
             assert!(shown.message().contains(KEPT), "{}", shown.message());
             assert!(!shown.message().contains("NATIVE-DETAIL"));
         }
+    }
+
+    /// A removal that left both token items and review folders reports both,
+    /// so neither cleanup hides the other.
+    #[test]
+    fn a_removal_names_orphaned_items_and_review_folders_left() {
+        // A folder left is reported as an incomplete removal, the code the
+        // review contract requires, and the message names the items too.
+        let both = DesktopError::review_folders_left(2, &[&id(KEPT), &id(REPLACED)]);
+        assert_eq!(both.code(), crate::review_close::REMOVAL_INCOMPLETE);
+        assert!(both.message().contains(KEPT), "{}", both.message());
+        assert!(both.message().contains(REPLACED), "{}", both.message());
+        assert!(
+            both.message()
+                .contains("2 review folders could not be deleted"),
+            "{}",
+            both.message()
+        );
+        assert!(both.message().contains("Remove each closed review"));
+        let items_only = DesktopError::removed_token_orphaned(&[&id(KEPT)]);
+        assert_eq!(items_only.code(), "credential_orphaned");
+        assert!(items_only.message().contains(KEPT));
+        assert!(
+            !items_only.message().contains("folder"),
+            "{}",
+            items_only.message()
+        );
+        let folders_only = DesktopError::review_folders_left(1, &[]);
+        assert_eq!(folders_only.code(), crate::review_close::REMOVAL_INCOMPLETE);
+        assert!(
+            !folders_only.message().contains("credential store"),
+            "{}",
+            folders_only.message()
+        );
+        assert!(
+            folders_only
+                .message()
+                .contains("1 review folder could not be deleted"),
+            "{}",
+            folders_only.message()
+        );
+    }
+
+    /// An uncertain GitHub binding names the new item to look for, since a
+    /// host signed in before shows its earlier sign-in either way.
+    #[test]
+    fn an_uncertain_github_binding_names_the_new_item() {
+        let shown = DesktopError::new("credential", "uncertain".to_owned())
+            .with_uncertain_github_token(&id(KEPT), "https://example.test/revoke");
+        assert!(shown.message().contains(KEPT), "{}", shown.message());
+        assert!(shown.message().contains("https://example.test/revoke"));
     }
 
     /// A recorded sign-in or sign-out whose settings could not be read again

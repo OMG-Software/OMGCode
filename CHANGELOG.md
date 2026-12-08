@@ -418,6 +418,58 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.96.0 adds **Sign in with GitHub** for a `github` review host
+  (ADR-0148), so a GitHub token no longer has to be created and pasted by
+  hand. The Review hosts page of the `settings` window has a card that takes
+  a host name and the client ID of an OAuth app the operator registers once
+  with **Enable Device Flow** ticked (its steps are on the card); the trusted
+  CLI has `omgcode review-host sign-in-github <name> --client-id <id>
+  --revision <n>`. After a native confirmation that names GitHub, the `repo`
+  scope (read and write access to every repository the account can reach,
+  private ones included), what then acts with the token, and the page that
+  ends the app's access, Rust asks GitHub for a code, opens
+  `https://github.com/login/device`, and waits while the window shows the
+  code with **Copy code** and **Cancel sign-in**. The token is stored in
+  protected storage as the host's token, so reviews and a `gh` bound to the
+  host (ADR-0147) use it at once. A name no host has adds a `github` host; a
+  pasted token or an earlier sign-in is replaced and deleted, and pasting a
+  token later ends the sign-in. Expiring tokens are kept in two rotating
+  slots and refreshed when less than an hour is left, never while the
+  settings lock is held: a review start refreshes only the addressed host,
+  and a tool-enabled chat turn only the hosts its workspace can load, a
+  `gh` binding's host only while the workspace can run `gh`. A token
+  without the `repo` scope is not recorded (`github_scope_missing`), and a
+  cancel or failure after GitHub issued the token names the revoke page, as
+  does a token poll whose answer was lost or unusable
+  (`github_token_uncertain`). A
+  sign-in whose lock or signed-out marker fails keeps its slots and reports
+  them, and a refresh whose new tokens cannot be stored ends the sign-in. A
+  refresh writes a durable marker before its request. When the refresh's
+  outcome is uncertain (no answer, a status with no OAuth answer, an OAuth
+  error OMGCode does not name, or a refused retry of such a refresh) the
+  token is refused as `github_refresh_unfinished` until a later refresh
+  stores a new pair. A `bad_refresh_token` or `invalid_grant` answer, or a
+  refresh token past its recorded expiry, ends the sign-in instead, and the
+  token is refused as `signin_required` until the host signs in again. A
+  load refuses a token whose refresh token is past its recorded expiry the
+  same way, even if no refresh recorded the end and even while a refresh
+  marker remains. A
+  refresh answer that names scopes without `repo` is not stored. A cancel
+  after GitHub issued the token is shown with the revoke page in the
+  `settings` window rather than as "No change was made." A
+  browser that does not open leaves the code on the window to enter by hand.
+  The desktop now names every orphaned slot when a review host's token is
+  replaced or removed, as the CLI does, with any review folders a removal
+  left. Host
+  cards show the login, scopes, client ID, the revoke page as text, and
+  **Sign in again**. No token, device code, or client secret is journaled,
+  shown, or logged; OMGCode uses no client secret, so it cannot revoke a
+  token on GitHub. Three `settings` commands were added (98 in all). No real
+  GitHub sign-in, refresh, or account read was run: the flow was tested
+  against a loopback server, a fake flow, and a fake backend.
+  `review-host set-token` and `remove` also report a sign-in's second slot
+  that could not be deleted as `slot_warning`.
+
 - Version 0.95.0 lets a workspace give its `gh` profile a GitHub review host's
   token (ADR-0147). `omgcode workspace gh-token-bind <workspace> <profile>
   <host>`, `gh-token-unbind`, and `gh-token-list`, or the **GitHub token**

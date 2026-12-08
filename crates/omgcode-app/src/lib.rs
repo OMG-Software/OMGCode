@@ -22,6 +22,7 @@ mod context;
 mod credential_source;
 pub mod desktop;
 mod error;
+mod github_sign_in;
 mod model_client;
 mod paths;
 mod review_close;
@@ -46,6 +47,10 @@ pub use credential_source::{
     resolve_local_endpoint, resolve_profile_connection,
 };
 pub use error::{AppError, ErrorKind};
+pub use github_sign_in::{
+    GitHubDeviceFlow, GitHubDotCom, GitHubSignInFailure, GitHubSignedIn, open_verification_page,
+    plan_github_sign_in, revoke_page, sign_in_with_github, unrecorded_token_text,
+};
 pub use model_client::ModelClient;
 pub use paths::data_root;
 pub use review_close::{

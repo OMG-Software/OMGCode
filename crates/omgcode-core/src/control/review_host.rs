@@ -22,6 +22,17 @@
 //! only inside a [`LoadedReviewHost`], whose single use is to build the client
 //! that sends it to the host's REST origin. A review binds the host's
 //! identifier and REST origin, never its name.
+//!
+//! A `github` host can hold a GitHub sign-in instead of a pasted token
+//! (ADR-0148). Its binding then carries a [`GitHubSignIn`]: the OAuth app's
+//! client ID and the account, never a token. The bound item and a companion
+//! hold the token record in two slots that a refresh rotates without a journal
+//! event (`provider::github_device::record`). A load reads the current slot
+//! under the sign-in's session lock and never refreshes: a refresh is a
+//! network request, which never runs under this journal's lock. Replacing or
+//! removing a signed-in binding ends its slots once the change is recorded.
+
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -30,9 +41,12 @@ use uuid::Uuid;
 use super::credential::{
     CredentialBackend, CredentialBinding, CredentialError, CredentialId, CredentialStore,
     OrphanedCredential, ProviderCredentialError, Secret, Zeroizing, binding_write_uncertain,
-    delete_unbound_credential, store_failure,
+    delete_github_slots, delete_unbound_credential, store_failure,
 };
 use super::{Action, ControlError, ControlSnapshot, ControlStore, valid_uuid};
+use crate::provider::github_device::{
+    self, GitHubSignInError, SignInSlots, valid_client_id, valid_login, valid_scope,
+};
 use crate::review_host::{
     EndpointRefusal, ReviewHostClient, ReviewHostEndpoint, ReviewHostError, ReviewHostKind,
     TokenRefusal, valid_review_host_name, validate_review_token,
@@ -71,6 +85,91 @@ impl ReviewHostRecord {
     }
 }
 
+/// The journal shape of a GitHub sign-in that a `github` host's binding holds
+/// (ADR-0148). It names who issued and who approved the token, never the
+/// token itself. Configuration, never authority.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubSignIn {
+    /// The OAuth app's client ID, which a refresh sends. Not a secret.
+    client_id: String,
+    /// GitHub's numeric identifier of the account that approved the sign-in.
+    account_id: u64,
+    /// That account's login at the time of the sign-in, for display.
+    login: String,
+    /// The scopes GitHub reported as granted.
+    scopes: Vec<String>,
+}
+
+/// The most scopes a recorded sign-in names.
+const MAX_SIGN_IN_SCOPES: usize = 32;
+
+impl GitHubSignIn {
+    /// A sign-in record, checked as replay checks it.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::ReviewHostRefused`] for a client ID, login, or scope
+    /// list that is not the documented shape, or an account identifier of 0.
+    pub fn new(
+        client_id: &str,
+        account_id: u64,
+        login: &str,
+        scopes: &[String],
+    ) -> Result<Self, ControlError> {
+        let sign_in = Self {
+            client_id: client_id.to_owned(),
+            account_id,
+            login: login.to_owned(),
+            scopes: scopes.to_vec(),
+        };
+        if sign_in.valid() {
+            Ok(sign_in)
+        } else {
+            Err(refused(
+                "the GitHub sign-in's client ID, account, or scopes are not valid",
+            ))
+        }
+    }
+
+    fn valid(&self) -> bool {
+        valid_client_id(&self.client_id)
+            && self.account_id > 0
+            && valid_login(&self.login)
+            && self.scopes.len() <= MAX_SIGN_IN_SCOPES
+            && self.scopes.iter().all(|scope| valid_scope(scope))
+    }
+
+    /// The OAuth app's client ID.
+    pub fn client_id(&self) -> &str {
+        &self.client_id
+    }
+
+    /// The account's numeric identifier.
+    pub const fn account_id(&self) -> u64 {
+        self.account_id
+    }
+
+    /// The account's login at the time of the sign-in.
+    pub fn login(&self) -> &str {
+        &self.login
+    }
+
+    /// The granted scopes.
+    pub fn scopes(&self) -> &[String] {
+        &self.scopes
+    }
+
+    /// The slots a binding with this sign-in names.
+    pub(crate) const fn slots<'a>(&'a self, binding: &'a CredentialBinding) -> SignInSlots<'a> {
+        SignInSlots {
+            binding_id: binding.id(),
+            client_id: self.client_id.as_str(),
+            account_id: self.account_id,
+        }
+    }
+}
+
 /// One recorded review host, with the token binding it holds. Configuration,
 /// never authority.
 #[derive(Clone, Debug, Serialize)]
@@ -80,6 +179,9 @@ pub struct ReviewHostStatus {
     /// The origin a token is sent to, derived from the endpoint.
     rest_origin: String,
     binding: CredentialBinding,
+    /// The GitHub sign-in the binding holds, if it is not a pasted token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sign_in: Option<GitHubSignIn>,
     #[serde(skip)]
     endpoint: ReviewHostEndpoint,
 }
@@ -113,6 +215,11 @@ impl ReviewHostStatus {
     /// The token's opaque identifier and backend.
     pub const fn binding(&self) -> &CredentialBinding {
         &self.binding
+    }
+
+    /// The GitHub sign-in the binding holds, or `None` for a pasted token.
+    pub const fn sign_in(&self) -> Option<&GitHubSignIn> {
+        self.sign_in.as_ref()
     }
 }
 
@@ -151,6 +258,54 @@ pub struct ReviewHostTokenSet {
     pub replaced: CredentialId,
     /// The replaced token, when its native item could not be deleted.
     pub orphan: Option<OrphanedCredential>,
+    /// The companion slot of a replaced GitHub sign-in, when it could not be
+    /// deleted (ADR-0148).
+    pub slot_orphan: Option<OrphanedCredential>,
+}
+
+/// Delete the native items of a binding that is no longer recorded: one item
+/// for a pasted token, and both slots of a GitHub sign-in, after its session
+/// is ended under its lock so no refresh writes a slot again. Returns the
+/// bound item and the companion slot that could not be deleted, in that
+/// order.
+fn retire_binding(
+    storage_root: Option<&Path>,
+    credentials: &CredentialStore,
+    binding: &CredentialBinding,
+    sign_in: Option<&GitHubSignIn>,
+) -> (Option<OrphanedCredential>, Option<OrphanedCredential>) {
+    if sign_in.is_none() {
+        return (delete_unbound_credential(credentials, binding), None);
+    }
+    // Held until both slots are deleted. Without the lock and a written
+    // signed-out marker a refresh that is waiting could write a new token
+    // after the deletion, so both slots are kept and reported instead: no
+    // record names them, so nothing loads them, and their identifiers cover
+    // every slot such a refresh could write.
+    let Some(_session) =
+        storage_root.and_then(|root| github_device::end_session(root, binding.id()).ok())
+    else {
+        let kept = |id: CredentialId| OrphanedCredential {
+            id,
+            error: CredentialError::Io(std::io::Error::other(
+                "the sign-in could not be ended under its session lock, so its token slot was kept",
+            )),
+        };
+        return (
+            Some(kept(binding.id().clone())),
+            Some(kept(github_device::record::companion_id(binding.id()))),
+        );
+    };
+    let mut bound = None;
+    let mut companion = None;
+    for orphan in delete_github_slots(credentials, binding) {
+        if orphan.id == *binding.id() {
+            bound = Some(orphan);
+        } else {
+            companion = Some(orphan);
+        }
+    }
+    (bound, companion)
 }
 
 /// A host whose removal is recorded and whose token item still exists.
@@ -167,6 +322,10 @@ pub struct ReviewHostUnbinding {
     host_id: Uuid,
     name: String,
     binding: CredentialBinding,
+    sign_in: Option<GitHubSignIn>,
+    /// The data directory, for a sign-in's session lock. `None` when it could
+    /// not be resolved; the slots are then deleted without the lock.
+    storage_root: Option<PathBuf>,
     closed_reviews: Vec<Uuid>,
 }
 
@@ -192,16 +351,23 @@ impl ReviewHostUnbinding {
         &self.closed_reviews
     }
 
-    /// Delete the token's native item. An item that cannot be deleted is
-    /// returned as an orphan, never as an error that hides the removal.
+    /// Delete the token's native item, or both slots of a GitHub sign-in. An
+    /// item that cannot be deleted is returned as an orphan, never as an error
+    /// that hides the removal.
     pub fn finish(self, credentials: &CredentialStore) -> ReviewHostRemoval {
-        let orphan = delete_unbound_credential(credentials, &self.binding);
+        let (orphan, slot_orphan) = retire_binding(
+            self.storage_root.as_deref(),
+            credentials,
+            &self.binding,
+            self.sign_in.as_ref(),
+        );
         ReviewHostRemoval {
             host_id: self.host_id,
             name: self.name,
             removed: self.binding.id().clone(),
             closed_reviews: self.closed_reviews,
             orphan,
+            slot_orphan,
         }
     }
 }
@@ -220,6 +386,8 @@ pub struct ReviewHostRemoval {
     pub closed_reviews: Vec<Uuid>,
     /// The token, when its native item could not be deleted.
     pub orphan: Option<OrphanedCredential>,
+    /// The companion slot of a GitHub sign-in, when it could not be deleted.
+    pub slot_orphan: Option<OrphanedCredential>,
 }
 
 /// A review host command failure. Journal and native-store categories stay
@@ -366,14 +534,21 @@ pub enum ReviewHostUseError {
         #[source]
         error: CredentialError,
     },
+    /// A GitHub sign-in's token cannot be used: the sign-in ended, its token
+    /// expired before a refresh, or its slots cannot be read (ADR-0148).
+    #[error(transparent)]
+    SignIn(GitHubSignInError),
 }
 
 impl ReviewHostUseError {
     /// The stable code: `review_host_changed` when the record is gone or
-    /// moved, and `review_host_unavailable` when the token cannot be used.
+    /// moved, `review_host_unavailable` when the token cannot be used, and
+    /// the sign-in's own code (`signin_required`, `github_token_expired`, or
+    /// `token_store_unavailable`) for a GitHub sign-in.
     pub const fn code(&self) -> &'static str {
         match self {
             Self::Changed => "review_host_changed",
+            Self::SignIn(error) => error.code(),
             Self::Settings(_) | Self::OtherBackend { .. } | Self::Store { .. } => {
                 "review_host_unavailable"
             }
@@ -565,8 +740,60 @@ impl ControlStore {
         self.check_revision(expected_revision)?;
         let (record, _) = self.prepare_review_host(host)?;
         validate_review_token(token).map_err(token_refused)?;
+        self.store_and_add(credentials, record, token, None)
+    }
+
+    /// Check that `name` can hold a GitHub sign-in, without recording
+    /// anything: an existing `github` host, or a name a new `github` host may
+    /// take. Returns whether the host exists. A caller runs it before the
+    /// device flow, so the operator never approves a sign-in that would then
+    /// be refused.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::ReviewHostRefused`] for a host of another kind, or the
+    /// refusals of [`Self::plan_review_host`] for a new one.
+    pub fn plan_github_sign_in(&self, name: &str) -> Result<bool, ControlError> {
+        self.ensure_healthy()?;
+        match self.review_host(name) {
+            Some(status) if status.kind() == ReviewHostKind::GitHub => Ok(true),
+            Some(_) => Err(refused(
+                "only a GitHub (github.com) review host can sign in with GitHub",
+            )),
+            None => self.prepare_review_host(&github_host(name)).map(|_| false),
+        }
+    }
+
+    /// Record a new `github` host named `name` whose binding holds a GitHub
+    /// sign-in (ADR-0148). `first_record` is the sign-in's first token record,
+    /// stored as the bound slot. The order and recovery rules are those of
+    /// [`Self::add_review_host`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::add_review_host`].
+    pub fn add_signed_in_review_host(
+        &mut self,
+        credentials: &CredentialStore,
+        name: &str,
+        first_record: &Secret,
+        sign_in: GitHubSignIn,
+        expected_revision: u64,
+    ) -> Result<ReviewHostAdded, ReviewHostCredentialError> {
+        self.check_revision(expected_revision)?;
+        let (record, _) = self.prepare_review_host(&github_host(name))?;
+        self.store_and_add(credentials, record, first_record, Some(sign_in))
+    }
+
+    fn store_and_add(
+        &mut self,
+        credentials: &CredentialStore,
+        record: ReviewHostRecord,
+        item: &Secret,
+        sign_in: Option<GitHubSignIn>,
+    ) -> Result<ReviewHostAdded, ReviewHostCredentialError> {
         let id = CredentialId::parse(&Uuid::new_v4().simple().to_string())?;
-        if let Err(error) = credentials.store(&id, token) {
+        if let Err(error) = credentials.store(&id, item) {
             return Err(store_failure(credentials, id, error).into());
         }
         let binding = CredentialBinding::new(id.clone(), credentials.backend());
@@ -576,6 +803,7 @@ impl ControlStore {
                 Action::ReviewHostAdded {
                     host: record,
                     binding: binding.clone(),
+                    sign_in,
                 },
                 revision,
             )
@@ -602,13 +830,51 @@ impl ControlStore {
         expected_revision: u64,
     ) -> Result<ReviewHostTokenSet, ReviewHostCredentialError> {
         self.check_revision(expected_revision)?;
+        self.review_host(name)
+            .ok_or(ControlError::UnknownReviewHost)?;
+        validate_review_token(token).map_err(token_refused)?;
+        self.store_and_rebind(credentials, name, token, None)
+    }
+
+    /// Bind a GitHub sign-in to the recorded `github` host `name`, replacing
+    /// its pasted token or its earlier sign-in (ADR-0148). `first_record` is
+    /// the sign-in's first token record. The replaced binding's items are
+    /// deleted once the new one is recorded, and an earlier sign-in's session
+    /// is ended first, so no refresh writes its slots again.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::set_review_host_token`], and
+    /// [`ControlError::ReviewHostRefused`] for a host of another kind.
+    pub fn sign_in_review_host(
+        &mut self,
+        credentials: &CredentialStore,
+        name: &str,
+        first_record: &Secret,
+        sign_in: GitHubSignIn,
+        expected_revision: u64,
+    ) -> Result<ReviewHostTokenSet, ReviewHostCredentialError> {
+        self.check_revision(expected_revision)?;
+        if !self.plan_github_sign_in(name)? {
+            return Err(ControlError::UnknownReviewHost.into());
+        }
+        self.store_and_rebind(credentials, name, first_record, Some(sign_in))
+    }
+
+    fn store_and_rebind(
+        &mut self,
+        credentials: &CredentialStore,
+        name: &str,
+        item: &Secret,
+        sign_in: Option<GitHubSignIn>,
+    ) -> Result<ReviewHostTokenSet, ReviewHostCredentialError> {
         let status = self
             .review_host(name)
             .ok_or(ControlError::UnknownReviewHost)?;
-        let (host_id, replaced) = (status.id(), status.binding.clone());
-        validate_review_token(token).map_err(token_refused)?;
+        let (host_id, replaced, replaced_sign_in) =
+            (status.id(), status.binding.clone(), status.sign_in.clone());
         let id = CredentialId::parse(&Uuid::new_v4().simple().to_string())?;
-        if let Err(error) = credentials.store(&id, token) {
+        if let Err(error) = credentials.store(&id, item) {
             return Err(store_failure(credentials, id, error).into());
         }
         let binding = CredentialBinding::new(id.clone(), credentials.backend());
@@ -617,6 +883,7 @@ impl ControlStore {
                 Action::ReviewHostTokenBound {
                     host_id,
                     binding: binding.clone(),
+                    sign_in,
                 },
                 revision,
             )
@@ -629,12 +896,19 @@ impl ControlStore {
                 Some(replaced.id().clone()),
             ));
         }
-        let orphan = delete_unbound_credential(credentials, &replaced);
+        let storage_root = self.data_directory.live_path().ok();
+        let (orphan, slot_orphan) = retire_binding(
+            storage_root.as_deref(),
+            credentials,
+            &replaced,
+            replaced_sign_in.as_ref(),
+        );
         Ok(ReviewHostTokenSet {
             host_id,
             binding,
             replaced: replaced.id().clone(),
             orphan,
+            slot_orphan,
         })
     }
 
@@ -659,7 +933,8 @@ impl ControlStore {
         let status = self
             .review_host(name)
             .ok_or(ControlError::UnknownReviewHost)?;
-        let (host_id, binding) = (status.id(), status.binding.clone());
+        let (host_id, binding, sign_in) =
+            (status.id(), status.binding.clone(), status.sign_in.clone());
         let closed_reviews = self.reviews_bound_to_review_host(host_id);
         let revision = self.next_revision()?;
         let appended = self.append(
@@ -684,6 +959,8 @@ impl ControlStore {
             host_id,
             name: name.to_owned(),
             binding,
+            sign_in,
+            storage_root: self.data_directory.live_path().ok(),
             closed_reviews,
         })
     }
@@ -727,12 +1004,24 @@ impl ControlStore {
                 current: credentials.backend(),
             });
         }
-        let secret = credentials
-            .load(binding.id())
-            .map_err(|error| ReviewHostUseError::Store {
-                credential_id: binding.id().clone(),
-                error,
-            })?;
+        let secret = match &status.sign_in {
+            None => credentials
+                .load(binding.id())
+                .map_err(|error| ReviewHostUseError::Store {
+                    credential_id: binding.id().clone(),
+                    error,
+                })?,
+            // A sign-in's current slot, read under its session lock (taken
+            // after this journal's lock, never before it) with no request.
+            Some(sign_in) => {
+                let root = self
+                    .data_directory
+                    .live_path()
+                    .map_err(|_| ReviewHostUseError::SignIn(GitHubSignInError::TokenStore))?;
+                github_device::stored_access_token(&root, credentials, sign_in.slots(binding))
+                    .map_err(ReviewHostUseError::SignIn)?
+            }
+        };
         Ok(LoadedReviewHost {
             host_id,
             endpoint: status.endpoint.clone(),
@@ -757,6 +1046,140 @@ impl ControlStore {
         self.load_review_host(credentials, status.id(), &status.rest_origin)
             .map(drop)
     }
+}
+
+/// Refresh the GitHub sign-in of the review host `host_id`, if it has one
+/// and its token has less than an hour left (ADR-0148). A review start calls
+/// this for the host its address names, so the token it loads has at least
+/// that long to run. See [`refresh_github_sign_ins_for_workspace`].
+pub fn refresh_github_sign_in_of_host(
+    data_directory: &Path,
+    host_id: Uuid,
+    cancel: &crate::turn::CancelToken,
+) -> Vec<(String, GitHubSignInError)> {
+    refresh_github_sign_ins_at(
+        data_directory,
+        &github_device::DeviceEndpoints::github(),
+        &|_, status| status.id() == host_id,
+        cancel,
+    )
+}
+
+/// Refresh the GitHub sign-ins a turn in `workspace_id` can load: the hosts
+/// bound to the workspace's `gh` profiles (ADR-0147) while its preferences
+/// let it run `gh`, and, for a review workspace, its own host. Hosts the
+/// workspace cannot use are not contacted.
+///
+/// The settings store is opened only to list the sign-ins and is released
+/// before any request: each refresh runs under its own session lock alone. A
+/// sign-in whose replacement or removal has written its signed-out marker
+/// sends nothing. A refresh that listed the sign-in before a removal was
+/// recorded, and takes the lock before the removal writes the marker, can
+/// still send one refresh request and store the new pair; the removal then
+/// waits for the lock and deletes both slots, so nothing loads that pair,
+/// and a slot it cannot delete is reported. Failures are returned and stop
+/// nothing else; an operation that then loads an expired token is refused
+/// with `github_token_expired`.
+pub fn refresh_github_sign_ins_for_workspace(
+    data_directory: &Path,
+    workspace_id: crate::policy::WorkspaceId,
+    cancel: &crate::turn::CancelToken,
+) -> Vec<(String, GitHubSignInError)> {
+    refresh_github_sign_ins_at(
+        data_directory,
+        &github_device::DeviceEndpoints::github(),
+        &|store, status| workspace_can_load(store, workspace_id, status),
+        cancel,
+    )
+}
+
+/// Whether a turn in `workspace_id` can load `host`'s token: a review
+/// workspace's own host, or a host bound to one of its `gh` profiles while
+/// the workspace can run `gh` at all. A bound `gh` gets the token only in a
+/// networked run, which needs `execute`, `read`, `write`, and
+/// `task_network` enabled.
+pub(crate) fn workspace_can_load(
+    store: &ControlStore,
+    workspace_id: crate::policy::WorkspaceId,
+    host: &ReviewHostStatus,
+) -> bool {
+    if store
+        .review_workspace(workspace_id)
+        .is_some_and(|review| review.host_id() == host.id())
+    {
+        return true;
+    }
+    let runs_gh = store.workspace(workspace_id).is_some_and(|workspace| {
+        let permissions = workspace.permissions();
+        permissions.execute.permits()
+            && permissions.read.permits()
+            && permissions.write.permits()
+            && permissions.task_network.permits()
+    });
+    runs_gh
+        && store
+            .gh_token_bindings()
+            .iter()
+            .any(|binding| binding.workspace_id() == workspace_id && binding.host_id() == host.id())
+}
+
+/// Refresh the recorded sign-ins `select` picks, one after another, against
+/// `endpoints`; tests give a loopback one.
+///
+/// Only a `github` host can sign in, and a second host with its kind and
+/// endpoint is refused, so at most one sign-in exists and a call sends at
+/// most one refresh: no refresh waits behind another's request on settings
+/// it read before that request. The settings are read for the selection and
+/// released before the request, because no request is sent under them.
+pub(crate) fn refresh_github_sign_ins_at(
+    data_directory: &Path,
+    endpoints: &github_device::DeviceEndpoints,
+    select: &dyn Fn(&ControlStore, &ReviewHostStatus) -> bool,
+    cancel: &crate::turn::CancelToken,
+) -> Vec<(String, GitHubSignInError)> {
+    let signed_in: Vec<(String, CredentialBinding, GitHubSignIn)> =
+        match ControlStore::open_existing_waiting(data_directory) {
+            Ok(Some(store)) => store
+                .review_hosts()
+                .iter()
+                .filter(|status| select(&store, status))
+                .filter_map(|status| {
+                    status
+                        .sign_in
+                        .clone()
+                        .map(|sign_in| (status.name().to_owned(), status.binding.clone(), sign_in))
+                })
+                .collect(),
+            // No settings, or settings that cannot be read: nothing to
+            // refresh here, and the operation reports the settings itself.
+            Ok(None) | Err(_) => return Vec::new(),
+        };
+    if signed_in.is_empty() {
+        return Vec::new();
+    }
+    let Ok(credentials) = CredentialStore::open(data_directory) else {
+        return signed_in
+            .into_iter()
+            .map(|(name, _, _)| (name, GitHubSignInError::TokenStore))
+            .collect();
+    };
+    let mut failures = Vec::new();
+    for (name, binding, sign_in) in signed_in {
+        if binding.backend() != credentials.backend() {
+            failures.push((name, GitHubSignInError::TokenStore));
+            continue;
+        }
+        if let Err(error) = github_device::refresh_if_due(
+            data_directory,
+            &credentials,
+            endpoints,
+            sign_in.slots(&binding),
+            cancel,
+        ) {
+            failures.push((name, error));
+        }
+    }
+    failures
 }
 
 /// Handle a journal append that did not record a new binding: keep the new
@@ -796,6 +1219,28 @@ fn token_refused(refusal: TokenRefusal) -> ControlError {
     refused(refusal.reason())
 }
 
+/// What a new `github` host named `name` is: GitHub's fixed endpoint.
+const fn github_host(name: &str) -> NewReviewHost<'_> {
+    NewReviewHost {
+        name,
+        kind: ReviewHostKind::GitHub,
+        base_url: None,
+        organization: None,
+    }
+}
+
+/// Replay's check of a binding's sign-in: only a `github` host holds one, and
+/// it must be the shape the commands record.
+fn check_sign_in(kind: ReviewHostKind, sign_in: Option<&GitHubSignIn>) -> Result<(), ControlError> {
+    match sign_in {
+        None => Ok(()),
+        Some(sign_in) if kind == ReviewHostKind::GitHub && sign_in.valid() => Ok(()),
+        Some(_) => Err(ControlError::Invalid(
+            "a GitHub sign-in on a host that is not GitHub, or with an invalid shape",
+        )),
+    }
+}
+
 /// The events and bytes the recorded hosts keep free so each can be removed.
 pub(super) fn removal_reserve(snapshot: &ControlSnapshot) -> (usize, usize) {
     let events = snapshot.review_hosts.len();
@@ -808,8 +1253,13 @@ pub(super) fn removal_reserve(snapshot: &ControlSnapshot) -> (usize, usize) {
 /// Validate and apply one review host action during replay or append preflight.
 pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), ControlError> {
     match action {
-        Action::ReviewHostAdded { host, binding } => {
+        Action::ReviewHostAdded {
+            host,
+            binding,
+            sign_in,
+        } => {
             let endpoint = host.endpoint()?;
+            check_sign_in(host.kind, sign_in.as_ref())?;
             if !valid_uuid(host.id)
                 || !valid_review_host_name(&host.name)
                 || state.review_hosts.len() >= MAX_REVIEW_HOSTS
@@ -832,10 +1282,15 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                 rest_origin: endpoint.rest_origin(),
                 record: host.clone(),
                 binding: binding.clone(),
+                sign_in: sign_in.clone(),
                 endpoint,
             });
         }
-        Action::ReviewHostTokenBound { host_id, binding } => {
+        Action::ReviewHostTokenBound {
+            host_id,
+            binding,
+            sign_in,
+        } => {
             if state.credential_is_bound(binding.id()) {
                 return Err(ControlError::Invalid(
                     "a credential is already bound to a review host, a provider profile, or a package origin",
@@ -848,7 +1303,9 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                 .ok_or(ControlError::Invalid(
                     "token binding for an unknown review host",
                 ))?;
+            check_sign_in(status.record.kind, sign_in.as_ref())?;
             status.binding = binding.clone();
+            status.sign_in = sign_in.clone();
         }
         Action::ReviewHostRemoved {
             host_id,

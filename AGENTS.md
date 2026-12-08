@@ -50,7 +50,7 @@ context size is the cause
 [ADR-0123](docs/adr/0123-explain-a-compaction-trigger-that-the-context-size-holds-down.md)).
 A reply is labelled with the model from its turn's request manifest and can be
 copied as Markdown, as plain text, or as a PNG repainted on a canvas, through
-the clipboard only, with icon buttons named in their tooltips
+the clipboard only
 ([ADR-0068](docs/adr/0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md)).
 Your prompt and each tool call card have the same three buttons (ADR-0117).
 Chat offers the session's model read and list tools; when the workspace
@@ -123,7 +123,10 @@ model addressed a granted folder, and no native dialog was observed
 ([ADR-0118](docs/adr/0118-grant-a-workspace-access-to-folders-outside-it.md)).
 No other model network tool and no MCP tool exists. The operator can record
 review hosts, each with one token in protected OS storage, through the trusted
-CLI `review-host` commands or the `settings` window (ADR-0143). **New Review**
+CLI `review-host` commands or the `settings` window (ADR-0143). A `github` host
+can instead **Sign in with GitHub**: the operator's OAuth app's device flow, the
+`repo` scope, and expiring tokens refreshed before reviews and turns; no real
+sign-in ran (ADR-0148). **New Review**
 has core, never the model, fetch one PR from a GitHub, GitLab, Azure DevOps, or
 Bitbucket host into an isolated review folder and opens a review session: read and list tools,
 file writes under `scratch/` only, `review_fetch_file`, and
@@ -190,8 +193,7 @@ still records `subscription` so older journals replay, and no adapter reads
 one. No hosted provider's chat, stream, or tool-call shapes were verified with
 a real key. An `openai`
 profile with authentication `subscription` signs in with ChatGPT through
-OpenAI's documented browser flow (PKCE, state, nonce, ID-token and plan-scope
-checks) from the trusted CLI or the `settings` window, which shows the sign-in
+OpenAI's documented browser flow from the trusted CLI or the `settings` window, which shows the sign-in
 address with a **Copy address** button
 ([ADR-0127](docs/adr/0127-show-the-chatgpt-sign-in-address-so-it-can-be-pasted-into-a-browser.md)),
 keeps rotating tokens
@@ -271,8 +273,7 @@ the process.
 Trusted CLI `skills` commands import a skill folder into private storage,
 disabled, and enable it per application or workspace; `chat --skill` loads an
 enabled skill's verified body into one turn as a labelled untrusted message
-that is never journaled, replayed, or summarized (a recorded model reply can
-repeat its text)
+that is never journaled, replayed, or summarized
 ([ADR-0057](docs/adr/0057-import-skills-into-a-private-registry-and-load-them-on-explicit-selection.md)).
 No skill script runs, and a skill grants no permission.
 A tool-enabled turn whose workspace has `model_tools` on and an effective `read`
@@ -327,8 +328,7 @@ Each turn re-checks the session's recorded endpoint (ADR-0071,
 The **Effort** dropdown records a per-session reasoning effort,
 which the CLI sets with `chat --reasoning-effort`; it is sent only to endpoints
 whose provider documents the field, and nothing is sent by default
-([ADR-0102](docs/adr/0102-choose-a-reasoning-effort-per-session.md)). LM
-Studio was observed to refuse `max` with HTTP 400; a Chat Completions
+([ADR-0102](docs/adr/0102-choose-a-reasoning-effort-per-session.md)). A Chat Completions
 refusal that names `reasoning_effort` fails the turn with `effort_refused`
 and the value sent, and no hosted provider was observed with an effort
 ([ADR-0108](docs/adr/0108-report-a-refused-reasoning-effort-by-name.md)).

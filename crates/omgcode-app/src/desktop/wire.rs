@@ -1500,6 +1500,30 @@ pub struct ChatGptSignInAddress {
     pub address: Option<String>,
 }
 
+/// Arguments of `settings_sign_in_github` (ADR-0148).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubSignInRequest {
+    /// The settings revision the window last read.
+    pub revision: u64,
+    /// The review host's name. A name no host has adds a `github` host.
+    pub name: String,
+    /// The operator's OAuth app's client ID, which is public.
+    pub client_id: String,
+}
+
+/// The result of `settings_github_sign_in_code` (ADR-0148): the user code of
+/// the running GitHub sign-in and the fixed page to enter it on. Both are
+/// `None` before GitHub issued the code, after the sign-in ends, and when
+/// none runs. The device code and every token stay in Rust.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct GitHubSignInCode {
+    /// The code to type on GitHub, such as `WDJB-MJHT`.
+    pub code: Option<String>,
+    /// `https://github.com/login/device` while a code is shown.
+    pub address: Option<String>,
+}
+
 /// The result of `settings_sign_out_chatgpt`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ChatGptSignOutResult {
@@ -2004,6 +2028,22 @@ pub struct ReviewHostView {
     /// Whether the token can be read from protected storage now. A token that
     /// cannot be read stops every operation on the host, with no fallback.
     pub token_readable: bool,
+    /// The GitHub sign-in that holds the token, or `None` for a pasted token
+    /// (ADR-0148).
+    pub sign_in: Option<GitHubSignInView>,
+}
+
+/// A review host's GitHub sign-in, for display. It holds no token.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct GitHubSignInView {
+    /// The account's login, display-safe.
+    pub login: String,
+    /// The scopes GitHub granted.
+    pub scopes: Vec<String>,
+    /// The OAuth app's client ID, display-safe.
+    pub client_id: String,
+    /// The page where the operator ends the app's access on GitHub.
+    pub revoke_page: String,
 }
 
 /// One recorded toolchain profile. Variable values are not shown.
