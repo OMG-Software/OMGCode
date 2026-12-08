@@ -444,10 +444,13 @@ Changes are recorded here before a release version is assigned.
   (`github_token_uncertain`). A
   sign-in whose lock or signed-out marker fails keeps its slots and reports
   them, and a refresh whose new tokens cannot be stored ends the sign-in. A
-  refresh writes a durable marker before its request, so a token GitHub may
-  have ended is refused as `github_refresh_unfinished` until a later refresh
-  stores a new pair, even when that retry is refused or the failure is a
-  status with no OAuth answer or an OAuth error OMGCode does not name, and a
+  refresh writes a durable marker before its request. When the refresh's
+  outcome is uncertain (no answer, a status with no OAuth answer, an OAuth
+  error OMGCode does not name, or a refused retry of such a refresh) the
+  token is refused as `github_refresh_unfinished` until a later refresh
+  stores a new pair. A `bad_refresh_token` or `invalid_grant` answer, or a
+  refresh token past its recorded expiry, ends the sign-in instead, and the
+  token is refused as `signin_required` until the host signs in again. A
   refresh answer that names scopes without `repo` is not stored. A cancel
   after GitHub issued the token is shown with the revoke page in the
   `settings` window rather than as "No change was made." A
