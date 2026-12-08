@@ -155,6 +155,8 @@ struct FakeFlow<'a> {
     expiring: bool,
     /// Run while "waiting on GitHub", after the code was shown.
     during_wait: Option<Box<dyn FnMut() + 'a>>,
+    /// Told once the account was read, just before the sign-in records.
+    after_account: Option<std::sync::mpsc::Sender<()>>,
     finish_error: Option<GitHubSignInError>,
     /// The scopes GitHub grants.
     scopes: Vec<String>,
@@ -168,6 +170,7 @@ impl FakeFlow<'_> {
             finished: Cell::new(0),
             expiring: true,
             during_wait: None,
+            after_account: None,
             finish_error: None,
             scopes: vec!["repo".to_owned()],
         }
@@ -219,6 +222,10 @@ impl GitHubDeviceFlow for FakeFlow<'_> {
         _cancel: &CancelToken,
     ) -> Result<GitHubAccount, GitHubSignInError> {
         assert_eq!(tokens.access_token.as_str(), ACCESS);
+        if let Some(read) = &self.after_account {
+            // The receiver may have given up; the sign-in goes on either way.
+            let _ = read.send(());
+        }
         Ok(GitHubAccount {
             id: 583_231,
             login: "octo-cat".to_owned(),
@@ -421,39 +428,49 @@ fn a_cancel_or_a_refusal_on_github_records_nothing() {
 fn a_cancel_while_recording_waits_for_the_settings_leaves_the_token_unrecorded() {
     let fixture = fixture();
     let cancel = CancelToken::new();
-    // While GitHub is "waiting", another writer takes the settings store. It
-    // cancels the sign-in while holding it, then lets it go, so the sign-in
-    // waits in `open_settings` and sees the cancel only after it.
+    // While GitHub is "waiting", another writer takes the settings store and
+    // keeps it until the sign-in has read the account, the last step before
+    // it opens the settings to record. The writer then cancels and only after
+    // that lets the store go, so whenever the sign-in gets the store, the
+    // cancel is already set. Every wait is bounded: the writer waits at most
+    // ten seconds for the signal, and the sign-in at most `CONTROL_BUSY_WAIT`
+    // for the store.
     let data = fixture.data.clone();
     let canceller = cancel.clone();
-    let holder: RefCell<Option<std::thread::JoinHandle<()>>> = RefCell::new(None);
+    let (account_read, account_seen) = std::sync::mpsc::channel();
+    let account_seen = Cell::new(Some(account_seen));
+    let holder: RefCell<Option<std::thread::JoinHandle<bool>>> = RefCell::new(None);
     let mut flow = FakeFlow::new();
+    flow.after_account = Some(account_read);
     flow.during_wait = Some(Box::new(|| {
         let store = ControlStore::open(&data).expect("held store");
         let canceller = canceller.clone();
+        let account_seen = account_seen.take().expect("one wait");
         *holder.borrow_mut() = Some(std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            let signalled = account_seen
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .is_ok();
             canceller.cancel();
             drop(store);
+            signalled
         }));
     }));
-    let started = std::time::Instant::now();
     let error = fixture
         .sign_in("github", &mut flow, &cancel)
         .expect_err("cancelled");
-    if let Some(holder) = holder.borrow_mut().take() {
-        holder.join().expect("holder");
-    }
+    let signalled = holder
+        .borrow_mut()
+        .take()
+        .expect("the writer started")
+        .join()
+        .expect("writer");
+    assert!(signalled, "the sign-in read the account");
     assert!(
         matches!(
             error,
             GitHubSignInFailure::Unrecorded(GitHubSignInError::Cancelled)
         ),
         "{error:?}"
-    );
-    assert!(
-        started.elapsed() >= std::time::Duration::from_millis(500),
-        "the sign-in waited for the settings store"
     );
     let store = ControlStore::open(&fixture.data).expect("control store");
     assert!(store.review_host("github").is_none());
