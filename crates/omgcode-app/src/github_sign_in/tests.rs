@@ -432,9 +432,11 @@ fn a_cancel_while_recording_waits_for_the_settings_leaves_the_token_unrecorded()
     // keeps it until the sign-in has read the account, the last step before
     // it opens the settings to record. The writer then cancels and only after
     // that lets the store go, so whenever the sign-in gets the store, the
-    // cancel is already set. Every wait is bounded: the writer waits at most
-    // ten seconds for the signal, and the sign-in at most `CONTROL_BUSY_WAIT`
-    // for the store.
+    // cancel is already set. The sign-in checks the cancel only once after
+    // reading the account, after it got the store, so without that check
+    // this sign-in would be recorded. Every wait is bounded: the writer waits
+    // at most ten seconds for the signal, and the sign-in at most
+    // `CONTROL_BUSY_WAIT` for the store.
     let data = fixture.data.clone();
     let canceller = cancel.clone();
     let (account_read, account_seen) = std::sync::mpsc::channel();

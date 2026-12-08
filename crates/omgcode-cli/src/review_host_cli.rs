@@ -416,6 +416,24 @@ mod tests {
             "{}",
             error.message
         );
+        // A poll whose answer was lost may have issued a token.
+        let error = sign_in_error(
+            Failure::Unrecorded(GitHubSignInError::TokenUncertain),
+            "Ov23liClient",
+        );
+        assert_eq!(error.code, "github_token_uncertain");
+        assert!(
+            error.message.contains("GitHub may have issued a token"),
+            "{}",
+            error.message
+        );
+        assert!(
+            error
+                .message
+                .contains("https://github.com/settings/connections/applications/Ov23liClient"),
+            "{}",
+            error.message
+        );
     }
 
     /// A closed review whose folder stayed is named under its stable code; a

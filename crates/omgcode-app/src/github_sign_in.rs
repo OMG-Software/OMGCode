@@ -294,11 +294,6 @@ pub fn sign_in_with_github(
     let account = flow
         .account(&tokens, cancel)
         .map_err(GitHubSignInFailure::Unrecorded)?;
-    if cancel.is_cancelled() {
-        return Err(GitHubSignInFailure::Unrecorded(
-            GitHubSignInError::Cancelled,
-        ));
-    }
     // The confirmation promised the `repo` scope; a token without it is not
     // recorded as if it had it.
     if !tokens.scopes.iter().any(|scope| scope == SCOPE) {
@@ -313,8 +308,10 @@ pub fn sign_in_with_github(
         .map_err(|_| unrecorded())?;
     let credentials = CredentialStore::open(data_root).map_err(|_| unrecorded())?;
     let mut store = open_settings(data_root).map_err(|_| unrecorded())?;
-    // Opening the settings may have waited for another writer, so a cancel
-    // that arrived meanwhile still leaves the token unrecorded.
+    // The one cancel check after the account was read, and the last before
+    // recording: it comes after opening the settings, which may have waited
+    // for another writer, so a cancel that arrived at any point since the
+    // token was issued, that wait included, leaves the token unrecorded.
     if cancel.is_cancelled() {
         return Err(GitHubSignInFailure::Unrecorded(
             GitHubSignInError::Cancelled,

@@ -149,6 +149,31 @@ fn cancelled_after_issue() -> Box<dyn GitHubDeviceFlow> {
     Box::new(CancelledAfterIssue)
 }
 
+/// A flow whose token poll lost its answer, so GitHub may have issued a token.
+struct LostPoll;
+
+impl GitHubDeviceFlow for LostPoll {
+    fn start(&mut self, _: &str, _: &CancelToken) -> Result<String, GitHubSignInError> {
+        Ok("WDJB-MJHT".to_owned())
+    }
+
+    fn finish(&mut self, _: &str, _: &CancelToken) -> Result<GitHubTokens, GitHubSignInError> {
+        Err(GitHubSignInError::TokenUncertain)
+    }
+
+    fn account(
+        &mut self,
+        _: &GitHubTokens,
+        _: &CancelToken,
+    ) -> Result<GitHubAccount, GitHubSignInError> {
+        panic!("no token came back to read the account with");
+    }
+}
+
+fn lost_poll() -> Box<dyn GitHubDeviceFlow> {
+    Box::new(LostPoll)
+}
+
 fn opened(_: &CancelToken) -> Result<(), GitHubSignInError> {
     Ok(())
 }
@@ -381,6 +406,39 @@ fn a_cancel_after_github_issued_the_token_names_the_revoke_page() {
     assert_eq!(error.code(), "credential");
     assert!(
         error.message().starts_with("cancelled"),
+        "{}",
+        error.message()
+    );
+    assert!(
+        error
+            .message()
+            .contains("https://github.com/settings/connections/applications/Ov23liDesktopTest01"),
+        "{}",
+        error.message()
+    );
+    let store = ControlStore::open(&fixture.data).expect("store");
+    assert!(store.review_host("github").is_none());
+    drop(store);
+    fixture.finish();
+}
+
+/// A token poll whose answer was lost may have issued a token, so the window
+/// says so and names the page that ends it.
+#[test]
+fn a_poll_whose_answer_was_lost_names_the_revoke_page() {
+    let fixture = Fixture::new();
+    let service = fixture.service(lost_poll, opened);
+    let answers = Answers::with(&[true]);
+    let error = fixture
+        .sign_in(&service, "github", CLIENT, &answers)
+        .expect_err("uncertain");
+    assert!(
+        error.message().starts_with("github_token_uncertain"),
+        "{}",
+        error.message()
+    );
+    assert!(
+        error.message().contains("GitHub may have issued a token"),
         "{}",
         error.message()
     );
