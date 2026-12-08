@@ -452,7 +452,8 @@ Changes are recorded here before a release version is assigned.
   refresh token past its recorded expiry, ends the sign-in instead, and the
   token is refused as `signin_required` until the host signs in again. A
   load refuses a token whose refresh token is past its recorded expiry the
-  same way, even if no refresh recorded the end. A
+  same way, even if no refresh recorded the end and even while a refresh
+  marker remains. A
   refresh answer that names scopes without `repo` is not stored. A cancel
   after GitHub issued the token is shown with the revoke page in the
   `settings` window rather than as "No change was made." A

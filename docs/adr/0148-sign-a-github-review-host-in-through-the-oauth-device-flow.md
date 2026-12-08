@@ -110,10 +110,13 @@ tokens (eight hours, with a six-month refresh token).
    token GitHub refuses or whose recorded expiry has passed, a new pair
    that cannot be stored, or a new pair
    whose answer names scopes without `repo` also writes the sign-out marker
-   and fails; the refresh marker stays even if that write fails. A load
-   also refuses a token whose refresh token is past its recorded expiry as
-   `signin_required`, whether or not that marker was written, so the old
-   token is never handed out again. An answer that names no scopes keeps the
+   and fails; the refresh marker stays even if that write fails, and a load
+   then reports `github_refresh_unfinished` until a later refresh ends the
+   sign-in. A load checks the recorded refresh-token expiry before the
+   refresh marker: a token whose refresh token is past it is refused as
+   `signin_required` whether or not the sign-out marker was written and
+   even while a refresh marker remains, because no refresh can renew it.
+   The old token is never handed out again. An answer that names no scopes keeps the
    recorded ones.
 5. **Refresh before use, never under the settings lock.** A review start
    first refreshes the sign-in of the host its address names, and a chat

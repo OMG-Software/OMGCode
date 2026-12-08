@@ -1252,11 +1252,30 @@ fn a_reader_refuses_a_token_whose_refresh_token_expired_without_a_marker() {
         stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
         GitHubSignInError::SignInRequired
     );
+    // A refresh marker left beside it does not hide that: no refresh can
+    // renew the token, so the reader asks for a sign-in, not a refresh.
+    SessionLock::acquire(root.path(), &id, &CancelToken::new())
+        .expect("lock")
+        .mark_refreshing()
+        .expect("marker");
+    assert_eq!(
+        stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
+        GitHubSignInError::SignInRequired
+    );
     // The same token with a live refresh token is still handed out.
     let live = binding_id();
     tokens.refresh_expires_at = Some(now_seconds() + 24 * 60 * 60);
     signed_in(&store, &live, &tokens);
     assert!(stored_access_token(root.path(), &store, slots(&live)).is_ok());
+    // With a refresh marker, a live refresh token waits for that refresh.
+    SessionLock::acquire(root.path(), &live, &CancelToken::new())
+        .expect("lock")
+        .mark_refreshing()
+        .expect("marker");
+    assert_eq!(
+        stored_access_token(root.path(), &store, slots(&live)).unwrap_err(),
+        GitHubSignInError::RefreshUnfinished
+    );
 }
 
 #[test]

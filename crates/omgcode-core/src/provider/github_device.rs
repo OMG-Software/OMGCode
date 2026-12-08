@@ -802,6 +802,19 @@ pub fn stored_access_token(
     {
         return Err(GitHubSignInError::SignInRequired);
     }
+    let current: StoredGitHubTokens = load_current(store, slots)?;
+    let now = now_seconds();
+    // A refresh token past its recorded expiry ends the sign-in, whether or
+    // not a refresh managed to write the signed-out marker, and whether or
+    // not a refresh marker remains: no refresh can renew it, so the answer
+    // is to sign in again rather than to wait for one.
+    if current
+        .tokens
+        .refresh_expires_at
+        .is_some_and(|refresh_expires_at| refresh_expires_at <= now)
+    {
+        return Err(GitHubSignInError::SignInRequired);
+    }
     // GitHub may have ended this token in a refresh whose new pair was not
     // stored.
     if lock
@@ -809,17 +822,6 @@ pub fn stored_access_token(
         .map_err(|_| GitHubSignInError::TokenStore)?
     {
         return Err(GitHubSignInError::RefreshUnfinished);
-    }
-    let current: StoredGitHubTokens = load_current(store, slots)?;
-    let now = now_seconds();
-    // A refresh token past its recorded expiry ends the sign-in, whether or
-    // not a refresh managed to write the signed-out marker.
-    if current
-        .tokens
-        .refresh_expires_at
-        .is_some_and(|refresh_expires_at| refresh_expires_at <= now)
-    {
-        return Err(GitHubSignInError::SignInRequired);
     }
     if current
         .tokens
