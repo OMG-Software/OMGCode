@@ -1066,8 +1066,9 @@ pub fn refresh_github_sign_in_of_host(
 }
 
 /// Refresh the GitHub sign-ins a turn in `workspace_id` can load: the hosts
-/// bound to the workspace's `gh` profiles (ADR-0147) and, for a review
-/// workspace, its own host. Hosts the workspace cannot use are not contacted.
+/// bound to the workspace's `gh` profiles (ADR-0147) while its preferences
+/// let it run `gh`, and, for a review workspace, its own host. Hosts the
+/// workspace cannot use are not contacted.
 ///
 /// The settings store is opened only to list the sign-ins and is released
 /// before any request: each refresh runs under its own session lock alone. A
@@ -1087,15 +1088,39 @@ pub fn refresh_github_sign_ins_for_workspace(
     refresh_github_sign_ins_at(
         data_directory,
         &github_device::DeviceEndpoints::github(),
-        &|store, status| {
-            store.gh_token_bindings().iter().any(|binding| {
-                binding.workspace_id() == workspace_id && binding.host_id() == status.id()
-            }) || store
-                .review_workspace(workspace_id)
-                .is_some_and(|review| review.host_id() == status.id())
-        },
+        &|store, status| workspace_can_load(store, workspace_id, status),
         cancel,
     )
+}
+
+/// Whether a turn in `workspace_id` can load `host`'s token: a review
+/// workspace's own host, or a host bound to one of its `gh` profiles while
+/// the workspace can run `gh` at all. A bound `gh` gets the token only in a
+/// networked run, which needs `execute`, `read`, `write`, and
+/// `task_network` enabled.
+pub(crate) fn workspace_can_load(
+    store: &ControlStore,
+    workspace_id: crate::policy::WorkspaceId,
+    host: &ReviewHostStatus,
+) -> bool {
+    if store
+        .review_workspace(workspace_id)
+        .is_some_and(|review| review.host_id() == host.id())
+    {
+        return true;
+    }
+    let runs_gh = store.workspace(workspace_id).is_some_and(|workspace| {
+        let permissions = workspace.permissions();
+        permissions.execute.permits()
+            && permissions.read.permits()
+            && permissions.write.permits()
+            && permissions.task_network.permits()
+    });
+    runs_gh
+        && store
+            .gh_token_bindings()
+            .iter()
+            .any(|binding| binding.workspace_id() == workspace_id && binding.host_id() == host.id())
 }
 
 /// Refresh the recorded sign-ins `select` picks, one after another, against

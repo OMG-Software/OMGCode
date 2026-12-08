@@ -231,21 +231,27 @@ fn sign_in_error(failure: omgcode_app::GitHubSignInFailure, client_id: &str) -> 
         Failure::Unrecorded(error) => CliError::new(
             error.code(),
             format!(
-                "{error}. GitHub issued a token that was not recorded; end it at {}.",
+                "{error}. {}; end it at {}.",
+                omgcode_app::unrecorded_token_text(error),
                 omgcode_app::revoke_page(client_id)
             ),
         ),
         Failure::Record(error) => {
             // An uncertain binding may be the host's usable token once
-            // replayed, so it is not called unrecorded.
-            let uncertain = matches!(
-                error,
-                omgcode_core::control::ReviewHostCredentialError::BindingUncertain { .. }
-            );
+            // replayed, so it is not called unrecorded. A host signed in
+            // before shows its earlier sign-in either way, so the check
+            // names the new item.
+            let uncertain = match &error {
+                omgcode_core::control::ReviewHostCredentialError::BindingUncertain {
+                    credential_id,
+                    ..
+                } => Some(credential_id.clone()),
+                _ => None,
+            };
             let mut error = review_host_error(error);
-            error.message = if uncertain {
+            error.message = if let Some(credential_id) = uncertain {
                 format!(
-                    "{} If `review-host list` does not show the sign-in, GitHub issued a token that was not recorded; end it at {}.",
+                    "{} If `review-host list` does not show item {credential_id} for the host, GitHub issued a token that was not recorded; end it at {}.",
                     error.message,
                     omgcode_app::revoke_page(client_id)
                 )

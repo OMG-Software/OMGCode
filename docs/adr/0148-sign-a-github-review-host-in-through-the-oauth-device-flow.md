@@ -70,8 +70,12 @@ tokens (eight hours, with a six-month refresh token).
    recorded and fails as `github_scope_missing`. Recording is the commit
    point: a cancel or failure after GitHub issued the token and before
    recording starts leaves it unrecorded, and the error names the page that
-   ends it; a cancel that arrives once recording has started is too late, and
-   the sign-in is recorded.
+   ends it; the cancel is checked again after the settings store is opened,
+   which may wait for another writer. A cancel that arrives once recording
+   has started is too late, and the sign-in is recorded. A token poll can
+   carry the token in an answer that never arrives, so any failure once a
+   poll was sent, other than an OAuth error answer, is
+   `github_token_uncertain` and names the page as well.
 4. **Two rotating slots and a session lock.** A sign-in keeps one record in
    the host's bound credential item and a second slot whose identifier is
    derived from the binding by SHA-256. Each record names its client ID,
@@ -88,17 +92,22 @@ tokens (eight hours, with a six-month refresh token).
    request is sent, a refresh marker is written durably beside the lock,
    because GitHub ends the old pair when it answers. Readers refuse the
    token as `github_refresh_unfinished` while the marker is there. It is
-   removed once the new pair is stored, or once a refusal that shows GitHub
-   kept the old pair (an HTTP error status, `incorrect_client_credentials`,
+   removed once the new pair is stored, once an OAuth error answer that
+   shows GitHub kept the old pair (`incorrect_client_credentials`,
    `device_flow_disabled`, or an unnamed OAuth error) answers a refresh
-   that started without a marker. A request with no answer, `access_denied`,
-   `expired_token`, or an unusable success answer leaves it. A retry's
+   that started without a marker, or when a cancel stops that refresh
+   before its request. A marker this refresh created and could not sync is
+   removed again. A request with no answer, a failed status with no OAuth
+   answer, which a proxy may send after GitHub handled the request,
+   `access_denied`, `expired_token`, or an unusable success answer leaves
+   it. A retry's
    refusal leaves it too, because it does not show what became of the
    earlier request, which may have spent the pair. While it is there the
    next refresh is sent whether the token is due or not; a token without an
    expiry has no refresh token, so the refresh reports `signin_required`
    instead of skipping it as not due. A refresh
-   token GitHub refuses, a new pair that cannot be stored, or a new pair
+   token GitHub refuses or whose recorded expiry has passed, a new pair
+   that cannot be stored, or a new pair
    whose answer names scopes without `repo` also writes the sign-out marker
    and fails; the refresh marker stays even if that write fails, so the old
    token is never handed out again. An answer that names no scopes keeps the
@@ -106,7 +115,9 @@ tokens (eight hours, with a six-month refresh token).
 5. **Refresh before use, never under the settings lock.** A review start
    first refreshes the sign-in of the host its address names, and a chat
    turn with tools the sign-ins its workspace can load: the hosts bound to
-   its `gh` profiles (ADR-0147) and a review workspace's own host. Each is
+   its `gh` profiles (ADR-0147) while its `execute`, `read`, `write`, and
+   `task_network` preferences let it run `gh`, and a review workspace's own
+   host. Each is
    refreshed when its token has less than an hour left, one after another;
    no other host is contacted, and a turn without tools contacts none. The
    settings store is opened only to list the sign-ins and is released before

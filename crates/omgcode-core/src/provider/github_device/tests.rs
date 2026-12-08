@@ -81,6 +81,11 @@ impl MockGitHub {
                     .get_mut(&path)
                     .and_then(VecDeque::pop_front)
                     .unwrap_or((500, "{}".to_owned()));
+                // Status 0: the request was received, and the connection
+                // closes with no answer.
+                if status == 0 {
+                    continue;
+                }
                 let _ = write!(
                     stream,
                     "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
@@ -109,6 +114,17 @@ impl MockGitHub {
             .entry(path.to_owned())
             .or_default()
             .push_back((status, body.to_string()));
+    }
+
+    /// Receive the next request to `path` whole, then close with no answer,
+    /// as when GitHub handled it and the reply was lost.
+    fn hang_up(&self, path: &str) {
+        self.routes
+            .lock()
+            .expect("routes")
+            .entry(path.to_owned())
+            .or_default()
+            .push_back((0, String::new()));
     }
 
     fn forms_to(&self, path: &str) -> Vec<HashMap<String, String>> {
@@ -498,7 +514,45 @@ fn polling_ends_on_refusal_expiry_or_cancel() {
 }
 
 #[test]
-fn a_token_answer_that_is_not_the_documented_shape_is_refused() {
+fn a_poll_whose_answer_is_lost_or_not_an_oauth_answer_may_have_issued_a_token() {
+    // GitHub received the poll and the reply was lost.
+    let service = MockGitHub::start();
+    let code = code_from(&service);
+    service.hang_up(TOKEN_PATH);
+    let (_, pause) = recording_pause();
+    assert_eq!(
+        wait_for_tokens(
+            &service.endpoints(),
+            CLIENT,
+            &code,
+            &pause,
+            &CancelToken::new()
+        )
+        .unwrap_err(),
+        GitHubSignInError::TokenUncertain
+    );
+    assert_eq!(service.forms_to(TOKEN_PATH).len(), 1, "the poll arrived");
+    // A failed status with no OAuth answer.
+    let service = MockGitHub::start();
+    let code = code_from(&service);
+    service.answer(TOKEN_PATH, 503, &json!({}));
+    assert_eq!(
+        wait_for_tokens(
+            &service.endpoints(),
+            CLIENT,
+            &code,
+            &pause,
+            &CancelToken::new()
+        )
+        .unwrap_err(),
+        GitHubSignInError::TokenUncertain
+    );
+}
+
+#[test]
+fn a_token_answer_that_is_not_the_documented_shape_is_not_used() {
+    // Each is refused, and since it may carry a token it is reported as
+    // one GitHub may have issued.
     let cases = [
         (
             "not bearer",
@@ -540,7 +594,7 @@ fn a_token_answer_that_is_not_the_documented_shape_is_refused() {
                 &CancelToken::new()
             )
             .unwrap_err(),
-            GitHubSignInError::Malformed,
+            GitHubSignInError::TokenUncertain,
             "{case}"
         );
     }
@@ -567,7 +621,7 @@ fn a_token_answer_that_is_not_the_documented_shape_is_refused() {
             &CancelToken::new()
         )
         .unwrap_err(),
-        GitHubSignInError::Malformed
+        GitHubSignInError::TokenUncertain
     );
 }
 
@@ -1003,7 +1057,12 @@ fn a_refresh_github_refused_keeps_the_old_token_usable() {
     let store = MemoryStore::default();
     let id = binding_id();
     signed_in(&store, &id, &due_in(30 * 60));
-    service.answer(TOKEN_PATH, 503, &json!({}));
+    // An OAuth error answer shows GitHub refused the request.
+    service.answer(
+        TOKEN_PATH,
+        200,
+        &json!({"error": "incorrect_client_credentials"}),
+    );
     assert_eq!(
         refresh_if_due(
             root.path(),
@@ -1012,31 +1071,20 @@ fn a_refresh_github_refused_keeps_the_old_token_usable() {
             slots(&id),
             &CancelToken::new()
         ),
-        Err(GitHubSignInError::HttpStatus(503))
+        Err(GitHubSignInError::ClientRefused)
     );
     let token = stored_access_token(root.path(), &store, slots(&id)).expect("token");
     assert_eq!(token.expose(), b"ghu_old");
 }
 
 #[test]
-fn a_refused_retry_keeps_an_unfinished_refresh_marker() {
+fn a_refresh_failed_status_with_no_oauth_answer_keeps_the_marker() {
     let root = tempfile::tempdir().expect("root");
+    let service = MockGitHub::start();
     let store = MemoryStore::default();
     let id = binding_id();
     signed_in(&store, &id, &due_in(30 * 60));
-    // The first refresh gets no answer, so GitHub may have spent the pair.
-    assert!(
-        refresh_if_due(
-            root.path(),
-            &store,
-            &unanswered(),
-            slots(&id),
-            &CancelToken::new()
-        )
-        .is_err()
-    );
-    // A refusal of the retry does not show what became of the first request.
-    let service = MockGitHub::start();
+    // A proxy may send this after GitHub handled the request.
     service.answer(TOKEN_PATH, 503, &json!({}));
     assert_eq!(
         refresh_if_due(
@@ -1051,6 +1099,81 @@ fn a_refused_retry_keeps_an_unfinished_refresh_marker() {
     assert_eq!(
         stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
         GitHubSignInError::RefreshUnfinished
+    );
+}
+
+#[test]
+fn a_refused_retry_keeps_an_unfinished_refresh_marker() {
+    let root = tempfile::tempdir().expect("root");
+    let service = MockGitHub::start();
+    let store = MemoryStore::default();
+    let id = binding_id();
+    signed_in(&store, &id, &due_in(30 * 60));
+    // GitHub receives the refresh and the reply is lost, so it may have
+    // spent the pair.
+    service.hang_up(TOKEN_PATH);
+    assert!(
+        refresh_if_due(
+            root.path(),
+            &store,
+            &service.endpoints(),
+            slots(&id),
+            &CancelToken::new()
+        )
+        .is_err()
+    );
+    assert_eq!(service.forms_to(TOKEN_PATH).len(), 1, "the refresh arrived");
+    assert_eq!(
+        stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
+        GitHubSignInError::RefreshUnfinished
+    );
+    // An OAuth refusal of the retry does not show what became of the first
+    // request, so the marker stays.
+    service.answer(
+        TOKEN_PATH,
+        200,
+        &json!({"error": "incorrect_client_credentials"}),
+    );
+    assert_eq!(
+        refresh_if_due(
+            root.path(),
+            &store,
+            &service.endpoints(),
+            slots(&id),
+            &CancelToken::new()
+        ),
+        Err(GitHubSignInError::ClientRefused)
+    );
+    assert_eq!(service.forms_to(TOKEN_PATH).len(), 2, "the retry was sent");
+    assert_eq!(
+        stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
+        GitHubSignInError::RefreshUnfinished
+    );
+}
+
+#[test]
+fn an_expired_refresh_token_ends_the_sign_in() {
+    let root = tempfile::tempdir().expect("root");
+    let service = MockGitHub::start();
+    let store = MemoryStore::default();
+    let id = binding_id();
+    let mut tokens = due_in(30 * 60);
+    tokens.refresh_expires_at = Some(now_seconds() - 1);
+    signed_in(&store, &id, &tokens);
+    assert_eq!(
+        refresh_if_due(
+            root.path(),
+            &store,
+            &service.endpoints(),
+            slots(&id),
+            &CancelToken::new()
+        ),
+        Err(GitHubSignInError::SignInRequired)
+    );
+    assert!(service.forms_to(TOKEN_PATH).is_empty(), "nothing was sent");
+    assert_eq!(
+        stored_access_token(root.path(), &store, slots(&id)).unwrap_err(),
+        GitHubSignInError::SignInRequired
     );
 }
 
@@ -1195,6 +1318,7 @@ fn every_error_has_a_stable_code_and_no_token_text() {
         GitHubSignInError::TokenStore,
         GitHubSignInError::ScopeMissing,
         GitHubSignInError::RefreshUnfinished,
+        GitHubSignInError::TokenUncertain,
     ] {
         assert!(!error.code().is_empty());
         assert!(!error.to_string().is_empty());

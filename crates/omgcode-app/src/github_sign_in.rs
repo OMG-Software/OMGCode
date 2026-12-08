@@ -132,10 +132,11 @@ pub enum GitHubSignInFailure {
     /// GitHub, the operator, or the browser ended the sign-in before GitHub
     /// issued a token.
     SignIn(GitHubSignInError),
-    /// GitHub issued a token, and the sign-in ended before recording it: a
-    /// cancel, a token without the `repo` scope, or an account or record that
-    /// could not be used. The token stays valid on GitHub until the operator
-    /// ends it on [`revoke_page`].
+    /// GitHub issued a token, or may have, and the sign-in ended before
+    /// recording it: a token poll whose answer was lost or unusable
+    /// ([`GitHubSignInError::TokenUncertain`]), a cancel, a token without the
+    /// `repo` scope, or an account or record that could not be used. A token
+    /// stays valid on GitHub until the operator ends it on [`revoke_page`].
     Unrecorded(GitHubSignInError),
     /// GitHub issued a token, and recording it failed or may have failed.
     /// The unrecorded token stays valid on GitHub until the operator ends it
@@ -151,8 +152,9 @@ impl std::fmt::Display for GitHubSignInFailure {
             Self::SignIn(error) => write!(formatter, "{}: {error}", error.code()),
             Self::Unrecorded(error) => write!(
                 formatter,
-                "{}: {error}; GitHub issued a token that was not recorded",
-                error.code()
+                "{}: {error}; {}",
+                error.code(),
+                unrecorded_token_text(*error)
             ),
             Self::Record(error) => write!(formatter, "{error}"),
         }
@@ -192,6 +194,17 @@ fn open_settings(data_root: &Path) -> Result<ControlStore, GitHubSignInFailure> 
             ),
         )),
         Err(error) => Err(GitHubSignInFailure::Settings(error)),
+    }
+}
+
+/// What a [`GitHubSignInFailure::Unrecorded`] failure left on GitHub: a token
+/// it issued, or for a poll whose answer was lost, one it may have issued.
+#[must_use]
+pub const fn unrecorded_token_text(error: GitHubSignInError) -> &'static str {
+    if matches!(error, GitHubSignInError::TokenUncertain) {
+        "GitHub may have issued a token that was not recorded"
+    } else {
+        "GitHub issued a token that was not recorded"
     }
 }
 
@@ -268,9 +281,15 @@ pub fn sign_in_with_github(
         .start(client_id, cancel)
         .map_err(GitHubSignInFailure::SignIn)?;
     show_code(&user_code).map_err(GitHubSignInFailure::SignIn)?;
-    let tokens = flow
-        .finish(client_id, cancel)
-        .map_err(GitHubSignInFailure::SignIn)?;
+    // A poll whose answer was lost or unusable may have issued a token, so it
+    // says how to end one; an OAuth refusal or an expiry between polls did not.
+    let tokens = flow.finish(client_id, cancel).map_err(|error| {
+        if error == GitHubSignInError::TokenUncertain {
+            GitHubSignInFailure::Unrecorded(error)
+        } else {
+            GitHubSignInFailure::SignIn(error)
+        }
+    })?;
     // From here GitHub has issued a token, so every failure says how to end it.
     let account = flow
         .account(&tokens, cancel)
@@ -294,6 +313,13 @@ pub fn sign_in_with_github(
         .map_err(|_| unrecorded())?;
     let credentials = CredentialStore::open(data_root).map_err(|_| unrecorded())?;
     let mut store = open_settings(data_root).map_err(|_| unrecorded())?;
+    // Opening the settings may have waited for another writer, so a cancel
+    // that arrived meanwhile still leaves the token unrecorded.
+    if cancel.is_cancelled() {
+        return Err(GitHubSignInFailure::Unrecorded(
+            GitHubSignInError::Cancelled,
+        ));
+    }
     // Recording starts here and is not cancelled.
     let (credential_id, orphans) = if exists {
         let set = store

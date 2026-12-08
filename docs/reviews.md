@@ -144,18 +144,23 @@ pasted token
   per-binding lock, as the ChatGPT sign-in keeps its own. A review start
   tries to refresh the addressed host's token, and a chat turn with tools the
   tokens of hosts its workspace can load, when less than an hour is left,
-  with the settings store released; no other host is contacted. A refresh
-  that GitHub refuses with an HTTP error status, `incorrect_client_credentials`,
-  `device_flow_disabled`, or an OAuth error OMGCode does not name leaves the
-  old token in place and stops nothing. A `bad_refresh_token` or
-  `invalid_grant` answer ends the sign-in. Any other outcome, such as no
-  answer while GitHub is unreachable, `access_denied`, `expired_token`, or a
-  success answer that cannot be used, may have ended the old token there, so
-  the token is refused as `github_refresh_unfinished` until a later refresh
-  stores a new pair; the next review or tool turn sends one. Until then a
-  refusal of that retry, of any kind, keeps the old token refused. A token
-  without an expiry has no refresh token, so such a marker on it is reported
-  as `signin_required`. A token with less than a minute left is
+  with the settings store released; no other host is contacted. A host bound
+  to a `gh` profile counts only while the workspace's `execute`, `read`,
+  `write`, and `task_network` preferences let it run `gh`. A refresh that
+  GitHub refuses with an OAuth error answer, `incorrect_client_credentials`,
+  `device_flow_disabled`, or one OMGCode does not name, leaves the old token
+  in place and stops nothing. A `bad_refresh_token` or `invalid_grant`
+  answer, or a refresh token past its recorded expiry, ends the sign-in. Any
+  other outcome, such as no answer while GitHub is unreachable, a failed
+  status with no OAuth answer, which a proxy may send after GitHub handled
+  the request, `access_denied`, `expired_token`, or a success answer that
+  cannot be used, may have ended the old token there, so the token is
+  refused as `github_refresh_unfinished` until a later refresh stores a new
+  pair; the next review or tool turn sends one. Until then a refusal of that
+  retry, of any kind, keeps the old token refused. A cancel before the
+  request is sent leaves no marker. A token without an expiry has no refresh
+  token, so such a marker on it is reported as `signin_required`. A token
+  with less than a minute left is
   refused as `github_token_expired`, and an ended sign-in as
   `signin_required`; both say to sign in again. A refresh also ends the old
   access token on GitHub, so an operation that loaded it earlier may be
@@ -164,7 +169,13 @@ pasted token
 - A token granted without the `repo` scope is not recorded
   (`github_scope_missing`). A cancel or failure after GitHub issued the token
   and before recording starts leaves it unrecorded, and the error names the
-  revoke page below; once recording has started, a cancel is too late.
+  revoke page below; once recording has started, a cancel is too late. A
+  token poll whose answer was lost, cut short, a failed status, or not the
+  documented shape may have carried a token, so it fails as
+  `github_token_uncertain` and names the revoke page too; only an OAuth
+  error answer, or an expiry or cancel between polls, shows none was issued.
+  A binding write that may not be recorded names the new item, which
+  `review-host list` shows if it was.
 - OMGCode cannot revoke a token on GitHub, because that needs the app's
   client secret. Removing or replacing a host deletes its tokens here only;
   the operator ends the app's access at

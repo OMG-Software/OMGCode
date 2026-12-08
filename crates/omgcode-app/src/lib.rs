@@ -49,7 +49,7 @@ pub use credential_source::{
 pub use error::{AppError, ErrorKind};
 pub use github_sign_in::{
     GitHubDeviceFlow, GitHubDotCom, GitHubSignInFailure, GitHubSignedIn, open_verification_page,
-    plan_github_sign_in, revoke_page, sign_in_with_github,
+    plan_github_sign_in, revoke_page, sign_in_with_github, unrecorded_token_text,
 };
 pub use model_client::ModelClient;
 pub use paths::data_root;

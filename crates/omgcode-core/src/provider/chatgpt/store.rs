@@ -400,21 +400,33 @@ impl SessionLock {
 
     /// Record durably that a refresh request is about to be sent, so a
     /// reader refuses the old access token until the outcome is known
-    /// (ADR-0148). A marker already there is kept.
+    /// (ADR-0148). A marker already there is kept as it is, because an
+    /// earlier request may have spent the pair.
     ///
     /// # Errors
     ///
     /// `TokenStore` when the marker cannot be written and synced. Nothing
-    /// may then be sent.
+    /// may then be sent. A marker this call created is removed again, so
+    /// readers are not refused a token no request was sent for; if that
+    /// removal also fails, they refuse it until a later refresh, which the
+    /// marker makes run, removes it.
     pub fn mark_refreshing(&self) -> Result<(), SignInError> {
-        OpenOptions::new()
+        if self.is_refreshing()? {
+            return Ok(());
+        }
+        let written = OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(false)
+            .create_new(true)
             .open(&self.refreshing)
             .and_then(|file| file.sync_all())
-            .map_err(|_| SignInError::TokenStore)?;
-        sync_parent_directory(&self.directory).map_err(|_| SignInError::TokenStore)
+            .map_err(|_| SignInError::TokenStore)
+            .and_then(|()| {
+                sync_parent_directory(&self.directory).map_err(|_| SignInError::TokenStore)
+            });
+        if written.is_err() {
+            let _ = std::fs::remove_file(&self.refreshing);
+        }
+        written
     }
 
     /// Whether a refresh request was sent and its outcome not recorded. Any
@@ -435,8 +447,14 @@ impl SessionLock {
     ///
     /// # Errors
     ///
-    /// `TokenStore` when it cannot be removed; readers then keep refusing
-    /// until a later refresh removes it.
+    /// `TokenStore` in two cases, which differ for readers:
+    ///
+    /// - The marker could not be removed. It stays, so readers keep refusing
+    ///   the token until a later refresh removes it.
+    /// - The marker was removed but its folder could not be synced. Readers
+    ///   no longer see it and use the stored token, but the removal may not
+    ///   be durable: after a crash the marker can come back, and readers then
+    ///   refuse until a later refresh removes it again.
     pub fn clear_refreshing(&self) -> Result<(), SignInError> {
         match std::fs::remove_file(&self.refreshing) {
             Ok(()) => sync_parent_directory(&self.directory).map_err(|_| SignInError::TokenStore),

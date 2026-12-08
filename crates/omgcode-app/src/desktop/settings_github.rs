@@ -107,11 +107,12 @@ fn sign_in_error(failure: &GitHubSignInFailure, client_id: &str) -> DesktopError
         }
         GitHubSignInFailure::Record(error) => {
             let mapped = DesktopError::from_review_host_credential(error);
-            if matches!(
-                error,
-                omgcode_core::control::ReviewHostCredentialError::BindingUncertain { .. }
-            ) {
-                mapped.with_uncertain_github_token(&revoke_page(client_id))
+            if let omgcode_core::control::ReviewHostCredentialError::BindingUncertain {
+                credential_id,
+                ..
+            } = error
+            {
+                mapped.with_uncertain_github_token(credential_id, &revoke_page(client_id))
             } else {
                 mapped.with_unrecorded_github_token(&revoke_page(client_id))
             }

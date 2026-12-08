@@ -418,6 +418,29 @@ fn a_cancel_or_a_refusal_on_github_records_nothing() {
 }
 
 #[test]
+fn a_poll_whose_answer_was_lost_names_the_revoke_page() {
+    let fixture = fixture();
+    let mut flow = FakeFlow::new();
+    flow.finish_error = Some(GitHubSignInError::TokenUncertain);
+    let error = fixture
+        .sign_in("github", &mut flow, &CancelToken::new())
+        .expect_err("uncertain");
+    assert!(
+        matches!(
+            error,
+            GitHubSignInFailure::Unrecorded(GitHubSignInError::TokenUncertain)
+        ),
+        "{error:?}"
+    );
+    assert!(
+        error.to_string().contains("may have issued a token"),
+        "{error}"
+    );
+    let store = ControlStore::open(&fixture.data).expect("control store");
+    assert!(store.review_host("github").is_none());
+}
+
+#[test]
 fn a_token_without_the_repo_scope_is_not_recorded() {
     let fixture = fixture();
     let mut flow = FakeFlow::new();

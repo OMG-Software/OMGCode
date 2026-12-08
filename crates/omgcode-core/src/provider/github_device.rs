@@ -190,6 +190,13 @@ pub enum GitHubSignInError {
         "GitHub granted the token without the repo scope; check the OAuth app and sign in again"
     )]
     ScopeMissing,
+    /// A token poll was sent and its answer was missing, cut short, or not
+    /// an OAuth refusal, so GitHub may have issued a token that never
+    /// arrived.
+    #[error(
+        "GitHub's answer to a token request was missing or unusable, so it may have issued a token that was not received"
+    )]
+    TokenUncertain,
 }
 
 impl GitHubSignInError {
@@ -213,6 +220,7 @@ impl GitHubSignInError {
             Self::TokenStore => "token_store_unavailable",
             Self::ScopeMissing => "github_scope_missing",
             Self::RefreshUnfinished => "github_refresh_unfinished",
+            Self::TokenUncertain => "github_token_uncertain",
         }
     }
 }
@@ -454,10 +462,13 @@ pub fn pause(duration: Duration, cancel: &CancelToken) -> Result<(), GitHubSignI
 ///
 /// # Errors
 ///
-/// [`GitHubSignInError::Expired`] when the code's lifetime passes,
-/// [`GitHubSignInError::AccessDenied`] when the operator refused, and the
-/// other variants for a failed request or an answer that is not the
-/// documented shape.
+/// [`GitHubSignInError::Expired`] when the code's lifetime passes between
+/// polls or GitHub answers that it expired,
+/// [`GitHubSignInError::AccessDenied`] and the other refusals for an OAuth
+/// error answer, [`GitHubSignInError::Cancelled`] for a cancel between polls,
+/// and [`GitHubSignInError::TokenUncertain`] for any other failure once a
+/// poll was sent, a cancel or the code's end cutting it short included,
+/// since GitHub may then have issued a token.
 pub fn wait_for_tokens(
     endpoints: &DeviceEndpoints,
     client_id: &str,
@@ -481,18 +492,23 @@ pub fn wait_for_tokens(
             ("device_code", &code.device_code),
             ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
         ]);
+        if cancel.is_cancelled() {
+            return Err(GitHubSignInError::Cancelled);
+        }
+        // From here GitHub may issue the token in its answer. Only an OAuth
+        // error answer shows it did not; a failed or cut-short request, a
+        // body that could not be read before the code's end, a failed status,
+        // or an answer that is not the documented shape may have carried one.
         let limit = REQUEST_TIMEOUT.min(left());
-        let (status, body) = match exchange(endpoints, &endpoints.token, form, limit, cancel) {
-            Ok(answered) => answered,
-            // A request cut short by the code's end reports the expiry.
-            Err(_) if left().is_zero() && !cancel.is_cancelled() => {
-                return Err(GitHubSignInError::Expired);
-            }
-            Err(error) => return Err(error),
-        };
-        let mut answer = parse_answer(status, body.as_deref().map(Vec::as_slice))?;
+        let (status, body) = exchange(endpoints, &endpoints.token, form, limit, cancel)
+            .map_err(|_| GitHubSignInError::TokenUncertain)?;
+        let mut answer = parse_answer(status, body.as_deref().map(Vec::as_slice))
+            .map_err(|_| GitHubSignInError::TokenUncertain)?;
         match answer.error.take().as_deref() {
-            None => return checked_tokens(status, &mut answer, now_seconds()),
+            None => {
+                return checked_tokens(status, &mut answer, now_seconds())
+                    .map_err(|_| GitHubSignInError::TokenUncertain);
+            }
             Some("authorization_pending") => {}
             Some("slow_down") => {
                 let stepped = interval.saturating_add(SLOW_DOWN_STEP);
@@ -612,15 +628,17 @@ pub struct SignInSlots<'a> {
 ///
 /// A refresh marker is written durably before the request is sent, because
 /// GitHub ends the old pair when it answers. Readers refuse the old token
-/// while it is there. It is removed once the new pair is stored, or once an
-/// answer to a refresh that started without it shows GitHub kept the old
-/// pair; a request with no answer, a spent refresh token, a pair that could
-/// not be stored, or any refusal of a retry leaves it.
+/// while it is there. It is removed once the new pair is stored, once an
+/// OAuth error answer to a refresh that started without it shows GitHub kept
+/// the old pair, or when a cancel stops that refresh before its request; a
+/// request with no answer, a failed status with no OAuth answer, a spent
+/// refresh token, a pair that could not be stored, or any refusal of a retry
+/// leaves it.
 ///
 /// # Errors
 ///
-/// [`GitHubSignInError::SignInRequired`] for an ended sign-in, a refused
-/// refresh token, or a new pair that could not be stored;
+/// [`GitHubSignInError::SignInRequired`] for an ended sign-in, a refused or
+/// expired refresh token, or a new pair that could not be stored;
 /// [`GitHubSignInError::ScopeMissing`] for a new pair that names scopes
 /// without `repo`; [`GitHubSignInError::TokenStore`] for a store, lock, or
 /// marker that cannot be used; and the request's other failures.
@@ -663,10 +681,26 @@ pub fn refresh_if_due(
         .refresh_expires_at
         .is_some_and(|refresh_expires_at| refresh_expires_at <= now)
     {
+        // The refresh token is dead; nothing can renew this sign-in. The
+        // refresh marker, if any, stays if this cannot be written.
+        let _ = lock.mark_signed_out();
         return Err(GitHubSignInError::SignInRequired);
+    }
+    if cancel.is_cancelled() {
+        return Err(GitHubSignInError::Cancelled);
     }
     lock.mark_refreshing()
         .map_err(|_| GitHubSignInError::TokenStore)?;
+    // A cancel that arrived while the marker was written stops the refresh
+    // before anything is sent, so a marker this refresh wrote is removed. One
+    // that arrives later may cut a request GitHub received, and the marker
+    // then stays.
+    if cancel.is_cancelled() {
+        if !unfinished {
+            let _ = lock.clear_refreshing();
+        }
+        return Err(GitHubSignInError::Cancelled);
+    }
     let mut fresh = match refresh(endpoints, slots.client_id, refresh_token, cancel) {
         Ok(fresh) => fresh,
         Err(error) => {
@@ -709,14 +743,15 @@ pub fn refresh_if_due(
     Ok(RefreshOutcome::Refreshed)
 }
 
-/// Whether a failed refresh shows that GitHub answered and kept the old pair.
-/// A request with no answer, or a success answer that could not be used, may
-/// have spent it.
+/// Whether a failed refresh shows that GitHub answered and kept the old pair:
+/// an OAuth error answer that refuses the request. A request with no answer,
+/// a failed status with no OAuth answer, which a proxy may send after GitHub
+/// handled the request, or a success answer that could not be used may have
+/// spent it.
 const fn kept_the_pair(error: GitHubSignInError) -> bool {
     matches!(
         error,
-        GitHubSignInError::HttpStatus(_)
-            | GitHubSignInError::Refused
+        GitHubSignInError::Refused
             | GitHubSignInError::ClientRefused
             | GitHubSignInError::DeviceFlowDisabled
     )

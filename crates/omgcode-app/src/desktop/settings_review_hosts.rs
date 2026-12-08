@@ -308,12 +308,13 @@ impl DesktopService {
                 .flatten()
                 .map(|orphan| &orphan.id)
                 .collect();
-        if !orphans.is_empty() {
-            return Err(DesktopError::removed_token_orphaned(&orphans));
-        }
         // The host is gone either way. A closed review whose folder stayed is
-        // retried from its own session, so say how many are waiting.
+        // retried from its own session, so say how many are waiting, beside
+        // any item that could not be deleted.
         let left = removal.incomplete().len();
+        if !orphans.is_empty() {
+            return Err(DesktopError::removed_token_orphaned(&orphans, left));
+        }
         if left > 0 {
             return Err(DesktopError::review_folders_left(left));
         }
