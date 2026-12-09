@@ -44,6 +44,7 @@ impl Untrusted {
 struct Checked {
     path: PathBuf,
     role: &'static str,
+    #[cfg_attr(not(windows), allow(dead_code))]
     publisher: &'static str,
 }
 
@@ -166,32 +167,34 @@ fn git_files(program: &Path) -> Result<Vec<Checked>, Untrusted> {
         .parent()
         .and_then(Path::parent)
         .ok_or_else(|| Untrusted::new("git's installation folder was not found"))?;
-    // Debian keeps Git's helpers in `lib/git-core`, Fedora in `libexec`.
-    let transports: Vec<PathBuf> = ["lib", "libexec"]
-        .into_iter()
-        .map(|folder| {
-            prefix
-                .join(folder)
-                .join("git-core")
-                .join("git-remote-https")
-        })
-        .filter(|path| path.is_file())
-        .collect();
-    if transports.is_empty() {
-        return Err(Untrusted::new(
-            "Git's HTTPS transport was not found beside git",
-        ));
-    }
+    const TRANSPORT: &str = "Git's HTTPS transport";
     let mut files = vec![Checked {
         path: git,
         role: "Git",
         publisher: GIT_PUBLISHER,
     }];
-    files.extend(transports.into_iter().map(|path| Checked {
-        path,
-        role: "Git's HTTPS transport",
-        publisher: GIT_PUBLISHER,
-    }));
+    // Debian keeps Git's helpers in `lib/git-core`, Fedora in `libexec`.
+    // Debian's `git-remote-https` is a link to `git-remote-http`, so the file
+    // that runs is checked, and so is the folder that holds the link, where
+    // the link could otherwise be replaced.
+    for folder in ["lib", "libexec"] {
+        let holder = prefix.join(folder).join("git-core");
+        let link = holder.join("git-remote-https");
+        if !link.is_file() {
+            continue;
+        }
+        check_folder(&canonical(&holder, TRANSPORT)?, TRANSPORT)?;
+        files.push(Checked {
+            path: canonical(&link, TRANSPORT)?,
+            role: TRANSPORT,
+            publisher: GIT_PUBLISHER,
+        });
+    }
+    if files.len() == 1 {
+        return Err(Untrusted::new(
+            "Git's HTTPS transport was not found beside git",
+        ));
+    }
     Ok(files)
 }
 
@@ -214,9 +217,14 @@ fn check_file(file: &Checked) -> Result<(), Untrusted> {
         .path
         .parent()
         .ok_or_else(|| Untrusted::new(format!("{} has no folder", file.role)))?;
-    protected(folder, ChangeScope::Contents, file.role)?;
+    check_folder(folder, file.role)
+}
+
+/// Check a folder that holds code a run loads, and every folder above it.
+fn check_folder(folder: &Path, role: &str) -> Result<(), Untrusted> {
+    protected(folder, ChangeScope::Contents, role)?;
     for ancestor in folder.ancestors().skip(1) {
-        protected(ancestor, ChangeScope::Entry, file.role)?;
+        protected(ancestor, ChangeScope::Entry, role)?;
     }
     Ok(())
 }
@@ -255,12 +263,9 @@ fn bounded(text: &str) -> String {
 /// Check every folder on a credentialed run's `PATH`: a program the run
 /// starts by name is found there.
 fn check_path_entries(path_entries: &[PathBuf]) -> Result<(), Untrusted> {
+    const ROLE: &str = "a folder on the run's PATH";
     for entry in path_entries {
-        let entry = canonical(entry, "a folder on the run's PATH")?;
-        protected(&entry, ChangeScope::Contents, "a folder on the run's PATH")?;
-        for ancestor in entry.ancestors().skip(1) {
-            protected(ancestor, ChangeScope::Entry, "a folder on the run's PATH")?;
-        }
+        check_folder(&canonical(entry, ROLE)?, ROLE)?;
     }
     Ok(())
 }

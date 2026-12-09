@@ -699,14 +699,18 @@ fn every_handler_authorizes_its_own_command_before_touching_the_service() {
             handler.name
         );
 
-        // When the body is searched for its policy call.
+        // When the body is searched for its policy call, on one line or as
+        // rustfmt wraps a call whose arguments pass its width limit.
+        let body = handler.body.replace("\r\n", "\n");
         let call = format!("authorize(Command::{command:?}, webview.label())?;");
-        let authorize_at = handler
-            .body
+        let wrapped =
+            format!("authorize(\n        Command::{command:?},\n        webview.label(),\n    )?;");
+        let authorize_at = body
             .find(&call)
+            .or_else(|| body.find(&wrapped))
             .unwrap_or_else(|| panic!("{} lacks `{call}`", handler.name));
         assert_eq!(
-            handler.body.matches("authorize(").count(),
+            body.matches("authorize(").count(),
             1,
             "{} calls authorize exactly once",
             handler.name
@@ -714,7 +718,7 @@ fn every_handler_authorizes_its_own_command_before_touching_the_service() {
 
         // Then nothing but the opening brace precedes it, and any service use follows it.
         assert!(
-            handler.body[1..authorize_at].trim().is_empty(),
+            body[1..authorize_at].trim().is_empty(),
             "{}: authorize must be the first statement",
             handler.name
         );
@@ -728,19 +732,19 @@ fn every_handler_authorizes_its_own_command_before_touching_the_service() {
                 "{} uses the service, so it is async",
                 handler.name
             );
-            let state_at = handler.body.find("&state").expect("state is used");
+            let state_at = body.find("&state").expect("state is used");
             assert!(
                 authorize_at < state_at,
                 "{}: state used before authorize",
                 handler.name
             );
             assert!(
-                handler.body.contains("blocking(&state"),
+                body.contains("blocking(&state"),
                 "{} must run the service through the blocking helper",
                 handler.name
             );
             assert!(
-                !handler.body.contains("state.inner()"),
+                !body.contains("state.inner()"),
                 "{} must not reach the service except through the helper",
                 handler.name
             );

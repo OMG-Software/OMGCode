@@ -978,7 +978,8 @@ the arguments again, then:
 - **Binaries.** `git` (on Windows Git for Windows' `cmd\git.exe` launcher,
   the `mingw64\bin\git.exe` it starts, and the
   `mingw64\libexec\git-core\git-remote-https.exe` that sends the token; on
-  Linux `git` and its `git-remote-https`), `gh`, and for `gh` any `git` on the
+  Linux `git` and its `git-remote-https`, through any link to the file that
+  runs, whose folder is checked as well), `gh`, and for `gh` any `git` on the
   run's `PATH`, must each lie in a folder that only an administrator can
   change, as must every folder above it and every folder on the run's
   `PATH`. On Windows each must also carry a valid Authenticode signature from

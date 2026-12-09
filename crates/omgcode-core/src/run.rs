@@ -2721,22 +2721,35 @@ mod tests {
         );
     }
 
-    /// A run that got a review host's token is withdrawn once the workspace
-    /// no longer binds its profile to that host (ADR-0147); the same start
+    /// A run that got a token is withdrawn once the workspace no longer
+    /// selects an account it used (ADR-0149), and a run that got one through
+    /// ADR-0147's binding, which no longer exists, always is; the same start
     /// without a token is not.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_token_run_without_its_binding_is_withdrawn() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let (data, workspace_id, _journal_root, _store_id) = store(directory.path());
-        let mut start = allowed_start(&data, directory.path(), workspace_id);
+        let start = allowed_start(&data, directory.path(), workspace_id);
         let control = open_control(&data).expect("control");
         assert_eq!(withdrawn(&control, &start), None);
-        start.github_host = Some("work".into());
-        start.github_host_id = Some(Uuid::new_v4());
+
+        let mut legacy = start.clone();
+        legacy.github_host = Some("work".into());
+        legacy.github_host_id = Some(Uuid::new_v4());
         assert_eq!(
-            withdrawn(&control, &start),
-            Some("the workspace no longer binds this profile to that GitHub review host")
+            withdrawn(&control, &legacy),
+            Some("the GitHub token binding this run used no longer exists")
+        );
+
+        let mut account = start;
+        account.accounts = vec![RunAccount {
+            name: "work".into(),
+            host_id: Uuid::new_v4(),
+        }];
+        assert_eq!(
+            withdrawn(&control, &account),
+            Some("the workspace no longer selects a source control account this run uses")
         );
     }
 
