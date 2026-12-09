@@ -449,7 +449,9 @@ Changes are recorded here before a release version is assigned.
     and arguments that could start a program or name another host; and runs
     the command alone in its workspace. The token is redacted from output and
     never reaches the model, a journal, or the window. Every other `git`
-    command still runs offline and without a token.
+    command still runs offline and without a token. A call that **Task network**
+    refuses is answered with `source_control_network_disabled`, which
+    replaces `github_network_disabled`.
   - An approval review names the accounts, and the approval digest covers
     them. Reviews use the same accounts. An address that two accounts of one
     host match is refused, because **New Review** has no account choice yet.
