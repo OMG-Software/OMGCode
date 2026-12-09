@@ -122,6 +122,15 @@ fn audience(endpoint: &ReviewHostEndpoint) -> String {
     origins.join(", ")
 }
 
+/// What a login with no username does when GCM already holds one for the
+/// host: GCM answers with it and opens no window.
+const HELD_LOGIN: &str = "If Git Credential Manager already holds a login for this host, it uses that login without opening a window. To replace it, choose Log in again on the account afterwards.";
+
+/// The note on a refusal that came after GCM finished a login.
+const LOGIN_KEPT: &str = "Git Credential Manager kept the new login in this computer's credential store, where your own Git also finds it.";
+/// The same note when the login was for a new account.
+const ADDED_LOGIN_KEPT: &str = "Git Credential Manager kept the new login in this computer's credential store, where your own Git also finds it. Adding the account again uses that login without a new sign-in.";
+
 fn log_in_confirmation(
     name: &str,
     endpoint: &ReviewHostEndpoint,
@@ -130,10 +139,15 @@ fn log_in_confirmation(
     let who = username.map_or_else(String::new, |username| {
         format!(" as {}", display_safe_line(username))
     });
+    let held = if username.is_none() {
+        format!(" {HELD_LOGIN}")
+    } else {
+        String::new()
+    };
     Confirmation {
         title: "Log in through Git Credential Manager",
         message: format!(
-            "Add the source control account {}, {}, and log in{who} through Git Credential Manager?\n\nGit Credential Manager opens its own sign-in window, usually your browser. It keeps the credential in this computer's credential store, where your own Git also finds it. OMGCode records only the username, reads the token from Git Credential Manager just before each use, and sends it only to {}.\n\nNo workspace uses the account until you select it for that workspace.",
+            "Add the source control account {}, {}, and log in{who} through Git Credential Manager?\n\nGit Credential Manager opens its own sign-in window, usually your browser.{held} It keeps the credential in this computer's credential store, where your own Git also finds it. OMGCode records only the username, reads the token from Git Credential Manager just before each use, and sends it only to {}.\n\nNo workspace uses the account until you select it for that workspace.",
             display_safe_line(name),
             display_safe_line(&endpoint.describe()),
             audience(endpoint),
@@ -147,12 +161,15 @@ fn log_in_again_confirmation(
     username: Option<&str>,
     replaces_token: bool,
 ) -> Confirmation {
-    let forget = username.map_or_else(String::new, |username| {
-        format!(
-            "\n\nGit Credential Manager first forgets its saved credential for {} on this host. Your own Git uses the new login too.",
-            display_safe_line(username)
-        )
-    });
+    let forget = username.map_or_else(
+        || format!("\n\n{HELD_LOGIN}"),
+        |username| {
+            format!(
+                "\n\nGit Credential Manager first forgets its saved credential for {} on this host. Your own Git uses the new login too.",
+                display_safe_line(username)
+            )
+        },
+    );
     let replaced = if replaces_token {
         "\n\nThe account's stored token is deleted once the login is recorded."
     } else {
@@ -284,7 +301,7 @@ impl DesktopService {
             store
                 .add_credential_manager_account(&new_host, login, revision)
                 .map(drop)
-                .map_err(|error| DesktopError::from_control(&error))
+                .map_err(|error| DesktopError::from_control(&error).with_note(ADDED_LOGIN_KEPT))
         })
     }
 
@@ -344,7 +361,9 @@ impl DesktopService {
         let outcome = self.apply_checked(|store| {
             let logged_in = store
                 .log_in_account(&credentials, &name, login, revision)
-                .map_err(|error| DesktopError::from_review_host_credential(&error))?;
+                .map_err(|error| {
+                    DesktopError::from_review_host_credential(&error).with_note(LOGIN_KEPT)
+                })?;
             recorded.set(true);
             let orphans: Vec<&omgcode_core::control::CredentialId> =
                 [&logged_in.orphan, &logged_in.slot_orphan]

@@ -217,3 +217,121 @@ fn a_cancelled_read_is_refused() {
         Err(CredentialManagerError::Cancelled)
     ));
 }
+
+/// A stand-in GCM that saves each action's request to `<action>.txt` beside
+/// itself and prints `answer`, or fails the action named `fails`.
+fn recording(
+    directory: &std::path::Path,
+    answer: &[&str],
+    fails: Option<&str>,
+) -> CredentialManager {
+    #[cfg(windows)]
+    let path = {
+        let path = directory.join("gcm-recording.cmd");
+        let mut script = String::from("@echo off\r\nmore > \"%~dp0%1.txt\"\r\n");
+        if let Some(action) = fails {
+            script.push_str(&format!(
+                "if \"%1\"==\"{action}\" (echo fatal: {action} failed 1>&2 & exit /b 1)\r\n"
+            ));
+        }
+        for line in answer {
+            script.push_str(&format!("echo {line}\r\n"));
+        }
+        std::fs::write(&path, script).expect("script");
+        path
+    };
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::fs::PermissionsExt;
+        let path = directory.join("gcm-recording");
+        let mut script = String::from("#!/bin/sh\ncat > \"$(dirname \"$0\")/$1.txt\"\n");
+        if let Some(action) = fails {
+            script.push_str(&format!(
+                "if [ \"$1\" = {action} ]; then echo 'fatal: {action} failed' >&2; exit 1; fi\n"
+            ));
+        }
+        for line in answer {
+            script.push_str(&format!("echo '{line}'\n"));
+        }
+        std::fs::write(&path, script).expect("script");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("executable");
+        path
+    };
+    CredentialManager::unchecked(path)
+}
+
+fn saved(directory: &std::path::Path, action: &str) -> Option<String> {
+    std::fs::read_to_string(directory.join(format!("{action}.txt"))).ok()
+}
+
+/// A login asks GCM for the credential with its window allowed, then has GCM
+/// store what it answered, the token included, so a later read without a
+/// window finds it.
+#[test]
+fn a_login_has_gcm_store_the_token_it_answered() {
+    let directory = tempfile::tempdir().expect("directory");
+    let cancel = CancelToken::new();
+    let manager = recording(
+        directory.path(),
+        &[
+            "protocol=https",
+            "host=github.com",
+            "username=someone",
+            "password=gho_token",
+            "password_expiry_utc=1999999999",
+            "oauth_refresh_token=ghr_refresh",
+        ],
+        None,
+    );
+    let login = manager
+        .log_in(
+            &endpoint(ReviewHostKind::GitHub, None, None),
+            None,
+            false,
+            &cancel,
+        )
+        .expect("login");
+    assert_eq!(login.username(), "someone");
+    let asked = saved(directory.path(), "get").expect("get request");
+    assert!(asked.contains("host=github.com"), "{asked}");
+    assert!(!asked.contains("password="), "{asked}");
+    let stored = saved(directory.path(), "store").expect("store request");
+    for field in [
+        "username=someone",
+        "password=gho_token",
+        "password_expiry_utc=1999999999",
+        "oauth_refresh_token=ghr_refresh",
+    ] {
+        assert!(stored.contains(field), "{field}: {stored}");
+    }
+    assert!(saved(directory.path(), "erase").is_none());
+}
+
+/// Logging in again stops when GCM cannot forget the old credential, so the
+/// old credential is never recorded as a new login.
+#[test]
+fn a_failed_erase_stops_logging_in_again() {
+    let directory = tempfile::tempdir().expect("directory");
+    let cancel = CancelToken::new();
+    let manager = recording(
+        directory.path(),
+        &["username=someone", "password=gho_old"],
+        Some("erase"),
+    );
+    let refused = manager.log_in(
+        &endpoint(ReviewHostKind::GitHub, None, None),
+        Some("someone"),
+        true,
+        &cancel,
+    );
+    match refused {
+        Err(CredentialManagerError::Failed { detail }) => {
+            assert_eq!(detail, "fatal: erase failed");
+        }
+        other => panic!("expected the erase failure, got {other:?}"),
+    }
+    assert!(saved(directory.path(), "erase").is_some());
+    assert!(saved(directory.path(), "get").is_none());
+    assert!(saved(directory.path(), "store").is_none());
+}

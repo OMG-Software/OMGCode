@@ -18,7 +18,9 @@
 #![forbid(unsafe_code)]
 
 use clap::Subcommand;
-use omgcode_core::control::{CredentialStore, NewReviewHost, ReviewHostCredentialError};
+use omgcode_core::control::{
+    ControlError, CredentialStore, NewReviewHost, ReviewHostCredentialError,
+};
 use omgcode_core::review_host::ReviewHostKind;
 use serde_json::json;
 use std::path::Path;
@@ -225,6 +227,13 @@ fn log_in(
 
     let (endpoint, recorded) = {
         let store = open(data_root)?;
+        // A stale revision is refused before anyone signs in.
+        if store.revision() != revision {
+            return Err(control_error(ControlError::Conflict {
+                expected: revision,
+                actual: store.revision(),
+            }));
+        }
         match &new {
             Some(host) => (store.plan_review_host(host).map_err(control_error)?, None),
             None => {
@@ -258,14 +267,14 @@ fn log_in(
         Some(host) => {
             let host_id = store
                 .add_credential_manager_account(&host, login, revision)
-                .map_err(control_error)?;
+                .map_err(|error| login_kept(control_error(error), ADDED_LOGIN_KEPT))?;
             json!({ "host_id": host_id })
         }
         None => {
             let credentials = CredentialStore::open(data_root).map_err(credential_error)?;
             let logged_in = store
                 .log_in_account(&credentials, name, login, revision)
-                .map_err(review_host_error)?;
+                .map_err(|error| login_kept(review_host_error(error), LOGIN_KEPT))?;
             let mut output = json!({
                 "host_id": logged_in.host_id,
                 "replaced_credential_id": logged_in.replaced.as_ref().map(|id| id.as_str()),
@@ -279,6 +288,18 @@ fn log_in(
     output["username"] = json!(found);
     output["revision"] = json!(store.revision());
     print_json(&output)
+}
+
+/// The note on a refusal that came after GCM finished a login.
+const LOGIN_KEPT: &str = "Git Credential Manager kept the new login in this computer's credential store, where your own Git also finds it.";
+/// The same note when the login was for a new account.
+const ADDED_LOGIN_KEPT: &str = "Git Credential Manager kept the new login in this computer's credential store, where your own Git also finds it. Adding the account again uses that login without a new sign-in.";
+
+/// A refusal that came after GCM finished a login says that GCM kept it.
+fn login_kept(mut error: CliError, note: &str) -> CliError {
+    error.message.push(' ');
+    error.message.push_str(note);
+    error
 }
 
 fn set_token(

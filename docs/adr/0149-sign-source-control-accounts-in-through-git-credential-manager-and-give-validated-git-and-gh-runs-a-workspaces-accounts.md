@@ -69,9 +69,14 @@ reach a loopback listener without an administrator's exemption.
      journal records `credential_manager: { username }` in place of a
      credential binding. The login waits up to 10 minutes, and **Cancel
      login** stops GCM. **Log in again** has GCM forget its saved credential
-     for that username first; on an account that held a pasted token it
-     changes the account to a GCM login and deletes the token. **Set token**
-     does the reverse.
+     for that username first, and stops if GCM reports that it could not
+     (GCM reports success when it holds nothing to forget); on an account
+     that held a pasted token it changes the account to a GCM login and
+     deletes the token. **Set token** does the reverse and leaves GCM's
+     credential alone, because the operator's own Git uses GCM's store too.
+     A login with no username takes a login GCM already holds for the host
+     without a window, and its confirmation says so. When core refuses to
+     record a login that GCM finished, the error says that GCM kept it.
    - An account added by ADR-0148's GitHub sign-in keeps working and keeps
      **Sign in with GitHub again**. The page no longer offers a new GitHub
      sign-in, because it needs an OAuth app that the operator registers.

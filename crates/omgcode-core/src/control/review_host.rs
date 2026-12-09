@@ -1365,7 +1365,10 @@ impl ControlStore {
     }
 
     /// Whether the named host's token can be read now. The token is read and
-    /// dropped at once; nothing is returned from it.
+    /// dropped at once; nothing is returned from it. A Git Credential Manager
+    /// login has no stored token and passes: GCM is never started under the
+    /// settings lock, so its token is read, and a failure reported, only when
+    /// the account is used.
     ///
     /// # Errors
     ///

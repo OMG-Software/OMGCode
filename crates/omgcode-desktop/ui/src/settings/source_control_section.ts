@@ -538,7 +538,11 @@ function accountCard(account: ReviewHostView, ctx: SectionContext): HTMLElement 
   pairs.push(["Username", account.username === "" ? "None needed" : account.username]);
   const signedIn = account.sign_in;
   if (account.credential_manager !== null) {
-    pairs.push(["Logged in", `Through Git Credential Manager as ${account.credential_manager}`]);
+    // Rust never starts Git Credential Manager to draw this page; it asks it when the account is used.
+    pairs.push([
+      "Logged in",
+      `Through Git Credential Manager as ${account.credential_manager}, which is asked for the token each time the account is used`,
+    ]);
   } else if (signedIn !== null) {
     pairs.push(["Signed in with GitHub as", `@${signedIn.login}`]);
     pairs.push(["Scopes", signedIn.scopes.length === 0 ? "none" : signedIn.scopes.join(", ")]);

@@ -2025,6 +2025,8 @@ pub struct ReviewHostView {
     pub rest_origin: String,
     /// Whether the token can be read from protected storage now. A token that
     /// cannot be read stops every operation on the host, with no fallback.
+    /// Always `true` for a Git Credential Manager login, which has no stored
+    /// token: GCM is asked for it only when the account is used.
     pub token_readable: bool,
     /// The username of the account's Git Credential Manager login, or `None`
     /// when OMGCode stores its token (ADR-0149).

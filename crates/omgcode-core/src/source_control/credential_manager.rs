@@ -184,7 +184,7 @@ impl CredentialManager {
     /// names the account to log in as, which adds a second account of a host
     /// GCM already holds one for. `again` first asks GCM to forget that
     /// username's credential, so a token the host no longer accepts is not
-    /// returned again.
+    /// returned again; when that erase fails, nothing else runs.
     ///
     /// # Errors
     ///
@@ -201,9 +201,10 @@ impl CredentialManager {
         }
         let query = request(endpoint, username)?;
         if again && username.is_some() {
-            // A failed erase leaves the old credential, which the login then
-            // returns; the operator sees the same failure again.
-            let _erased = self.call("erase", &query, false, READ_DEADLINE, cancel);
+            // GCM reports success for an erase that finds nothing (observed
+            // with GCM 2.6.1), so a failure means the old credential may
+            // remain, and the login would return it as if it were new.
+            self.call("erase", &query, false, READ_DEADLINE, cancel)?;
         }
         let answer = self.call("get", &query, true, LOGIN_DEADLINE, cancel)?;
         let (found, token) = parse(&answer)?;

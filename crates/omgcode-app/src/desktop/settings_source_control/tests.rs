@@ -177,6 +177,8 @@ fn a_login_is_confirmed_then_recorded_with_its_username_only() {
         "Git Credential Manager",
         "https://github.com",
         "just before each use",
+        // With no username, GCM may answer with a login it already holds.
+        "already holds a login for this host",
     ] {
         assert!(message.contains(part), "{part}: {message}");
     }
@@ -218,6 +220,14 @@ fn a_login_is_confirmed_then_recorded_with_its_username_only() {
         )
         .expect_err("the same login");
     assert_eq!(again.code(), "control", "{again}");
+    // GCM finished before core refused, so the error says that GCM kept the
+    // login.
+    assert!(
+        again
+            .message()
+            .contains("Adding the account again uses that login"),
+        "{again}"
+    );
 }
 
 #[test]
