@@ -68,7 +68,7 @@ impl From<ReviewHostError> for ReviewError {
 }
 
 /// What the operator is told about a 401.
-pub(crate) const UNAUTHORIZED_TEXT: &str = "the review host refused the token (status 401): it is wrong, expired, or revoked; set a new token for the host in Settings > Reviews > Review hosts";
+pub(crate) const UNAUTHORIZED_TEXT: &str = "the review host refused the token (status 401): it is wrong, expired, or revoked; set a new token for the account, or log it in again, in Settings > System > Source control";
 /// What the operator is told about a 403.
 pub(crate) const FORBIDDEN_TEXT: &str = "the review host refused access (status 403): the token lacks a scope the review needs, or the repository's organization has not approved or authorized it";
 /// What the operator is told about a 404. GitHub, GitLab, and Bitbucket answer

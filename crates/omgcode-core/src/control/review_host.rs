@@ -23,6 +23,15 @@
 //! that sends it to the host's REST origin. A review binds the host's
 //! identifier and REST origin, never its name.
 //!
+//! A review host record is also a source control account (ADR-0149). An
+//! account holds a pasted token, a GitHub sign-in, or a Git Credential
+//! Manager login ([`CredentialManagerLogin`]). A GCM login names the account
+//! GCM returned and binds no item: GCM keeps the token, and a load takes a
+//! token read from GCM beforehand ([`CredentialManagerToken`]), because GCM is
+//! an external process that never runs under this journal's lock. Several
+//! accounts may share a kind and endpoint; their names, and a GCM login's
+//! username on one endpoint, stay unique.
+//!
 //! A `github` host can hold a GitHub sign-in instead of a pasted token
 //! (ADR-0148). Its binding then carries a [`GitHubSignIn`]: the OAuth app's
 //! client ID and the account, never a token. The bound item and a companion
@@ -49,7 +58,7 @@ use crate::provider::github_device::{
 };
 use crate::review_host::{
     EndpointRefusal, ReviewHostClient, ReviewHostEndpoint, ReviewHostError, ReviewHostKind,
-    TokenRefusal, valid_review_host_name, validate_review_token,
+    TokenRefusal, TokenScheme, valid_review_host_name, validate_review_token,
 };
 
 /// The most review hosts one data root records.
@@ -170,18 +179,116 @@ impl GitHubSignIn {
     }
 }
 
-/// One recorded review host, with the token binding it holds. Configuration,
-/// never authority.
+/// The journal shape of a Git Credential Manager login (ADR-0149): the
+/// account GCM returned when the operator logged in. GCM keeps the token and
+/// OMGCode stores no copy. Configuration, never authority.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialManagerLogin {
+    username: String,
+}
+
+impl CredentialManagerLogin {
+    /// A login record, checked as replay checks it.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::ReviewHostRefused`] for a username
+    /// [`valid_git_username`] refuses.
+    pub fn new(username: &str) -> Result<Self, ControlError> {
+        if valid_git_username(username) {
+            Ok(Self {
+                username: username.to_owned(),
+            })
+        } else {
+            Err(refused(USERNAME_REFUSED))
+        }
+    }
+
+    /// The account's username, as GCM returned it.
+    pub fn username(&self) -> &str {
+        &self.username
+    }
+}
+
+/// The most characters a recorded Git username holds.
+const MAX_GIT_USERNAME: usize = 256;
+
+const USERNAME_REFUSED: &str =
+    "a username is 1 to 256 characters with no colon, control character, or surrounding space";
+
+/// Whether `username` is one Git's HTTPS sign-in and GCM's protocol can
+/// carry: 1 to 256 characters, no control character (the protocol is one
+/// line per field), no colon (Basic authentication's separator), and no
+/// surrounding space.
+pub fn valid_git_username(username: &str) -> bool {
+    !username.is_empty()
+        && username.chars().count() <= MAX_GIT_USERNAME
+        && username.trim() == username
+        && !username
+            .chars()
+            .any(|character| character.is_control() || character == ':')
+}
+
+/// A token read from Git Credential Manager for one account, before the
+/// settings store is opened (ADR-0149). Only the GCM client makes one. A load
+/// takes it only for the account and username it was read for. It zeroes
+/// itself on drop and `Debug` redacts it.
+pub struct CredentialManagerToken {
+    host_id: Uuid,
+    username: String,
+    secret: Secret,
+}
+
+impl CredentialManagerToken {
+    /// A token GCM returned for the account `host_id`, logged in as
+    /// `username`.
+    pub(crate) const fn new(host_id: Uuid, username: String, secret: Secret) -> Self {
+        Self {
+            host_id,
+            username,
+            secret,
+        }
+    }
+
+    /// The account the token was read for.
+    pub const fn host_id(&self) -> Uuid {
+        self.host_id
+    }
+}
+
+impl std::fmt::Debug for CredentialManagerToken {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CredentialManagerToken")
+            .field("host_id", &self.host_id)
+            .field("username", &self.username)
+            .field("secret", &"<redacted>")
+            .finish()
+    }
+}
+
+/// One recorded review host, which is also a source control account, with
+/// the credential it holds. Configuration, never authority.
 #[derive(Clone, Debug, Serialize)]
 pub struct ReviewHostStatus {
     #[serde(flatten)]
     record: ReviewHostRecord,
     /// The origin a token is sent to, derived from the endpoint.
     rest_origin: String,
-    binding: CredentialBinding,
+    /// The stored token's binding. `None` for a GCM login.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    binding: Option<CredentialBinding>,
     /// The GitHub sign-in the binding holds, if it is not a pasted token.
     #[serde(skip_serializing_if = "Option::is_none")]
     sign_in: Option<GitHubSignIn>,
+    /// The GCM login, when GCM holds the token (ADR-0149).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    credential_manager: Option<CredentialManagerLogin>,
+    /// The username a stored token signs in to Git with. `None` uses the
+    /// kind's default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<String>,
     #[serde(skip)]
     endpoint: ReviewHostEndpoint,
 }
@@ -212,14 +319,30 @@ impl ReviewHostStatus {
         &self.rest_origin
     }
 
-    /// The token's opaque identifier and backend.
-    pub const fn binding(&self) -> &CredentialBinding {
-        &self.binding
+    /// The stored token's opaque identifier and backend, or `None` for a
+    /// GCM login.
+    pub const fn binding(&self) -> Option<&CredentialBinding> {
+        self.binding.as_ref()
     }
 
     /// The GitHub sign-in the binding holds, or `None` for a pasted token.
     pub const fn sign_in(&self) -> Option<&GitHubSignIn> {
         self.sign_in.as_ref()
+    }
+
+    /// The GCM login, or `None` when OMGCode stores the token.
+    pub const fn credential_manager(&self) -> Option<&CredentialManagerLogin> {
+        self.credential_manager.as_ref()
+    }
+
+    /// The username Git's HTTPS sign-in sends with the token: the GCM login's,
+    /// the one recorded with a stored token, or the kind's default.
+    pub fn git_username(&self) -> &str {
+        self.credential_manager
+            .as_ref()
+            .map(CredentialManagerLogin::username)
+            .or(self.username.as_deref())
+            .unwrap_or_else(|| self.record.kind.default_git_username())
     }
 }
 
@@ -246,6 +369,22 @@ pub struct ReviewHostAdded {
     pub binding: CredentialBinding,
 }
 
+/// The outcome of logging an account in through GCM again, or of replacing
+/// a stored token with a GCM login.
+#[derive(Debug)]
+#[must_use]
+pub struct AccountLoggedIn {
+    /// The account that now holds the login.
+    pub host_id: Uuid,
+    /// The stored token the login replaced, if the account held one.
+    pub replaced: Option<CredentialId>,
+    /// The replaced token, when its native item could not be deleted.
+    pub orphan: Option<OrphanedCredential>,
+    /// The companion slot of a replaced GitHub sign-in, when it could not be
+    /// deleted.
+    pub slot_orphan: Option<OrphanedCredential>,
+}
+
 /// The outcome of setting a new token.
 #[derive(Debug)]
 #[must_use]
@@ -254,8 +393,9 @@ pub struct ReviewHostTokenSet {
     pub host_id: Uuid,
     /// The new binding.
     pub binding: CredentialBinding,
-    /// The token this binding replaced.
-    pub replaced: CredentialId,
+    /// The token this binding replaced, or `None` when the account held a
+    /// GCM login.
+    pub replaced: Option<CredentialId>,
     /// The replaced token, when its native item could not be deleted.
     pub orphan: Option<OrphanedCredential>,
     /// The companion slot of a replaced GitHub sign-in, when it could not be
@@ -271,9 +411,13 @@ pub struct ReviewHostTokenSet {
 fn retire_binding(
     storage_root: Option<&Path>,
     credentials: &CredentialStore,
-    binding: &CredentialBinding,
+    binding: Option<&CredentialBinding>,
     sign_in: Option<&GitHubSignIn>,
 ) -> (Option<OrphanedCredential>, Option<OrphanedCredential>) {
+    // A GCM login binds no item: GCM keeps its token.
+    let Some(binding) = binding else {
+        return (None, None);
+    };
     if sign_in.is_none() {
         return (delete_unbound_credential(credentials, binding), None);
     }
@@ -321,7 +465,7 @@ fn retire_binding(
 pub struct ReviewHostUnbinding {
     host_id: Uuid,
     name: String,
-    binding: CredentialBinding,
+    binding: Option<CredentialBinding>,
     sign_in: Option<GitHubSignIn>,
     /// The data directory, for a sign-in's session lock. `None` when it could
     /// not be resolved; the slots are then deleted without the lock.
@@ -340,9 +484,9 @@ impl ReviewHostUnbinding {
         &self.name
     }
 
-    /// The token's identifier.
-    pub const fn credential_id(&self) -> &CredentialId {
-        self.binding.id()
+    /// The stored token's identifier, or `None` for a GCM login.
+    pub fn credential_id(&self) -> Option<&CredentialId> {
+        self.binding.as_ref().map(CredentialBinding::id)
     }
 
     /// The reviews the removal record closed. The caller stops their turns and
@@ -358,13 +502,13 @@ impl ReviewHostUnbinding {
         let (orphan, slot_orphan) = retire_binding(
             self.storage_root.as_deref(),
             credentials,
-            &self.binding,
+            self.binding.as_ref(),
             self.sign_in.as_ref(),
         );
         ReviewHostRemoval {
             host_id: self.host_id,
             name: self.name,
-            removed: self.binding.id().clone(),
+            removed: self.binding.as_ref().map(|binding| binding.id().clone()),
             closed_reviews: self.closed_reviews,
             orphan,
             slot_orphan,
@@ -380,8 +524,8 @@ pub struct ReviewHostRemoval {
     pub host_id: Uuid,
     /// The removed host's name.
     pub name: String,
-    /// The removed token's identifier.
-    pub removed: CredentialId,
+    /// The removed token's identifier, or `None` for a GCM login.
+    pub removed: Option<CredentialId>,
     /// The reviews the removal closed.
     pub closed_reviews: Vec<Uuid>,
     /// The token, when its native item could not be deleted.
@@ -538,6 +682,12 @@ pub enum ReviewHostUseError {
     /// expired before a refresh, or its slots cannot be read (ADR-0148).
     #[error(transparent)]
     SignIn(GitHubSignInError),
+    /// A GCM login's token was not read from GCM for this account and
+    /// username before the load (ADR-0149).
+    #[error(
+        "log in to the source control account again: Git Credential Manager returned no token for it"
+    )]
+    CredentialManager,
 }
 
 impl ReviewHostUseError {
@@ -549,6 +699,7 @@ impl ReviewHostUseError {
         match self {
             Self::Changed => "review_host_changed",
             Self::SignIn(error) => error.code(),
+            Self::CredentialManager => "signin_required",
             Self::Settings(_) | Self::OtherBackend { .. } | Self::Store { .. } => {
                 "review_host_unavailable"
             }
@@ -561,8 +712,14 @@ impl ReviewHostUseError {
 /// use is [`Self::client`], which sends it to the host's REST origin.
 pub struct LoadedReviewHost {
     host_id: Uuid,
+    name: String,
     endpoint: ReviewHostEndpoint,
-    credential_id: CredentialId,
+    /// The stored token's identifier, or `None` for a GCM login.
+    credential_id: Option<CredentialId>,
+    /// How the REST client sends the token.
+    scheme: TokenScheme,
+    /// The username Git's HTTPS sign-in sends with the token.
+    git_username: String,
     secret: Secret,
 }
 
@@ -577,9 +734,14 @@ impl LoadedReviewHost {
         &self.endpoint
     }
 
-    /// The token's opaque identifier.
-    pub const fn credential_id(&self) -> &CredentialId {
-        &self.credential_id
+    /// The account's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The stored token's opaque identifier, or `None` for a GCM login.
+    pub const fn credential_id(&self) -> Option<&CredentialId> {
+        self.credential_id.as_ref()
     }
 
     /// The HTTPS client that sends this host's token to its REST origin.
@@ -589,11 +751,27 @@ impl LoadedReviewHost {
     /// [`ReviewHostError::TokenUnusable`] when the token cannot be a header
     /// value.
     pub fn client(&self) -> Result<ReviewHostClient, ReviewHostError> {
-        ReviewHostClient::new(&self.endpoint, &self.secret)
+        ReviewHostClient::with_scheme(
+            &self.endpoint,
+            &self.secret,
+            self.scheme,
+            &self.git_username,
+        )
     }
 
-    /// The token as text for a bound `gh` run's `GH_TOKEN` (ADR-0147), and
-    /// only for a `github` host, whose token `gh` sends to `github.com`.
+    /// The username Git's HTTPS sign-in sends with the token.
+    pub(crate) fn git_username(&self) -> &str {
+        &self.git_username
+    }
+
+    /// The token's bytes, for the credentialed run that sends them to Git
+    /// (ADR-0149). Crate-only: no caller outside the runner reads a token.
+    pub(crate) fn token_bytes(&self) -> &[u8] {
+        self.secret.expose()
+    }
+
+    /// The token as text for a credentialed `gh` run's `GH_TOKEN` (ADR-0149),
+    /// and only for a `github` account, whose token `gh` sends to `github.com`.
     /// `None` for another kind or a token that is not UTF-8 text.
     pub(crate) fn gh_token(&self) -> Option<Zeroizing<String>> {
         if self.endpoint.kind() != ReviewHostKind::GitHub {
@@ -610,6 +788,7 @@ impl std::fmt::Debug for LoadedReviewHost {
         formatter
             .debug_struct("LoadedReviewHost")
             .field("host_id", &self.host_id)
+            .field("name", &self.name)
             .field("credential_id", &self.credential_id)
             .field("secret", &"<redacted>")
             .finish_non_exhaustive()
@@ -624,9 +803,12 @@ impl ControlSnapshot {
 
     /// Whether a review host holds the credential `id`.
     pub(super) fn review_host_binds_credential(&self, id: &CredentialId) -> bool {
-        self.review_hosts
-            .iter()
-            .any(|status| status.binding.id() == id)
+        self.review_hosts.iter().any(|status| {
+            status
+                .binding
+                .as_ref()
+                .is_some_and(|binding| binding.id() == id)
+        })
     }
 
     /// Whether any provider profile, package origin, or review host holds the
@@ -690,17 +872,7 @@ impl ControlStore {
             return Err(refused("at most 16 review hosts can be recorded"));
         }
         if self.review_host(host.name).is_some() {
-            return Err(refused("a review host with this name is already recorded"));
-        }
-        if self
-            .snapshot
-            .review_hosts
-            .iter()
-            .any(|status| status.endpoint == endpoint)
-        {
-            return Err(refused(
-                "a review host with this kind and endpoint is already recorded",
-            ));
+            return Err(refused("an account with this name is already recorded"));
         }
         let record = ReviewHostRecord {
             id: Uuid::new_v4(),
@@ -737,10 +909,133 @@ impl ControlStore {
         token: &Secret,
         expected_revision: u64,
     ) -> Result<ReviewHostAdded, ReviewHostCredentialError> {
+        self.add_token_account(credentials, host, token, None, expected_revision)
+    }
+
+    /// [`Self::add_review_host`] with the username Git's HTTPS sign-in sends
+    /// with the token (ADR-0149). `None` uses the kind's default.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::add_review_host`], and a username [`valid_git_username`]
+    /// refuses.
+    pub fn add_token_account(
+        &mut self,
+        credentials: &CredentialStore,
+        host: &NewReviewHost<'_>,
+        token: &Secret,
+        username: Option<&str>,
+        expected_revision: u64,
+    ) -> Result<ReviewHostAdded, ReviewHostCredentialError> {
         self.check_revision(expected_revision)?;
         let (record, _) = self.prepare_review_host(host)?;
         validate_review_token(token).map_err(token_refused)?;
-        self.store_and_add(credentials, record, token, None)
+        let username = checked_username(username)?;
+        self.store_and_add(credentials, record, token, None, username)
+    }
+
+    /// Record a new account whose token Git Credential Manager keeps
+    /// (ADR-0149). Nothing is stored: the event names the login GCM
+    /// returned. A login whose username an account of the same endpoint
+    /// already holds is refused.
+    ///
+    /// # Errors
+    ///
+    /// The checks of [`Self::plan_review_host`], a stale revision, and a
+    /// duplicate login.
+    pub fn add_credential_manager_account(
+        &mut self,
+        host: &NewReviewHost<'_>,
+        login: CredentialManagerLogin,
+        expected_revision: u64,
+    ) -> Result<Uuid, ControlError> {
+        self.check_revision(expected_revision)?;
+        let (record, endpoint) = self.prepare_review_host(host)?;
+        self.check_login_unique(&endpoint, &login, None)?;
+        let host_id = record.id;
+        self.append(
+            Action::ReviewHostAdded {
+                host: record,
+                binding: None,
+                sign_in: None,
+                credential_manager: Some(login),
+                username: None,
+            },
+            self.next_revision()?,
+        )?;
+        Ok(host_id)
+    }
+
+    /// Refuse a GCM login that another account of `endpoint` holds.
+    fn check_login_unique(
+        &self,
+        endpoint: &ReviewHostEndpoint,
+        login: &CredentialManagerLogin,
+        except: Option<Uuid>,
+    ) -> Result<(), ControlError> {
+        if login_taken(&self.snapshot, endpoint, login, except) {
+            return Err(refused(
+                "another account of this provider and endpoint is already logged in as this user",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Bind the GCM login `login` to the named account, replacing its stored
+    /// token or its earlier login (ADR-0149). A login equal to the recorded
+    /// one records nothing. A replaced token's items are deleted once the
+    /// change is recorded.
+    ///
+    /// # Errors
+    ///
+    /// A stale revision, an unknown account, and a duplicate login are
+    /// [`ReviewHostCredentialError::Control`].
+    pub fn log_in_account(
+        &mut self,
+        credentials: &CredentialStore,
+        name: &str,
+        login: CredentialManagerLogin,
+        expected_revision: u64,
+    ) -> Result<AccountLoggedIn, ReviewHostCredentialError> {
+        self.check_revision(expected_revision)?;
+        let status = self
+            .review_host(name)
+            .ok_or(ControlError::UnknownReviewHost)?;
+        let host_id = status.id();
+        if status.credential_manager.as_ref() == Some(&login) {
+            return Ok(AccountLoggedIn {
+                host_id,
+                replaced: None,
+                orphan: None,
+                slot_orphan: None,
+            });
+        }
+        let endpoint = status.endpoint.clone();
+        let (replaced, replaced_sign_in) = (status.binding.clone(), status.sign_in.clone());
+        self.check_login_unique(&endpoint, &login, Some(host_id))?;
+        self.append(
+            Action::ReviewHostTokenBound {
+                host_id,
+                binding: None,
+                sign_in: None,
+                credential_manager: Some(login),
+                username: None,
+            },
+            self.next_revision()?,
+        )?;
+        let storage_root = self.data_directory.live_path().ok();
+        let (orphan, slot_orphan) = retire_binding(
+            storage_root.as_deref(),
+            credentials,
+            replaced.as_ref(),
+            replaced_sign_in.as_ref(),
+        );
+        Ok(AccountLoggedIn {
+            host_id,
+            replaced: replaced.map(|binding| binding.id().clone()),
+            orphan,
+            slot_orphan,
+        })
     }
 
     /// Check that `name` can hold a GitHub sign-in, without recording
@@ -782,7 +1077,7 @@ impl ControlStore {
     ) -> Result<ReviewHostAdded, ReviewHostCredentialError> {
         self.check_revision(expected_revision)?;
         let (record, _) = self.prepare_review_host(&github_host(name))?;
-        self.store_and_add(credentials, record, first_record, Some(sign_in))
+        self.store_and_add(credentials, record, first_record, Some(sign_in), None)
     }
 
     fn store_and_add(
@@ -791,6 +1086,7 @@ impl ControlStore {
         record: ReviewHostRecord,
         item: &Secret,
         sign_in: Option<GitHubSignIn>,
+        username: Option<String>,
     ) -> Result<ReviewHostAdded, ReviewHostCredentialError> {
         let id = CredentialId::parse(&Uuid::new_v4().simple().to_string())?;
         if let Err(error) = credentials.store(&id, item) {
@@ -802,8 +1098,10 @@ impl ControlStore {
             self.append(
                 Action::ReviewHostAdded {
                     host: record,
-                    binding: binding.clone(),
+                    binding: Some(binding.clone()),
                     sign_in,
+                    credential_manager: None,
+                    username,
                 },
                 revision,
             )
@@ -829,11 +1127,30 @@ impl ControlStore {
         token: &Secret,
         expected_revision: u64,
     ) -> Result<ReviewHostTokenSet, ReviewHostCredentialError> {
+        self.set_account_token(credentials, name, token, None, expected_revision)
+    }
+
+    /// [`Self::set_review_host_token`] with the username Git's HTTPS sign-in
+    /// sends with the token (ADR-0149). It also replaces a GCM login.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::set_review_host_token`], and a username
+    /// [`valid_git_username`] refuses.
+    pub fn set_account_token(
+        &mut self,
+        credentials: &CredentialStore,
+        name: &str,
+        token: &Secret,
+        username: Option<&str>,
+        expected_revision: u64,
+    ) -> Result<ReviewHostTokenSet, ReviewHostCredentialError> {
         self.check_revision(expected_revision)?;
         self.review_host(name)
             .ok_or(ControlError::UnknownReviewHost)?;
         validate_review_token(token).map_err(token_refused)?;
-        self.store_and_rebind(credentials, name, token, None)
+        let username = checked_username(username)?;
+        self.store_and_rebind(credentials, name, token, None, username)
     }
 
     /// Bind a GitHub sign-in to the recorded `github` host `name`, replacing
@@ -858,7 +1175,7 @@ impl ControlStore {
         if !self.plan_github_sign_in(name)? {
             return Err(ControlError::UnknownReviewHost.into());
         }
-        self.store_and_rebind(credentials, name, first_record, Some(sign_in))
+        self.store_and_rebind(credentials, name, first_record, Some(sign_in), None)
     }
 
     fn store_and_rebind(
@@ -867,6 +1184,7 @@ impl ControlStore {
         name: &str,
         item: &Secret,
         sign_in: Option<GitHubSignIn>,
+        username: Option<String>,
     ) -> Result<ReviewHostTokenSet, ReviewHostCredentialError> {
         let status = self
             .review_host(name)
@@ -882,8 +1200,10 @@ impl ControlStore {
             self.append(
                 Action::ReviewHostTokenBound {
                     host_id,
-                    binding: binding.clone(),
+                    binding: Some(binding.clone()),
                     sign_in,
+                    credential_manager: None,
+                    username,
                 },
                 revision,
             )
@@ -893,20 +1213,20 @@ impl ControlStore {
                 credentials,
                 id,
                 error,
-                Some(replaced.id().clone()),
+                replaced.as_ref().map(|binding| binding.id().clone()),
             ));
         }
         let storage_root = self.data_directory.live_path().ok();
         let (orphan, slot_orphan) = retire_binding(
             storage_root.as_deref(),
             credentials,
-            &replaced,
+            replaced.as_ref(),
             replaced_sign_in.as_ref(),
         );
         Ok(ReviewHostTokenSet {
             host_id,
             binding,
-            replaced: replaced.id().clone(),
+            replaced: replaced.map(|binding| binding.id().clone()),
             orphan,
             slot_orphan,
         })
@@ -940,19 +1260,22 @@ impl ControlStore {
         let appended = self.append(
             Action::ReviewHostRemoved {
                 host_id,
-                credential_id: binding.id().clone(),
+                credential_id: binding.as_ref().map(|binding| binding.id().clone()),
                 closed_reviews: closed_reviews.clone(),
             },
             revision,
         );
         if let Err(error) = appended {
-            return Err(if binding_write_uncertain(&error) {
-                ReviewHostCredentialError::RemovalUncertain {
-                    error,
-                    credential_id: binding.id().clone(),
+            // A GCM login names no item, so an uncertain write leaves nothing
+            // to find: the error is the journal's own.
+            return Err(match &binding {
+                Some(binding) if binding_write_uncertain(&error) => {
+                    ReviewHostCredentialError::RemovalUncertain {
+                        error,
+                        credential_id: binding.id().clone(),
+                    }
                 }
-            } else {
-                ReviewHostCredentialError::Control(error)
+                _ => ReviewHostCredentialError::Control(error),
             });
         }
         Ok(ReviewHostUnbinding {
@@ -981,11 +1304,17 @@ impl ControlStore {
     ///
     /// See [`ReviewHostUseError`]. A token that cannot be read is an error:
     /// the caller must not send an unauthenticated request in its place.
+    ///
+    /// A GCM login's token is `fetched`, which the caller read from GCM for
+    /// this account before it opened the store (ADR-0149). A token read for
+    /// another account or username is not used, and a GCM login with none is
+    /// [`ReviewHostUseError::CredentialManager`].
     pub fn load_review_host(
         &self,
         credentials: &CredentialStore,
         host_id: Uuid,
         expected_rest_origin: &str,
+        fetched: Option<&CredentialManagerToken>,
     ) -> Result<LoadedReviewHost, ReviewHostUseError> {
         self.ensure_healthy()
             .map_err(ReviewHostUseError::Settings)?;
@@ -996,7 +1325,9 @@ impl ControlStore {
             .find(|status| status.id() == host_id)
             .filter(|status| status.rest_origin == expected_rest_origin)
             .ok_or(ReviewHostUseError::Changed)?;
-        let binding = &status.binding;
+        let Some(binding) = &status.binding else {
+            return load_credential_manager(status, fetched);
+        };
         if binding.backend() != credentials.backend() {
             return Err(ReviewHostUseError::OtherBackend {
                 credential_id: binding.id().clone(),
@@ -1024,8 +1355,11 @@ impl ControlStore {
         };
         Ok(LoadedReviewHost {
             host_id,
+            name: status.name().to_owned(),
             endpoint: status.endpoint.clone(),
-            credential_id: binding.id().clone(),
+            credential_id: Some(binding.id().clone()),
+            scheme: status.kind().token_scheme(),
+            git_username: status.git_username().to_owned(),
             secret,
         })
     }
@@ -1043,7 +1377,11 @@ impl ControlStore {
         name: &str,
     ) -> Result<(), ReviewHostUseError> {
         let status = self.review_host(name).ok_or(ReviewHostUseError::Changed)?;
-        self.load_review_host(credentials, status.id(), &status.rest_origin)
+        if status.credential_manager.is_some() {
+            // GCM holds the token and is never started under this lock.
+            return Ok(());
+        }
+        self.load_review_host(credentials, status.id(), &status.rest_origin, None)
             .map(drop)
     }
 }
@@ -1094,10 +1432,9 @@ pub fn refresh_github_sign_ins_for_workspace(
 }
 
 /// Whether a turn in `workspace_id` can load `host`'s token: a review
-/// workspace's own host, or a host bound to one of its `gh` profiles while
-/// the workspace can run `gh` at all. A bound `gh` gets the token only in a
-/// networked run, which needs `execute`, `read`, `write`, and
-/// `task_network` enabled.
+/// workspace's own host, or an account the workspace selects while it can
+/// run a credentialed command at all (ADR-0149). A credentialed run needs
+/// `execute`, `read`, `write`, and `task_network` enabled.
 pub(crate) fn workspace_can_load(
     store: &ControlStore,
     workspace_id: crate::policy::WorkspaceId,
@@ -1117,10 +1454,9 @@ pub(crate) fn workspace_can_load(
             && permissions.task_network.permits()
     });
     runs_gh
-        && store
-            .gh_token_bindings()
-            .iter()
-            .any(|binding| binding.workspace_id() == workspace_id && binding.host_id() == host.id())
+        && store.source_control_selections().iter().any(|selection| {
+            selection.workspace_id() == workspace_id && selection.host_id() == host.id()
+        })
 }
 
 /// Refresh the recorded sign-ins `select` picks, one after another, against
@@ -1144,10 +1480,9 @@ pub(crate) fn refresh_github_sign_ins_at(
                 .iter()
                 .filter(|status| select(&store, status))
                 .filter_map(|status| {
-                    status
-                        .sign_in
-                        .clone()
-                        .map(|sign_in| (status.name().to_owned(), status.binding.clone(), sign_in))
+                    let sign_in = status.sign_in.clone()?;
+                    let binding = status.binding.clone()?;
+                    Some((status.name().to_owned(), binding, sign_in))
                 })
                 .collect(),
             // No settings, or settings that cannot be read: nothing to
@@ -1219,6 +1554,82 @@ fn token_refused(refusal: TokenRefusal) -> ControlError {
     refused(refusal.reason())
 }
 
+/// A typed username for a stored token, checked; `None` keeps the kind's
+/// default.
+fn checked_username(username: Option<&str>) -> Result<Option<String>, ControlError> {
+    match username {
+        None => Ok(None),
+        Some(username) if valid_git_username(username) => Ok(Some(username.to_owned())),
+        Some(_) => Err(refused(USERNAME_REFUSED)),
+    }
+}
+
+/// Whether an account of `endpoint` other than `except` holds `login`.
+fn login_taken(
+    state: &ControlSnapshot,
+    endpoint: &ReviewHostEndpoint,
+    login: &CredentialManagerLogin,
+    except: Option<Uuid>,
+) -> bool {
+    state.review_hosts.iter().any(|status| {
+        Some(status.id()) != except
+            && status.endpoint == *endpoint
+            && status.credential_manager.as_ref() == Some(login)
+    })
+}
+
+/// The load of a GCM login: the token the caller read from GCM for this
+/// account and username, or a refusal.
+fn load_credential_manager(
+    status: &ReviewHostStatus,
+    fetched: Option<&CredentialManagerToken>,
+) -> Result<LoadedReviewHost, ReviewHostUseError> {
+    let login = status
+        .credential_manager
+        .as_ref()
+        .ok_or(ReviewHostUseError::CredentialManager)?;
+    let fetched = fetched
+        .filter(|token| token.host_id == status.id() && token.username == login.username)
+        .ok_or(ReviewHostUseError::CredentialManager)?;
+    let secret = Secret::new(fetched.secret.expose().to_vec())
+        .map_err(|_| ReviewHostUseError::CredentialManager)?;
+    Ok(LoadedReviewHost {
+        host_id: status.id(),
+        name: status.name().to_owned(),
+        endpoint: status.endpoint.clone(),
+        credential_id: None,
+        scheme: status.kind().credential_manager_scheme(),
+        git_username: login.username.clone(),
+        secret,
+    })
+}
+
+/// Replay's check of an account's credential: a stored binding (with an
+/// optional GitHub sign-in and username) or a GCM login, never both.
+fn check_credential(
+    kind: ReviewHostKind,
+    binding: Option<&CredentialBinding>,
+    sign_in: Option<&GitHubSignIn>,
+    credential_manager: Option<&CredentialManagerLogin>,
+    username: Option<&str>,
+) -> Result<(), ControlError> {
+    check_sign_in(kind, sign_in)?;
+    let valid = match (binding, credential_manager) {
+        (Some(_), None) => username.is_none_or(valid_git_username),
+        (None, Some(login)) => {
+            sign_in.is_none() && username.is_none() && valid_git_username(&login.username)
+        }
+        _ => false,
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(ControlError::Invalid(
+            "an account credential that is neither a stored token nor a GCM login",
+        ))
+    }
+}
+
 /// What a new `github` host named `name` is: GitHub's fixed endpoint.
 const fn github_host(name: &str) -> NewReviewHost<'_> {
     NewReviewHost {
@@ -1257,23 +1668,35 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
             host,
             binding,
             sign_in,
+            credential_manager,
+            username,
         } => {
             let endpoint = host.endpoint()?;
-            check_sign_in(host.kind, sign_in.as_ref())?;
+            check_credential(
+                host.kind,
+                binding.as_ref(),
+                sign_in.as_ref(),
+                credential_manager.as_ref(),
+                username.as_deref(),
+            )?;
             if !valid_uuid(host.id)
                 || !valid_review_host_name(&host.name)
                 || state.review_hosts.len() >= MAX_REVIEW_HOSTS
                 || state.review_hosts.iter().any(|existing| {
-                    existing.record.id == host.id
-                        || existing.record.name == host.name
-                        || existing.endpoint == endpoint
+                    existing.record.id == host.id || existing.record.name == host.name
                 })
+                || credential_manager
+                    .as_ref()
+                    .is_some_and(|login| login_taken(state, &endpoint, login, None))
             {
                 return Err(ControlError::Invalid(
                     "invalid or duplicate review host record",
                 ));
             }
-            if state.credential_is_bound(binding.id()) {
+            if binding
+                .as_ref()
+                .is_some_and(|binding| state.credential_is_bound(binding.id()))
+            {
                 return Err(ControlError::Invalid(
                     "a credential is already bound to a review host, a provider profile, or a package origin",
                 ));
@@ -1283,6 +1706,8 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                 record: host.clone(),
                 binding: binding.clone(),
                 sign_in: sign_in.clone(),
+                credential_manager: credential_manager.clone(),
+                username: username.clone(),
                 endpoint,
             });
         }
@@ -1290,10 +1715,38 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
             host_id,
             binding,
             sign_in,
+            credential_manager,
+            username,
         } => {
-            if state.credential_is_bound(binding.id()) {
+            if binding
+                .as_ref()
+                .is_some_and(|binding| state.credential_is_bound(binding.id()))
+            {
                 return Err(ControlError::Invalid(
                     "a credential is already bound to a review host, a provider profile, or a package origin",
+                ));
+            }
+            let (kind, endpoint) = state
+                .review_hosts
+                .iter()
+                .find(|status| status.record.id == *host_id)
+                .map(|status| (status.record.kind, status.endpoint.clone()))
+                .ok_or(ControlError::Invalid(
+                    "token binding for an unknown review host",
+                ))?;
+            check_credential(
+                kind,
+                binding.as_ref(),
+                sign_in.as_ref(),
+                credential_manager.as_ref(),
+                username.as_deref(),
+            )?;
+            if credential_manager
+                .as_ref()
+                .is_some_and(|login| login_taken(state, &endpoint, login, Some(*host_id)))
+            {
+                return Err(ControlError::Invalid(
+                    "a GCM login that another account of its endpoint holds",
                 ));
             }
             let status = state
@@ -1303,9 +1756,10 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                 .ok_or(ControlError::Invalid(
                     "token binding for an unknown review host",
                 ))?;
-            check_sign_in(status.record.kind, sign_in.as_ref())?;
             status.binding = binding.clone();
             status.sign_in = sign_in.clone();
+            status.credential_manager = credential_manager.clone();
+            status.username = username.clone();
         }
         Action::ReviewHostRemoved {
             host_id,
@@ -1317,10 +1771,9 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                 .iter()
                 .position(|status| status.record.id == *host_id)
                 .ok_or(ControlError::Invalid("removal of an unknown review host"))?;
-            let matches_binding = state
-                .review_hosts
-                .get(index)
-                .is_some_and(|status| status.binding.id() == credential_id);
+            let matches_binding = state.review_hosts.get(index).is_some_and(|status| {
+                status.binding.as_ref().map(CredentialBinding::id) == credential_id.as_ref()
+            });
             if !matches_binding {
                 return Err(ControlError::Invalid(
                     "review host removal does not match the recorded binding",

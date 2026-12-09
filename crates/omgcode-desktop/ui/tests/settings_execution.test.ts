@@ -50,7 +50,7 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
         git_worker: { state: "ready", folder_display: null },
         granted_folders: [],
         profiles: [],
-        gh_token_bindings: [],
+        source_control_accounts: [],
         write_tools: {
           edit: "allow",
           multi_edit: "allow",
@@ -485,7 +485,7 @@ describe("mock execution commands", () => {
     ).rejects.toMatchObject({ code: "control" });
   });
 
-  it("binds an assigned profile to a github host and ends the binding with its assignment (ADR-0147)", async () => {
+  it("selects a source control account and replaces one of the same host (ADR-0149)", async () => {
     const { invoke } = createMockBackend();
     const start0 = await overviewOf(invoke);
     const workspace = start0.workspaces[0]?.workspace_id ?? "";
@@ -497,7 +497,7 @@ describe("mock execution commands", () => {
         ...extra,
       })) as SettingsOverview;
     };
-    const addHost = async (name: string, kind: string) => {
+    const addAccount = async (name: string, kind: string, username: string | null) => {
       const { revision } = await overviewOf(invoke);
       return (await invoke("settings_add_review_host", {
         revision,
@@ -506,33 +506,90 @@ describe("mock execution commands", () => {
         base_url: kind === "github" ? null : "https://git.example.com",
         organization: null,
         token: "token",
+        username,
       })) as SettingsOverview;
     };
-    await addHost("work", "github");
-    await addHost("corp", "github_enterprise");
+    await addAccount("work", "github", null);
+    // A second account of the same host is allowed.
+    const added = await addAccount("personal", "github", "someone");
+    expect(added.review_hosts.map((host) => [host.name, host.username])).toEqual([
+      ["work", "x-access-token"],
+      ["personal", "someone"],
+    ]);
+    await addAccount("corp", "github_enterprise", null);
 
-    // An unassigned profile is refused.
     await expect(
-      change("settings_bind_gh_token", { profile: "rust", host: "work" }),
+      change("settings_select_source_control_account", { account: "absent" }),
     ).rejects.toMatchObject({ code: "control" });
-    await change("settings_assign_toolchain_profile", { name: "rust" });
-    // A host that is not github.com is refused.
-    await expect(
-      change("settings_bind_gh_token", { profile: "rust", host: "corp" }),
-    ).rejects.toMatchObject({ code: "control" });
-
-    const bound = await change("settings_bind_gh_token", { profile: "rust", host: "work" });
-    expect(bound.workspaces[0]?.gh_token_bindings).toEqual([{ profile: "rust", host: "work" }]);
-    const unbound = await change("settings_unbind_gh_token", { profile: "rust" });
-    expect(unbound.workspaces[0]?.gh_token_bindings).toEqual([]);
-    await expect(change("settings_unbind_gh_token", { profile: "rust" })).rejects.toMatchObject({
-      code: "control",
+    await change("settings_select_source_control_account", { account: "work" });
+    const both = await change("settings_select_source_control_account", { account: "corp" });
+    expect(both.workspaces[0]?.source_control_accounts).toEqual(["work", "corp"]);
+    // Another github.com account replaces the first.
+    const replaced = await change("settings_select_source_control_account", {
+      account: "personal",
     });
+    expect(replaced.workspaces[0]?.source_control_accounts).toEqual(["corp", "personal"]);
+    const deselected = await change("settings_deselect_source_control_account", {
+      account: "corp",
+    });
+    expect(deselected.workspaces[0]?.source_control_accounts).toEqual(["personal"]);
+    await expect(
+      change("settings_deselect_source_control_account", { account: "corp" }),
+    ).rejects.toMatchObject({ code: "control" });
 
-    // Unassigning ends a binding without an event of its own.
-    await change("settings_bind_gh_token", { profile: "rust", host: "work" });
-    const unassigned = await change("settings_unassign_toolchain_profile", { name: "rust" });
-    expect(unassigned.workspaces[0]?.gh_token_bindings).toEqual([]);
+    // Removing an account ends its use.
+    const { revision } = await overviewOf(invoke);
+    const removed = (await invoke("settings_remove_review_host", {
+      revision,
+      name: "personal",
+    })) as SettingsOverview;
+    expect(removed.workspaces[0]?.source_control_accounts).toEqual([]);
+  });
+
+  it("logs an account in through the mock's Git Credential Manager (ADR-0149)", async () => {
+    const { invoke } = createMockBackend();
+    const logIn = async (name: string, username: string | null) => {
+      const { revision } = await overviewOf(invoke);
+      return (await invoke("settings_log_in_source_control", {
+        revision,
+        name,
+        kind: "github",
+        base_url: null,
+        organization: null,
+        username,
+      })) as SettingsOverview;
+    };
+    const first = await logIn("work", null);
+    expect(first.review_hosts[0]).toMatchObject({
+      name: "work",
+      credential_manager: "octo-cat",
+      username: "octo-cat",
+      sign_in: null,
+    });
+    // The same login twice is refused; another username is a second account.
+    await expect(logIn("again", null)).rejects.toMatchObject({ code: "control" });
+    const second = await logIn("personal", "someone");
+    expect(second.review_hosts.map((host) => host.credential_manager)).toEqual([
+      "octo-cat",
+      "someone",
+    ]);
+    await expect(logIn("bad", "a:b")).rejects.toMatchObject({ code: "invalid_request" });
+
+    // A pasted token replaces the login, and logging in again restores one.
+    const { revision } = await overviewOf(invoke);
+    const pasted = (await invoke("settings_set_review_host_token", {
+      revision,
+      name: "work",
+      token: "token",
+      username: null,
+    })) as SettingsOverview;
+    expect(pasted.review_hosts[0]?.credential_manager).toBeNull();
+    const again = (await invoke("settings_log_in_source_control_again", {
+      revision: pasted.revision,
+      name: "work",
+    })) as SettingsOverview;
+    expect(again.review_hosts[0]?.credential_manager).toBe("octo-cat");
+    expect(await invoke("settings_cancel_source_control_log_in", {})).toBeNull();
   });
 
   it("grants a registered workspace its folder and never reuses a revoked grant's identifier", async () => {

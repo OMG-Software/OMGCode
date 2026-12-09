@@ -24,6 +24,7 @@
 
 use omgcode_core::control::{
     ControlError, CredentialStore, NewReviewHost, ReviewHostCredentialError, Secret,
+    valid_git_username,
 };
 use omgcode_core::review_host::{
     MAX_BASE_URL_BYTES, MAX_ORGANIZATION_BYTES, ReviewHostEndpoint, validate_review_token,
@@ -55,6 +56,20 @@ fn check_token(secret: &Secret) -> Result<(), DesktopError> {
     validate_review_token(secret).map_err(|refusal| {
         DesktopError::from_control(&ControlError::ReviewHostRefused(refusal.reason()))
     })
+}
+
+/// A typed username, blank as `None`, refused before any dialog when core
+/// would refuse it (ADR-0149).
+fn checked_username(username: Option<String>) -> Result<Option<String>, DesktopError> {
+    let username = username.filter(|text| !text.trim().is_empty());
+    match username {
+        Some(text) if text.len() > 1024 || !valid_git_username(&text) => {
+            Err(DesktopError::invalid_request(
+                "The username must be 1 to 256 characters, with no colon or control character.",
+            ))
+        }
+        other => Ok(other),
+    }
 }
 
 /// The unknown-host error every method gives for a name nothing records.
@@ -129,7 +144,9 @@ impl DesktopService {
             base_url,
             organization,
             token,
+            username,
         } = request;
+        let username = checked_username(username)?;
         if name.len() > MAX_NAME_INPUT_BYTES
             || base_url
                 .as_ref()
@@ -169,7 +186,13 @@ impl DesktopService {
         // confirm.
         self.apply_checked(|store| {
             store
-                .add_review_host(&credentials, &new_host, &secret, revision)
+                .add_token_account(
+                    &credentials,
+                    &new_host,
+                    &secret,
+                    username.as_deref(),
+                    revision,
+                )
                 .map(drop)
                 .map_err(|error| DesktopError::from_review_host_credential(&error))
         })
@@ -199,7 +222,9 @@ impl DesktopService {
             revision,
             name,
             token,
+            username,
         } = request;
+        let username = checked_username(username)?;
         if name.len() > MAX_NAME_INPUT_BYTES {
             return Err(DesktopError::invalid_request("A value is too long."));
         }
@@ -217,7 +242,13 @@ impl DesktopService {
         // start, whichever of those happens while this call waits for the store.
         let recorded = std::cell::Cell::new(false);
         let outcome = self.apply_checked(|store| {
-            match store.set_review_host_token(&credentials, &name, &secret, revision) {
+            match store.set_account_token(
+                &credentials,
+                &name,
+                &secret,
+                username.as_deref(),
+                revision,
+            ) {
                 Ok(set) => {
                     recorded.set(true);
                     // The host now names the new token, so only these

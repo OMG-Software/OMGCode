@@ -168,9 +168,10 @@ export const settingsApi = {
   removeSkill: (revision: number, name: string) =>
     invokeCommand<SettingsOverview>("settings_remove_skill", { revision, name }),
   /**
-   * Records a review host and stores its token (ADR-0143). Rust confirms natively first, naming
-   * the kind and the one REST origin the token goes to. `baseUrl` is for a self-hosted kind and
-   * `organization` for `azure_devops`; a field the kind does not take is `null`. The token is
+   * Records a source control account with a pasted token (ADR-0143, ADR-0149). Rust confirms
+   * natively first, naming the kind and where the token goes. `baseUrl` is for a self-hosted kind
+   * and `organization` for `azure_devops`; a field the kind does not take is `null`. `username`
+   * is what Git sends with the token, or `null` for the kind's usual one. The token is
    * write-only: this is the one place it is sent, and nothing here keeps it.
    */
   addReviewHost: (
@@ -180,6 +181,7 @@ export const settingsApi = {
     baseUrl: string | null,
     organization: string | null,
     token: string,
+    username: string | null,
   ) =>
     invokeCommand<SettingsOverview>("settings_add_review_host", {
       revision,
@@ -188,10 +190,42 @@ export const settingsApi = {
       base_url: baseUrl,
       organization,
       token,
+      username,
     }),
-  /** Replaces a review host's stored token. Write-only, like the add command; no dialog. */
-  setReviewHostToken: (revision: number, name: string, token: string) =>
-    invokeCommand<SettingsOverview>("settings_set_review_host_token", { revision, name, token }),
+  /** Replaces an account's stored token. Write-only, like the add command; no dialog. */
+  setReviewHostToken: (revision: number, name: string, token: string, username: string | null) =>
+    invokeCommand<SettingsOverview>("settings_set_review_host_token", {
+      revision,
+      name,
+      token,
+      username,
+    }),
+  /**
+   * Logs an account in through Git Credential Manager (ADR-0149), adding one of `kind` when
+   * `name` names none. Rust confirms natively, then GCM opens its own sign-in window, usually the
+   * browser, and Rust waits. OMGCode records only the username; no token reaches this window.
+   */
+  logInSourceControl: (
+    revision: number,
+    name: string,
+    kind: ReviewHostKind,
+    baseUrl: string | null,
+    organization: string | null,
+    username: string | null,
+  ) =>
+    invokeCommand<SettingsOverview>("settings_log_in_source_control", {
+      revision,
+      name,
+      kind,
+      base_url: baseUrl,
+      organization,
+      username,
+    }),
+  /** Logs a recorded account in again through Git Credential Manager, after a confirmation. */
+  logInSourceControlAgain: (revision: number, name: string) =>
+    invokeCommand<SettingsOverview>("settings_log_in_source_control_again", { revision, name }),
+  /** Ends the running Git Credential Manager login, if any. */
+  cancelSourceControlLogIn: () => invokeCommand<null>("settings_cancel_source_control_log_in", {}),
   /** Removes a review host and its token after a native confirmation that says so. */
   removeReviewHost: (revision: number, name: string) =>
     invokeCommand<SettingsOverview>("settings_remove_review_host", { revision, name }),
@@ -358,22 +392,21 @@ export const settingsApi = {
       name,
     }),
   /**
-   * Binds a toolchain profile's `gh` to a `github` review host's token (ADR-0147) after a system
-   * confirmation that names the workspace, the profile, and the host. Sends names only; the token
-   * never reaches the window.
+   * Lets a workspace use a source control account (ADR-0149) after a system confirmation that
+   * names the workspace, the account, and where its token goes. Sends names only; the token never
+   * reaches the window.
    */
-  bindGhToken: (revision: number, workspaceId: string, profile: string, host: string) =>
-    invokeCommand<SettingsOverview>("settings_bind_gh_token", {
+  selectSourceControlAccount: (revision: number, workspaceId: string, account: string) =>
+    invokeCommand<SettingsOverview>("settings_select_source_control_account", {
       revision,
       workspace_id: workspaceId,
-      profile,
-      host,
+      account,
     }),
-  /** Ends a profile's token binding. It narrows access, so no dialog opens; Rust stops its runs. */
-  unbindGhToken: (revision: number, workspaceId: string, profile: string) =>
-    invokeCommand<SettingsOverview>("settings_unbind_gh_token", {
+  /** Stops a workspace using an account. It narrows access, so no dialog; Rust stops its runs. */
+  deselectSourceControlAccount: (revision: number, workspaceId: string, account: string) =>
+    invokeCommand<SettingsOverview>("settings_deselect_source_control_account", {
       revision,
       workspace_id: workspaceId,
-      profile,
+      account,
     }),
 };

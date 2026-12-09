@@ -391,7 +391,7 @@ impl ObjectSecurity {
         })
     }
 
-    fn owner(&self) -> io::Result<Sid> {
+    pub(crate) fn owner(&self) -> io::Result<Sid> {
         Sid::copy_from(self.owner)
     }
 

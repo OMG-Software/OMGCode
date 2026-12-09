@@ -8,7 +8,7 @@
 
 use reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
 
-use super::{ReviewHostKind, TokenScheme};
+use super::TokenScheme;
 use crate::control::{PackageAuth, Secret};
 use crate::packages::authorization::header_value;
 
@@ -75,10 +75,11 @@ pub fn validate_review_token(secret: &Secret) -> Result<(), TokenRefusal> {
 /// Returns `None` when the bytes are not a legal header value, which
 /// [`validate_review_token`] already rules out; this is the second check.
 pub(super) fn token_header(
-    kind: ReviewHostKind,
+    scheme: TokenScheme,
+    username: &str,
     secret: &Secret,
 ) -> Option<(HeaderName, HeaderValue)> {
-    match kind.token_scheme() {
+    match scheme {
         TokenScheme::Bearer => {
             header_value(PackageAuth::Bearer, secret).map(|value| (AUTHORIZATION, value))
         }
@@ -87,17 +88,24 @@ pub(super) fn token_header(
             value.set_sensitive(true);
             Some((HeaderName::from_static("private-token"), value))
         }
-        TokenScheme::BasicEmptyUser => {
-            // `Basic` carries `user:password`, and these hosts want an empty
-            // user name, so the secret is `:` and the token. `Secret` zeroes
-            // the joined bytes when it drops.
-            let mut joined = Vec::with_capacity(secret.expose().len().checked_add(1)?);
-            joined.push(b':');
-            joined.extend_from_slice(secret.expose());
-            let joined = Secret::new(joined).ok()?;
-            header_value(PackageAuth::Basic, &joined).map(|value| (AUTHORIZATION, value))
-        }
+        TokenScheme::BasicEmptyUser => basic(b"", secret),
+        TokenScheme::BasicWithUser => basic(username.as_bytes(), secret),
     }
+}
+
+/// `Basic` carries `user:password`, so the secret is the user name, `:`, and
+/// the token. `Secret` zeroes the joined bytes when it drops.
+fn basic(username: &[u8], secret: &Secret) -> Option<(HeaderName, HeaderValue)> {
+    let length = username
+        .len()
+        .checked_add(1)?
+        .checked_add(secret.expose().len())?;
+    let mut joined = Vec::with_capacity(length);
+    joined.extend_from_slice(username);
+    joined.push(b':');
+    joined.extend_from_slice(secret.expose());
+    let joined = Secret::new(joined).ok()?;
+    header_value(PackageAuth::Basic, &joined).map(|value| (AUTHORIZATION, value))
 }
 
 #[cfg(test)]

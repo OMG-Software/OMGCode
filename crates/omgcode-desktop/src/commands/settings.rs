@@ -14,12 +14,12 @@ use omgcode_app::desktop::{
     ChatGptSignInAddress, ChatGptSignOutResult, ClaudeCodeAddRequest, ClaudeCodeConnectionRequest,
     ConnectionAddRequest, ConnectionRemoveRequest, ConnectionSelectRequest, ContainerAccessChoice,
     ContainerGrantRequest, ContainerRevokeRequest, DiscoveredProfilesRequest, EnvironmentEntry,
-    FolderAddRequest, FolderRemoveRequest, FolderSetRequest, GhTokenBindRequest,
-    GhTokenUnbindRequest, GitHubSignInCode, GitHubSignInRequest, GitIdentityRequest,
-    GitWorkerGrantRequest, NewConnectionKind, PackageProfileAddRequest, PermissionFlags,
-    PermissionsChangeRequest, ProfileAssignmentRequest, ProfileRemoveRequest, ReviewHostAddRequest,
-    ReviewHostKind, ReviewHostRemoveRequest, ReviewHostTokenRequest, SettingsOverview,
-    SettingsRevisionRequest, SkillChoice, SkillRemoveRequest, SkillStateRequest,
+    FolderAddRequest, FolderRemoveRequest, FolderSetRequest, GitHubSignInCode, GitHubSignInRequest,
+    GitIdentityRequest, GitWorkerGrantRequest, NewConnectionKind, PackageProfileAddRequest,
+    PermissionFlags, PermissionsChangeRequest, ProfileAssignmentRequest, ProfileRemoveRequest,
+    ReviewHostAddRequest, ReviewHostKind, ReviewHostRemoveRequest, ReviewHostTokenRequest,
+    SettingsOverview, SettingsRevisionRequest, SkillChoice, SkillRemoveRequest, SkillStateRequest,
+    SourceControlLogInAgainRequest, SourceControlLogInRequest, SourceControlSelectRequest,
     ToolchainDiscovery, ToolchainDiscoveryRequest, ToolchainProfileAddRequest,
     WebHostChangeRequest, WorkspaceInstructionsRequest, WorkspaceRevisionRequest, discovery_host,
 };
@@ -331,6 +331,7 @@ pub async fn settings_add_review_host(
     base_url: Option<String>,
     organization: Option<String>,
     token: ApiKeyText,
+    username: Option<String>,
 ) -> Result<SettingsOverview, CommandError> {
     authorize(Command::SettingsAddReviewHost, webview.label())?;
     let prompt = NativePrompt::new(webview.window());
@@ -341,6 +342,7 @@ pub async fn settings_add_review_host(
         base_url,
         organization,
         token,
+        username,
     };
     blocking(&state, move |service| {
         service.settings_add_review_host(request, &prompt)
@@ -364,12 +366,14 @@ pub async fn settings_set_review_host_token(
     revision: u64,
     name: String,
     token: ApiKeyText,
+    username: Option<String>,
 ) -> Result<SettingsOverview, CommandError> {
     authorize(Command::SettingsSetReviewHostToken, webview.label())?;
     let request = ReviewHostTokenRequest {
         revision,
         name,
         token,
+        username,
     };
     blocking(&state, move |service| {
         service.settings_set_review_host_token(request)
@@ -814,60 +818,64 @@ pub async fn settings_unassign_toolchain_profile(
 }
 
 /// `settings` only. After a native confirmation that names the workspace,
-/// the profile, and the review host, binds the profile's `gh` to the host's
-/// token (ADR-0147). The token never reaches the window.
+/// the account, where its token goes, and the commands that get it, lets the
+/// workspace use a source control account (ADR-0149). The token never
+/// reaches the window.
 ///
 /// # Errors
 ///
-/// `forbidden_window`, or the service's error (`unknown_workspace`,
-/// `cancelled`, `stale_revision`, or `control` with core's reason).
+/// `forbidden_window`, or the service's error (`invalid_request`,
+/// `unknown_workspace`, `cancelled`, `stale_revision`,
+/// `settings_change_running`, or `control` with core's reason).
 #[tauri::command(rename_all = "snake_case")]
-pub async fn settings_bind_gh_token(
+pub async fn settings_select_source_control_account(
     webview: Webview,
     state: Service<'_>,
     revision: u64,
     workspace_id: Uuid,
-    profile: String,
-    host: String,
+    account: String,
 ) -> Result<SettingsOverview, CommandError> {
-    authorize(Command::SettingsBindGhToken, webview.label())?;
+    authorize(Command::SettingsSelectSourceControlAccount, webview.label())?;
     let prompt = NativePrompt::new(webview.window());
-    let request = GhTokenBindRequest {
+    let request = SourceControlSelectRequest {
         revision,
         workspace_id,
-        profile,
-        host,
+        account,
     };
     blocking(&state, move |service| {
-        service.settings_bind_gh_token(request, &prompt)
+        service.settings_select_source_control_account(request, &prompt)
     })
     .await
 }
 
-/// `settings` only. Ends a profile's GitHub token binding without a dialog,
-/// because it narrows access, and stops the runs that used it (ADR-0147).
+/// `settings` only. Stops a workspace using a source control account
+/// without a dialog, because it narrows access, and stops the runs that used
+/// it (ADR-0149).
 ///
 /// # Errors
 ///
-/// `forbidden_window`, or the service's error (`unknown_workspace`,
-/// `stale_revision`, `runs_not_stopped`, `runs_unchecked`, or `control` with
-/// core's reason).
+/// `forbidden_window`, or the service's error (`invalid_request`,
+/// `unknown_workspace`, `stale_revision`, `runs_not_stopped`,
+/// `runs_unchecked`, or `control` with core's reason).
 #[tauri::command(rename_all = "snake_case")]
-pub async fn settings_unbind_gh_token(
+pub async fn settings_deselect_source_control_account(
     webview: Webview,
     state: Service<'_>,
     revision: u64,
     workspace_id: Uuid,
-    profile: String,
+    account: String,
 ) -> Result<SettingsOverview, CommandError> {
-    authorize(Command::SettingsUnbindGhToken, webview.label())?;
-    let request = GhTokenUnbindRequest {
+    authorize(
+        Command::SettingsDeselectSourceControlAccount,
+        webview.label(),
+    )?;
+    let request = SourceControlSelectRequest {
         revision,
         workspace_id,
-        profile,
+        account,
     };
     blocking(&state, move |service| {
-        service.settings_unbind_gh_token(request)
+        service.settings_deselect_source_control_account(request)
     })
     .await
 }
@@ -1392,6 +1400,96 @@ pub async fn settings_cancel_github_sign_in(
     authorize(Command::SettingsCancelGitHubSignIn, webview.label())?;
     blocking(&state, move |service| {
         service.settings_cancel_github_sign_in();
+        Ok(())
+    })
+    .await
+}
+
+/// `settings` only. After a native confirmation that names the account, its
+/// host, and Git Credential Manager, has GCM log the account in through its
+/// own sign-in window, usually the system browser (ADR-0149). A name no
+/// account has adds one of `kind`. OMGCode records only the username GCM
+/// reports; GCM keeps the credential, and core reads the token from it just
+/// before each use. The webview never sees a token.
+/// `settings_cancel_source_control_log_in` ends the wait.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`invalid_request`,
+/// `cancelled`, `stale_revision`, `settings_change_running`, `control`, or
+/// `credential` with `credential_manager_unavailable` or `signin_required`).
+#[tauri::command(rename_all = "snake_case")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a command's arguments are its flat wire fields, as for every settings command"
+)]
+pub async fn settings_log_in_source_control(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    name: String,
+    kind: ReviewHostKind,
+    base_url: Option<String>,
+    organization: Option<String>,
+    username: Option<String>,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsLogInSourceControl, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    let request = SourceControlLogInRequest {
+        revision,
+        name,
+        kind,
+        base_url,
+        organization,
+        username,
+    };
+    blocking(&state, move |service| {
+        service.settings_log_in_source_control(request, &prompt)
+    })
+    .await
+}
+
+/// `settings` only. After a native confirmation, logs a recorded account in
+/// again through Git Credential Manager (ADR-0149). An account that holds a
+/// GCM login has GCM forget its saved credential for the account's username
+/// first; an account that held a pasted token is changed to a GCM login, and
+/// the token is deleted.
+///
+/// # Errors
+///
+/// As `settings_log_in_source_control`, plus the credential store codes and
+/// `credential_orphaned`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_log_in_source_control_again(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    name: String,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsLogInSourceControlAgain, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    let request = SourceControlLogInAgainRequest { revision, name };
+    blocking(&state, move |service| {
+        service.settings_log_in_source_control_again(request, &prompt)
+    })
+    .await
+}
+
+/// `settings` only. Cancels the running Git Credential Manager login, if
+/// any. With none running it does nothing. It takes nothing and grants
+/// nothing.
+///
+/// # Errors
+///
+/// `forbidden_window`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_cancel_source_control_log_in(
+    webview: Webview,
+    state: Service<'_>,
+) -> Result<(), CommandError> {
+    authorize(Command::SettingsCancelSourceControlLogIn, webview.label())?;
+    blocking(&state, move |service| {
+        service.settings_cancel_source_control_log_in();
         Ok(())
     })
     .await

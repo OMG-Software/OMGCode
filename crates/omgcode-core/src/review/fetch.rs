@@ -197,7 +197,7 @@ pub fn fetch_review(
                 // so a refused token is not reported as a failing host.
                 let stop = match record.code.as_deref() {
                     Some("review_host_unauthorized") => Some(
-                        "the review host refused the token while the files were fetched (status 401); set a new token for the host in Settings > Reviews > Review hosts",
+                        "the review host refused the token while the files were fetched (status 401); set a new token for the account, or log it in again, in Settings > System > Source control",
                     ),
                     Some("review_host_rate_limited") => Some(
                         "the review host's rate limit stopped the file fetch; start the review again later",

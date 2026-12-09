@@ -841,8 +841,9 @@ program the approved profile exposes, including an interpreter such as `sh` or
 `cmd`; that program's own parsing is part of the exact request the operator
 approves. The tool fixes its limits: a 20-second deadline, 4 KiB retained from each
 output stream, 1 GiB memory, 64 processes, 20 seconds of CPU, and 256 MiB of
-disk growth. It selects no host services, and no network except for a bound
-`gh` ([GitHub token for gh](#github-token-for-gh)).
+disk growth. It selects no host services, and no network except for a
+credentialed `git` or `gh` run
+([Source control accounts in runs](#source-control-accounts-in-runs)).
 
 Since 0.65.0 (tool schema 0.9.0) the `profile` parameter lists, as an `enum`,
 the names of the profiles recorded for the running platform, in the order
@@ -882,26 +883,65 @@ trusted runner on both Linux and Windows, and asserts a successful exit, the
 bounded output, and the consumed approval. On Linux the chat process starts in
 a delegated cgroup; on Windows the test scene grants the workspace.
 
-#### GitHub token for gh
+#### Source control accounts in runs
 
-Since 0.95.0 a workspace can bind one of its assigned toolchain profiles to a
-recorded review host of kind `github` ([ADR-0147](adr/0147-give-a-bound-gh-profile-a-github-review-hosts-token.md)):
-`omgcode workspace gh-token-bind <workspace> <profile> <host> --revision <n>`,
-`gh-token-unbind`, and `gh-token-list`, or the **GitHub token** select beside
-each assigned profile on the workspace's page of the `settings` window, which
-asks for a native confirmation before it binds. A binding is configuration:
-it advances the settings revision, so pending command approvals of the
-workspace go stale, and it ends when the workspace is unregistered, the
-profile is unassigned or removed, or the host is removed. A GitHub Enterprise
-host is refused, because `gh` sends `GH_ENTERPRISE_TOKEN` to any host a
-command names. A host signed in with GitHub (ADR-0148) gives `gh` its current
-access token, refreshed before a tool-enabled chat turn in the bound
-workspace when it had less than an hour left; a token that has expired or a sign-in that ended refuses the command
-before it starts.
+Since 0.97.0 a workspace can use the source control accounts recorded on the
+**Source control** page of the `settings` window or by the trusted CLI
+`review-host` commands
+([ADR-0149](adr/0149-sign-source-control-accounts-in-through-git-credential-manager-and-give-validated-git-and-gh-runs-a-workspaces-accounts.md)).
+It replaces the per-profile `gh` binding of 0.95.0 (ADR-0147), whose events
+still replay but change nothing. An account holds either a pasted token in
+protected storage or a Git Credential Manager (GCM) login, whose token GCM
+keeps; core reads a GCM token, non-interactively and with no lock held, just
+before the run, and refuses the call with GCM's code, such as
+`signin_required`, when it cannot.
 
-A model command gets the token only when its `program` is `gh` by its bare
-name (also `gh.exe` on Windows) and the workspace binds the named profile.
-Under the lock that admits the call, before any approval is requested:
+A workspace selects accounts with `omgcode workspace account-select
+<workspace> <account> --revision <n>`, `account-deselect`, and
+`account-list`, or a switch per account on the workspace's page, which asks
+for a native confirmation before it selects. It uses at most one account of
+each kind and endpoint: selecting another replaces the first. A selection is
+configuration: it advances the settings revision, so pending command
+approvals of the workspace go stale, and it ends when the workspace is
+unregistered or the account removed. Each selection keeps room for its
+deselection event in the settings journal, so a full journal can still end
+it.
+
+A model command gets credentials only when its `program` is `git` or `gh` by
+its bare name (also with `.exe` on Windows), the workspace selects an account
+it can use, and:
+
+- for `git`, the first argument is `push`, `fetch`, `pull`, `clone`, or
+  `ls-remote`. A command that starts with an option and names one of those
+  later is answered with `git_arguments_refused`. Any other `git` command
+  runs as before, offline and without a credential;
+- for `gh`, the workspace uses exactly one account of kind `github`
+  (github.com) and the arguments pass the `gh` rules below.
+
+Under the lock that admits the call, before any approval is requested, the
+arguments are checked and the workspace's `task_network` preference must
+permit network access, or the call is answered with
+`source_control_network_disabled`. The run then selects network access, and
+its effective state is the most restrictive of the model command state and
+`task_network`: it runs without an approval only when both are `allow`. The
+runner refuses such a standing-allow run under its own lock, and its watcher
+withdraws it, once either leaves `allow`. The approval's digest appends
+`source-control-accounts` and each account's name and identifier to the
+command digest (every other command's digest is unchanged), and its review
+shows **Network** on and a **Source control accounts** field that names them,
+never a token. The turn passes the identifiers it read under the lock that
+admitted the call, and the runner refuses the run unless the workspace still
+selects each of them. The trusted CLI `run` passes no credential.
+
+`git` argument rules, answered with `git_arguments_refused`: no global option
+precedes the subcommand; `--upload-pack`, `--receive-pack`, `--exec`,
+`--template`, `--config`, and `--recurse-submodules` are refused, and so are
+`-u` and `-c` on `clone` and `ls-remote`; a remote given as a URL must use
+`https`; no operand may use a `::` transport; and a `host:path` operand is
+refused in the repository position only, so a refspec such as `HEAD:main`
+passes.
+
+`gh` argument rules, answered with `gh_arguments_refused`:
 
 - the arguments must start with `pr`, `issue`, `repo`, `api`, `run`,
   `workflow`, `release`, `search`, `label`, or `status`, and must not be
@@ -930,55 +970,66 @@ Under the lock that admits the call, before any approval is requested:
   `--notes-file`, `--input`, or `-F`, which `gh` reads as a local file or
   field, is not a host: it skips that check and the `ghe.com` and
   `github.localhost` name checks, but a URL is refused in it. Every other
-  argument, a `.` path included, still gets the name checks. A refusal is
-  answered with `gh_arguments_refused`;
-- the workspace's `task_network` preference must permit network access, or the
-  call is answered with `github_network_disabled`.
+  argument, a `.` path included, still gets the name checks.
 
-The run then selects network access, and its effective state is the most
-restrictive of the model command state and `task_network`: it runs without an
-approval only when both are `allow`. The runner refuses such a standing-allow
-run under its own lock, and its watcher withdraws it, once either leaves
-`allow`. The approval's digest appends the host's
-name and identifier to the command digest (every other command's digest is
-unchanged), and its review shows **Network** on and a **GitHub token** field
-that names the host, never the token. The turn passes the identifier it read
-under the lock that admitted the call, and the runner refuses the run unless
-the live binding names it. The trusted CLI `run` passes no token. Each binding
-keeps room for its unbind event in the settings journal, so a full journal can
-still end it.
+Under its own settings lock the runner checks the selection, the program, and
+the arguments again, then:
 
-Under its own settings lock the runner checks the binding, the program, and the
-arguments again, and refuses the run unless the resolved `gh` lies in a
-read-only profile root outside the workspace and every granted folder the run
-may write, that folder holds no `config.yml`, `hosts.yml`, or `state.yml`, on
-Windows the workspace's container may change neither the resolved `gh` nor
-any folder above it (write, append, add or delete an entry, or change its
-attributes or security). The entries for the container's own SID, all
-application packages, all restricted application packages, and the
-`internetClient` capability are read in their stored order, as Windows reads
-them, so an earlier deny removes a right; an entry for `Everyone` or `Users`
-alone cannot pass a container's package check and is not counted; and an
-entry of another type, such as a conditional allow, counts as a change. A
-`gh` beneath the container's own profile folder is refused. No `PATH` entry
-of the profile may hold `git`, which would let `gh` choose a host from a
-repository's remotes. It reads the token through the review host's
-credential binding and adds `GH_TOKEN`, `GH_HOST=github.com`, `GH_CONFIG_DIR`
-set to the folder that holds `gh`, `GH_PROMPT_DISABLED`,
-`GH_NO_UPDATE_NOTIFIER`, `GH_NO_EXTENSION_UPDATE_NOTIFIER`,
-`GH_SPINNER_DISABLED`, `GH_TELEMETRY=false`, `DO_NOT_TRACK`, `GH_PAGER=cat`,
-and `NO_COLOR` after the profile's variables, leaving out any profile variable
-named `GH_*`, `GITHUB_*`, `*_PROXY`, `PAGER`, `BROWSER`, `EDITOR`, `VISUAL`,
-`DEBUG`, `DO_NOT_TRACK`, `NO_COLOR`, `SSL_CERT_FILE`, or `SSL_CERT_DIR`. Every
-occurrence of the token's bytes in the retained output, and, when the output
-was truncated, any prefix of the token that ends it, is replaced with
-`[redacted GitHub token]`; the byte counts are those the run wrote. The run
-journal records the host's name in `github_host` and its identifier in
-`github_host_id`, and the watcher withdraws the run when the workspace no
-longer binds its profile to that host identifier, so a host removed and added
-again under the same name does not keep the run. Binding the profile again,
-from the trusted CLI or the `settings` window, waits for the runs it
-withdraws.
+- **Binaries.** `git` (on Windows Git for Windows' `cmd\git.exe` launcher,
+  the `mingw64\bin\git.exe` it starts, and the
+  `mingw64\libexec\git-core\git-remote-https.exe` that sends the token; on
+  Linux `git` and its `git-remote-https`), `gh`, and for `gh` any `git` on the
+  run's `PATH`, must each lie in a folder that only an administrator can
+  change, as must every folder above it and every folder on the run's
+  `PATH`. On Windows each must also carry a valid Authenticode signature from
+  its pinned publisher: `Johannes Schindelin` for Git for Windows and
+  `GitHub, Inc.` for `gh`. GCM is checked the same way, with the publisher
+  `GitHub`, before it is started. A per-user installation is refused.
+- **Repository configuration.** The repository's `config` and
+  `config.worktree`, and a linked worktree's common folder's, must parse and
+  hold only allowlisted keys: the `core` keys that set file handling, and
+  `remote.*`, `branch.*`, `user.*`, `init.*`, `push.*`, `pull.*`, `fetch.*`,
+  `extensions.*`, `color.*`, and `advice.*` keys that start no program and
+  change no transport.
+- **`gh` configuration.** `gh` must lie in a read-only profile root outside
+  the workspace and every writable granted folder, and its folder holds no
+  `config.yml`, `hosts.yml`, or `state.yml`.
+- **Runs alone.** A credentialed run starts only when no other run of its
+  workspace is live, and no run starts beside a live credentialed one.
+
+A failed binary or configuration check is answered with
+`source_control_refused` and names the program's role or the key, never a
+path. There is no fallback to an unchecked binary.
+
+Both kinds of credentialed run leave out every profile variable that could
+redirect `gh`, Git, their transport, or the loader: a name that starts with
+`GH_`, `GITHUB_`, `GIT_`, `GCM_`, `CURL_`, `SSL_`, `LD_`, or `XDG_CONFIG`,
+ends with `_PROXY`, or is `PAGER`, `BROWSER`, `EDITOR`, `VISUAL`, `DEBUG`,
+`DO_NOT_TRACK`, `NO_COLOR`, `SSH_ASKPASS`, `PREFIX`, or `EXEPATH`, compared
+without regard to case. A `git` run then gets `GIT_CONFIG_GLOBAL` naming a
+file that cannot exist, `GIT_TERMINAL_PROMPT=0`, and command-scope
+configuration (`GIT_CONFIG_COUNT`): an empty `credential.helper`, a
+`core.hooksPath` that cannot exist, `core.fsmonitor=false`,
+`protocol.allow=never` with `protocol.https.allow=always`,
+`submodule.recurse=false`, `maintenance.auto=false`, and for each account and
+each of its web roots `http.<root>/.extraHeader` holding `Authorization: Basic
+base64(username:token)`. Git matches the header against the final URL, so a
+rewritten remote never receives it. A `gh` run gets `GH_TOKEN`,
+`GH_HOST=github.com`, `GH_CONFIG_DIR` set to the folder that holds `gh`,
+`GH_PROMPT_DISABLED`, `GH_NO_UPDATE_NOTIFIER`,
+`GH_NO_EXTENSION_UPDATE_NOTIFIER`, `GH_SPINNER_DISABLED`,
+`GH_TELEMETRY=false`, `DO_NOT_TRACK`, `GH_PAGER=cat`, and `NO_COLOR` after
+the profile's variables, and the same Git configuration without a header, so
+a `git` that `gh` starts runs no hook or helper.
+
+Every occurrence of a token's or header's bytes in the retained output, and,
+when the output was truncated, any prefix that ends it, is replaced with
+`[redacted source control token]`; the byte counts are those the run wrote.
+The run journal records the accounts' names and identifiers in `accounts`,
+never a token, and the watcher withdraws the run when the workspace no longer
+selects one of them, so an account removed and added again under the same
+name does not keep the run. Selecting or deselecting from the trusted CLI or
+the `settings` window waits for the runs it withdraws.
 
 The argument rules do not limit which file a file argument names, so
 `--body-file`, `--input`, or `-F @path` can upload any file the run can read.
@@ -995,11 +1046,13 @@ grants no `/proc`, so `/proc/self/environ` is refused, directly or through a
 link the run makes, and a confinement test checks both. On Windows no file
 exposes a process's environment.
 
-`gh` can do with the token what the token's own scopes allow. The token the
-review host steps recommend reads pull requests and contents only, so a
-command that writes, such as `gh pr comment`, is refused by GitHub unless the
-operator gives the token more. No `gh` run with a token was made against
-GitHub, and no confined acceptance run was made with `gh`.
+`git` and `gh` can do with the token what the token's own scopes allow. A GCM
+login's GitHub token reaches every repository the account can. No
+credentialed `git` or `gh` run was made against a real host, and no confined
+acceptance run was made with either. A program that such a run starts, such
+as a filter that the installation's own system configuration names, can read
+the token; the rules above close the routes that were found, and the list is
+reviewed, not proven complete.
 
 The approval-gated `workspace_edit_file` tool (0.28.0, ADR-0043) uses the same
 approval records with the `file_write` operation, but never starts a process:
@@ -1506,8 +1559,9 @@ nothing. Adding proposals with a workspace chosen also assigns them to it
   and a link to a file of another name, compares Windows folders ignoring
   case, sets `GH_PROMPT_DISABLED=1` and `GH_NO_UPDATE_NOTIFIER=1`, records no
   token, and is not qualified. Model runs have no network, so its commands that call GitHub,
-  such as `gh pr view`, fail, unless the workspace binds the profile to a
-  GitHub review host ([GitHub token for gh](#github-token-for-gh), ADR-0147).
+  such as `gh pr view`, fail, unless the workspace uses a GitHub source
+  control account
+  ([Source control accounts in runs](#source-control-accounts-in-runs), ADR-0149).
 - **Inputs:** the standard install folders, the operator's `PATH`,
   `JAVA_HOME`, `GOROOT`, and `RUSTUP_HOME`, and small files the installers
   wrote (rustup's `settings.toml`, a JDK's `release`, Go's `VERSION`), each
@@ -1560,8 +1614,8 @@ nothing. Adding proposals with a workspace chosen also assigns them to it
   when it is a runtime without a compiler, and that offline runs cannot
   download dependencies.
 
-Known limits: a model command runs with no network (apart from a bound `gh`,
-ADR-0147), a 20-second deadline, and
+Known limits: a model command runs with no network (apart from a
+credentialed `git` or `gh` run, ADR-0149), a 20-second deadline, and
 1 GiB of memory, so a `cargo` build that needs crates.io dependencies fails
 unless they are already present. Only a trusted CLI `run --network` under the
 workspace's `task_network` preference can fetch them. Toolchains installed in

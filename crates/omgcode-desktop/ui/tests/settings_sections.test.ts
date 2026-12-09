@@ -26,14 +26,8 @@ import {
   WEB_HOSTS_HELP,
   webHostMessage,
 } from "../src/settings/web_hosts";
-import {
-  GH_TOKEN_NONE,
-  GH_TOKEN_NOTE,
-  ghTokenLabel,
-  PROFILES_EMPTY,
-  PROFILES_HELP,
-  useProfileLabel,
-} from "../src/settings/workspace_profiles";
+import { ACCOUNTS_EMPTY, ACCOUNTS_HELP, useAccountLabel } from "../src/settings/workspace_accounts";
+import { PROFILES_EMPTY, PROFILES_HELP, useProfileLabel } from "../src/settings/workspace_profiles";
 import {
   ALL_TOOLS_LABEL,
   PACKAGE_CACHE_HELP,
@@ -79,7 +73,7 @@ function workspace(id: string, folder: string, extra: Partial<WorkspaceSettingsV
     git_worker: { state: "ready", folder_display: null },
     granted_folders: [],
     profiles: [],
-    gh_token_bindings: [],
+    source_control_accounts: [],
     write_tools: { ...ALL_TOOLS },
     package_cache_root: null,
     instructions: "",
@@ -237,11 +231,11 @@ describe("settings navigation", () => {
       "Toolchains",
       "Skills",
       "Sandbox grants",
-      "Review hosts",
+      "Source control",
       "Review skills",
     ]);
-    // The group labels are text, not controls (ADR-0136); Reviews follows System (ADR-0142) and
-    // holds the hosts before the skills (ADR-0143).
+    // The group labels are text, not controls (ADR-0136); Reviews follows System (ADR-0142).
+    // Source control closes System, and Review hosts is gone (ADR-0149).
     expect(
       Array.from(root.querySelectorAll(".nav-group-label")).map((label) => label.textContent),
     ).toEqual(["Chat", "Workspaces", "System", "Reviews"]);
@@ -479,7 +473,7 @@ describe("workspaces in the navigation", () => {
       "Toolchains",
       "Skills",
       "Sandbox grants",
-      "Review hosts",
+      "Source control",
       "Review skills",
       "Refresh",
     ]);
@@ -1838,158 +1832,115 @@ describe("toolchain profiles on the workspace page (ADR-0107)", () => {
     expect(root.querySelector(".workspace-profile")).toBeNull();
   });
 
-  describe("GitHub token binding (ADR-0147)", () => {
-    const host = (name: string, kind: ReviewHostView["kind"]): ReviewHostView => ({
-      name,
-      kind,
-      kind_label: kind,
-      base_url: null,
-      organization: null,
-      rest_origin: "https://api.github.com",
-      token_readable: true,
-      sign_in: null,
-    });
-    const HOSTS = [
-      host("work", "github"),
-      host("corp", "github_enterprise"),
-      host("lab", "gitlab"),
-      host("home", "github"),
-    ];
+  it("no longer offers a GitHub token per profile (ADR-0149)", async () => {
+    await start(() =>
+      overview({
+        toolchain_profiles: RECORDED,
+        workspaces: [workspace(A, "/home/dev/a", { profiles: ["rust"] })],
+      }),
+    );
+    expect(root.querySelector(".workspace-profile-token")).toBeNull();
+    expect(root.querySelector(".workspace-profile-list select")).toBeNull();
+  });
+});
 
-    function tokenSelect(name: string): HTMLSelectElement | null {
-      return root.querySelector<HTMLSelectElement>(`select[aria-label="${ghTokenLabel(name)}"]`);
+describe("source control accounts on the workspace page (ADR-0149)", () => {
+  const account = (name: string, kind: ReviewHostView["kind"]): ReviewHostView => ({
+    name,
+    kind,
+    kind_label: kind,
+    base_url: null,
+    organization: null,
+    rest_origin: "https://api.github.com",
+    token_readable: true,
+    credential_manager: name === "work" ? "octo-cat" : null,
+    username: "x-access-token",
+    sign_in: null,
+  });
+  const ACCOUNTS = [account("work", "github"), account("lab", "gitlab")];
+
+  function accountSwitch(name: string): HTMLInputElement | null {
+    return root.querySelector<HTMLInputElement>(`input[aria-label="${useAccountLabel(name)}"]`);
+  }
+
+  function flip(name: string): void {
+    const box = accountSwitch(name);
+    if (box === null) {
+      throw new Error(`No switch for ${name}`);
     }
+    box.checked = !box.checked;
+    box.dispatchEvent(new Event("change"));
+  }
 
-    it("offers None and each github host by name, for an assigned profile only", async () => {
-      await start(() =>
-        overview({
-          toolchain_profiles: RECORDED,
-          review_hosts: HOSTS,
-          workspaces: [workspace(A, "/home/dev/a", { profiles: ["rust"] })],
-        }),
-      );
-      const select = tokenSelect("rust");
-      expect(Array.from(select?.options ?? [], (option) => option.text)).toEqual([
-        GH_TOKEN_NONE,
-        "work",
-        "home",
-      ]);
-      expect(select?.value).toBe("");
-      // The profile that is not assigned has no control.
-      expect(tokenSelect("go")).toBeNull();
-      expect(root.textContent).not.toContain(GH_TOKEN_NOTE);
-    });
+  it("shows one switch per account, on when the workspace uses it", async () => {
+    await start(() =>
+      overview({
+        review_hosts: ACCOUNTS,
+        // Core compares names case-insensitively, and so does the page.
+        workspaces: [workspace(A, "/home/dev/a", { source_control_accounts: ["WORK"] })],
+      }),
+    );
+    expect(root.textContent).toContain(ACCOUNTS_HELP);
+    expect(accountSwitch("work")?.checked).toBe(true);
+    expect(accountSwitch("lab")?.checked).toBe(false);
+    // The help sits with the Task network row that each credentialed command needs.
+    const block = root.querySelector(".workspace-accounts");
+    expect(block?.previousElementSibling?.textContent).toContain("Task network");
+  });
 
-    it("shows the recorded binding as the selected value", async () => {
-      await start(() =>
-        overview({
-          toolchain_profiles: RECORDED,
-          review_hosts: HOSTS,
-          workspaces: [
-            workspace(A, "/home/dev/a", {
-              profiles: ["rust"],
-              gh_token_bindings: [{ profile: "rust", host: "home" }],
-            }),
-          ],
-        }),
-      );
-      expect(tokenSelect("rust")?.value).toBe("home");
-    });
-
-    it("binds a chosen host with names only, and unbinds on None", async () => {
-      await start(
-        () =>
-          overview({
-            toolchain_profiles: RECORDED,
-            review_hosts: HOSTS,
-            workspaces: [workspace(A, "/home/dev/a", { profiles: ["rust"] })],
-          }),
-        {
-          settings_bind_gh_token: () =>
-            overview({
-              revision: 4,
-              toolchain_profiles: RECORDED,
-              review_hosts: HOSTS,
-              workspaces: [
-                workspace(A, "/home/dev/a", {
-                  profiles: ["rust"],
-                  gh_token_bindings: [{ profile: "rust", host: "work" }],
-                }),
-              ],
-            }),
-          settings_unbind_gh_token: () =>
-            overview({
-              revision: 5,
-              toolchain_profiles: RECORDED,
-              review_hosts: HOSTS,
-              workspaces: [workspace(A, "/home/dev/a", { profiles: ["rust"] })],
-            }),
-        },
-      );
-      const choose = (value: string) => {
-        const select = tokenSelect("rust");
-        if (select === null) {
-          throw new Error("No token select");
-        }
-        select.value = value;
-        select.dispatchEvent(new Event("change"));
-      };
-      choose("work");
-      await settle();
-      expect(ipc.callsTo("settings_bind_gh_token")[0]?.args).toEqual({
-        revision: 3,
-        workspace_id: A,
-        profile: "rust",
-        host: "work",
+  it("selects and deselects an account with names only", async () => {
+    const used = (names: string[], revision: number) => () =>
+      overview({
+        revision,
+        review_hosts: ACCOUNTS,
+        workspaces: [workspace(A, "/home/dev/a", { source_control_accounts: names })],
       });
-      expect(ipc.callsTo("settings_unbind_gh_token")).toHaveLength(0);
-      expect(tokenSelect("rust")?.value).toBe("work");
-
-      choose("");
-      await settle();
-      expect(ipc.callsTo("settings_unbind_gh_token")[0]?.args).toEqual({
-        revision: 4,
-        workspace_id: A,
-        profile: "rust",
-      });
-      expect(tokenSelect("rust")?.value).toBe("");
+    await start(used([], 3), {
+      settings_select_source_control_account: used(["lab"], 4),
+      settings_deselect_source_control_account: used([], 5),
     });
-
-    it("shows the recorded state again when the operator declines", async () => {
-      await start(
-        () =>
-          overview({
-            toolchain_profiles: RECORDED,
-            review_hosts: HOSTS,
-            workspaces: [workspace(A, "/home/dev/a", { profiles: ["rust"] })],
-          }),
-        { settings_bind_gh_token: () => rejection("cancelled", "No change was made.") },
-      );
-      const select = tokenSelect("rust");
-      if (select === null) {
-        throw new Error("No token select");
-      }
-      select.value = "work";
-      select.dispatchEvent(new Event("change"));
-      await settle();
-      expect(ipc.callsTo("settings_bind_gh_token")).toHaveLength(1);
-      expect(tokenSelect("rust")?.value).toBe("");
+    flip("lab");
+    await settle();
+    expect(ipc.callsTo("settings_select_source_control_account")[0]?.args).toEqual({
+      revision: 3,
+      workspace_id: A,
+      account: "lab",
     });
+    expect(accountSwitch("lab")?.checked).toBe(true);
 
-    it("says where to add a host when no github host is recorded", async () => {
-      await start(() =>
+    flip("lab");
+    await settle();
+    expect(ipc.callsTo("settings_deselect_source_control_account")[0]?.args).toEqual({
+      revision: 4,
+      workspace_id: A,
+      account: "lab",
+    });
+    expect(accountSwitch("lab")?.checked).toBe(false);
+  });
+
+  it("shows the recorded state again when the operator declines", async () => {
+    await start(
+      () =>
         overview({
-          toolchain_profiles: RECORDED,
-          review_hosts: [host("corp", "github_enterprise"), host("lab", "gitlab")],
-          workspaces: [workspace(A, "/home/dev/a", { profiles: ["rust"] })],
+          review_hosts: ACCOUNTS,
+          workspaces: [workspace(A, "/home/dev/a")],
         }),
-      );
-      expect(tokenSelect("rust")).toBeNull();
-      expect(root.textContent).toContain(GH_TOKEN_NOTE);
-      expect(GH_TOKEN_NOTE).toBe(
-        "To give gh a GitHub token, add a GitHub review host under Reviews.",
-      );
-      expect(root.querySelector(".workspace-profile-token a")).toBeNull();
-    });
+      {
+        settings_select_source_control_account: () => rejection("cancelled", "No change was made."),
+      },
+    );
+    flip("work");
+    await settle();
+    expect(ipc.callsTo("settings_select_source_control_account")).toHaveLength(1);
+    expect(accountSwitch("work")?.checked).toBe(false);
+  });
+
+  it("says where to add an account when none is recorded", async () => {
+    await start(() => overview({ workspaces: [workspace(A, "/home/dev/a")] }));
+    expect(accountSwitch("work")).toBeNull();
+    expect(root.textContent).toContain(ACCOUNTS_EMPTY);
+    expect(ACCOUNTS_EMPTY).toBe(
+      "No source control account is recorded. Add one under System > Source control.",
+    );
   });
 });

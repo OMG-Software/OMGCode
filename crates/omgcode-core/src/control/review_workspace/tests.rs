@@ -63,8 +63,13 @@ fn add_host_of(
         .append(
             Action::ReviewHostAdded {
                 host,
-                binding: CredentialBinding::new(credential(), CredentialBackend::WindowsDpapi),
+                binding: Some(CredentialBinding::new(
+                    credential(),
+                    CredentialBackend::WindowsDpapi,
+                )),
                 sign_in: None,
+                credential_manager: None,
+                username: None,
             },
             revision,
         )
@@ -95,7 +100,7 @@ fn host_removed(store: &ControlStore, host_id: Uuid, named: Vec<Uuid>) -> Action
         .expect("host");
     Action::ReviewHostRemoved {
         host_id,
-        credential_id: status.binding().id().clone(),
+        credential_id: Some(status.binding().expect("binding").id().clone()),
         closed_reviews: named,
     }
 }

@@ -45,7 +45,7 @@ use reqwest::{Client, Response, Url, redirect::Policy};
 use thiserror::Error;
 
 use super::authorization::{token_header, validate_review_token};
-use super::{ReviewHostEndpoint, ReviewHostKind};
+use super::{ReviewHostEndpoint, ReviewHostKind, TokenScheme};
 use crate::control::Secret;
 use crate::turn::CancelToken;
 use crate::web_fetch::address::{
@@ -558,6 +558,17 @@ fn process_lookups() -> Arc<LookupLimit> {
     Arc::clone(LOOKUPS.get_or_init(|| Arc::new(LookupLimit::new(MAX_IN_FLIGHT))))
 }
 
+/// The authorization header for a token that core's checked load returned,
+/// or [`ReviewHostError::TokenUnusable`] when it cannot be one.
+fn header(
+    token: &Secret,
+    scheme: TokenScheme,
+    username: &str,
+) -> Result<(HeaderName, HeaderValue), ReviewHostError> {
+    validate_review_token(token).map_err(|_| ReviewHostError::TokenUnusable)?;
+    token_header(scheme, username, token).ok_or(ReviewHostError::TokenUnusable)
+}
+
 impl ReviewHostClient {
     /// A client that sends `token` to the REST origin of `endpoint`.
     ///
@@ -570,6 +581,23 @@ impl ReviewHostClient {
     /// [`ReviewHostError::TokenUnusable`] when the token cannot be a header
     /// value.
     pub fn new(endpoint: &ReviewHostEndpoint, token: &Secret) -> Result<Self, ReviewHostError> {
+        Self::with_scheme(endpoint, token, endpoint.kind().token_scheme(), "")
+    }
+
+    /// [`Self::new`] with the header scheme the token's source needs: a Git
+    /// Credential Manager token for GitLab is an OAuth token, which GitLab
+    /// takes as `Bearer`, not `PRIVATE-TOKEN` (ADR-0149). `username` is sent
+    /// only by [`TokenScheme::BasicWithUser`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn with_scheme(
+        endpoint: &ReviewHostEndpoint,
+        token: &Secret,
+        scheme: TokenScheme,
+        username: &str,
+    ) -> Result<Self, ReviewHostError> {
         Self::build(
             endpoint.kind(),
             endpoint.rest_base().clone(),
@@ -577,7 +605,7 @@ impl ReviewHostClient {
             scope_for(endpoint.kind()),
             ClientPolicy::production(),
             process_lookups(),
-            token,
+            header(token, scheme, username)?,
         )
     }
 
@@ -588,10 +616,8 @@ impl ReviewHostClient {
         scope: AddressScope,
         policy: ClientPolicy,
         lookups: Arc<LookupLimit>,
-        token: &Secret,
+        token: (HeaderName, HeaderValue),
     ) -> Result<Self, ReviewHostError> {
-        validate_review_token(token).map_err(|_| ReviewHostError::TokenUnusable)?;
-        let token = token_header(kind, token).ok_or(ReviewHostError::TokenUnusable)?;
         Ok(Self {
             kind,
             rest_base,
@@ -649,7 +675,7 @@ impl ReviewHostClient {
             scope,
             ClientPolicy::loopback(deadline),
             lookups,
-            token,
+            header(token, kind.token_scheme(), "")?,
         )
     }
 

@@ -1,6 +1,7 @@
 //! Native handle validation and a process-tree runner core. This does not
 //! implement an execution sandbox.
 
+pub mod binary_trust;
 pub mod broker;
 pub mod browser;
 pub mod container;

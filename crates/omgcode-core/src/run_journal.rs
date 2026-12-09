@@ -208,6 +208,36 @@ pub struct RunStart {
     /// live binding (ADR-0147). Present exactly when `github_host` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub github_host_id: Option<Uuid>,
+    /// The source control accounts a credentialed `git` or `gh` run got
+    /// (ADR-0149), by name and identifier, never a token. Empty for every
+    /// other run. The watcher withdraws the run when the workspace no longer
+    /// selects one of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<RunAccount>,
+}
+
+/// One source control account a credentialed run got (ADR-0149).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunAccount {
+    /// The account's name when the run started.
+    pub name: String,
+    /// The account's immutable identifier.
+    pub host_id: Uuid,
+}
+
+/// Whether `accounts` is a list a run start may record: at most as many as
+/// the settings hold, each a valid name and identifier, none twice.
+fn valid_accounts(accounts: &[RunAccount]) -> bool {
+    accounts.len() <= crate::control::MAX_REVIEW_HOSTS
+        && accounts.iter().enumerate().all(|(index, account)| {
+            crate::review_host::valid_review_host_name(&account.name)
+                && valid_uuid(account.host_id)
+                && accounts
+                    .iter()
+                    .skip(index + 1)
+                    .all(|other| other.host_id != account.host_id)
+        })
 }
 
 fn is_false(value: &bool) -> bool {
@@ -769,6 +799,9 @@ impl RunJournal {
                     })
                     || start.github_host.is_some() != start.github_host_id.is_some()
                     || start.github_host_id.is_some_and(|id| !valid_uuid(id))
+                    || !valid_accounts(&start.accounts)
+                    || (!start.accounts.is_empty()
+                        && (start.network.is_none() || start.github_host.is_some()))
                 {
                     return Err(RunJournalError::Invalid("invalid or duplicate run start"));
                 }

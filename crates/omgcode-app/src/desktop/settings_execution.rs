@@ -130,33 +130,6 @@ pub struct ProfileAssignmentRequest {
     pub name: String,
 }
 
-/// Arguments of `settings_bind_gh_token` (ADR-0147). Names only: the token
-/// stays in protected storage and is read by the runner.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct GhTokenBindRequest {
-    /// The settings revision the window last read.
-    pub revision: u64,
-    /// A registered workspace.
-    pub workspace_id: Uuid,
-    /// The recorded name of a toolchain profile assigned to the workspace.
-    pub profile: String,
-    /// The recorded name of a review host of kind `github`.
-    pub host: String,
-}
-
-/// Arguments of `settings_unbind_gh_token` (ADR-0147).
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct GhTokenUnbindRequest {
-    /// The settings revision the window last read.
-    pub revision: u64,
-    /// A registered workspace.
-    pub workspace_id: Uuid,
-    /// The recorded name of the toolchain profile whose binding ends.
-    pub profile: String,
-}
-
 /// Arguments of `settings_add_package_profile`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -510,19 +483,6 @@ fn unassign_confirmation(workspace_folder: &str, name: &str, revoked: &[String])
     }
 }
 
-/// The native confirmation for giving a workspace profile's `gh` a review
-/// host's token (ADR-0147). Fixed text apart from the three names.
-fn bind_gh_token_confirmation(workspace_folder: &str, profile: &str, host: &str) -> Confirmation {
-    Confirmation {
-        title: "Give gh a GitHub token",
-        message: format!(
-            "Give the toolchain profile {} the token of the review host {} in the workspace\n{workspace_folder}?\n\nA model command in this workspace that starts this profile's gh gets the host's token as GH_TOKEN and network access. It still needs the workspace's command and task networking preferences; under Allow for both it runs without asking. gh sends the token to github.com only.",
-            named(profile),
-            named(host),
-        ),
-    }
-}
-
 /// The native confirmation for removing a toolchain profile. `workspaces`
 /// holds, for each workspace it is assigned to, the workspace folder and the
 /// display-safe folders of the grants the removal releases there.
@@ -859,88 +819,6 @@ impl DesktopService {
                 &revocations,
                 RevokingChange::Recorded,
             ))
-        })
-    }
-
-    /// `settings` only. After a native confirmation that names the workspace,
-    /// the profile, and the review host, bind the profile's `gh` to the host's
-    /// token (ADR-0147). The binding is configuration: a model command of the
-    /// profile still needs the workspace's command and task-network
-    /// preferences and its approval. No token is read or shown here.
-    ///
-    /// # Errors
-    ///
-    /// `unknown_workspace`; `control` for an unknown profile or host, a
-    /// profile not assigned to the workspace, or a host whose kind is not
-    /// `github`; `cancelled`; `stale_revision`; `settings_change_running`;
-    /// `busy`.
-    pub fn settings_bind_gh_token(
-        &self,
-        request: GhTokenBindRequest,
-        prompt: &dyn SettingsPrompt,
-    ) -> Result<SettingsOverview, DesktopError> {
-        let _guard = ChangeGuard::take(&self.inner.settings_change)?;
-        check_name(&request.profile)?;
-        check_name(&request.host)?;
-        let (workspace_id, confirmation) = {
-            let store = self.inner.open_or_create_control()?;
-            check_revision(&store, request.revision)?;
-            let workspace = store
-                .registered_workspace(request.workspace_id)
-                .ok_or_else(DesktopError::unknown_workspace)?;
-            let profile = store
-                .profile(&request.profile)
-                .ok_or_else(|| DesktopError::from_control(&ControlError::UnknownProfile))?
-                .profile()
-                .name()
-                .to_owned();
-            let host = store
-                .review_host(&request.host)
-                .ok_or_else(|| DesktopError::from_control(&ControlError::UnknownReviewHost))?
-                .name()
-                .to_owned();
-            let confirmation = bind_gh_token_confirmation(
-                &folder_of_directory(workspace.directory_path()),
-                &profile,
-                &host,
-            );
-            (workspace.id(), confirmation)
-        };
-        confirm(prompt, &confirmation)?;
-        self.apply(|store| {
-            store
-                .bind_gh_token(
-                    workspace_id,
-                    &request.profile,
-                    &request.host,
-                    request.revision,
-                )
-                .map(|_| ())
-        })
-    }
-
-    /// `settings` only. End a profile's GitHub token binding (ADR-0147).
-    /// Unbinding narrows access, so no dialog opens (ADR-0115). The runs that
-    /// used the binding are stopped, and the call waits for them as other
-    /// settings changes do.
-    ///
-    /// # Errors
-    ///
-    /// `unknown_workspace`; `control` for an unknown profile or one with no
-    /// binding; `stale_revision`; `settings_change_running`; `busy`;
-    /// `runs_not_stopped`; `runs_unchecked`.
-    pub fn settings_unbind_gh_token(
-        &self,
-        request: GhTokenUnbindRequest,
-    ) -> Result<SettingsOverview, DesktopError> {
-        let _guard = ChangeGuard::take(&self.inner.settings_change)?;
-        check_name(&request.profile)?;
-        self.apply(|store| {
-            let workspace_id = store
-                .registered_workspace(request.workspace_id)
-                .map(|workspace| workspace.id())
-                .ok_or(ControlError::UnknownWorkspace)?;
-            store.unbind_gh_token(workspace_id, &request.profile, request.revision)
         })
     }
 

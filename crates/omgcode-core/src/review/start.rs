@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use uuid::Uuid;
@@ -26,19 +27,20 @@ use super::model::{MAX_FETCH_REQUESTS, display_text};
 use super::tools::{ledger_stem, remove_ledger_files};
 use super::url::{UrlHost, parse_pull_request_url};
 use crate::control::{
-    ControlError, ControlStore, CredentialStore, LoadedReviewHost, ReviewCloseReason,
-    ReviewFolderState, ReviewHostUseError,
+    ControlError, ControlStore, CredentialManagerToken, CredentialStore, LoadedReviewHost,
+    ReviewCloseReason, ReviewFolderState, ReviewHostUseError,
 };
 use crate::policy::WorkspaceId;
 use crate::review_host::{ReviewHostClient, ReviewHostError};
 use crate::session::{ReviewStarted, SessionError, SessionJournal};
 use crate::skills::SkillName;
+use crate::source_control::credential_manager::{CredentialManager, CredentialManagerAccount};
 use crate::turn::CancelToken;
 
 /// The refusal when no review host is recorded at all: nothing was sent.
-pub(crate) const NO_HOST_TEXT: &str = "no review host is recorded, so nothing was sent; add the code host and a token for it in Settings > Reviews > Review hosts, then start the review again";
+pub(crate) const NO_HOST_TEXT: &str = "no source control account is recorded, so nothing was sent; add an account for the code host in Settings > System > Source control, then start the review again";
 /// The refusal when hosts are recorded but none owns the address.
-pub(crate) const UNMATCHED_TEXT: &str = "the address is not a pull request address of a recorded review host, so nothing was sent; check the address, or add its host in Settings > Reviews > Review hosts";
+pub(crate) const UNMATCHED_TEXT: &str = "the address is not a pull request address of a recorded source control account, so nothing was sent; check the address, or add an account for its host in Settings > System > Source control";
 
 /// How old an unrecorded review folder must be before a start deletes it.
 const ORPHAN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -109,15 +111,16 @@ pub(crate) fn start_with<E: From<ReviewError>>(
     // The addressed host's GitHub sign-in is refreshed before its token is
     // loaded, outside the settings lock (ADR-0148). No other host is
     // contacted, and a failure shows when the load refuses the token.
+    // A Git Credential Manager login's token is read the same way (ADR-0149);
+    // a failure shows when the load finds no token for the account.
     let refresh = |host_id: Uuid| {
         let _failures =
             crate::control::refresh_github_sign_in_of_host(data_directory, host_id, cancel);
+        credential_manager_token(data_directory, host_id, cancel)
     };
     let refreshed = addressed_host(request);
-    if let Some(host_id) = refreshed {
-        refresh(host_id);
-    }
-    let first = plan(request, make_client);
+    let fetched = refreshed.and_then(refresh);
+    let first = plan(request, make_client, fetched.clone());
     // The host can be replaced or added between that look and the plan's. Then
     // the host the plan now names is refreshed once and the plan made again,
     // so its token is the refreshed one.
@@ -128,8 +131,8 @@ pub(crate) fn start_with<E: From<ReviewError>>(
     let plan = match now_named {
         Some(host_id) if Some(host_id) != refreshed => {
             drop(first);
-            refresh(host_id);
-            plan(request, make_client)?
+            let fetched = refresh(host_id);
+            plan(request, make_client, fetched)?
         }
         _ => first?,
     };
@@ -175,6 +178,28 @@ fn addressed_host(request: &StartRequest<'_>) -> Option<Uuid> {
         .map(|parsed| parsed.host_id)
 }
 
+/// The token of `host_id`'s Git Credential Manager login, read with the
+/// settings released. `None` when the host is not a GCM login or GCM returns
+/// no token for it.
+fn credential_manager_token(
+    data_directory: &Path,
+    host_id: Uuid,
+    cancel: &CancelToken,
+) -> Option<Arc<CredentialManagerToken>> {
+    let login = {
+        let store = ControlStore::open_existing_waiting(data_directory)
+            .ok()
+            .flatten()?;
+        store
+            .review_hosts()
+            .iter()
+            .find(|status| status.id() == host_id)
+            .and_then(CredentialManagerAccount::of)?
+    };
+    let manager = CredentialManager::locate().ok()?;
+    manager.read(&login, cancel).ok().map(Arc::new)
+}
+
 /// What the first look at the settings decided.
 struct Plan {
     id: WorkspaceId,
@@ -185,9 +210,16 @@ struct Plan {
     rest_origin: String,
     pull_request: super::url::PullRequestRef,
     client: crate::review_host::ReviewHostClient,
+    /// The GCM login's token the plan loaded, checked again when the review
+    /// is recorded.
+    fetched: Option<Arc<CredentialManagerToken>>,
 }
 
-fn plan(request: &StartRequest<'_>, make_client: MakeClient<'_>) -> Result<Plan, ReviewError> {
+fn plan(
+    request: &StartRequest<'_>,
+    make_client: MakeClient<'_>,
+    fetched: Option<Arc<CredentialManagerToken>>,
+) -> Result<Plan, ReviewError> {
     let store = ControlStore::open_existing_waiting(request.data_directory)
         .map_err(control_refusal)?
         .ok_or(ReviewError::Refused(
@@ -247,7 +279,12 @@ fn plan(request: &StartRequest<'_>, make_client: MakeClient<'_>) -> Result<Plan,
         )
     })?;
     let loaded = store
-        .load_review_host(&credentials, parsed.host_id, &rest_origin)
+        .load_review_host(
+            &credentials,
+            parsed.host_id,
+            &rest_origin,
+            fetched.as_deref(),
+        )
         .map_err(host_use_refusal)?;
     let client = make_client(&loaded)?;
     let root = store.review_folder_root().map_err(control_refusal)?;
@@ -262,6 +299,7 @@ fn plan(request: &StartRequest<'_>, make_client: MakeClient<'_>) -> Result<Plan,
         rest_origin,
         pull_request: parsed.pull_request,
         client,
+        fetched,
     })
 }
 
@@ -342,7 +380,12 @@ fn fetch_and_record<E: From<ReviewError>>(
         ))
     })?;
     store
-        .load_review_host(&credentials, plan.host_id, &plan.rest_origin)
+        .load_review_host(
+            &credentials,
+            plan.host_id,
+            &plan.rest_origin,
+            plan.fetched.as_deref(),
+        )
         .map(drop)
         .map_err(host_use_refusal)
         .map_err(fail)?;
@@ -449,7 +492,11 @@ pub(crate) fn host_use_refusal(error: ReviewHostUseError) -> ReviewError {
         // an ended sign-in or a refresh that failed.
         ReviewHostUseError::SignIn(error) => ReviewError::Refused(
             error.code(),
-            "the host's GitHub sign-in has ended or its token has expired; sign in with GitHub again under Settings > Reviews > Review hosts; nothing was sent",
+            "the account's GitHub sign-in has ended or its token has expired; log the account in again under Settings > System > Source control; nothing was sent",
+        ),
+        ReviewHostUseError::CredentialManager => ReviewError::Refused(
+            "signin_required",
+            "Git Credential Manager returned no token for the account; choose Log in again for it under Settings > System > Source control; nothing was sent",
         ),
         other => ReviewError::Refused(
             other.code(),

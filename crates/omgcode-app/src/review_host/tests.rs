@@ -97,7 +97,7 @@ fn a_removal_records_the_host_then_deletes_the_token() {
 
     assert_eq!(removal.host_id, host.host_id);
     assert_eq!(removal.name, "acme-github");
-    assert_eq!(removal.removed, *host.binding.id());
+    assert_eq!(removal.removed, Some(host.binding.id().clone()));
     assert!(removal.closed_reviews.is_empty());
     assert!(removal.orphan.is_none());
     let store = ControlStore::open(&fixture.data).expect("store");

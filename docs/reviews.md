@@ -13,7 +13,10 @@ are the skill `purpose`, the **Review skills** settings page, and the
 per-session skill binding in core. Review hosts
 ([ADR-0143](adr/0143-record-review-hosts-with-a-token-each-and-an-https-client-for-their-rest-origin.md))
 are the host records, their tokens, the network policy and its HTTPS client,
-the `review-host` commands, and the **Review hosts** settings page. Increment
+the `review-host` commands, and the settings page. Since 0.97.0 a review
+host is also a source control account, and the **Source control** page under
+**System** replaces the **Review hosts** page
+([ADR-0149](adr/0149-sign-source-control-accounts-in-through-git-credential-manager-and-give-validated-git-and-gh-runs-a-workspaces-accounts.md)). Increment
 4a
 ([ADR-0144](adr/0144-fetch-reviews-from-github-into-isolated-review-folders-and-run-review-sessions.md))
 is the review folder, the review workspace, the two review tools, closing, the
@@ -45,13 +48,16 @@ leaves open. The term *pull request* (PR) also covers a GitLab merge request.
   post.
 - The operator edits the drafts and posts them after a native confirmation.
 - Review sessions are listed in a collapsible **Reviews** section of the
-  session sidebar. Review hosts and review skills have their own pages in the
-  `settings` window.
+  session sidebar. Source control accounts and review skills have their own
+  pages in the `settings` window.
 
 ## Review hosts
 
 A review host is an operator-recorded connection to one code host: a name, a
-kind, its endpoint, and one token in protected OS storage.
+kind, its endpoint, and either one token in protected OS storage or a Git
+Credential Manager (GCM) login. Since 0.97.0 it is also a source control
+account that a workspace's `git` and `gh` can use (ADR-0149), and several
+accounts may share a kind and endpoint.
 
 ### Kinds
 
@@ -87,9 +93,14 @@ cannot check a token's scopes before it uses them.
 | `bitbucket_data_center` | HTTP access token | Repository read | Repository read |
 
 A token that can read but not post still reviews; **Post** then fails with
-`review_host_forbidden`.
+`review_host_forbidden`. An account that a workspace's `git` also uses needs
+Git's scopes as well: Contents read and write on GitHub, `read_repository`
+and `write_repository` on GitLab, Code read and write on Azure DevOps,
+`read:repository:bitbucket` and `write:repository:bitbucket` on Bitbucket
+Cloud, and Repository write on Bitbucket Data Center. The **Source control**
+page shows these.
 
-- One token per host. The `settings` window takes it once in a write-only
+- One token or GCM login per account. The `settings` window takes a token once in a write-only
   field; the trusted CLI reads it from standard input. It is kept in protected
   OS storage (DPAPI on Windows, the Secret Service on Linux) and bound to the
   host record.
@@ -101,13 +112,21 @@ A token that can read but not post still reviews; **Post** then fails with
   process arguments, logs, or error text. An adapter loads it only through core's
   checked load, as the [security rules](security-coding-rules.md#git-and-credentials)
   require for every stored credential.
-- The token is sent only to the host's REST origin. A request to any other
-  origin never carries it. The one exception is a `github` host that a
-  workspace binds to its `gh` profile (ADR-0147): a model command that starts
-  that `gh` gets the token as `GH_TOKEN` in its environment, and `gh` sends it
-  to `github.com` and GitHub's API hosts only. The run's output has the
-  token's bytes replaced, and the run journal names the host, never the token.
-  See [GitHub token for gh](execution.md#github-token-for-gh).
+- A review sends the token only to the host's REST origin. A request to any
+  other origin never carries it. The other route is a workspace that selects
+  the account (ADR-0149): a model's `git push`, `fetch`, `pull`, `clone`, or
+  `ls-remote` sends it to the account's web roots, and `gh` gets a `github`
+  account's token as `GH_TOKEN` and sends it to `github.com` and GitHub's API
+  hosts only, after the runner checks the programs, their arguments, and the
+  repository's configuration. The run's output has the token's bytes
+  replaced, and the run journal names the account, never the token. See
+  [Source control accounts in runs](execution.md#source-control-accounts-in-runs).
+- A GCM login keeps its token in GCM, which refreshes it; OMGCode stores no
+  copy. Core reads it from GCM, non-interactively and with no lock held, just
+  before a review start, a `review_fetch_file` call, and a credentialed run,
+  then checks that the settings did not change meanwhile. A GCM account's
+  REST requests send `Authorization: Bearer`, or Basic with the GCM username
+  for the Azure DevOps kinds.
 - A token that cannot be read stops the operation. There is no fallback to
   another token or to no token, and a host without a token cannot be used.
 
@@ -116,6 +135,10 @@ A token that can read but not post still reviews; **Post** then fails with
 A `github` host's token can come from **Sign in with GitHub** instead of a
 pasted token
 ([ADR-0148](adr/0148-sign-a-github-review-host-in-through-the-oauth-device-flow.md)).
+Since 0.97.0 the **Source control** page offers no new GitHub sign-in, because
+it needs an OAuth app that the operator registers; **Log in with your
+browser** through GCM replaces it, and an account that signed in keeps
+**Sign in with GitHub again**. The trusted CLI command stays.
 
 - The operator registers an OAuth app on GitHub once, with **Enable Device
   Flow** ticked, and gives OMGCode its client ID, which is public. No client
@@ -144,9 +167,7 @@ pasted token
   per-binding lock, as the ChatGPT sign-in keeps its own. A review start
   tries to refresh the addressed host's token, and a chat turn with tools the
   tokens of hosts its workspace can load, when less than an hour is left,
-  with the settings store released; no other host is contacted. A host bound
-  to a `gh` profile counts only while the workspace's `execute`, `read`,
-  `write`, and `task_network` preferences let it run `gh`. A refresh that
+  with the settings store released; no other host is contacted. A refresh that
   GitHub refuses with `incorrect_client_credentials` or
   `device_flow_disabled`, which refuse the client before any token is
   looked at, leaves the old token usable and stops nothing. A
@@ -189,8 +210,11 @@ pasted token
 ### Registration
 
 - **Trusted CLI.** `omgcode review-host add <name> --kind <kind>
-  [--base-url <url>] [--organization <organization>] --revision <n>` reads the
-  token from standard input. `review-host list` prints the hosts without
+  [--base-url <url>] [--organization <organization>] [--username <name>]
+  --revision <n>` reads the token from standard input. `review-host log-in
+  <name> [--kind <kind>] [--base-url <url>] [--organization <organization>]
+  [--username <name>] --revision <n>` logs an account in through GCM, adding
+  one when `--kind` is given, and logs a recorded one in again otherwise. `review-host list` prints the hosts without
   tokens. `review-host remove <name> --revision <n>` removes the record and
   its token and closes the host's reviews. It deletes no review folder: the
   CLI cannot see a turn or a `review_fetch_file` call that the desktop
@@ -208,24 +232,32 @@ pasted token
   `github` host in ([GitHub sign-in](#github-sign-in)): it prints the code and
   `https://github.com/login/device` to standard error, opens the browser, and
   cancels on Ctrl-C.
-- **`settings` window.** **Reviews → Review hosts** has **Add host…**. Rust
-  shows a native confirmation that names the kind, the REST origin, and that
-  the token will be sent there and PR files downloaded from there. **Remove…**
+- **`settings` window.** **System → Source control** has **Add account…**,
+  with a provider list and a choice of **Log in with your browser** (GCM, the
+  default) or **Paste a token** (ADR-0149). Rust shows a native confirmation
+  that names the kind, the REST origin, and that the token will be sent there
+  and PR files downloaded from there; a GCM login's confirmation names GCM. **Remove…**
   is confirmed natively too, and its confirmation names how many reviews it
   closes. **Set token…** on a host's card replaces its token with no
   confirmation, because the token goes only to the origin the host already
   records. The window checks a token's shape before any dialog (not empty, not
   over 16 KiB, no control character), and core then accepts only 1 to 4,096
-  bytes of visible ASCII without a space. The **Sign in with GitHub** card
-  above the hosts, hidden while **Add host…** is open, takes a host name and a
-  client ID; a signed-in host's card shows its login, scopes, client ID, the
-  revoke page as text, and **Sign in again**.
+  bytes of visible ASCII without a space. A GCM account's card names its
+  login and has **Log in again**; a token account's card has **Log in with
+  your browser**, which changes it to a GCM login. A host signed in with
+  GitHub shows its login, scopes, client ID, the revoke page as text, and
+  **Sign in with GitHub again**. Every card names the workspaces that use the
+  account.
 - **Identity.** Each host record gets an immutable identifier when it is
   added. A review binds that identifier, not the name (see
   [the review's binding](#binding-a-review-to-its-host)). A name is 1 to 32
   characters of `[a-z0-9-]`, starting with a letter or digit, and can be
   reused after a removal; the new record gets a new identifier. At most 16
-  hosts exist. Two hosts cannot share a kind and endpoint (and organization).
+  hosts exist. Since 0.97.0 several hosts may share a kind and endpoint (and
+  organization); two GCM logins of one endpoint cannot share a username. An
+  address that two such accounts match is refused with
+  `review_address_ambiguous`, because **New Review** has no account choice
+  yet.
 - **Adding** follows the provider credentials' order
   ([provider authentication](provider-authentication.md)): the token is stored
   in the native store first, then one control-journal record adds the host and
@@ -788,11 +820,12 @@ the operator's shell runs outside the sandbox
 ### Settings window
 
 A fourth sidebar group, **Reviews**, follows the six pages of
-[ADR-0136](adr/0136-group-the-settings-window-into-six-pages-of-cards.md) with
-two pages. Increment 2 added the group with **Review skills**, and increment 3
-(ADR-0143) added **Review hosts** before it.
+[ADR-0136](adr/0136-group-the-settings-window-into-six-pages-of-cards.md).
+Increment 2 added the group with **Review skills**, and increment 3
+(ADR-0143) added **Review hosts** before it. Since 0.97.0 that page is
+**Source control**, the last page of **System** (ADR-0149).
 
-- **Review hosts**: **Add host…** in the page header and one card per host with
+- **Source control**: **Add account…** in the page header and one card per account with
   its name, kind, REST origin, organization, whether its token is readable, the
   recommended scopes behind the information button, and **Remove…**. The
   add form shows numbered steps for creating a token on the chosen kind's
@@ -919,7 +952,7 @@ list is authoritative for increment 4a. ADR-0144 records the reasons.
   token lacks a scope or the organization has not approved or authorized it,
   and a 404 that the pull request does not exist or the token cannot see its
   repository. An address that no recorded host owns says that nothing was
-  sent and names **Settings > Reviews > Review hosts**, with its own text when
+  sent and names **Settings > System > Source control** (ADR-0149), with its own text when
   no host is recorded at all. `review_fetch_file` gives the model the same
   meaning for 401, 403, and 404. The codes are unchanged, and no text holds
   the host's words, the address, or the token (ADR-0146).

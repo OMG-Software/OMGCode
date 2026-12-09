@@ -15,6 +15,7 @@ import { gitWorkerBlock } from "./git_worker";
 import { grantedFoldersBlock } from "./granted_folders";
 import { emptyLine, facts, settingInfo } from "./parts";
 import { webHostsBlock } from "./web_hosts";
+import { workspaceAccountsBlock } from "./workspace_accounts";
 import { workspaceProfilesBlock } from "./workspace_profiles";
 
 export const WORKSPACES_HELP =
@@ -361,6 +362,9 @@ function permissionsCard(workspace: WorkspaceSettingsView, ctx: SectionContext):
       }
       if (key === "execute") {
         return [row, workspaceProfilesBlock(workspace, ctx)];
+      }
+      if (key === "task_network") {
+        return [row, workspaceAccountsBlock(workspace, ctx)];
       }
       if (key === "git") {
         return [row, gitWorkerBlock(workspace, ctx)];

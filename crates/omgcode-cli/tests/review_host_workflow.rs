@@ -408,11 +408,11 @@ fn refusals_are_controlled_and_record_nothing() {
     assert_error_code(&output, "configuration");
     assert_no_secret(&output);
 
-    // Names, endpoints, and duplicates are control refusals.
+    // Names, endpoints, and duplicate names are control refusals. A second
+    // account of a recorded endpoint is allowed (ADR-0149).
     for args in [
         vec!["review-host", "add", "Bad Name", "--kind", "github"],
         vec!["review-host", "add", "acme-github", "--kind", "github"],
-        vec!["review-host", "add", "again", "--kind", "github"],
         vec![
             "review-host",
             "add",

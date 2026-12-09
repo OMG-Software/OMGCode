@@ -46,11 +46,11 @@ use super::state::folder_of_directory;
 use super::wire::{
     BranchState, BranchView, ClaudeCodeGrantView, ClaudeCodeView, ConnectionChoice,
     ConnectionOrigin, ConnectionSourceView, ConnectionStatus, ConnectionStatusRequest,
-    ConnectionView, ContainerGrantView, GhTokenBindingView, GitHubSignInView, GitIdentityView,
-    GitIndexState, GitPathView, GitStatusState, GitStatusView, GitWorkerState, GitWorkerView,
-    GitWorktreeState, GrantedFolderView, PackageProfileView, ProviderProfileView, ReviewHostView,
-    SessionContext, SessionRequest, SessionSkills, SettingsOverview, SkillOverrideView,
-    SkillSettingView, ToolchainProfileView, WorkspaceSettingsView,
+    ConnectionView, ContainerGrantView, GitHubSignInView, GitIdentityView, GitIndexState,
+    GitPathView, GitStatusState, GitStatusView, GitWorkerState, GitWorkerView, GitWorktreeState,
+    GrantedFolderView, PackageProfileView, ProviderProfileView, ReviewHostView, SessionContext,
+    SessionRequest, SessionSkills, SettingsOverview, SkillOverrideView, SkillSettingView,
+    ToolchainProfileView, WorkspaceSettingsView,
 };
 use super::{DesktopService, Inner, TokenResolver};
 use crate::TokenSource;
@@ -95,28 +95,16 @@ fn git_worker_view(store: &ControlStore, workspace: WorkspaceId, inner: &Inner) 
     }
 }
 
-/// The workspace's GitHub token bindings by profile and host name
-/// (ADR-0147). A binding whose profile or host is no longer recorded is
-/// left out; core ends such a binding itself.
-fn gh_token_binding_views(
+/// The names of the source control accounts the workspace uses
+/// (ADR-0149), in the order selected.
+fn source_control_account_names(
     store: &ControlStore,
     workspace_id: omgcode_core::policy::WorkspaceId,
-) -> Vec<GhTokenBindingView> {
+) -> Vec<String> {
     store
-        .gh_token_bindings()
-        .iter()
-        .filter(|binding| binding.workspace_id() == workspace_id)
-        .filter_map(|binding| {
-            let profile = store
-                .profiles()
-                .iter()
-                .find(|status| status.profile().id() == binding.profile_id())?;
-            let host = store.gh_token_host(workspace_id, binding.profile_id())?;
-            Some(GhTokenBindingView {
-                profile: profile.profile().name().to_owned(),
-                host: display_safe_line(host.name()),
-            })
-        })
+        .selected_accounts(workspace_id)
+        .into_iter()
+        .map(|status| display_safe_line(status.name()))
         .collect()
 }
 
@@ -144,6 +132,10 @@ fn review_host_views(inner: &Inner, store: &ControlStore) -> Vec<ReviewHostView>
                     .check_review_host_token(credentials, status.name())
                     .is_ok()
             }),
+            credential_manager: status
+                .credential_manager()
+                .map(|login| display_safe_line(login.username())),
+            username: display_safe_line(status.git_username()),
             sign_in: status.sign_in().map(|sign_in| GitHubSignInView {
                 login: display_safe_line(sign_in.login()),
                 scopes: sign_in
@@ -222,7 +214,7 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
                             .map(|status| status.profile().name().to_owned())
                     })
                     .collect(),
-                gh_token_bindings: gh_token_binding_views(&store, workspace.id()),
+                source_control_accounts: source_control_account_names(&store, workspace.id()),
                 package_cache_root: store.package_cache_root_display(workspace.id()),
                 instructions: workspace_instructions_view(
                     &inner.data_root,

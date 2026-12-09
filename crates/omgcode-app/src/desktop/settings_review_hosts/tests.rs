@@ -153,6 +153,7 @@ impl Fixture {
             .review_host(name)
             .expect("a recorded host")
             .binding()
+            .expect("a token account")
             .clone()
     }
 
@@ -423,10 +424,12 @@ fn a_request_core_would_refuse_is_refused_before_any_dialog() {
         .expect("first host");
     let recorded = fixture.revision();
     cases.push(("a duplicate name", github("work"), "control"));
+    // A second account of the same host is allowed (ADR-0149), but not with
+    // a username Git cannot send.
     cases.push((
-        "a duplicate kind and endpoint",
-        json!({"name": "again", "kind": "github", "token": TOKEN}),
-        "control",
+        "a username with a colon",
+        json!({"name": "again", "kind": "github", "token": TOKEN, "username": "a:b"}),
+        "invalid_request",
     ));
 
     for (label, body, code) in cases {

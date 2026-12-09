@@ -1354,7 +1354,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
               create_directory: "allow",
             },
             profiles: [],
-            gh_token_bindings: [],
+            source_control_accounts: [],
             package_cache_root: null,
             instructions: "",
             instructions_max_bytes: 0,
@@ -1848,47 +1848,86 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           }
           settings.skills.splice(index, 1);
         });
-      // Review hosts (ADR-0143). Rust confirms natively before an add or a remove; the mock accepts.
-      // Core's rules are sampled here; the real core is the authority. The token is checked and
-      // then dropped: the view never carries one.
+      // Source control accounts (ADR-0143, ADR-0149). Rust confirms natively before an add, a
+      // login, or a remove; the mock accepts. Core's rules are sampled here; the real core is the
+      // authority. A token is checked and then dropped: the view never carries one. A second
+      // account of the same host is allowed.
       case "settings_add_review_host":
         return changeSettings(args, () => {
           checkReviewToken(args.token);
-          const host = reviewHostFor(args);
-          if (settings.review_hosts.length >= MAX_REVIEW_HOSTS) {
-            fail("control", "review host refused: at most 16 review hosts can be recorded");
-          }
-          if (settings.review_hosts.some((entry) => entry.name === host.name)) {
-            fail(
-              "control",
-              "review host refused: a review host with this name is already recorded",
-            );
-          }
-          if (
-            settings.review_hosts.some(
-              (entry) =>
-                entry.kind === host.kind &&
-                entry.base_url === host.base_url &&
-                entry.organization === host.organization,
-            )
-          ) {
-            fail(
-              "control",
-              "review host refused: a review host with this kind and endpoint is already recorded",
-            );
-          }
-          settings.review_hosts.push(host);
+          mockAddAccount(reviewHostFor(args));
         });
       case "settings_set_review_host_token":
         return changeSettings(args, () => {
           checkReviewToken(args.token);
-          const host = settings.review_hosts.find((entry) => entry.name === str(args, "name"));
-          if (host === undefined) {
-            fail("control", "review host is not recorded");
-          }
+          const host = mockAccount(str(args, "name"));
+          const username = mockUsername(args.username);
           host.token_readable = true;
-          // Like core (ADR-0148): a pasted token ends a sign-in.
+          // Like core (ADR-0148, ADR-0149): a pasted token ends a sign-in or a GCM login.
           host.sign_in = null;
+          host.credential_manager = null;
+          if (username !== null) {
+            host.username = username;
+          }
+        });
+      // The mock logs in at once as a made-up account; no Git Credential Manager runs.
+      case "settings_log_in_source_control":
+        return changeSettings(args, () => {
+          const host = reviewHostFor(args);
+          const login = mockUsername(args.username) ?? MOCK_LOGIN;
+          if (
+            settings.review_hosts.some(
+              (entry) =>
+                entry.kind === host.kind &&
+                entry.rest_origin === host.rest_origin &&
+                entry.credential_manager === login,
+            )
+          ) {
+            fail(
+              "control",
+              "review host refused: another account of this provider and endpoint is already logged in as this user",
+            );
+          }
+          host.credential_manager = login;
+          host.username = login;
+          mockAddAccount(host);
+        });
+      case "settings_log_in_source_control_again":
+        return changeSettings(args, () => {
+          const host = mockAccount(str(args, "name"));
+          const login = host.credential_manager ?? MOCK_LOGIN;
+          host.credential_manager = login;
+          host.username = login;
+          host.token_readable = true;
+          host.sign_in = null;
+        });
+      case "settings_cancel_source_control_log_in":
+        return null;
+      // Like core (ADR-0149): the system confirmation is accepted here, and an account of the same
+      // host that the workspace used is replaced.
+      case "settings_select_source_control_account":
+        return changeSettings(args, () => {
+          const workspace = mockWorkspace(args);
+          const account = mockAccount(str(args, "account"));
+          const sameHost = (name: string): boolean => {
+            const other = settings.review_hosts.find((entry) => mockSameName(entry.name, name));
+            return other?.kind === account.kind && other.rest_origin === account.rest_origin;
+          };
+          workspace.source_control_accounts = [
+            ...workspace.source_control_accounts.filter((name) => !sameHost(name)),
+            account.name,
+          ];
+        });
+      case "settings_deselect_source_control_account":
+        return changeSettings(args, () => {
+          const workspace = mockWorkspace(args);
+          const account = mockAccount(str(args, "account"));
+          if (!workspace.source_control_accounts.some((name) => mockSameName(name, account.name))) {
+            fail("control", "this workspace does not use this source control account");
+          }
+          workspace.source_control_accounts = workspace.source_control_accounts.filter(
+            (name) => !mockSameName(name, account.name),
+          );
         });
       // The mock signs in at once as a made-up account; nothing is sent anywhere.
       case "settings_sign_in_github":
@@ -1910,6 +1949,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             settings.review_hosts.push(host);
           }
           host.token_readable = true;
+          host.credential_manager = null;
           host.sign_in = {
             login: "octo-cat",
             scopes: ["repo"],
@@ -1931,10 +1971,10 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             fail("control", "review host is not recorded");
           }
           const [removed] = settings.review_hosts.splice(index, 1);
-          // Like core (ADR-0147): a binding to the removed host ends with it.
+          // Like core (ADR-0149): a workspace stops using the removed account.
           for (const workspace of settings.workspaces) {
-            workspace.gh_token_bindings = workspace.gh_token_bindings.filter(
-              (binding) => binding.host !== removed?.name,
+            workspace.source_control_accounts = workspace.source_control_accounts.filter(
+              (name) => name !== removed?.name,
             );
           }
         });
@@ -2018,34 +2058,6 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             fail("control", "the profile is not assigned to this workspace");
           }
           mockUnassign(workspace, profile);
-        });
-      // Like core (ADR-0147): the profile must be assigned and the host of kind `github`; the
-      // system confirmation that names them is accepted here.
-      case "settings_bind_gh_token":
-        return changeSettings(args, () => {
-          const workspace = mockWorkspace(args);
-          const profile = mockProfile(str(args, "profile"));
-          if (!mockAssigned(workspace, profile.name)) {
-            fail("control", "the toolchain profile is not assigned to this workspace");
-          }
-          const host = settings.review_hosts.find((entry) => entry.name === str(args, "host"));
-          if (host === undefined) {
-            fail("control", "review host is not recorded");
-          }
-          if (host.kind !== "github") {
-            fail("control", "only a review host of kind github (github.com) can give gh a token");
-          }
-          mockUnbind(workspace, profile.name);
-          workspace.gh_token_bindings.push({ profile: profile.name, host: host.name });
-        });
-      case "settings_unbind_gh_token":
-        return changeSettings(args, () => {
-          const workspace = mockWorkspace(args);
-          const profile = mockProfile(str(args, "profile"));
-          if (!workspace.gh_token_bindings.some((b) => mockSameName(b.profile, profile.name))) {
-            fail("control", "this workspace profile has no GitHub token binding");
-          }
-          mockUnbind(workspace, profile.name);
         });
       case "settings_add_package_profile":
         return changeSettings(args, () => {
@@ -2650,11 +2662,24 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     return left.toLowerCase() === right.toLowerCase();
   }
 
-  /** Ends the GitHub token binding of `name` in `workspace`, if any (ADR-0147). */
-  function mockUnbind(workspace: WorkspaceSettingsView, name: string): void {
-    workspace.gh_token_bindings = workspace.gh_token_bindings.filter(
-      (binding) => !mockSameName(binding.profile, name),
-    );
+  /** The recorded account named `name`, or the refusal core gives. */
+  function mockAccount(name: string): ReviewHostView {
+    const host = settings.review_hosts.find((entry) => mockSameName(entry.name, name));
+    if (host === undefined) {
+      fail("control", "review host is not recorded");
+    }
+    return host;
+  }
+
+  /** Records `host` under core's count and name rules (ADR-0143, ADR-0149). */
+  function mockAddAccount(host: ReviewHostView): void {
+    if (settings.review_hosts.length >= MAX_REVIEW_HOSTS) {
+      fail("control", "review host refused: at most 16 review hosts can be recorded");
+    }
+    if (settings.review_hosts.some((entry) => entry.name === host.name)) {
+      fail("control", "review host refused: a review host with this name is already recorded");
+    }
+    settings.review_hosts.push(host);
   }
 
   function mockGrantId(): string {
@@ -2681,8 +2706,6 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     workspace.profiles = workspace.profiles.filter(
       (name) => name.toLowerCase() !== profile.name.toLowerCase(),
     );
-    // Like core (ADR-0147): the binding of an unassigned profile ends with the assignment.
-    mockUnbind(workspace, profile.name);
     const needs = settings.toolchain_profiles
       .filter((other) => mockAssigned(workspace, other.name))
       .flatMap((other) => other.read_only_roots);
@@ -2881,7 +2904,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             create_directory: "allow",
           },
           profiles: [],
-          gh_token_bindings: [],
+          source_control_accounts: [],
           package_cache_root: null,
           instructions: "Run the tests before answering.",
           instructions_max_bytes: 0,
@@ -2909,7 +2932,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             create_directory: "allow",
           },
           profiles: [],
-          gh_token_bindings: [],
+          source_control_accounts: [],
           package_cache_root: null,
           instructions: "",
           instructions_max_bytes: 0,
@@ -3307,8 +3330,47 @@ function reviewHostFor(args: Record<string, unknown>): ReviewHostView {
     rest_origin:
       recordedBase === null ? (FIXED_REVIEW_ORIGINS[kind] ?? "") : new URL(recordedBase).origin,
     token_readable: true,
+    credential_manager: null,
+    username: mockUsername(args.username) ?? DEFAULT_GIT_USERNAMES[kind as ReviewHostKind],
     sign_in: null,
   };
+}
+
+/** The login the mock's Git Credential Manager reports when none is asked for (ADR-0149). */
+const MOCK_LOGIN = "octo-cat";
+
+/** The username Git sends with a pasted token when none is typed, as core's table has it. */
+const DEFAULT_GIT_USERNAMES: Readonly<Record<ReviewHostKind, string>> = {
+  github: "x-access-token",
+  github_enterprise: "x-access-token",
+  gitlab: "oauth2",
+  gitlab_self_managed: "oauth2",
+  azure_devops: "",
+  azure_devops_server: "",
+  bitbucket_cloud: "x-token-auth",
+  bitbucket_data_center: "x-token-auth",
+};
+
+/**
+ * A typed username, or `null` for none. Like core it is 1 to 256 characters with no colon, which
+ * Git's Basic header could not carry, and no control character.
+ */
+function mockUsername(value: unknown): string | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  const username = String(value).trim();
+  if (username === "") {
+    return null;
+  }
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are refused.
+  if (username.length > 256 || /[\x00-\x1f\x7f:]/.test(username)) {
+    fail(
+      "invalid_request",
+      "The username must be 1 to 256 characters, with no colon or control character.",
+    );
+  }
+  return username;
 }
 
 /** `127.0.0.0/8` in strict dotted decimal: four parts, no leading zero. */

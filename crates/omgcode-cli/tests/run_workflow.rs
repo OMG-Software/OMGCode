@@ -1459,12 +1459,11 @@ fn a_linux_runs_change_to_the_checkpoint_folder_is_detected() {
     scene.close();
 }
 
-/// A workspace's `gh` profile is bound to a `github` review host's token,
-/// listed by names only, refused for an unknown host or a profile the
-/// workspace does not run, and unbound (ADR-0147). No token appears in any
-/// output.
+/// A workspace selects a source control account, which is listed by name
+/// only, refused for an unknown account or workspace, and deselected
+/// (ADR-0149). No token appears in any output.
 #[test]
-fn gh_tokens_are_bound_listed_and_unbound() {
+fn source_control_accounts_are_selected_listed_and_deselected() {
     const TOKEN: &str = "github_pat_omgcode_cli_test_0147";
     let scene = Scene::new();
     // Dropped before the scene, so a failed assertion still deletes the token.
@@ -1472,8 +1471,6 @@ fn gh_tokens_are_bound_listed_and_unbound() {
         data: scene.data.clone(),
         id: None,
     };
-    assert_success(&scene.add_profile("gh", &[]));
-    assert_success(&scene.record_profile("other", &[]));
     // A stored credential needs a private data root (ADR-0073).
     #[cfg(windows)]
     support::workspace_fixture::restrict_existing_to_current_user(&scene.data);
@@ -1504,42 +1501,40 @@ fn gh_tokens_are_bound_listed_and_unbound() {
     assert_success(&added.output);
     fs::remove_file(&input).expect("remove token input");
 
-    let bind = |profile: &str, host: &str| {
+    let select = |workspace: &str, account: &str| {
         let revision = scene.revision().to_string();
         scene.cli(&[
             "workspace",
-            "gh-token-bind",
-            &scene.id,
-            profile,
-            host,
+            "account-select",
+            workspace,
+            account,
             "--revision",
             &revision,
         ])
     };
-    assert_control_error(&bind("gh", "absent"));
-    assert_control_error(&bind("other", "work"));
-    let bound = bind("gh", "work");
-    assert_success(&bound);
-    let expected = serde_json::json!([{"profile": "gh", "host": "work"}]);
-    assert_eq!(json_output(&bound)["gh_tokens"], expected);
-    let listed = scene.cli(&["workspace", "gh-token-list", &scene.id]);
+    assert_control_error(&select(&scene.id, "absent"));
+    let selected = select(&scene.id, "work");
+    assert_success(&selected);
+    let expected = serde_json::json!(["work"]);
+    assert_eq!(json_output(&selected)["accounts"], expected);
+    let listed = scene.cli(&["workspace", "account-list", &scene.id]);
     assert_success(&listed);
-    assert_eq!(json_output(&listed)["gh_tokens"], expected);
-    for output in [&bound, &listed] {
+    assert_eq!(json_output(&listed)["accounts"], expected);
+    for output in [&selected, &listed] {
         assert!(!String::from_utf8_lossy(&output.stdout).contains(TOKEN));
     }
 
     let revision = scene.revision().to_string();
-    let unbound = scene.settings_cli(&[
+    let deselected = scene.settings_cli(&[
         "workspace",
-        "gh-token-unbind",
+        "account-deselect",
         &scene.id,
-        "gh",
+        "work",
         "--revision",
         &revision,
     ]);
-    assert_success(&unbound);
-    assert_eq!(json_output(&unbound)["gh_tokens"], serde_json::json!([]));
+    assert_success(&deselected);
+    assert_eq!(json_output(&deselected)["accounts"], serde_json::json!([]));
 
     // Removing the host deletes its stored token, with no orphan warning.
     let revision = scene.revision().to_string();
@@ -1571,7 +1566,7 @@ impl HostTokenCleanup {
                 control.and_then(|control| {
                     control
                         .review_host(host)
-                        .map(|host| host.binding().id().clone())
+                        .and_then(|host| host.binding().map(|binding| binding.id().clone()))
                 })
             })
         });

@@ -1,0 +1,281 @@
+//! Which `git`, `gh`, and Git Credential Manager programs may handle a
+//! source control token (ADR-0149, item 8).
+//!
+//! A program gets a token only when an administrator must have put it where
+//! it is: every file that handles the token, its folder, and every folder
+//! above it must be ones only administrators can change, and so must every
+//! folder on the run's `PATH`. On Windows each program must also carry a valid
+//! Authenticode signature from its pinned publisher. Many of Git for Windows'
+//! DLLs are unsigned, so the folder check is what protects them.
+//!
+//! The refusal text reaches a model, so it names the program's role and the
+//! publisher found, never a path.
+
+use std::path::{Path, PathBuf};
+
+use omgcode_platform::binary_trust::{ChangeScope, administrator_protected};
+
+/// Git for Windows' publisher.
+pub const GIT_PUBLISHER: &str = "Johannes Schindelin";
+/// The GitHub CLI's publisher.
+pub const GH_PUBLISHER: &str = "GitHub, Inc.";
+/// Git Credential Manager's publisher.
+pub const GCM_PUBLISHER: &str = "GitHub";
+
+/// Why a program may not handle a token. The text names the program's role
+/// and, for a signature, the publisher found; never a path.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("{0}")]
+pub struct Untrusted(String);
+
+impl Untrusted {
+    fn new(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+
+    /// The refusal text.
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+/// One file to check, with the role a refusal names and, on Windows, the
+/// publisher its signature must name.
+struct Checked {
+    path: PathBuf,
+    role: &'static str,
+    publisher: &'static str,
+}
+
+/// Check the resolved `git` of a credentialed run: on Windows Git for
+/// Windows' `cmd\git.exe` launcher, the `git.exe` it starts, and the HTTPS
+/// transport that sends the token; on Linux `git` and its HTTPS transport.
+/// Every folder on `path_entries` is checked too.
+///
+/// # Errors
+///
+/// [`Untrusted`] naming the first check that failed.
+pub fn check_git(program: &Path, path_entries: &[PathBuf]) -> Result<(), Untrusted> {
+    for file in git_files(program)? {
+        check_file(&file)?;
+    }
+    check_path_entries(path_entries)
+}
+
+/// Check the resolved `gh` of a credentialed run and every folder on
+/// `path_entries`. `git` is the `git` that `gh` would find on that `PATH`,
+/// which `gh` starts with the token in its environment, so it is checked as
+/// [`check_git`] checks it.
+///
+/// # Errors
+///
+/// [`Untrusted`] naming the first check that failed.
+pub fn check_gh(
+    program: &Path,
+    path_entries: &[PathBuf],
+    git: Option<&Path>,
+) -> Result<(), Untrusted> {
+    let gh = canonical(program, "gh")?;
+    check_file(&Checked {
+        path: gh,
+        role: "gh",
+        publisher: GH_PUBLISHER,
+    })?;
+    if let Some(git) = git {
+        for file in git_files(git)? {
+            check_file(&file)?;
+        }
+    }
+    check_path_entries(path_entries)
+}
+
+/// Check a Git Credential Manager program before it is started.
+///
+/// # Errors
+///
+/// [`Untrusted`] naming the first check that failed.
+pub fn check_credential_manager(program: &Path) -> Result<PathBuf, Untrusted> {
+    let resolved = canonical(program, "Git Credential Manager")?;
+    check_file(&Checked {
+        path: resolved.clone(),
+        role: "Git Credential Manager",
+        publisher: GCM_PUBLISHER,
+    })?;
+    Ok(resolved)
+}
+
+/// The files of the Git installation that `program` starts.
+#[cfg(windows)]
+fn git_files(program: &Path) -> Result<Vec<Checked>, Untrusted> {
+    let launcher = canonical(program, "git")?;
+    let named = |path: &Path, name: &str| {
+        path.file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|file| file.eq_ignore_ascii_case(name))
+    };
+    let cmd = launcher.parent().filter(|folder| named(folder, "cmd"));
+    let root = cmd.and_then(Path::parent);
+    let (true, Some(root)) = (named(&launcher, "git.exe"), root) else {
+        return Err(Untrusted::new(
+            "a credentialed git run must start the git.exe in Git for Windows' cmd folder",
+        ));
+    };
+    // Git for Windows on x64 keeps its programs in `mingw64`, and on Arm64 in
+    // `clangarm64`.
+    let Some(tree) = ["mingw64", "clangarm64"]
+        .into_iter()
+        .map(|name| root.join(name))
+        .find(|tree| tree.is_dir())
+    else {
+        return Err(Untrusted::new(
+            "Git for Windows' program folder was not found beside its cmd folder",
+        ));
+    };
+    Ok(vec![
+        Checked {
+            path: launcher.clone(),
+            role: "Git's launcher",
+            publisher: GIT_PUBLISHER,
+        },
+        Checked {
+            path: tree.join("bin").join("git.exe"),
+            role: "Git",
+            publisher: GIT_PUBLISHER,
+        },
+        Checked {
+            path: tree
+                .join("libexec")
+                .join("git-core")
+                .join("git-remote-https.exe"),
+            role: "Git's HTTPS transport",
+            publisher: GIT_PUBLISHER,
+        },
+    ])
+}
+
+/// The files of the Git installation that `program` starts.
+#[cfg(not(windows))]
+fn git_files(program: &Path) -> Result<Vec<Checked>, Untrusted> {
+    let git = canonical(program, "git")?;
+    if git.file_name().and_then(std::ffi::OsStr::to_str) != Some("git") {
+        return Err(Untrusted::new(
+            "a credentialed git run must start a program named git",
+        ));
+    }
+    let prefix = git
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| Untrusted::new("git's installation folder was not found"))?;
+    // Debian keeps Git's helpers in `lib/git-core`, Fedora in `libexec`.
+    let transports: Vec<PathBuf> = ["lib", "libexec"]
+        .into_iter()
+        .map(|folder| {
+            prefix
+                .join(folder)
+                .join("git-core")
+                .join("git-remote-https")
+        })
+        .filter(|path| path.is_file())
+        .collect();
+    if transports.is_empty() {
+        return Err(Untrusted::new(
+            "Git's HTTPS transport was not found beside git",
+        ));
+    }
+    let mut files = vec![Checked {
+        path: git,
+        role: "Git",
+        publisher: GIT_PUBLISHER,
+    }];
+    files.extend(transports.into_iter().map(|path| Checked {
+        path,
+        role: "Git's HTTPS transport",
+        publisher: GIT_PUBLISHER,
+    }));
+    Ok(files)
+}
+
+/// The absolute, link-free form of `program`, as the platform checks need
+/// it: on Windows without the `\\?\` prefix that canonicalization adds.
+fn canonical(program: &Path, role: &str) -> Result<PathBuf, Untrusted> {
+    let resolved = std::fs::canonicalize(program)
+        .map_err(|_| Untrusted::new(format!("{role} could not be resolved")))?;
+    crate::run::native_form(resolved)
+        .map_err(|_| Untrusted::new(format!("{role} is not on a local drive")))
+}
+
+/// Check one file: its signature on Windows, then the file, its folder, and
+/// every folder above it.
+fn check_file(file: &Checked) -> Result<(), Untrusted> {
+    #[cfg(windows)]
+    check_signature(file)?;
+    protected(&file.path, ChangeScope::Contents, file.role)?;
+    let folder = file
+        .path
+        .parent()
+        .ok_or_else(|| Untrusted::new(format!("{} has no folder", file.role)))?;
+    protected(folder, ChangeScope::Contents, file.role)?;
+    for ancestor in folder.ancestors().skip(1) {
+        protected(ancestor, ChangeScope::Entry, file.role)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn check_signature(file: &Checked) -> Result<(), Untrusted> {
+    match omgcode_platform::binary_trust::authenticode_organization(&file.path) {
+        Ok(Some(publisher)) if publisher == file.publisher => Ok(()),
+        Ok(Some(publisher)) => Err(Untrusted::new(format!(
+            "{} is signed by {}, not {}",
+            file.role,
+            bounded(&publisher),
+            file.publisher
+        ))),
+        Ok(None) => Err(Untrusted::new(format!(
+            "{} has no valid signature from {}",
+            file.role, file.publisher
+        ))),
+        Err(_) => Err(Untrusted::new(format!(
+            "the signature of {} could not be checked",
+            file.role
+        ))),
+    }
+}
+
+/// A publisher name from a certificate, shortened and stripped of control
+/// characters before it reaches a model.
+#[cfg(windows)]
+fn bounded(text: &str) -> String {
+    text.chars()
+        .filter(|character| !character.is_control())
+        .take(64)
+        .collect()
+}
+
+/// Check every folder on a credentialed run's `PATH`: a program the run
+/// starts by name is found there.
+fn check_path_entries(path_entries: &[PathBuf]) -> Result<(), Untrusted> {
+    for entry in path_entries {
+        let entry = canonical(entry, "a folder on the run's PATH")?;
+        protected(&entry, ChangeScope::Contents, "a folder on the run's PATH")?;
+        for ancestor in entry.ancestors().skip(1) {
+            protected(ancestor, ChangeScope::Entry, "a folder on the run's PATH")?;
+        }
+    }
+    Ok(())
+}
+
+fn protected(path: &Path, scope: ChangeScope, role: &str) -> Result<(), Untrusted> {
+    match administrator_protected(path, scope) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Untrusted::new(format!(
+            "{role} is in a folder that accounts other than administrators can change"
+        ))),
+        Err(_) => Err(Untrusted::new(format!(
+            "the permissions of {role} or a folder above it could not be read"
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests;

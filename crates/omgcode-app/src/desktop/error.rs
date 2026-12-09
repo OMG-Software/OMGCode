@@ -402,6 +402,13 @@ impl DesktopError {
     /// A GitHub sign-in that GitHub, the operator, or the browser ended
     /// (ADR-0148). A cancel keeps the shared `cancelled` code; every other
     /// failure is a `credential` error naming the sign-in's stable code.
+    /// A Git Credential Manager login or read that did not finish
+    /// (ADR-0149). `code` is the error's stable code; the message is the
+    /// error's own text, which holds no token.
+    pub(crate) fn credential_manager(code: &str, message: &str) -> Self {
+        Self::new("credential", format!("{code}: {message}"))
+    }
+
     pub(crate) fn from_github_sign_in(error: GitHubSignInError) -> Self {
         match error {
             GitHubSignInError::Cancelled => Self::cancelled(),

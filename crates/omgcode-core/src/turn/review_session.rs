@@ -15,7 +15,9 @@ use super::{
     Authorization, MAX_MESSAGE_BYTES, ToolArguments, ToolCall, ToolCallError, ToolDefinition,
     ToolExecution, ToolOutcome, WorkspaceToolDispatcher, labelled_result, open_control, read_slice,
 };
-use crate::control::{ControlStore, CredentialStore, ReviewCloseReason, ReviewHostUseError};
+use crate::control::{
+    ControlStore, CredentialManagerToken, CredentialStore, ReviewCloseReason, ReviewHostUseError,
+};
 use crate::files::FileError;
 use crate::policy::DecisionReason;
 use crate::review::folder::ReviewFolder;
@@ -24,6 +26,7 @@ use crate::review::tools::{
     plan_draft,
 };
 use crate::session::{DraftKind, DraftSide, MAX_DRAFT_BODY_BYTES};
+use crate::source_control::credential_manager::CredentialManagerAccount;
 
 /// The longest path argument of `review_fetch_file`.
 const MAX_FETCH_PATH_BYTES: usize = 1024;
@@ -219,12 +222,66 @@ impl ToolExecution {
 }
 
 impl WorkspaceToolDispatcher<'_> {
-    /// Run `review_fetch_file`.
+    /// Run `review_fetch_file`. When the review's account is a Git
+    /// Credential Manager login, its token is read with the settings
+    /// released, and the call goes on only if the settings did not change
+    /// meanwhile (ADR-0149).
     pub(super) fn dispatch_review_fetch(
         &mut self,
         control: ControlStore,
         call: &ToolCall,
         max_result_bytes: usize,
+    ) -> ToolExecution {
+        let login = self
+            .journal
+            .as_deref()
+            .and_then(|journal| journal.review())
+            .and_then(|state| {
+                control
+                    .review_hosts()
+                    .iter()
+                    .find(|status| status.id() == state.started.host.id)
+                    .and_then(CredentialManagerAccount::of)
+            });
+        let Some(login) = login else {
+            return self.review_fetch_with(control, call, max_result_bytes, None);
+        };
+        let revision = control.revision();
+        drop(control);
+        let token =
+            match super::command_accounts::fetch_logins(std::slice::from_ref(&login), &self.cancel)
+            {
+                Ok(mut tokens) => tokens.pop(),
+                Err(refusal) => {
+                    return ToolExecution::review_refusal(
+                        call,
+                        refusal.code,
+                        "The review account's Git Credential Manager login cannot be used. The \
+                     operator must choose Log in again for it in the settings window. Nothing \
+                     was sent.",
+                    );
+                }
+            };
+        let control = match open_control(self.data_directory) {
+            Ok(Some(control)) if control.revision() == revision => control,
+            _ => {
+                return ToolExecution::review_refusal(
+                    call,
+                    "settings_changed",
+                    "The settings changed while the review account's token was read. Nothing \
+                     was sent; the call can be made again.",
+                );
+            }
+        };
+        self.review_fetch_with(control, call, max_result_bytes, token.as_deref())
+    }
+
+    fn review_fetch_with(
+        &mut self,
+        control: ControlStore,
+        call: &ToolCall,
+        max_result_bytes: usize,
+        fetched: Option<&CredentialManagerToken>,
     ) -> ToolExecution {
         let ToolArguments::ReviewFetch { path } = &call.arguments else {
             return ToolExecution::recoverable("invalid_request", call);
@@ -282,6 +339,7 @@ impl WorkspaceToolDispatcher<'_> {
             &credentials,
             manifest.host.id,
             &manifest.host.rest_origin,
+            fetched,
         ) {
             Ok(loaded) => loaded,
             Err(ReviewHostUseError::Changed) => {

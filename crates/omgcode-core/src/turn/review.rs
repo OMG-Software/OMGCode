@@ -21,10 +21,9 @@ use super::git_write_tool;
 use super::granted_folder;
 use super::{
     PreparedEdit, ReadRequest, TextEdit, ToolArguments, ToolCall, ToolName, artifact,
-    command_digest, command_github_host, command_run_request, create_digest,
-    create_directory_digest, delete_digest, edit_digest, edit_target, is_hidden_format,
-    list_parent, multi_edit_digest, normalized_path, prepare_edit, prepare_multi_edit,
-    read_edit_source, rename_digest, web_fetch_digest,
+    command_digest, command_run_request, create_digest, create_directory_digest, delete_digest,
+    edit_digest, edit_target, is_hidden_format, list_parent, multi_edit_digest, normalized_path,
+    prepare_edit, prepare_multi_edit, read_edit_source, rename_digest, web_fetch_digest,
 };
 use crate::control::{
     ApprovalOperation, ApprovalStatus, ControlError, ControlStore, ReviewedHost, WebHostRefusal,
@@ -305,17 +304,25 @@ fn review_command<'a>(
         else {
             continue;
         };
-        // The binding is read from the settings the approval was requested
-        // under (the revision is checked above), so a bound `gh` reproduces
-        // its digest with the host's name in it (ADR-0147).
-        let github_host = command_github_host(control, approval.workspace_id, profile, program);
+        // The accounts are read from the settings the approval was requested
+        // under (the revision is checked above), so a credentialed command
+        // reproduces its digest with the accounts in it (ADR-0149). A call
+        // whose arguments would be refused was never asked for.
+        let Ok(selected) = super::command_accounts::command_accounts(
+            control,
+            approval.workspace_id,
+            program,
+            arguments,
+        ) else {
+            continue;
+        };
         let request = command_run_request(
             approval.workspace_id,
             profile,
             program,
             arguments,
             cwd.as_ref(),
-            github_host.as_ref().map(|(name, id)| (name.as_str(), *id)),
+            selected.accounts,
         );
         if command_digest(approval.session_id, &request) == approval.request_sha256 {
             return Some(ReviewedRequest {
@@ -897,18 +904,23 @@ fn command_fields(request: &crate::run::RunRequest) -> Vec<ReviewField> {
         ),
         single("Output limit", output),
     ];
-    // A bound `gh` gets a review host's token (ADR-0147). The field sits
-    // beside Network so the reviewer sees both.
-    if let Some(host) = &request.github_host {
+    // A credentialed command gets source control accounts (ADR-0149). The
+    // field sits beside Network so the reviewer sees both.
+    if !request.accounts.is_empty() {
+        let names = request
+            .accounts
+            .iter()
+            .map(|account| display_safe_line(&account.name))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sent = if crate::run::is_gh_program(&request.program) {
+            "sent by gh to github.com only"
+        } else {
+            "each sent by git only to its own host"
+        };
         fields.insert(
             5,
-            single(
-                "GitHub token",
-                format!(
-                    "review host {}, sent by gh to github.com",
-                    display_safe_line(host)
-                ),
-            ),
+            single("Source control accounts", format!("{names}, {sent}")),
         );
     }
     fields

@@ -194,35 +194,33 @@ pub(crate) enum WorkspaceCommand {
         #[arg(long)]
         revision: u64,
     },
-    /// Give a workspace's toolchain profile the token of a review host of
-    /// kind `github` (ADR-0147). A model command in the workspace whose
-    /// program is that profile's `gh` then gets the token as `GH_TOKEN` and
-    /// network access. It still needs the command preferences and
+    /// Let a workspace use a source control account (`review-host` names it;
+    /// ADR-0149). The model's `git push`, `fetch`, `pull`, `clone`, and
+    /// `ls-remote` in the workspace, and `gh` for a `github` account, then
+    /// run with the account's token and network access, after the runner
+    /// checks the programs, their arguments, and the repository's
+    /// configuration. Each command still needs the command preferences and
     /// `task_network`; under `allow` for both it runs without an approval.
-    /// `gh` sends the token to github.com only, and the runner refuses
-    /// arguments that could name another host. Binding again replaces the
-    /// profile's binding, and runs that use the replaced one are withdrawn.
-    /// Running this command is the consent.
-    GhTokenBind {
+    /// An account of the same host that the workspace used is replaced, and
+    /// its runs are withdrawn. Running this command is the consent.
+    AccountSelect {
         workspace: String,
-        /// The toolchain profile name, assigned to the workspace.
-        profile: String,
-        /// The review host name, of kind `github`.
-        host: String,
+        /// The account name.
+        account: String,
         #[arg(long)]
         revision: u64,
     },
-    /// End a workspace profile's GitHub token binding. Runs that use it are
-    /// withdrawn.
-    GhTokenUnbind {
+    /// Stop a workspace using a source control account. Runs that use it
+    /// are withdrawn.
+    AccountDeselect {
         workspace: String,
-        /// The toolchain profile name.
-        profile: String,
+        /// The account name.
+        account: String,
         #[arg(long)]
         revision: u64,
     },
-    /// List a workspace's GitHub token bindings by profile and host name.
-    GhTokenList { workspace: String },
+    /// List the source control accounts a workspace uses, by name.
+    AccountList { workspace: String },
     /// Record a package-network profile. Configuration only: no run accepts it.
     PackageProfileAdd(PackageProfileAddArgs),
     /// Show one recorded package-network profile.
@@ -976,43 +974,43 @@ pub(crate) fn run(action: WorkspaceCommand, data_root: &Path) -> Result<(), CliE
             )?;
             print_json(&output)
         }
-        WorkspaceCommand::GhTokenBind {
+        WorkspaceCommand::AccountSelect {
             workspace,
-            profile,
-            host,
+            account,
             revision,
         } => {
             let workspace_id = parse_workspace_id(&workspace)?;
             let mut store = open_existing(data_root)?
                 .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
-            store
-                .bind_gh_token(workspace_id, &profile, &host, revision)
+            let selected = store
+                .select_source_control_account(workspace_id, &account, revision)
                 .map_err(control_error)?;
             let output = json!({
-                "gh_tokens": gh_token_bindings(&store, workspace_id),
+                "accounts": account_names(&store, workspace_id),
+                "replaced": selected.replaced.is_some(),
                 "revision": store.revision(),
             });
-            // A rebind to another host withdraws the runs that hold the old
-            // host's token; wait for them as the unbind does.
+            // Replacing an account withdraws the runs that hold its token;
+            // wait for them as the deselect does.
             let listed = withdrawn_runs(&store);
             drop(store);
             stop_withdrawn_runs(data_root, listed.as_deref().unwrap_or(&[]))?;
             listed?;
             print_json(&output)
         }
-        WorkspaceCommand::GhTokenUnbind {
+        WorkspaceCommand::AccountDeselect {
             workspace,
-            profile,
+            account,
             revision,
         } => {
             let workspace_id = parse_workspace_id(&workspace)?;
             let mut store = open_existing(data_root)?
                 .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
             store
-                .unbind_gh_token(workspace_id, &profile, revision)
+                .deselect_source_control_account(workspace_id, &account, revision)
                 .map_err(control_error)?;
             let output = json!({
-                "gh_tokens": gh_token_bindings(&store, workspace_id),
+                "accounts": account_names(&store, workspace_id),
                 "revision": store.revision(),
             });
             let listed = withdrawn_runs(&store);
@@ -1021,7 +1019,7 @@ pub(crate) fn run(action: WorkspaceCommand, data_root: &Path) -> Result<(), CliE
             listed?;
             print_json(&output)
         }
-        WorkspaceCommand::GhTokenList { workspace } => {
+        WorkspaceCommand::AccountList { workspace } => {
             let workspace_id = parse_workspace_id(&workspace)?;
             let store = open_existing(data_root)?
                 .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
@@ -1030,7 +1028,7 @@ pub(crate) fn run(action: WorkspaceCommand, data_root: &Path) -> Result<(), CliE
             }
             print_json(&json!({
                 "workspace_id": workspace_id,
-                "gh_tokens": gh_token_bindings(&store, workspace_id),
+                "accounts": account_names(&store, workspace_id),
                 "revision": store.revision(),
             }))
         }
@@ -1871,21 +1869,13 @@ fn waiting<T>(mut open: impl FnMut() -> Result<T, ControlError>) -> Result<T, Cl
     }
 }
 
-/// A workspace's GitHub token bindings as profile and host names (ADR-0147).
+/// The names of the source control accounts a workspace uses (ADR-0149).
 /// Never a token or a credential identifier.
-fn gh_token_bindings(store: &ControlStore, workspace_id: WorkspaceId) -> Vec<Value> {
+fn account_names(store: &ControlStore, workspace_id: WorkspaceId) -> Vec<Value> {
     store
-        .gh_token_bindings()
-        .iter()
-        .filter(|binding| binding.workspace_id() == workspace_id)
-        .filter_map(|binding| {
-            let profile = store
-                .profiles()
-                .iter()
-                .find(|status| status.profile().id() == binding.profile_id())?;
-            let host = store.gh_token_host(workspace_id, binding.profile_id())?;
-            Some(json!({"profile": profile.profile().name(), "host": host.name()}))
-        })
+        .selected_accounts(workspace_id)
+        .into_iter()
+        .map(|status| json!(status.name()))
         .collect()
 }
 

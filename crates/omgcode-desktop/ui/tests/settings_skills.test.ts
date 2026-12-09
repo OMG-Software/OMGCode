@@ -36,7 +36,7 @@ function workspace(id: string, folder: string): SettingsOverview["workspaces"][n
     git_worker: { state: "ready", folder_display: null },
     granted_folders: [],
     profiles: [],
-    gh_token_bindings: [],
+    source_control_accounts: [],
     write_tools: {
       edit: "allow",
       multi_edit: "allow",

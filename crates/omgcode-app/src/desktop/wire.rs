@@ -1203,9 +1203,9 @@ pub struct WorkspaceSettingsView {
     /// The names of the toolchain profiles assigned to the workspace, in the
     /// order assigned (ADR-0107). Only these can run in it.
     pub profiles: Vec<String>,
-    /// The workspace's GitHub token bindings (ADR-0147), in the order made.
-    /// Names only.
-    pub gh_token_bindings: Vec<GhTokenBindingView>,
+    /// The names of the source control accounts the workspace uses
+    /// (ADR-0149), in the order selected. Names only.
+    pub source_control_accounts: Vec<String>,
     /// Display-safe text of the selected package cache root, if any.
     pub package_cache_root: Option<String>,
     /// The workspace's custom instructions (ADR-0080), empty when none are
@@ -1217,16 +1217,6 @@ pub struct WorkspaceSettingsView {
     /// `None` when the saved global text cannot be read now, so the room is
     /// unknown and a save of non-empty text is refused.
     pub instructions_max_bytes: Option<usize>,
-}
-
-/// One toolchain profile of a workspace bound to a review host's token
-/// (ADR-0147). Names only: never a token or a credential identifier.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct GhTokenBindingView {
-    /// The toolchain profile's name.
-    pub profile: String,
-    /// The review host's name.
-    pub host: String,
 }
 
 /// Whether the Git tools are offered for a workspace, as the `settings` window
@@ -1984,6 +1974,10 @@ pub struct ReviewHostAddRequest {
     pub organization: Option<String>,
     /// The host's token, typed once into a write-only field.
     pub token: ApiKeyText,
+    /// The username Git sends with the token over HTTPS (ADR-0149). `None`
+    /// uses the kind's usual one.
+    #[serde(default)]
+    pub username: Option<String>,
 }
 
 /// Arguments of `settings_set_review_host_token`. `Debug` never shows the
@@ -1997,6 +1991,10 @@ pub struct ReviewHostTokenRequest {
     pub name: String,
     /// The new token.
     pub token: ApiKeyText,
+    /// The username Git sends with the token over HTTPS (ADR-0149). `None`
+    /// uses the kind's usual one.
+    #[serde(default)]
+    pub username: Option<String>,
 }
 
 /// Arguments of `settings_remove_review_host`.
@@ -2028,6 +2026,11 @@ pub struct ReviewHostView {
     /// Whether the token can be read from protected storage now. A token that
     /// cannot be read stops every operation on the host, with no fallback.
     pub token_readable: bool,
+    /// The username of the account's Git Credential Manager login, or `None`
+    /// when OMGCode stores its token (ADR-0149).
+    pub credential_manager: Option<String>,
+    /// The username Git sends with the token over HTTPS, display-safe.
+    pub username: String,
     /// The GitHub sign-in that holds the token, or `None` for a pasted token
     /// (ADR-0148).
     pub sign_in: Option<GitHubSignInView>,

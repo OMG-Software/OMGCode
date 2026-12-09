@@ -129,9 +129,12 @@ impl Fixture {
         let store = ControlStore::open(&self.data).expect("control store");
         let status = store.review_host(name).expect("host");
         let loaded = store
-            .load_review_host(&self.credentials, status.id(), status.rest_origin())
+            .load_review_host(&self.credentials, status.id(), status.rest_origin(), None)
             .expect("load");
-        let item = self.credentials.load(loaded.credential_id()).expect("item");
+        let item = self
+            .credentials
+            .load(loaded.credential_id().expect("a stored token"))
+            .expect("item");
         String::from_utf8_lossy(item.expose()).contains(token)
     }
 }

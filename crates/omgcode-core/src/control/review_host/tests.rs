@@ -174,15 +174,17 @@ fn github_record(name: &str) -> ReviewHostRecord {
 fn added(host: &ReviewHostRecord, id: &CredentialId) -> Action {
     Action::ReviewHostAdded {
         host: host.clone(),
-        binding: bound(id),
+        binding: Some(bound(id)),
         sign_in: None,
+        credential_manager: None,
+        username: None,
     }
 }
 
 fn removed(host_id: Uuid, id: &CredentialId) -> Action {
     Action::ReviewHostRemoved {
         host_id,
-        credential_id: id.clone(),
+        credential_id: Some(id.clone()),
         closed_reviews: Vec::new(),
     }
 }
@@ -215,7 +217,7 @@ fn hosts_are_recorded_replayed_and_removed_without_token_bytes() {
     assert_eq!(status.id(), host.host_id);
     assert_eq!(status.kind(), ReviewHostKind::GitHub);
     assert_eq!(status.rest_origin(), "https://api.github.com");
-    assert_eq!(status.binding(), &host.binding);
+    assert_eq!(status.binding(), Some(&host.binding));
     let encoded = serde_json::to_value(store.snapshot()).expect("snapshot");
     let shown = &encoded["review_hosts"][0];
     assert_eq!(shown["name"], "acme-github");
@@ -249,7 +251,7 @@ fn hosts_are_recorded_replayed_and_removed_without_token_bytes() {
     assert!(reopened.review_hosts().is_empty());
     assert_eq!(unbinding.host_id(), host.host_id);
     assert_eq!(unbinding.name(), "acme-github");
-    assert_eq!(unbinding.credential_id(), host.binding.id());
+    assert_eq!(unbinding.credential_id(), Some(host.binding.id()));
     assert!(unbinding.closed_reviews().is_empty());
     // The removal is recorded first: the item still exists, and no record
     // names it, so nothing can send it.
@@ -261,12 +263,12 @@ fn hosts_are_recorded_replayed_and_removed_without_token_bytes() {
         SENTINEL
     );
     assert!(matches!(
-        reopened.load_review_host(credentials, host.host_id, "https://api.github.com"),
+        reopened.load_review_host(credentials, host.host_id, "https://api.github.com", None),
         Err(ReviewHostUseError::Changed)
     ));
     let removal = unbinding.finish(credentials);
     assert!(removal.orphan.is_none());
-    assert_eq!(removal.removed, *host.binding.id());
+    assert_eq!(removal.removed, Some(host.binding.id().clone()));
     assert_eq!(removal.host_id, host.host_id);
     assert!(matches!(
         credentials.load(host.binding.id()),
@@ -294,7 +296,7 @@ fn an_unfinished_removal_leaves_an_unnamed_item_and_no_usable_host() {
     );
     assert!(store.review_hosts().is_empty());
     assert!(matches!(
-        store.load_review_host(credentials, host.host_id, "https://api.github.com"),
+        store.load_review_host(credentials, host.host_id, "https://api.github.com", None),
         Err(ReviewHostUseError::Changed)
     ));
     credentials
@@ -415,17 +417,14 @@ fn invalid_requests_are_refused_before_anything_is_recorded() {
             .add_review_host(credentials, &host, &secret(token), revision)
             .expect_err("refused")
     };
-    let cases: [(NewReviewHost<'_>, &[u8]); 11] = [
+    // A second account of a recorded endpoint is allowed (ADR-0149), so only
+    // a recorded name is a duplicate.
+    let cases: [(NewReviewHost<'_>, &[u8]); 9] = [
         (github(""), SENTINEL),
         (github("Bad Name"), SENTINEL),
         (github(&long_name), SENTINEL),
-        // A name or an endpoint that is already recorded.
+        // A name that is already recorded.
         (github("acme-github"), SENTINEL),
-        (github("other-github"), SENTINEL),
-        (
-            enterprise("second-ghe", "https://ghe.example.com"),
-            SENTINEL,
-        ),
         // A fixed kind takes no base URL, a self-hosted kind needs a safe one.
         (enterprise("plain-http", "http://ghe.example.com"), SENTINEL),
         (enterprise("loopback", "https://localhost"), SENTINEL),
@@ -529,13 +528,13 @@ fn setting_a_token_binds_a_new_item_and_deletes_the_old_one() {
     );
     fixture.track(set.binding.id());
     assert_eq!(set.host_id, host.host_id);
-    assert_eq!(set.replaced, *host.binding.id());
+    assert_eq!(set.replaced, Some(host.binding.id().clone()));
     assert!(set.orphan.is_none());
     assert_ne!(set.binding.id(), host.binding.id());
     assert_eq!(store.revision(), revision + 1);
     assert_eq!(
         store.review_host("acme-github").expect("host").binding(),
-        &set.binding
+        Some(&set.binding)
     );
     assert_eq!(
         credentials.load(set.binding.id()).expect("new").expose(),
@@ -553,7 +552,7 @@ fn setting_a_token_binds_a_new_item_and_deletes_the_old_one() {
     let reopened = fixture.store();
     assert_eq!(
         reopened.review_host("acme-github").expect("host").binding(),
-        &set.binding
+        Some(&set.binding)
     );
 }
 
@@ -587,7 +586,7 @@ fn setting_a_token_refuses_what_it_cannot_bind() {
     assert_eq!(store.revision(), revision);
     assert_eq!(
         store.review_host("acme-github").expect("host").binding(),
-        &host.binding
+        Some(&host.binding)
     );
     assert_eq!(
         credentials.load(host.binding.id()).expect("kept").expose(),
@@ -632,9 +631,11 @@ fn an_uncertain_registration_keeps_the_token_it_may_name() {
     drop(store);
     let reopened = fixture.store();
     assert_eq!(
-        reopened
-            .review_host("acme-github")
-            .map(|status| status.binding().id().clone()),
+        reopened.review_host("acme-github").map(|status| status
+            .binding()
+            .expect("binding")
+            .id()
+            .clone()),
         Some(credential_id.clone())
     );
 }
@@ -719,10 +720,10 @@ fn loading_checks_the_host_and_its_recorded_origin() {
     let host = add(&fixture, &mut store, &github("acme-github"), SENTINEL);
 
     let loaded = store
-        .load_review_host(credentials, host.host_id, "https://api.github.com")
+        .load_review_host(credentials, host.host_id, "https://api.github.com", None)
         .expect("loaded");
     assert_eq!(loaded.host_id(), host.host_id);
-    assert_eq!(loaded.credential_id(), host.binding.id());
+    assert_eq!(loaded.credential_id(), Some(host.binding.id()));
     assert_eq!(loaded.endpoint().kind(), ReviewHostKind::GitHub);
     assert_eq!(
         loaded.client().expect("client").kind(),
@@ -743,7 +744,7 @@ fn loading_checks_the_host_and_its_recorded_origin() {
         (Uuid::new_v4(), "https://api.github.com"),
     ] {
         let error = store
-            .load_review_host(credentials, id, origin)
+            .load_review_host(credentials, id, origin, None)
             .expect_err("changed");
         assert!(matches!(error, ReviewHostUseError::Changed));
         assert_eq!(error.code(), "review_host_changed");
@@ -756,7 +757,7 @@ fn loading_checks_the_host_and_its_recorded_origin() {
     // The token's item is gone.
     credentials.delete(host.binding.id()).expect("delete");
     let error = store
-        .load_review_host(credentials, host.host_id, "https://api.github.com")
+        .load_review_host(credentials, host.host_id, "https://api.github.com", None)
         .expect_err("unreadable");
     assert!(matches!(
         error,
@@ -791,11 +792,11 @@ fn a_host_added_again_is_not_the_host_a_review_bound() {
     let new = add(&fixture, &mut store, &github("acme-github"), OTHER_SENTINEL);
     assert_ne!(old.host_id, new.host_id);
     assert!(matches!(
-        store.load_review_host(credentials, old.host_id, "https://api.github.com"),
+        store.load_review_host(credentials, old.host_id, "https://api.github.com", None),
         Err(ReviewHostUseError::Changed)
     ));
     store
-        .load_review_host(credentials, new.host_id, "https://api.github.com")
+        .load_review_host(credentials, new.host_id, "https://api.github.com", None)
         .expect("the new host loads");
 }
 
@@ -815,14 +816,16 @@ fn a_binding_from_another_backend_is_refused() {
         .append(
             Action::ReviewHostAdded {
                 host: host.clone(),
-                binding: CredentialBinding::new(new_id(), other_backend),
+                binding: Some(CredentialBinding::new(new_id(), other_backend)),
                 sign_in: None,
+                credential_manager: None,
+                username: None,
             },
             revision,
         )
         .expect("record");
     let error = store
-        .load_review_host(credentials, host.id, "https://api.github.com")
+        .load_review_host(credentials, host.id, "https://api.github.com", None)
         .expect_err("another backend");
     assert!(matches!(error, ReviewHostUseError::OtherBackend { .. }));
     assert_eq!(error.code(), "review_host_unavailable");
@@ -965,8 +968,9 @@ fn replay_rejects_invalid_review_host_records() {
         assert!(!reason.is_empty(), "{label}");
     }
 
-    // A recorded host cannot be duplicated by identifier, name, endpoint, or
-    // credential.
+    // A recorded host cannot be duplicated by identifier, name, or
+    // credential. A second account of the same endpoint is allowed
+    // (ADR-0149).
     let mut state = state;
     let first = github_record("acme-github");
     let first_binding = new_id();
@@ -980,7 +984,6 @@ fn replay_rejects_invalid_review_host_records() {
             enterprise_record("acme-github", Some("https://ghe.example.com")),
             new_id(),
         ),
-        ("endpoint", github_record("other-github"), new_id()),
         (
             "credential",
             enterprise_record("other-ghe", Some("https://ghe.example.com")),
@@ -1019,8 +1022,10 @@ fn replay_rejects_inconsistent_token_and_removal_events() {
 
     let rebind = |host_id: Uuid, id: &CredentialId| Action::ReviewHostTokenBound {
         host_id,
-        binding: bound(id),
+        binding: Some(bound(id)),
         sign_in: None,
+        credential_manager: None,
+        username: None,
     };
     // An unknown host, and the identifier the host already holds.
     invalid(apply(
@@ -1030,7 +1035,10 @@ fn replay_rejects_inconsistent_token_and_removal_events() {
     invalid(apply(&mut state.clone(), &rebind(host.id, &id)));
     let rotated = new_id();
     apply(&mut state, &rebind(host.id, &rotated)).expect("rotation");
-    assert_eq!(state.review_hosts()[0].binding().id(), &rotated);
+    assert_eq!(
+        state.review_hosts()[0].binding().expect("binding").id(),
+        &rotated
+    );
     // The replaced identifier is free again only as a new binding.
     apply(&mut state.clone(), &rebind(host.id, &id)).expect("a deleted item's id is unbound");
 
@@ -1045,7 +1053,7 @@ fn replay_rejects_inconsistent_token_and_removal_events() {
         &mut state.clone(),
         &Action::ReviewHostRemoved {
             host_id: host.id,
-            credential_id: rotated.clone(),
+            credential_id: Some(rotated.clone()),
             closed_reviews: vec![Uuid::new_v4()],
         },
     ));

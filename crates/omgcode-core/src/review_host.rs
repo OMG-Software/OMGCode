@@ -79,6 +79,9 @@ pub enum TokenScheme {
     PrivateToken,
     /// `Authorization: Basic <base64(":" + token)>`: an empty user name.
     BasicEmptyUser,
+    /// `Authorization: Basic <base64(username + ":" + token)>`, for a Git
+    /// Credential Manager token whose username the host checks (ADR-0149).
+    BasicWithUser,
 }
 
 impl ReviewHostKind {
@@ -143,6 +146,34 @@ impl ReviewHostKind {
     /// Whether the host records an organization instead of a base URL.
     pub const fn takes_organization(self) -> bool {
         matches!(self, Self::AzureDevOps)
+    }
+
+    /// The username Git's HTTPS sign-in sends with a pasted token when the
+    /// operator typed none (ADR-0149): the one each provider documents for
+    /// tokens, or an empty one where any name is accepted.
+    pub const fn default_git_username(self) -> &'static str {
+        match self {
+            Self::GitHub | Self::GitHubEnterprise => "x-access-token",
+            Self::GitLab | Self::GitLabSelfManaged => "oauth2",
+            Self::BitbucketCloud | Self::BitbucketDataCenter => "x-token-auth",
+            Self::AzureDevOps | Self::AzureDevOpsServer => "",
+        }
+    }
+
+    /// How the REST client sends a token Git Credential Manager returned
+    /// (ADR-0149). GCM's GitHub, GitLab, and Bitbucket tokens are OAuth
+    /// access tokens, which those hosts take as `Bearer`; an Azure DevOps
+    /// token is sent as Git sends it, Basic with GCM's username.
+    pub const fn credential_manager_scheme(self) -> TokenScheme {
+        match self {
+            Self::AzureDevOps | Self::AzureDevOpsServer => TokenScheme::BasicWithUser,
+            Self::GitHub
+            | Self::GitHubEnterprise
+            | Self::GitLab
+            | Self::GitLabSelfManaged
+            | Self::BitbucketCloud
+            | Self::BitbucketDataCenter => TokenScheme::Bearer,
+        }
     }
 
     /// How the host expects its token.

@@ -923,6 +923,6 @@ fn a_refusal_has_a_fixed_text_that_never_repeats_the_address() {
     );
     assert_eq!(
         UrlRefusal::Ambiguous.to_string(),
-        "more than one recorded review host matches the address"
+        "more than one source control account matches the address, and a review cannot choose between them yet; nothing was sent. Remove the extra account of this host to review it"
     );
 }

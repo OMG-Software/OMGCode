@@ -451,15 +451,21 @@ crate.
 - Keep model/API keys and Git credentials out of frontend state, model context,
   task environments, process arguments, logs, and error reports. Use narrow
   host-side credential services and redact before recording diagnostics.
-  One reviewed exception exists ([ADR-0147](adr/0147-give-a-bound-gh-profile-a-github-review-hosts-token.md)):
-  a `github` review host's token may be `GH_TOKEN` in the environment of a
-  model command whose program is the `gh` of a workspace profile the operator
-  bound to that host, under that decision's argument, configuration, network,
-  and output-redaction rules. Those rules must refuse every feature of `gh`
-  that can read its environment into output, such as a jq filter, or start a
-  child that inherits it, such as the editor or browser, because redaction
-  matches only the token's exact bytes. No other task environment may hold a
-  credential, and the trusted CLI `run` passes none.
+  One reviewed exception exists ([ADR-0149](adr/0149-sign-source-control-accounts-in-through-git-credential-manager-and-give-validated-git-and-gh-runs-a-workspaces-accounts.md),
+  which replaced ADR-0147's): a source control account that the operator
+  selected for a workspace may reach the environment of a model command whose
+  program is `git`, running `push`, `fetch`, `pull`, `clone`, or `ls-remote`,
+  as a command-scope HTTPS header, or `gh`, as `GH_TOKEN`, under that
+  decision's binary, argument, configuration, network, run-alone, and
+  output-redaction rules. The runner must check that each program and every
+  folder on the run's `PATH` can be changed only by an administrator, and on
+  Windows that each program carries its pinned publisher's signature, before
+  any token is read. Those rules must refuse every feature that can read the
+  environment into output, such as a jq filter, start a child that inherits
+  it, such as an editor, browser, hook, helper, or other transport, or send
+  the token to another host, because redaction matches only the token's exact
+  bytes. No other task environment may hold a credential, and the trusted CLI
+  `run` passes none.
 - Apply the same protections to subscription access/refresh tokens, login codes,
   and verifier values. Do not import unrelated client login caches or silently
   switch subscription requests to separately billed API usage.
@@ -489,7 +495,7 @@ crate.
 
 ## Pull request reviews
 
-Review hosts (ADR-0143), review folders, review sessions, and the fetch
+Review hosts (ADR-0143), which are also source control accounts (ADR-0149), review folders, review sessions, and the fetch
 adapters for every host kind (ADR-0144, ADR-0145) are implemented; posting is
 planned. These rules bind the changes that implement the
 [pull request reviews](reviews.md) contract.

@@ -27,6 +27,7 @@ pub mod run_journal;
 pub mod session;
 pub mod session_index;
 pub mod skills;
+pub mod source_control;
 mod storage;
 #[cfg(test)]
 mod test_support;
