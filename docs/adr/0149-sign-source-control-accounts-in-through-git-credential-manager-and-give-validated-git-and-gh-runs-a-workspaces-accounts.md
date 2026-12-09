@@ -144,6 +144,13 @@ reach a loopback listener without an administrator's exemption.
      no one else.
    - **GCM** is checked the same way before it is started, at sign-in and at
      each use.
+   - **Git's version.** A `git` that passed, including the one `gh` would
+     start, must report 2.31 or later. Older Git ignores the
+     `GIT_CONFIG_COUNT` variables that carry item 9's settings without a
+     word, so it would run the repository's hooks with the token in its
+     environment. The runner reads the version by starting the checked
+     program with `--version`, an empty environment, and a 10-second
+     deadline, and only after every other check passed.
    - A failure refuses the run with `source_control_refused` and names the
      program's role and the check that failed, never a path. It never falls
      back to an unchecked binary.
@@ -183,11 +190,17 @@ reach a loopback listener without an administrator's exemption.
     option such as `-c`, `--config-env`, `--exec-path`, or `--git-dir`
     reaches Git. A command that starts with an option and names a credentialed
     subcommand later is refused with `git_arguments_refused`, not run
-    offline. `--upload-pack`, `--receive-pack`, `--exec`, `--template`,
-    `--config`, and `--recurse-submodules` are refused, and so are `-u` and
-    `-c` on `clone` and `ls-remote`, where they mean an upload program and a
-    configuration value; on `push`, `-u` keeps its meaning of
-    `--set-upstream`. A remote given as a URL must use `https`, and no
+    offline. Each subcommand then takes only the options listed for it,
+    spelled in full, and every other option is refused, abbreviations
+    included: Git accepts any unambiguous abbreviation of a long option, so
+    `git clone --con=http.proxy=…` sets configuration, and `--recursive` is
+    a synonym of `--recurse-submodules`. No listed option names a program
+    for either side to run (`--upload-pack`, `--receive-pack`, `--exec`, or
+    a `pull` merge strategy), signs, or names a template, configuration,
+    another repository (`--reference`, `--bundle-uri`, `push --repo`), or a
+    submodule to recurse into. The list records which options take a value,
+    so the argument after `--branch` or `-o` is skipped as Git skips it,
+    even when it is `--`. A remote given as a URL must use `https`, and no
     operand may use a `::` transport. A `host:path` operand is refused only in
     the repository position, so a refspec such as `HEAD:main` is accepted.
     `gh` keeps ADR-0147's rules, refused with `gh_arguments_refused`.
@@ -257,6 +270,10 @@ reach a loopback listener without an administrator's exemption.
 - **Trust a binary by its path alone.** A per-user installation can be
   replaced by any program running as the operator. The signature and folder
   checks make a swap need an administrator.
+- **A list of refused `git` options.** Git accepts any unambiguous
+  abbreviation of a long option and keeps synonyms such as `--recursive`, so
+  a review found `--con=` and `--recursive` past the first list. Each
+  subcommand now lists the options it takes instead.
 - **Ignore the repository's configuration.** Git has no switch for that, and
   a URL-specific `http` key in the repository outranks a less specific
   command-scope key. An allowlist refuses those keys instead.

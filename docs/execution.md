@@ -934,12 +934,14 @@ admitted the call, and the runner refuses the run unless the workspace still
 selects each of them. The trusted CLI `run` passes no credential.
 
 `git` argument rules, answered with `git_arguments_refused`: no global option
-precedes the subcommand; `--upload-pack`, `--receive-pack`, `--exec`,
-`--template`, `--config`, and `--recurse-submodules` are refused, and so are
-`-u` and `-c` on `clone` and `ls-remote`; a remote given as a URL must use
-`https`; no operand may use a `::` transport; and a `host:path` operand is
-refused in the repository position only, so a refspec such as `HEAD:main`
-passes.
+precedes the subcommand; each subcommand takes only the options
+`source_control/git_arguments.rs` lists for it, spelled in full, so an
+abbreviation such as `--con=` or a synonym such as `--recursive` is refused,
+and no listed option names a program, template, configuration, another
+repository, or submodules; the argument after an option that takes a value is
+that value, even when it is `--`; a remote given as a URL must use `https`;
+no operand may use a `::` transport; and a `host:path` operand is refused in
+the repository position only, so a refspec such as `HEAD:main` passes.
 
 `gh` argument rules, answered with `gh_arguments_refused`:
 
@@ -989,7 +991,10 @@ the arguments again, then:
   `GitHub, Inc.` for `gh`. GCM is checked the same way, with the publisher
   `GitHub` or `Microsoft Corporation` (its 2.7.0 release notes made
   Microsoft responsible for its releases), before it is started. A per-user
-  installation is refused.
+  installation is refused. A `git` that passes, including the one `gh` would
+  start, must then report version 2.31 or later, the first that reads the
+  `GIT_CONFIG_COUNT` variables; the runner starts it with `--version`, an
+  empty environment, and a 10-second deadline.
 - **Repository configuration.** The repository's `config` and
   `config.worktree`, and a linked worktree's common folder's, must parse and
   hold only allowlisted keys: the `core` keys that set file handling, and

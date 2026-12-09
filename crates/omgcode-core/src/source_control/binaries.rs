@@ -6,12 +6,16 @@
 //! above it must be ones only administrators can change, and so must every
 //! folder on the run's `PATH`. On Windows each program must also carry a valid
 //! Authenticode signature from its pinned publisher. Many of Git for Windows'
-//! DLLs are unsigned, so the folder check is what protects them.
+//! DLLs are unsigned, so the folder check is what protects them. A `git` that
+//! passes must then report version [`OLDEST_GIT`] or later.
 //!
 //! The refusal text reaches a model, so it names the program's role and the
 //! publisher found, never a path.
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use omgcode_platform::binary_trust::{ChangeScope, administrator_protected};
 
@@ -22,6 +26,15 @@ pub const GIT_PUBLISHER: &str = "Johannes Schindelin";
 pub const WINDOWS_GIT_TREES: [&str; 3] = ["ucrt64", "mingw64", "clangarm64"];
 /// The GitHub CLI's publisher.
 pub const GH_PUBLISHER: &str = "GitHub, Inc.";
+/// The oldest Git that reads the command-scope configuration in
+/// `GIT_CONFIG_COUNT`, which carries a credentialed run's hardening. An older
+/// Git ignores those variables without a word, and would then run the
+/// repository's hooks with the token in its environment.
+pub const OLDEST_GIT: (u32, u32) = (2, 31);
+/// How long `git --version` may take.
+const VERSION_DEADLINE: Duration = Duration::from_secs(10);
+/// The most of `git --version`'s output that is read.
+const MAX_VERSION_BYTES: u64 = 256;
 /// Git Credential Manager's publishers: GitHub, and Microsoft, which its
 /// 2.7.0 release notes made responsible for its releases.
 pub const GCM_PUBLISHERS: [&str; 2] = ["GitHub", "Microsoft Corporation"];
@@ -55,7 +68,7 @@ struct Checked {
 /// Check the resolved `git` of a credentialed run: on Windows Git for
 /// Windows' `cmd\git.exe` launcher, the `git.exe` it starts, and the HTTPS
 /// transport that sends the token; on Linux `git` and its HTTPS transport.
-/// Every folder on `path_entries` is checked too.
+/// Every folder on `path_entries` is checked too, and then Git's version.
 ///
 /// # Errors
 ///
@@ -64,7 +77,8 @@ pub fn check_git(program: &Path, path_entries: &[PathBuf]) -> Result<(), Untrust
     for file in git_files(program)? {
         check_file(&file)?;
     }
-    check_path_entries(path_entries)
+    check_path_entries(path_entries)?;
+    check_version(&canonical(program, "git")?)
 }
 
 /// Check the resolved `gh` of a credentialed run and every folder on
@@ -91,7 +105,88 @@ pub fn check_gh(
             check_file(&file)?;
         }
     }
-    check_path_entries(path_entries)
+    check_path_entries(path_entries)?;
+    match git {
+        Some(git) => check_version(&canonical(git, "git")?),
+        None => Ok(()),
+    }
+}
+
+/// Refuse a Git older than [`OLDEST_GIT`]. Only a program that passed the
+/// file checks reaches this, and it runs `program --version`, which reads
+/// no repository, with an empty environment in the program's own folder.
+fn check_version(program: &Path) -> Result<(), Untrusted> {
+    let unread = || Untrusted::new("Git's version could not be read");
+    let output = version_output(program).ok_or_else(unread)?;
+    match git_version(&output) {
+        Some(version) if version >= OLDEST_GIT => Ok(()),
+        Some((major, minor)) => Err(Untrusted::new(format!(
+            "Git {major}.{minor} is older than {}.{}, the first Git that reads the configuration \
+             a credentialed run sets",
+            OLDEST_GIT.0, OLDEST_GIT.1
+        ))),
+        None => Err(unread()),
+    }
+}
+
+/// What `program --version` prints, or `None` when it fails, its output is
+/// not text, or it runs past [`VERSION_DEADLINE`].
+fn version_output(program: &Path) -> Option<String> {
+    let mut command = Command::new(program);
+    command
+        .arg("--version")
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if let Some(folder) = program.parent() {
+        command.current_dir(folder);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+        // Windows' own folder, which its system libraries expect.
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            command.env("SystemRoot", root);
+        }
+    }
+    let mut child = command.spawn().ok()?;
+    let until = Instant::now() + VERSION_DEADLINE;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                // A child that already exited cannot be killed; waiting
+                // reaps it.
+                let _killed = child.kill();
+                let _reaped = child.wait();
+                return None;
+            }
+        }
+    };
+    let mut output = String::new();
+    child
+        .stdout
+        .take()?
+        .take(MAX_VERSION_BYTES)
+        .read_to_string(&mut output)
+        .ok()?;
+    status.success().then_some(output)
+}
+
+/// The major and minor version in the first line Git prints, such as
+/// `git version 2.52.0.windows.1`.
+fn git_version(output: &str) -> Option<(u32, u32)> {
+    let version = output.lines().next()?.trim().strip_prefix("git version ")?;
+    let mut parts = version
+        .split('.')
+        .map(|part| part.split(|c: char| !c.is_ascii_digit()).next());
+    let major = parts.next()??.parse().ok()?;
+    let minor = parts.next()??.parse().ok()?;
+    Some((major, minor))
 }
 
 /// Check a Git Credential Manager program before it is started.

@@ -443,10 +443,12 @@ Changes are recorded here before a release version is assigned.
     token as `GH_TOKEN`. First the runner checks that `git`, its HTTPS
     transport, `gh`, and every folder on the run's `PATH` sit in folders only
     an administrator can change, and on Windows that each program carries its
-    pinned publisher's signature. It turns off hooks, credential helpers,
-    `fsmonitor`, transports other than HTTPS, submodule recursion, and
-    maintenance; refuses repository configuration keys outside an allowlist
-    and arguments that could start a program or name another host; and runs
+    pinned publisher's signature, and that `git` is 2.31 or later. It turns
+    off hooks, credential helpers, `fsmonitor`, transports other than HTTPS,
+    submodule recursion, and maintenance; refuses repository configuration
+    keys outside an allowlist and arguments that could start a program or
+    name another host, taking only each `git` subcommand's listed options
+    spelled in full; and runs
     the command alone in its workspace. The token is redacted from output and
     never reaches the model, a journal, or the window. Every other `git`
     command still runs offline and without a token. A call that **Task network**

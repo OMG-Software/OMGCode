@@ -19,6 +19,66 @@ fn a_program_in_a_folder_the_user_owns_is_refused() {
     assert!(check_credential_manager(&gh).is_err());
 }
 
+/// A stand-in `git` that prints `line` for `--version`.
+fn reporting(directory: &Path, name: &str, line: &str) -> PathBuf {
+    #[cfg(windows)]
+    let path = {
+        let path = directory.join(format!("{name}.cmd"));
+        std::fs::write(&path, format!("@echo off\r\necho {line}\r\n")).expect("script");
+        path
+    };
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::fs::PermissionsExt;
+        let path = directory.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\necho '{line}'\n")).expect("script");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .expect("executable");
+        path
+    };
+    path
+}
+
+/// A Git older than 2.31 ignores the `GIT_CONFIG_COUNT` hardening, so it is
+/// refused, with a text that names the version and no path.
+#[test]
+fn a_git_older_than_2_31_is_refused() {
+    let root = tempfile::tempdir().expect("root");
+    let old = reporting(root.path(), "old", "git version 2.25.1");
+    let refused = check_version(&old).expect_err("old");
+    assert!(
+        refused.text().contains("Git 2.25 is older than 2.31"),
+        "{refused}"
+    );
+    assert!(!refused.text().contains(&*root.path().to_string_lossy()));
+    for (name, line) in [
+        ("oldest", "git version 2.31.0"),
+        ("windows", "git version 2.56.1.windows.1"),
+        ("next", "git version 3.0.0"),
+    ] {
+        let program = reporting(root.path(), name, line);
+        assert_eq!(check_version(&program), Ok(()), "{line}");
+    }
+    let other = reporting(root.path(), "other", "not git");
+    assert!(check_version(&other).is_err());
+    assert!(check_version(&root.path().join("missing")).is_err());
+}
+
+#[test]
+fn the_version_is_read_from_gits_first_line() {
+    assert_eq!(git_version("git version 2.52.0.windows.1\n"), Some((2, 52)));
+    assert_eq!(
+        git_version("git version 2.39.5 (Apple Git-154)"),
+        Some((2, 39))
+    );
+    assert_eq!(git_version("git version 2.53.0-rc1"), Some((2, 53)));
+    assert_eq!(git_version("git version 2.30.9\nmore"), Some((2, 30)));
+    assert_eq!(git_version("version 2.52"), None);
+    assert_eq!(git_version("git version x.y"), None);
+    assert_eq!(git_version("git version 2"), None);
+    assert!((2, 30) < OLDEST_GIT && OLDEST_GIT <= (2, 31) && OLDEST_GIT < (3, 0));
+}
+
 #[test]
 fn a_missing_program_is_refused() {
     let root = tempfile::tempdir().expect("root");
