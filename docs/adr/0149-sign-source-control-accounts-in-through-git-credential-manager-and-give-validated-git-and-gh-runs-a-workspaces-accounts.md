@@ -113,9 +113,14 @@ reach a loopback listener without an administrator's exemption.
 8. **Binary validation.** Before a credential is passed, the runner checks
    every program that can handle it:
    - **The program.** On Windows, `git` must be Git for Windows'
-     `cmd\git.exe` launcher, and its `mingw64\bin\git.exe` and
-     `mingw64\libexec\git-core\git-remote-https.exe` are checked too. The
-     last of these is the program that sends the token. `gh` is `gh.exe`.
+     `cmd\git.exe` launcher, and its `bin\git.exe` and
+     `libexec\git-core\git-remote-https.exe` are checked too, in every one of
+     `ucrt64` (x64 since Git for Windows 2.56), `mingw64` (x64 before it),
+     and `clangarm64` (Arm64) that holds a `git.exe`, so whichever the
+     launcher starts was checked. The HTTPS transport is the program that
+     sends the token. On Linux, `git-remote-https` is followed through a
+     link, as Debian ships it, and the folder that holds the link is checked
+     too. `gh` is `gh.exe`.
      Each must carry a valid Authenticode signature that chains to a trusted
      root, from a pinned publisher: `Johannes Schindelin` for Git for
      Windows, `GitHub, Inc.` for `gh`, and `GitHub` for GCM.

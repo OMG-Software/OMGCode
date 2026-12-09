@@ -110,14 +110,19 @@ fn codes_say_what_the_operator_does() {
 #[cfg(windows)]
 #[test]
 fn the_installed_credential_manager_is_found_where_present() {
-    let shipped = std::env::var_os("ProgramFiles").map(|root| {
-        PathBuf::from(root)
-            .join("Git")
-            .join("mingw64")
-            .join("bin")
-            .join("git-credential-manager.exe")
+    let shipped = std::env::var_os("ProgramFiles").is_some_and(|root| {
+        super::super::binaries::WINDOWS_GIT_TREES
+            .iter()
+            .any(|tree| {
+                PathBuf::from(&root)
+                    .join("Git")
+                    .join(tree)
+                    .join("bin")
+                    .join("git-credential-manager.exe")
+                    .is_file()
+            })
     });
-    if shipped.is_some_and(|path| path.is_file()) {
+    if shipped {
         assert!(CredentialManager::locate().is_ok());
     }
 }

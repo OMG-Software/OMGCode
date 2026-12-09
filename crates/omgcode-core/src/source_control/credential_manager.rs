@@ -319,7 +319,7 @@ fn candidates() -> Vec<PathBuf> {
     {
         for variable in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
             if let Some(root) = std::env::var_os(variable).map(PathBuf::from) {
-                for tree in ["mingw64", "clangarm64"] {
+                for tree in super::binaries::WINDOWS_GIT_TREES {
                     found.push(
                         root.join("Git")
                             .join(tree)

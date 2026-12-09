@@ -47,12 +47,17 @@ fn installed_git_gh_and_credential_manager_pass_where_present() {
     if git.is_file() {
         let cmd = git.parent().expect("cmd").to_path_buf();
         assert_eq!(check_git(&git, std::slice::from_ref(&cmd)), Ok(()));
-        let manager = program_files
-            .join("Git")
-            .join("mingw64")
-            .join("bin")
-            .join("git-credential-manager.exe");
-        if manager.is_file() {
+        let manager = WINDOWS_GIT_TREES
+            .iter()
+            .map(|tree| {
+                program_files
+                    .join("Git")
+                    .join(tree)
+                    .join("bin")
+                    .join("git-credential-manager.exe")
+            })
+            .find(|manager| manager.is_file());
+        if let Some(manager) = manager {
             assert!(check_credential_manager(&manager).is_ok());
             // GCM is not Git, so Git's publisher check refuses it.
             assert!(

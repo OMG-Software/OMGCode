@@ -17,6 +17,9 @@ use omgcode_platform::binary_trust::{ChangeScope, administrator_protected};
 
 /// Git for Windows' publisher.
 pub const GIT_PUBLISHER: &str = "Johannes Schindelin";
+/// The folders beside `cmd` where Git for Windows keeps its programs: `ucrt64`
+/// on x64 since 2.56, `mingw64` on x64 before it, and `clangarm64` on Arm64.
+pub const WINDOWS_GIT_TREES: [&str; 3] = ["ucrt64", "mingw64", "clangarm64"];
 /// The GitHub CLI's publisher.
 pub const GH_PUBLISHER: &str = "GitHub, Inc.";
 /// Git Credential Manager's publisher.
@@ -121,42 +124,46 @@ fn git_files(program: &Path) -> Result<Vec<Checked>, Untrusted> {
             "a credentialed git run must start the git.exe in Git for Windows' cmd folder",
         ));
     };
-    // Git for Windows on x64 keeps its programs in `mingw64`, and on Arm64 in
-    // `clangarm64`.
-    let Some(tree) = ["mingw64", "clangarm64"]
-        .into_iter()
-        .map(|name| root.join(name))
-        .find(|tree| tree.is_dir())
-    else {
-        return Err(Untrusted::new(
-            "Git for Windows' program folder was not found beside its cmd folder",
-        ));
-    };
-    Ok(vec![
-        Checked {
-            path: launcher.clone(),
-            role: "Git's launcher",
-            publisher: GIT_PUBLISHER,
-        },
-        Checked {
-            path: tree.join("bin").join("git.exe"),
+    let mut files = vec![Checked {
+        path: launcher.clone(),
+        role: "Git's launcher",
+        publisher: GIT_PUBLISHER,
+    }];
+    // Git for Windows on x64 keeps its programs in `ucrt64` since 2.56 and in
+    // `mingw64` before, and on Arm64 in `clangarm64`. Every tree that holds a
+    // `git.exe` is checked, so whichever the launcher starts was checked.
+    for tree in WINDOWS_GIT_TREES {
+        let tree = root.join(tree);
+        let git = tree.join("bin").join("git.exe");
+        if !git.is_file() {
+            continue;
+        }
+        files.push(Checked {
+            path: git,
             role: "Git",
             publisher: GIT_PUBLISHER,
-        },
-        Checked {
+        });
+        files.push(Checked {
             path: tree
                 .join("libexec")
                 .join("git-core")
                 .join("git-remote-https.exe"),
             role: "Git's HTTPS transport",
             publisher: GIT_PUBLISHER,
-        },
-    ])
+        });
+    }
+    if files.len() == 1 {
+        return Err(Untrusted::new(
+            "Git for Windows' program folder was not found beside its cmd folder",
+        ));
+    }
+    Ok(files)
 }
 
 /// The files of the Git installation that `program` starts.
 #[cfg(not(windows))]
 fn git_files(program: &Path) -> Result<Vec<Checked>, Untrusted> {
+    const TRANSPORT: &str = "Git's HTTPS transport";
     let git = canonical(program, "git")?;
     if git.file_name().and_then(std::ffi::OsStr::to_str) != Some("git") {
         return Err(Untrusted::new(
@@ -166,8 +173,8 @@ fn git_files(program: &Path) -> Result<Vec<Checked>, Untrusted> {
     let prefix = git
         .parent()
         .and_then(Path::parent)
+        .map(Path::to_path_buf)
         .ok_or_else(|| Untrusted::new("git's installation folder was not found"))?;
-    const TRANSPORT: &str = "Git's HTTPS transport";
     let mut files = vec![Checked {
         path: git,
         role: "Git",
