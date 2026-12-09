@@ -22,8 +22,9 @@ pub const GIT_PUBLISHER: &str = "Johannes Schindelin";
 pub const WINDOWS_GIT_TREES: [&str; 3] = ["ucrt64", "mingw64", "clangarm64"];
 /// The GitHub CLI's publisher.
 pub const GH_PUBLISHER: &str = "GitHub, Inc.";
-/// Git Credential Manager's publisher.
-pub const GCM_PUBLISHER: &str = "GitHub";
+/// Git Credential Manager's publishers: GitHub, and Microsoft, which its
+/// 2.7.0 release notes made responsible for its releases.
+pub const GCM_PUBLISHERS: [&str; 2] = ["GitHub", "Microsoft Corporation"];
 
 /// Why a program may not handle a token. The text names the program's role
 /// and, for a signature, the publisher found; never a path.
@@ -43,12 +44,12 @@ impl Untrusted {
 }
 
 /// One file to check, with the role a refusal names and, on Windows, the
-/// publisher its signature must name.
+/// publishers one of which its signature must name.
 struct Checked {
     path: PathBuf,
     role: &'static str,
     #[cfg_attr(not(windows), allow(dead_code))]
-    publisher: &'static str,
+    publishers: &'static [&'static str],
 }
 
 /// Check the resolved `git` of a credentialed run: on Windows Git for
@@ -83,7 +84,7 @@ pub fn check_gh(
     check_file(&Checked {
         path: gh,
         role: "gh",
-        publisher: GH_PUBLISHER,
+        publishers: &[GH_PUBLISHER],
     })?;
     if let Some(git) = git {
         for file in git_files(git)? {
@@ -103,7 +104,7 @@ pub fn check_credential_manager(program: &Path) -> Result<PathBuf, Untrusted> {
     check_file(&Checked {
         path: resolved.clone(),
         role: "Git Credential Manager",
-        publisher: GCM_PUBLISHER,
+        publishers: &GCM_PUBLISHERS,
     })?;
     Ok(resolved)
 }
@@ -127,7 +128,7 @@ fn git_files(program: &Path) -> Result<Vec<Checked>, Untrusted> {
     let mut files = vec![Checked {
         path: launcher.clone(),
         role: "Git's launcher",
-        publisher: GIT_PUBLISHER,
+        publishers: &[GIT_PUBLISHER],
     }];
     // Git for Windows on x64 keeps its programs in `ucrt64` since 2.56 and in
     // `mingw64` before, and on Arm64 in `clangarm64`. Every tree that holds a
@@ -141,7 +142,7 @@ fn git_files(program: &Path) -> Result<Vec<Checked>, Untrusted> {
         files.push(Checked {
             path: git,
             role: "Git",
-            publisher: GIT_PUBLISHER,
+            publishers: &[GIT_PUBLISHER],
         });
         files.push(Checked {
             path: tree
@@ -149,7 +150,7 @@ fn git_files(program: &Path) -> Result<Vec<Checked>, Untrusted> {
                 .join("git-core")
                 .join("git-remote-https.exe"),
             role: "Git's HTTPS transport",
-            publisher: GIT_PUBLISHER,
+            publishers: &[GIT_PUBLISHER],
         });
     }
     if files.len() == 1 {
@@ -178,7 +179,7 @@ fn git_files(program: &Path) -> Result<Vec<Checked>, Untrusted> {
     let mut files = vec![Checked {
         path: git,
         role: "Git",
-        publisher: GIT_PUBLISHER,
+        publishers: &[GIT_PUBLISHER],
     }];
     // Debian keeps Git's helpers in `lib/git-core`, Fedora in `libexec`.
     // Debian's `git-remote-https` is a link to `git-remote-http`, so the file
@@ -194,7 +195,7 @@ fn git_files(program: &Path) -> Result<Vec<Checked>, Untrusted> {
         files.push(Checked {
             path: canonical(&link, TRANSPORT)?,
             role: TRANSPORT,
-            publisher: GIT_PUBLISHER,
+            publishers: &[GIT_PUBLISHER],
         });
     }
     if files.len() == 1 {
@@ -239,16 +240,17 @@ fn check_folder(folder: &Path, role: &str) -> Result<(), Untrusted> {
 #[cfg(windows)]
 fn check_signature(file: &Checked) -> Result<(), Untrusted> {
     match omgcode_platform::binary_trust::authenticode_organization(&file.path) {
-        Ok(Some(publisher)) if publisher == file.publisher => Ok(()),
+        Ok(Some(publisher)) if file.publishers.contains(&publisher.as_str()) => Ok(()),
         Ok(Some(publisher)) => Err(Untrusted::new(format!(
             "{} is signed by {}, not {}",
             file.role,
             bounded(&publisher),
-            file.publisher
+            file.publishers.join(" or ")
         ))),
         Ok(None) => Err(Untrusted::new(format!(
             "{} has no valid signature from {}",
-            file.role, file.publisher
+            file.role,
+            file.publishers.join(" or ")
         ))),
         Err(_) => Err(Untrusted::new(format!(
             "the signature of {} could not be checked",

@@ -987,7 +987,9 @@ the arguments again, then:
   `PATH`. On Windows each must also carry a valid Authenticode signature from
   its pinned publisher: `Johannes Schindelin` for Git for Windows and
   `GitHub, Inc.` for `gh`. GCM is checked the same way, with the publisher
-  `GitHub`, before it is started. A per-user installation is refused.
+  `GitHub` or `Microsoft Corporation` (its 2.7.0 release notes made
+  Microsoft responsible for its releases), before it is started. A per-user
+  installation is refused.
 - **Repository configuration.** The repository's `config` and
   `config.worktree`, and a linked worktree's common folder's, must parse and
   hold only allowlisted keys: the `core` keys that set file handling, and

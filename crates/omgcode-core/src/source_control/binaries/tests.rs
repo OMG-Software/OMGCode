@@ -58,13 +58,14 @@ fn installed_git_gh_and_credential_manager_pass_where_present() {
             })
             .find(|manager| manager.is_file());
         if let Some(manager) = manager {
-            assert!(check_credential_manager(&manager).is_ok());
+            // The refusal names the check and any publisher found.
+            assert_eq!(check_credential_manager(&manager).map(drop), Ok(()));
             // GCM is not Git, so Git's publisher check refuses it.
             assert!(
                 check_file(&Checked {
                     path: manager,
                     role: "test",
-                    publisher: GIT_PUBLISHER,
+                    publishers: &[GIT_PUBLISHER],
                 })
                 .is_err()
             );

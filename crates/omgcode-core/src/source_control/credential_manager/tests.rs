@@ -122,8 +122,8 @@ fn the_installed_credential_manager_is_found_where_present() {
                     .is_file()
             })
     });
-    if shipped {
-        assert!(CredentialManager::locate().is_ok());
+    if shipped && let Err(error) = CredentialManager::locate() {
+        panic!("the installed GCM was refused: {error}");
     }
 }
 

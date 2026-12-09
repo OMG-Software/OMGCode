@@ -128,7 +128,9 @@ reach a loopback listener without an administrator's exemption.
      too. `gh` is `gh.exe`.
      Each must carry a valid Authenticode signature that chains to a trusted
      root, from a pinned publisher: `Johannes Schindelin` for Git for
-     Windows, `GitHub, Inc.` for `gh`, and `GitHub` for GCM.
+     Windows, `GitHub, Inc.` for `gh`, and `GitHub` or `Microsoft
+     Corporation` for GCM, whose 2.7.0 release notes made Microsoft
+     responsible for its releases.
    - **The folders.** The installation's folders and every folder on the
      run's `PATH` must be ones only administrators can change: owned by
      `SYSTEM`, `Administrators`, or `TrustedInstaller`, with no write,
