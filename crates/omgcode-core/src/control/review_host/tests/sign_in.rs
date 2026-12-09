@@ -66,7 +66,7 @@ fn add_signed_in(fixture: &Fixture, store: &mut ControlStore, name: &str) -> Rev
 fn load_token(store: &ControlStore, credentials: &CredentialStore, name: &str) -> Vec<u8> {
     let status = store.review_host(name).expect("host");
     let loaded = store
-        .load_review_host(credentials, status.id(), status.rest_origin())
+        .load_review_host(credentials, status.id(), status.rest_origin(), None)
         .expect("load");
     loaded.secret.expose().to_vec()
 }
@@ -140,7 +140,12 @@ fn an_expired_signed_in_token_is_refused_with_its_own_code() {
     track_slots(&fixture, added.binding.id());
     let status = store.review_host("github").expect("host");
     let error = store
-        .load_review_host(&fixture.credentials, status.id(), status.rest_origin())
+        .load_review_host(
+            &fixture.credentials,
+            status.id(),
+            status.rest_origin(),
+            None,
+        )
         .expect_err("expired");
     assert_eq!(error.code(), "github_token_expired");
 }
@@ -299,21 +304,8 @@ fn only_a_github_name_can_sign_in() {
     ));
     assert!(!store.plan_github_sign_in("new-name").expect("a new name"));
     let _host = add_signed_in(&fixture, &mut store, "github");
-    // github.com is already recorded, so a second name for it is refused.
-    let revision = store.revision();
-    let error = store
-        .add_signed_in_review_host(
-            &fixture.credentials,
-            "second",
-            &first_record(),
-            sign_in(),
-            revision,
-        )
-        .expect_err("duplicate endpoint");
-    assert!(matches!(
-        error,
-        ReviewHostCredentialError::Control(ControlError::ReviewHostRefused(_))
-    ));
+    // A second account of github.com is allowed (ADR-0149); a
+    // GitHub Enterprise account still cannot sign in with GitHub.
     let revision = store.revision();
     let error = store
         .sign_in_review_host(
@@ -346,8 +338,10 @@ fn replay_refuses_a_sign_in_on_another_kind_or_of_an_invalid_shape() {
             .append(
                 Action::ReviewHostAdded {
                     host,
-                    binding: bound(&new_id()),
+                    binding: Some(bound(&new_id())),
                     sign_in: Some(sign_in()),
+                    credential_manager: None,
+                    username: None,
                 },
                 revision,
             )
@@ -361,8 +355,10 @@ fn replay_refuses_a_sign_in_on_another_kind_or_of_an_invalid_shape() {
             .append(
                 Action::ReviewHostAdded {
                     host: github_record("github"),
-                    binding: bound(&new_id()),
+                    binding: Some(bound(&new_id())),
                     sign_in: Some(bad),
+                    credential_manager: None,
+                    username: None,
                 },
                 revision,
             )

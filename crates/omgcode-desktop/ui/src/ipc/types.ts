@@ -493,12 +493,6 @@ export interface FolderFlags {
   execute: boolean;
 }
 
-/** One toolchain profile of a workspace bound to a review host's token (ADR-0147). */
-export interface GhTokenBindingView {
-  profile: string;
-  host: string;
-}
-
 export interface WorkspaceSettingsView {
   workspace_id: string;
   folder_display: string;
@@ -529,10 +523,11 @@ export interface WorkspaceSettingsView {
    */
   profiles: string[];
   /**
-   * The workspace's GitHub token bindings (ADR-0147): a toolchain profile whose `gh` gets the
-   * token of a `github` review host. Names only; the token stays in Rust.
+   * The names of the source control accounts the workspace uses (ADR-0149), in the order
+   * selected. Its model's remote `git` commands, and `gh` for a GitHub account, get their tokens.
+   * Names only; every token stays in Rust.
    */
-  gh_token_bindings: GhTokenBindingView[];
+  source_control_accounts: string[];
   package_cache_root: string | null;
   /** The workspace's custom instructions (ADR-0080); `null` when the saved file is unreadable. */
   instructions: string | null;
@@ -1030,8 +1025,8 @@ export type ReviewHostKind =
   | "bitbucket_data_center";
 
 /**
- * One recorded review host (ADR-0143). It never carries a token or an identifier: a change names
- * the host by its name and the settings revision.
+ * One source control account (ADR-0143, ADR-0149). It never carries a token or an identifier: a
+ * change names the account by its name and the settings revision.
  */
 export interface ReviewHostView {
   name: string;
@@ -1049,6 +1044,13 @@ export interface ReviewHostView {
    * every operation on the host, with no fallback.
    */
   token_readable: boolean;
+  /**
+   * The username of the account's Git Credential Manager login, or `null` when OMGCode stores
+   * its token (ADR-0149). GCM keeps that login's token; core reads it just before each use.
+   */
+  credential_manager: string | null;
+  /** The username Git sends with the token over HTTPS, display-safe. */
+  username: string;
   /** The GitHub sign-in that holds the token, or `null` for a pasted token (ADR-0148). */
   sign_in: GitHubSignInView | null;
 }
@@ -1092,7 +1094,7 @@ export interface SettingsOverview {
   /** Whether this computer can record container grants (Windows only). */
   container_grants_supported: boolean;
   skills: SkillSettingView[];
-  /** The recorded review hosts (ADR-0143), without tokens. */
+  /** The source control accounts (ADR-0143, ADR-0149), without tokens. */
   review_hosts: ReviewHostView[];
   /** The chat defaults shown beside the model connection (ADR-0080). */
   chat: ChatDefaultsView;

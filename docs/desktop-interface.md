@@ -334,7 +334,7 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 98 commands (43 in `main`, 3 in `approvals`, and 52 in `settings`). No other command exists.
+The shell has three webview windows and 101 commands (43 in `main`, 3 in `approvals`, and 55 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -417,8 +417,11 @@ their registered identifier, and approvals by identifier.
 | `settings_repair_data_folder` | settings | Remove the data folder's extra grants, listed by Rust, after a native confirmation that names each account (ADR-0073) |
 | `settings_import_skill` | settings | Import a skill folder, chosen in a native dialog, through core as `omgcode skills add` does; the skill arrives disabled and no confirmation follows (ADR-0082) |
 | `settings_import_review_skill` | settings | Import a review skill folder, chosen in a native dialog, with purpose `review`, as `omgcode skills add --purpose review` does; it arrives disabled and no confirmation follows (ADR-0142) |
-| `settings_add_review_host` | settings | Record a review host and store its token. Rust checks the name, kind, base URL, organization, and token before any dialog; a native confirmation then names the kind, the one REST origin the token is sent to, and that PR files are downloaded from there. The token is typed once into a write-only field and never returned (ADR-0143) |
-| `settings_set_review_host_token` | settings | Replace a review host's token: store the new item, record the binding, then delete the old item. It shows no dialog, because the token goes only to the origin the host already records; a failure to delete the old item is `credential_orphaned` (ADR-0143) |
+| `settings_add_review_host` | settings | Record a source control account with a pasted token and store the token. Rust checks the name, kind, base URL, organization, optional Git `username`, and token before any dialog; a native confirmation then names the kind, the one REST origin the token is sent to, and that PR files are downloaded from there. The token is typed once into a write-only field and never returned (ADR-0143, ADR-0149) |
+| `settings_set_review_host_token` | settings | Replace an account's token, or change a GCM login to a token, with an optional `username`: store the new item, record the binding, then delete the old item. It shows no dialog, because the token goes only to the origin the account already records; a failure to delete the old item is `credential_orphaned` (ADR-0143, ADR-0149) |
+| `settings_log_in_source_control` | settings | Add an account (`name`, `kind`, `base_url`, `organization`, optional `username`) through Git Credential Manager: Rust checks the fields and finds and checks GCM before any dialog, asks a native confirmation that names the kind, the REST origin, and GCM, then runs GCM outside the sandbox, with no lock held, for up to 10 minutes, and records the username GCM returns; no token reaches the window or the journal (ADR-0149) |
+| `settings_log_in_source_control_again` | settings | Log a recorded account in through GCM again after a native confirmation: GCM first forgets its saved login for that username, and a token account becomes a GCM login and its token is deleted (ADR-0149) |
+| `settings_cancel_source_control_log_in` | settings | Stop the running GCM login, also while its confirmation is open; with none running it does nothing (ADR-0149) |
 | `settings_remove_review_host` | settings | Remove a review host after a native confirmation that says its token is deleted and how many reviews it closes: the removal is recorded first, then the reviews close, then the native item is deleted (ADR-0143) |
 | `settings_sign_in_github` | settings | Sign a review host in with GitHub through the operator's OAuth app (`name`, `client_id`): Rust checks both, asks a native confirmation that names GitHub, the `repo` scope, what then acts with the token, and the revoke page, then runs GitHub's device flow, opens only `https://github.com/login/device` (a browser that does not open leaves the code for the operator to enter by hand), and records the token as the host's, adding a `github` host when none has the name (ADR-0148) |
 | `settings_cancel_github_sign_in` | settings | Cancel the running GitHub sign-in, also while its confirmation is open; with none running it does nothing (ADR-0148) |
@@ -429,8 +432,8 @@ their registered identifier, and approvals by identifier.
 | `settings_remove_toolchain_profile` | settings | Remove a toolchain profile after a native confirmation that names each workspace it is assigned to and the grants revoked there; the runs the settings then withdraw are stopped (ADR-0088, ADR-0107) |
 | `settings_assign_toolchain_profile` | settings | Assign a toolchain profile to one workspace after a native confirmation that names the workspace, the profile, each folder the workspace's container is granted read and execute, and the folders it cannot grant (ADR-0107) |
 | `settings_unassign_toolchain_profile` | settings | End one assignment after a native confirmation that names the grants it revokes and says the workspace's runs stop (ADR-0107) |
-| `settings_bind_gh_token` | settings | Bind an assigned toolchain profile's `gh` to a recorded `github` review host's token after a native confirmation that names the workspace folder, the profile, and the host; names only, no token reaches the window (ADR-0147) |
-| `settings_unbind_gh_token` | settings | End that binding with no dialog, because it narrows access; the runs that used it are stopped (ADR-0147) |
+| `settings_select_source_control_account` | settings | Let a workspace's `git` and `gh` use a source control account (`workspace_id`, `account`) after a native confirmation that names the workspace folder and the account and says which commands then get its token and network access; a selected account of the same host is replaced and its runs stopped. Names only, no token reaches the window (ADR-0149) |
+| `settings_deselect_source_control_account` | settings | End that selection with no dialog, because it narrows access; the runs that used it are stopped (ADR-0149) |
 | `settings_add_package_profile` | settings | Record a package-network profile (configuration only) after a native confirmation that lists the origins core parsed (ADR-0088) |
 | `settings_remove_package_profile` | settings | Remove a package-network profile, which also unbinds and deletes the credentials bound to its origins, after a native confirmation (ADR-0088) |
 | `settings_grant_container_folder` | settings | Windows only. Open a native folder dialog and, after a native confirmation that names the workspace, folder, and access and says the folder's access-control list changes, grant it to the workspace's container (ADR-0088) |
@@ -1611,12 +1614,13 @@ six pages with icons under three uppercase group labels, after the OMGCode
 mark and **Settings**: **Chat** (**Connections**, **Chat defaults**),
 **Workspaces** (one entry per registered workspace, then **All workspaces**,
 shown first), and **System** (**Toolchains**, **Skills**, **Sandbox
-grants**). Since ADR-0142 a fourth group, **Reviews**, follows. Since ADR-0143
-it has two pages, **Review hosts** and then **Review skills**. The group labels
+grants**, and since 0.97.0 **Source control**). Since ADR-0142 a fourth
+group, **Reviews**, follows, with **Review skills**; its **Review hosts** page
+(ADR-0143) became **Source control** (ADR-0149). The group labels
 are text, not controls. Each page opens with a
 header: its group as an orange eyebrow, its title, and one line of help.
-**All workspaces**, **Skills**, **Review hosts**, and **Review skills** also put
-their main button, **Register workspace…**, **Import skill…**, **Add host…**, or
+**All workspaces**, **Skills**, **Source control**, and **Review skills** also put
+their main button, **Register workspace…**, **Import skill…**, **Add account…**, or
 **Import review skill…**, on the right; the other pages keep their
 buttons in their cards. Its contents are rounded cards on the window
 background, each with an uppercase heading; longer help sits behind each
@@ -1752,15 +1756,17 @@ waits. The window shows:
   when only the AppContainer profile could not be deleted. Turning one off calls
   `settings_unassign_toolchain_profile`, whose confirmation names the grants
   it revokes and says the workspace's running commands stop. A declined
-  confirmation or a refusal shows the recorded state again. Under each
-  assigned profile a **GitHub token** select offers **None** and each recorded
-  review host of kind `github` by name (ADR-0147). Choosing a host calls
-  `settings_bind_gh_token`, whose confirmation names the workspace folder, the
-  profile, and the host and says that a model command starting the profile's
-  `gh` then gets the host's token as `GH_TOKEN` and network access; choosing
-  **None** calls `settings_unbind_gh_token`, which opens no dialog. The
-  overview lists each binding by profile and host name only. With no `github`
-  host recorded, the select is replaced by a note that points to **Reviews**.
+  confirmation or a refusal shows the recorded state again. ADR-0147's
+  per-profile **GitHub token** select is removed (ADR-0149).
+  Under the **Task network** row a **Source control accounts** block has one
+  switch per recorded account, named **Use <account> in this workspace**.
+  Turning one on calls `settings_select_source_control_account`, whose
+  confirmation names the workspace folder and the account and says that the
+  model's `git push`, `fetch`, `pull`, `clone`, and `ls-remote`, and for a
+  GitHub account `gh`, then get its token and network access; turning it off
+  calls `settings_deselect_source_control_account`, which opens no dialog.
+  The overview lists each workspace's accounts by name only. With no account
+  recorded, a note points to **System > Source control**.
   Then **Granted
   folders** (since 0.80.0,
   [ADR-0118](adr/0118-grant-a-workspace-access-to-folders-outside-it.md)) lists the folders outside the workspace
@@ -2008,26 +2014,37 @@ waits. The window shows:
   confirmation says a review that bound it can no longer run a turn. The page
   help says a review is started from **New Review** in the main window.
 
-  The **Review hosts** page (ADR-0143), first under **Reviews**, records the
-  code hosts a review will read from. **Add host…** opens a form in the page:
-  a kind select, a name, the field the kind needs (a base URL for a self-hosted
-  kind, an organization for Azure DevOps, nothing for the others), and a
+  The **Source control** page (ADR-0149), last under **System**, records the
+  accounts that reviews and a workspace's `git` and `gh` use. It replaced the
+  **Review hosts** page (ADR-0143). **Add account…** opens a form in the page:
+  a provider select, a name, the field the kind needs (a base URL for a
+  self-hosted kind, an organization for Azure DevOps, nothing for the others),
+  an optional username, and a choice of **Log in with your browser (Git
+  Credential Manager)**, the default, or **Paste a token**, which adds a
   write-only password field for the token. The form does not show a fixed
   cloud address: the native confirmation names the derived REST origin. The
-  scopes the kind's documentation recommends sit behind an information button,
-  and say OMGCode cannot check them. Under the kind select, numbered plain-text
-  steps say how to create a token on that kind's host and change with the
-  kind; each host's **Set token…** shows them too (ADR-0146). **Add host** sends
+  scopes the kind's documentation recommends for reviews and for Git sit
+  behind an information button, and say OMGCode cannot check them. With
+  **Paste a token**, numbered plain-text steps under the provider select say
+  how to create a token on that kind's host and change with the kind; each
+  account's **Set token…** shows them too (ADR-0146). **Log in** sends
+  `settings_log_in_source_control`; while GCM runs, the window shows that the
+  login waits for the window GCM opens and **Cancel login**, which sends
+  `settings_cancel_source_control_log_in`. **Add account** sends
   `settings_add_review_host`. Rust checks every field's shape and length and
-  the token's form before any dialog, so a bad field, a duplicate host, or a
+  the token's form before any dialog, so a bad field or a
   token with a space opens none. A native confirmation then names the kind,
   the REST origin the token will be sent to, and that PR files will be
   downloaded from there; for a self-hosted kind it adds that private addresses
   are allowed and loopback is not. The form keeps what was typed after a
   refusal, empties the token as the button is pressed, and closes only when
-  core has recorded the host. Each host is a card with its kind, REST address,
-  base URL, organization, and whether its token can be read. A host whose token
-  cannot be read says so. **Set token…** sends `settings_set_review_host_token`
+  core has recorded the account. Each account is a card with its provider, REST address,
+  base URL, organization, Git username, how it signs in (**Logged in** through
+  GCM, **Signed in with GitHub**, or **Token**, which says whether it can be
+  read), and the workspaces that use it. A GCM account has **Log in again**
+  and a token account **Log in with your browser**, which send
+  `settings_log_in_source_control_again`. An account whose token cannot be
+  read says so. **Set token…** sends `settings_set_review_host_token`
   and shows no dialog, because the token goes only to the origin the host
   already records. A token typed but not sent survives a redraw only in the
   field of the same name, kind, and REST address, so a host that the CLI
@@ -2051,16 +2068,16 @@ waits. The window shows:
   happen the code is `review_removal_incomplete` and the message also names
   each item that stayed. The page
   help says that every kind has a fetch adapter and none has run against a
-  real host (ADR-0144, ADR-0145). A **Sign in with GitHub** card above the
-  hosts, hidden while the add form is open, takes a host name (`github` at
-  first) and an OAuth app's client ID and lists how to register the app; its
-  button sends `settings_sign_in_github`. While it runs, the window's sign-in
+  real host (ADR-0144, ADR-0145). Since 0.97.0 the page has no **Sign in with
+  GitHub** card, because it needs an OAuth app that the operator registers
+  (ADR-0148, ADR-0149). An account that signed in that way keeps its login,
+  scopes, client ID, and revoke page as text on its card, and **Sign in with
+  GitHub again** with the recorded client ID, which sends
+  `settings_sign_in_github`. While it runs, the window's sign-in
   bar polls `settings_github_sign_in_code` and shows **Enter this code at
   https://github.com/login/device:** with the code in a read-only field,
   **Copy code**, and **Cancel sign-in**, which sends
-  `settings_cancel_github_sign_in`; the code goes with the bar. A signed-in
-  host's card adds its login, scopes, client ID, and revoke page as text, and
-  **Sign in again** with the recorded client ID (ADR-0148).
+  `settings_cancel_github_sign_in`; the code goes with the bar.
 - **Workspace scope** (ADR-0071). **Workspace settings**, an icon button
   with a folder beside **Send** (ADR-0080), calls `settings_show_workspace` with
   the open session's identifier and nothing else; it is disabled until a
@@ -2974,7 +2991,7 @@ What it does not do:
 
 | Item | Value |
 | --- | --- |
-| Commands | 98 |
+| Commands | 101 |
 | Git status changed paths | 1,000, and a 10-second deadline |
 | Sessions per listing | 5,000 |
 | Search terms and length | 16 terms, 256 characters |

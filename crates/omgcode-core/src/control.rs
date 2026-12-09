@@ -28,7 +28,6 @@ mod claude_code;
 mod container;
 mod credential;
 mod folders;
-mod gh_token;
 mod git_identity;
 mod package;
 mod profile;
@@ -37,6 +36,7 @@ mod review_host;
 mod review_workspace;
 mod skill;
 mod skill_package;
+mod source_control;
 mod subscription;
 mod web_hosts;
 
@@ -71,7 +71,6 @@ pub use credential::{
 };
 pub(crate) use folders::broad_folder;
 pub use folders::{FolderAccess, GrantedFolder, MAX_FOLDER_NAME_BYTES, MAX_GRANTED_FOLDERS};
-pub use gh_token::GhTokenBinding;
 /// Whether this platform can record and apply container grants.
 pub use git_identity::{
     GitIdentity, MAX_GIT_IDENTITY_EMAIL_CHARS, MAX_GIT_IDENTITY_NAME_CHARS,
@@ -101,11 +100,13 @@ pub use provider::{
     ProviderKind, ProviderProfile, ProviderProfileDeclaration, ProviderProfileStatus,
 };
 pub use review_host::{
-    GitHubSignIn, LoadedReviewHost, MAX_REVIEW_HOSTS, NewReviewHost, ReviewHostAdded,
-    ReviewHostCredentialError, ReviewHostRecord, ReviewHostRemoval, ReviewHostStatus,
-    ReviewHostTokenSet, ReviewHostUnbinding, ReviewHostUseError, refresh_github_sign_in_of_host,
-    refresh_github_sign_ins_for_workspace,
+    AccountLoggedIn, CredentialManagerLogin, CredentialManagerToken, GitHubSignIn,
+    LoadedReviewHost, MAX_REVIEW_HOSTS, NewReviewHost, ReviewHostAdded, ReviewHostCredentialError,
+    ReviewHostRecord, ReviewHostRemoval, ReviewHostStatus, ReviewHostTokenSet, ReviewHostUnbinding,
+    ReviewHostUseError, refresh_github_sign_in_of_host, refresh_github_sign_ins_for_workspace,
+    valid_git_username,
 };
+pub use source_control::{LegacyGhTokenBinding, SourceControlSelected, SourceControlSelection};
 
 pub use review_workspace::{
     MAX_ACTIVE_REVIEWS, REVIEWS_DIRECTORY, ReviewCloseReason, ReviewFolderState, ReviewWorkspace,
@@ -410,10 +411,10 @@ pub struct ControlSnapshot {
     /// configuration, never authority.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     review_workspaces: Vec<ReviewWorkspace>,
-    /// Workspace `gh` profiles bound to a `github` review host's token
-    /// (ADR-0147). Configuration, never authority and never a token.
+    /// The source control accounts each workspace selects (ADR-0149).
+    /// Configuration, never authority and never a token.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    gh_token_bindings: Vec<GhTokenBinding>,
+    source_control_selections: Vec<SourceControlSelection>,
     /// The recorded local provider profile a desktop process started without
     /// a connection argument uses (ADR-0064). `None` means the default
     /// endpoint. It always names a profile in `provider_profiles`.
@@ -729,44 +730,76 @@ enum Action {
         binding: CredentialBinding,
         registration: SubscriptionRegistration,
     },
-    /// A review host was registered with its token binding (ADR-0143).
+    /// A review host, which is also a source control account, was registered
+    /// with its credential (ADR-0143, ADR-0149): a stored token's binding or a
+    /// Git Credential Manager login, never both.
     ReviewHostAdded {
         host: ReviewHostRecord,
-        binding: CredentialBinding,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        binding: Option<CredentialBinding>,
         /// Present when the binding names a GitHub sign-in's token slots
         /// rather than a pasted token (ADR-0148).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sign_in: Option<GitHubSignIn>,
+        /// Present when GCM keeps the token and nothing is stored.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        credential_manager: Option<CredentialManagerLogin>,
+        /// The username Git's HTTPS sign-in sends with a stored token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        username: Option<String>,
     },
-    /// A review host's token binding was replaced.
+    /// A review host's credential was replaced.
     ReviewHostTokenBound {
         host_id: Uuid,
-        binding: CredentialBinding,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        binding: Option<CredentialBinding>,
         /// As for `ReviewHostAdded`; a binding without it is a pasted token.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sign_in: Option<GitHubSignIn>,
+        /// As for `ReviewHostAdded`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        credential_manager: Option<CredentialManagerLogin>,
+        /// As for `ReviewHostAdded`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        username: Option<String>,
     },
-    /// A review host and its token binding were removed, together with every
-    /// review bound to it. The token's native item is deleted afterwards.
+    /// A review host and its credential were removed, together with every
+    /// review bound to it. A stored token's native item is deleted
+    /// afterwards; a GCM login names none.
     ReviewHostRemoved {
         host_id: Uuid,
-        #[serde(with = "credential::id_text")]
-        credential_id: CredentialId,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "credential::optional_id_text"
+        )]
+        credential_id: Option<CredentialId>,
         /// The open reviews this removal closes: exactly the reviews bound
         /// to the host (ADR-0144).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         closed_reviews: Vec<Uuid>,
     },
     /// A workspace's toolchain profile was bound to a `github` review host's
-    /// token (ADR-0147), replacing any binding the profile had there.
+    /// token (ADR-0147). ADR-0149 ended these bindings: replay ignores it.
     GhTokenBound {
-        binding: GhTokenBinding,
+        binding: LegacyGhTokenBinding,
     },
-    /// A workspace profile's token binding ended.
+    /// A workspace profile's token binding ended. Replay ignores it.
     GhTokenUnbound {
         #[serde(deserialize_with = "deserialize_workspace_id")]
         workspace_id: WorkspaceId,
         profile_id: Uuid,
+    },
+    /// A workspace selected a source control account, replacing any account
+    /// of the same endpoint it selected (ADR-0149).
+    SourceControlAccountSelected {
+        selection: SourceControlSelection,
+    },
+    /// A workspace's selection of a source control account ended.
+    SourceControlAccountDeselected {
+        #[serde(deserialize_with = "deserialize_workspace_id")]
+        workspace_id: WorkspaceId,
+        host_id: Uuid,
     },
     /// A review workspace was created for a fetched review folder
     /// (ADR-0144). It changes no setting, so the revision stays.
@@ -1136,7 +1169,7 @@ impl ControlStore {
                 provider_profiles: Vec::new(),
                 review_hosts: Vec::new(),
                 review_workspaces: Vec::new(),
-                gh_token_bindings: Vec::new(),
+                source_control_selections: Vec::new(),
                 active_provider: None,
                 subscription_host: None,
                 git_identity: None,
@@ -1683,7 +1716,7 @@ impl ControlStore {
         let skill_bytes = skill_events.saturating_mul(SKILL_REMOVAL_RESERVE_BYTES);
         let (host_events, host_bytes) = review_host::removal_reserve(&self.snapshot);
         let (review_events, review_bytes) = review_workspace::closing_reserve(&self.snapshot);
-        let (binding_events, binding_bytes) = gh_token::unbind_reserve(&self.snapshot);
+        let (binding_events, binding_bytes) = source_control::deselect_reserve(&self.snapshot);
         let events = self
             .entries
             .len()
@@ -1846,9 +1879,9 @@ impl ControlStore {
         // And for open reviews: a closing drops its own review from the open
         // count, so it uses the slot that review reserved.
         let (review_events, review_bytes) = review_workspace::closing_reserve(&next);
-        // And for `gh` token bindings: an unbind drops its own binding from
-        // `next`, so it uses the slot that binding reserved (ADR-0147).
-        let (binding_events, binding_bytes) = gh_token::unbind_reserve(&next);
+        // And for source control selections: a deselection drops its own
+        // selection from `next`, so it uses the slot it reserved (ADR-0149).
+        let (binding_events, binding_bytes) = source_control::deselect_reserve(&next);
         let events_after = self
             .entries
             .len()
@@ -2184,8 +2217,11 @@ impl ControlStore {
             Action::ReviewWorkspaceCreated { .. } | Action::ReviewWorkspaceClosed { .. } => {
                 review_workspace::apply(state, &entry.action)?;
             }
-            Action::GhTokenBound { .. } | Action::GhTokenUnbound { .. } => {
-                gh_token::apply(state, &entry.action)?;
+            Action::GhTokenBound { .. }
+            | Action::GhTokenUnbound { .. }
+            | Action::SourceControlAccountSelected { .. }
+            | Action::SourceControlAccountDeselected { .. } => {
+                source_control::apply(state, &entry.action)?;
             }
             Action::SkillAdded(_) | Action::SkillRemoved { .. } => {
                 skill::apply(state, &entry.action)?;
@@ -2201,9 +2237,9 @@ impl ControlStore {
                 approval::apply_legacy(state, &entry.action, revision)?;
             }
         }
-        // A binding ends with its workspace, profile assignment, or host
-        // (ADR-0147), whichever event ended it.
-        gh_token::prune(state);
+        // A selection ends with its workspace or account (ADR-0149),
+        // whichever event ended it.
+        source_control::prune(state);
         state.revision = revision;
         Ok(())
     }

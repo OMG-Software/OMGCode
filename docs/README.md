@@ -54,7 +54,7 @@ remaining product contracts.
 | [Context management](context-management.md) | Token-based compaction, cache classes, invalidation, and efficiency measures |
 | [Skills](skills.md) | Settings, package validation, enablement, loading, and controlled scripts |
 | [Bundled skill sources](../skills/README.md) | Source packages and provenance; an operator imports one with `skills add` |
-| [Pull request reviews](reviews.md) | Planned review sessions: review hosts and tokens, the isolated review folder, review tools and skills, drafts, and posting; contract only, not implemented |
+| [Pull request reviews](reviews.md) | Planned review sessions: review hosts (source control accounts) and tokens, the isolated review folder, review tools and skills, drafts, and posting; contract only, not implemented |
 | [MCP support](mcp.md) | Server connections, transports, credentials, capabilities, and tool authorization |
 | [Session storage](session-storage.md) | JSONL layout/schema, tool events, durable journals, lock-free inspection, the derived session index, archive/restore, and safe resume |
 | [Memories](memories.md) | User-selected project/global scope, management, retrieval, and lifecycle |
@@ -79,7 +79,7 @@ remaining product contracts.
 | Prompt text, user additions, or instruction assembly | Agent instructions, prompt draft, and security rules |
 | Model context, compaction, or LLM artifact caching | Context management, security rules, and testing standards |
 | Skills, imports, enablement, or skill resources | Skills, agent instructions, and relevant security/testing guidance |
-| Review hosts, review sessions, review skills, drafts, or posting | Pull request reviews, skills, session storage, desktop interface, and security/testing guidance |
+| Source control accounts, review hosts, review sessions, review skills, drafts, or posting | Pull request reviews, skills, session storage, desktop interface, and security/testing guidance |
 | MCP connections, tools, resources, prompts, or client capabilities | MCP, security rules, and testing standards |
 | Session format, persistence, archives, restore, or resume | Session storage, security rules, and testing standards |
 | The desktop shell, its commands, windows, frontend, or approval review | Desktop interface, security rules, testing standards, and platform support |

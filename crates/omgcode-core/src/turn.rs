@@ -66,6 +66,7 @@ use crate::web_fetch::{
 };
 
 mod approval_wait;
+mod command_accounts;
 mod git_tool;
 mod git_write_tool;
 mod granted_folder;
@@ -4841,27 +4842,31 @@ impl WorkspaceToolDispatcher<'_> {
                 max_result_bytes,
             );
         }
-        // A bound `gh` gets the review host's token and the network
-        // (ADR-0147). Its arguments and `task_network` are checked under this
-        // lock, before any approval is requested or consumed; the runner
-        // checks both again under its own.
-        let github_host = command_github_host(&control, self.workspace_id, profile, program);
-        let mut access = access;
-        if github_host.is_some() {
-            if let Some(reason) = crate::run::gh_argument_refusal(arguments) {
+        // A `git` command that reaches a remote, or `gh`, gets the source
+        // control accounts the workspace selects and the network (ADR-0149).
+        // Its arguments and `task_network` are checked under this lock,
+        // before any approval is requested or consumed; the runner checks
+        // both again under its own, with the programs themselves.
+        let selected = match command_accounts::command_accounts(
+            &control,
+            self.workspace_id,
+            program,
+            arguments,
+        ) {
+            Ok(selected) => selected,
+            Err(refusal) => {
                 drop(control);
                 return status_result(
                     call,
                     ToolOutcome::Failed,
-                    "gh_arguments_refused",
-                    json!({
-                        "message": format!(
-                            "{reason}. Nothing ran and no approval was requested."
-                        ),
-                    }),
+                    refusal.code,
+                    json!({"message": refusal.message}),
                     max_result_bytes,
                 );
             }
+        };
+        let mut access = access;
+        if !selected.accounts.is_empty() {
             let network = control
                 .workspace(self.workspace_id)
                 .map_or(Access::Deny, |workspace| {
@@ -4872,13 +4877,13 @@ impl WorkspaceToolDispatcher<'_> {
                 return status_result(
                     call,
                     ToolOutcome::Failed,
-                    "github_network_disabled",
+                    "source_control_network_disabled",
                     json!({
-                        "message": "This profile's gh is bound to a GitHub token, but the \
-                         workspace task_network preference is off, so gh cannot reach \
-                         GitHub. Nothing ran and no approval was requested. Do not retry; \
-                         tell the user that the operator must enable task networking for \
-                         this workspace.",
+                        "message": "This command would use the workspace's source control \
+                         accounts, but the workspace task_network preference is off, so it \
+                         cannot reach the remote. Nothing ran and no approval was requested. \
+                         Do not retry; tell the user that the operator must enable task \
+                         networking for this workspace.",
                     }),
                     max_result_bytes,
                 );
@@ -4891,8 +4896,9 @@ impl WorkspaceToolDispatcher<'_> {
             program,
             arguments,
             cwd.as_ref(),
-            github_host.as_ref().map(|(name, id)| (name.as_str(), *id)),
+            selected.accounts,
         );
+        let logins = selected.logins;
         let digest = command_digest(self.session_id, &request);
         if access == Access::Allow {
             // The live preference, read under the settings lock that admitted
@@ -4907,7 +4913,14 @@ impl WorkspaceToolDispatcher<'_> {
                 standing_allow: true,
                 ..request
             };
-            return self.run_audited(call, &request, &digest, authorization, max_result_bytes);
+            return self.run_audited(
+                call,
+                &request,
+                &logins,
+                &digest,
+                authorization,
+                max_result_bytes,
+            );
         }
         let now = now_unix();
         let revision = control.revision();
@@ -4954,7 +4967,14 @@ impl WorkspaceToolDispatcher<'_> {
                 approval_id: approved.id,
                 settings_revision: revision,
             };
-            return self.run_audited(call, &request, &digest, authorization, max_result_bytes);
+            return self.run_audited(
+                call,
+                &request,
+                &logins,
+                &digest,
+                authorization,
+                max_result_bytes,
+            );
         }
         if let Some(pending) = matching(ApprovalState::Pending) {
             return status_result(
@@ -5016,11 +5036,14 @@ impl WorkspaceToolDispatcher<'_> {
         .about(status.id)
     }
 
-    /// Record, run, and record the end of one authorized command.
+    /// Record, run, and record the end of one authorized command. The
+    /// tokens of `logins` are read from Git Credential Manager first, with
+    /// no lock held (ADR-0149).
     fn run_audited(
         &self,
         call: &ToolCall,
         request: &crate::run::RunRequest,
+        logins: &[crate::source_control::credential_manager::CredentialManagerAccount],
         digest: &str,
         authorization: Authorization,
         max_result_bytes: usize,
@@ -5029,7 +5052,25 @@ impl WorkspaceToolDispatcher<'_> {
             Ok(action) => action,
             Err(refused) => return *refused,
         };
-        let execution = self.execute_command(call, request, max_result_bytes);
+        let execution = match command_accounts::fetch_logins(logins, &self.cancel) {
+            Ok(fetched) if fetched.is_empty() => {
+                self.execute_command(call, request, max_result_bytes)
+            }
+            Ok(fetched) => {
+                let request = crate::run::RunRequest {
+                    fetched_tokens: fetched,
+                    ..request.clone()
+                };
+                self.execute_command(call, &request, max_result_bytes)
+            }
+            Err(refusal) => status_result(
+                call,
+                ToolOutcome::Failed,
+                refusal.code,
+                json!({"message": refusal.message}),
+                max_result_bytes,
+            ),
+        };
         self.audit_finish(action, execution)
     }
 
@@ -5080,6 +5121,17 @@ impl WorkspaceToolDispatcher<'_> {
                 }
                 ToolExecution::success(message).with_operation(run_id)
             }
+            Err(crate::run::RunError::SourceControl(reason)) => status_result(
+                call,
+                ToolOutcome::Failed,
+                "source_control_refused",
+                json!({
+                    "message": format!(
+                        "{reason}. Nothing ran. Do not retry; tell the user what failed."
+                    ),
+                }),
+                max_result_bytes,
+            ),
             Err(error) => status_result(
                 call,
                 ToolOutcome::Failed,
@@ -5135,14 +5187,14 @@ fn platform_profile_names(control: &ControlStore, workspace_id: WorkspaceId) -> 
 /// [`crate::run::RunRequest`]. Dispatch runs and digests the result, and
 /// approval review recomputes the same digest from it, so the two cannot
 /// diverge. Host services are always off and the limits are fixed. Network is
-/// on only for a bound `gh`, which gets `github_host`'s token (ADR-0147).
+/// on only for a command that gets source control `accounts` (ADR-0149).
 fn command_run_request(
     workspace_id: WorkspaceId,
     profile: &str,
     program: &str,
     arguments: &[String],
     cwd: Option<&String>,
-    github_host: Option<(&str, Uuid)>,
+    accounts: Vec<crate::run::RunAccount>,
 ) -> crate::run::RunRequest {
     crate::run::RunRequest {
         workspace_id,
@@ -5151,11 +5203,11 @@ fn command_run_request(
         arguments: arguments.iter().map(OsString::from).collect(),
         working_directory: cwd.map(PathBuf::from),
         host_services: false,
-        network: github_host.is_some(),
+        network: !accounts.is_empty(),
         model_tools: true,
         standing_allow: false,
-        github_host: github_host.map(|(name, _)| name.to_owned()),
-        github_host_id: github_host.map(|(_, id)| id),
+        accounts,
+        fetched_tokens: Vec::new(),
         limits: command_limits(),
     }
 }
@@ -5216,35 +5268,16 @@ fn command_digest(session_id: Uuid, request: &crate::run::RunRequest) -> String 
     for number in numbers {
         push_field(&mut bytes, &number.to_le_bytes());
     }
-    // Appended only for a bound `gh` (ADR-0147), so every other command's
-    // digest is unchanged.
-    if let Some(host) = &request.github_host {
-        push_field(&mut bytes, b"github-token");
-        push_field(&mut bytes, host.as_bytes());
-        if let Some(id) = request.github_host_id {
-            push_field(&mut bytes, id.as_bytes());
+    // Appended only for a command that gets source control accounts
+    // (ADR-0149), so every other command's digest is unchanged.
+    if !request.accounts.is_empty() {
+        push_field(&mut bytes, b"source-control-accounts");
+        for account in &request.accounts {
+            push_field(&mut bytes, account.name.as_bytes());
+            push_field(&mut bytes, account.host_id.as_bytes());
         }
     }
     sha256_hex(&bytes)
-}
-
-/// The `github` review host whose token a model command gets (ADR-0147), by
-/// name and identifier: the program is `gh` by its bare name and the
-/// workspace binds the named profile to the host. `None` otherwise, and the
-/// command runs as before.
-pub(crate) fn command_github_host(
-    control: &ControlStore,
-    workspace_id: WorkspaceId,
-    profile: &str,
-    program: &str,
-) -> Option<(String, Uuid)> {
-    if !crate::run::is_gh_program(Path::new(program)) {
-        return None;
-    }
-    let profile_id = control.profile(profile)?.profile().id();
-    control
-        .gh_token_host(workspace_id, profile_id)
-        .map(|host| (host.name().to_owned(), host.id()))
 }
 
 fn push_field(bytes: &mut Vec<u8>, value: &[u8]) {

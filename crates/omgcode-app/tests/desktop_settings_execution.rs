@@ -19,10 +19,9 @@ use std::path::{Path, PathBuf};
 use omgcode_app::TokenSource;
 use omgcode_app::desktop::{
     Confirmation, ContainerGrantRequest, DesktopConfig, DesktopError, DesktopService,
-    FolderPurpose, GhTokenBindRequest, GhTokenBindingView, GhTokenUnbindRequest,
-    GitWorkerGrantRequest, GitWorkerState, GitWorkerView, PackageProfileAddRequest,
+    FolderPurpose, GitWorkerGrantRequest, GitWorkerState, GitWorkerView, PackageProfileAddRequest,
     ProfileAssignmentRequest, ProfileRemoveRequest, SettingsOverview, SettingsPrompt,
-    ToolchainProfileAddRequest, WebHostChangeRequest,
+    SourceControlSelectRequest, ToolchainProfileAddRequest, WebHostChangeRequest,
 };
 use omgcode_core::control::{
     ContainerGrantAccess, ContainerGrantState, ControlStore, CredentialId, CredentialStore,
@@ -1679,79 +1678,51 @@ fn review_host_added(fixture: &Fixture, name: &str, kind: ReviewHostKind) -> Hos
     }
 }
 
-fn gh_bind(revision: u64, workspace: Uuid, profile: &str, host: &str) -> GhTokenBindRequest {
+fn select(revision: u64, workspace: Uuid, account: &str) -> SourceControlSelectRequest {
     wire(json!({
         "revision": revision,
         "workspace_id": workspace,
-        "profile": profile,
-        "host": host,
+        "account": account,
     }))
 }
 
-fn gh_unbind(revision: u64, workspace: Uuid, profile: &str) -> GhTokenUnbindRequest {
-    wire(json!({ "revision": revision, "workspace_id": workspace, "profile": profile }))
-}
-
-fn binding(profile: &str, host: &str) -> GhTokenBindingView {
-    GhTokenBindingView {
-        profile: profile.to_owned(),
-        host: host.to_owned(),
-    }
-}
-
-/// Binding needs a native confirmation that names the workspace, the profile,
-/// and the host; a declined one records nothing; core refuses a profile that
-/// is not assigned and a host that is not github.com; unbinding needs no
-/// dialog; and the overview lists the binding by names only (ADR-0147).
+/// Selecting a source control account needs a native confirmation that
+/// names the workspace, the account, where its token goes, and the commands
+/// that get it; a declined one records nothing; an account of the same host
+/// replaces the one selected; deselecting needs no dialog; and the overview
+/// lists the accounts by name only (ADR-0149).
 #[test]
-fn binding_a_gh_token_is_confirmed_and_listed_by_names_and_unbinding_is_not() {
+fn selecting_a_source_control_account_is_confirmed_and_listed_by_name() {
     let fixture = Fixture::new();
     let workspace = with_workspace(&fixture);
-    profile_added(&fixture, "rust");
     let _credentials = [
         review_host_added(&fixture, "work", ReviewHostKind::GitHub),
+        review_host_added(&fixture, "personal", ReviewHostKind::GitHub),
         review_host_added(&fixture, "lab", ReviewHostKind::GitLabSelfManaged),
     ];
     let desktop = service(&fixture.data);
     let silent = ScriptedPrompt::new();
-
-    // An unassigned profile is refused by core after the confirmation.
     let before = current_revision(&fixture.data);
-    let accepted = ScriptedPrompt::new().answer(true);
-    let error = error_of(
-        desktop.settings_bind_gh_token(gh_bind(before, workspace, "rust", "work"), &accepted),
-    );
-    assert_eq!(error.code(), "control", "{error}");
-    assert!(
-        error.message().contains("not assigned"),
-        "{}",
-        error.message()
-    );
-    assert_eq!(current_revision(&fixture.data), before);
-
-    let assigned = desktop
-        .settings_assign_toolchain_profile(
-            assignment(before, workspace, "rust"),
-            &ScriptedPrompt::new().answer(true),
-        )
-        .expect("assigned");
 
     // A declined confirmation records nothing.
     let declined = ScriptedPrompt::new().answer(false);
-    let error = error_of(desktop.settings_bind_gh_token(
-        gh_bind(assigned.revision, workspace, "rust", "work"),
-        &declined,
-    ));
+    let error = error_of(
+        desktop
+            .settings_select_source_control_account(select(before, workspace, "work"), &declined),
+    );
     assert_eq!(error.code(), "cancelled");
     let confirmation = declined.confirmations().remove(0);
-    assert_eq!(confirmation.title, "Give gh a GitHub token");
+    assert_eq!(
+        confirmation.title,
+        "Give a workspace a source control account"
+    );
     for part in [
         "project",
-        "rust",
         "work",
-        "GH_TOKEN",
-        "network access",
-        "github.com only",
+        "git push",
+        "and gh",
+        "https://github.com",
+        "task networking",
     ] {
         assert!(
             confirmation.message.contains(part),
@@ -1760,112 +1731,78 @@ fn binding_a_gh_token_is_confirmed_and_listed_by_names_and_unbinding_is_not() {
         );
     }
     assert!(!confirmation.message.contains(HOST_TOKEN));
-    assert_eq!(current_revision(&fixture.data), assigned.revision);
+    assert_eq!(current_revision(&fixture.data), before);
 
-    // A host of another kind is refused by core after the confirmation.
-    let accepted = ScriptedPrompt::new().answer(true);
-    let error = error_of(desktop.settings_bind_gh_token(
-        gh_bind(assigned.revision, workspace, "rust", "lab"),
-        &accepted,
-    ));
-    assert_eq!(error.code(), "control", "{error}");
-    assert_eq!(current_revision(&fixture.data), assigned.revision);
-
-    // A stale revision, an unknown workspace, profile, or host are refused
-    // before any dialog.
+    // A stale revision, an unknown workspace, and an unknown account are
+    // refused before any dialog.
     for (request, code) in [
-        (
-            gh_bind(assigned.revision + 1, workspace, "rust", "work"),
-            "stale_revision",
-        ),
-        (
-            gh_bind(assigned.revision, Uuid::new_v4(), "rust", "work"),
-            "unknown_workspace",
-        ),
-        (
-            gh_bind(assigned.revision, workspace, "missing", "work"),
-            "control",
-        ),
-        (
-            gh_bind(assigned.revision, workspace, "rust", "missing"),
-            "control",
-        ),
+        (select(before + 1, workspace, "work"), "stale_revision"),
+        (select(before, Uuid::new_v4(), "work"), "unknown_workspace"),
+        (select(before, workspace, "missing"), "control"),
     ] {
-        let error = error_of(desktop.settings_bind_gh_token(request, &silent));
+        let error = error_of(desktop.settings_select_source_control_account(request, &silent));
         assert_eq!(error.code(), code, "{error}");
     }
     assert!(silent.asked().is_empty());
 
-    // An accepted confirmation records the binding, and the overview lists it
-    // by names and shows no token.
+    // An accepted confirmation records the selection, and the overview
+    // lists it by name and shows no token.
     let accepted = ScriptedPrompt::new().answer(true);
-    let bound = desktop
-        .settings_bind_gh_token(
-            gh_bind(assigned.revision, workspace, "rust", "work"),
-            &accepted,
-        )
-        .expect("bound");
-    assert_eq!(accepted.confirmations().len(), 1);
-    assert_eq!(bound.revision, assigned.revision + 1);
-    assert_eq!(
-        bound.workspaces[0].gh_token_bindings,
-        [binding("rust", "work")]
-    );
+    let selected = desktop
+        .settings_select_source_control_account(select(before, workspace, "work"), &accepted)
+        .expect("selected");
+    assert_eq!(selected.revision, before + 1);
+    assert_eq!(selected.workspaces[0].source_control_accounts, ["work"]);
     assert!(
-        !text_of(&bound).contains(HOST_TOKEN),
+        !text_of(&selected).contains(HOST_TOKEN),
         "no token reaches the overview"
     );
 
-    // Binding again replaces the profile's binding, never adds a second.
-    let rebound = desktop
-        .settings_bind_gh_token(
-            gh_bind(bound.revision, workspace, "rust", "work"),
+    // Another account of the same host replaces it, and says so.
+    let accepted = ScriptedPrompt::new().answer(true);
+    let replaced = desktop
+        .settings_select_source_control_account(
+            select(selected.revision, workspace, "personal"),
+            &accepted,
+        )
+        .expect("replaced");
+    let message = &accepted.confirmations()[0].message;
+    assert!(message.contains("replaces the account work"), "{message}");
+    assert_eq!(replaced.workspaces[0].source_control_accounts, ["personal"]);
+    let both = desktop
+        .settings_select_source_control_account(
+            select(replaced.revision, workspace, "lab"),
             &ScriptedPrompt::new().answer(true),
         )
-        .expect("rebound");
+        .expect("another host");
     assert_eq!(
-        rebound.workspaces[0].gh_token_bindings,
-        [binding("rust", "work")]
+        both.workspaces[0].source_control_accounts,
+        ["personal", "lab"]
     );
 
-    // Unbinding opens no dialog (the method takes no prompt) and records.
-    let unbound = desktop
-        .settings_unbind_gh_token(gh_unbind(rebound.revision, workspace, "rust"))
-        .expect("unbound");
-    assert_eq!(unbound.revision, rebound.revision + 1);
-    assert!(unbound.workspaces[0].gh_token_bindings.is_empty());
-    // A profile with no binding, a stale revision, and an unknown workspace
-    // are refused.
+    // Deselecting opens no dialog (the method takes no prompt) and records.
+    let deselected = desktop
+        .settings_deselect_source_control_account(select(both.revision, workspace, "personal"))
+        .expect("deselected");
+    assert_eq!(deselected.revision, both.revision + 1);
+    assert_eq!(deselected.workspaces[0].source_control_accounts, ["lab"]);
     for (request, code) in [
-        (gh_unbind(unbound.revision, workspace, "rust"), "control"),
         (
-            gh_unbind(unbound.revision + 1, workspace, "rust"),
+            select(deselected.revision, workspace, "personal"),
+            "control",
+        ),
+        (
+            select(deselected.revision + 1, workspace, "lab"),
             "stale_revision",
         ),
         (
-            gh_unbind(unbound.revision, Uuid::new_v4(), "rust"),
+            select(deselected.revision, Uuid::new_v4(), "lab"),
             "unknown_workspace",
         ),
     ] {
-        let error = error_of(desktop.settings_unbind_gh_token(request));
+        let error = error_of(desktop.settings_deselect_source_control_account(request));
         assert_eq!(error.code(), code, "{error}");
     }
-
-    // Unassigning the profile ends a binding with no event of its own.
-    let bound = desktop
-        .settings_bind_gh_token(
-            gh_bind(unbound.revision, workspace, "rust", "work"),
-            &ScriptedPrompt::new().answer(true),
-        )
-        .expect("bound again");
-    assert_eq!(bound.workspaces[0].gh_token_bindings.len(), 1);
-    let unassigned = desktop
-        .settings_unassign_toolchain_profile(
-            assignment(bound.revision, workspace, "rust"),
-            &ScriptedPrompt::new().answer(true),
-        )
-        .expect("unassigned");
-    assert!(unassigned.workspaces[0].gh_token_bindings.is_empty());
 
     fixture
         .revoke_grants()

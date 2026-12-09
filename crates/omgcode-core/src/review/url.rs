@@ -148,7 +148,9 @@ impl UrlRefusal {
             Self::Unrecognised => {
                 "the address is not a pull request address of a recorded review host"
             }
-            Self::Ambiguous => "more than one recorded review host matches the address",
+            Self::Ambiguous => {
+                "more than one source control account matches the address, and a review cannot choose between them yet; nothing was sent. Remove the extra account of this host to review it"
+            }
         }
     }
 }

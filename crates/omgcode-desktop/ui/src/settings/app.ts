@@ -16,8 +16,8 @@ import { renderChat } from "./chat_section";
 import {
   type Actions,
   type Change,
+  newAccountDraft,
   newExecutionForms,
-  newReviewHostDraft,
   type SectionContext,
   type SectionId,
   scopedWorkspace,
@@ -25,8 +25,8 @@ import {
 } from "./context";
 import { newConnectionDraft, renderConnections } from "./model_section";
 import { createNav } from "./nav";
-import { renderReviewHosts } from "./review_hosts_section";
 import { renderReviewSkills } from "./review_section";
+import { renderSourceControl } from "./source_control_section";
 import { createStorageBanner } from "./storage_banner";
 import { renderGrants, renderSkills, renderToolchains } from "./system_section";
 import { webHostMessage } from "./web_hosts";
@@ -116,6 +116,12 @@ export const GITHUB_SIGN_IN_WAITING =
   "Confirm the sign-in, then enter the code on GitHub and approve the app. It ends when GitHub's code expires.";
 /** What the bar says before GitHub's page and code (ADR-0148). The code is not a secret alone. */
 export const GITHUB_CODE_LEAD = "Enter this code at";
+/**
+ * Shown for the whole Git Credential Manager login (ADR-0149): the native confirmation, then GCM's
+ * own sign-in window, usually the browser.
+ */
+export const SOURCE_CONTROL_LOG_IN_WAITING =
+  "Confirm the login, then sign in in the window Git Credential Manager opens, usually your browser.";
 export const GITHUB_CODE_LABEL = "GitHub sign-in code";
 
 /**
@@ -134,7 +140,14 @@ export const SIGN_OUT_UNCONFIRMED =
  * ChatGPT sign-in and sign-out drive the window's wait bar and notice, so `startSettings` defines
  * them beside those elements and they have no entry here.
  */
-const ACTIONS: Omit<Actions, "signInChatGpt" | "signOutChatGpt" | "signInGitHub"> = {
+const ACTIONS: Omit<
+  Actions,
+  | "signInChatGpt"
+  | "signOutChatGpt"
+  | "signInGitHub"
+  | "logInSourceControl"
+  | "logInSourceControlAgain"
+> = {
   chooseRoot: () => (revision) => settingsApi.chooseRoot(revision),
   registerWorkspace: () => (revision) => settingsApi.registerWorkspace(revision),
   setPermissions: (workspaceId, permissions) => (revision) =>
@@ -164,10 +177,10 @@ const ACTIONS: Omit<Actions, "signInChatGpt" | "signOutChatGpt" | "signInGitHub"
   setSkillState: (name, workspaceId, state) => (revision) =>
     settingsApi.setSkillState(revision, name, workspaceId, state),
   removeSkill: (name) => (revision) => settingsApi.removeSkill(revision, name),
-  addReviewHost: (name, kind, baseUrl, organization, token) => (revision) =>
-    settingsApi.addReviewHost(revision, name, kind, baseUrl, organization, token),
-  setReviewHostToken: (name, token) => (revision) =>
-    settingsApi.setReviewHostToken(revision, name, token),
+  addReviewHost: (name, kind, baseUrl, organization, token, username) => (revision) =>
+    settingsApi.addReviewHost(revision, name, kind, baseUrl, organization, token, username),
+  setReviewHostToken: (name, token, username) => (revision) =>
+    settingsApi.setReviewHostToken(revision, name, token, username),
   removeReviewHost: (name) => (revision) => settingsApi.removeReviewHost(revision, name),
   addToolchainProfile: (name, environment, rootCount, pathEntryCount) => (revision) =>
     settingsApi.addToolchainProfile(revision, name, environment, rootCount, pathEntryCount),
@@ -200,10 +213,10 @@ const ACTIONS: Omit<Actions, "signInChatGpt" | "signOutChatGpt" | "signInGitHub"
     settingsApi.assignToolchainProfile(revision, workspaceId, name),
   unassignToolchainProfile: (workspaceId, name) => (revision) =>
     settingsApi.unassignToolchainProfile(revision, workspaceId, name),
-  bindGhToken: (workspaceId, profile, host) => (revision) =>
-    settingsApi.bindGhToken(revision, workspaceId, profile, host),
-  unbindGhToken: (workspaceId, profile) => (revision) =>
-    settingsApi.unbindGhToken(revision, workspaceId, profile),
+  selectSourceControlAccount: (workspaceId, account) => (revision) =>
+    settingsApi.selectSourceControlAccount(revision, workspaceId, account),
+  deselectSourceControlAccount: (workspaceId, account) => (revision) =>
+    settingsApi.deselectSourceControlAccount(revision, workspaceId, account),
 };
 
 /**
@@ -226,9 +239,8 @@ export function startSettings(root: HTMLElement): SettingsApp {
     webHostDrafts: new Map(),
     folderDrafts: new Map(),
     executionForms: newExecutionForms(),
-    addReviewHostOpen: false,
-    reviewHostDraft: newReviewHostDraft(),
-    gitHubSignInDraft: { name: "github", clientId: "" },
+    addAccountOpen: false,
+    accountDraft: newAccountDraft(),
   };
   // A change's error stays until the next change starts; a read's failure until a read succeeds.
   // Two elements, so neither outcome can overwrite or clear the other.
@@ -247,7 +259,7 @@ export function startSettings(root: HTMLElement): SettingsApp {
   // body, so its Cancel button stays usable while the change runs. One Rust command cancels
   // whichever is running.
   const waitText = el("span");
-  // The running sign-in's own cancel: ChatGPT's or GitHub's, set by `whileWaiting`.
+  // The running sign-in's own cancel: ChatGPT's, GitHub's, or GCM's, set by `whileWaiting`.
   let cancelRunning: () => Promise<unknown> = () => settingsApi.cancelChatGptSignIn();
   const cancelWait = button("", () => {
     void cancelRunning().catch(() => undefined);
@@ -352,13 +364,15 @@ export function startSettings(root: HTMLElement): SettingsApp {
     cancelLabel: string,
     run: () => Promise<T>,
     show: "nothing" | "address" | "github_code" = "nothing",
+    cancel?: () => Promise<unknown>,
   ) {
     replaceChildren(waitText, text);
     replaceChildren(cancelWait, cancelLabel);
     cancelRunning =
-      show === "github_code"
+      cancel ??
+      (show === "github_code"
         ? () => settingsApi.cancelGitHubSignIn()
-        : () => settingsApi.cancelChatGptSignIn();
+        : () => settingsApi.cancelChatGptSignIn());
     signInBar.hidden = false;
     let waiting = show !== "nothing";
     if (show === "address") {
@@ -392,6 +406,22 @@ export function startSettings(root: HTMLElement): SettingsApp {
         "Cancel sign-in",
         () => settingsApi.signInGitHub(revision, name, clientId),
         "github_code",
+      ),
+    logInSourceControl: (name, kind, baseUrl, organization, username) => (revision) =>
+      whileWaiting(
+        SOURCE_CONTROL_LOG_IN_WAITING,
+        "Cancel login",
+        () => settingsApi.logInSourceControl(revision, name, kind, baseUrl, organization, username),
+        "nothing",
+        () => settingsApi.cancelSourceControlLogIn(),
+      ),
+    logInSourceControlAgain: (name) => (revision) =>
+      whileWaiting(
+        SOURCE_CONTROL_LOG_IN_WAITING,
+        "Cancel login",
+        () => settingsApi.logInSourceControlAgain(revision, name),
+        "nothing",
+        () => settingsApi.cancelSourceControlLogIn(),
       ),
     signOutChatGpt: (name) => async (revision) => {
       const result = await whileWaiting(SIGN_OUT_WAITING, "Cancel sign-out", () =>
@@ -494,8 +524,8 @@ export function startSettings(root: HTMLElement): SettingsApp {
         return renderSkills(context);
       case "grants":
         return renderGrants(context);
-      case "review_hosts":
-        return renderReviewHosts(context);
+      case "source_control":
+        return renderSourceControl(context);
       case "review_skills":
         return renderReviewSkills(context);
     }

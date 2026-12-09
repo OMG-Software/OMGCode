@@ -4,15 +4,20 @@ import { setInvoker } from "../src/ipc/client";
 import type { ReviewHostView, SettingsOverview } from "../src/ipc/types";
 import { createMockBackend } from "../src/mock/backend";
 import { HOSTILE } from "../src/mock/fixtures";
-import { type SettingsApp, startSettings } from "../src/settings/app";
 import {
-  ADD_REVIEW_HOST_LABEL,
+  type SettingsApp,
+  SOURCE_CONTROL_LOG_IN_WAITING,
+  startSettings,
+} from "../src/settings/app";
+import {
+  ADD_ACCOUNT_LABEL,
+  BROWSER_LOGIN_HELP,
   kindInfo,
-  REVIEW_HOST_KINDS,
   SCOPES_NOTE,
+  SOURCE_CONTROL_KINDS,
   TOKEN_STEPS_NOTE,
   UNREADABLE_NOTE,
-} from "../src/settings/review_hosts_section";
+} from "../src/settings/source_control_section";
 import {
   buttonByLabel,
   buttonByText,
@@ -38,6 +43,8 @@ function host(overrides: Partial<ReviewHostView> = {}): ReviewHostView {
     organization: null,
     rest_origin: "https://api.github.com",
     token_readable: true,
+    credential_manager: null,
+    username: "x-access-token",
     sign_in: null,
     ...overrides,
   };
@@ -85,15 +92,15 @@ async function start(
   root = mountRoot();
   app = startSettings(root);
   await settle();
-  goToHosts();
+  goToAccounts();
 }
 
-function goToHosts(): void {
+function goToAccounts(): void {
   const entry = Array.from(root.querySelectorAll<HTMLButtonElement>(".nav-item")).find(
-    (item) => item.textContent === "Review hosts",
+    (item) => item.textContent === "Source control",
   );
   if (entry === undefined) {
-    throw new Error("No Review hosts entry");
+    throw new Error("No Source control entry");
   }
   entry.click();
 }
@@ -107,7 +114,7 @@ function field(label: string): HTMLInputElement {
 }
 
 function kindSelect(): HTMLSelectElement {
-  const found = root.querySelector("select#new-review-host-kind");
+  const found = root.querySelector("select#new-account-kind");
   if (!(found instanceof HTMLSelectElement)) {
     throw new Error("No kind select");
   }
@@ -126,11 +133,23 @@ function pageHolds(text: string): boolean {
   );
 }
 
-function openForm(): void {
-  buttonByText(root, ADD_REVIEW_HOST_LABEL).click();
+/** Opens the add form and, unless told otherwise, chooses a pasted token. */
+function openForm(method: "browser" | "token" = "token"): void {
+  buttonByText(root, ADD_ACCOUNT_LABEL).click();
+  chooseMethod(method);
 }
 
-/** The button whose whole text is `label`: the form's "Add host", not the header's "Add host…". */
+/** Chooses how the open form's account authenticates, as the operator does. */
+function chooseMethod(method: "browser" | "token"): void {
+  const radio = root.querySelector<HTMLInputElement>(`#new-account-method-${method}`);
+  if (radio === null) {
+    throw new Error(`No ${method} choice`);
+  }
+  radio.checked = true;
+  radio.dispatchEvent(new Event("change"));
+}
+
+/** The button whose whole text is `label`: the form's "Add account", not the header's. */
 function exactButton(scope: ParentNode, label: string): HTMLButtonElement {
   const found = Array.from(scope.querySelectorAll("button")).find(
     (candidate) => candidate.textContent === label,
@@ -168,26 +187,28 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("the Review hosts page (ADR-0143)", () => {
-  it("sits in the Reviews group before Review skills and says no host is recorded", async () => {
+describe("the Source control page (ADR-0149)", () => {
+  it("sits last in the System group, replaces Review hosts, and says no account is recorded", async () => {
     await start(() => overview([]));
     const items = Array.from(root.querySelectorAll(".nav-item")).map((item) => item.textContent);
-    expect(items.slice(-2)).toEqual(["Review hosts", "Review skills"]);
-    expect(root.querySelector("h2")?.textContent).toBe("Review hosts");
-    expect(root.textContent).toContain("No review host is recorded.");
-    // The form is closed until the header button opens it.
-    expect(root.querySelector("#new-review-host-name")).toBeNull();
+    expect(items.slice(-2)).toEqual(["Source control", "Review skills"]);
+    expect(items).not.toContain("Review hosts");
+    expect(root.querySelector("h2")?.textContent).toBe("Source control");
+    expect(root.textContent).toContain("No account is recorded.");
+    // The form is closed until the header button opens it, and no GitHub OAuth app is asked for.
+    expect(root.querySelector("#new-account-name")).toBeNull();
+    expect(root.textContent).not.toContain("Client ID");
   });
 
-  it("does not promise that removing a host always deletes its reviews' folders", async () => {
+  it("does not promise that removing an account always deletes its reviews' folders", async () => {
     await start(() => overview([]));
     const help = root.textContent ?? "";
-    expect(help).toContain("Removing a host closes its reviews.");
-    expect(help).toContain("a folder that is left is reported");
+    expect(help).toContain("Removing an account closes its reviews");
+    expect(help).toContain("a review folder that is left is reported");
     expect(help).not.toContain("deletes their folders");
   });
 
-  it("shows one card per host: kind, REST address, base URL, organization, and token state", async () => {
+  it("shows one card per account: provider, address, username, token state, and use", async () => {
     await start(() =>
       overview([
         host(),
@@ -211,12 +232,16 @@ describe("the Review hosts page (ADR-0143)", () => {
     const facts = (name: string): string[] =>
       Array.from(cardOf(name).querySelectorAll("dt, dd")).map((node) => node.textContent ?? "");
     expect(facts("work")).toEqual([
-      "Kind",
+      "Provider",
       "GitHub",
       "REST address",
       "https://api.github.com",
+      "Username",
+      "x-access-token",
       "Token",
       "Stored and readable",
+      "Used by",
+      "No workspace yet: turn it on in a workspace's settings",
     ]);
     expect(facts("ghe")).toContain("https://ghe.example.com/prefix");
     expect(facts("ghe")).toContain("https://ghe.example.com");
@@ -238,10 +263,27 @@ describe("the Review hosts page (ADR-0143)", () => {
     info.click();
     expect(info.getAttribute("aria-expanded")).toBe("true");
     expect(note?.hidden).toBe(false);
-    expect(note?.textContent).toContain("Pull requests: read; Contents: read");
+    expect(note?.textContent).toContain("Contents: read and write; Pull requests: read");
     expect(note?.textContent).toContain("Pull requests: write");
     expect(note?.textContent).toContain(SCOPES_NOTE);
-    expect(cardOf("gl").querySelector(".perm-help")?.textContent).toContain("read_api");
+    expect(cardOf("gl").querySelector(".perm-help")?.textContent).toContain("write_repository");
+  });
+
+  it("names the workspaces that use an account and how a GCM account logged in", async () => {
+    const used = {
+      workspace_id: "00000000-0000-4000-8000-000000000001",
+      folder_display: "/home/dev/a",
+      source_control_accounts: ["work"],
+    } as unknown as SettingsOverview["workspaces"][number];
+    await start(() =>
+      overview([host({ credential_manager: "octo-cat", username: "octo-cat" })], {
+        workspaces: [used],
+      }),
+    );
+    const text = cardOf("work").textContent ?? "";
+    expect(text).toContain("Through Git Credential Manager as octo-cat");
+    expect(text).toContain("/home/dev/a");
+    expect(text).not.toContain("Stored and readable");
   });
 
   it("renders host text as text, with bidirectional controls made visible", async () => {
@@ -267,26 +309,26 @@ describe("the Review hosts page (ADR-0143)", () => {
   });
 });
 
-describe("adding a review host", () => {
-  it("opens from the header, lists the eight kinds, and shows the fields the kind takes", async () => {
+describe("adding an account with a token", () => {
+  it("opens from the header, lists the eight providers, and shows the fields the kind takes", async () => {
     await start(() => overview([]));
     openForm();
     expect(Array.from(kindSelect().options).map((option) => option.value)).toEqual([
-      ...REVIEW_HOST_KINDS,
+      ...SOURCE_CONTROL_KINDS,
     ]);
-    expect(REVIEW_HOST_KINDS).toHaveLength(8);
+    expect(SOURCE_CONTROL_KINDS).toHaveLength(8);
     const hidden = (id: string): boolean =>
       Boolean(root.querySelector<HTMLElement>(`#${id}`)?.closest<HTMLElement>(".field")?.hidden);
     // GitHub takes neither a base URL nor an organization.
-    expect(hidden("new-review-host-base-url")).toBe(true);
-    expect(hidden("new-review-host-organization")).toBe(true);
+    expect(hidden("new-account-base-url")).toBe(true);
+    expect(hidden("new-account-organization")).toBe(true);
     choose(kindSelect(), "github_enterprise");
-    expect(hidden("new-review-host-base-url")).toBe(false);
-    expect(hidden("new-review-host-organization")).toBe(true);
-    expect(field("New review host base URL").placeholder).toBe("https://ghe.example.com");
+    expect(hidden("new-account-base-url")).toBe(false);
+    expect(hidden("new-account-organization")).toBe(true);
+    expect(field("New account base URL").placeholder).toBe("https://ghe.example.com");
     choose(kindSelect(), "azure_devops");
-    expect(hidden("new-review-host-base-url")).toBe(true);
-    expect(hidden("new-review-host-organization")).toBe(false);
+    expect(hidden("new-account-base-url")).toBe(true);
+    expect(hidden("new-account-organization")).toBe(false);
     // The token is a write-only password field that never autofills.
     const token = field("Token");
     expect(token.type).toBe("password");
@@ -303,12 +345,12 @@ describe("adding a review host", () => {
     });
     openForm();
     choose(kindSelect(), "github_enterprise");
-    typeInto(field("New review host name"), " ghe ");
-    typeInto(field("New review host base URL"), " https://ghe.example.com ");
+    typeInto(field("New account name"), " ghe ");
+    typeInto(field("New account base URL"), " https://ghe.example.com ");
     // A value typed into a field the kind does not take is not sent.
-    typeInto(field("New review host organization"), "ignored");
+    typeInto(field("New account organization"), "ignored");
     field("Token").value = TOKEN;
-    exactButton(root, "Add host").click();
+    exactButton(root, "Add account").click();
     // The token is out of the field the moment the button is pressed, before any answer.
     expect(field("Token").value).toBe("");
     expect(pageHolds(TOKEN)).toBe(false);
@@ -321,6 +363,7 @@ describe("adding a review host", () => {
         base_url: "https://ghe.example.com",
         organization: null,
         token: TOKEN,
+        username: null,
       },
     ]);
     answer(
@@ -333,10 +376,10 @@ describe("adding a review host", () => {
     expect(root.textContent).toContain("Revision 6");
     expect(pageHolds(TOKEN)).toBe(false);
     // A recorded host closes the form and resets the draft.
-    expect(root.querySelector("#new-review-host-name")).toBeNull();
+    expect(root.querySelector("#new-account-name")).toBeNull();
     expect(cardOf("ghe").textContent).toContain("https://ghe.example.com");
     openForm();
-    expect(field("New review host name").value).toBe("");
+    expect(field("New account name").value).toBe("");
     expect(kindSelect().value).toBe("github");
   });
 
@@ -344,11 +387,11 @@ describe("adding a review host", () => {
     await start(() => overview([]), { settings_add_review_host: () => overview([]) });
     openForm();
     choose(kindSelect(), "azure_devops");
-    typeInto(field("New review host name"), "azure");
-    typeInto(field("New review host organization"), "acme");
-    typeInto(field("New review host base URL"), "https://ignored.example.com");
+    typeInto(field("New account name"), "azure");
+    typeInto(field("New account organization"), "acme");
+    typeInto(field("New account base URL"), "https://ignored.example.com");
     field("Token").value = TOKEN;
-    exactButton(root, "Add host").click();
+    exactButton(root, "Add account").click();
     await settle();
     const [call] = ipc.callsTo("settings_add_review_host");
     expect(call?.args).toMatchObject({
@@ -365,32 +408,32 @@ describe("adding a review host", () => {
     });
     openForm();
     choose(kindSelect(), "gitlab_self_managed");
-    typeInto(field("New review host name"), "lab");
-    typeInto(field("New review host base URL"), "https://gitlab.example.com/");
+    typeInto(field("New account name"), "lab");
+    typeInto(field("New account base URL"), "https://gitlab.example.com/");
     field("Token").value = TOKEN;
-    exactButton(root, "Add host").click();
+    exactButton(root, "Add account").click();
     await settle();
     expect(root.textContent).toContain("the base URL must not end with a slash");
     expect(pageHolds(TOKEN)).toBe(false);
     expect(field("Token").value).toBe("");
     // The form is still open with the typed name, kind, and address.
     expect(kindSelect().value).toBe("gitlab_self_managed");
-    expect(field("New review host name").value).toBe("lab");
-    expect(field("New review host base URL").value).toBe("https://gitlab.example.com/");
+    expect(field("New account name").value).toBe("lab");
+    expect(field("New account base URL").value).toBe("https://gitlab.example.com/");
   });
 
   it("cancels without sending, and drops a typed token", async () => {
     await start(() => overview([]));
     openForm();
-    typeInto(field("New review host name"), "work");
+    typeInto(field("New account name"), "work");
     field("Token").value = TOKEN;
     buttonByText(root, "Cancel").click();
-    expect(root.querySelector("#new-review-host-name")).toBeNull();
+    expect(root.querySelector("#new-account-name")).toBeNull();
     expect(ipc.callsTo("settings_add_review_host")).toEqual([]);
     expect(pageHolds(TOKEN)).toBe(false);
     // The name stays for the next open; the token does not.
     openForm();
-    expect(field("New review host name").value).toBe("work");
+    expect(field("New account name").value).toBe("work");
     expect(field("Token").value).toBe("");
   });
 
@@ -400,7 +443,7 @@ describe("adding a review host", () => {
     const form = (): string => root.querySelector("section.block .form")?.textContent ?? "";
     choose(kindSelect(), "bitbucket_cloud");
     buttonByLabel(root, "About Recommended token scopes").click();
-    expect(form()).toContain("read:pullrequest:bitbucket");
+    expect(form()).toContain("write:repository:bitbucket");
     choose(kindSelect(), "bitbucket_data_center");
     expect(form()).toContain("HTTP access token");
   });
@@ -428,7 +471,7 @@ describe("adding a review host", () => {
     expect(steps().textContent).toContain(TOKEN_STEPS_NOTE);
     // Every step is plain text: nothing in the list is a link.
     expect(steps().querySelector("a")).toBeNull();
-    for (const kind of REVIEW_HOST_KINDS) {
+    for (const kind of SOURCE_CONTROL_KINDS) {
       choose(kindSelect(), kind);
       expect(steps().querySelectorAll("li").length).toBe(kindInfo(kind).steps.length);
       expect(kindInfo(kind).steps.length).toBeGreaterThanOrEqual(4);
@@ -436,13 +479,13 @@ describe("adding a review host", () => {
     }
     choose(kindSelect(), "gitlab");
     expect(steps().textContent).toContain("gitlab.com/-/user_settings/personal_access_tokens");
-    expect(steps().textContent).toContain("read_api");
+    expect(steps().textContent).toContain("write_repository");
     choose(kindSelect(), "azure_devops");
     expect(steps().textContent).toContain("not All accessible organizations");
   });
 });
 
-describe("a recorded review host", () => {
+describe("a recorded account", () => {
   it("sets a new token from the card, once, and clears the field either way", async () => {
     let refuse = false;
     await start(() => overview([host()]), {
@@ -461,7 +504,7 @@ describe("a recorded review host", () => {
     expect(input.value).toBe("");
     await settle();
     expect(ipc.callsTo("settings_set_review_host_token").map((call) => call.args)).toEqual([
-      { revision: 5, name: "work", token: TOKEN },
+      { revision: 5, name: "work", token: TOKEN, username: null },
     ]);
     expect(pageHolds(TOKEN)).toBe(false);
     expect(root.textContent).toContain("Revision 6");
@@ -492,7 +535,7 @@ describe("a recorded review host", () => {
     ]);
     expect(root.textContent).toContain("Revision 6");
     expect(Array.from(root.querySelectorAll("section.block h3")).map((h) => h.textContent)).toEqual(
-      ["Sign in with GitHub", "other"],
+      ["other"],
     );
   });
 
@@ -576,7 +619,7 @@ describe("the mock backend", () => {
 
   async function ready(): Promise<void> {
     await settle();
-    goToHosts();
+    goToAccounts();
   }
 
   async function add(
@@ -586,15 +629,15 @@ describe("the mock backend", () => {
   ): Promise<void> {
     openForm();
     choose(kindSelect(), kind);
-    typeInto(field("New review host name"), name);
+    typeInto(field("New account name"), name);
     if (extra.base !== undefined) {
-      typeInto(field("New review host base URL"), extra.base);
+      typeInto(field("New account base URL"), extra.base);
     }
     if (extra.organization !== undefined) {
-      typeInto(field("New review host organization"), extra.organization);
+      typeInto(field("New account organization"), extra.organization);
     }
     field("Token").value = extra.token ?? TOKEN;
-    exactButton(root, "Add host").click();
+    exactButton(root, "Add account").click();
     await settle();
   }
 
@@ -642,11 +685,10 @@ describe("the mock backend", () => {
 
     buttonByLabel(cardOf("work"), "Remove work").click();
     await settle();
-    // The GitHub sign-in card leads the page; the first host card follows it.
-    expect(root.querySelectorAll("section.block h3")[1]?.textContent).toBe("ghe");
+    expect(root.querySelectorAll("section.block h3")[0]?.textContent).toBe("ghe");
   });
 
-  it("refuses what core would: a duplicate, a bad name, a bad address, a spaced token", async () => {
+  it("refuses what core would: a duplicate name, a bad name, a bad address, a spaced token", async () => {
     await ready();
     await add("work", "github");
     await add("work", "gitlab");
@@ -692,17 +734,18 @@ describe("the mock backend", () => {
     }
     await add("lab", "gitlab", { token: "has a space" });
     expect(root.textContent).toContain("visible ASCII without spaces or line breaks");
-    await add("same", "github");
-    expect(root.textContent).toContain("with this kind and endpoint is already recorded");
-    // Every refusal kept the form open; only the first host was recorded.
+    // Every refusal kept the form open; only the first account was recorded.
     expect(Array.from(root.querySelectorAll("section.block h3")).map((h) => h.textContent)).toEqual(
-      ["Add a review host", "work"],
+      ["Add a source control account", "work"],
     );
+    // A second account of the same host is allowed (ADR-0149).
+    await add("personal", "github");
+    expect(cardOf("personal").textContent).toContain("https://api.github.com");
     expect(pageHolds(TOKEN)).toBe(false);
   });
 });
 
-describe("signing in with GitHub (ADR-0148)", () => {
+describe("an account that signed in with GitHub (ADR-0148)", () => {
   const CLIENT = "Ov23liUiTestClient01";
   const signedIn = (): ReviewHostView =>
     host({
@@ -715,21 +758,11 @@ describe("signing in with GitHub (ADR-0148)", () => {
       },
     });
 
-  it("sends the name and client ID, then shows the signed-in host and its revoke page as text", async () => {
-    await start(() => overview([]), {
+  it("shows the sign-in and its revoke page as text, and signs in again with its app", async () => {
+    await start(() => overview([signedIn()]), {
       settings_sign_in_github: () => overview([signedIn()], { revision: 6 }),
       settings_github_sign_in_code: () => ({ code: null, address: null }),
     });
-    const signInCard = cardOf("Sign in with GitHub");
-    expect(signInCard.textContent).toContain("repo scope");
-    expect(signInCard.textContent).toContain("Tick Enable Device Flow");
-    expect(field("Review host name for the GitHub sign-in").value).toBe("github");
-    typeInto(field("OAuth app client ID"), ` ${CLIENT} `);
-    exactButton(signInCard, "Sign in with GitHub").click();
-    await settle();
-    expect(ipc.callsTo("settings_sign_in_github").map((call) => call.args)).toEqual([
-      { revision: 5, name: "github", client_id: CLIENT },
-    ]);
     const hostCard = cardOf("github");
     expect(hostCard.textContent).toContain("@octo-cat");
     expect(hostCard.textContent).toContain(
@@ -739,8 +772,8 @@ describe("signing in with GitHub (ADR-0148)", () => {
     expect(hostCard.querySelector("a")).toBeNull();
     buttonByLabel(hostCard, "Sign github in with GitHub again").click();
     await settle();
-    expect(ipc.callsTo("settings_sign_in_github")[1]?.args).toEqual({
-      revision: 6,
+    expect(ipc.callsTo("settings_sign_in_github")[0]?.args).toEqual({
+      revision: 5,
       name: "github",
       client_id: CLIENT,
     });
@@ -748,7 +781,7 @@ describe("signing in with GitHub (ADR-0148)", () => {
 
   it("shows GitHub's code while the sign-in waits, and cancels GitHub's sign-in", async () => {
     let finish: (value: SettingsOverview) => void = () => undefined;
-    await start(() => overview([]), {
+    await start(() => overview([signedIn()]), {
       settings_sign_in_github: () =>
         new Promise<SettingsOverview>((resolve) => {
           finish = resolve;
@@ -759,8 +792,7 @@ describe("signing in with GitHub (ADR-0148)", () => {
       }),
       settings_cancel_github_sign_in: () => null,
     });
-    typeInto(field("OAuth app client ID"), CLIENT);
-    exactButton(cardOf("Sign in with GitHub"), "Sign in with GitHub").click();
+    buttonByLabel(cardOf("github"), "Sign github in with GitHub again").click();
     await settle();
     const code = field("GitHub sign-in code");
     expect(code.value).toBe("WDJB-MJHT");
@@ -775,27 +807,123 @@ describe("signing in with GitHub (ADR-0148)", () => {
     await settle();
     expect(ipc.callsTo("settings_cancel_github_sign_in")).toHaveLength(1);
     expect(ipc.callsTo("settings_cancel_chatgpt_sign_in")).toHaveLength(0);
-    finish(overview([]));
+    finish(overview([signedIn()]));
     await settle();
     // The code goes with the bar and is not kept.
     expect(code.value).toBe("");
     expect(bar.hidden).toBe(true);
   });
+});
 
-  it("the mock signs a GitHub host in and refuses another kind's name", async () => {
+describe("logging in with the browser (ADR-0149)", () => {
+  it("is the form's default: no token field, GCM's help, and Log in", async () => {
+    await start(() => overview([]));
+    buttonByText(root, ADD_ACCOUNT_LABEL).click();
+    const form = cardOf("Add a source control account");
+    expect(root.querySelector<HTMLInputElement>("#new-account-method-browser")?.checked).toBe(true);
+    expect(form.textContent).toContain(BROWSER_LOGIN_HELP);
+    expect(field("Token").closest<HTMLElement>("[hidden]")).not.toBeNull();
+    expect(exactButton(form, "Log in")).toBeTruthy();
+    // Choosing a token shows its field and steps, and hides the browser help.
+    chooseMethod("token");
+    expect(field("Token").closest<HTMLElement>("[hidden]")).toBeNull();
+    expect(exactButton(form, "Add account")).toBeTruthy();
+    const help = Array.from(form.querySelectorAll<HTMLElement>("p")).find(
+      (paragraph) => paragraph.textContent === BROWSER_LOGIN_HELP,
+    );
+    expect(help?.hidden).toBe(true);
+  });
+
+  it("sends the provider's fields and the username, never a token, and cancels GCM's login", async () => {
+    let finish: (value: SettingsOverview) => void = () => undefined;
+    await start(() => overview([]), {
+      settings_log_in_source_control: () =>
+        new Promise<SettingsOverview>((resolve) => {
+          finish = resolve;
+        }),
+      settings_cancel_source_control_log_in: () => null,
+    });
+    openForm("browser");
+    choose(kindSelect(), "gitlab_self_managed");
+    typeInto(field("New account name"), " lab ");
+    typeInto(field("New account base URL"), " https://gitlab.example.com ");
+    typeInto(field("New account username"), " someone ");
+    // A token typed before switching to the browser is dropped, not sent.
+    field("Token").value = TOKEN;
+    exactButton(root, "Log in").click();
+    expect(field("Token").value).toBe("");
+    await settle();
+    expect(ipc.callsTo("settings_log_in_source_control").map((call) => call.args)).toEqual([
+      {
+        revision: 5,
+        name: "lab",
+        kind: "gitlab_self_managed",
+        base_url: "https://gitlab.example.com",
+        organization: null,
+        username: "someone",
+      },
+    ]);
+    expect(ipc.callsTo("settings_add_review_host")).toHaveLength(0);
+    expect(pageHolds(TOKEN)).toBe(false);
+    const bar = root.querySelector<HTMLElement>(".sign-in-wait");
+    expect(bar?.hidden).toBe(false);
+    expect(bar?.textContent).toContain(SOURCE_CONTROL_LOG_IN_WAITING);
+    if (bar === null) {
+      throw new Error("No wait bar");
+    }
+    buttonByText(bar, "Cancel login").click();
+    await settle();
+    expect(ipc.callsTo("settings_cancel_source_control_log_in")).toHaveLength(1);
+    expect(ipc.callsTo("settings_cancel_github_sign_in")).toHaveLength(0);
+    expect(ipc.callsTo("settings_cancel_chatgpt_sign_in")).toHaveLength(0);
+    finish(overview([host({ name: "lab", credential_manager: "someone" })], { revision: 6 }));
+    await settle();
+    expect(bar.hidden).toBe(true);
+    expect(cardOf("lab").textContent).toContain("Through Git Credential Manager as someone");
+  });
+
+  it("sends no username when none is typed", async () => {
+    await start(() => overview([]), { settings_log_in_source_control: () => overview([]) });
+    openForm("browser");
+    typeInto(field("New account name"), "work");
+    exactButton(root, "Log in").click();
+    await settle();
+    expect(ipc.callsTo("settings_log_in_source_control")[0]?.args).toMatchObject({
+      name: "work",
+      kind: "github",
+      base_url: null,
+      username: null,
+    });
+  });
+
+  it("logs a recorded account in again by name", async () => {
+    await start(() => overview([host({ credential_manager: "octo-cat" })]), {
+      settings_log_in_source_control_again: () =>
+        overview([host({ credential_manager: "octo-cat" })], { revision: 6 }),
+    });
+    buttonByText(cardOf("work"), "Log in again").click();
+    await settle();
+    expect(ipc.callsTo("settings_log_in_source_control_again").map((call) => call.args)).toEqual([
+      { revision: 5, name: "work" },
+    ]);
+    expect(root.textContent).toContain("Revision 6");
+  });
+
+  it("offers a token account a browser login", async () => {
+    await start(() => overview([host()]));
+    expect(exactButton(cardOf("work"), "Log in with your browser")).toBeTruthy();
+  });
+
+  it("the mock logs an account in and shows it", async () => {
     setInvoker(createMockBackend().invoke);
     root = mountRoot();
     app = startSettings(root);
     await settle();
-    goToHosts();
-    typeInto(field("Review host name for the GitHub sign-in"), "gh");
-    typeInto(field("OAuth app client ID"), CLIENT);
-    exactButton(cardOf("Sign in with GitHub"), "Sign in with GitHub").click();
+    goToAccounts();
+    openForm("browser");
+    typeInto(field("New account name"), "work");
+    exactButton(root, "Log in").click();
     await settle();
-    expect(cardOf("gh").textContent).toContain("@octo-cat");
-    typeInto(field("OAuth app client ID"), "bad id!");
-    exactButton(cardOf("Sign in with GitHub"), "Sign in with GitHub").click();
-    await settle();
-    expect(root.textContent).toContain("a GitHub client ID is 1 to 64");
+    expect(cardOf("work").textContent).toContain("Through Git Credential Manager as octo-cat");
   });
 });

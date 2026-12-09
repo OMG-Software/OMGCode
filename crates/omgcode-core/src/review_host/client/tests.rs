@@ -378,7 +378,9 @@ fn each_kind_puts_its_token_in_its_own_header() {
         let (authorization, private) = match kind.token_scheme() {
             TokenScheme::Bearer => (Some("Bearer abc"), None),
             TokenScheme::PrivateToken => (None, Some("abc")),
-            TokenScheme::BasicEmptyUser => (Some("Basic OmFiYw=="), None),
+            TokenScheme::BasicEmptyUser | TokenScheme::BasicWithUser => {
+                (Some("Basic OmFiYw=="), None)
+            }
         };
         assert_eq!(
             head_header(head, "authorization"),

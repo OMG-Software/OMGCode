@@ -40,7 +40,7 @@ pub(crate) fn github_dot_com() -> Box<dyn GitHubDeviceFlow> {
 const MAX_CLIENT_ID_INPUT_BYTES: usize = 65;
 
 /// Removes the registered cancel token when the sign-in ends.
-struct CancelSlot<'a>(&'a std::sync::Mutex<Option<CancelToken>>);
+pub(super) struct CancelSlot<'a>(pub(super) &'a std::sync::Mutex<Option<CancelToken>>);
 
 impl Drop for CancelSlot<'_> {
     fn drop(&mut self) {

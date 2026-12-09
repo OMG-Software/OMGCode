@@ -284,7 +284,6 @@ fn editor_flags_are_refused() {
 #[test]
 fn refusal_texts_have_no_runs_of_spaces() {
     for text in [
-        NOT_GH,
         NO_COMMAND,
         FLAG_BEFORE_SUBCOMMAND,
         STARTS_GIT,
@@ -292,12 +291,6 @@ fn refusal_texts_have_no_runs_of_spaces() {
         OPENS_BROWSER,
         READS_ENVIRONMENT,
         OPENS_EDITOR,
-        NOT_BOUND,
-        OUTSIDE_ROOTS,
-        HOLDS_CONFIG,
-        HOLDS_GIT,
-        TOKEN_UNUSABLE,
-        NEEDS_NETWORK,
     ] {
         assert!(!text.contains("  "), "{text}");
     }
@@ -375,43 +368,4 @@ fn redirecting_variables_are_replaced() {
     for name in ["PATH", "LANG", "TZ", "RUSTUP_HOME"] {
         assert!(!replaced_variable(name), "{name}");
     }
-}
-
-/// On Windows a `gh` that the workspace's container could change, through a
-/// grant on its folder or on a folder above it, refuses the run; the same
-/// `gh` with no such grant does not.
-#[cfg(windows)]
-#[test]
-fn a_gh_the_container_may_change_is_refused() {
-    use omgcode_platform::container::{ContainerAccess, delete_profile, grant, revoke};
-
-    let root = tempfile::tempdir().expect("root");
-    let above = root.path().join("tools");
-    let folder = above.join("gh");
-    fs::create_dir_all(&folder).expect("folder");
-    let program = folder.join("gh.exe");
-    fs::write(&program, b"program").expect("program");
-    let resolved = fs::canonicalize(&program).expect("resolved");
-    let workspace_id = WorkspaceId::from_uuid(uuid::Uuid::new_v4()).expect("workspace");
-    let name = crate::control::container_name(workspace_id).expect("name");
-    assert!(container_cannot_change(workspace_id, &resolved).is_ok());
-    for (directory, access) in [
-        (&folder, ContainerAccess::ReadExecute),
-        (&above, ContainerAccess::ReadWrite),
-        (&folder, ContainerAccess::ReadWrite),
-    ] {
-        let record = DirectoryRecord::capture(directory).expect("record");
-        let live = record.live_path().expect("live");
-        grant(&live, record.native_identity(), &name, access).expect("grant");
-        let refused = container_cannot_change(workspace_id, &resolved).is_err();
-        revoke(&live, record.native_identity(), &name).expect("revoke");
-        assert_eq!(
-            refused,
-            access == ContainerAccess::ReadWrite,
-            "{access:?} on {}",
-            directory.display()
-        );
-    }
-    assert!(container_cannot_change(workspace_id, &resolved).is_ok());
-    delete_profile(&name).expect("delete profile");
 }

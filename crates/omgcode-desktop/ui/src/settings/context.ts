@@ -83,9 +83,10 @@ export interface Actions {
   /** Removes a skill and its stored copy after a system confirmation. */
   removeSkill(name: string): Change;
   /**
-   * Records a review host and stores its token (ADR-0143). `baseUrl` is for a self-hosted kind and
-   * `organization` for `azure_devops`; a field the kind does not take is `null`. Rust confirms
-   * natively, naming the address the token goes to.
+   * Records a source control account with a pasted token (ADR-0143, ADR-0149). `baseUrl` is for a
+   * self-hosted kind and `organization` for `azure_devops`; a field the kind does not take is
+   * `null`. `username` is what Git sends with the token, or `null` for the kind's usual one. Rust
+   * confirms natively, naming where the token goes.
    */
   addReviewHost(
     name: string,
@@ -93,11 +94,25 @@ export interface Actions {
     baseUrl: string | null,
     organization: string | null,
     token: string,
+    username: string | null,
   ): Change;
-  /** Replaces a review host's token. It goes to the address the host already names: no dialog. */
-  setReviewHostToken(name: string, token: string): Change;
-  /** Removes a review host and its token; Rust confirms natively and says what closes. */
+  /** Replaces an account's token. It goes where the account already sends it: no dialog. */
+  setReviewHostToken(name: string, token: string, username: string | null): Change;
+  /** Removes an account and its token; Rust confirms natively and says what closes. */
   removeReviewHost(name: string): Change;
+  /**
+   * Logs an account in through Git Credential Manager (ADR-0149), adding one of `kind` when
+   * `name` names none. Rust confirms natively, then waits while GCM's own window is open.
+   */
+  logInSourceControl(
+    name: string,
+    kind: ReviewHostKind,
+    baseUrl: string | null,
+    organization: string | null,
+    username: string | null,
+  ): Change;
+  /** Logs a recorded account in again through Git Credential Manager. */
+  logInSourceControlAgain(name: string): Change;
   /**
    * Signs a review host in with GitHub through the OAuth app `clientId` (ADR-0148). Rust confirms
    * natively, opens GitHub's device page, and waits while the window shows the code.
@@ -154,12 +169,12 @@ export interface Actions {
   /** Unassigns a toolchain profile and revokes the grants it alone needed; Rust confirms natively. */
   unassignToolchainProfile(workspaceId: string, name: string): Change;
   /**
-   * Gives a workspace profile's `gh` the token of a `github` review host (ADR-0147). Rust names
-   * the workspace, profile, and host in a system confirmation; the confirmation is the consent.
+   * Lets a workspace use a source control account (ADR-0149). Rust names the workspace, the
+   * account, and where its token goes in a system confirmation; the confirmation is the consent.
    */
-  bindGhToken(workspaceId: string, profile: string, host: string): Change;
-  /** Ends the binding. It narrows access, so Rust asks nothing and stops the runs that used it. */
-  unbindGhToken(workspaceId: string, profile: string): Change;
+  selectSourceControlAccount(workspaceId: string, account: string): Change;
+  /** Stops a workspace using an account. It narrows access, so Rust asks nothing. */
+  deselectSourceControlAccount(workspaceId: string, account: string): Change;
 }
 
 /**
@@ -189,7 +204,7 @@ export type SectionId =
   | "toolchains"
   | "skills"
   | "grants"
-  | "review_hosts"
+  | "source_control"
   | "review_skills";
 
 /** What the window remembers between renders. It lives in memory only; nothing is stored. */
@@ -217,25 +232,35 @@ export interface ViewState {
   folderDrafts: Map<string, FolderFlags>;
   /** The System pages' three add forms, kept until an add succeeds (ADR-0088). */
   executionForms: ExecutionForms;
-  /** Whether the Review hosts page shows its add form (ADR-0143). */
-  addReviewHostOpen: boolean;
+  /** Whether the Source control page shows its add form (ADR-0149). */
+  addAccountOpen: boolean;
   /** What the operator has typed into that form, kept until an add succeeds. */
-  reviewHostDraft: ReviewHostDraft;
-  /** The GitHub sign-in card's host name and OAuth app client ID (ADR-0148). Neither is secret. */
-  gitHubSignInDraft: { name: string; clientId: string };
+  accountDraft: AccountDraft;
 }
 
-/** The add-host form's values. It never holds a token: that stays in its input. */
-export interface ReviewHostDraft {
+/** How a new account authenticates (ADR-0149). */
+export type AccountMethod = "browser" | "token";
+
+/** The add-account form's values. It never holds a token: that stays in its input. */
+export interface AccountDraft {
   kind: ReviewHostKind;
+  method: AccountMethod;
   name: string;
   baseUrl: string;
   organization: string;
+  username: string;
 }
 
-/** The add-host form's starting values. */
-export function newReviewHostDraft(): ReviewHostDraft {
-  return { kind: "github", name: "", baseUrl: "", organization: "" };
+/** The add-account form's starting values: GitHub, logged in through the browser. */
+export function newAccountDraft(): AccountDraft {
+  return {
+    kind: "github",
+    method: "browser",
+    name: "",
+    baseUrl: "",
+    organization: "",
+    username: "",
+  };
 }
 
 /** The chat defaults form's values as typed; numbers stay text until a save checks them. */

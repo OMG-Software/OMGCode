@@ -37,12 +37,12 @@ use crate::session::{NativePath, SessionError};
 use crate::storage::{self, StorageError};
 use crate::workspace::DirectoryRecord;
 
+mod credentialed;
 mod gh_token;
 mod git_reads;
 mod refusal;
 
-#[cfg(test)]
-pub(crate) use gh_token::bound_github_host;
+pub use crate::run_journal::RunAccount;
 pub(crate) use gh_token::{argument_refusal as gh_argument_refusal, is_gh_program};
 pub(crate) use git_reads::{GitReadLease, watch_git_read};
 
@@ -109,18 +109,19 @@ pub struct RunRequest {
     /// whole life, so narrowing it to `prompt` or `deny` refuses or withdraws
     /// the run. Requires `model_tools`.
     pub standing_allow: bool,
-    /// The `github` review host whose token this run of a bound `gh` gets as
-    /// `GH_TOKEN` (ADR-0147). The runner requires the workspace to bind the
-    /// profile to this host, the program to be the profile's `gh`, the
-    /// arguments to pass the `gh` rules, and `network`. `None` passes no
-    /// token.
-    pub github_host: Option<String>,
-    /// That host's immutable identifier, read under the settings lock that
-    /// admitted the call. The runner refuses the run unless the live binding
-    /// names this identifier, so a host replaced under the same name between
-    /// admission and the run never lends its token. Required with
-    /// `github_host`.
-    pub github_host_id: Option<Uuid>,
+    /// The source control accounts this run gets (ADR-0149): for a `git`
+    /// command that reaches a remote, every account the workspace selects;
+    /// for `gh`, the workspace's one `github` account. Each names the
+    /// identifier read under the settings lock that admitted the call, and
+    /// the runner refuses the run unless the workspace still selects each
+    /// under it, so an account replaced under the same name never lends its
+    /// token. The runner also requires the program and its arguments to pass
+    /// the source control rules, and `network`. Empty passes no credential.
+    pub accounts: Vec<RunAccount>,
+    /// The tokens read from Git Credential Manager for the GCM logins among
+    /// `accounts`, before the runner opened the settings. A token for any
+    /// other account is not used.
+    pub fetched_tokens: Vec<std::sync::Arc<crate::control::CredentialManagerToken>>,
     /// Deadline, output, cleanup, and tree bounds. Tree limits are required;
     /// a request without them is refused before anything is recorded.
     pub limits: ProcessLimits,
@@ -230,6 +231,10 @@ pub enum RunError {
     /// The program could not be resolved inside the allowed directories.
     #[error("program refused: {0}")]
     Program(&'static str),
+    /// A credentialed run's program or repository failed a source control
+    /// check (ADR-0149). The text names what failed, never a path or token.
+    #[error("source control run refused: {0}")]
+    SourceControl(String),
     /// A path could not be checked or encoded.
     #[error("run preparation failed: {0}")]
     Io(#[from] io::Error),
@@ -307,9 +312,9 @@ struct Prepared {
     scratch: Option<Scratch>,
     /// What each path core listed is for, to name a refused one.
     listed: ListedPaths,
-    /// The GitHub token a bound `gh` run got, kept to replace it in the
-    /// run's output (ADR-0147).
-    gh_token: Option<crate::control::Zeroizing<String>>,
+    /// The secret texts a credentialed run got, kept to replace them in the
+    /// run's output (ADR-0149).
+    secrets: Vec<crate::control::Zeroizing<Vec<u8>>>,
 }
 
 /// The Linux per-run scratch directory, removed after the run.
@@ -446,6 +451,9 @@ pub fn run(
         let events = control.event_count();
         let revocations = control.grant_revocations(request.workspace_id);
         let model_revocations = control.model_tool_revocations(request.workspace_id);
+        // Checked under the control lock that also records the start, so no
+        // other run of the workspace starts in between (ADR-0149, item 13).
+        runs_alone(&journal_root, store_id, &prepared.start)?;
         let owner = OwnerLock::acquire(&journal_root, prepared.start.run_id)?;
         let mut journal = RunJournal::open(&journal_root, store_id)?;
         journal.start(prepared.start.clone())?;
@@ -493,14 +501,8 @@ pub fn run(
     let report = RunReport {
         start: prepared.start,
         finish,
-        stdout: captured(
-            outcome.as_ref().map(|o| &o.stdout),
-            prepared.gh_token.as_deref(),
-        ),
-        stderr: captured(
-            outcome.as_ref().map(|o| &o.stderr),
-            prepared.gh_token.as_deref(),
-        ),
+        stdout: captured(outcome.as_ref().map(|o| &o.stdout), &prepared.secrets),
+        stderr: captured(outcome.as_ref().map(|o| &o.stderr), &prepared.secrets),
         granted_folder_ids: prepared.granted_folder_ids,
         scratch_removed,
         revoked_because,
@@ -522,20 +524,51 @@ pub fn run(
     }
 }
 
-/// The text of one captured stream, with a bound `gh` run's token replaced
-/// (ADR-0147). The byte count and whether bytes were discarded are those of
-/// what the run wrote, not of the replaced text.
-fn captured(output: Option<&CapturedOutput>, token: Option<&String>) -> CapturedText {
+/// The text of one captured stream, with a credentialed run's secrets
+/// replaced (ADR-0147, ADR-0149). The byte count and whether bytes were
+/// discarded are those of what the run wrote, not of the replaced text.
+fn captured(
+    output: Option<&CapturedOutput>,
+    secrets: &[crate::control::Zeroizing<Vec<u8>>],
+) -> CapturedText {
     let Some(output) = output else {
         return CapturedText::from_output(&CapturedOutput::default());
     };
     let mut captured = CapturedText::from_output(output);
-    if let Some(token) = token {
-        let redacted = gh_token::redact(&output.bytes, token.as_bytes(), output.truncated());
+    if !secrets.is_empty() {
+        let mut redacted = output.bytes.clone();
+        for secret in secrets {
+            redacted = gh_token::redact(&redacted, secret, output.truncated());
+        }
         captured.utf8 = std::str::from_utf8(&redacted).is_ok();
         captured.text = String::from_utf8_lossy(&redacted).into_owned();
     }
     captured
+}
+
+/// Why a run may not start beside the live runs of its workspace: a
+/// credentialed run starts only when no other run of its workspace is live,
+/// and no run starts beside a live credentialed one (ADR-0149, item 13). A
+/// pending run whose supervisor is gone is not live.
+const NOT_ALONE: &str = "a credentialed git or gh run runs alone in its workspace, and another \
+     run of the workspace is still running; wait for it to finish";
+
+fn runs_alone(journal_root: &Path, store_id: Uuid, start: &RunStart) -> Result<(), RunError> {
+    let Some(journal) = RunJournal::open_existing(journal_root, store_id)? else {
+        return Ok(());
+    };
+    for other in journal.pending_starts() {
+        if other.workspace_id != start.workspace_id || other.run_id == start.run_id {
+            continue;
+        }
+        if (start.accounts.is_empty() && other.accounts.is_empty())
+            || !matches!(probe_owner(journal_root, other.run_id)?, Owner::Live)
+        {
+            continue;
+        }
+        return Err(RunError::Refused(NOT_ALONE));
+    }
+    Ok(())
 }
 
 /// The size and modification time of the control journal.
@@ -659,16 +692,19 @@ fn withdrawn(control: &ControlStore, start: &RunStart) -> Option<&'static str> {
     {
         return Some(STANDING_ALLOW_WITHDRAWN);
     }
-    // The binding is compared by the host's immutable identifier, so a host
+    // ADR-0149 ended the per-profile bindings of ADR-0147, so a run that
+    // got a token through one is withdrawn.
+    if start.github_host.is_some() {
+        return Some("the GitHub token binding this run used no longer exists");
+    }
+    // Each account is compared by its immutable identifier, so an account
     // removed and added again under the same name never keeps an old run.
-    if start.github_host.is_some()
-        && start.github_host_id.is_none_or(|host_id| {
-            control
-                .gh_token_host(start.workspace_id, start.profile_id)
-                .is_none_or(|bound| bound.id() != host_id)
+    if start.accounts.iter().any(|account| {
+        !control.source_control_selections().iter().any(|selection| {
+            selection.workspace_id() == start.workspace_id && selection.host_id() == account.host_id
         })
-    {
-        return Some("the workspace no longer binds this profile to that GitHub review host");
+    }) {
+        return Some("the workspace no longer selects a source control account this run uses");
     }
     match (
         start.package_cache_root.as_ref(),
@@ -1109,28 +1145,28 @@ fn prepare(
         &scope.workspace,
         &workspace,
     )?;
-    // A bound `gh` run is checked and its token read under this settings
-    // lock, before anything is recorded (ADR-0147).
-    let github = request
-        .github_host
-        .as_deref()
-        .map(|host| {
-            gh_token::prepare(&gh_token::GhTokenRequest {
-                control,
-                data_root: credential_root,
-                workspace_id: request.workspace_id,
-                workspace: &scope.workspace,
-                profile,
-                path_entries: &path_entries,
-                requested_program: &request.program,
-                program: &program,
-                arguments: &request.arguments,
-                network: request.network,
-                host,
-                host_id: request.github_host_id,
-            })
-        })
-        .transpose()?;
+    // A credentialed run is checked and its tokens read under this settings
+    // lock, before anything is recorded (ADR-0149).
+    let credentialed = if request.accounts.is_empty() {
+        None
+    } else {
+        Some(credentialed::prepare(&credentialed::CredentialedRequest {
+            control,
+            data_root: credential_root,
+            workspace_id: request.workspace_id,
+            workspace: &scope.workspace,
+            workspace_path: &workspace,
+            working_directory: &working_directory,
+            profile,
+            path_entries: &path_entries,
+            requested_program: &request.program,
+            program: &program,
+            arguments: &request.arguments,
+            network: request.network,
+            accounts: &request.accounts,
+            fetched: &request.fetched_tokens,
+        })?)
+    };
     let run_id = Uuid::new_v4();
     let search_path = std::env::join_paths(&path_entries)
         .map_err(|_| RunError::Refused("a PATH entry contains the platform's list separator"))?;
@@ -1158,19 +1194,19 @@ fn prepare(
         if crate::control::is_reserved_variable(variable.name()) {
             continue;
         }
-        // A bound `gh` run's own variables replace any the profile sets
-        // that could redirect the token or its configuration (ADR-0147).
-        if github.is_some() && gh_token::replaced_variable(variable.name()) {
+        // A credentialed run's own variables replace any the profile sets
+        // that could redirect a token, Git, or its configuration (ADR-0149).
+        if credentialed.is_some() && credentialed::replaced_variable(variable.name()) {
             continue;
         }
         environment.push((variable.name().into(), variable.value().into()));
     }
-    let (github_host, github_host_id, gh_token) = match github {
-        Some(github) => {
-            environment.extend(github.environment);
-            (Some(github.host), Some(github.host_id), Some(github.token))
+    let (accounts, secrets) = match credentialed {
+        Some(credentialed) => {
+            environment.extend(credentialed.environment);
+            (credentialed.accounts, credentialed.secrets)
         }
-        None => (None, None, None),
+        None => (Vec::new(), Vec::new()),
     };
     // Folders granted to the workspace with `execute` join the sandbox after
     // every other entry, so the profile roots keep their positions (ADR-0118).
@@ -1225,8 +1261,9 @@ fn prepare(
         package_cache_root,
         model_origin: request.model_tools,
         standing_allow: request.standing_allow,
-        github_host,
-        github_host_id,
+        github_host: None,
+        github_host_id: None,
+        accounts,
     };
     let listed = ListedPaths {
         profile: profile.name().to_owned(),
@@ -1247,7 +1284,7 @@ fn prepare(
         granted_folder_ids: granted.ids,
         scratch,
         listed,
-        gh_token,
+        secrets,
     })
 }
 
@@ -1847,6 +1884,7 @@ mod tests {
             standing_allow: false,
             github_host: None,
             github_host_id: None,
+            accounts: Vec::new(),
         }
     }
 
@@ -2007,8 +2045,8 @@ mod tests {
                 network: false,
                 model_tools: false,
                 standing_allow: false,
-                github_host: None,
-                github_host_id: None,
+                accounts: Vec::new(),
+                fetched_tokens: Vec::new(),
                 limits: ProcessLimits {
                     tree: Some(tree),
                     ..ProcessLimits::default()
@@ -2388,8 +2426,8 @@ mod tests {
                 network: false,
                 model_tools,
                 standing_allow: true,
-                github_host: None,
-                github_host_id: None,
+                accounts: Vec::new(),
+                fetched_tokens: Vec::new(),
                 limits: ProcessLimits {
                     tree: Some(process::TreeLimits {
                         max_memory_bytes: 1024 * 1024 * 1024,
@@ -2439,8 +2477,8 @@ mod tests {
             network: false,
             model_tools: false,
             standing_allow: false,
-            github_host: None,
-            github_host_id: None,
+            accounts: Vec::new(),
+            fetched_tokens: Vec::new(),
             limits: ProcessLimits {
                 tree: Some(process::TreeLimits {
                     max_memory_bytes: 1024 * 1024 * 1024,
@@ -2459,32 +2497,40 @@ mod tests {
         assert!(!journal_root.join("runs-v1.jsonl").exists());
     }
 
-    /// A bound `gh` run's token is replaced in its captured text, while the
-    /// byte count and the truncation flag stay those of what it wrote
-    /// (ADR-0147). Without a token the text is unchanged.
+    /// A credentialed run's secrets are replaced in its captured text, while
+    /// the byte count and the truncation flag stay those of what it wrote
+    /// (ADR-0147, ADR-0149). Without secrets the text is unchanged.
     #[test]
-    fn captured_text_replaces_the_token_and_keeps_the_counts() {
-        let token = String::from("github_pat_0123456789abcdefghij");
+    fn captured_text_replaces_every_secret_and_keeps_the_counts() {
+        let token = "github_pat_0123456789abcdefghij";
+        let encoded = "eC1hY2Nlc3MtdG9rZW46Z2l0aHViX3BhdA==";
+        let secrets = [
+            crate::control::Zeroizing::new(encoded.as_bytes().to_vec()),
+            crate::control::Zeroizing::new(token.as_bytes().to_vec()),
+        ];
+        let bytes = format!("user: {token}\nheader: Basic {encoded}\n").into_bytes();
+        let written = u64::try_from(bytes.len()).expect("length");
         let output = CapturedOutput {
-            bytes: format!("user: {token}\n").into_bytes(),
-            total_bytes: 38,
+            bytes,
+            total_bytes: written,
         };
-        let replaced = captured(Some(&output), Some(&token));
-        assert!(!replaced.text.contains(&token));
-        assert!(replaced.text.contains("[redacted GitHub token]"));
+        let replaced = captured(Some(&output), &secrets);
+        assert!(!replaced.text.contains(token));
+        assert!(!replaced.text.contains(encoded));
+        assert!(replaced.text.contains("[redacted source control token]"));
         assert!(replaced.utf8);
-        assert_eq!(replaced.total_bytes, 38);
+        assert_eq!(replaced.total_bytes, written);
         assert!(!replaced.truncated);
-        let plain = captured(Some(&output), None);
-        assert!(plain.text.contains(&token));
-        assert_eq!(captured(None, Some(&token)).text, "");
+        let plain = captured(Some(&output), &[]);
+        assert!(plain.text.contains(token));
+        assert_eq!(captured(None, &secrets).text, "");
 
         let cut = CapturedOutput {
             bytes: b"user: gith".to_vec(),
             total_bytes: 38,
         };
-        let replaced = captured(Some(&cut), Some(&token));
-        assert_eq!(replaced.text, "user: [redacted GitHub token]");
+        let replaced = captured(Some(&cut), &secrets);
+        assert_eq!(replaced.text, "user: [redacted source control token]");
         assert!(replaced.truncated);
         assert_eq!(replaced.total_bytes, 38);
     }
@@ -2675,22 +2721,35 @@ mod tests {
         );
     }
 
-    /// A run that got a review host's token is withdrawn once the workspace
-    /// no longer binds its profile to that host (ADR-0147); the same start
+    /// A run that got a token is withdrawn once the workspace no longer
+    /// selects an account it used (ADR-0149), and a run that got one through
+    /// ADR-0147's binding, which no longer exists, always is; the same start
     /// without a token is not.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_token_run_without_its_binding_is_withdrawn() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let (data, workspace_id, _journal_root, _store_id) = store(directory.path());
-        let mut start = allowed_start(&data, directory.path(), workspace_id);
+        let start = allowed_start(&data, directory.path(), workspace_id);
         let control = open_control(&data).expect("control");
         assert_eq!(withdrawn(&control, &start), None);
-        start.github_host = Some("work".into());
-        start.github_host_id = Some(Uuid::new_v4());
+
+        let mut legacy = start.clone();
+        legacy.github_host = Some("work".into());
+        legacy.github_host_id = Some(Uuid::new_v4());
         assert_eq!(
-            withdrawn(&control, &start),
-            Some("the workspace no longer binds this profile to that GitHub review host")
+            withdrawn(&control, &legacy),
+            Some("the GitHub token binding this run used no longer exists")
+        );
+
+        let mut account = start;
+        account.accounts = vec![RunAccount {
+            name: "work".into(),
+            host_id: Uuid::new_v4(),
+        }];
+        assert_eq!(
+            withdrawn(&control, &account),
+            Some("the workspace no longer selects a source control account this run uses")
         );
     }
 

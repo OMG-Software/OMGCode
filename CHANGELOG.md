@@ -418,6 +418,64 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.97.0 replaces the **Review hosts** page with a **Source control**
+  page under **System** in the `settings` window, and lets the model's `git`
+  and `gh` use its accounts (ADR-0149).
+  - **Add account…** offers a provider list (GitHub, GitHub Enterprise
+    Server, GitLab, self-managed GitLab, Azure DevOps Services and Server,
+    Bitbucket Cloud and Data Center) and two ways in. **Log in with your
+    browser**, the default, runs Git Credential Manager (GCM), which ships
+    with Git for Windows and opens its own sign-in window; no OAuth app is
+    registered. **Paste a token** works as before, with an optional username
+    for Git. OMGCode stores no copy of a GCM account's token: GCM keeps and
+    refreshes it, and core reads it just before each use with no lock held.
+    Each account card has **Log in again** (or **Log in with your browser**),
+    **Set token…**, and **Remove…**, and names the workspaces that use it.
+    Several accounts of one host can be recorded.
+  - A workspace's page shows one switch per account under **Task network**.
+    Turning one on needs a native confirmation, and a second account of the
+    same host replaces the first. ADR-0147's per-profile **GitHub token**
+    select is removed; its bindings are dropped when the journal replays, so
+    select the account instead.
+  - With an account selected and **Task network** permitting it, the model's
+    `git push`, `fetch`, `pull`, `clone`, and `ls-remote` send the account's
+    token as a command-scope HTTPS header, and `gh` gets a GitHub account's
+    token as `GH_TOKEN`. First the runner checks that `git`, its HTTPS
+    transport, `gh`, and every folder on the run's `PATH` sit in folders only
+    an administrator can change, and on Windows that each program carries its
+    pinned publisher's signature, and that `git` is 2.31 or later. It turns
+    off hooks, credential helpers, `fsmonitor`, transports other than HTTPS,
+    submodule recursion, and maintenance; refuses repository configuration
+    keys outside an allowlist and arguments that could start a program or
+    name another host, taking only each `git` subcommand's listed options
+    spelled in full; and runs
+    the command alone in its workspace. The token is redacted from output and
+    never reaches the model, a journal, or the window. Every other `git`
+    command still runs offline and without a token. A call that **Task network**
+    refuses is answered with `source_control_network_disabled`, which
+    replaces `github_network_disabled`.
+  - An approval review names the accounts, and the approval digest covers
+    them. Reviews use the same accounts. An address that two accounts of one
+    host match is refused, because **New Review** has no account choice yet.
+    Review texts now point to **Settings > System > Source control**.
+  - The desktop commands `settings_bind_gh_token` and
+    `settings_unbind_gh_token` become
+    `settings_select_source_control_account` and
+    `settings_deselect_source_control_account`, and
+    `settings_log_in_source_control`, `settings_log_in_source_control_again`,
+    and `settings_cancel_source_control_log_in` are added: 101 commands, 55
+    in `settings`. The trusted CLI replaces `workspace gh-token-bind`,
+    `gh-token-unbind`, and `gh-token-list` with `workspace account-select`,
+    `account-deselect`, and `account-list`, adds `review-host log-in`, and
+    gives `review-host add` and `set-token` a `--username`.
+  - The page no longer offers a new **Sign in with GitHub** (ADR-0148),
+    because it needs an OAuth app the operator registers; an account that
+    signed in that way keeps working and keeps **Sign in with GitHub again**.
+  - No GCM login, credentialed push, or `gh` run against a real host was
+    observed. The tests use a stand-in GCM script. The binary checks pass for
+    the Git for Windows, `gh`, and GCM installed on the Windows machine where
+    this was written, and Linux was not run locally.
+
 - Version 0.96.0 adds **Sign in with GitHub** for a `github` review host
   (ADR-0148), so a GitHub token no longer has to be created and pasted by
   hand. The Review hosts page of the `settings` window has a card that takes

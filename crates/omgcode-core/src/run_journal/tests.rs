@@ -31,6 +31,7 @@ fn start(run_id: Uuid) -> RunStart {
         standing_allow: false,
         github_host: None,
         github_host_id: None,
+        accounts: Vec::new(),
     }
 }
 
@@ -218,6 +219,63 @@ fn a_github_host_is_recorded_with_its_identifier() {
         github(Some("work"), None),
         github(None, Some(Uuid::new_v4())),
         github(Some("work"), Some(Uuid::nil())),
+    ] {
+        assert!(matches!(replay(refused), Err(RunJournalError::Invalid(_))));
+    }
+}
+
+/// A credentialed start records its accounts by name and identifier, with
+/// network access, never beside an ADR-0147 host and never one twice
+/// (ADR-0149).
+#[test]
+fn accounts_are_recorded_with_network_and_no_duplicate() {
+    let store = store_id();
+    let support = NativePath::from_path(&std::env::temp_dir().join("hosts")).expect("native path");
+    let account = |name: &str, host_id: Uuid| RunAccount {
+        name: name.to_owned(),
+        host_id,
+    };
+    let credentialed = |accounts: Vec<RunAccount>, network: bool| {
+        let mut start = start(Uuid::new_v4());
+        start.network = network.then(|| NetworkRecord {
+            support_paths: vec![support.clone()],
+        });
+        start.accounts = accounts;
+        start
+    };
+    let replay = |start: RunStart| {
+        RunJournal::apply(
+            &mut ReplayState::default(),
+            &entry(
+                store,
+                1,
+                RunAction::RunStarted {
+                    start: Box::new(start),
+                },
+            ),
+            1,
+            store,
+        )
+    };
+    let one = Uuid::new_v4();
+    let two = Uuid::new_v4();
+    let accepted = credentialed(vec![account("work", one), account("lab", two)], true);
+    let encoded = serde_json::to_value(&accepted).expect("start JSON");
+    assert_eq!(encoded["accounts"][1]["name"], "lab");
+    assert!(replay(accepted).is_ok());
+    // A start without accounts writes no field, so older readers see the
+    // same record.
+    let plain = serde_json::to_value(start(Uuid::new_v4())).expect("plain JSON");
+    assert!(plain.get("accounts").is_none());
+    let mut beside_host = credentialed(vec![account("work", one)], true);
+    beside_host.github_host = Some("work".into());
+    beside_host.github_host_id = Some(one);
+    for refused in [
+        credentialed(vec![account("work", one)], false),
+        credentialed(vec![account("work", one), account("again", one)], true),
+        credentialed(vec![account("work", Uuid::nil())], true),
+        credentialed(vec![account("", one)], true),
+        beside_host,
     ] {
         assert!(matches!(replay(refused), Err(RunJournalError::Invalid(_))));
     }

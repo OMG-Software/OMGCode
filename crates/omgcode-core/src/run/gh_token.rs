@@ -1,27 +1,15 @@
-//! The GitHub token a bound `gh` run gets (ADR-0147).
+//! The rules of a credentialed `gh` run (ADR-0147, ADR-0149).
 //!
-//! A workspace profile bound to a `github` review host
-//! ([`crate::control::GhTokenBinding`]) gives a model command whose program
-//! is that profile's `gh` the host's token as `GH_TOKEN`, with network
-//! access. `gh` sends `GH_TOKEN` only to `github.com`, `*.ghe.com`, and
-//! `github.localhost`, so every argument that could name another GitHub host
-//! is refused, as are the commands that start other programs, change `gh`'s
-//! own setup, or print a credential. The run gets an empty, read-only `gh`
-//! configuration folder, and the token's bytes are replaced in what the run
-//! prints.
+//! A model command whose program is `gh`, in a workspace that selects a
+//! `github` source control account, gets the account's token as `GH_TOKEN`,
+//! with network access ([`super::credentialed`]). `gh` sends `GH_TOKEN` only
+//! to `github.com`, `*.ghe.com`, and `github.localhost`, so every argument
+//! that could name another GitHub host is refused, as are the commands that
+//! start other programs, change `gh`'s own setup, or print a credential. The
+//! token's bytes are replaced in what the run prints.
 
-use std::ffi::{OsStr, OsString};
-use std::fs;
-use std::path::{Path, PathBuf};
-
-use crate::control::{
-    ControlStore, CredentialStore, ReviewHostStatus, ToolchainProfile, Zeroizing,
-};
-use crate::policy::WorkspaceId;
-use crate::review_host::ReviewHostKind;
-use crate::workspace::DirectoryRecord;
-
-use super::{RunError, native_form};
+use std::ffi::OsStr;
+use std::path::Path;
 
 /// The `gh` commands a bound run may start. Each reads or changes pull
 /// requests, issues, repositories, Actions runs, releases, or labels through
@@ -64,14 +52,13 @@ const EDITOR_SUBCOMMANDS: [(&str, &str); 4] = [
 const OTHER_TOKEN_HOSTS: [&str; 2] = ["ghe.com", "github.localhost"];
 
 /// The files `gh` reads from its configuration folder.
-const CONFIG_FILES: [&str; 3] = ["config.yml", "hosts.yml", "state.yml"];
+pub(super) const CONFIG_FILES: [&str; 3] = ["config.yml", "hosts.yml", "state.yml"];
 
-/// The marker that replaces the token's bytes in a run's output.
-pub(crate) const REDACTED: &[u8] = b"[redacted GitHub token]";
+/// The marker that replaces a token's bytes in a run's output.
+pub(crate) const REDACTED: &[u8] = b"[redacted source control token]";
 
 /// Refusals. The command tool sends these to a model, so none names a path,
 /// host address, or token.
-pub(crate) const NOT_GH: &str = "a GitHub token run must start the profile's gh by its bare name";
 const NO_COMMAND: &str = "gh with a GitHub token must name one of the commands pr, issue, repo, \
      api, run, workflow, release, search, label, or status first";
 const FLAG_BEFORE_SUBCOMMAND: &str = "gh with a GitHub token needs a subcommand directly after \
@@ -87,18 +74,6 @@ const READS_ENVIRONMENT: &str = "the --jq and -q flags run a jq filter that can 
      form of another flag that -q abbreviates";
 const OPENS_EDITOR: &str = "the --editor and -e flags open a text editor, which a GitHub token \
      run does not offer; pass the text with --body or --body-file";
-const NOT_BOUND: &str = "the workspace no longer binds this profile to that GitHub review host";
-const OUTSIDE_ROOTS: &str = "the profile's gh must lie in a read-only profile root, outside the workspace and every \
-     writable granted folder";
-#[cfg(windows)]
-const CONTAINER_MAY_CHANGE: &str = "the workspace's container may change the profile's gh or a \
-     folder above it, so a GitHub token run cannot trust it";
-const HOLDS_CONFIG: &str = "the folder that holds the profile's gh contains a gh configuration \
-     file, so a GitHub token run cannot use it as an empty configuration";
-const HOLDS_GIT: &str = "the profile's PATH holds git, which would let gh choose a host from a \
-     repository's remotes";
-const TOKEN_UNUSABLE: &str = "the review host's token cannot be passed to gh";
-const NEEDS_NETWORK: &str = "a GitHub token run needs network access";
 
 /// Whether `program` is `gh` by its bare name: `gh`, or on Windows also
 /// `gh.exe` in any case.
@@ -329,179 +304,9 @@ fn short_flags_include(argument: &str, flag: char) -> bool {
     })
 }
 
-/// What a bound run adds to the runner's preparation.
-pub(super) struct GhTokenRun {
-    /// The host's name, recorded with the run.
-    pub(super) host: String,
-    /// The host's immutable identifier, recorded with the run.
-    pub(super) host_id: uuid::Uuid,
-    /// The token, kept to replace it in the run's output.
-    pub(super) token: Zeroizing<String>,
-    /// The variables the run gets, after the profile's own.
-    pub(super) environment: Vec<(OsString, OsString)>,
-}
-
-/// The inputs of [`prepare`], all read under the runner's settings lock.
-pub(super) struct GhTokenRequest<'a> {
-    pub(super) control: &'a ControlStore,
-    pub(super) data_root: &'a Path,
-    pub(super) workspace_id: WorkspaceId,
-    pub(super) workspace: &'a DirectoryRecord,
-    pub(super) profile: &'a ToolchainProfile,
-    pub(super) path_entries: &'a [PathBuf],
-    pub(super) requested_program: &'a Path,
-    pub(super) program: &'a Path,
-    pub(super) arguments: &'a [OsString],
-    pub(super) network: bool,
-    pub(super) host: &'a str,
-    pub(super) host_id: Option<uuid::Uuid>,
-}
-
-/// Check a bound run and read the host's token. Nothing is recorded.
-///
-/// The control store must stay open across the call, as
-/// [`ControlStore::load_review_host`] requires.
-pub(super) fn prepare(request: &GhTokenRequest<'_>) -> Result<GhTokenRun, RunError> {
-    if !request.network {
-        return Err(RunError::Refused(NEEDS_NETWORK));
-    }
-    if !is_gh_program(request.requested_program) {
-        return Err(RunError::Program(NOT_GH));
-    }
-    if let Some(reason) = argument_refusal(request.arguments) {
-        return Err(RunError::Refused(reason));
-    }
-    let host = bound_host(request)?;
-    if request
-        .path_entries
-        .iter()
-        .any(|entry| super::search(Path::new("git"), std::slice::from_ref(entry)).is_some())
-    {
-        return Err(RunError::Refused(HOLDS_GIT));
-    }
-    let config = config_folder(request)?;
-    let credentials =
-        CredentialStore::open(request.data_root).map_err(|_| RunError::Refused(TOKEN_UNUSABLE))?;
-    let loaded = request
-        .control
-        .load_review_host(&credentials, host.id(), host.rest_origin())
-        .map_err(|_| RunError::Refused(TOKEN_UNUSABLE))?;
-    let token = loaded.gh_token().ok_or(RunError::Refused(TOKEN_UNUSABLE))?;
-    let mut environment: Vec<(OsString, OsString)> = vec![
-        ("GH_TOKEN".into(), token.as_str().into()),
-        ("GH_HOST".into(), "github.com".into()),
-        ("GH_CONFIG_DIR".into(), config.into_os_string()),
-    ];
-    for (name, value) in [
-        ("GH_PROMPT_DISABLED", "1"),
-        ("GH_NO_UPDATE_NOTIFIER", "1"),
-        ("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1"),
-        ("GH_SPINNER_DISABLED", "1"),
-        ("GH_TELEMETRY", "false"),
-        ("DO_NOT_TRACK", "1"),
-        ("GH_PAGER", "cat"),
-        ("NO_COLOR", "1"),
-    ] {
-        environment.push((name.into(), value.into()));
-    }
-    Ok(GhTokenRun {
-        host: host.name().to_owned(),
-        host_id: host.id(),
-        token,
-        environment,
-    })
-}
-
-/// The `github` host the workspace binds this profile to, which must be the
-/// one the request names, by name and by the identifier read at admission.
-fn bound_host<'a>(request: &GhTokenRequest<'a>) -> Result<&'a ReviewHostStatus, RunError> {
-    request
-        .host_id
-        .and_then(|host_id| {
-            bound_github_host(
-                request.control,
-                request.workspace_id,
-                request.profile.id(),
-                request.host,
-                host_id,
-            )
-        })
-        .ok_or(RunError::Refused(NOT_BOUND))
-}
-
-/// The `github` host the workspace binds this profile to, when it has both
-/// this name and this identifier. A host removed and added again under the
-/// same name has another identifier, so it does not match.
-pub(crate) fn bound_github_host<'a>(
-    control: &'a ControlStore,
-    workspace_id: WorkspaceId,
-    profile_id: uuid::Uuid,
-    name: &str,
-    host_id: uuid::Uuid,
-) -> Option<&'a ReviewHostStatus> {
-    control
-        .gh_token_host(workspace_id, profile_id)
-        .filter(|host| {
-            host.name() == name && host.id() == host_id && host.kind() == ReviewHostKind::GitHub
-        })
-}
-
-/// The folder that holds the resolved `gh`, used as its configuration folder.
-///
-/// It must lie in a read-only profile root and outside the workspace and
-/// every granted folder the run may write, so the run cannot put a
-/// configuration file there, and it must hold none now.
-fn config_folder(request: &GhTokenRequest<'_>) -> Result<PathBuf, RunError> {
-    let resolved =
-        fs::canonicalize(request.program).map_err(|_| RunError::Program(OUTSIDE_ROOTS))?;
-    let parent = resolved.parent().ok_or(RunError::Program(OUTSIDE_ROOTS))?;
-    let directory = DirectoryRecord::capture(parent)?;
-    let mut in_root = false;
-    for root in request.profile.read_only_roots() {
-        in_root = in_root || root.contains(&directory)?;
-    }
-    let mut writable = request.workspace.contains(&directory)?;
-    for folder in request.control.granted_folders(request.workspace_id) {
-        if folder.access().write {
-            writable = writable || folder.directory().contains(&directory)?;
-        }
-    }
-    if !in_root || writable {
-        return Err(RunError::Program(OUTSIDE_ROOTS));
-    }
-    #[cfg(windows)]
-    container_cannot_change(request.workspace_id, &resolved)?;
-    let folder = native_form(directory.live_path()?)?;
-    if CONFIG_FILES
-        .iter()
-        .any(|name| fs::symlink_metadata(folder.join(name)).is_ok())
-    {
-        return Err(RunError::Refused(HOLDS_CONFIG));
-    }
-    Ok(folder)
-}
-
-/// Refuse the run unless the workspace's container can change neither the
-/// resolved `gh` nor any folder above it. A folder that the container may
-/// write through an inherited entry, such as one beneath its own profile
-/// folder, or that lets it add, delete, or rename an entry, could otherwise
-/// hold a configuration file or another `gh` at the next run. A folder whose
-/// entries cannot be read refuses the run too.
-#[cfg(windows)]
-fn container_cannot_change(workspace_id: WorkspaceId, resolved: &Path) -> Result<(), RunError> {
-    let name = crate::control::container_name(workspace_id)?;
-    for path in resolved.ancestors() {
-        if omgcode_platform::container::may_change(path, &name)
-            .map_err(|_| RunError::Program(CONTAINER_MAY_CHANGE))?
-        {
-            return Err(RunError::Program(CONTAINER_MAY_CHANGE));
-        }
-    }
-    Ok(())
-}
-
-/// Whether the runner must leave a profile variable out of a bound run, so
-/// the profile cannot redirect the token, its host, or its configuration.
+/// Whether the runner must leave a profile variable out of a credentialed
+/// `gh` run, so the profile cannot redirect the token, its host, or its
+/// configuration.
 /// Names are compared without regard to case, as Windows compares them.
 pub(super) fn replaced_variable(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();

@@ -118,6 +118,7 @@ mod settings_folders;
 mod settings_github;
 mod settings_review_hosts;
 mod settings_skills;
+mod settings_source_control;
 mod settings_web_hosts;
 mod state;
 mod terminal;
@@ -153,11 +154,14 @@ pub use self::settings_discovery::{
 };
 pub use self::settings_execution::{
     ContainerAccessChoice, ContainerGrantRequest, ContainerRevokeRequest, EnvironmentEntry,
-    GhTokenBindRequest, GhTokenUnbindRequest, GitWorkerGrantRequest, PackageProfileAddRequest,
-    ProfileAssignmentRequest, ProfileRemoveRequest, ToolchainProfileAddRequest,
+    GitWorkerGrantRequest, PackageProfileAddRequest, ProfileAssignmentRequest,
+    ProfileRemoveRequest, ToolchainProfileAddRequest,
 };
 pub use self::settings_folders::{FolderAddRequest, FolderRemoveRequest, FolderSetRequest};
 pub use self::settings_skills::{SkillChoice, SkillRemoveRequest, SkillStateRequest};
+pub use self::settings_source_control::{
+    SourceControlLogInAgainRequest, SourceControlLogInRequest, SourceControlSelectRequest,
+};
 pub use self::settings_web_hosts::WebHostChangeRequest;
 use self::state::IndexState;
 use self::terminal::TerminalHub;
@@ -185,22 +189,21 @@ pub use self::wire::{
     ConnectionOrigin, ConnectionRemoveRequest, ConnectionSelectRequest, ConnectionSourceView,
     ConnectionStatus, ConnectionStatusRequest, ConnectionView, ContainerGrantView,
     ContextBreakdown, ContextMeterDto, ContextPartDto, ContextPartId, Decision, EntryKind,
-    GhTokenBindingView, GitHubSignInCode, GitHubSignInRequest, GitHubSignInView,
-    GitIdentityRequest, GitIdentityView, GitIndexState, GitPathView, GitStatusState, GitStatusView,
-    GitWorkerState, GitWorkerView, GitWorktreeState, GrantedFolderView, MessageRoleDto,
-    ModelChoice, NewConnectionKind, PackageProfileView, PermissionFlags, PermissionsChangeRequest,
-    PreferencesSource, ProviderProfileView, ReviewHostAddRequest, ReviewHostRemoveRequest,
-    ReviewHostTokenRequest, ReviewHostView, ReviewInfoView, ReviewMark, ReviewOperation,
-    ReviewOperationError, ReviewOperationRequest, ReviewOperationState, ReviewProgressView,
-    ReviewRemoveResult, ReviewSkillList, ReviewSkillView, ReviewStartRequest, SearchHit,
-    SearchRequest, SearchResult, SearchRoleDto, SessionContext, SessionCreateRequest,
-    SessionEffortSelectRequest, SessionModelSelectRequest, SessionRequest, SessionSetup,
-    SessionSetupChoice, SessionSetupProvider, SessionSkills, SessionStatus, SessionSummary,
-    SessionTree, SettingsOverview, SettingsRevisionRequest, SettingsScope, SkillOverrideView,
-    SkillSettingView, SnippetPart, ToolOutcomeDto, ToolchainProfileView, ToolsMode,
-    TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest, TreeSort, TreeView,
-    WorkspaceChoice, WorkspaceGroup, WorkspaceInstructionsRequest, WorkspaceList,
-    WorkspaceRevisionRequest, WorkspaceSettingsView,
+    GitHubSignInCode, GitHubSignInRequest, GitHubSignInView, GitIdentityRequest, GitIdentityView,
+    GitIndexState, GitPathView, GitStatusState, GitStatusView, GitWorkerState, GitWorkerView,
+    GitWorktreeState, GrantedFolderView, MessageRoleDto, ModelChoice, NewConnectionKind,
+    PackageProfileView, PermissionFlags, PermissionsChangeRequest, PreferencesSource,
+    ProviderProfileView, ReviewHostAddRequest, ReviewHostRemoveRequest, ReviewHostTokenRequest,
+    ReviewHostView, ReviewInfoView, ReviewMark, ReviewOperation, ReviewOperationError,
+    ReviewOperationRequest, ReviewOperationState, ReviewProgressView, ReviewRemoveResult,
+    ReviewSkillList, ReviewSkillView, ReviewStartRequest, SearchHit, SearchRequest, SearchResult,
+    SearchRoleDto, SessionContext, SessionCreateRequest, SessionEffortSelectRequest,
+    SessionModelSelectRequest, SessionRequest, SessionSetup, SessionSetupChoice,
+    SessionSetupProvider, SessionSkills, SessionStatus, SessionSummary, SessionTree,
+    SettingsOverview, SettingsRevisionRequest, SettingsScope, SkillOverrideView, SkillSettingView,
+    SnippetPart, ToolOutcomeDto, ToolchainProfileView, ToolsMode, TranscriptEntry, TranscriptPage,
+    TranscriptRequest, TreeRequest, TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup,
+    WorkspaceInstructionsRequest, WorkspaceList, WorkspaceRevisionRequest, WorkspaceSettingsView,
 };
 pub use self::workspace_entries::WorkspaceEntriesRequest;
 use crate::credential_source::resolve_connection_and_kind;
@@ -411,6 +414,11 @@ struct Inner {
     github_flow: settings_github::GitHubFlowFactory,
     /// Opens GitHub's device page. Tests replace it.
     open_github: settings_github::GitHubPageOpener,
+    /// The cancel token of the running Git Credential Manager login, if any
+    /// (ADR-0149).
+    source_control_log_in: Mutex<Option<omgcode_core::turn::CancelToken>>,
+    /// Runs a Git Credential Manager login. Tests replace it.
+    log_in_source_control: settings_source_control::CredentialManagerLogIn,
     /// The operator's open terminals (ADR-0124). Closed by
     /// [`DesktopService::shutdown`]; each owns its threads.
     terminals: TerminalHub,
@@ -482,6 +490,8 @@ impl DesktopService {
                 github_sign_in_code: Mutex::new(None),
                 github_flow: settings_github::github_dot_com,
                 open_github: crate::open_verification_page,
+                source_control_log_in: Mutex::new(None),
+                log_in_source_control: settings_source_control::log_in_with_credential_manager,
                 terminals: TerminalHub::default(),
             }),
         })

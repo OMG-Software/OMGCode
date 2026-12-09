@@ -47,7 +47,7 @@ that says why the compaction trigger is below the saved threshold when the
 context size is the cause
 ([ADR-0087](docs/adr/0087-show-a-per-part-context-estimate-for-the-open-session.md),
 [ADR-0121](docs/adr/0121-show-recorded-session-token-usage.md),
-[ADR-0123](docs/adr/0123-explain-a-compaction-trigger-that-the-context-size-holds-down.md)).
+ADR-0123).
 A reply is labelled with the model from its turn's request manifest and can be
 copied as Markdown, as plain text, or as a PNG repainted on a canvas, through
 the clipboard only
@@ -121,12 +121,13 @@ storage, and the workspace itself are refused. On Windows an edit or delete in
 a folder whose permissions name an untrusted principal is refused. No real
 model addressed a granted folder, and no native dialog was observed
 ([ADR-0118](docs/adr/0118-grant-a-workspace-access-to-folders-outside-it.md)).
-No other model network tool and no MCP tool exists. The operator can record
-review hosts, each with one token in protected OS storage, through the trusted
-CLI `review-host` commands or the `settings` window (ADR-0143). A `github` host
-can instead **Sign in with GitHub**: the operator's OAuth app's device flow, the
-`repo` scope, and expiring tokens refreshed before reviews and turns; no real
-sign-in ran (ADR-0148). **New Review**
+No other model network tool and no MCP tool exists. The `settings` window's
+**Source control** page and the CLI `review-host` commands record accounts, a
+token in protected OS storage or a Git Credential Manager login each, and a
+workspace selects its own: the model's `git push`, `fetch`, `pull`, `clone`,
+and `ls-remote`, and `gh` for GitHub, then get the token under binary
+(administrator-protected; signed on Windows), argument, and repository
+configuration checks. No real login or push ran (ADR-0143, ADR-0149). **New Review**
 has core, never the model, fetch one PR from a GitHub, GitLab, Azure DevOps, or
 Bitbucket host into an isolated review folder and opens a review session: read and list tools,
 file writes under `scratch/` only, `review_fetch_file`, and
@@ -195,7 +196,7 @@ a real key. An `openai`
 profile with authentication `subscription` signs in with ChatGPT through
 OpenAI's documented browser flow from the trusted CLI or the `settings` window, which shows the sign-in
 address with a **Copy address** button
-([ADR-0127](docs/adr/0127-show-the-chatgpt-sign-in-address-so-it-can-be-pasted-into-a-browser.md)),
+(ADR-0127),
 keeps rotating tokens
 in protected OS storage under a per-session lock, and chats through the
 Responses API
@@ -319,7 +320,7 @@ after the global ones as untrusted user-level text; the composer keeps
 auto-compact, a 128K to 1M token compaction slider, and the send key
 ([ADR-0080](docs/adr/0080-move-chat-budgets-to-settings-and-add-workspace-instructions.md)).
 The context size is at most 2,000,000 tokens
-([ADR-0126](docs/adr/0126-cap-the-context-size-at-2-million-tokens.md)). The operator chooses
+(ADR-0126). The operator chooses
 the provider, model, and effort in the new-session dialog or the right-hand
 panel's model box. An explicit provider choice needs native confirmation.
 Each turn re-checks the session's recorded endpoint (ADR-0071,
@@ -363,8 +364,8 @@ itself grants nothing
 [ADR-0122](docs/adr/0122-add-git-to-the-generated-toolchain-profiles.md)). The Git
 profile has not passed a confined acceptance run.
 Other credentials, apart from ChatGPT sign-in and sign-out, still change, and packages are fetched and programs run,
-apart from a Claude Code turn's `claude` and the sign-in a Claude Code Add
-starts, only through the trusted CLI, and the operator's own terminal in the desktop. The
+apart from a Claude Code turn's `claude`, the sign-in a Claude Code Add
+starts, and a source control login, only through the trusted CLI, and the operator's own terminal in the desktop. The
 desktop shell has no diff view, installer, or recovery interface. Its terminal has run only
 through Rust tests against a real shell on Windows and Linux and in the browser mock, not in
 the running desktop application. CI publishes unsigned archives of the newest tested merge to

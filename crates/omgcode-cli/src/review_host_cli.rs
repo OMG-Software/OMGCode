@@ -8,11 +8,19 @@
 //! backend, never a token. The commands only record configuration: no command
 //! contacts a host, and no host is claimed to work, except `sign-in-github`,
 //! which runs GitHub's device flow against github.com and api.github.com
-//! (ADR-0148) and prints the user code, never a token.
+//! (ADR-0148) and prints the user code, never a token, and `log-in`, which
+//! lets Git Credential Manager log the account in (ADR-0149) and records
+//! only its username.
+//!
+//! A review host is also a source control account: a workspace that selects
+//! it (`workspace account-select`) gives its model's remote `git` commands,
+//! and `gh` for a `github` account, the account's token.
 #![forbid(unsafe_code)]
 
 use clap::Subcommand;
-use omgcode_core::control::{CredentialStore, NewReviewHost, ReviewHostCredentialError};
+use omgcode_core::control::{
+    ControlError, CredentialStore, NewReviewHost, ReviewHostCredentialError,
+};
 use omgcode_core::review_host::ReviewHostKind;
 use serde_json::json;
 use std::path::Path;
@@ -39,6 +47,10 @@ pub(crate) enum ReviewHostCommand {
         /// The organization of an `azure_devops` host.
         #[arg(long)]
         organization: Option<String>,
+        /// The username Git sends with the token over HTTPS (ADR-0149).
+        /// Omitted, the kind's usual one is used.
+        #[arg(long)]
+        username: Option<String>,
         /// The settings revision the change expects.
         #[arg(long)]
         revision: u64,
@@ -48,6 +60,35 @@ pub(crate) enum ReviewHostCommand {
     /// recorded. The endpoint is never edited.
     SetToken {
         name: String,
+        /// The username Git sends with the token over HTTPS (ADR-0149).
+        #[arg(long)]
+        username: Option<String>,
+        /// The settings revision the change expects.
+        #[arg(long)]
+        revision: u64,
+    },
+    /// Log an account in through Git Credential Manager (ADR-0149), which
+    /// opens its own sign-in window, usually the browser, and keeps the
+    /// credential in this computer's credential store, shared with your own
+    /// Git. OMGCode records only the username and reads the token from GCM
+    /// just before each use. A name no account has adds one of `--kind`; a
+    /// recorded account logs in again, and GCM first forgets its saved
+    /// credential for the account's username. Ctrl-C cancels.
+    LogIn {
+        name: String,
+        /// The kind of a new account; omitted for a recorded one.
+        #[arg(long)]
+        kind: Option<String>,
+        /// The base URL of a self-hosted kind.
+        #[arg(long)]
+        base_url: Option<String>,
+        /// The organization of an `azure_devops` account.
+        #[arg(long)]
+        organization: Option<String>,
+        /// The username to log in as, to add a second account of a host GCM
+        /// already holds a login for.
+        #[arg(long)]
+        username: Option<String>,
         /// The settings revision the change expects.
         #[arg(long)]
         revision: u64,
@@ -87,16 +128,46 @@ pub(crate) fn run(command: ReviewHostCommand, data_root: &Path) -> Result<(), Cl
             kind,
             base_url,
             organization,
+            username,
             revision,
         } => add(
             data_root,
-            &name,
-            &kind,
-            base_url.as_deref(),
-            organization.as_deref(),
+            &NewReviewHost {
+                name: &name,
+                kind: parse_kind(&kind)?,
+                base_url: base_url.as_deref(),
+                organization: organization.as_deref(),
+            },
+            username.as_deref(),
             revision,
         ),
-        ReviewHostCommand::SetToken { name, revision } => set_token(data_root, &name, revision),
+        ReviewHostCommand::SetToken {
+            name,
+            username,
+            revision,
+        } => set_token(data_root, &name, username.as_deref(), revision),
+        ReviewHostCommand::LogIn {
+            name,
+            kind,
+            base_url,
+            organization,
+            username,
+            revision,
+        } => {
+            let kind = kind.as_deref().map(parse_kind).transpose()?;
+            log_in(
+                data_root,
+                &name,
+                kind.map(|kind| NewReviewHost {
+                    name: &name,
+                    kind,
+                    base_url: base_url.as_deref(),
+                    organization: organization.as_deref(),
+                }),
+                username.as_deref(),
+                revision,
+            )
+        }
         ReviewHostCommand::SignInGithub {
             name,
             client_id,
@@ -107,15 +178,8 @@ pub(crate) fn run(command: ReviewHostCommand, data_root: &Path) -> Result<(), Cl
     }
 }
 
-fn add(
-    data_root: &Path,
-    name: &str,
-    kind: &str,
-    base_url: Option<&str>,
-    organization: Option<&str>,
-    revision: u64,
-) -> Result<(), CliError> {
-    let kind = ReviewHostKind::parse(kind).ok_or_else(|| {
+fn parse_kind(kind: &str) -> Result<ReviewHostKind, CliError> {
+    ReviewHostKind::parse(kind).ok_or_else(|| {
         CliError::new(
             "configuration",
             format!(
@@ -123,44 +187,139 @@ fn add(
                 ReviewHostKind::ALL.map(ReviewHostKind::as_str).join(", ")
             ),
         )
-    })?;
-    let host = NewReviewHost {
-        name,
-        kind,
-        base_url,
-        organization,
-    };
+    })
+}
+
+fn add(
+    data_root: &Path,
+    host: &NewReviewHost<'_>,
+    username: Option<&str>,
+    revision: u64,
+) -> Result<(), CliError> {
     // Read the token before the control store is opened, so its lock is never
     // held while standard input is awaited. A host that cannot be recorded is
     // refused before the token is stored.
     let token = read_secret()?;
     let mut store = open(data_root)?;
-    store.plan_review_host(&host).map_err(control_error)?;
+    store.plan_review_host(host).map_err(control_error)?;
     let credentials = CredentialStore::open(data_root).map_err(credential_error)?;
     let added = store
-        .add_review_host(&credentials, &host, &token, revision)
+        .add_token_account(&credentials, host, &token, username, revision)
         .map_err(review_host_error)?;
     drop(token);
     print_json(&json!({
-        "review_host": store.review_host(name),
+        "review_host": store.review_host(host.name),
         "revision": store.revision(),
         "host_id": added.host_id,
     }))
 }
 
-fn set_token(data_root: &Path, name: &str, revision: u64) -> Result<(), CliError> {
+/// Log an account in through Git Credential Manager (ADR-0149). The
+/// settings store is not held while GCM's window is open.
+fn log_in(
+    data_root: &Path,
+    name: &str,
+    new: Option<NewReviewHost<'_>>,
+    username: Option<&str>,
+    revision: u64,
+) -> Result<(), CliError> {
+    use omgcode_core::source_control::credential_manager::CredentialManager;
+
+    let (endpoint, recorded) = {
+        let store = open(data_root)?;
+        // A stale revision is refused before anyone signs in.
+        if store.revision() != revision {
+            return Err(control_error(ControlError::Conflict {
+                expected: revision,
+                actual: store.revision(),
+            }));
+        }
+        match &new {
+            Some(host) => (store.plan_review_host(host).map_err(control_error)?, None),
+            None => {
+                let status = store.review_host(name).ok_or_else(|| {
+                    CliError::new(
+                        "control",
+                        "No account has this name; give --kind to add one",
+                    )
+                })?;
+                let login = status
+                    .credential_manager()
+                    .map(|login| login.username().to_owned());
+                (status.endpoint().clone(), Some(login))
+            }
+        }
+    };
+    let (username, again) = match &recorded {
+        Some(Some(recorded)) => (Some(recorded.as_str()), true),
+        _ => (username, false),
+    };
+    let cancel = omgcode_core::turn::CancelToken::new();
+    let interrupts = crate::cancel_on_interrupt(&cancel)?;
+    eprintln!("Git Credential Manager opens its sign-in window. Ctrl-C cancels.");
+    let result = CredentialManager::locate()
+        .and_then(|manager| manager.log_in(&endpoint, username, again, &cancel));
+    crate::stop_interrupts(interrupts);
+    let login = result.map_err(|error| CliError::new(error.code(), error.to_string()))?;
+    let found = login.username().to_owned();
+    let mut store = open(data_root)?;
+    let mut output = match new {
+        Some(host) => {
+            let host_id = store
+                .add_credential_manager_account(&host, login, revision)
+                .map_err(|error| login_kept(control_error(error), ADDED_LOGIN_KEPT))?;
+            json!({ "host_id": host_id })
+        }
+        None => {
+            let credentials = CredentialStore::open(data_root).map_err(credential_error)?;
+            let logged_in = store
+                .log_in_account(&credentials, name, login, revision)
+                .map_err(|error| login_kept(review_host_error(error), LOGIN_KEPT))?;
+            let mut output = json!({
+                "host_id": logged_in.host_id,
+                "replaced_credential_id": logged_in.replaced.as_ref().map(|id| id.as_str()),
+            });
+            add_orphan_warning(&mut output, logged_in.orphan.as_ref());
+            add_slot_orphan_warning(&mut output, logged_in.slot_orphan.as_ref());
+            output
+        }
+    };
+    output["review_host"] = json!(store.review_host(name));
+    output["username"] = json!(found);
+    output["revision"] = json!(store.revision());
+    print_json(&output)
+}
+
+/// The note on a refusal that came after GCM finished a login.
+const LOGIN_KEPT: &str = "Git Credential Manager kept the new login in this computer's credential store, where your own Git also finds it.";
+/// The same note when the login was for a new account.
+const ADDED_LOGIN_KEPT: &str = "Git Credential Manager kept the new login in this computer's credential store, where your own Git also finds it. Adding the account again uses that login without a new sign-in.";
+
+/// A refusal that came after GCM finished a login says that GCM kept it.
+fn login_kept(mut error: CliError, note: &str) -> CliError {
+    error.message.push(' ');
+    error.message.push_str(note);
+    error
+}
+
+fn set_token(
+    data_root: &Path,
+    name: &str,
+    username: Option<&str>,
+    revision: u64,
+) -> Result<(), CliError> {
     let token = read_secret()?;
     let mut store = open_existing(data_root)?
         .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
     let credentials = CredentialStore::open(data_root).map_err(credential_error)?;
     let set = store
-        .set_review_host_token(&credentials, name, &token, revision)
+        .set_account_token(&credentials, name, &token, username, revision)
         .map_err(review_host_error)?;
     drop(token);
     let mut output = json!({
         "review_host": store.review_host(name),
         "revision": store.revision(),
-        "replaced_credential_id": set.replaced.as_str(),
+        "replaced_credential_id": set.replaced.as_ref().map(|id| id.as_str()),
     });
     add_orphan_warning(&mut output, set.orphan.as_ref());
     add_slot_orphan_warning(&mut output, set.slot_orphan.as_ref());
@@ -303,7 +462,7 @@ fn remove(data_root: &Path, name: &str, revision: u64) -> Result<(), CliError> {
         "removed_review_host": {
             "name": removal.name,
             "host_id": removal.host_id,
-            "credential_id": removal.removed.as_str(),
+            "credential_id": removal.removed.as_ref().map(|id| id.as_str()),
             "closed_reviews": removal.closed_reviews,
         },
     });

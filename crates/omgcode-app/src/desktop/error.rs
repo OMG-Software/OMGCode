@@ -402,6 +402,13 @@ impl DesktopError {
     /// A GitHub sign-in that GitHub, the operator, or the browser ended
     /// (ADR-0148). A cancel keeps the shared `cancelled` code; every other
     /// failure is a `credential` error naming the sign-in's stable code.
+    /// A Git Credential Manager login or read that did not finish
+    /// (ADR-0149). `code` is the error's stable code; the message is the
+    /// error's own text, which holds no token.
+    pub(crate) fn credential_manager(code: &str, message: &str) -> Self {
+        Self::new("credential", format!("{code}: {message}"))
+    }
+
     pub(crate) fn from_github_sign_in(error: GitHubSignInError) -> Self {
         match error {
             GitHubSignInError::Cancelled => Self::cancelled(),
@@ -425,6 +432,13 @@ impl DesktopError {
 
     /// Add that GitHub issued a token the sign-in did not record, and where
     /// the operator ends it (ADR-0148). The code is kept.
+    /// The same error with `note` appended to its message.
+    pub(crate) fn with_note(mut self, note: &str) -> Self {
+        self.message.push(' ');
+        self.message.push_str(note);
+        self
+    }
+
     pub(crate) fn with_unrecorded_github_token(mut self, revoke_page: &str) -> Self {
         self.message = format!(
             "{} GitHub issued a token that was not recorded; end the app's access at {revoke_page}.",

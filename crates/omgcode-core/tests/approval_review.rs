@@ -1764,16 +1764,18 @@ fn a_network_approval_needs_no_writers_stopped_acknowledgement() {
     assert_eq!(fixture.state(approval.id), ApprovalState::Approved);
 }
 
-/// A `github` review host recorded with a token, and the workspace's `gh`
-/// profile bound to it (ADR-0147). The token's native item is deleted when
-/// this is dropped, also after a failed assertion.
+/// A `github` source control account recorded with a token, and selected by
+/// the workspace, which also runs a `gh` profile (ADR-0149). The token's
+/// native item is deleted when this is dropped, also after a failed
+/// assertion.
 struct BoundGh {
     data: PathBuf,
 }
 
 impl BoundGh {
-    /// Record a `gh` profile, a `github` host named `work`, and the binding,
-    /// with the workspace's `task_network` preference set to `task_network`.
+    /// Record a `gh` profile, a `github` account named `work`, and its
+    /// selection, with the workspace's `task_network` preference set to
+    /// `task_network`.
     fn new(fixture: &Fixture, task_network: Access) -> Self {
         let tools = fixture.data.with_file_name("gh-tools");
         fs::create_dir_all(&tools).expect("create the gh root");
@@ -1828,20 +1830,20 @@ impl BoundGh {
                 control.revision(),
             )
             .expect("record the review host");
-        control
-            .bind_gh_token(fixture.workspace_id, "gh", "work", control.revision())
-            .expect("bind the gh profile");
+        let _selected = control
+            .select_source_control_account(fixture.workspace_id, "work", control.revision())
+            .expect("select the account");
         guard
     }
 
-    /// End the binding, which changes the settings revision.
+    /// End the selection, which changes the settings revision.
     fn unbind(&self, workspace_id: WorkspaceId) {
         let mut control = ControlStore::open_existing(&self.data)
             .expect("open control")
             .expect("control store");
         control
-            .unbind_gh_token(workspace_id, "gh", control.revision())
-            .expect("unbind");
+            .deselect_source_control_account(workspace_id, "work", control.revision())
+            .expect("deselect");
     }
 }
 
@@ -1861,9 +1863,9 @@ impl Drop for BoundGh {
     }
 }
 
-/// A command whose program is the bound profile's `gh` is reviewed with
-/// network on and the host whose token it gets; an unbound `gh` keeps the
-/// offline fields. Ending the binding makes the approval stale.
+/// A `gh` command in a workspace that selects a `github` account is reviewed
+/// with network on and the account whose token it gets. Ending the
+/// selection makes the approval stale.
 #[test]
 fn a_bound_gh_command_reviews_its_network_and_token_host() {
     let mut fixture = Fixture::new();
@@ -1885,7 +1887,7 @@ fn a_bound_gh_command_reviews_its_network_and_token_host() {
             "Arguments",
             "Working directory",
             "Network",
-            "GitHub token",
+            "Source control accounts",
             "Host services",
             "Time limit",
             "Output limit",
@@ -1893,8 +1895,8 @@ fn a_bound_gh_command_reviews_its_network_and_token_host() {
     );
     assert_eq!(field(&request, "Network").value, "on");
     assert_eq!(
-        field(&request, "GitHub token").value,
-        "review host work, sent by gh to github.com"
+        field(&request, "Source control accounts").value,
+        "work, sent by gh to github.com only"
     );
     // The token itself is in no field.
     assert!(
@@ -1911,8 +1913,8 @@ fn a_bound_gh_command_reviews_its_network_and_token_host() {
     ));
 }
 
-/// With `task_network` off, or with arguments the `gh` rules refuse, a bound
-/// `gh` is answered before any approval is requested.
+/// With `task_network` off, or with arguments the `gh` rules refuse, a `gh`
+/// that would get an account is answered before any approval is requested.
 #[test]
 fn a_bound_gh_is_refused_before_an_approval() {
     let mut fixture = Fixture::new();
@@ -1928,7 +1930,7 @@ fn a_bound_gh_is_refused_before_an_approval() {
             .snapshot()
             .messages
             .iter()
-            .any(|message| message.text.contains("github_network_disabled"))
+            .any(|message| message.text.contains("source_control_network_disabled"))
     );
 
     let mut control = ControlStore::open_existing(&fixture.data)
@@ -1961,5 +1963,61 @@ fn a_bound_gh_is_refused_before_an_approval() {
             .messages
             .iter()
             .any(|message| message.text.contains("gh_arguments_refused"))
+    );
+}
+
+/// A `git` command that reaches a remote gets the workspace's accounts and
+/// network, and its review names them; a local `git` command gets neither,
+/// and `git` with an option before `push` is answered before any approval
+/// (ADR-0149).
+#[test]
+fn a_remote_git_command_reviews_its_accounts() {
+    let mut fixture = Fixture::new();
+    let _bound = BoundGh::new(&fixture, Access::Prompt);
+    fixture.turn(vec![command_call(
+        "git-1",
+        json!({"profile": "gh", "program": "git", "arguments": ["push", "origin", "main"]}),
+    )]);
+    let approval = fixture.pending(ApprovalOperation::Command);
+    let recorded = fixture.recorded();
+    let request = exact(fixture.review(&approval, &recorded));
+    assert_eq!(field(&request, "Network").value, "on");
+    assert_eq!(
+        field(&request, "Source control accounts").value,
+        "work, each sent by git only to its own host"
+    );
+
+    fixture.turn(vec![command_call(
+        "git-2",
+        json!({"profile": "gh", "program": "git", "arguments": ["status"]}),
+    )]);
+    let local = fixture
+        .approvals()
+        .into_iter()
+        .find(|status| status.id != approval.id && status.state == ApprovalState::Pending)
+        .expect("a second approval");
+    let recorded = fixture.recorded();
+    let request = exact(fixture.review(&local, &recorded));
+    assert_eq!(field(&request, "Network").value, "off");
+    assert!(
+        request
+            .fields
+            .iter()
+            .all(|field| field.label != "Source control accounts")
+    );
+
+    let before = fixture.approvals().len();
+    fixture.turn(vec![command_call(
+        "git-3",
+        json!({"profile": "gh", "program": "git", "arguments": ["-C", "sub", "push"]}),
+    )]);
+    assert_eq!(fixture.approvals().len(), before);
+    assert!(
+        fixture
+            .journal
+            .snapshot()
+            .messages
+            .iter()
+            .any(|message| message.text.contains("git_arguments_refused"))
     );
 }

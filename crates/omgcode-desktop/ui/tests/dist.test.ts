@@ -110,8 +110,8 @@ suite(
     });
 
     it("reads every settings-window command from the settings client", () => {
-      // 52 in `settings`, as `policy.rs` and the guide count them.
-      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(52);
+      // 55 in `settings`, as `policy.rs` and the guide count them.
+      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(55);
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_overview");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_import_review_skill");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_add_review_host");
@@ -122,8 +122,12 @@ suite(
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_add_discovered_profiles");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_assign_toolchain_profile");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_unassign_toolchain_profile");
-      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_bind_gh_token");
-      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_unbind_gh_token");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_select_source_control_account");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_deselect_source_control_account");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_log_in_source_control");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_log_in_source_control_again");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_cancel_source_control_log_in");
+      expect(SETTINGS_WINDOW_COMMANDS).not.toContain("settings_bind_gh_token");
       expect(SETTINGS_WINDOW_COMMANDS).not.toContain("settings_grant_discovered_roots");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_add_web_fetch_host");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_remove_web_fetch_host");

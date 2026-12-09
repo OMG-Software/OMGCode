@@ -353,7 +353,7 @@ fn an_address_no_recorded_host_matches_is_refused() {
         assert_eq!(error.code(), "review_address_unrecognised", "{address}");
         let text = error.to_string();
         assert!(text.contains("nothing was sent"), "{text}");
-        assert!(text.contains("Review hosts"), "{text}");
+        assert!(text.contains("Source control"), "{text}");
     }
     assert!(entries(&root(&fixture)).is_empty());
     assert!(fixture.host.targets().is_empty());
@@ -379,8 +379,11 @@ fn with_no_recorded_host_the_refusal_says_to_add_one() {
     .expect_err("refused");
     assert_eq!(error.code(), "review_address_unrecognised");
     let text = error.to_string();
-    assert!(text.starts_with("no review host is recorded"), "{text}");
-    assert!(text.contains("add the code host and a token"), "{text}");
+    assert!(
+        text.starts_with("no source control account is recorded"),
+        "{text}"
+    );
+    assert!(text.contains("add an account for the code host"), "{text}");
     assert!(fixture.host.targets().is_empty(), "nothing was sent");
 }
 

@@ -84,7 +84,7 @@ function workspace(overrides: Partial<WorkspaceSettingsView> = {}): WorkspaceSet
     git_worker: { state: "ready", folder_display: null },
     granted_folders: [],
     profiles: [],
-    gh_token_bindings: [],
+    source_control_accounts: [],
     write_tools: { ...ALL_TOOLS },
     package_cache_root: null,
     instructions: "",
@@ -347,7 +347,7 @@ describe("settings window", () => {
       "Toolchains",
       "Skills",
       "Sandbox grants",
-      "Review hosts",
+      "Source control",
       "Review skills",
     ]) {
       go(section);
@@ -384,8 +384,6 @@ describe("settings window", () => {
       "new-toolchain-environment",
       "new-package-name",
       "new-package-origins",
-      "Review host name for the GitHub sign-in",
-      "OAuth app client ID",
     ]);
     // Two dropdowns choose a provider. Every permission, tool limit, and the Set all control for
     // the tool limits is a Deny, Ask, Allow group, and the three labels are the same everywhere.
