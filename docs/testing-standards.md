@@ -624,12 +624,15 @@ permission to relabel: they give the target MCS categories that a new file in
 private storage lacks, then require the published file to keep that label and
 a relabel after capture to stop publication. Run them with `--ignored label`;
 they fail on a host without SELinux. Unit tests in
-`private_store/linux/selinux_label.rs` run everywhere: they check that only
-an empty name list or `security.selinux` alone is accepted, and they refuse a
-`user.*` attribute and a POSIX access ACL. The ACL fixture is on `/dev/shm`,
-because the CI ZFS dataset has POSIX ACLs off. Ubuntu CI has no SELinux, so it runs
-none of the label paths. They passed on Fedora 45 (enforcing, `unconfined_t`)
-on tmpfs and on ext4.
+`private_store/linux/selinux_label.rs` are not ignored and run in every Linux
+job: they check that only an empty name list or `security.selinux` alone is
+accepted, and they refuse a `user.*` attribute and a POSIX access ACL. The ACL
+fixture uses the temporary directory, or `/dev/shm` where that filesystem has
+POSIX ACLs off (the CI ZFS dataset); if neither accepts an ACL the test prints
+a skip, and the name-list test still covers the case. Ubuntu CI has no SELinux
+labels, so it does not exercise the labelled-file replacement paths; the
+helper unit tests still run there. The ignored tests passed on Fedora 45
+(enforcing, `unconfined_t`) on tmpfs and on ext4.
 
 Phase A3b runs the capture, storage, and apply tests natively on Windows NTFS.
 Exercise exact security descriptors, each refused metadata kind, sharing

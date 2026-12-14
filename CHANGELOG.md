@@ -27,8 +27,9 @@ Changes are recorded here before a release version is assigned.
     the checkpoint does not record the label.
   - Two new label tests are ignored and need an SELinux host. They passed on
     Fedora 45 on tmpfs and ext4, with the Linux platform and core suites.
-    Ubuntu CI runs none of the label paths, and no desktop turn on a real
-    model was rerun.
+    Ubuntu CI has no SELinux labels, so it runs only the label helper's unit
+    tests, not the labelled-file replacement paths. No desktop turn on a
+    real model was rerun.
 - Version 0.100.1: the desktop Terminal tab fills the right-hand panel's
   height and follows it when the window or the footer's divider is resized.
   Before, the tab asked for `height: 100%` of a pane whose height was its

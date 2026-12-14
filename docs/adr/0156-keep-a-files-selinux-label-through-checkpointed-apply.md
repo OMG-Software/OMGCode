@@ -103,7 +103,8 @@ narrow which confined processes can use it.
   and run with `--ignored`. They passed on Fedora 45 (enforcing,
   `unconfined_t`) on tmpfs and on ext4. On that host the existing Linux
   replacement tests now exercise labelled files too, and they pass. Ubuntu
-  CI does not run the label paths. No desktop turn on a real model was
+  CI has no SELinux labels, so it does not exercise the labelled-file
+  replacement paths; the helper's unit tests still run there. No desktop turn on a real model was
   rerun after the change.
 - ADR-0069's SELinux limit is lifted. ADR-0022 and ADR-0069 are amended.
 

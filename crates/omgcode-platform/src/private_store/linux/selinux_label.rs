@@ -137,6 +137,7 @@ mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn only_an_empty_list_or_the_label_alone_is_accepted() {
@@ -165,19 +166,9 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::Unsupported);
     }
 
-    #[test]
-    fn an_access_acl_is_refused_beside_any_label() {
-        // On tmpfs, not the temporary directory: the CI filesystem job's ZFS
-        // dataset has POSIX ACLs off, and Linux tmpfs supports them.
-        let directory = tempfile::Builder::new()
-            .prefix("omgcode-acl-")
-            .tempdir_in("/dev/shm")
-            .expect("disposable tmpfs directory");
-        let path = directory.path().join("file");
-        fs::write(&path, b"bytes").expect("file");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("mode");
-        // A POSIX access ACL with one named-user entry for UID 0 (version 2,
-        // little-endian tag, permission, and ID fields).
+    /// A POSIX access ACL with one named-user entry for UID 0 (version 2,
+    /// then little-endian tag, permission, and ID fields per entry).
+    fn named_user_acl() -> Vec<u8> {
         let mut acl = Vec::from(2_u32.to_le_bytes());
         for (tag, permission, id) in [
             (0x01_u16, 6_u16, u32::MAX),
@@ -190,8 +181,39 @@ mod tests {
             acl.extend_from_slice(&permission.to_le_bytes());
             acl.extend_from_slice(&id.to_le_bytes());
         }
-        rustix::fs::setxattr(&path, "system.posix_acl_access", &acl, XattrFlags::empty())
-            .expect("tmpfs supports POSIX access ACLs");
+        acl
+    }
+
+    /// A file carrying `acl` in a fresh directory under `parent`, or `None`
+    /// when that filesystem has no POSIX ACLs (a ZFS dataset with
+    /// `acltype=off`) or the directory cannot be created there.
+    fn acl_fixture(parent: &Path, acl: &[u8]) -> Option<(tempfile::TempDir, PathBuf)> {
+        let directory = tempfile::Builder::new()
+            .prefix("omgcode-acl-")
+            .tempdir_in(parent)
+            .ok()?;
+        let path = directory.path().join("file");
+        fs::write(&path, b"bytes").expect("file");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("mode");
+        match rustix::fs::setxattr(&path, "system.posix_acl_access", acl, XattrFlags::empty()) {
+            Ok(()) => Some((directory, path)),
+            Err(Errno::OPNOTSUPP) => None,
+            Err(error) => panic!("access ACL fixture on {}: {error}", parent.display()),
+        }
+    }
+
+    #[test]
+    fn an_access_acl_is_refused_beside_any_label() {
+        let acl = named_user_acl();
+        // The temporary directory first. The CI ZFS cell's dataset has POSIX
+        // ACLs off, so try tmpfs there instead.
+        let fixture = acl_fixture(&std::env::temp_dir(), &acl)
+            .or_else(|| acl_fixture(Path::new("/dev/shm"), &acl));
+        let Some((_directory, path)) = fixture else {
+            // The name-list classification test still covers this case.
+            eprintln!("skipped: neither the temporary directory nor /dev/shm accepts an ACL");
+            return;
+        };
         let error = supported_label(&File::open(&path).expect("open")).expect_err("refused");
         assert_eq!(error.kind(), io::ErrorKind::Unsupported);
     }
