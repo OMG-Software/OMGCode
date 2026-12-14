@@ -181,9 +181,17 @@ describe("the file menu in the Files tab", () => {
     await filesTab({
       workspace_file_view: () => text('<img src=x onerror="alert(1)">\n\tindented'),
     });
-    rightClick(fileRow("main.rs"));
+    const row = fileRow("main.rs");
+    rightClick(row);
+    const showModal = vi.fn();
+    viewer.element.showModal = function (this: HTMLDialogElement) {
+      // The focus the modal will return to on closing.
+      showModal(document.activeElement);
+      this.setAttribute("open", "");
+    };
     item("View").click();
     expect(menu()).toBeNull();
+    expect(showModal).toHaveBeenCalledWith(row);
     expect(viewer.element.hasAttribute("open")).toBe(true);
     await settle();
     expect(ipc.callsTo("workspace_file_view")).toEqual([

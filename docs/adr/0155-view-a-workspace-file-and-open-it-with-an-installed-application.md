@@ -98,7 +98,10 @@ The operator chose three things:
      the webview learns that path. It is only looked up again, never run as
      given. Each shell call runs on its own
      single-threaded COM apartment with a 10-second wait, and only one call
-     runs at a time.
+     runs at a time. A busy shell or a call that is still running after the
+     wait is an error, never an empty list or a launch reported as done: the
+     launch's outcome is then unknown, and the operator is told it may still
+     open.
 5. **Opening is confirmed, rechecked, and started without a shell.**
    - Rust resolves the file and the chosen handler before showing anything. An
      identifier that is not offered for that file now is refused before any
@@ -107,12 +110,16 @@ The operator chose three things:
      and the host path. It says that the application runs as the operator,
      outside the sandbox, with their access to files and network, and that a
      model may have written the file.
-   - After the operator confirms, Rust resolves both again. If the file is no
-     longer an ordinary workspace file at the same path, or the handler's
-     program changed, nothing starts.
+   - After the operator confirms, Rust resolves both again. If the file no
+     longer passes the workspace-file checks or resolves to another path, or
+     the handler is not equal to the one confirmed (its name, program, and,
+     on Linux, arguments, icon, entry file, and working folder), nothing
+     starts.
    - On Linux the entry's `Exec` line is split by the specification's quoting
-     rules. The file's absolute path replaces the field code as one argument,
-     or is appended when there is none. The program runs directly, never
+     rules. The file's absolute path replaces `%f` or `%F` as one argument,
+     and its percent-encoded `file:` URI replaces `%u` or `%U`; the path is
+     appended when there is no file code. An empty argument in the entry
+     stays an empty argument. The program runs directly, never
      through a shell:
      - in a new process group;
      - in the entry's `Path` folder, or else the workspace folder;
@@ -124,8 +131,9 @@ The operator chose three things:
 
    OMGCode does not supervise, confine, or end the program afterwards.
 6. **Review folders are not opened elsewhere.** A review folder holds another
-   account's pull request files (ADR-0144). The handler list for one is empty
-   with a note, and an open request is refused.
+   account's pull request files (ADR-0144). The handler list for one of its
+   files, once the broker finds the file, is empty with a note, and an open
+   request is refused.
 7. **Windows adds the `windows` crate to the platform layer.** It is pinned at
    `=0.62.2` with the `Win32_System_Com` and `Win32_UI_Shell` features. The
    crate was already in the lock file through other dependencies, so no new
@@ -168,13 +176,23 @@ The operator chose three things:
   with the file's host path. On Linux it starts in the desktop's
   `omgcode-supervisor` cgroup leaf (ADR-0153) and stays there.
 - Neither the confirmation nor the recheck can stop the file from changing
-  between the recheck and the moment the application reads it. The recheck
-  stops a file swapped for a link or a handler replaced while the dialog was
-  open.
+  between the recheck and the moment the application reads it: the
+  application opens the file by path, and a path is not a handle. A process
+  that can write the workspace, a model command included, could replace the
+  file with a link in that window, and the application would follow it. The
+  application runs as the operator, who could open the link's target
+  themselves, so this confers no access the operator lacks, but it can show
+  them a file other than the one they chose. Launching a private copy would
+  stop the swap but would make an editor save to the copy, not the
+  workspace, so it was not done. The recheck stops a file swapped for a link,
+  a file swapped for another file at another path, or a handler changed in
+  any field while the dialog was open. It does not detect one ordinary file
+  replaced by another at the same path.
 - Observed:
   - Rust tests cover viewing, refusals, links and hard links, the handler
-    list, a declined dialog, a file swapped for a link during the dialog, and
-    a confirmed launch of a recording program in a fake XDG desktop on Linux.
+    list, a declined dialog, a file swapped for a link and a desktop entry
+    whose arguments changed during the dialog, and a confirmed launch of a
+    recording program in a fake XDG desktop on Linux.
   - Frontend tests cover the menu, the viewer, and both tabs.
   - On this Fedora 45 host, a temporary test listed the installed text
     editors, image viewers, and PDF viewer for matching files.

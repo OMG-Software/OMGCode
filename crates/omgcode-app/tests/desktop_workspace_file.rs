@@ -242,7 +242,6 @@ fn requests_name_no_host_path_or_program() {
 /// program that records its arguments.
 #[cfg(target_os = "linux")]
 mod linux_launch {
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -250,6 +249,8 @@ mod linux_launch {
     use super::*;
 
     const DESKTOP_ENV: &str = "OMGCODE_TEST_FAKE_DESKTOP";
+    /// Longer than the child's own waits, which each stop at 30 seconds.
+    const CHILD_DEADLINE: Duration = Duration::from_secs(120);
 
     #[test]
     fn opens_with_a_listed_application_only_after_confirmation() {
@@ -270,19 +271,16 @@ mod linux_launch {
             "50:text/x-notes:*.notes\n",
         )
         .expect("globs");
-        let record = bin.join("record");
-        fs::write(
-            &record,
+        common::write_script(
+            &bin.join("record"),
             "#!/bin/sh\nPATH=/usr/bin:/bin\nout=\"$OMGCODE_TEST_FAKE_DESKTOP/out\"\nprintf '%s\\n' \"$@\" > \"$out.tmp\"\nmv \"$out.tmp\" \"$out\"\n",
-        )
-        .expect("recorder");
-        fs::set_permissions(&record, fs::Permissions::from_mode(0o755)).expect("executable");
+        );
         fs::write(
             data.join("applications").join("record.desktop"),
             "[Desktop Entry]\nType=Application\nName=Recorder\nExec=record --open %f\nMimeType=text/x-notes;\n",
         )
         .expect("entry");
-        let status = Command::new(std::env::current_exe().expect("test binary"))
+        let mut child = Command::new(std::env::current_exe().expect("test binary"))
             .args([
                 "--exact",
                 "linux_launch::in_a_fake_desktop",
@@ -297,8 +295,21 @@ mod linux_launch {
             .env("XDG_CONFIG_DIRS", &empty)
             .env("XDG_CURRENT_DESKTOP", "Test")
             .env("PATH", &bin)
-            .status()
-            .expect("run the child test");
+            .spawn()
+            .expect("start the child test");
+        // A child that never finishes fails this test instead of hanging it.
+        let deadline = Instant::now() + CHILD_DEADLINE;
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("poll the child test") {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                child.kill().expect("end the child test");
+                let ended = child.wait().expect("reap the child test");
+                panic!("the child test did not finish within {CHILD_DEADLINE:?}: {ended}");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
         assert!(status.success(), "the child test failed: {status}");
     }
 
@@ -357,6 +368,24 @@ mod linux_launch {
         assert_eq!(error.code(), "invalid_request");
         std::thread::sleep(Duration::from_millis(300));
         assert!(!out.exists(), "a replaced file was opened");
+
+        // An entry whose arguments change while the dialog is open is not
+        // started, though its program is the same.
+        let entry = root
+            .join("data")
+            .join("applications")
+            .join("record.desktop");
+        let original = fs::read_to_string(&entry).expect("entry");
+        let mut changed = Prompt::new(true);
+        let (rewrite, rewritten) = (entry.clone(), original.replace("--open", "--other"));
+        changed.during = Some(Box::new(move || {
+            fs::write(&rewrite, &rewritten).expect("rewrite entry");
+        }));
+        let error = open("todo.notes", &changed).expect_err("changed");
+        assert_eq!(error.code(), "invalid_request");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!out.exists(), "a changed entry was started");
+        fs::write(&entry, &original).expect("restore entry");
 
         // Confirmed: the dialog names the application, its program, and the
         // file, and says where it runs; then the program gets the file.

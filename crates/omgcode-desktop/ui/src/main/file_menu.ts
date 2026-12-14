@@ -50,7 +50,8 @@ export function openFileMenu(
   const handlersBox = el("div", { class: "file-menu-handlers", attrs: { role: "group" } });
   const note = el("p", { class: "file-menu-note", text: MENU_FINDING });
   const view = menuItem("View", () => {
-    close(false);
+    // The row takes the focus first, so the modal viewer returns it there when it closes.
+    close(true);
     viewer.show(target);
   });
   const label = el("p", {

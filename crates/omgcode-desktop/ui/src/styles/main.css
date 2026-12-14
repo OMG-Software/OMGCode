@@ -357,8 +357,9 @@ button.files-row:hover {
 }
 
 /* The read-only file viewer (ADR-0155). The UA sheet hides a closed dialog; only an open one is
-   laid out as a grid. */
-.file-viewer {
+   laid out as a grid. Both classes name the width, so it wins over the generic `.dialog` width
+   whatever the order of the rules. */
+.dialog.file-viewer {
   width: min(960px, 94vw);
   max-height: 88vh;
 }

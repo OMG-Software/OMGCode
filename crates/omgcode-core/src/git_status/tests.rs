@@ -147,6 +147,29 @@ fn reports_staged_changes_against_head() {
     assert_eq!(find(&paths, "staged.txt").index, Some(IndexChange::Deleted));
 }
 
+#[cfg(unix)]
+#[test]
+fn marks_links_and_type_changes_as_not_files() {
+    // Given a tracked file replaced by a link, a new link, and two ordinary
+    // changes.
+    let temp = tempfile::tempdir().expect("temp");
+    repository(temp.path());
+    fs::remove_file(temp.path().join("tracked.txt")).expect("remove");
+    std::os::unix::fs::symlink("/etc/hostname", temp.path().join("tracked.txt")).expect("link");
+    std::os::unix::fs::symlink("staged.txt", temp.path().join("new-link")).expect("new link");
+    fs::write(temp.path().join("staged.txt"), "changed\n").expect("modify");
+    fs::write(temp.path().join("loose.txt"), "x").expect("untracked");
+
+    // When the status is read.
+    let (paths, _) = changes(temp.path());
+
+    // Then only the regular files can be offered for opening.
+    assert!(find(&paths, "tracked.txt").not_file);
+    assert!(find(&paths, "new-link").not_file);
+    assert!(!find(&paths, "staged.txt").not_file);
+    assert!(!find(&paths, "loose.txt").not_file);
+}
+
 #[test]
 fn bounds_the_list_and_flags_truncation() {
     let temp = tempfile::tempdir().expect("temp");

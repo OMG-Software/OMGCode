@@ -63,6 +63,10 @@ pub enum OpenWithError {
     /// An earlier Windows shell call is still running, so a handler appears
     /// to be hung. Only one runs at a time.
     Busy,
+    /// A Windows shell call did not finish within ten seconds. It is left to
+    /// finish on its own thread, so a launch may still happen; its outcome
+    /// is not known.
+    TimedOut,
 }
 
 impl fmt::Display for OpenWithError {
@@ -71,6 +75,7 @@ impl fmt::Display for OpenWithError {
             Self::UnknownHandler => "the application is not offered for this file",
             Self::LaunchFailed => "the application could not be started",
             Self::Busy => "an earlier request to the shell has not finished",
+            Self::TimedOut => "the shell did not answer in time",
         })
     }
 }
@@ -87,10 +92,17 @@ impl std::error::Error for OpenWithError {}
 /// selects the shell's recommended handlers and `text` is not used; a name
 /// without an extension has none. Desktop entries that are hidden, not shown,
 /// run in a terminal, or whose program cannot be found are left out. Nothing
-/// is started. A failure to read the desktop's configuration yields fewer
+/// is started. On Linux a configuration file that cannot be read yields fewer
 /// handlers, not an error.
-#[must_use]
-pub fn handlers(file: &Path, text: bool) -> Vec<Handler> {
+///
+/// # Errors
+///
+/// On Windows, [`OpenWithError::Busy`] while an earlier shell call is still
+/// running, [`OpenWithError::TimedOut`] when the shell does not answer in
+/// time, and [`OpenWithError::LaunchFailed`] when the shell cannot be asked.
+/// An empty list means the question was answered and no handler is
+/// registered.
+pub fn handlers(file: &Path, text: bool) -> Result<Vec<Handler>, OpenWithError> {
     #[cfg(windows)]
     {
         let _ = text; // Windows selects handlers by extension only.
@@ -98,7 +110,7 @@ pub fn handlers(file: &Path, text: bool) -> Vec<Handler> {
     }
     #[cfg(not(windows))]
     {
-        xdg::handlers(&xdg::Dirs::from_env(), file, text)
+        Ok(xdg::handlers(&xdg::Dirs::from_env(), file, text))
     }
 }
 
@@ -107,12 +119,13 @@ pub fn handlers(file: &Path, text: bool) -> Vec<Handler> {
 /// # Errors
 ///
 /// [`OpenWithError::UnknownHandler`] when no current handler has that
-/// identifier, including one longer than [`MAX_HANDLER_ID_LEN`].
+/// identifier, including one longer than [`MAX_HANDLER_ID_LEN`], and the
+/// errors of [`handlers`].
 pub fn find(file: &Path, text: bool, id: &str) -> Result<Handler, OpenWithError> {
     if id.is_empty() || id.len() > MAX_HANDLER_ID_LEN {
         return Err(OpenWithError::UnknownHandler);
     }
-    handlers(file, text)
+    handlers(file, text)?
         .into_iter()
         .find(|handler| handler.id == id)
         .ok_or(OpenWithError::UnknownHandler)
@@ -125,7 +138,8 @@ pub fn find(file: &Path, text: bool, id: &str) -> Result<Handler, OpenWithError>
 /// a process group of its own, with standard input and output closed, and a
 /// detached thread reaps it when it ends. On Windows the shell call runs on a
 /// thread of its own and is waited for at most ten seconds; a call still
-/// running then is left to finish and the launch is reported as done.
+/// running then is left to finish, and [`OpenWithError::TimedOut`] says the
+/// outcome is unknown.
 ///
 /// A path is not a handle: `file` can be replaced between the caller's check
 /// and the moment the application opens it. The application runs as the
@@ -135,7 +149,8 @@ pub fn find(file: &Path, text: bool, id: &str) -> Result<Handler, OpenWithError>
 ///
 /// [`OpenWithError::UnknownHandler`] on Windows when the handler has gone,
 /// [`OpenWithError::Busy`] while an earlier Windows shell call is still
-/// running, and [`OpenWithError::LaunchFailed`] otherwise.
+/// running, [`OpenWithError::TimedOut`] when it does not finish in time, and
+/// [`OpenWithError::LaunchFailed`] otherwise.
 pub fn launch(handler: &Handler, file: &Path, folder: &Path) -> Result<(), OpenWithError> {
     #[cfg(windows)]
     {

@@ -91,17 +91,27 @@ Changes are recorded here before a release version is assigned.
       extension.
   - Choosing one shows a native confirmation that names the application, its
     program, and the file, and says it runs as the operator outside the
-    sandbox. Rust looks the file and the application up again after the
-    answer, and starts nothing if either changed. On Linux the program
-    starts with no shell, the file as one argument.
+    sandbox. After the answer Rust looks both up again. It starts nothing
+    when the file no longer passes the workspace-file checks or resolves to
+    another path, or when the application's entry changed: its name, its
+    program, or on Linux its arguments or working folder. It does not detect
+    one ordinary file replaced by another at the same path, and the
+    application opens the file by path after the check. On Linux the program
+    starts with no shell, the file as one argument, or as a `file:` URI for
+    `%u` and `%U`.
+  - On Windows a shell that is busy or does not answer within 10 seconds is
+    reported as such: the list is never shown as empty, and a launch is never
+    reported as done before the shell answers.
   - Three `main` commands were added: `workspace_file_view`,
     `workspace_file_handlers`, and `workspace_file_open_with`. The shell now
     has 105 commands, 46 of them in `main`. None takes a host path or a
     program.
   - A file entry from `workspace_entries` is now `openable`, and a Git
     changed path carries `openable`. That is false for a lossy, deleted, or
-    unacceptable path and for an untracked folder.
-  - A review folder can be viewed but not opened elsewhere.
+    unacceptable path, for an untracked folder, and for an entry Git or the
+    disk records as a link or other non-file, or as a type change.
+  - A review folder's file can be viewed but not opened elsewhere; a missing
+    one is still `not_found`.
   - `omgcode-platform` uses the `windows` crate 0.62.2, already in the lock
     file, on Windows.
   - Rust tests on Linux launched a recording program from a fake desktop

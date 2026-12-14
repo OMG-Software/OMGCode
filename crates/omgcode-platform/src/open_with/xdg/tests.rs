@@ -3,6 +3,29 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+/// Write `contents` to a new executable script at `path`, mode 0755, without
+/// this test process ever holding the file open: a single-threaded `sh`
+/// writes it and has exited before this returns. A file written here could
+/// still be open for writing in a child another test cloned meanwhile, and
+/// Linux refuses to run it with `ETXTBSY`. This is `omgcode-core`'s test
+/// support design; a retried launch would hide the race.
+fn write_script(path: &Path, contents: &str) {
+    let status = Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"printf '%s' "$1" > "$2" && chmod 755 "$2""#,
+            "write_script",
+        ])
+        .arg(contents)
+        .arg(path)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(Stdio::null())
+        .status()
+        .expect("start sh to write the script");
+    assert!(status.success(), "sh wrote the script: {status}");
+}
+
 /// A desktop session in a temporary folder: one data folder, one
 /// configuration folder, and one `PATH` folder of fake programs.
 struct Session {
@@ -70,8 +93,7 @@ impl Session {
 
     fn program(&self, name: &str) -> PathBuf {
         let path = self.bin.join(name);
-        fs::write(&path, "#!/bin/sh\nexit 0\n").expect("write program");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("make executable");
+        write_script(&path, "#!/bin/sh\nexit 0\n");
         path
     }
 
@@ -142,7 +164,14 @@ fn expanded(arguments: &[&str]) -> Option<Vec<String>> {
 
 #[test]
 fn field_codes_expand_to_the_one_file_and_unknown_codes_refuse_the_entry() {
-    assert_eq!(expanded(&["-b", "%U"]).expect("ok"), ["-b", "/ws/a b.txt"]);
+    assert_eq!(
+        expanded(&["-b", "%U"]).expect("ok"),
+        ["-b", "file:///ws/a%20b.txt"]
+    );
+    assert_eq!(
+        expanded(&["--url=%u", "%f"]).expect("ok"),
+        ["--url=file:///ws/a%20b.txt", "/ws/a b.txt"]
+    );
     assert_eq!(
         expanded(&["--file=%f"]).expect("ok"),
         ["--file=/ws/a b.txt"]
@@ -164,7 +193,12 @@ fn field_codes_expand_to_the_one_file_and_unknown_codes_refuse_the_entry() {
     // Flatpak's forwarding markers pass through for `flatpak run` to read.
     assert_eq!(
         expanded(&["@@u", "%U", "@@"]).expect("ok"),
-        ["@@u", "/ws/a b.txt", "@@"]
+        ["@@u", "file:///ws/a%20b.txt", "@@"]
+    );
+    // An empty argument in the entry stays one; only deprecated codes vanish.
+    assert_eq!(
+        expanded(&["--label", "", "%f"]).expect("ok"),
+        ["--label", "", "/ws/a b.txt"]
     );
     assert!(expanded(&["--files=%F"]).is_none());
     assert!(expanded(&["%x"]).is_none());
@@ -378,16 +412,13 @@ fn locales_drop_encoding_and_modifier() {
 fn a_launch_runs_the_program_directly_with_the_file_as_one_argument() {
     let session = Session::new();
     let out = session.bin.join("out.txt");
-    let program = session.bin.join("record");
-    fs::write(
-        &program,
-        format!(
+    write_script(
+        &session.bin.join("record"),
+        &format!(
             "#!/bin/sh\npwd > '{0}.tmp'\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> '{0}.tmp'; done\nmv '{0}.tmp' '{0}'\n",
             out.display()
         ),
-    )
-    .expect("write recorder");
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("make executable");
+    );
     session.app(
         "record.desktop",
         "Type=Application\nName=Record\nExec=record --open %f\nMimeType=text/plain;\n",
@@ -440,4 +471,82 @@ fn a_program_that_cannot_start_is_reported() {
         ),
         Err(super::super::OpenWithError::LaunchFailed)
     );
+}
+
+#[test]
+fn a_file_uri_percent_encodes_every_byte_but_unreserved_ones() {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::OsStr::from_bytes(b"/ws/r\xe9sum\xc3\xa9 #1?.txt");
+    assert_eq!(
+        file_uri(Path::new(name)),
+        OsString::from("file:///ws/r%E9sum%C3%A9%20%231%3F.txt")
+    );
+}
+
+#[test]
+fn a_users_added_association_is_offered_despite_a_lower_removal() {
+    // Given an entry the user adds for text/plain, which a system list of
+    // lower precedence removes.
+    let session = Session::new();
+    session.program("good");
+    session.app(
+        "editor.desktop",
+        "Type=Application\nName=Editor\nExec=good\nMimeType=text/plain;\n",
+    );
+    session.mimeapps("[Added Associations]\ntext/plain=editor.desktop;\n");
+    session.write(
+        "applications/mimeapps.list",
+        "[Removed Associations]\ntext/plain=editor.desktop;\n",
+    );
+
+    // Then the user's association wins; the removal only hides the entry's
+    // own MimeType match, which is of lower precedence still.
+    assert_eq!(session.ids("/ws/notes.txt", true), ["editor.desktop"]);
+
+    // And with no addition, the removal hides it.
+    session.mimeapps("");
+    assert!(session.ids("/ws/notes.txt", true).is_empty());
+}
+
+#[test]
+fn a_fifo_among_the_entries_is_skipped_without_blocking() {
+    let session = Session::new();
+    session.program("good");
+    let fifo = session.data.join("applications").join("pipe.desktop");
+    let made = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo: {made}");
+    session.app(
+        "good.desktop",
+        "Type=Application\nName=Good\nExec=good\nMimeType=text/plain;\n",
+    );
+    // A blocking open of the FIFO would never return; the test's own runner
+    // timeout is the bound.
+    assert_eq!(session.ids("/ws/a.txt", true), ["good.desktop"]);
+}
+
+#[test]
+fn every_directory_entry_counts_against_the_scan_budget() {
+    let root = tempfile::tempdir().expect("temporary folder");
+    let applications = root.path().join("applications");
+    fs::create_dir_all(&applications).expect("applications");
+    for index in 0..10 {
+        fs::write(applications.join(format!("other{index}.txt")), "").expect("other file");
+    }
+    let dirs = Dirs {
+        data: vec![root.path().to_path_buf()],
+        config: Vec::new(),
+        desktops: Vec::new(),
+        path: Vec::new(),
+        locale: None,
+    };
+    let mut entries = Entries {
+        valid: Vec::new(),
+        by_id: HashMap::new(),
+    };
+    let mut budget = 4;
+    entries.scan(&dirs, &applications, &applications, 0, &mut budget);
+    assert_eq!(budget, 0, "files that are not desktop entries still count");
 }

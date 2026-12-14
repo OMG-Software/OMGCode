@@ -17,9 +17,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::fs::File;
 use std::io::Read;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -32,7 +32,8 @@ const MAX_ENTRY_BYTES: u64 = 64 * 1024;
 const MAX_LIST_BYTES: u64 = 1024 * 1024;
 /// The largest `globs2` file read.
 const MAX_GLOBS_BYTES: u64 = 4 * 1024 * 1024;
-/// The most desktop entries considered across every folder.
+/// The most directory entries examined across every `applications` folder,
+/// whatever their kind.
 const MAX_ENTRY_FILES: usize = 8192;
 /// How deep below an `applications` folder entries are looked for.
 const MAX_ENTRY_DEPTH: usize = 3;
@@ -431,14 +432,20 @@ impl Entries {
         let Ok(listing) = std::fs::read_dir(folder) else {
             return;
         };
-        let mut paths: Vec<PathBuf> = listing
-            .filter_map(|item| item.ok().map(|item| item.path()))
-            .collect();
+        // Every entry read counts, whatever its kind, so a folder of many
+        // other files cannot make the scan unbounded.
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for item in listing {
+            if *budget == 0 {
+                break;
+            }
+            *budget -= 1;
+            if let Ok(item) = item {
+                paths.push(item.path());
+            }
+        }
         paths.sort();
         for path in paths {
-            if *budget == 0 {
-                return;
-            }
             if path.is_dir() {
                 if depth < MAX_ENTRY_DEPTH {
                     self.scan(dirs, base, &path, depth + 1, budget);
@@ -451,7 +458,6 @@ impl Entries {
             {
                 continue;
             }
-            *budget -= 1;
             let Some(id) = desktop_id(base, &path) else {
                 continue;
             };
@@ -660,18 +666,25 @@ fn split_exec(value: &str) -> Option<Vec<String>> {
 
 /// The arguments after the program, with field codes expanded for `file`.
 ///
-/// `%f`, `%u`, `%F`, and `%U` become the file's path; `%F` and `%U` only as a
-/// whole argument. `%i` becomes `--icon` and the icon, or nothing; `%c` the
-/// name; `%k` the entry file; `%%` a percent sign; the deprecated codes
-/// nothing. When no file code appears, the path is added at the end. `None`
-/// for any other code.
+/// `%f` and `%F` become the file's path, and `%u` and `%U` its `file:` URI;
+/// `%F` and `%U` only as a whole argument. `%i` becomes `--icon` and the
+/// icon, or nothing; `%c` the name; `%k` the entry file; `%%` a percent
+/// sign; the deprecated codes nothing, and an argument of nothing else is
+/// dropped. An argument that was empty in the entry, such as `""`, stays an
+/// empty argument. When no file code appears, the path is added at the end.
+/// `None` for any other code.
 fn expand(launch: &Launch, file: &Path) -> Option<Vec<OsString>> {
     let mut out: Vec<OsString> = Vec::new();
     let mut used_file = false;
     for argument in &launch.arguments {
         match argument.as_str() {
-            "%f" | "%F" | "%u" | "%U" => {
+            "%f" | "%F" => {
                 out.push(file.as_os_str().to_owned());
+                used_file = true;
+                continue;
+            }
+            "%u" | "%U" => {
+                out.push(file_uri(file));
                 used_file = true;
                 continue;
             }
@@ -685,6 +698,7 @@ fn expand(launch: &Launch, file: &Path) -> Option<Vec<OsString>> {
             _ => {}
         }
         let mut expanded = OsString::new();
+        let mut dropped_code = false;
         let mut chars = argument.chars();
         while let Some(c) = chars.next() {
             if c != '%' {
@@ -692,18 +706,23 @@ fn expand(launch: &Launch, file: &Path) -> Option<Vec<OsString>> {
                 continue;
             }
             match chars.next()? {
-                'f' | 'u' => {
+                'f' => {
                     expanded.push(file.as_os_str());
+                    used_file = true;
+                }
+                'u' => {
+                    expanded.push(file_uri(file));
                     used_file = true;
                 }
                 'c' => expanded.push(&launch.name),
                 'k' => expanded.push(launch.entry_file.as_os_str()),
                 '%' => expanded.push("%"),
-                'd' | 'D' | 'n' | 'N' | 'v' | 'm' => {}
+                'd' | 'D' | 'n' | 'N' | 'v' | 'm' => dropped_code = true,
                 _ => return None,
             }
         }
-        if !expanded.is_empty() {
+        // Only an argument that held nothing but deprecated codes is dropped.
+        if !expanded.is_empty() || !dropped_code {
             out.push(expanded);
         }
     }
@@ -711,6 +730,24 @@ fn expand(launch: &Launch, file: &Path) -> Option<Vec<OsString>> {
         out.push(file.as_os_str().to_owned());
     }
     Some(out)
+}
+
+/// `file` as a `file:` URI: its bytes, with every byte other than an
+/// unreserved character or `/` percent-encoded, so a name that is not UTF-8
+/// is still exact.
+fn file_uri(file: &Path) -> OsString {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut uri = String::from("file://");
+    for &byte in file.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'.' | b'_' | b'~') {
+            uri.push(char::from(byte));
+        } else {
+            uri.push('%');
+            uri.push(char::from(HEX[usize::from(byte >> 4)]));
+            uri.push(char::from(HEX[usize::from(byte & 0x0F)]));
+        }
+    }
+    OsString::from(uri)
 }
 
 /// The absolute path of an executable regular file: `name` itself when it is
@@ -846,9 +883,14 @@ fn groups(text: &str) -> HashMap<String, HashMap<String, Vec<String>>> {
 
 /// The whole file as UTF-8 if it is a regular file of at most `max` bytes.
 /// Links are followed: these folders are the operator's and the system's,
-/// and Flatpak exports its entries as links.
+/// and Flatpak exports its entries as links. The open does not block, so a
+/// FIFO with no writer is refused by the type check instead of hanging.
 fn read_bounded(path: &Path, max: u64) -> Option<String> {
-    let file = File::open(path).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
     let metadata = file.metadata().ok()?;
     if !metadata.is_file() || metadata.len() > max {
         return None;

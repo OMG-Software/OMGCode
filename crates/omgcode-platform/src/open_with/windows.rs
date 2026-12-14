@@ -11,9 +11,9 @@
 //! COM apartment with OLE1 DDE disabled and uninitializes it after every COM
 //! object it created is released, so the caller's apartment is never changed.
 //! The caller waits at most [`SHELL_WAIT`]; a call still running then is left
-//! to finish on its thread, and while it runs a new one is refused as busy, so
-//! a hung handler holds one thread, not one per retry. This mirrors the
-//! browser hand-off of ADR-0094.
+//! to finish on its thread and reported as timed out, never as done, and
+//! while it runs a new one is refused as busy, so a hung handler holds one
+//! thread, not one per retry. This mirrors the browser hand-off of ADR-0094.
 //!
 //! This module was written against the `windows` 0.62.2 signatures and has
 //! not been run: no Windows host was available when it was written.
@@ -66,13 +66,14 @@ impl Drop for ShellSlot {
     }
 }
 
-/// The handlers for `file`; see [`super::handlers`]. A busy shell, a failed
-/// call, or a name with no extension yields none.
-pub(super) fn handlers(file: &Path) -> Vec<Handler> {
+/// The handlers for `file`; see [`super::handlers`]. A name with no
+/// extension has none; a busy, failed, or late shell call is an error, never
+/// an empty list.
+pub(super) fn handlers(file: &Path) -> Result<Vec<Handler>, OpenWithError> {
     let Some(extension) = extension_of(file) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    on_shell_thread(move || Ok(enumerate(&extension))).unwrap_or_default()
+    on_shell_thread(move || Ok(enumerate(&extension)))
 }
 
 /// Invoke the handler named `id` on `file`; see [`super::launch`].
@@ -84,9 +85,10 @@ pub(super) fn launch(id: &str, file: &Path) -> Result<(), OpenWithError> {
 }
 
 /// Run `call` on a new thread in its own single-threaded apartment and wait
-/// at most [`SHELL_WAIT`]. A call still running after that is reported as
-/// done: it holds only its own copies of its inputs and may yet succeed.
-fn on_shell_thread<T: Send + Default + 'static>(
+/// at most [`SHELL_WAIT`]. A call still running after that is
+/// [`OpenWithError::TimedOut`]: it holds only its own copies of its inputs
+/// and may yet succeed, so its outcome is unknown, not a failure or a success.
+fn on_shell_thread<T: Send + 'static>(
     call: impl FnOnce() -> Result<T, OpenWithError> + Send + 'static,
 ) -> Result<T, OpenWithError> {
     let slot = ShellSlot::claim().ok_or(OpenWithError::Busy)?;
@@ -96,14 +98,14 @@ fn on_shell_thread<T: Send + Default + 'static>(
         .spawn(move || {
             let _slot = slot;
             let result = in_apartment(call);
-            // After a timed-out wait nobody receives; that outcome is
-            // documented as unreported, so a failed send is ignored.
+            // After a timed-out wait nobody receives; the caller already
+            // reported the outcome as unknown, so a failed send is ignored.
             let _sent = sender.send(result);
         })
         .map_err(|_| OpenWithError::LaunchFailed)?;
     match receiver.recv_timeout(SHELL_WAIT) {
         Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Ok(T::default()),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(OpenWithError::TimedOut),
         Err(mpsc::RecvTimeoutError::Disconnected) => Err(OpenWithError::LaunchFailed),
     }
 }

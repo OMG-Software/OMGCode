@@ -35,6 +35,34 @@ const MAX_HTTP_BYTES: usize = 1024 * 1024;
 /// How long a test polls for a state before it fails.
 pub const POLL_DEADLINE: Duration = Duration::from_secs(30);
 
+/// Write `contents` to a new executable script at `path`, mode 0755, without
+/// this test process ever holding the file open.
+///
+/// A spawn from any thread clones the whole descriptor table, and the clone
+/// keeps every description until its `exec` closes the copy. A script written
+/// with `std::fs::write` can therefore still be open for writing in a child
+/// that another test cloned meanwhile, and Linux refuses to run a file open
+/// for writing with `ETXTBSY`. Here a single-threaded `sh` writes the file and
+/// has exited before this returns, as `omgcode-core`'s test support does.
+/// Retrying the run instead would hide the race.
+#[cfg(unix)]
+pub fn write_script(path: &std::path::Path, contents: &str) {
+    let status = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"printf '%s' "$1" > "$2" && chmod 755 "$2""#,
+            "write_script",
+        ])
+        .arg(contents)
+        .arg(path)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(std::process::Stdio::null())
+        .status()
+        .expect("start sh to write the script");
+    assert!(status.success(), "sh wrote the script: {status}");
+}
+
 /// No token.
 pub fn no_token() -> Result<Option<String>, AppError> {
     Ok(None)

@@ -2875,8 +2875,9 @@ when a turn settles, so the status run never starts for a hidden tab; see
   and a new session reads again; an older answer is dropped.
 - **Files.** Each path carries `openable`, true when the path can name a
   workspace file: false for a lossy path, a deleted file, an untracked folder,
-  a path the display escaping changed, or one whose `/`-split components fail
-  the Files tab's checks. An openable row has the file menu of
+  an entry Git or the disk records as a link or other non-file or as a type
+  change, a path the display escaping changed, or one whose `/`-split
+  components fail the Files tab's checks. An openable row has the file menu of
   [viewing and opening a file](#viewing-and-opening-a-file) (ADR-0155).
 - **Mock.** `npm run dev` answers `workspace_git_status` with a small fixed
   status that includes a markup-like name.
@@ -2917,20 +2918,27 @@ installed application
   runs nothing. Hidden, `NoDisplay`, `Terminal`, and other-desktop entries,
   and entries whose program is missing or whose `Exec` line cannot be parsed,
   are left out. On Windows it asks the shell for the extension's recommended
-  handlers, one call at a time on a COM thread with a 10-second wait. At most
-  24 are listed. Each is a display-safe name, an identifier, and a default
-  flag. A review folder's file gets no handlers and a note.
+  handlers, one call at a time on a COM thread with a 10-second wait; a busy
+  shell or a late answer is an error, not an empty list. At most 24 are
+  listed. Each is a display-safe name, an identifier, and a default flag. A
+  review folder's file, once found, gets no handlers and a note.
 - **Open.** Rust finds the file and the chosen handler first, and refuses an
   identifier that is not offered for that file. A native confirmation names
   the file, the application, the program, and the host path, and says the
   application runs as the operator outside the sandbox and that a model may
   have written the file. After the operator confirms, Rust resolves both
-  again, and starts nothing if the file is no longer an ordinary workspace
-  file at the same path or the program changed. On Linux the entry's `Exec`
-  line is split by the specification's quoting rules, the file's path is one
-  argument, and the program starts directly, with no shell, in a new process
-  group with null standard streams. On Windows the shell handler is invoked
-  with the file. OMGCode does not supervise or confine the application.
+  again, and starts nothing if the file no longer passes the workspace-file
+  checks or resolves to another path, or if the handler differs in any field:
+  name, program, or on Linux its arguments or working folder. One ordinary
+  file replaced by another at the same path is not detected, and the
+  application opens the file by path after the check. On Linux the entry's
+  `Exec` line is split by the specification's quoting rules, the file's path
+  is one argument (its `file:` URI for `%u` and `%U`), an empty argument stays
+  one, and the program starts directly, with no shell, in a new process group
+  with null standard streams. On Windows the shell handler is invoked with the
+  file; a call still running after 10 seconds is reported as an unknown
+  outcome, not as done. OMGCode does not supervise or confine the
+  application.
 - **Not verified.** The Windows handler list and launch have not run, and no
   application was opened from the running desktop.
 - **Mock.** `npm run dev` answers the three commands with fixed text, binary,

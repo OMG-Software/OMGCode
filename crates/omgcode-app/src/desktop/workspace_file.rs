@@ -148,18 +148,21 @@ impl DesktopService {
     }
 
     /// The applications that can open one file of the session's workspace.
-    /// Nothing is started. A review folder's file gets none and a note.
+    /// Nothing is started. A review folder's file, once it is found to be an
+    /// ordinary file, gets none and a note.
     ///
     /// # Errors
     ///
-    /// As [`Self::workspace_file_view`].
+    /// As [`Self::workspace_file_view`], and `invalid_request` when the
+    /// system's list of applications cannot be read now.
     pub fn workspace_file_handlers(
         &self,
         request: WorkspaceFileRequest,
     ) -> Result<FileHandlers, DesktopError> {
         let scope = match self.locate(request.session_id, &request.path)? {
             Located::Workspace(scope) => scope,
-            Located::Review(_) => {
+            Located::Review(scope) => {
+                open_target(&scope).map_err(|error| file_error(&error))?;
                 return Ok(FileHandlers {
                     handlers: Vec::new(),
                     note: Some(REVIEW_NOTE.to_owned()),
@@ -168,6 +171,7 @@ impl DesktopService {
         };
         let target = open_target(&scope).map_err(|error| file_error(&error))?;
         let handlers = open_with::handlers(&target.path, target.text)
+            .map_err(open_with_error)?
             .into_iter()
             .map(|handler| FileHandlerView {
                 name: display_safe_line(&handler.name),
@@ -188,15 +192,17 @@ impl DesktopService {
     /// The file and the handler are looked up again after the operator
     /// answers, since the dialog can stay open as long as they like: the file
     /// must still be an ordinary file of the registered workspace, and the
-    /// handler must still be offered with the same program. Otherwise nothing
-    /// starts.
+    /// handler must still be offered exactly as confirmed: the same name and
+    /// program and, on Linux, the same arguments and working folder.
+    /// Otherwise nothing starts.
     ///
     /// # Errors
     ///
     /// As [`Self::workspace_file_view`], and `invalid_request` for a review
     /// folder, an application that is not offered for the file, one that
-    /// changed while the dialog was open, or one that could not be started;
-    /// `cancelled` when the operator does not confirm.
+    /// changed while the dialog was open, one that could not be started, or a
+    /// Windows shell that did not answer in time; `cancelled` when the
+    /// operator does not confirm.
     pub fn workspace_file_open_with(
         &self,
         request: WorkspaceOpenWithRequest,
@@ -207,7 +213,10 @@ impl DesktopService {
             return Err(DesktopError::cancelled());
         }
         let (target_now, handler_now) = self.open_with_choice(&request)?;
-        if target_now.path != target.path || handler_now.program != handler.program {
+        // The whole handler is compared, its private launch data included, so
+        // an entry whose arguments or folder changed during the dialog is
+        // refused even when its program did not.
+        if target_now.path != target.path || handler_now != handler {
             return Err(DesktopError::invalid_request(
                 "The file or the application changed while the confirmation was open. Nothing was opened.",
             ));
@@ -300,6 +309,9 @@ fn open_with_error(error: OpenWithError) -> DesktopError {
         OpenWithError::LaunchFailed => "The application could not be started.",
         OpenWithError::Busy => {
             "An earlier request to open a file has not finished. Try again shortly."
+        }
+        OpenWithError::TimedOut => {
+            "The system did not answer within 10 seconds. If an application was chosen, it may still open."
         }
     })
 }
