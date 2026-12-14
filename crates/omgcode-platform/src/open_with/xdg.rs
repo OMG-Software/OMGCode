@@ -429,16 +429,17 @@ impl Entries {
     }
 
     fn scan(&mut self, dirs: &Dirs, base: &Path, folder: &Path, depth: usize, budget: &mut usize) {
-        let Ok(listing) = std::fs::read_dir(folder) else {
+        let Ok(mut listing) = std::fs::read_dir(folder) else {
             return;
         };
         // Every entry read counts, whatever its kind, so a folder of many
-        // other files cannot make the scan unbounded.
+        // other files cannot make the scan unbounded. The budget is checked
+        // before each read, so none is read once it is spent.
         let mut paths: Vec<PathBuf> = Vec::new();
-        for item in listing {
-            if *budget == 0 {
+        while *budget > 0 {
+            let Some(item) = listing.next() else {
                 break;
-            }
+            };
             *budget -= 1;
             if let Ok(item) = item {
                 paths.push(item.path());

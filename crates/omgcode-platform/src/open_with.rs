@@ -63,6 +63,9 @@ pub enum OpenWithError {
     /// An earlier Windows shell call is still running, so a handler appears
     /// to be hung. Only one runs at a time.
     Busy,
+    /// The Windows shell's list of handlers could not be created or walked.
+    /// Distinct from an empty list, which means none is registered.
+    Unavailable,
     /// A Windows shell call did not finish within ten seconds. It is left to
     /// finish on its own thread, so a launch may still happen; its outcome
     /// is not known.
@@ -75,6 +78,7 @@ impl fmt::Display for OpenWithError {
             Self::UnknownHandler => "the application is not offered for this file",
             Self::LaunchFailed => "the application could not be started",
             Self::Busy => "an earlier request to the shell has not finished",
+            Self::Unavailable => "the shell's list of applications could not be read",
             Self::TimedOut => "the shell did not answer in time",
         })
     }
@@ -99,7 +103,8 @@ impl std::error::Error for OpenWithError {}
 ///
 /// On Windows, [`OpenWithError::Busy`] while an earlier shell call is still
 /// running, [`OpenWithError::TimedOut`] when the shell does not answer in
-/// time, and [`OpenWithError::LaunchFailed`] when the shell cannot be asked.
+/// time, [`OpenWithError::Unavailable`] when its list cannot be read, and
+/// [`OpenWithError::LaunchFailed`] when the shell cannot be asked.
 /// An empty list means the question was answered and no handler is
 /// registered.
 pub fn handlers(file: &Path, text: bool) -> Result<Vec<Handler>, OpenWithError> {

@@ -73,7 +73,7 @@ pub(super) fn handlers(file: &Path) -> Result<Vec<Handler>, OpenWithError> {
     let Some(extension) = extension_of(file) else {
         return Ok(Vec::new());
     };
-    on_shell_thread(move || Ok(enumerate(&extension)))
+    on_shell_thread(move || enumerate(&extension))
 }
 
 /// Invoke the handler named `id` on `file`; see [`super::launch`].
@@ -129,7 +129,7 @@ fn in_apartment<T>(call: impl FnOnce() -> Result<T, OpenWithError>) -> Result<T,
 }
 
 /// The recommended handlers for `extension`, a NUL-terminated `.ext`.
-fn enumerate(extension: &[u16]) -> Vec<Handler> {
+fn enumerate(extension: &[u16]) -> Result<Vec<Handler>, OpenWithError> {
     let mut found = Vec::new();
     each_handler(extension, |name, ui_name, _handler| {
         found.push(Handler {
@@ -140,8 +140,8 @@ fn enumerate(extension: &[u16]) -> Vec<Handler> {
             launch: Launch,
         });
         found.len() < MAX_HANDLERS
-    });
-    found
+    })?;
+    Ok(found)
 }
 
 /// Find the handler named `id` for `extension` and invoke it on `path`.
@@ -156,7 +156,7 @@ fn invoke(extension: &[u16], id: &str, path: &[u16]) -> Result<(), OpenWithError
             return false;
         }
         seen < MAX_HANDLERS
-    });
+    })?;
     let handler = chosen.ok_or(OpenWithError::UnknownHandler)?;
     // SAFETY: `path` is a NUL-terminated UTF-16 string that outlives the
     // call; no bind context is passed.
@@ -174,15 +174,21 @@ fn invoke(extension: &[u16], id: &str, path: &[u16]) -> Result<(), OpenWithError
 /// Call `visit` with each recommended handler's name, display name, and
 /// object until it returns `false` or the list ends. Handlers whose names
 /// cannot be read are skipped.
+///
+/// # Errors
+///
+/// [`OpenWithError::Unavailable`] when the shell's list cannot be created
+/// or a step through it fails, so a failed walk is never taken for a list
+/// with no handlers. Only the list's own end is success.
 #[allow(unsafe_code)]
-fn each_handler(extension: &[u16], mut visit: impl FnMut(&str, &str, &IAssocHandler) -> bool) {
+fn each_handler(
+    extension: &[u16],
+    mut visit: impl FnMut(&str, &str, &IAssocHandler) -> bool,
+) -> Result<(), OpenWithError> {
     // SAFETY: `extension` is a NUL-terminated UTF-16 string that outlives the
     // call.
-    let listed =
-        unsafe { SHAssocEnumHandlers(PCWSTR(extension.as_ptr()), ASSOC_FILTER_RECOMMENDED) };
-    let Ok(list) = listed else {
-        return;
-    };
+    let list = unsafe { SHAssocEnumHandlers(PCWSTR(extension.as_ptr()), ASSOC_FILTER_RECOMMENDED) }
+        .map_err(|_| OpenWithError::Unavailable)?;
     // A bound on the walk itself, so a list that never ends cannot hold the
     // thread.
     for _ in 0..(MAX_HANDLERS * 4) {
@@ -191,11 +197,15 @@ fn each_handler(extension: &[u16], mut visit: impl FnMut(&str, &str, &IAssocHand
         // SAFETY: `slot` has room for the one element asked for, and
         // `fetched` is a valid out pointer for the call's duration.
         let next = unsafe { list.Next(&mut slot, Some(&raw mut fetched)) };
-        if next.is_err() || fetched == 0 {
-            return;
+        if next.is_err() {
+            return Err(OpenWithError::Unavailable);
+        }
+        // A success with nothing fetched is the end of the list.
+        if fetched == 0 {
+            return Ok(());
         }
         let [Some(handler)] = slot else {
-            return;
+            return Err(OpenWithError::Unavailable);
         };
         // SAFETY: `handler` is a live COM object; each returned string is
         // owned by the caller and freed by `owned_string`.
@@ -209,9 +219,11 @@ fn each_handler(extension: &[u16], mut visit: impl FnMut(&str, &str, &IAssocHand
             continue;
         }
         if !visit(&name, &ui_name, &handler) {
-            return;
+            return Ok(());
         }
     }
+    // The walk's own bound ended it; the handlers visited are kept.
+    Ok(())
 }
 
 /// Copy a shell-allocated string and free it with `CoTaskMemFree`.

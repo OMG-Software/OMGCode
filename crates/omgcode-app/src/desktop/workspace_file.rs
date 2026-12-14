@@ -310,6 +310,7 @@ fn open_with_error(error: OpenWithError) -> DesktopError {
         OpenWithError::Busy => {
             "An earlier request to open a file has not finished. Try again shortly."
         }
+        OpenWithError::Unavailable => "The system's list of applications could not be read.",
         OpenWithError::TimedOut => {
             "The system did not answer within 10 seconds. If an application was chosen, it may still open."
         }
