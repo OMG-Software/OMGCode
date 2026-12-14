@@ -603,7 +603,8 @@ fn settings_chat_defaults_are_checked_and_nothing_is_written_when_refused() {
     let parsed = serde_json::from_value::<omgcode_app::desktop::ChatBudgetsSaveRequest>(
         json!({"defaults": {
             "context_tokens": 1, "max_output_tokens": 1, "max_tool_calls": 1,
-            "turn_timeout_seconds": 1, "instructions": "", "compact_threshold": 1
+            "turn_timeout_seconds": 1, "request_timeout_seconds": 1,
+            "instructions": "", "compact_threshold": 1
         }}),
     );
     assert!(parsed.is_err(), "a composer field is refused");

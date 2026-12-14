@@ -981,8 +981,8 @@ requests per round (16 before ADR-0129) and at most four combination rounds afte
 requests under the same bound. There is a five-second connect timeout and a
 chat completion timeout per request, 1800 seconds by default, which
 `chat --request-timeout-seconds <1–3600>` changes (ADR-0150; it was a fixed
-thirty seconds). `session compact` keeps thirty seconds (120 on the ChatGPT
-plan route). There is no automatic retry or provider fallback. Set
+thirty seconds). `session compact` keeps its existing deadlines: thirty seconds
+(120 on the ChatGPT plan route, 600 on Claude Code). There is no automatic retry or provider fallback. Set
 `chat --turn-timeout-seconds <1–3600>` to change the tool-enabled turn's
 cooperative deadline from its 1800-second default. The runtime checks it
 between operations and excludes desktop approval waits. A slow first inference
@@ -1181,8 +1181,8 @@ can archive, restore, and interrupt a session; see the
 | Edit preview lines | 65,536 per side when changed |
 | Edit preview diff | 64 KiB |
 | Source-labelled tool message | 16 KiB |
-| Model requests per tool-enabled turn, including the final reply | 1,001 default and maximum |
-| Tool calls per response / per turn | 8 / 1000 default, configurable from 1 to 1000 |
+| Model requests per tool-enabled turn, including the final reply | 501 default, 1,001 maximum |
+| Tool calls per response / per turn | 8 / 500 default, configurable from 1 to 1000 (ADR-0150) |
 | Aggregate tool text per turn | 256 KiB |
 | Cooperative turn deadline | 30 seconds in the core by default. Chat defaults to 1800 seconds and accepts 1 to 3600 seconds. |
 | Raw tool calls accepted from one response | 64 before runtime validation |

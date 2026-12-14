@@ -3325,8 +3325,10 @@ ACLs the private store refuses, see the notes in
   unless the server sends them. Cancellation interrupts every model and
   compaction request but not a read, list, or edit tool call in progress, and
   the cancel path was checked against local fixtures only, with no live
-  server. The thirty-second request deadline (120 seconds on the ChatGPT plan
-  route) covers the whole response, so a long generation fails as before. While a turn runs, the transcript is not
+  server. The chat completion timeout, `request_timeout_seconds` (1800
+  seconds by default, ADR-0150), is the request deadline on both the Chat
+  Completions and the ChatGPT plan route and covers the whole response, so a
+  generation longer than it fails. While a turn runs, the transcript is not
   reloaded, so the message just sent is not shown above the live entry until
   the turn settles.
 - Opening a very large first index can take seconds, because each journal
