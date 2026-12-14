@@ -626,7 +626,8 @@ a relabel after capture to stop publication. Run them with `--ignored label`;
 they fail on a host without SELinux. Unit tests in
 `private_store/linux/selinux_label.rs` run everywhere: they check that only
 an empty name list or `security.selinux` alone is accepted, and they refuse a
-`user.*` attribute and a POSIX access ACL. Ubuntu CI has no SELinux, so it runs
+`user.*` attribute and a POSIX access ACL. The ACL fixture is on `/dev/shm`,
+because the CI ZFS dataset has POSIX ACLs off. Ubuntu CI has no SELinux, so it runs
 none of the label paths. They passed on Fedora 45 (enforcing, `unconfined_t`)
 on tmpfs and on ext4.
 

@@ -167,7 +167,12 @@ mod tests {
 
     #[test]
     fn an_access_acl_is_refused_beside_any_label() {
-        let directory = tempfile::tempdir().expect("directory");
+        // On tmpfs, not the temporary directory: the CI filesystem job's ZFS
+        // dataset has POSIX ACLs off, and Linux tmpfs supports them.
+        let directory = tempfile::Builder::new()
+            .prefix("omgcode-acl-")
+            .tempdir_in("/dev/shm")
+            .expect("disposable tmpfs directory");
         let path = directory.path().join("file");
         fs::write(&path, b"bytes").expect("file");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).expect("mode");
@@ -186,7 +191,7 @@ mod tests {
             acl.extend_from_slice(&id.to_le_bytes());
         }
         rustix::fs::setxattr(&path, "system.posix_acl_access", &acl, XattrFlags::empty())
-            .expect("the test filesystem supports POSIX access ACLs");
+            .expect("tmpfs supports POSIX access ACLs");
         let error = supported_label(&File::open(&path).expect("open")).expect_err("refused");
         assert_eq!(error.kind(), io::ErrorKind::Unsupported);
     }
