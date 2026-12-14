@@ -310,7 +310,8 @@ function mockFileView(path: unknown): FileView {
   const parts = mockWorkspaceFile(path);
   const name = parts[parts.length - 1] ?? "";
   const max_bytes = 1024 * 1024;
-  if (name.endsWith(".img") || name.endsWith(".png")) {
+  // The tree's markup-named entry stands in for an image.
+  if (name === HOSTILE.img) {
     return { state: "binary", text: "", max_bytes };
   }
   if (name === "Cargo.toml") {

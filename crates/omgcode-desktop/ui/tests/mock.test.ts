@@ -11,9 +11,10 @@ import {
   endpointTakesEffort,
   isCustomEndpoint,
   isLocalEndpoint,
+  MOCK_FILE_HANDLERS,
   mockReleasedGrants,
 } from "../src/mock/backend";
-import { OMGCODE_MOCK_FIXTURE_MARKER } from "../src/mock/fixtures";
+import { HOSTILE, OMGCODE_MOCK_FIXTURE_MARKER } from "../src/mock/fixtures";
 
 interface Detail {
   review_token: string | null;
@@ -1421,6 +1422,105 @@ describe("mock workspace_entries", () => {
       code: "invalid_request",
       message: "The folder could not be listed.",
     });
+  });
+});
+
+describe("mock workspace files (ADR-0155)", () => {
+  const session_id = "00000000-0000-4000-8000-000000000001";
+
+  it("views text, binary, and too large files, and a file only Git lists", async () => {
+    const { invoke } = createMockBackend();
+    const readme = (await invoke("workspace_file_view", { session_id, path: ["README.md"] })) as {
+      state: string;
+      text: string;
+      max_bytes: number;
+    };
+    expect(readme).toMatchObject({ state: "text", max_bytes: 1024 * 1024 });
+    expect(readme.text).toContain("README.md");
+    expect(await invoke("workspace_file_view", { session_id, path: [HOSTILE.img] })).toMatchObject({
+      state: "binary",
+      text: "",
+    });
+    expect(await invoke("workspace_file_view", { session_id, path: ["Cargo.toml"] })).toMatchObject(
+      { state: "too_large", text: "" },
+    );
+    expect(
+      await invoke("workspace_file_view", { session_id, path: ["src", "main.rs"] }),
+    ).toMatchObject({ state: "text" });
+  });
+
+  it("refuses what Rust refuses, a folder, and a missing file", async () => {
+    const { invoke } = createMockBackend();
+    const refused = [
+      [],
+      "README.md",
+      Array.from({ length: 33 }, () => "a"),
+      [7],
+      [""],
+      ["."],
+      [".."],
+      [".OMGCode"],
+      ["a/b"],
+      ["a\\b"],
+      ["a\u0000b"],
+      ["x".repeat(256)],
+    ];
+    for (const path of refused) {
+      await expect(invoke("workspace_file_view", { session_id, path })).rejects.toMatchObject({
+        code: "invalid_request",
+        message: "The file path is not acceptable.",
+      });
+    }
+    await expect(
+      invoke("workspace_file_view", { session_id, path: ["src"] }),
+    ).rejects.toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("Only an ordinary file"),
+    });
+    for (const path of [["missing.txt"], ["README.md", "below"]]) {
+      await expect(invoke("workspace_file_view", { session_id, path })).rejects.toMatchObject({
+        code: "not_found",
+      });
+    }
+    await expect(
+      invoke("workspace_file_view", { session_id: "nope", path: ["README.md"] }),
+    ).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("lists two applications and opens only a listed one", async () => {
+    const { invoke } = createMockBackend();
+    const listed = (await invoke("workspace_file_handlers", {
+      session_id,
+      path: ["README.md"],
+    })) as { handlers: Array<{ id: string }>; note: string | null };
+    expect(listed.handlers.map((handler) => handler.id)).toEqual(
+      MOCK_FILE_HANDLERS.map((handler) => handler.id),
+    );
+    expect(listed.note).toBeNull();
+    await expect(
+      invoke("workspace_file_handlers", { session_id, path: ["missing"] }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    expect(
+      await invoke("workspace_file_open_with", {
+        session_id,
+        path: ["README.md"],
+        handler_id: MOCK_FILE_HANDLERS[0]?.id,
+      }),
+    ).toBeNull();
+    await expect(
+      invoke("workspace_file_open_with", {
+        session_id,
+        path: ["README.md"],
+        handler_id: "org.example.other.desktop",
+      }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(
+      invoke("workspace_file_open_with", {
+        session_id,
+        path: [".."],
+        handler_id: MOCK_FILE_HANDLERS[0]?.id,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
   });
 });
 

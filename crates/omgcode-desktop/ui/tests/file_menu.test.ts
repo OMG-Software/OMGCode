@@ -7,8 +7,13 @@ import type {
   GitStatusView,
   WorkspaceEntry,
 } from "../src/ipc/types";
-import { MENU_NONE, MENU_WAITING } from "../src/main/file_menu";
-import { createFileViewer, type FileViewer, VIEWER_BINARY } from "../src/main/file_viewer";
+import { attachFileMenu, closeFileMenu, MENU_NONE, MENU_WAITING } from "../src/main/file_menu";
+import {
+  createFileViewer,
+  type FileViewer,
+  VIEWER_BINARY,
+  VIEWER_LOADING,
+} from "../src/main/file_viewer";
 import { createFilesTab } from "../src/main/files_tab";
 import { createGitTab } from "../src/main/git_tab";
 import { type FakeIpc, installFakeIpc, rejection, settle } from "./helpers";
@@ -370,6 +375,218 @@ describe("the file menu in the Git tab", () => {
       session_id: "s-1",
       path: ["src", "lib.rs"],
     });
+    tab.dispose();
+  });
+});
+
+describe("the file menu's edges", () => {
+  it("reports a failed handler list, with the client's text when Rust gives none", async () => {
+    await filesTab({
+      workspace_file_handlers: () => rejection("not_found", "file not found"),
+    });
+    rightClick(fileRow("main.rs"));
+    await settle();
+    expect(menu()?.querySelector('[role="alert"]')?.textContent).toBe("file not found");
+    expect(menuItems()).toEqual(["View"]);
+
+    ipc.on("workspace_file_handlers", () => rejection("internal", ""));
+    rightClick(fileRow("main.rs"));
+    await settle();
+    expect(menu()?.querySelector('[role="alert"]')?.textContent).toBe(
+      "The applications could not be listed.",
+    );
+
+    ipc.on("workspace_file_handlers", () => {
+      throw new Error("transport");
+    });
+    rightClick(fileRow("main.rs"));
+    await settle();
+    expect(menu()?.querySelector('[role="alert"]')?.textContent).toBe("The command failed.");
+  });
+
+  it("drops a handler list or a failure that arrives after the menu closed", async () => {
+    const pending: Array<{ resolve: (value: FileHandlers) => void; reject: (e: unknown) => void }> =
+      [];
+    await filesTab({
+      workspace_file_handlers: () =>
+        new Promise<FileHandlers>((resolve, reject) => pending.push({ resolve, reject })),
+    });
+    rightClick(fileRow("main.rs"));
+    closeFileMenu();
+    pending[0]?.resolve(HANDLERS);
+    await settle();
+    expect(menu()).toBeNull();
+    rightClick(fileRow("main.rs"));
+    closeFileMenu();
+    pending[1]?.reject({ code: "internal", message: "late" });
+    await settle();
+    expect(menu()).toBeNull();
+    expect(document.body.textContent).not.toContain("late");
+  });
+
+  it("drops an open failure that arrives after the menu closed", async () => {
+    let fail: (reason: unknown) => void = () => undefined;
+    await filesTab({
+      workspace_file_open_with: () =>
+        new Promise<null>((_, reject) => {
+          fail = reject;
+        }),
+    });
+    rightClick(fileRow("main.rs"));
+    await settle();
+    item("Editor (default)").click();
+    await settle();
+    closeFileMenu();
+    fail({ code: "invalid_request", message: "late" });
+    await settle();
+    expect(menu()).toBeNull();
+  });
+
+  it("names a failure with no message by the client's text", async () => {
+    await filesTab({
+      workspace_file_open_with: () => {
+        throw new Error("transport");
+      },
+    });
+    rightClick(fileRow("main.rs"));
+    await settle();
+    item("Editor (default)").click();
+    await settle();
+    expect(menu()?.querySelector('[role="alert"]')?.textContent).toBe("The command failed.");
+  });
+
+  it("keeps the menu open on Escape or Tab while the confirmation is open", async () => {
+    await filesTab({ workspace_file_open_with: () => new Promise<null>(() => undefined) });
+    rightClick(fileRow("main.rs"));
+    await settle();
+    const chosen = item("Editor (default)");
+    chosen.click();
+    await settle();
+    const inside = menu() as HTMLElement;
+    for (const name of ["Escape", "Tab", "ArrowDown", "Home"]) {
+      key(inside, name);
+    }
+    expect(menu()).not.toBeNull();
+  });
+
+  it("wraps with ArrowUp, goes Home, and closes on Tab", async () => {
+    await filesTab();
+    rightClick(fileRow("main.rs"));
+    await settle();
+    key(document.activeElement as HTMLElement, "ArrowUp");
+    expect(document.activeElement?.textContent).toBe("<b>Viewer</b>");
+    key(document.activeElement as HTMLElement, "Home");
+    expect(document.activeElement?.textContent).toBe("View");
+    key(document.activeElement as HTMLElement, "x");
+    expect(menu()).not.toBeNull();
+    key(document.activeElement as HTMLElement, "Tab");
+    expect(menu()).toBeNull();
+  });
+
+  it("scrolls the menu into view where the webview can", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      await filesTab();
+      rightClick(fileRow("main.rs"));
+      expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it("does nothing on a row whose target is gone, and keeps a row's own tab stop", async () => {
+    ipc = installFakeIpc({});
+    const row = document.createElement("div");
+    row.tabIndex = 3;
+    document.body.append(row);
+    attachFileMenu(row, row, () => null, viewer);
+    expect(row.tabIndex).toBe(3);
+    rightClick(row);
+    key(row, "ContextMenu");
+    key(row, "Enter");
+    key(row, "a");
+    row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await settle();
+    expect(menu()).toBeNull();
+    expect(ipc.calls).toHaveLength(0);
+  });
+
+  it("opens nothing from a Files row left from an earlier session", async () => {
+    const tab = await filesTab();
+    const old = fileRow("main.rs");
+    tab.setSession("s-2");
+    rightClick(old);
+    old.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await settle();
+    expect(menu()).toBeNull();
+    expect(ipc.callsTo("workspace_file_view")).toHaveLength(0);
+  });
+});
+
+describe("the file viewer's edges", () => {
+  it("says an empty file is empty, reports a transport failure, and clears on close", async () => {
+    ipc = installFakeIpc({ workspace_file_view: () => text("") });
+    document.body.append(viewer.element);
+    viewer.show({ sessionId: "s-1", path: ["empty.txt"] });
+    expect(viewer.element.textContent).toContain(VIEWER_LOADING);
+    await settle();
+    expect(viewer.element.textContent).toContain("This file is empty.");
+    expect((viewer.element.querySelector("pre") as HTMLElement).hidden).toBe(true);
+
+    ipc.on("workspace_file_view", () => {
+      throw new Error("transport");
+    });
+    viewer.show({ sessionId: "s-1", path: ["x.txt"] });
+    await settle();
+    expect(viewer.element.querySelector('[role="alert"]')?.textContent).toBe(
+      "The file could not be shown: The command failed.",
+    );
+
+    ipc.on("workspace_file_view", () => text("kept"));
+    viewer.show({ sessionId: "s-1", path: ["x.txt"] });
+    await settle();
+    viewer.element.dispatchEvent(new Event("close"));
+    expect(viewer.element.querySelector("pre")?.textContent).toBe("");
+  });
+});
+
+describe("the file menu in the Git tab's edges", () => {
+  it("leaves events from its own menu to the menu, and opens nothing for an earlier session", async () => {
+    ipc = installFakeIpc({
+      workspace_git_status: () => ({
+        branch: { state: "branch", name: "main", note: null },
+        state: "ready",
+        note: null,
+        paths: [{ path: "src/lib.rs", index: "modified", worktree: null, openable: true }],
+        truncated: false,
+      }),
+      workspace_file_handlers: () => HANDLERS,
+      workspace_file_view: () => text("x"),
+    });
+    const tab = createGitTab(viewer);
+    document.body.append(tab.element, viewer.element);
+    tab.showSession("s-1");
+    await settle();
+    const row = document.querySelector<HTMLElement>(".git-row") as HTMLElement;
+    rightClick(row);
+    await settle();
+    const inside = menu() as HTMLElement;
+    // A key, a right-click, or a double-click inside the menu bubbles through the row.
+    key(inside, "Enter");
+    key(inside, "F10", true);
+    expect(rightClick(inside).defaultPrevented).toBe(true);
+    inside.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await settle();
+    expect(document.querySelectorAll(".file-menu")).toHaveLength(1);
+    expect(ipc.callsTo("workspace_file_view")).toHaveLength(0);
+
+    tab.showSession("s-2");
+    await settle();
+    row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    key(row, "Enter");
+    await settle();
+    expect(ipc.callsTo("workspace_file_view")).toHaveLength(0);
     tab.dispose();
   });
 });
