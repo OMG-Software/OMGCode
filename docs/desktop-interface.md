@@ -2210,7 +2210,7 @@ settings store is absent or at revision 0, finished when it has any later
 revision, so an installation configured by the CLI or an earlier build never
 sees the guide. Rust decides while it holds the settings store open, so the
 store's exclusive lock orders the decision against the CLI or another
-process. An answer that cannot be written is kept in the process and written
+process; **Finish setup** writes under the same lock. An answer that cannot be written is kept in the process and written
 again on each read, so choosing a root meanwhile does not end the guide. A
 marker that cannot be read counts as finished and is left alone. At launch,
 before any window loads, the shell asks the same question, creating the empty

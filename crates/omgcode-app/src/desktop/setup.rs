@@ -137,10 +137,16 @@ impl DesktopService {
     /// # Errors
     ///
     /// `setup` when the file cannot be written, `internal` for a poisoned
-    /// lock, and the errors of
+    /// lock, `busy` or `control` when the settings store cannot be opened,
+    /// and the errors of
     /// [`settings_overview`](Self::settings_overview).
     pub fn settings_finish_setup(&self) -> Result<SettingsOverview, DesktopError> {
         {
+            // The store first, then the marker's mutex, as every decision
+            // takes them: the store's exclusive lock keeps another process
+            // from deciding between this write and its own, which would put
+            // its first answer back over this one.
+            let store = self.inner.open_or_create_control()?;
             let mut unrecorded = self
                 .inner
                 .setup
@@ -148,6 +154,8 @@ impl DesktopService {
                 .map_err(|_| DesktopError::poisoned())?;
             save(&self.inner.data_root, true).map_err(|_| DesktopError::setup())?;
             *unrecorded = None;
+            drop(unrecorded);
+            drop(store);
         }
         self.settings_overview()
     }

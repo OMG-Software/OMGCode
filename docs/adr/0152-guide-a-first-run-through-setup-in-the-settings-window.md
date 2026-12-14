@@ -68,7 +68,8 @@ older build refuses when it sees an action it does not know.
    not end the guide on the next launch, and an existing installation never
    sees it. The answer is decided while the settings store is held open, so
    its exclusive lock orders the decision against any other process that
-   configures the store or decides. An answer that cannot be written is kept
+   configures the store or decides, and **Finish setup** writes under the
+   same lock, so no other process's first answer can replace it. An answer that cannot be written is kept
    in the process and written again on each read, so a root chosen meanwhile
    cannot turn it into "finished". A marker that exists but cannot be used
    counts as finished and is left alone. A poisoned lock also counts as
