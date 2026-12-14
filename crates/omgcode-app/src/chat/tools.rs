@@ -281,6 +281,7 @@ mod tests {
 
     use super::*;
     use crate::chat::{ChatClients, DEFAULT_TURN_TIMEOUT_SECONDS};
+    use crate::model_client::ModelClient;
 
     fn pair(error: AppError) -> (&'static str, String) {
         (error.code(), error.into_message())
@@ -289,8 +290,8 @@ mod tests {
     #[test]
     fn chat_reserves_a_final_request_for_each_valid_tool_call_budget() {
         let mut settings = ChatSettings::new("http://127.0.0.1:1234/v1", "model", 8192);
-        assert_eq!(settings.max_tool_calls, 1000);
-        for limit in [1, 128, 1000] {
+        assert_eq!(settings.max_tool_calls, 500);
+        for limit in [1, 128, 500, 1000] {
             settings.max_tool_calls = limit;
             assert!(ChatClients::new(&settings, None).is_ok());
             let limits = chat_limits(&settings);
@@ -339,6 +340,39 @@ mod tests {
         }
         assert_eq!(pair(turn_error(TurnError::Timeout, None, Duration::from_secs(900))),
             ("turn", "The tool-enabled turn reached its time limit of 900 seconds. Start a new turn or increase the limit.".to_owned()));
+    }
+
+    /// The chat completion timeout reaches both clients of a hosted
+    /// connection, and a value outside one second to one hour is refused
+    /// before any request (ADR-0150).
+    #[test]
+    fn chat_applies_the_chat_completion_timeout_to_both_clients() {
+        let mut settings = ChatSettings::new("https://ollama.com/v1", "model", 8192);
+        assert_eq!(settings.request_timeout_seconds, 1800);
+        let deadlines = |clients: &ChatClients| {
+            [&clients.chat, &clients.summary].map(|client| match client {
+                ModelClient::Http(client) => client.request_timeout(),
+                ModelClient::ClaudeCode(_) => panic!("an HTTP connection"),
+            })
+        };
+        for timeout in [1, 1800, 3600] {
+            settings.request_timeout_seconds = timeout;
+            let clients = ChatClients::new(&settings, Some("not-a-real-key")).expect("clients");
+            assert_eq!(deadlines(&clients), [Duration::from_secs(timeout); 2]);
+        }
+        for timeout in [0, 3601] {
+            settings.request_timeout_seconds = timeout;
+            let error = ChatClients::new(&settings, Some("not-a-real-key"))
+                .err()
+                .expect("invalid timeout");
+            assert_eq!(
+                pair(error),
+                (
+                    "configuration",
+                    "Chat completion timeout must be between 1 and 3600 seconds.".to_owned()
+                )
+            );
+        }
     }
 
     #[test]

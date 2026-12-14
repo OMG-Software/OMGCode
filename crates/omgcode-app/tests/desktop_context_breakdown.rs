@@ -284,6 +284,7 @@ fn global_and_workspace_instructions_are_split_and_add_up() {
             "max_output_tokens": 2048,
             "max_tool_calls": 8,
             "turn_timeout_seconds": 60,
+            "request_timeout_seconds": 60,
             "instructions": "Be brief."
         }})))
         .expect("global instructions");
@@ -351,6 +352,7 @@ fn the_totals_are_those_of_the_composer_meter() {
             "max_output_tokens": 1024,
             "max_tool_calls": 8,
             "turn_timeout_seconds": 60,
+            "request_timeout_seconds": 60,
             "instructions": ""
         }})))
         .expect("budgets");
@@ -396,6 +398,7 @@ fn a_context_that_fits_the_threshold_reports_no_limit() {
             "max_output_tokens": 10_240,
             "max_tool_calls": 8,
             "turn_timeout_seconds": 60,
+            "request_timeout_seconds": 60,
             "instructions": ""
         }})))
         .expect("budgets");

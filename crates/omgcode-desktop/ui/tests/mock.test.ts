@@ -1248,6 +1248,7 @@ describe("mock chat defaults (ADR-0080)", () => {
         max_output_tokens: 2048,
         max_tool_calls: 32,
         turn_timeout_seconds: 300,
+        request_timeout_seconds: 120,
         instructions: "Be brief.",
       },
     });
@@ -1263,6 +1264,8 @@ describe("mock chat defaults (ADR-0080)", () => {
     expect(saved.enter_to_send).toBe(false);
     const overview = (await invoke("settings_overview", {})) as SettingsOverview;
     expect(overview.chat.defaults.context_tokens).toBe(65_536);
+    expect(overview.chat.defaults.request_timeout_seconds).toBe(120);
+    expect(saved.settings.request_timeout_seconds).toBe(120);
     expect(overview.chat.source).toBe("saved");
     await expect(
       invoke("chat_preferences_save", {

@@ -21,6 +21,7 @@ use super::wire::{
     WorkspaceInstructionsRequest,
 };
 use crate::chat::validate_turn_budgets;
+use omgcode_core::provider::MAX_REQUEST_TIMEOUT;
 use omgcode_core::turn::{MAX_TOOL_CALLS, MAX_TURN_DEADLINE};
 
 impl DesktopService {
@@ -67,6 +68,7 @@ impl DesktopService {
                 saved.max_output_tokens = defaults.max_output_tokens;
                 saved.max_tool_calls = defaults.max_tool_calls;
                 saved.turn_timeout_seconds = defaults.turn_timeout_seconds;
+                saved.request_timeout_seconds = defaults.request_timeout_seconds;
                 saved.instructions = defaults.instructions;
             })?;
         }
@@ -192,7 +194,11 @@ fn check_budgets(defaults: &ChatBudgetsDto) -> Result<(), String> {
             MAX_SAVED_INSTRUCTIONS_BYTES / 1024
         ));
     }
-    validate_turn_budgets(defaults.max_tool_calls, defaults.turn_timeout_seconds)
+    validate_turn_budgets(
+        defaults.max_tool_calls,
+        defaults.turn_timeout_seconds,
+        defaults.request_timeout_seconds,
+    )
 }
 
 /// The chat defaults the `settings` window shows: the saved values, or the
@@ -209,6 +215,7 @@ pub(super) fn chat_defaults_view(data_root: &Path) -> ChatDefaultsView {
             max_output_tokens: saved.max_output_tokens,
             max_tool_calls: saved.max_tool_calls,
             turn_timeout_seconds: saved.turn_timeout_seconds,
+            request_timeout_seconds: saved.request_timeout_seconds,
             instructions: saved.instructions,
         },
         source,
@@ -216,6 +223,7 @@ pub(super) fn chat_defaults_view(data_root: &Path) -> ChatDefaultsView {
         max_output_tokens_max: u32::MAX,
         tool_call_limit_max: MAX_TOOL_CALLS,
         turn_timeout_seconds_max: MAX_TURN_DEADLINE.as_secs(),
+        request_timeout_seconds_max: MAX_REQUEST_TIMEOUT.as_secs(),
         instructions_max_bytes: Some(MAX_SAVED_INSTRUCTIONS_BYTES),
     }
 }

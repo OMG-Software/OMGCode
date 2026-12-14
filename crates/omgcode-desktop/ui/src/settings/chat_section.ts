@@ -29,6 +29,7 @@ const NUMBER_FIELDS: ReadonlyArray<
   ["max_output_tokens", "Max output tokens", 1],
   ["max_tool_calls", "Tool calls per turn", 1],
   ["turn_timeout_seconds", "Tool-enabled turn timeout (seconds)", 1],
+  ["request_timeout_seconds", "Chat completion timeout (seconds)", 1],
 ];
 
 /** The draft of the saved values, as the form shows them. */
@@ -38,6 +39,7 @@ export function draftOf(defaults: ChatBudgets): ChatDraft {
     max_output_tokens: String(defaults.max_output_tokens),
     max_tool_calls: String(defaults.max_tool_calls),
     turn_timeout_seconds: String(defaults.turn_timeout_seconds),
+    request_timeout_seconds: String(defaults.request_timeout_seconds),
     instructions: defaults.instructions,
   };
 }
@@ -48,6 +50,7 @@ function maxOf(key: keyof ChatDraft, chat: ChatDefaultsView): number | null {
   if (key === "max_output_tokens") return chat.max_output_tokens_max;
   if (key === "max_tool_calls") return chat.tool_call_limit_max;
   if (key === "turn_timeout_seconds") return chat.turn_timeout_seconds_max;
+  if (key === "request_timeout_seconds") return chat.request_timeout_seconds_max;
   return null;
 }
 
@@ -78,6 +81,7 @@ export function budgetsOf(draft: ChatDraft, chat: ChatDefaultsView): ChatBudgets
     max_output_tokens: numbers.max_output_tokens ?? 0,
     max_tool_calls: numbers.max_tool_calls ?? 0,
     turn_timeout_seconds: numbers.turn_timeout_seconds ?? 0,
+    request_timeout_seconds: numbers.request_timeout_seconds ?? 0,
     instructions: draft.instructions,
   };
 }
@@ -177,7 +181,7 @@ export function chatDefaultsBlock({
     chat.source === "unreadable" ? el("p", { class: "notice", text: DEFAULTS_UNREADABLE }) : null,
     card(
       "Budgets",
-      el("div", { class: "number-grid" }, ...fields),
+      el("div", { class: "budget-fields" }, ...fields),
       el("p", { class: "muted", text: COMPACTION_HELP }),
     ),
     card(

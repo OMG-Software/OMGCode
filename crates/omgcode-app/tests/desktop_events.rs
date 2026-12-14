@@ -637,7 +637,8 @@ fn a_send_refused_synchronously_pushes_no_event() {
 
 // ---- Cancelling and shutting down a streamed turn (ADR-0050) ----
 
-/// The slowest acceptable cancellation. The request deadline is 30 seconds.
+/// The slowest acceptable cancellation. The request deadline is the chat
+/// completion timeout, 1800 seconds by default (ADR-0150).
 const CANCEL_BOUND: Duration = Duration::from_secs(5);
 
 /// The status of one session in the active session tree.

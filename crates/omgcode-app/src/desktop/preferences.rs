@@ -40,7 +40,9 @@ use omgcode_core::turn::DEFAULT_MAX_TOOL_CALLS;
 
 use super::error::DesktopError;
 use super::wire::{ChatPreferencesDto, enter_to_send_default};
-use crate::chat::{DEFAULT_TURN_TIMEOUT_SECONDS, validate_turn_budgets};
+use crate::chat::{
+    DEFAULT_REQUEST_TIMEOUT_SECONDS, DEFAULT_TURN_TIMEOUT_SECONDS, validate_turn_budgets,
+};
 
 /// Output reserve of the built-in preferences (ADR-0129).
 const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 256_000;
@@ -150,7 +152,11 @@ fn check(preferences: &ChatPreferencesDto) -> Result<(), String> {
             "The context size is over {CONTEXT_TOKENS_MAX} tokens."
         ));
     }
-    validate_turn_budgets(preferences.max_tool_calls, preferences.turn_timeout_seconds)
+    validate_turn_budgets(
+        preferences.max_tool_calls,
+        preferences.turn_timeout_seconds,
+        preferences.request_timeout_seconds,
+    )
 }
 
 /// Read the saved preferences.
@@ -214,6 +220,7 @@ pub(super) fn built_in() -> ChatPreferencesDto {
         max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
         max_tool_calls: DEFAULT_MAX_TOOL_CALLS,
         turn_timeout_seconds: DEFAULT_TURN_TIMEOUT_SECONDS,
+        request_timeout_seconds: DEFAULT_REQUEST_TIMEOUT_SECONDS,
         instructions: String::new(),
         compact_threshold: DEFAULT_DESKTOP_COMPACT_THRESHOLD,
         auto_compact: DEFAULT_DESKTOP_AUTO_COMPACT,
@@ -399,6 +406,7 @@ mod tests {
             max_output_tokens: 2048,
             max_tool_calls: 64,
             turn_timeout_seconds: 600,
+            request_timeout_seconds: 240,
             instructions: "Prefer short answers.".to_owned(),
             compact_threshold: 24_000,
             auto_compact: true,
@@ -419,8 +427,9 @@ mod tests {
         .expect("write an older file");
         let loaded = load(&root).expect("load").expect("present");
         assert!(loaded.enter_to_send);
-        assert_eq!(loaded.max_tool_calls, 1000);
+        assert_eq!(loaded.max_tool_calls, 500);
         assert_eq!(loaded.turn_timeout_seconds, 1800);
+        assert_eq!(loaded.request_timeout_seconds, 1800);
         assert_eq!(loaded.model, "m");
         fs::remove_dir_all(root).expect("cleanup");
     }

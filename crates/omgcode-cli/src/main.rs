@@ -17,10 +17,10 @@ mod stream_cli;
 use clap::{Args, Parser, Subcommand};
 use omgcode_app::{
     AppError, ChatClients, ChatHooks, ChatSettings, ChatStreamEvent, ChatTurnInput,
-    ConnectionSource, DEFAULT_TURN_TIMEOUT_SECONDS, LmToken, LocalConnection,
-    MODEL_TOOLS_SUPPORTED, ModelClient, claude_code_endpoint, compact_journal, create_session,
-    data_root, read_lm_token, redact_known_secret, resolve_claude_code, resolve_local_connection,
-    run_chat_turn_with_clients,
+    ConnectionSource, DEFAULT_REQUEST_TIMEOUT_SECONDS, DEFAULT_TURN_TIMEOUT_SECONDS, LmToken,
+    LocalConnection, MODEL_TOOLS_SUPPORTED, ModelClient, claude_code_endpoint, compact_journal,
+    create_session, data_root, read_lm_token, redact_known_secret, resolve_claude_code,
+    resolve_local_connection, run_chat_turn_with_clients,
 };
 use omgcode_core::context::{ContextBudget, DEFAULT_COMPACT_THRESHOLD};
 use omgcode_core::control::{ClaudeCodePaths, ProviderKind};
@@ -239,6 +239,10 @@ struct ChatArgs {
     /// Cooperative timeout in seconds for a tool-enabled turn (1–3600).
     #[arg(long, default_value_t = DEFAULT_TURN_TIMEOUT_SECONDS)]
     turn_timeout_seconds: u64,
+    /// Chat completion timeout: the deadline in seconds of each model request
+    /// to an OpenAI-compatible connection (1–3600, ADR-0150).
+    #[arg(long, default_value_t = DEFAULT_REQUEST_TIMEOUT_SECONDS)]
+    request_timeout_seconds: u64,
     /// User-level preferences. This cannot replace the compiled base prompt.
     #[arg(long, default_value = "")]
     instructions: String,
@@ -608,6 +612,7 @@ fn chat(data_dir: Option<PathBuf>, mut args: ChatArgs) -> Result<(), CliError> {
         max_output_tokens: args.max_output_tokens,
         max_tool_calls: args.max_tool_calls,
         turn_timeout_seconds: args.turn_timeout_seconds,
+        request_timeout_seconds: args.request_timeout_seconds,
         instructions: args.instructions,
         compact_threshold: args.compact_threshold,
         auto_compact: args.auto_compact,

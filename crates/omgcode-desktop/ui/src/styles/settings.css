@@ -743,10 +743,15 @@
   gap: 20px;
 }
 
-.number-grid {
+/* The budgets one below another, each on its own line. */
+.budget-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 14px 20px;
+  gap: 14px;
+}
+
+.budget-fields input {
+  width: 100%;
+  max-width: 240px;
 }
 
 .chat-defaults textarea,

@@ -103,6 +103,7 @@ interface Budgets {
   max_output_tokens: number;
   max_tool_calls: number;
   turn_timeout_seconds: number;
+  request_timeout_seconds: number;
   instructions: string;
 }
 
@@ -278,6 +279,7 @@ export function createComposer(
       max_output_tokens: budgets?.max_output_tokens ?? 0,
       max_tool_calls: budgets?.max_tool_calls ?? 0,
       turn_timeout_seconds: budgets?.turn_timeout_seconds ?? 0,
+      request_timeout_seconds: budgets?.request_timeout_seconds ?? 0,
       instructions: budgets?.instructions ?? "",
       compact_threshold: Number(threshold.value),
       auto_compact: autoCompact.checked,
@@ -331,6 +333,7 @@ export function createComposer(
       max_output_tokens: settings.max_output_tokens,
       max_tool_calls: settings.max_tool_calls,
       turn_timeout_seconds: settings.turn_timeout_seconds,
+      request_timeout_seconds: settings.request_timeout_seconds,
       instructions: settings.instructions,
     };
     if (connection.status() === null) {

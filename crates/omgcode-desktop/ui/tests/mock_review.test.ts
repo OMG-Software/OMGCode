@@ -330,6 +330,7 @@ describe("mock review: a review session", () => {
         max_output_tokens: 1024,
         max_tool_calls: 8,
         turn_timeout_seconds: 60,
+        request_timeout_seconds: 60,
         instructions: "",
         compact_threshold: 200_000,
         auto_compact: true,
