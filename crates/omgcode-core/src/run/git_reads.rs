@@ -11,7 +11,7 @@
 //! to be released, and reports a read still live at its deadline as
 //! unconfirmed, as it does a run.
 
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +22,7 @@ use uuid::Uuid;
 
 use super::{CONTROL_POLL, RunError, WATCH_POLL, stamp};
 use crate::control::{ControlError, ControlStore};
-use crate::storage::{self, StorageError};
+use crate::storage::{self, LockedFile, StorageError};
 
 /// The folder below the run journal root that holds the leases.
 const LEASE_DIRECTORY: &str = "git-reads";
@@ -71,13 +71,13 @@ impl Probe {
 
 /// Lease handles kept open until the process exits, for workers whose
 /// cleanup was unconfirmed.
-static KEPT: Mutex<Vec<File>> = Mutex::new(Vec::new());
+static KEPT: Mutex<Vec<LockedFile>> = Mutex::new(Vec::new());
 
 /// The lease a model Git read holds from before it releases the settings lock
 /// until its worker has ended. Dropping it releases the lock and removes the
 /// file.
 pub(crate) struct GitReadLease {
-    file: Option<File>,
+    file: Option<LockedFile>,
     path: PathBuf,
 }
 

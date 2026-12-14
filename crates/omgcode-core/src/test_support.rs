@@ -1,5 +1,5 @@
-//! Helpers shared by tests that need the real native credential store or a
-//! loopback mock HTTP server.
+//! Helpers shared by tests that need the real native credential store, a
+//! loopback mock HTTP server, or a script to run.
 
 use std::fs;
 use std::io::Read;
@@ -59,6 +59,35 @@ pub(crate) fn await_client_close(stream: &mut impl Read) -> bool {
             Err(_) => return false,
         }
     }
+}
+
+/// Write `contents` to a new executable script at `path`, mode 0755, without
+/// this test process ever holding the file open.
+///
+/// A spawn from any thread clones the whole descriptor table, and the clone
+/// keeps every description until its `exec` closes the copy; `O_CLOEXEC`
+/// does not shorten that. A script written with `std::fs::write` can
+/// therefore still be open for writing in a child that another test cloned
+/// meanwhile, and Linux refuses to run a file open for writing with
+/// `ETXTBSY` ("Text file busy"). Here a single-threaded `sh` writes the file,
+/// so no clone of it can hold the file, and it has exited, closing everything,
+/// before this returns. Retrying the run instead would hide the race.
+#[cfg(unix)]
+pub(crate) fn write_script(path: &Path, contents: &str) {
+    let status = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"printf '%s' "$1" > "$2" && chmod 755 "$2""#,
+            "write_script",
+        ])
+        .arg(contents)
+        .arg(path)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(std::process::Stdio::null())
+        .status()
+        .expect("start sh to write the script");
+    assert!(status.success(), "sh wrote the script: {status}");
 }
 
 /// Create `data` as a private data root. Windows temporary directories

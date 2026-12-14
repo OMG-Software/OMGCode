@@ -1,6 +1,9 @@
-//! The journal scan that fixtures use to find the native items they delete.
+//! The journal scan that fixtures use to find the native items they delete,
+//! and the script writer that tests which run a script use.
 
 use std::fs;
+#[cfg(unix)]
+use std::path::Path;
 
 use uuid::Uuid;
 
@@ -117,4 +120,64 @@ fn a_failed_call_names_every_item_it_may_have_left() {
         replaced: Some(old.clone()),
     };
     assert_eq!(error_credential_ids(&rebinding), vec![new, old]);
+}
+
+/// Runs `count` scripts, each written by `write` just before it runs, while
+/// two other threads keep starting children, and returns how many runs
+/// failed and how many children the other threads started.
+#[cfg(unix)]
+fn run_scripts_while_spawning(count: usize, write: impl Fn(&Path, &str)) -> (usize, u64) {
+    use std::process::{Command, Stdio};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let folder = tempfile::tempdir().expect("script folder");
+    let stop = Arc::new(AtomicBool::new(false));
+    let spawners: Vec<_> = (0..2)
+        .map(|_| {
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let mut started = 0_u64;
+                while !stop.load(Ordering::Relaxed) {
+                    let status = Command::new("/bin/true")
+                        .stdin(Stdio::null())
+                        .status()
+                        .expect("start a background child");
+                    assert!(status.success(), "{status}");
+                    started += 1;
+                }
+                started
+            })
+        })
+        .collect();
+    let mut failed = 0;
+    for index in 0..count {
+        let path = folder.path().join(format!("script-{index}"));
+        write(&path, "#!/bin/sh\necho ran\n");
+        let ran = Command::new(&path)
+            .env_clear()
+            .stdin(Stdio::null())
+            .output()
+            .is_ok_and(|output| output.status.success() && output.stdout == b"ran\n");
+        if !ran {
+            failed += 1;
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    let started = spawners
+        .into_iter()
+        .map(|spawner| spawner.join().expect("background spawner"))
+        .sum();
+    (failed, started)
+}
+
+/// A script that `write_script` wrote runs even while other threads start
+/// children, which a script written through `std::fs::write` does not
+/// (`ETXTBSY`), because a child cloned meanwhile can hold it open for writing.
+#[cfg(unix)]
+#[test]
+fn a_written_script_runs_while_other_threads_start_children() {
+    let (failed, started) = run_scripts_while_spawning(200, super::write_script);
+    assert!(started > 0, "the background threads started no child");
+    assert_eq!(failed, 0, "{failed} of 200 scripts did not run");
 }

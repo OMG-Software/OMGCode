@@ -10,7 +10,7 @@
 //! operator acknowledges it. A record never authorizes anything.
 
 use std::collections::HashSet;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -25,7 +25,7 @@ use uuid::{Uuid, Version};
 
 use crate::policy::WorkspaceId;
 use crate::session::NativePath;
-use crate::storage::{self, StorageError};
+use crate::storage::{self, LockedFile, StorageError};
 use crate::workspace::DirectoryRecord;
 
 const FILE_NAME: &str = "runs-v1.jsonl";
@@ -399,7 +399,7 @@ impl ReplayState {
 
 /// A locked run journal. Drop it to release the lock.
 pub(crate) struct RunJournal {
-    file: File,
+    file: LockedFile,
     store_id: Uuid,
     entries: Vec<RunEntry>,
     event_ids: HashSet<Uuid>,
@@ -636,7 +636,7 @@ impl RunJournal {
         }
         let mut file = storage::open_locked_file(path, false)?;
         let mut bytes = Vec::new();
-        Read::by_ref(&mut file)
+        Read::by_ref(&mut *file)
             .take(u64::try_from(MAX_BYTES + 1).map_err(|_| RunJournalError::LimitReached)?)
             .read_to_end(&mut bytes)?;
         if bytes.is_empty() || bytes.len() > MAX_BYTES || !bytes.ends_with(b"\n") {
@@ -672,7 +672,7 @@ impl RunJournal {
         Ok((journal, bytes))
     }
 
-    fn empty(file: File, store_id: Uuid) -> Self {
+    fn empty(file: LockedFile, store_id: Uuid) -> Self {
         Self {
             file,
             store_id,

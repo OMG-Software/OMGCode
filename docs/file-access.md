@@ -887,6 +887,12 @@ It is a strict, private, single-link journal of at most 4 KiB and two records,
 bound to the control-store UUID and a new replacement-store UUID. Its two states
 are `initializing` and `ready`, in that order. It is part of the aggregate
 replacement quota and must receive the same native storage protection.
+Every open of the store takes the anchor's exclusive lock without waiting and
+reports `checkpoint_busy` while another open holds it. Closing the store
+unlocks the anchor before it closes the file. On Linux a child that another
+thread starts meanwhile shares the anchor's open file description until its
+`exec`, and a close alone would leave the lock held until then, so the next
+open would report `checkpoint_busy` with no store open (0.98.1).
 
 Persist and sync the exclusive `initializing` record and its parent entry
 before creating the store. Exclusively create the store and its header-only ledger;

@@ -145,7 +145,6 @@ fn fake(directory: &std::path::Path, answer: &[&str]) -> CredentialManager {
     };
     #[cfg(unix)]
     let path = {
-        use std::os::unix::fs::PermissionsExt;
         let path = directory.join("gcm");
         let mut script = String::from("#!/bin/sh\ncat > /dev/null\n");
         for line in answer {
@@ -154,9 +153,7 @@ fn fake(directory: &std::path::Path, answer: &[&str]) -> CredentialManager {
         if answer.is_empty() {
             script.push_str("echo 'fatal: no credential' >&2\nexit 1\n");
         }
-        std::fs::write(&path, script).expect("script");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-            .expect("executable");
+        crate::test_support::write_script(&path, &script);
         path
     };
     CredentialManager::unchecked(path)
@@ -242,7 +239,6 @@ fn recording(
     };
     #[cfg(unix)]
     let path = {
-        use std::os::unix::fs::PermissionsExt;
         let path = directory.join("gcm-recording");
         let mut script = String::from("#!/bin/sh\ncat > \"$(dirname \"$0\")/$1.txt\"\n");
         if let Some(action) = fails {
@@ -253,9 +249,7 @@ fn recording(
         for line in answer {
             script.push_str(&format!("echo '{line}'\n"));
         }
-        std::fs::write(&path, script).expect("script");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-            .expect("executable");
+        crate::test_support::write_script(&path, &script);
         path
     };
     CredentialManager::unchecked(path)

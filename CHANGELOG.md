@@ -4,6 +4,40 @@ Changes are recorded here before a release version is assigned.
 
 ## Unreleased
 
+### Fixed
+
+- Version 0.98.1 releases a store's file lock when the store closes, even
+  while a child process that another thread just started shares the file.
+  On Unix an `flock` belongs to the open file description, and a child
+  shares every description of its parent from its clone until its `exec`.
+  Before, closing a checkpoint store, settings store, journal, or run owner
+  lock left the lock held for that window, so the next open in the same
+  process could fail as busy with nothing open: `checkpoint_busy` from a
+  checkpoint apply, restore, or inspection, a busy settings store, or a run
+  owner read as still live. The Linux `tmpfs` CI job failed
+  `deletion_frees_a_retained_slot_without_evicting_history` with
+  `Checkpoint(Busy)` this way.
+  - `storage::LockedFile` holds the lock and unlocks before the file closes,
+    which releases it on the description whatever copies remain. The
+    checkpoint anchor and every `open_locked_file` user (settings, session,
+    action, approval, run, and file-operation journals, run owner locks, and
+    Git read leases) now hold one. Locks that the Claude Code turn, ChatGPT
+    sign-in, and review tool code take on a plain `File` are unchanged.
+  - On this Linux host, with eight threads starting `/bin/true` in a loop,
+    the unfixed store reported `checkpoint_busy` for 2,463, 2,686, and 2,663
+    of 5,000 inspections in three runs, and the fixed store for none of
+    15,000.
+- Core unit tests no longer fail with `ETXTBSY` ("Text file busy") when they
+  run a script they have just written. A child that another test thread
+  started could still hold the script open for writing until its `exec`, and
+  Linux refuses to run such a file. The Linux `zfs` CI job failed
+  `a_git_older_than_2_31_is_refused` this way. The Git version and Git
+  Credential Manager stand-ins are now written by
+  `test_support::write_script`, which has a single-threaded `sh` write them,
+  so the test process never holds them open. Under the same eight-thread
+  load, the old fixture failed 115 and 109 of 1,000 version checks and the new
+  one none of 3,000; no run is retried.
+
 ### Added
 
 - The Testing build workflow publishes unsigned Linux packages in the rolling
