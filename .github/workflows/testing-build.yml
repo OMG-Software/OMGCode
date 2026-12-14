@@ -231,11 +231,125 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  linux-frontend:
+    name: Build the frontend for the Linux packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - name: Build the desktop frontend
+        working-directory: crates/omgcode-desktop/ui
+        run: |
+          npm ci --ignore-scripts
+          npm run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Not matched by the publish job's omgcode-* pattern.
+          name: linux-ui-dist
+          path: crates/omgcode-desktop/ui/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  package-linux:
+    # Distribution packages (ADR-0151). Each builds in a container of the
+    # distribution it targets, so the binaries link that release's glibc,
+    # WebKitGTK, and OpenSSL, then installs in a fresh container of the same
+    # image, where the package manager resolves the runtime dependencies.
+    # Images are pinned by image index digest; update a digest deliberately
+    # to pick up newer distribution packages.
+    name: Package (${{ matrix.os }}, ${{ matrix.format }})
+    needs: linux-frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: fedora44
+            format: rpm
+            # The same digest as the package-fedora archive job.
+            image: registry.fedoraproject.org/fedora:44@sha256:98b558564d3510363f0f706a44b1ee9de461b030373d741c5729ae3f24d8cb26
+            asset: omgcode-fedora44-x86_64.rpm
+          - os: fedora45
+            format: rpm
+            # Pinned on 2026-12-14.
+            image: registry.fedoraproject.org/fedora:45@sha256:39f697f9b73c464b15200cc4bdd541440724a4c7b9b4322df337a9d6e6f51f91
+            asset: omgcode-fedora45-x86_64.rpm
+          - os: opensuse-leap16.0
+            format: rpm
+            # Pinned on 2026-12-14.
+            image: registry.opensuse.org/opensuse/leap:16.0@sha256:613e8f412410c9e4ea2b11da08ecb27d8e87a05d7fb5d3805ba1366a469075f3
+            asset: omgcode-opensuse-leap16.0-x86_64.rpm
+          - os: ubuntu24.04
+            format: deb
+            # Pinned on 2026-12-14.
+            image: docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+            asset: omgcode-ubuntu24.04-amd64.deb
+          - os: ubuntu26.04
+            format: deb
+            # Pinned on 2026-12-14.
+            image: docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+            asset: omgcode-ubuntu26.04-amd64.deb
+          - os: debian13
+            format: deb
+            # Pinned on 2026-12-14.
+            image: docker.io/library/debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+            asset: omgcode-debian13-amd64.deb
+          - os: arch
+            format: pkg.tar.zst
+            # A rolling release: the pinned image is upgraded with pacman -Syu
+            # before the build and before the install check. Pinned on
+            # 2026-12-14.
+            image: docker.io/library/archlinux:latest@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
+            asset: omgcode-arch-x86_64.pkg.tar.zst
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-ui-dist
+          path: crates/omgcode-desktop/ui/dist
+      - name: Build the package in the distribution's container
+        env:
+          IMAGE: ${{ matrix.image }}
+          OS: ${{ matrix.os }}
+          ASSET: ${{ matrix.asset }}
+        # The container gets the checkout and the run's identifiers for
+        # BUILD-INFO.txt, never a token. PACKAGE_RELEASE is the run number,
+        # so each rolling build's package sorts after the one before it.
+        run: |
+          docker run --rm \
+            -e PACKAGE_RELEASE="$GITHUB_RUN_NUMBER" \
+            -e GITHUB_SHA -e GITHUB_RUN_ID -e GITHUB_SERVER_URL -e GITHUB_REPOSITORY \
+            -v "$PWD:/src" -w /src \
+            "$IMAGE" bash packaging/linux/build.sh "$OS" "dist/$ASSET"
+      - name: Install the package in a fresh container and check that it starts
+        env:
+          IMAGE: ${{ matrix.image }}
+          OS: ${{ matrix.os }}
+          ASSET: ${{ matrix.asset }}
+        run: |
+          docker run --rm \
+            -v "$PWD/packaging:/packaging:ro" -v "$PWD/dist:/dist:ro" \
+            "$IMAGE" bash /packaging/linux/verify.sh "$OS" "/dist/$ASSET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: omgcode-${{ matrix.os }}-${{ matrix.format }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: Publish the latest release
     # Publish only after every test and package job succeeds, and only from
     # main; a manual run on another branch builds but does not publish.
-    needs: [rust, frontend, package-windows, package-ubuntu, package-fedora]
+    needs: [rust, frontend, package-windows, package-ubuntu, package-fedora, package-linux]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -268,12 +382,29 @@ jobs:
           This tag moves on every merge to \`main\`. The build is not
           release-qualified and makes no sandbox, platform, or security claim
           beyond the [platform support guide](${GITHUB_SERVER_URL}/${GH_REPO}/blob/${GITHUB_SHA}/docs/platform-support.md).
-          There is no installer: each archive holds \`omgcode\`, \`omgcode-desktop\`,
-          the licence, the README, and \`BUILD-INFO.txt\`.
+          Each archive holds \`omgcode\`, \`omgcode-desktop\`, the licence, the
+          README, and \`BUILD-INFO.txt\`. There is no Windows installer.
 
           - Windows x86_64: built on Windows Server 2025; tests ran on the same image.
           - Ubuntu x86_64: built on \`ubuntu-latest\`; tests ran on the same image.
           - Fedora 44 x86_64: built in a Fedora 44 container; only a start-up check ran.
+
+          Unsigned Linux packages, each built in a container of its distribution and
+          installed in a fresh one, where only start-up checks ran; the workspace
+          tests did not run on these distributions. They put \`omgcode\` and
+          \`omgcode-desktop\` in \`/usr/bin\` with a desktop entry and icons:
+
+          - Fedora 44 and 45: \`omgcode-fedora44-x86_64.rpm\`, \`omgcode-fedora45-x86_64.rpm\`
+          - openSUSE Leap 16.0: \`omgcode-opensuse-leap16.0-x86_64.rpm\`
+          - Ubuntu 24.04 and 26.04: \`omgcode-ubuntu24.04-amd64.deb\`, \`omgcode-ubuntu26.04-amd64.deb\`
+          - Debian 13: \`omgcode-debian13-amd64.deb\`
+          - Arch Linux: \`omgcode-arch-x86_64.pkg.tar.zst\`
+
+          Install a downloaded package with the distribution's package manager, such
+          as \`sudo dnf install ./omgcode-fedora45-x86_64.rpm\`,
+          \`sudo zypper install --allow-unsigned-rpm ./omgcode-opensuse-leap16.0-x86_64.rpm\`,
+          \`sudo apt install ./omgcode-ubuntu24.04-amd64.deb\`, or
+          \`sudo pacman -U omgcode-arch-x86_64.pkg.tar.zst\`.
 
           Verify downloads against \`SHA256SUMS\`.
           Workflow run: ${GITHUB_SERVER_URL}/${GH_REPO}/actions/runs/${GITHUB_RUN_ID}

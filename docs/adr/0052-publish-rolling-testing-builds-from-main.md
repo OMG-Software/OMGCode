@@ -1,7 +1,9 @@
 # 0052: Publish rolling testing builds from main
 
 - Status: Accepted; amended by
-  [ADR-0058](0058-stage-the-latest-release-as-a-draft-before-the-swap.md)
+  [ADR-0058](0058-stage-the-latest-release-as-a-draft-before-the-swap.md);
+  extended by
+  [ADR-0151](0151-publish-linux-distribution-packages-in-the-latest-release.md)
 - Date: 2026-11-17
 
 ## Context

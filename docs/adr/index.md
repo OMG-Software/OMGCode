@@ -66,7 +66,7 @@ meaningful alternative does not need an ADR.
 | [0049: Stream local model replies and push chat events to the main window](0049-stream-local-model-replies-and-push-chat-events.md) | Accepted | 2026-11-16 |
 | [0050: Interrupt a streamed model request when a turn is cancelled](0050-interrupt-a-streamed-model-request-on-cancellation.md) | Accepted; amended by ADR-0051 | 2026-11-16 |
 | [0051: Cancel every model request and let an interrupt cancel a CLI turn](0051-cancel-every-model-request-and-interrupt-cli-turns.md) | Accepted | 2026-11-17 |
-| [0052: Publish rolling testing builds from main](0052-publish-rolling-testing-builds-from-main.md) | Accepted; amended by ADR-0058 | 2026-11-17 |
+| [0052: Publish rolling testing builds from main](0052-publish-rolling-testing-builds-from-main.md) | Accepted; amended by ADR-0058; extended by ADR-0151 | 2026-11-17 |
 | [0053: Compact the checkpoint ledger in place](0053-compact-the-checkpoint-ledger-in-place.md) | Accepted; amended by ADR-0070 | 2026-11-17 |
 | [0054: Add multi-edit and create model file tools](0054-add-multi-edit-and-create-model-file-tools.md) | Accepted, amended by ADR-0079 and ADR-0099 | 2026-11-17 |
 | [0055: Add checkpointed delete and no-replace rename model tools](0055-add-checkpointed-delete-and-no-replace-rename-model-tools.md) | Accepted | 2026-11-17 |
@@ -165,3 +165,4 @@ meaningful alternative does not need an ADR.
 | [0148: Sign a GitHub review host in through the OAuth device flow](0148-sign-a-github-review-host-in-through-the-oauth-device-flow.md) | Accepted | 2026-12-07 |
 | [0149: Sign source control accounts in through Git Credential Manager and give validated git and gh runs a workspace's accounts](0149-sign-source-control-accounts-in-through-git-credential-manager-and-give-validated-git-and-gh-runs-a-workspaces-accounts.md) | Accepted | 2026-12-09 |
 | [0150: Configure the chat completion timeout and default tool calls to 500](0150-configure-the-chat-completion-timeout-and-default-tool-calls-to-500.md) | Accepted | 2026-12-14 |
+| [0151: Publish Linux distribution packages in the latest release](0151-publish-linux-distribution-packages-in-the-latest-release.md) | Accepted | 2026-12-14 |

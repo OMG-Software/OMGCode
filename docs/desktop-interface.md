@@ -3,9 +3,11 @@
 This guide owns the desktop shell: what it is, how to start it, what each
 window may call, how the session tree, search, chat, and approvals behave, and
 what the design does and does not defend. It is a prototype. It is not
-release-ready, and it has no installer. CI publishes unsigned archives of
+release-ready, and it has no Windows installer. CI publishes unsigned archives of
 the binaries as a rolling `latest` prerelease
-([ADR-0052](adr/0052-publish-rolling-testing-builds-from-main.md)).
+([ADR-0052](adr/0052-publish-rolling-testing-builds-from-main.md)), with
+unsigned Linux packages that install both binaries in `/usr/bin` with a desktop
+entry ([ADR-0151](adr/0151-publish-linux-distribution-packages-in-the-latest-release.md)).
 
 The decisions behind it are recorded in
 [ADR-0044](adr/0044-observe-journals-without-the-writer-lock-and-index-them-in-sqlite.md),
@@ -174,8 +176,9 @@ merged to `main` at the time of writing):
 
 Not implemented:
 
-- Installers, signing, and Tauri bundles. `bundle.active` is `false`. The
-  `latest` archives hold the bare binaries only.
+- A Windows installer, signing, and Tauri bundles. `bundle.active` is
+  `false`. The `latest` archives hold the bare binaries only; its Linux
+  packages are built with each distribution's own tools (ADR-0151).
 - Interrupting a read, list, or edit tool call in progress. Cancelling such a
   turn waits for the call to end.
 - Binding a credential to a local
@@ -3333,7 +3336,9 @@ ACLs the private store refuses, see the notes in
   the turn settles.
 - Opening a very large first index can take seconds, because each journal
   commits once.
-- No installer, signing, auto-update, or crash reporting exists.
+- No Windows installer, signing, auto-update, or crash reporting exists. The
+  Linux packages were installed and start-checked only in containers without a
+  display (ADR-0151).
 - ADR-0118: the window's granted folder commands were checked by service
   tests with a scripted prompt
   (`crates/omgcode-app/tests/desktop_settings_folders.rs`: the two native

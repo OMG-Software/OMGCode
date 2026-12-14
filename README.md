@@ -12,7 +12,10 @@ and each tool's own preferences. Writes and commands need an approval unless the
 operator sets them to `allow`. Git workflows remain planned. A prototype desktop shell (Tauri, with a strict TypeScript
 frontend) browses and searches sessions, runs chat, changes trusted settings in
 a separate window, and decides model-tool approvals in another; it has no
-installer and has run only on Windows.
+Windows installer and has run only on Windows. The rolling `latest` testing
+build adds unsigned packages for Fedora 44 and 45, openSUSE Leap 16.0, Ubuntu
+24.04 and 26.04, Debian 13, and Arch Linux, which were only installed and
+start-checked in containers.
 The trusted CLI `run` command starts one program for a workspace whose
 `execute` preference is enabled. It uses an operator-declared toolchain
 profile, records each run in a run journal, and confines the process tree with
@@ -171,7 +174,7 @@ chat that runs the same turn as `omgcode chat`, and an approvals window that
 shows an exact reviewed request before it lets the operator decide. The webview
 gets no authority: the Rust side authorizes every command, and no command
 accepts a host path. The webview is still not a trusted computing base. It has
-no installer, working terminal, diff view, or recovery interface, and it has not
+no Windows installer, working terminal, diff view, or recovery interface, and it has not
 been run on Linux. A separate `settings` window shows and changes the trusted
 configuration through native dialogs and confirmations; packages are fetched and
 trusted runs start only through the CLI. Chat streams the local model's
@@ -314,7 +317,9 @@ data upstream; check the server's configuration before sending sensitive text.
 - **Session interface:** The prototype desktop shell has a searchable session
   tree grouped by working folder, with sorting, archived and active views, and
   status; it supports archive, restore, and interrupt. Recovery workflows,
-  storage-use display, and packaging remain planned. The CLI stores the
+  storage-use display, a Windows installer, and package signing and
+  repositories remain planned; the testing build publishes unsigned Linux
+  packages (ADR-0151). The CLI stores the
   versioned JSONL journals and supports inspect, archive, and restore. See the
   [desktop interface guide](docs/desktop-interface.md).
 - **MCP support:** Connect local stdio and remote Streamable HTTP servers for
@@ -449,7 +454,8 @@ cannot grant permissions. See [context management](docs/context-management.md) a
 4. Extend the Rust core and build the desktop interface, session tree, and
    remaining persistence and recovery workflows. The first desktop prototype
    (session tree, search, chat, approvals, and a settings window) is implemented;
-   recovery, development panels, and packaging remain. Streaming of the local
+   recovery, development panels, a Windows installer, and signed Linux packages
+   remain; unsigned Linux packages are published (ADR-0151). Streaming of the local
    model's reply is implemented for that adapter only (ADR-0049).
 5. Expand provider adapters and add core-authorized tool workflows.
 6. Add visible instructions, token accounting, compaction, safe caching, skills,

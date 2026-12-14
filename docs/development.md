@@ -47,7 +47,9 @@ grants; see [command execution](execution.md).
 
 Version 0.29.0 also adds a prototype Tauri desktop shell,
 `omgcode-desktop`, with a session tree, search, chat, and an approvals window.
-It has no installer and has run only on Windows. See [Desktop shell](#desktop-shell)
+It has no Windows installer and has run only on Windows; the testing build's
+Linux packages ([ADR-0151](adr/0151-publish-linux-distribution-packages-in-the-latest-release.md))
+were only start-checked in containers. See [Desktop shell](#desktop-shell)
 below and the [desktop interface guide](desktop-interface.md).
 
 The core's byte-input replacement inspectors remain read-only. Its file broker

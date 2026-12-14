@@ -4,6 +4,32 @@ Changes are recorded here before a release version is assigned.
 
 ## Unreleased
 
+### Added
+
+- The Testing build workflow publishes unsigned Linux packages in the rolling
+  `latest` prerelease (ADR-0151): `.rpm` for Fedora 44 and 45 and openSUSE
+  Leap 16.0, `.deb` for Ubuntu 24.04 and 26.04 and Debian 13, and
+  `.pkg.tar.zst` for Arch Linux, all x86_64. Before, Linux operators got only
+  `.tar.gz` archives to unpack and run in place, which no package manager
+  could install, upgrade, or remove.
+  - Each package is built in a digest-pinned container of its distribution
+    with `docker run` and `packaging/linux/build.sh`, from that
+    distribution's own build packages and `rustup`, with the distribution's
+    own tool (`dpkg-deb`, `rpmbuild`, or `makepkg` as an unprivileged user).
+    Runtime dependencies come from the binaries: `dpkg-shlibdeps`, rpm's
+    automatic `Requires`, or the Arch packages that own each `DT_NEEDED`
+    library.
+  - `packaging/linux/verify.sh` then installs it in a fresh container of the
+    same image without recommended packages, starts both programs from
+    `/usr/bin`, removes it, and checks its files are gone. The workspace
+    tests do not run on these distributions.
+  - A package installs `omgcode` and `omgcode-desktop` in `/usr/bin`, the
+    `org.omg-software.omgcode.desktop` entry, hicolor icons, the licence, the
+    README, and `BUILD-INFO.txt`, and runs no install or removal script. Its
+    release number is the workflow run number.
+  - The frontend is built once for these jobs. The Ubuntu, Fedora 44, and
+    Windows archives are unchanged, and the containers get no token.
+
 ### Changed
 
 - Version 0.98.0 makes the chat completion timeout configurable and lowers the
