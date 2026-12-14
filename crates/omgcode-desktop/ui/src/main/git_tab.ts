@@ -2,6 +2,8 @@ import { button, el, replaceChildren } from "../dom";
 import { api } from "../ipc/client";
 import { IpcFailure } from "../ipc/errors";
 import type { GitIndexState, GitPathView, GitStatusView, GitWorktreeState } from "../ipc/types";
+import { attachFileMenu, closeFileMenu } from "./file_menu";
+import type { FileViewer } from "./file_viewer";
 import type { PanelView } from "./panel_tab";
 import { branchText } from "./status_footer";
 
@@ -24,6 +26,8 @@ interface Row {
   path: string;
   letter: string;
   tip: string;
+  /** Rust says the path names a file to view or open (ADR-0155). */
+  openable: boolean;
 }
 
 interface Group {
@@ -40,11 +44,11 @@ export function groupPaths(paths: readonly GitPathView[]): Group[] {
   for (const entry of paths) {
     if (entry.index !== null) {
       const [letter, tip] = INDEX_LETTER[entry.index];
-      staged.push({ path: entry.path, letter, tip });
+      staged.push({ path: entry.path, letter, tip, openable: entry.openable });
     }
     if (entry.worktree !== null) {
       const [letter, tip] = WORKTREE_LETTER[entry.worktree];
-      const row = { path: entry.path, letter, tip };
+      const row = { path: entry.path, letter, tip, openable: entry.openable };
       if (entry.worktree === "untracked") {
         untracked.push(row);
       } else if (entry.worktree === "conflicted") {
@@ -66,9 +70,11 @@ export function groupPaths(paths: readonly GitPathView[]): Group[] {
  * The Git status tab (ADR-0085): the open session's workspace branch and its changed paths,
  * read-only. Rust reads the repository in process with no program run and resolves the
  * workspace from the session's record; this view sends only the session id. Every name is
- * shown as a text node. Tooltips hold fixed text only, never a path.
+ * shown as a text node. Tooltips hold fixed text only, never a path. A path Rust marks openable
+ * has the Files tab's menu to view it or open it with another application (ADR-0155); it is
+ * sent back split at `/`, and Rust checks it again.
  */
-export function createGitTab(): PanelView {
+export function createGitTab(viewer: FileViewer): PanelView {
   const branch = el("span", { class: "git-branch" });
   const refreshButton = button("Refresh", () => view.refresh(), { class: "git-refresh" });
   const body = el("div", { class: "git-body" });
@@ -98,6 +104,31 @@ export function createGitTab(): PanelView {
     refreshButton.disabled = sessionId === null;
   }
 
+  function gitRow(row: Row): HTMLLIElement {
+    const item = el(
+      "li",
+      { class: "git-row" },
+      el("span", {
+        class: "git-state",
+        text: row.letter,
+        attrs: { title: row.tip, "aria-label": row.tip },
+      }),
+      el("span", { class: "git-path", text: row.path }),
+    );
+    if (row.openable) {
+      item.classList.add("git-file");
+      const id = sessionId;
+      const path = row.path.split("/");
+      attachFileMenu(
+        item,
+        item,
+        () => (id === null || id !== sessionId ? null : { sessionId: id, path }),
+        viewer,
+      );
+    }
+    return item;
+  }
+
   function render(status: GitStatusView): void {
     if (status.state === "not_repository") {
       replaceChildren(branch);
@@ -122,22 +153,7 @@ export function createGitTab(): PanelView {
           class: "git-group-title card-title",
           text: `${group.title} (${group.rows.length})`,
         }),
-        el(
-          "ul",
-          { class: "git-list" },
-          ...group.rows.map((row) =>
-            el(
-              "li",
-              { class: "git-row" },
-              el("span", {
-                class: "git-state",
-                text: row.letter,
-                attrs: { title: row.tip, "aria-label": row.tip },
-              }),
-              el("span", { class: "git-path", text: row.path }),
-            ),
-          ),
-        ),
+        el("ul", { class: "git-list" }, ...group.rows.map((row) => gitRow(row))),
       ),
     );
     replaceChildren(
@@ -176,6 +192,7 @@ export function createGitTab(): PanelView {
     element,
     showSession(id) {
       sessionId = id;
+      closeFileMenu();
       if (id !== null) {
         // The old session's list must not stay up while the new one loads.
         replaceChildren(branch);

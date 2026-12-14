@@ -3,6 +3,7 @@ import { setInvoker } from "../src/ipc/client";
 import { IpcFailure } from "../src/ipc/errors";
 import type { WorkspaceEntry, WorkspaceListing } from "../src/ipc/types";
 import { type MainApp, startMain } from "../src/main/app";
+import { createFileViewer } from "../src/main/file_viewer";
 import {
   createFilesTab,
   FILES_EMPTY,
@@ -25,7 +26,7 @@ function dir(name: string): WorkspaceEntry {
   return { name, kind: "directory", lossy: false, openable: true };
 }
 function file(name: string): WorkspaceEntry {
-  return { name, kind: "file", lossy: false, openable: false };
+  return { name, kind: "file", lossy: false, openable: true };
 }
 function listing(entries: WorkspaceEntry[], truncated = false): WorkspaceListing {
   return { entries, truncated };
@@ -64,7 +65,7 @@ afterEach(() => {
 
 function mount(handler: (args: Record<string, unknown>) => unknown = fakeTree(TREE)) {
   ipc = installFakeIpc({ workspace_entries: handler });
-  const tab = createFilesTab();
+  const tab = createFilesTab(createFileViewer());
   document.body.replaceChildren(tab.content);
   return tab;
 }

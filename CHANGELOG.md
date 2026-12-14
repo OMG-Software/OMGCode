@@ -76,6 +76,39 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.101.0: the Files and Git tabs of the desktop's right-hand panel
+  open a file. A right-click, the context-menu key, or Shift+F10 on a file
+  row shows **View** and **Open with**
+  ([ADR-0155](docs/adr/0155-view-a-workspace-file-and-open-it-with-an-installed-application.md)).
+  - **View** shows up to 1 MiB of the file's text, read once through the
+    broker, read-only and as one text node in a dialog. A binary or larger
+    file says so. Enter or a double-click on the row does the same.
+  - **Open with** lists the installed applications for the file, the default
+    first.
+    - On Linux they come from the XDG desktop entries, `mimeapps.list`, and
+      the shared-mime-info files, read in process with bounds.
+    - On Windows they are the shell's recommended handlers for the
+      extension.
+  - Choosing one shows a native confirmation that names the application, its
+    program, and the file, and says it runs as the operator outside the
+    sandbox. Rust looks the file and the application up again after the
+    answer, and starts nothing if either changed. On Linux the program
+    starts with no shell, the file as one argument.
+  - Three `main` commands were added: `workspace_file_view`,
+    `workspace_file_handlers`, and `workspace_file_open_with`. The shell now
+    has 105 commands, 46 of them in `main`. None takes a host path or a
+    program.
+  - A file entry from `workspace_entries` is now `openable`, and a Git
+    changed path carries `openable`. That is false for a lossy, deleted, or
+    unacceptable path and for an untracked folder.
+  - A review folder can be viewed but not opened elsewhere.
+  - `omgcode-platform` uses the `windows` crate 0.62.2, already in the lock
+    file, on Windows.
+  - Rust tests on Linux launched a recording program from a fake desktop
+    entry and covered a declined dialog and a file swapped for a link during
+    the dialog. The desktop crate was not built locally, the Windows code was
+    not compiled or run, and no application was opened from the running
+    desktop.
 - Version 0.100.0: toolchain discovery proposes a Rust installed without
   rustup on Linux, such as Fedora's `rust` package (ADR-0154). Before, the Rust
   detector read only the rustup home, so a host whose Rust was in `/usr/bin`

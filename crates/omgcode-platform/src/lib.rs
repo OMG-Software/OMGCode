@@ -11,6 +11,7 @@ pub mod interrupt;
 #[cfg(any(windows, target_os = "linux"))]
 pub mod ipc;
 pub mod journal;
+pub mod open_with;
 pub mod private_store;
 pub mod process;
 pub mod resolve;

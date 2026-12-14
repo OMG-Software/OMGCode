@@ -66,6 +66,9 @@ pub enum Command {
     SessionContext,
     WorkspaceEntries,
     WorkspaceGitStatus,
+    WorkspaceFileView,
+    WorkspaceFileHandlers,
+    WorkspaceFileOpenWith,
     ConnectionStatus,
     ConnectionSelect,
     SessionModelSelect,
@@ -173,6 +176,9 @@ impl Command {
         Self::SessionContext,
         Self::WorkspaceEntries,
         Self::WorkspaceGitStatus,
+        Self::WorkspaceFileView,
+        Self::WorkspaceFileHandlers,
+        Self::WorkspaceFileOpenWith,
         Self::ConnectionStatus,
         Self::ConnectionSelect,
         Self::SessionModelSelect,
@@ -281,6 +287,9 @@ impl Command {
             Self::SessionContext => "session_context",
             Self::WorkspaceEntries => "workspace_entries",
             Self::WorkspaceGitStatus => "workspace_git_status",
+            Self::WorkspaceFileView => "workspace_file_view",
+            Self::WorkspaceFileHandlers => "workspace_file_handlers",
+            Self::WorkspaceFileOpenWith => "workspace_file_open_with",
             Self::ConnectionStatus => "connection_status",
             Self::ConnectionSelect => "connection_select",
             Self::SessionModelSelect => "session_model_select",
@@ -448,6 +457,9 @@ impl Command {
             | Self::SessionContext
             | Self::WorkspaceEntries
             | Self::WorkspaceGitStatus
+            | Self::WorkspaceFileView
+            | Self::WorkspaceFileHandlers
+            | Self::WorkspaceFileOpenWith
             | Self::ConnectionStatus
             | Self::ConnectionSelect
             | Self::SessionModelSelect
@@ -504,8 +516,8 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 102);
-        assert_eq!(with_window(WindowLabel::Main).len(), 43);
+        assert_eq!(Command::ALL.len(), 105);
+        assert_eq!(with_window(WindowLabel::Main).len(), 46);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
         assert_eq!(with_window(WindowLabel::Settings).len(), 56);
     }
@@ -608,6 +620,26 @@ mod tests {
     }
 
     #[test]
+    fn file_view_and_open_with_commands_are_main_only() {
+        for command in [
+            Command::WorkspaceFileView,
+            Command::WorkspaceFileHandlers,
+            Command::WorkspaceFileOpenWith,
+        ] {
+            assert_eq!(command.window(), WindowLabel::Main);
+            assert_eq!(authorize(command, "main"), Ok(()));
+            for label in ["approvals", "settings", "unknown", "", "Main", "main "] {
+                assert_eq!(
+                    authorize(command, label),
+                    Err(CommandError::forbidden_window()),
+                    "{} must be refused for {label:?}",
+                    command.name()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn terminal_commands_are_main_only() {
         for command in [
             Command::TerminalOpen,
@@ -653,8 +685,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 102);
-        assert_eq!(shared.len(), 102);
+        assert_eq!(COMMAND_NAMES.len(), 105);
+        assert_eq!(shared.len(), 105);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

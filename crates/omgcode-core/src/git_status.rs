@@ -95,6 +95,9 @@ pub struct ChangedPath {
     /// `/` for an untracked folder. Lossy for non-Unicode names, so it is for
     /// display only and must never be used as a path.
     pub path: String,
+    /// The native path is not valid UTF-8, so `path` has replacement
+    /// characters and names no file.
+    pub lossy: bool,
     /// The `HEAD`-to-index state, if any.
     pub index: Option<IndexChange>,
     /// The index-to-worktree state, if any.
@@ -343,10 +346,17 @@ fn run(
     }
     let paths = merged
         .into_iter()
-        .map(|(path, (index, worktree))| ChangedPath {
-            path: String::from_utf8_lossy(&path).into_owned(),
-            index,
-            worktree,
+        .map(|(path, (index, worktree))| {
+            let (path, lossy) = match String::from_utf8(path) {
+                Ok(path) => (path, false),
+                Err(error) => (String::from_utf8_lossy(error.as_bytes()).into_owned(), true),
+            };
+            ChangedPath {
+                path,
+                lossy,
+                index,
+                worktree,
+            }
         })
         .collect();
     Ok((paths, truncated))

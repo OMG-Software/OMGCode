@@ -101,6 +101,13 @@ merged to `main` at the time of writing):
   command-tool calls through `session_processes`; and **Context** estimates
   the next turn by part through `session_context_breakdown`. A fixed footer
   sits under every tab. See [right-hand panel](#right-hand-panel).
+- Since version 0.101.0 (ADR-0155), a file name in the Files tab or a
+  changed path in the Git tab has a right-click menu: **View** shows the
+  file's text, at most 1 MiB, read-only in a dialog through
+  `workspace_file_view`, and **Open with** lists the installed applications
+  for the file through `workspace_file_handlers` and opens it in one, after a
+  native confirmation, through `workspace_file_open_with`. See
+  [viewing and opening a file](#viewing-and-opening-a-file).
 - Since version 0.64.0 (ADR-0098), the right-hand panel has a **Web** tab
   that lists the open session's `web_fetch` calls and every model action
   made after its first fetched web content, through `session_web_audit`.
@@ -194,7 +201,8 @@ Not implemented:
   and toolchain profiles, package-network profiles, and container grants are
   added and removed there since ADR-0088 (none can be edited).
 - Development panels: task logs and diffs. The Files tab (ADR-0083) shows
-  file and folder names only, with no file content, search, or editing. The
+  file and folder names, and a file's text only when the operator chooses
+  **View** (ADR-0155), with no search or editing. The
   Terminal tab is the operator's own shell (ADR-0124); it is not confined and
   has no mouse reporting.
 - Git actions (the Git tab only reads the status: no diff, staging, commit,
@@ -342,7 +350,7 @@ there is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 102 commands (43 in `main`, 3 in `approvals`, and 56 in `settings`). No other command exists.
+The shell has three webview windows and 105 commands (46 in `main`, 3 in `approvals`, and 56 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -365,6 +373,9 @@ their registered identifier, and approvals by identifier.
 | `session_context_breakdown` | main | Estimate each part of the session's next request and report recorded usage totals; takes the session id and reads the journal without sending or recording anything (ADR-0087, ADR-0121) |
 | `session_context` | main | Report whether a session's workspace is registered and the Git branch it has checked out, for display |
 | `workspace_entries` | main | List the names and kinds in one directory of a session's registered workspace, for the Files tab; takes the session id and relative name components; for a review session it lists the review's folder the same way and refuses a closed review with `review_closed` (ADR-0083, ADR-0144) |
+| `workspace_file_view` | main | Return one file of a session's workspace or open review folder as text, at most 1 MiB, or say it is binary or too large; takes the session id and relative name components (ADR-0155) |
+| `workspace_file_handlers` | main | List the installed applications that can open one file of a session's workspace, as names and identifiers; starts nothing, and a review folder gets none and a note (ADR-0155) |
+| `workspace_file_open_with` | main | Open one file of a session's workspace in one listed application after a native confirmation that names the application, its program, and the file; takes the session id, the name components, and the handler identifier, never a program (ADR-0155) |
 | `session_processes` | main | List a session's model command-tool calls, newest first, at most 100, read-only (ADR-0086) |
 | `session_web_audit` | main | List a session's `web_fetch` calls and every model action marked `after_web_content`, newest first, at most 100, read-only (ADR-0098) |
 | `terminal_open` | main | Start the operator's shell in the session's workspace folder after a native confirmation, and push its output through a channel; takes the session id, columns, and rows, never a program or a folder; a review session has no terminal (`terminal_unavailable`) (ADR-0124, ADR-0144) |
@@ -779,8 +790,9 @@ drops its rows, and a listing that arrives after its folder closed is
 discarded. A name that is not valid Unicode is shown
 but its folder is not opened, nor is a folder Rust says it would not list
 (too deep, or a name the path rules refuse), and a link or special entry is
-shown but not opened. Names are text nodes, never markup. The tab shows names and kinds
-only: no content, no size, no date.
+shown but not opened. Names are text nodes, never markup. The tree shows names and kinds
+only: no content, no size, no date. A file's own menu can show its content;
+see [viewing and opening a file](#viewing-and-opening-a-file).
 
 `workspace_entries` takes the session id and `path`, an array of relative name
 components for the folder to list (empty lists the workspace). Rust finds the
@@ -794,9 +806,11 @@ broker's directory handle, which does not follow links out of the workspace,
 and returns at most 512 entries (the broker's bound) with a `truncated` flag,
 directories first and then by name. Entries are `directory`, `file`, or `other`
 (the broker does not tell a link from a special entry); a name that is not valid
-Unicode is shown lossily with `lossy` set. Each entry's `openable` is true only
-for a directory whose name, joined to the listed path, passes the component
-checks above, and the tab opens no other folder. `.OMGCode` is hidden. The command
+Unicode is shown lossily with `lossy` set. Each entry's `openable` is true for
+a directory or a file whose name, joined to the listed path, passes the
+component checks above, and false for a link or special entry. The tab opens
+no other folder, and offers the file menu only on an openable, non-lossy file
+(ADR-0155). `.OMGCode` is hidden. The command
 does not need the workspace's `read` preference, is not a model action, and is
 not journaled; it needs a registered workspace and refuses an unregistered one
 with `unknown_workspace`. It grants nothing: a listing never authorizes a
@@ -2859,8 +2873,68 @@ when a turn settles, so the status run never starts for a hidden tab; see
   changes." shows for a clean repository, a note shows when the list is
   truncated, and an error shows as text. `showSession(null)` clears the view
   and a new session reads again; an older answer is dropped.
+- **Files.** Each path carries `openable`, true when the path can name a
+  workspace file: false for a lossy path, a deleted file, an untracked folder,
+  a path the display escaping changed, or one whose `/`-split components fail
+  the Files tab's checks. An openable row has the file menu of
+  [viewing and opening a file](#viewing-and-opening-a-file) (ADR-0155).
 - **Mock.** `npm run dev` answers `workspace_git_status` with a small fixed
   status that includes a markup-like name.
+
+## Viewing and opening a file
+
+`workspace_file_view`, `workspace_file_handlers`, and
+`workspace_file_open_with`, with `ui/src/main/file_menu.ts` and
+`ui/src/main/file_viewer.ts`, let the operator look at a file or open it in an
+installed application
+([ADR-0155](adr/0155-view-a-workspace-file-and-open-it-with-an-installed-application.md)).
+
+- **Menu.** A right-click, the context-menu key, or Shift+F10 on an openable
+  file row in the Files or Git tab opens a menu anchored to the row: **View**,
+  then **Open with** and the applications Rust lists, the default first and
+  marked "(default)". Enter or a double-click on the row views the file. One
+  menu is open at a time; Escape, a click outside, or changing the session
+  closes it. While a confirmation is open every item is disabled. A declined
+  confirmation closes the menu quietly, and any other failure is shown in the
+  menu as text.
+- **Scope.** Each command takes the session id and `path`, the relative name
+  components of one file, checked as `workspace_entries` checks a folder's
+  and refused when empty. Rust resolves the session's registered workspace, or
+  its open review folder, and releases the settings lock before the file
+  system is touched. No command takes a host path or a program, and no
+  answer has the file's host path. On Linux a handler identifier is a
+  desktop-file id; on Windows it is the shell's handler name, usually the
+  program's path. None needs the `read` preference, is a
+  model action, or is journaled.
+- **View.** One broker read of at most 1 MiB, which refuses links, special
+  and multiply linked files, the `.OMGCode` store, and anything outside the
+  workspace. The state is `text` (UTF-8 with no NUL byte), `binary`, or
+  `too_large`, and only `text` returns content. The viewer is a modal dialog
+  whose text is one text node in a `<pre>`; it renders nothing. A newer read
+  replaces an older answer.
+- **Handlers.** On Linux Rust reads the XDG desktop entries, `mimeapps.list`,
+  and the shared-mime-info glob, alias, and subclass files in process, and
+  runs nothing. Hidden, `NoDisplay`, `Terminal`, and other-desktop entries,
+  and entries whose program is missing or whose `Exec` line cannot be parsed,
+  are left out. On Windows it asks the shell for the extension's recommended
+  handlers, one call at a time on a COM thread with a 10-second wait. At most
+  24 are listed. Each is a display-safe name, an identifier, and a default
+  flag. A review folder's file gets no handlers and a note.
+- **Open.** Rust finds the file and the chosen handler first, and refuses an
+  identifier that is not offered for that file. A native confirmation names
+  the file, the application, the program, and the host path, and says the
+  application runs as the operator outside the sandbox and that a model may
+  have written the file. After the operator confirms, Rust resolves both
+  again, and starts nothing if the file is no longer an ordinary workspace
+  file at the same path or the program changed. On Linux the entry's `Exec`
+  line is split by the specification's quoting rules, the file's path is one
+  argument, and the program starts directly, with no shell, in a new process
+  group with null standard streams. On Windows the shell handler is invoked
+  with the file. OMGCode does not supervise or confine the application.
+- **Not verified.** The Windows handler list and launch have not run, and no
+  application was opened from the running desktop.
+- **Mock.** `npm run dev` answers the three commands with fixed text, binary,
+  and too-large files and two fake applications, and starts nothing.
 
 ## Security properties and limits
 
@@ -2881,21 +2955,27 @@ What the design does:
   `ui/src/ui/splitter.ts` the section sizes, each computed and clamped. No
   other frontend code sets a style, and no text reaches one;
   `tests/security.test.ts` checks both.
-- **An operator terminal.** `terminal_open` is the one `main` command that
-  starts a program. It takes no program, folder, argument, or environment
+- **An operator terminal.** `terminal_open` starts a program, as does
+  `workspace_file_open_with` (below). It takes no program, folder, argument, or environment
   from the webview, shows a native confirmation that names both, and runs the
   shell as the operator, unconfined (ADR-0124). The guards that keep it
   narrow are the window policy, the confirmation, the absence of any model
   path, and the screen's inert rendering; `tests/layers.rs` lists
-  `terminal_open` as the one `main` handler besides the two provider choices
-  that may open a dialog.
-- **A names-only file view.** `workspace_entries` lets the `main` webview learn
+  `terminal_open` and `workspace_file_open_with` as the `main` handlers
+  besides the two provider choices that may open a dialog.
+- **Opening a file elsewhere.** `workspace_file_open_with` starts an
+  installed application that Rust found for one workspace file, as the
+  operator and unconfined, after a native confirmation that names it and its
+  program; it takes a listed identifier, never a program (ADR-0155).
+- **A names-only file tree.** `workspace_entries` lets the `main` webview learn
   the file and folder names of the open session's registered workspace without
   the `read` preference (ADR-0083). It returns no content, size, or date,
   hides the `.OMGCode` store, never follows a link out of the workspace, takes
-  no host path, and grants nothing.
-- **No host paths.** No command accepts a host path; `workspace_entries` takes
-  only relative name components that Rust validates and resolves below the
+  no host path, and grants nothing. `workspace_file_view` returns one file's
+  text, at most 1 MiB, when the operator chooses **View**, through the same
+  broker rules (ADR-0155).
+- **No host paths.** No command accepts a host path; `workspace_entries` and the three
+  file commands take only relative name components that Rust validates and resolves below the
   session's workspace. The service returns no journal
   path, no data root, no token, and no tool output digest. The path-like
   text the `main` window receives is: workspace folder display text; the
@@ -2904,8 +2984,13 @@ What the design does:
   changed paths relative to the workspace, as lossy text, at most 1,000
   (ADR-0085); and the Processes tab's program text, escaped to one line and
   at most 256 characters, which can be the run's resolved program path
-  (ADR-0086). The view shows all of it as text nodes, and only
-  `workspace_entries` takes listed names back, as relative components. The
+  (ADR-0086); and, for **Open with**, each application's display name and
+  handler identifier, which on Windows is the shell's handler name and
+  usually the program's path (ADR-0155). The view shows all of it as text
+  nodes. `workspace_entries` and the three file commands take listed names
+  and Git paths back, as relative components, and `workspace_file_open_with`
+  takes a handler identifier back only to look it up in a list Rust builds
+  again; it never runs it as given. The
   `settings` window also receives the recorded development root, profile
   roots and path entries, package cache roots, and grant folders, all as
   display-safe text. No command takes any of them back as input. A settings
@@ -3073,7 +3158,7 @@ What it does not do:
 
 | Item | Value |
 | --- | --- |
-| Commands | 102 |
+| Commands | 105 |
 | Git status changed paths | 1,000, and a 10-second deadline |
 | Sessions per listing | 5,000 |
 | Search terms and length | 16 terms, 256 characters |

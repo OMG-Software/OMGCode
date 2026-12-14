@@ -25,13 +25,14 @@ use omgcode_core::control::{
 };
 use omgcode_core::git_head::{WorkspaceHead, workspace_head};
 use omgcode_core::git_status::{
-    IndexChange, WorkspaceStatus, WorktreeChange, status_scope, workspace_status,
+    ChangedPath, IndexChange, WorkspaceStatus, WorktreeChange, status_scope, workspace_status,
 };
 use omgcode_core::git_worker::{WorkerState, worker_state};
 use omgcode_core::policy::WorkspaceId;
 use omgcode_core::session_index::IndexedState;
 use omgcode_core::skills::SkillPurpose;
 use omgcode_core::turn::display_safe_line;
+use omgcode_core::workspace_entries::validate_components;
 
 use super::error::DesktopError;
 use super::instructions;
@@ -724,6 +725,7 @@ fn git_status_view(branch: BranchView, status: WorkspaceStatus) -> GitStatusView
             paths
                 .into_iter()
                 .map(|changed| GitPathView {
+                    openable: git_path_openable(&changed),
                     path: display_safe_line(&changed.path),
                     index: changed.index.map(|state| match state {
                         IndexChange::Added => GitIndexState::Added,
@@ -750,6 +752,23 @@ fn git_status_view(branch: BranchView, status: WorkspaceStatus) -> GitStatusView
         paths,
         truncated,
     }
+}
+
+/// Whether a changed path names a file the Files menu can view or open
+/// (ADR-0155): its name is valid Unicode and shown unchanged, it is not an
+/// untracked folder or a deleted file, and its `/`-separated components pass
+/// the same checks as a request, which Rust repeats when one arrives.
+fn git_path_openable(changed: &ChangedPath) -> bool {
+    let deleted = changed.worktree == Some(WorktreeChange::Deleted)
+        || (changed.worktree.is_none() && changed.index == Some(IndexChange::Deleted));
+    if changed.lossy || deleted || changed.path.ends_with('/') {
+        return false;
+    }
+    if display_safe_line(&changed.path) != changed.path {
+        return false;
+    }
+    let components: Vec<String> = changed.path.split('/').map(str::to_owned).collect();
+    validate_components(&components).is_ok_and(|path| !path.is_empty())
 }
 
 /// The setup and grants of the Claude Code connection `name`, or `None` for

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "Application commands for the main window only. No core permissions, no approval-decision commands, and no settings-window commands. The model box may choose a session's model connection only through a native confirmation (ADR-0071, ADR-0084, ADR-0089).",
+  "description": "Application commands for the main window only. No core permissions, no approval-decision commands, and no settings-window commands. The model box may choose a session's model connection only through a native confirmation (ADR-0071, ADR-0084, ADR-0089), and a workspace file opens in another application only through one (ADR-0155).",
   "local": true,
   "windows": [
     "main"
@@ -31,6 +31,9 @@
     "allow-session-context",
     "allow-workspace-entries",
     "allow-workspace-git-status",
+    "allow-workspace-file-view",
+    "allow-workspace-file-handlers",
+    "allow-workspace-file-open-with",
     "allow-connection-status",
     "allow-connection-select",
     "allow-session-model-select",

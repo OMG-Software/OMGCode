@@ -19,6 +19,8 @@ import type {
   ContextBreakdown,
   ContextPart,
   ContextPartId,
+  FileHandlerView,
+  FileView,
   FixedHostedKind,
   FolderFlags,
   GrantedFolderView,
@@ -245,7 +247,8 @@ function mockWorkspaceEntries(path: unknown): WorkspaceListing {
     name,
     kind: value === null ? ("file" as const) : ("directory" as const),
     lossy: false,
-    openable: value !== null,
+    // Every mock name passes Rust's checks, so folders can be listed and files viewed (ADR-0155).
+    openable: true,
   }));
   entries.sort(
     (a, b) =>
@@ -254,6 +257,69 @@ function mockWorkspaceEntries(path: unknown): WorkspaceListing {
   );
   return { entries, truncated: false };
 }
+/** Changed files the mock's Git status lists that are not in its file tree. */
+const MOCK_GIT_ONLY_FILES = ["src/main.rs", "src/merge.rs", "notes/<b>x</b>.txt"];
+
+/** The mock's applications for every file (ADR-0155); Rust lists the desktop's own. */
+export const MOCK_FILE_HANDLERS: readonly FileHandlerView[] = [
+  { id: "org.example.editor.desktop", name: "Mock Editor", default: true },
+  { id: "org.example.viewer.desktop", name: "Mock Viewer", default: false },
+];
+
+/**
+ * Resolves a `workspace_file_*` path as Rust would (ADR-0155): non-empty, each component
+ * acceptable, naming a file of the mock tree or a file the mock's Git status lists.
+ */
+function mockWorkspaceFile(path: unknown): string[] {
+  if (!Array.isArray(path) || path.length === 0 || path.length > MOCK_PATH_DEPTH_MAX) {
+    fail("invalid_request", "The file path is not acceptable.");
+  }
+  let node: unknown = MOCK_WORKSPACE_TREE;
+  for (const part of path) {
+    if (
+      typeof part !== "string" ||
+      part === "" ||
+      part === "." ||
+      part === ".." ||
+      part.toLowerCase() === ".omgcode" ||
+      part.includes("/") ||
+      part.includes("\\") ||
+      part.includes("\u0000") ||
+      part.length > MOCK_COMPONENT_CHARS_MAX
+    ) {
+      fail("invalid_request", "The file path is not acceptable.");
+    }
+    const directory =
+      typeof node === "object" && node !== null ? (node as Record<string, unknown>) : {};
+    node = Object.hasOwn(directory, part) ? directory[part] : undefined;
+  }
+  const parts = path as string[];
+  if (node === null || MOCK_GIT_ONLY_FILES.includes(parts.join("/"))) {
+    return parts;
+  }
+  if (typeof node === "object") {
+    fail(
+      "invalid_request",
+      "The file could not be read. Only an ordinary file inside the workspace, not a folder, link, or special file, can be opened.",
+    );
+  }
+  fail("not_found", "file not found");
+}
+
+function mockFileView(path: unknown): FileView {
+  const parts = mockWorkspaceFile(path);
+  const name = parts[parts.length - 1] ?? "";
+  const max_bytes = 1024 * 1024;
+  if (name.endsWith(".img") || name.endsWith(".png")) {
+    return { state: "binary", text: "", max_bytes };
+  }
+  if (name === "Cargo.toml") {
+    return { state: "too_large", text: "", max_bytes };
+  }
+  const text = `// ${parts.join("/")}\n// A mock file. <script>alert(1)</script> stays text.\n\nfn main() {\n    println!("hello");\n}\n`;
+  return { state: "text", text, max_bytes };
+}
+
 function snippet(text: string, query: string): SnippetPart[] | null {
   const index = text.toLowerCase().indexOf(query.toLowerCase());
   if (index < 0) {
@@ -1523,6 +1589,32 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         };
         return clone(processes);
       }
+      // View and Open with (ADR-0155). Fixed text and two fake applications; nothing is read or
+      // started. Rust's native confirmation is accepted here.
+      case "workspace_file_view": {
+        const id = str(args, "session_id");
+        session(id);
+        reviews.requireOpen(id);
+        return mockFileView(args.path);
+      }
+      case "workspace_file_handlers": {
+        const id = str(args, "session_id");
+        session(id);
+        reviews.requireOpen(id);
+        mockWorkspaceFile(args.path);
+        return { handlers: [...MOCK_FILE_HANDLERS], note: null };
+      }
+      case "workspace_file_open_with": {
+        const id = str(args, "session_id");
+        session(id);
+        reviews.requireOpen(id);
+        mockWorkspaceFile(args.path);
+        const handler = str(args, "handler_id");
+        if (!MOCK_FILE_HANDLERS.some((entry) => entry.id === handler)) {
+          fail("invalid_request", "That application is not offered for this file now.");
+        }
+        return null;
+      }
       // The Git status tab (ADR-0085). A small fixed status; nothing is read from disk.
       case "workspace_git_status":
         session(str(args, "session_id"));
@@ -1531,12 +1623,12 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           state: "ready",
           note: null,
           paths: [
-            { path: "src/lib.rs", index: "modified", worktree: null },
-            { path: "src/main.rs", index: "modified", worktree: "modified" },
-            { path: "docs/old.md", index: null, worktree: "deleted" },
-            { path: "src/merge.rs", index: null, worktree: "conflicted" },
-            { path: "notes/<b>x</b>.txt", index: null, worktree: "untracked" },
-            { path: "target/", index: null, worktree: "untracked" },
+            { path: "src/lib.rs", index: "modified", worktree: null, openable: true },
+            { path: "src/main.rs", index: "modified", worktree: "modified", openable: true },
+            { path: "docs/old.md", index: null, worktree: "deleted", openable: false },
+            { path: "src/merge.rs", index: null, worktree: "conflicted", openable: true },
+            { path: "notes/<b>x</b>.txt", index: null, worktree: "untracked", openable: true },
+            { path: "target/", index: null, worktree: "untracked", openable: false },
           ],
           truncated: false,
         };

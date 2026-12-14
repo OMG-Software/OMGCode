@@ -2,6 +2,8 @@ import { el, replaceChildren } from "../dom";
 import { api } from "../ipc/client";
 import type { WorkspaceEntry, WorkspaceListing } from "../ipc/types";
 import { icon, iconButton } from "../ui/icons";
+import { attachFileMenu, closeFileMenu } from "./file_menu";
+import type { FileViewer } from "./file_viewer";
 import type { SideTab } from "./side_panel";
 
 /** The most rows the tree draws, however many directories are open. */
@@ -39,9 +41,11 @@ function failureText(reason: unknown): string {
  * The Files tab: a lazily expanded tree of the open session's workspace. Each directory is listed
  * when first opened, through `workspace_entries`, which names a path as relative components and
  * lets Rust find the workspace from the session (ADR-0083). Names are untrusted text and go
- * through `el` only. A name that is not valid Unicode is shown but never sent back.
+ * through `el` only. A name that is not valid Unicode is shown but never sent back. A file Rust
+ * marks openable has a menu (right-click, the Menu key, or Shift+F10) to view it or open it with
+ * another application, and Enter or a double-click views it (ADR-0155).
  */
-export function createFilesTab(): FilesTab {
+export function createFilesTab(viewer: FileViewer): FilesTab {
   let sessionId: string | null = null;
   let generation = 0;
   let visible = false;
@@ -134,6 +138,17 @@ export function createFilesTab(): FilesTab {
         : "This folder's name or depth cannot be used as a path here, so it is not opened.";
     } else {
       row.append(el("span", { class: "files-chevron" }), icon("file"), nameNode);
+      // Rust says which files it would read (ADR-0155); a lossy name is never sent back.
+      if (entry.kind === "file" && entry.openable && !entry.lossy) {
+        row.classList.add("files-file");
+        const mine = generation;
+        attachFileMenu(
+          row,
+          item,
+          () => (sessionId === null || mine !== generation ? null : { sessionId, path }),
+          viewer,
+        );
+      }
       if (entry.kind === "other") {
         row.title = "A link or special entry; it is not opened.";
       }
@@ -244,6 +259,7 @@ export function createFilesTab(): FilesTab {
       sessionId = next;
       generation += 1;
       loaded = false;
+      closeFileMenu();
       expanded = new Set();
       replaceChildren(host);
       refreshButton.disabled = next === null;

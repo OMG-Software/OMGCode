@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setInvoker } from "../src/ipc/client";
 import type { GitStatusView } from "../src/ipc/types";
+import { createFileViewer } from "../src/main/file_viewer";
 import { createGitTab, groupPaths } from "../src/main/git_tab";
 import { createMockBackend } from "../src/mock/backend";
 import { buttonByText, installFakeIpc, rejection, settle } from "./helpers";
@@ -28,7 +29,7 @@ afterEach(() => {
 describe("the Git status tab", () => {
   it("asks for no session until one is shown, then reads the status for its id", async () => {
     const ipc = installFakeIpc({ workspace_git_status: () => status() });
-    const tab = createGitTab();
+    const tab = createGitTab(createFileViewer());
     expect(tab.element.textContent).toContain("No session open.");
     expect(ipc.callsTo("workspace_git_status")).toHaveLength(0);
 
@@ -45,15 +46,15 @@ describe("the Git status tab", () => {
       workspace_git_status: () =>
         status({
           paths: [
-            { path: "a.rs", index: "added", worktree: null },
-            { path: "b.rs", index: "modified", worktree: "modified" },
-            { path: "c.rs", index: null, worktree: "deleted" },
-            { path: "d/", index: null, worktree: "untracked" },
-            { path: "e.rs", index: null, worktree: "conflicted" },
+            { path: "a.rs", index: "added", worktree: null, openable: false },
+            { path: "b.rs", index: "modified", worktree: "modified", openable: false },
+            { path: "c.rs", index: null, worktree: "deleted", openable: false },
+            { path: "d/", index: null, worktree: "untracked", openable: false },
+            { path: "e.rs", index: null, worktree: "conflicted", openable: false },
           ],
         }),
     });
-    const tab = createGitTab();
+    const tab = createGitTab(createFileViewer());
     tab.showSession("s-1");
     await settle();
 
@@ -72,11 +73,16 @@ describe("the Git status tab", () => {
       workspace_git_status: () =>
         status({
           paths: [
-            { path: '<img src=x onerror="alert(1)">.txt', index: null, worktree: "untracked" },
+            {
+              path: '<img src=x onerror="alert(1)">.txt',
+              index: null,
+              worktree: "untracked",
+              openable: false,
+            },
           ],
         }),
     });
-    const tab = createGitTab();
+    const tab = createGitTab(createFileViewer());
     tab.showSession("s-1");
     await settle();
     expect(tab.element.querySelector("img")).toBeNull();
@@ -92,7 +98,7 @@ describe("the Git status tab", () => {
     const ipc = installFakeIpc({
       workspace_git_status: () => status({ state: "not_repository" }),
     });
-    const tab = createGitTab();
+    const tab = createGitTab(createFileViewer());
     tab.showSession("s-1");
     await settle();
     expect(tab.element.textContent).toContain("Not a Git repository.");
@@ -122,11 +128,11 @@ describe("the Git status tab", () => {
     installFakeIpc({
       workspace_git_status: () =>
         status({
-          paths: [{ path: "a", index: null, worktree: "untracked" }],
+          paths: [{ path: "a", index: null, worktree: "untracked", openable: false }],
           truncated: true,
         }),
     });
-    const tab = createGitTab();
+    const tab = createGitTab(createFileViewer());
     tab.showSession("s-1");
     await settle();
     expect(tab.element.textContent).toContain("Showing the first 1 changed paths; more changed.");
@@ -137,10 +143,17 @@ describe("the Git status tab", () => {
     const ipc = installFakeIpc({
       workspace_git_status: (args) =>
         status({
-          paths: [{ path: `${String(args.session_id)}.rs`, index: null, worktree: "modified" }],
+          paths: [
+            {
+              path: `${String(args.session_id)}.rs`,
+              index: null,
+              worktree: "modified",
+              openable: false,
+            },
+          ],
         }),
     });
-    const tab = createGitTab();
+    const tab = createGitTab(createFileViewer());
     tab.showSession("s-1");
     await settle();
     expect(rows(tab.element)).toEqual(["Ms-1.rs"]);
@@ -162,13 +175,17 @@ describe("the Git status tab", () => {
     installFakeIpc({
       workspace_git_status: () => new Promise<GitStatusView>((resolve) => pending.push(resolve)),
     });
-    const tab = createGitTab();
+    const tab = createGitTab(createFileViewer());
     tab.showSession("s-1");
     tab.showSession("s-2");
     await settle();
-    pending[1]?.(status({ paths: [{ path: "new.rs", index: null, worktree: "modified" }] }));
+    pending[1]?.(
+      status({ paths: [{ path: "new.rs", index: null, worktree: "modified", openable: false }] }),
+    );
     await settle();
-    pending[0]?.(status({ paths: [{ path: "old.rs", index: null, worktree: "modified" }] }));
+    pending[0]?.(
+      status({ paths: [{ path: "old.rs", index: null, worktree: "modified", openable: false }] }),
+    );
     await settle();
     expect(rows(tab.element)).toEqual(["Mnew.rs"]);
     tab.dispose();
@@ -176,7 +193,7 @@ describe("the Git status tab", () => {
 
   it("reads again on refresh, but not before a session is shown", async () => {
     const ipc = installFakeIpc({ workspace_git_status: () => status() });
-    const tab = createGitTab();
+    const tab = createGitTab(createFileViewer());
     tab.refresh();
     await settle();
     expect(ipc.callsTo("workspace_git_status")).toHaveLength(0);
@@ -198,7 +215,7 @@ describe("the Git status tab", () => {
       descending: true,
     })) as { groups: Array<{ sessions: Array<{ session_id: string }> }> };
     const id = tree.groups[0]?.sessions[0]?.session_id ?? "";
-    const tab = createGitTab();
+    const tab = createGitTab(createFileViewer());
     tab.showSession(id);
     await settle();
     expect(tab.element.textContent).toContain("Branch: main");

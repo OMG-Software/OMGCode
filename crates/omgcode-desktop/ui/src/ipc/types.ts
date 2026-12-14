@@ -798,6 +798,11 @@ export type GitWorktreeState = "modified" | "deleted" | "untracked" | "conflicte
 export interface GitPathView {
   /** Relative to the workspace; a trailing `/` marks an untracked folder. */
   path: string;
+  /**
+   * The path names a file that can be viewed or opened when split at `/` (ADR-0155): valid
+   * Unicode shown unchanged, not a folder, not deleted. Rust checks the components again.
+   */
+  openable: boolean;
   index: GitIndexState | null;
   worktree: GitWorktreeState | null;
 }
@@ -1141,6 +1146,31 @@ export interface WorkspaceListing {
   entries: WorkspaceEntry[];
   /** More entries exist than were returned. */
   truncated: boolean;
+}
+
+/** A read-only view of one workspace file (ADR-0155). `text` is untrusted and shown as text. */
+export interface FileView {
+  state: "text" | "binary" | "too_large";
+  /** The whole file when `state` is `text`, else empty. */
+  text: string;
+  /** The largest file shown, in bytes. */
+  max_bytes: number;
+}
+
+/** One application that can open a file (ADR-0155). The name is display text. */
+export interface FileHandlerView {
+  /** Sent back unchanged to `workspace_file_open_with`; Rust looks it up again. */
+  id: string;
+  name: string;
+  /** The desktop's default application for this file type. */
+  default: boolean;
+}
+
+/** The applications that can open one file, default first. */
+export interface FileHandlers {
+  handlers: FileHandlerView[];
+  /** Why none is offered when that is not because none is installed. */
+  note: string | null;
 }
 
 /** One effectively enabled review skill (ADR-0142, ADR-0144). Name and description are untrusted. */

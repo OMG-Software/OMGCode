@@ -127,6 +127,7 @@ mod turns;
 mod web_audit;
 mod wire;
 mod workspace_entries;
+mod workspace_file;
 mod workspaces;
 
 use std::path::{Path, PathBuf};
@@ -207,6 +208,10 @@ pub use self::wire::{
     WorkspaceInstructionsRequest, WorkspaceList, WorkspaceRevisionRequest, WorkspaceSettingsView,
 };
 pub use self::workspace_entries::WorkspaceEntriesRequest;
+pub use self::workspace_file::{
+    FileHandlerView, FileHandlers, FileView, FileViewState, WorkspaceFileRequest,
+    WorkspaceOpenWithRequest,
+};
 use crate::credential_source::resolve_connection_and_kind;
 use crate::{
     AppError, ErrorKind, LmToken, LocalConnection, LocalEndpoint, TokenSource,

@@ -45,6 +45,15 @@ view and returns names and kinds only. It hides the reserved store name and
 grants nothing; see
 [ADR-0083](adr/0083-show-a-names-only-workspace-file-tree-in-the-right-panel.md).
 
+When the operator chooses **View** on a file in the Files or Git tab, the
+`main` window reads that one file through a bounded broker read of at most
+1 MiB, under the same rules and with the same exemption from the `read`
+preference and the audit record. Links, special and multiply linked files, and
+the reserved store are refused. **Open with** hands the file's path to an
+installed application after a native confirmation; that application is not
+the broker, and nothing confines it; see
+[ADR-0155](adr/0155-view-a-workspace-file-and-open-it-with-an-installed-application.md).
+
 A tool-enabled chat turn also reads the workspace root's `AGENTS.md` itself, at
 most once per turn, when the workspace's effective `read` state is `allow`
 ([ADR-0125](adr/0125-send-the-workspaces-agents-md-as-request-only-project-instructions.md)).

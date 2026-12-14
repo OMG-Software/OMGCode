@@ -273,6 +273,142 @@ button.files-row:hover {
   white-space: nowrap;
 }
 
+/* A file row's menu (ADR-0155): placed under its row by this sheet, never by an inline style. */
+.files-item,
+.git-row {
+  position: relative;
+}
+
+.files-file,
+.git-file {
+  cursor: default;
+}
+
+.files-file:focus-visible,
+.git-file:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.files-file:hover,
+.git-file:hover,
+.file-menu-open > .files-file,
+.git-file.file-menu-open {
+  background: var(--surface-2);
+}
+
+.file-menu {
+  position: absolute;
+  top: 100%;
+  left: 24px;
+  z-index: 30;
+  display: grid;
+  gap: 2px;
+  min-width: 200px;
+  max-width: min(320px, 90vw);
+  padding: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--inset-radius);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 55%);
+}
+
+.file-menu-handlers {
+  display: grid;
+  gap: 2px;
+}
+
+.file-menu-item {
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-menu-item:hover:not(:disabled),
+.file-menu-item:focus-visible {
+  background: var(--surface-3);
+  outline: none;
+}
+
+.file-menu-label,
+.file-menu-note {
+  margin: 2px 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.file-menu-error {
+  color: var(--danger);
+}
+
+.file-menu-separator {
+  width: 100%;
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* The read-only file viewer (ADR-0155). The UA sheet hides a closed dialog; only an open one is
+   laid out as a grid. */
+.file-viewer {
+  width: min(960px, 94vw);
+  max-height: 88vh;
+}
+
+.file-viewer[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 10px;
+}
+
+.file-viewer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.file-viewer-title {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.file-viewer-status {
+  margin: 0;
+}
+
+.file-viewer-error {
+  color: var(--danger);
+}
+
+.file-viewer-text {
+  min-height: 0;
+  max-height: 72vh;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--inset-radius);
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  tab-size: 4;
+  white-space: pre;
+}
+
 /* The header, rows, and footer follow the settings navigation's spacing (ADR-0137). */
 /* One column as wide as the panel: an `auto` column would grow to the search box's own width and
    push the View menu past the panel at its 200-pixel minimum. */
