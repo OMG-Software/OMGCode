@@ -547,16 +547,21 @@ fn regular_single_link_snapshot(file: &File) -> io::Result<FileSnapshot> {
     })
 }
 
-/// The first checkpoint backend records owner/group/mode only. Refuse rather
-/// than silently dropping access ACLs, labels, capabilities, or other xattrs.
-fn validate_checkpoint_metadata(file: &File, snapshot: FileSnapshot) -> io::Result<()> {
-    if snapshot.mode & 0o7000 != 0 || rustix::fs::flistxattr_query(file)? != 0 {
+/// The checkpoint backend records owner/group/mode only. Refuse rather than
+/// silently dropping special mode bits, access ACLs, capabilities, or other
+/// xattrs. Return the file's SELinux label, the one extended attribute that
+/// replacement preserves itself (ADR-0156); the checkpoint does not record it.
+fn validate_checkpoint_metadata(
+    file: &File,
+    snapshot: FileSnapshot,
+) -> io::Result<Option<Vec<u8>>> {
+    if snapshot.mode & 0o7000 != 0 {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "checkpoint capture requires ordinary permission bits and no extended attributes",
+            "checkpoint capture requires ordinary permission bits",
         ));
     }
-    Ok(())
+    crate::private_store::linux::supported_label(file)
 }
 
 fn path_or_dot(path: &RelativePath) -> PathBuf {

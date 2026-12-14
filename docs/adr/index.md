@@ -36,7 +36,7 @@ meaningful alternative does not need an ADR.
 | [0019: Validate replacement records before native storage](0019-validate-replacement-records-before-native-storage.md) | Accepted | 2026-11-09 |
 | [0020: Rename the project to OMGCode](0020-rename-the-project-to-omgcode.md) | Accepted | 2026-11-10 |
 | [0021: Store checkpoints with native private handles](0021-store-checkpoints-with-native-private-handles.md) | Accepted | 2026-11-10 |
-| [0022: Publish one verified stage on Linux ext4](0022-publish-one-verified-stage-on-linux-ext4.md) | Accepted; amended by ADR-0069 | 2026-11-10 |
+| [0022: Publish one verified stage on Linux ext4](0022-publish-one-verified-stage-on-linux-ext4.md) | Accepted; amended by ADR-0069 and ADR-0156 | 2026-11-10 |
 | [0023: Store Windows checkpoints with verified ACLs](0023-store-windows-checkpoints-with-verified-acls.md) | Accepted; amended by ADR-0069 and ADR-0070 | 2026-11-11 |
 | [0024: Publish one verified stage on Windows NTFS](0024-publish-one-verified-stage-on-windows-ntfs.md) | Accepted; amended by ADR-0069 | 2026-11-11 |
 | [0025: Restore and delete checkpoints explicitly](0025-restore-and-delete-checkpoints-explicitly.md) | Accepted | 2026-11-11 |
@@ -83,7 +83,7 @@ meaningful alternative does not need an ADR.
 | [0066: Choose the chat model from the local server's model list](0066-choose-the-chat-model-from-the-local-servers-model-list.md) | Accepted | 2026-11-19 |
 | [0067: Render recorded replies as inert Markdown](0067-render-recorded-replies-as-inert-markdown.md) | Accepted | 2026-11-20 |
 | [0068: Name replies by model and copy them as Markdown, text, or an image](0068-name-replies-by-model-and-copy-them-as-markdown-text-or-image.md) | Accepted, amended by ADR-0080, ADR-0117, and ADR-0137 | 2026-11-20 |
-| [0069: Allow ReFS, btrfs, XFS, tmpfs, and ZFS for trusted apply](0069-allow-refs-btrfs-xfs-tmpfs-and-zfs-for-trusted-apply.md) | Accepted | 2026-11-20 |
+| [0069: Allow ReFS, btrfs, XFS, tmpfs, and ZFS for trusted apply](0069-allow-refs-btrfs-xfs-tmpfs-and-zfs-for-trusted-apply.md) | Accepted; amended by ADR-0156 | 2026-11-20 |
 | [0070: Keep checkpoints in a protected per-workspace `.OMGCode` folder](0070-keep-checkpoints-in-a-protected-per-workspace-omgcode-folder.md) | Accepted | 2026-11-20 |
 | [0071: Choose the provider and model per session and add Ollama Cloud](0071-choose-the-provider-and-model-per-session-and-add-ollama-cloud.md) | Accepted, amended by ADR-0080, ADR-0084, ADR-0089, and ADR-0092 | 2026-11-20 |
 | [0072: Resize and collapse the main window panels and follow the transcript end](0072-resize-and-collapse-the-main-window-panels-and-follow-the-transcript-end.md) | Accepted, amended by ADR-0083 and ADR-0101 | 2026-11-20 |
@@ -170,3 +170,4 @@ meaningful alternative does not need an ADR.
 | [0153: Prepare the Linux desktop's cgroup before it starts any child](0153-prepare-the-linux-desktops-cgroup-before-it-starts-any-child.md) | Accepted | 2026-12-14 |
 | [0154: Propose a Rust installed without rustup](0154-propose-a-rust-installed-without-rustup.md) | Accepted | 2026-12-14 |
 | [0155: View a workspace file and open it with an installed application](0155-view-a-workspace-file-and-open-it-with-an-installed-application.md) | Accepted | 2026-12-14 |
+| [0156: Keep a file's SELinux label through checkpointed apply](0156-keep-a-files-selinux-label-through-checkpointed-apply.md) | Accepted | 2026-12-14 |

@@ -6,6 +6,30 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.101.1: on an SELinux host, the model's edit, multi-edit, and
+  delete tools, and trusted CLI apply and restore, can change a file again
+  ([ADR-0156](docs/adr/0156-keep-a-files-selinux-label-through-checkpointed-apply.md)).
+  Checkpoint capture refused any file with an extended attribute, and the
+  kernel reports `security.selinux` for every file on a labelled mount, so
+  every edit failed before any checkpoint work. Each desktop turn then ended
+  with `native_error`, which gave no reason. This was seen on Fedora 45 with
+  SELinux enforcing, where 15 Linux replacement tests also failed on `/tmp`.
+  - A Linux file whose only extended attribute is its SELinux label is
+    accepted. ACLs, capabilities, and every other attribute stay refused,
+    alone or beside a label.
+  - The stage gets the target's exact label inside the private operation
+    directory and reads it back before it is prepared, so the edited file
+    keeps its label. A label that cannot be set fails closed with no
+    fallback.
+  - Every recheck and the published check compare the label, so a target
+    relabelled after capture is a changed target.
+  - The checkpoint manifest, the journals, and Windows are unchanged, and
+    the checkpoint does not record the label.
+  - Two new label tests are ignored and need an SELinux host. They passed on
+    Fedora 45 on tmpfs and ext4, with the Linux platform and core suites.
+    Ubuntu CI has no SELinux labels, so it runs only the label helper's unit
+    tests, not the labelled-file replacement paths. No desktop turn on a
+    real model was rerun.
 - Version 0.100.1: the desktop Terminal tab fills the right-hand panel's
   height and follows it when the window or the footer's divider is resized.
   Before, the tab asked for `height: 100%` of a pane whose height was its

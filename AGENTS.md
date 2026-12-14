@@ -398,6 +398,9 @@ existing-only checkpoint inspection and acknowledgement. Trusted CLI apply can
 replace an existing file on a Linux ext4, btrfs, XFS, tmpfs, or ZFS mount, or on
 a Windows NTFS or ReFS volume, under the file-access contract
 ([ADR-0069](docs/adr/0069-allow-refs-btrfs-xfs-tmpfs-and-zfs-for-trusted-apply.md)).
+On Linux it keeps a file's SELinux label, which must be the file's only
+extended attribute
+([ADR-0156](docs/adr/0156-keep-a-files-selinux-label-through-checkpointed-apply.md)).
 It requires the operator to stop other writers. No filesystem has a power-loss
 claim. Checkpoints are kept in a protected `.OMGCode` folder in each workspace
 that Git ignores and the broker refuses; a missing or changed folder blocks
