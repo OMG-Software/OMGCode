@@ -1475,7 +1475,7 @@ ADR-0072 left.
   shrinks with the window and the footer's divider, and never falls below 260
   px, where the area scrolls instead. The view measures one cell and fits as
   many columns and rows as the surface holds, within 2 to 500 and 1 to 200,
-  and sends `terminal_resize` once a drag settles. Since 0.99.2; before, the
+  and sends `terminal_resize` once a drag settles. Since 0.100.1; before, the
   pane kept its content's height and the screen stayed near twelve rows.
 - **Keyboard.** `keys.ts` maps keys to xterm sequences. Control+Shift+C
   copies the selection, and Control+C copies one when something is selected
