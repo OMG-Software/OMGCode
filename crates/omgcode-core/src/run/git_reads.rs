@@ -665,7 +665,7 @@ mod tests {
     /// Unix, a folder without write permission. `None` when the process can
     /// remove regardless, as root can.
     #[cfg(windows)]
-    fn block_removal(_folder: &Path, paths: &[PathBuf]) -> Option<Vec<File>> {
+    fn block_removal(_folder: &Path, paths: &[PathBuf]) -> Option<Vec<fs::File>> {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_SHARE_READ_AND_WRITE: u32 = 0x0000_0003;
         Some(
