@@ -77,7 +77,7 @@ use time::{OffsetDateTime, UtcOffset};
 use uuid::{Uuid, Version};
 
 use crate::policy::WorkspaceId;
-use crate::storage::{self, StorageError};
+use crate::storage::{self, LockedFile, StorageError};
 use crate::web_fetch::{FetchUrl, MAX_URL_BYTES};
 
 const FILE_NAME: &str = "model-actions-v1.jsonl";
@@ -502,7 +502,7 @@ const DEFAULT_LIMITS: Limits = Limits {
 /// treat a failed `record_started` as a refusal to act.
 pub struct ActionJournal {
     directory: PathBuf,
-    file: File,
+    file: LockedFile,
     limits: Limits,
     next_sequence: u64,
     /// Records in the active file.

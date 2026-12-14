@@ -17,7 +17,7 @@ use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
 use crate::provider::{ReasoningEffort, Usage};
-use crate::storage::{self, StorageError};
+use crate::storage::{self, LockedFile, StorageError};
 use crate::turn::ToolName;
 
 mod discovery;
@@ -331,7 +331,7 @@ impl ToolState {
 #[derive(Debug)]
 pub struct SessionJournal {
     path: PathBuf,
-    file: File,
+    file: LockedFile,
     snapshot: SessionSnapshot,
     recorded_usage: RecordedTokenUsage,
     turn_usage: RecordedTokenUsage,
@@ -2607,7 +2607,7 @@ mod tests {
         let path = journal.path().to_path_buf();
 
         // Replace the owned handle with a read-only one to force a write error.
-        journal.file = File::open(path).expect("read-only journal handle");
+        *journal.file = File::open(path).expect("read-only journal handle");
         assert!(matches!(
             journal.record_message(MessageRole::User, "not persisted"),
             Err(SessionError::Io(_))

@@ -29,11 +29,8 @@ fn reporting(directory: &Path, name: &str, line: &str) -> PathBuf {
     };
     #[cfg(unix)]
     let path = {
-        use std::os::unix::fs::PermissionsExt;
         let path = directory.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\necho '{line}'\n")).expect("script");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-            .expect("executable");
+        crate::test_support::write_script(&path, &format!("#!/bin/sh\necho '{line}'\n"));
         path
     };
     path

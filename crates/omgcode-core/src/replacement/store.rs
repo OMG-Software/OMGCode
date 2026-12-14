@@ -31,6 +31,7 @@ use crate::control::{ControlError, ControlStore};
 use crate::files::FileTarget;
 use crate::policy::WorkspaceId;
 use crate::session::NativePath;
+use crate::storage::LockedFile;
 use crate::workspace::DirectoryRecord;
 
 mod publication;
@@ -391,8 +392,7 @@ pub(crate) fn inspect(
             managed_bytes: 0,
         });
     };
-    let mut anchor = root.open_file(OsStr::new(ANCHOR), false)?;
-    lock(&anchor)?;
+    let mut anchor = lock(root.open_file(OsStr::new(ANCHOR), false)?)?;
     let anchor_bytes = read_bounded(&mut anchor, 4096)?;
     let initialization = inspect_initialization(&anchor_bytes, control_id)?;
     if initialization.phase == InitializationPhase::Initializing {
@@ -642,7 +642,7 @@ pub(crate) struct Store {
     head: Option<HeadFile>,
     // Fields drop in declaration order. Keep this lock until dependent files
     // and directories have closed, including during unwinding.
-    _anchor: File,
+    _anchor: LockedFile,
 }
 
 /// Instance-local test faults never change process state or relax a sync gate.
@@ -790,8 +790,7 @@ impl Store {
             )?),
             None => None,
         };
-        let mut anchor = root.create_file(OsStr::new(ANCHOR))?;
-        lock(&anchor)?;
+        let mut anchor = lock(root.create_file(OsStr::new(ANCHOR))?)?;
         faults.write(&mut anchor, &initial, "initializing_sync")?;
         faults.check("initializing_sync")?;
         anchor.sync_all()?;
@@ -837,8 +836,7 @@ impl Store {
         writable: bool,
         head: Option<HeadFile>,
     ) -> Result<Self, CheckpointError> {
-        let mut anchor = root.open_file(OsStr::new(ANCHOR), writable)?;
-        lock(&anchor)?;
+        let mut anchor = lock(root.open_file(OsStr::new(ANCHOR), writable)?)?;
         let anchor_bytes = read_bounded(&mut anchor, 4096)?;
         let initialization = inspect_initialization(&anchor_bytes, control_id)?;
         if initialization.phase != InitializationPhase::Ready {
@@ -861,7 +859,7 @@ impl Store {
     /// A workspace store's replayed ledger must also match its recorded head.
     fn from_opened(
         root: PrivateDirectory,
-        anchor: File,
+        anchor: LockedFile,
         anchor_bytes: Vec<u8>,
         scope: ReplacementScope,
         writable: bool,
@@ -1758,8 +1756,10 @@ fn stage_is_private(_file: &File) -> Result<bool, CheckpointError> {
     Ok(false)
 }
 
-fn lock(file: &File) -> Result<(), CheckpointError> {
-    file.try_lock().map_err(|error| match error {
+/// Take the anchor's exclusive lock, which its drop releases explicitly so
+/// that a child cloned meanwhile cannot keep it (see [`LockedFile`]).
+fn lock(file: File) -> Result<LockedFile, CheckpointError> {
+    LockedFile::try_lock(file).map_err(|error| match error {
         std::fs::TryLockError::WouldBlock => CheckpointError::Busy,
         std::fs::TryLockError::Error(error) => CheckpointError::Io(error),
     })
@@ -2115,6 +2115,39 @@ mod tests {
             .is_err()
         );
         assert!(!fixture.data.join(ANCHOR).exists());
+    }
+
+    /// A child cloned while a store is open shares the anchor's open file
+    /// description until it execs, and an `flock` belongs to that description.
+    /// Closing the store must still release the lock at once, or the next
+    /// open reports `Busy` although no store is open.
+    #[test]
+    fn closing_a_store_releases_its_lock_while_a_child_shares_the_anchor() {
+        // Given an open store and a child that holds the anchor's description,
+        // as a child cloned at that moment does until its exec.
+        let fixture = Fixture::new();
+        let store = fixture.initialize();
+        let shared = store._anchor.try_clone().expect("share the anchor");
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "read _"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(shared)
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("start the sharing child");
+
+        // When the store closes while the child still runs.
+        drop(store);
+        let view = inspect(&fixture.control, CheckpointStore::Legacy);
+        // A line on its input ends the child's read.
+        let mut input = child.stdin.take().expect("child input");
+        input.write_all(b"\n").expect("release the sharing child");
+        drop(input);
+        let status = child.wait().expect("reap the sharing child");
+
+        // Then the next open is not refused as busy.
+        assert!(status.success(), "{status}");
+        assert_eq!(view.expect("not busy").state, CheckpointState::Ready);
     }
 
     #[test]
