@@ -229,3 +229,64 @@ describe("the tabs a session offers", () => {
     expect(pane("files").hidden).toBe(false);
   });
 });
+
+describe("a tab whose content fills the panel", () => {
+  const sheets = import.meta.glob<string>(
+    ["../src/styles/main.css", "../src/styles/terminal.css"],
+    {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    },
+  );
+  const css = Object.values(sheets)
+    .map((text) => text.replace(/@import[^;]*;/g, ""))
+    .join("\n");
+
+  function withStyles(check: () => void): void {
+    const style = document.createElement("style");
+    style.textContent = css;
+    document.head.appendChild(style);
+    try {
+      check();
+    } finally {
+      style.remove();
+    }
+  }
+
+  it("marks only the filling tab's pane", () => {
+    build([{ ...tab("terminal"), fill: true }, tab("files")]);
+    expect(pane("terminal").classList.contains("side-pane-fill")).toBe(true);
+    expect(pane("files").classList.contains("side-pane-fill")).toBe(false);
+  });
+
+  // Regression: the Terminal tab asked for `height: 100%` of a pane whose height was its
+  // content's, so it fell back to its 260 px minimum (about twelve rows) whatever the panel's
+  // height. The pane must flex to the scrolling area's height and lay its content in a column.
+  it("lets the pane flex to the area's height, and hides it when it is not selected", () => {
+    withStyles(() => {
+      build([tab("files"), { ...tab("terminal"), fill: true }]);
+      const area = pane("terminal").parentElement as HTMLElement;
+      expect(getComputedStyle(area).display).toBe("flex");
+      expect(getComputedStyle(area).flexDirection).toBe("column");
+      expect(getComputedStyle(pane("files")).flexGrow).toBe("0");
+      expect(getComputedStyle(pane("terminal")).display).toBe("none");
+      tabButton("terminal").click();
+      const filled = getComputedStyle(pane("terminal"));
+      expect(filled.display).toBe("flex");
+      expect(filled.flexDirection).toBe("column");
+      expect(filled.flexGrow).toBe("1");
+      expect(filled.minHeight).toBe("0px");
+    });
+  });
+
+  it("gives the terminal no height that ignores the pane's", () => {
+    withStyles(() => {
+      const content = el("section", { class: "terminal-tab" });
+      build([{ ...tab("terminal"), content, fill: true }]);
+      const style = getComputedStyle(content);
+      expect(style.flexGrow).toBe("1");
+      expect(style.height).not.toBe("100%");
+    });
+  });
+});

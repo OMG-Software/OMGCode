@@ -727,8 +727,10 @@ The right-hand column (ADR-0072, ADR-0083) is one panel with tabs built by
   each tab controls a `tabpanel`. The selected tab is remembered until the
   window closes; no storage is used. The tabs are **Terminal**, **Files**,
   **Git**, **Processes**, **Web**, and **Context**. A new tab is one entry in the list `app.ts` gives
-  `createSidePanel`: an id, a label, a rail icon, its content, and an optional
-  callback that says when it becomes visible or hidden.
+  `createSidePanel`: an id, a label, a rail icon, its content, an optional
+  callback that says when it becomes visible or hidden, and an optional `fill`
+  that gives the content the content area's whole height instead of its own
+  (the Terminal tab).
 - **A rail.** Collapsed, the panel shows one icon button per tab. A click
   expands the panel on that tab.
 - **A scrolling content area** with the selected tab's content.
@@ -1468,6 +1470,13 @@ ADR-0072 left.
   `ui/src/styles/terminal_palette.css`, and true color is matched to the
   nearest. No inline style is written. Titles, hyperlinks, clipboard writes, and
   mouse modes in the output are parsed and ignored, and a test feeds them in.
+- **Size.** The tab is the side panel's one filling tab (`fill` on its
+  `SideTab`): its pane takes the whole content area, so the screen grows and
+  shrinks with the window and the footer's divider, and never falls below 260
+  px, where the area scrolls instead. The view measures one cell and fits as
+  many columns and rows as the surface holds, within 2 to 500 and 1 to 200,
+  and sends `terminal_resize` once a drag settles. Since 0.100.1; before, the
+  pane kept its content's height and the screen stayed near twelve rows.
 - **Keyboard.** `keys.ts` maps keys to xterm sequences. Control+Shift+C
   copies the selection, and Control+C copies one when something is selected
   and otherwise interrupts. A paste turns line breaks into Enter, drops every

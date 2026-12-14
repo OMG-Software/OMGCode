@@ -25,6 +25,12 @@ export interface SideTab {
   /** The tab's content. It lives in a scrolling area above the panel's fixed footer. */
   content: HTMLElement;
   /**
+   * Whether the content takes the whole height of that area, growing and shrinking with the
+   * panel, instead of its own height. Content that fills must lay itself out in a column and
+   * scroll or clip what does not fit. The Terminal tab fills.
+   */
+  fill?: boolean;
+  /**
    * Called when the tab becomes visible (the panel is expanded and the tab selected) or stops
    * being visible. Use it to load lazily and to stop work nobody can see.
    */
@@ -97,7 +103,7 @@ export function createSidePanel(
     const pane = el(
       "div",
       {
-        class: "side-pane",
+        class: spec.fill === true ? "side-pane side-pane-fill" : "side-pane",
         attrs: { id: panelId, role: "tabpanel", "aria-labelledby": tabIdFor(panelId) },
       },
       spec.content,

@@ -470,6 +470,7 @@ export function createTerminalTab(options?: TerminalTabOptions): PanelTab {
     label: "Terminal",
     icon: "terminal",
     content,
+    fill: true,
     onVisible(now) {
       visible = now;
       const instance = current();
