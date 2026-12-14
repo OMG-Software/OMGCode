@@ -824,7 +824,7 @@ fn handler_parameters_match_the_keys_the_frontend_passes() {
     }
     assert_eq!(
         expected.len(),
-        102,
+        105,
         "all commands are called by the frontend"
     );
 

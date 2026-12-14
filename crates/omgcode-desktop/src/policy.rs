@@ -148,7 +148,7 @@ pub enum Command {
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 102] = [
+    pub const ALL: [Self; 105] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
