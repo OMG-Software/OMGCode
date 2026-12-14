@@ -5,7 +5,6 @@
 //! ordinary replacement and configuration mistakes; they are not an I/O broker.
 
 use std::collections::{BTreeMap, HashSet};
-use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -19,7 +18,7 @@ use crate::policy::{
     self, Access, DecisionReason, Operation, PermissionSet, PolicyDecision, PolicyRequest,
     SessionBinding, WorkspaceId, WriteToolAccess,
 };
-use crate::storage::{self, StorageError};
+use crate::storage::{self, LockedFile, StorageError};
 use crate::workspace::DirectoryRecord;
 
 mod approval;
@@ -856,7 +855,7 @@ pub struct AuditEntry {
 /// The lock lasts until drop. Every acknowledged mutation/check is synced. An
 /// uncertain write poisons this object. It must not be held over provider I/O.
 pub struct ControlStore {
-    file: File,
+    file: LockedFile,
     data_directory: DirectoryRecord,
     snapshot: ControlSnapshot,
     entries: Vec<AuditEntry>,
@@ -1094,7 +1093,7 @@ impl ControlStore {
         // an implicit legacy-mode selection. Handle checks still follow below.
         let mut file = storage::open_locked_file(&path, false)?;
         let mut bytes = Vec::new();
-        Read::by_ref(&mut file)
+        Read::by_ref(&mut *file)
             .take(u64::try_from(MAX_BYTES + 1).map_err(|_| ControlError::LimitReached)?)
             .read_to_end(&mut bytes)?;
         if bytes.is_empty() || bytes.len() > MAX_BYTES || !bytes.ends_with(b"\n") {
@@ -1149,7 +1148,7 @@ impl ControlStore {
     }
 
     /// Capture trusted storage identity before initialization or validated replay.
-    fn empty(file: File, data_directory: &Path) -> Result<Self, ControlError> {
+    fn empty(file: LockedFile, data_directory: &Path) -> Result<Self, ControlError> {
         Ok(Self {
             file,
             data_directory: DirectoryRecord::capture(data_directory)?,
@@ -2262,7 +2261,7 @@ mod folders_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::fs::{self, File};
 
     /// Read through the owner because Windows rejects reads from a second handle.
     fn persisted_bytes(store: &mut ControlStore) -> Vec<u8> {
@@ -2429,7 +2428,7 @@ mod tests {
         fs::create_dir(&root).expect("development root");
         let mut store = ControlStore::open(&data).expect("control store");
         let before = persisted_bytes(&mut store);
-        store.file = File::open(data.join(FILE_NAME)).expect("read-only fault handle");
+        *store.file = File::open(data.join(FILE_NAME)).expect("read-only fault handle");
 
         assert!(matches!(
             store.set_development_root(&root, 0),

@@ -209,7 +209,20 @@ tests for documentation-only work.
   inside `without_child_spawns` and start children through the spawn gate in
   `crates/omgcode-cli/tests/support/spawn_gate.rs`. Do not retry on `Busy`, which
   would hide real contention. Serial runs cannot detect this race, so run the
-  default parallel suite as well.
+  default parallel suite as well. Since 0.98.1 the core stores that lock
+  through `storage::LockedFile` (the journals and the checkpoint anchor) unlock
+  before they close, which releases the lock whatever a child still shares;
+  `closing_a_store_releases_its_lock_while_a_child_shares_the_anchor` hands
+  the anchor's description to a child to check it. Locks taken on a plain
+  `File` still last until every shared copy closes.
+- The same clone makes a freshly written file unrunnable. A child cloned while
+  a test thread has a script open for writing keeps that description until its
+  `exec`, and Linux refuses to run a file open for writing with `ETXTBSY`
+  ("Text file busy"). Core unit tests write scripts they run with
+  `test_support::write_script`, which has a single-threaded `sh` write the
+  file so the test process never holds it open; do not retry the run.
+  `a_written_script_runs_while_other_threads_start_children` runs 200 such
+  scripts while two threads start children.
 - A loopback port is private only while a socket holds it. A port that a test
   binds and then releases can be bound by a concurrently started test's mock
   server, which then receives a request meant to fail and loses its own

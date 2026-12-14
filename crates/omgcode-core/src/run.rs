@@ -8,7 +8,7 @@
 //! run. No model tool calls this. See `docs/execution.md` and ADR-0030.
 
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
@@ -34,7 +34,7 @@ use crate::run_journal::{
     RunJournalError, RunResult, RunStart, SocketMode, UsageRecord, arguments_digest, describe,
 };
 use crate::session::{NativePath, SessionError};
-use crate::storage::{self, StorageError};
+use crate::storage::{self, LockedFile, StorageError};
 use crate::workspace::DirectoryRecord;
 
 mod credentialed;
@@ -345,7 +345,7 @@ impl Drop for Scratch {
 /// recorded until its outcome is recorded. Other commands use it to tell a
 /// live run from one whose supervisor ended.
 struct OwnerLock {
-    file: Option<File>,
+    file: Option<LockedFile>,
     path: PathBuf,
 }
 
@@ -389,7 +389,7 @@ enum Owner {
     /// It still holds its lock.
     Live,
     /// It released its lock, which is now held here, or left no lock file.
-    Ended(Option<File>),
+    Ended(Option<LockedFile>),
 }
 
 /// Probe a run's owner lock. On Windows, removing a released lock file opens

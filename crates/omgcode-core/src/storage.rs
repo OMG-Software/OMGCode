@@ -5,6 +5,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::ops::{Deref, DerefMut};
 use std::path::Path;
 
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
@@ -46,6 +47,59 @@ pub(crate) fn create_private_directories(path: &Path) -> Result<(), StorageError
     Ok(())
 }
 
+/// An open file that holds its exclusive advisory lock until it is dropped,
+/// and then releases the lock before it closes the file.
+///
+/// On Unix the lock belongs to the open file description, not to this handle.
+/// A child cloned by any thread of this process while the file is open shares
+/// that description until its `exec` closes the copy, and a close alone leaves
+/// the lock held until then: the next open in this process reports `Busy`
+/// although nothing holds the file. Unlocking acts on the description itself,
+/// so it releases the lock at once whatever copies remain. On Windows the
+/// system releases a closed handle's locks only after a delay, and Microsoft's
+/// `LockFileEx` documentation recommends unlocking explicitly.
+#[derive(Debug)]
+pub(crate) struct LockedFile {
+    file: File,
+}
+
+impl LockedFile {
+    /// Take `file`'s exclusive lock without waiting.
+    ///
+    /// # Errors
+    ///
+    /// `WouldBlock` when another description holds a lock on the file, or
+    /// the operating system's error. The file is closed on failure.
+    pub(crate) fn try_lock(file: File) -> Result<Self, std::fs::TryLockError> {
+        file.try_lock()?;
+        Ok(Self { file })
+    }
+}
+
+impl Deref for LockedFile {
+    type Target = File;
+
+    fn deref(&self) -> &File {
+        &self.file
+    }
+}
+
+impl DerefMut for LockedFile {
+    fn deref_mut(&mut self) -> &mut File {
+        &mut self.file
+    }
+}
+
+impl Drop for LockedFile {
+    fn drop(&mut self) {
+        // A failed unlock leaves the release to the close that follows, which
+        // is what happens without this guard: the lock then lasts until any
+        // shared copy of the description closes as well. A destructor cannot
+        // report the error, and nothing else can undo the lock.
+        let _unlocked = self.file.unlock();
+    }
+}
+
 /// Open and exclusively lock a regular, single-link file without following
 /// links or permitting replacement while the returned handle remains alive.
 ///
@@ -53,7 +107,7 @@ pub(crate) fn create_private_directories(path: &Path) -> Result<(), StorageError
 /// existing file opens read/write. The caller owns the returned handle and must
 /// retain it for the required lock lifetime. Parent directories must be trusted;
 /// this helper does not authorize paths or prevent parent-directory races.
-pub(crate) fn open_locked_file(path: &Path, create_new: bool) -> Result<File, StorageError> {
+pub(crate) fn open_locked_file(path: &Path, create_new: bool) -> Result<LockedFile, StorageError> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(create_new);
     configure_open_options(&mut options);
@@ -64,7 +118,7 @@ pub(crate) fn open_locked_file(path: &Path, create_new: bool) -> Result<File, St
     }
     let file = options.open(path)?;
     validate_open_file(path, &file)?;
-    file.try_lock().map_err(map_lock_error)?;
+    let file = LockedFile::try_lock(file).map_err(map_lock_error)?;
     validate_opened_file(&file)?;
     Ok(file)
 }

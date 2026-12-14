@@ -34,7 +34,7 @@ use super::{
     pending_at, validate_request,
 };
 use crate::control::{ControlError, valid_uuid};
-use crate::storage::{self, StorageError};
+use crate::storage::{self, LockedFile, StorageError};
 
 const FILE_NAME: &str = "approvals-v1.jsonl";
 const ARCHIVE_PREFIX: &str = "approvals-v1.";
@@ -124,7 +124,7 @@ pub(in crate::control) struct ApprovalJournal {
     store_id: Uuid,
     limits: Limits,
     /// The locked active file, or `None` until the first event is recorded.
-    file: Option<File>,
+    file: Option<LockedFile>,
     next_sequence: u64,
     /// Lines in the active file.
     events: usize,

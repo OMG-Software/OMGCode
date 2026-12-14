@@ -4,7 +4,7 @@
 //! executes work, or treats an audit record as authorization.
 
 use std::collections::HashSet;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -18,7 +18,7 @@ use uuid::{Uuid, Version};
 
 use crate::policy::WorkspaceId;
 use crate::session::NativePath;
-use crate::storage::{self, StorageError};
+use crate::storage::{self, LockedFile, StorageError};
 
 const FILE_NAME: &str = "file-operations-v1.jsonl";
 const SCHEMA_VERSION: u32 = 1;
@@ -197,7 +197,7 @@ pub(crate) struct ArchivedAudit {
 /// the broker may perform I/O. Reopening an unfinished or uncertain operation
 /// requires an explicit acknowledgement and never retries the filesystem call.
 pub(crate) struct FileAudit {
-    file: File,
+    file: LockedFile,
     store_id: Uuid,
     entries: Vec<AuditEntry>,
     event_ids: HashSet<Uuid>,
@@ -473,7 +473,7 @@ impl FileAudit {
         }
         let mut file = storage::open_locked_file(path, false)?;
         let mut bytes = Vec::new();
-        Read::by_ref(&mut file)
+        Read::by_ref(&mut *file)
             .take(u64::try_from(MAX_BYTES + 1).map_err(|_| FileAuditError::LimitReached)?)
             .read_to_end(&mut bytes)?;
         if bytes.is_empty() || bytes.len() > MAX_BYTES || !bytes.ends_with(b"\n") {
@@ -512,7 +512,7 @@ impl FileAudit {
     }
 
     /// Create an empty in-memory state around a newly locked file.
-    fn empty(file: File, store_id: Uuid) -> Self {
+    fn empty(file: LockedFile, store_id: Uuid) -> Self {
         Self {
             file,
             store_id,

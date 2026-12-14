@@ -40,7 +40,11 @@ after creation. The filename contains the UTC creation time and session UUIDv4.
 Creation uses exclusive file creation.
 
 The journal holds an exclusive file lock for the lifetime of its writer. A
-second writer receives a conflict. The prototype syncs every complete appended
+second writer receives a conflict. Dropping the writer unlocks the file before
+it closes it, as every core store that holds a lock through
+`open_locked_file` does: on Unix a child that another thread starts meanwhile
+shares the file's open file description until its `exec`, and a close alone
+would leave the lock held until then (0.98.1). The prototype syncs every complete appended
 event with `sync_all` before it updates the in-memory snapshot or reports the
 append as successful. A write or sync error poisons that writer; it accepts no
 further mutations. A complete event may still have reached storage when sync
