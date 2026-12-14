@@ -174,10 +174,27 @@
   font-size: 13px;
 }
 
+/* A column, so a pane that fills can take the area's height. Other panes keep their content's
+   height and the area scrolls them. */
 .side-panes {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
   overflow: auto;
+}
+
+.side-pane {
+  flex: none;
+}
+
+/* A pane that fills (the Terminal tab) has the area's height and follows it as the panel or the
+   footer is resized; its content sizes itself to that. */
+.side-pane-fill:not([hidden]) {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
 }
 
 .side-pane[hidden] {

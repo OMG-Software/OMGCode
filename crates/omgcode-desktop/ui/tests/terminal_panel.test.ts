@@ -164,6 +164,14 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+describe("the Terminal tab's place in the side panel", () => {
+  it("fills the panel's height instead of keeping its own", () => {
+    const tab = createTerminalTab();
+    expect(tab.fill).toBe(true);
+    tab.dispose();
+  });
+});
+
 describe("terminal tab before a terminal exists", () => {
   it("asks for a session and offers nothing without one", () => {
     const { ipc } = install();

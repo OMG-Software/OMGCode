@@ -6,6 +6,19 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.99.1: the desktop Terminal tab fills the right-hand panel's
+  height and follows it when the window or the footer's divider is resized.
+  Before, the tab asked for `height: 100%` of a pane whose height was its
+  content's, so it fell back to its 260 px minimum, about twelve rows, however
+  tall the panel was. A side panel tab can now set `fill`, which makes its
+  pane a column that takes the scrolling area's height; the Terminal tab is
+  the only one that does. Other tabs keep their content's height and scroll
+  as before. No command, IPC shape, or permission changed. Tests check the
+  pane's class and its computed flex styles in jsdom, which does no layout.
+  In the browser mock (the in-app Chromium browser), the started terminal
+  filled the area at 27, 41, and 14 rows for window heights of 768, 1000, and
+  560 px, and the Files tab kept its content's height. It was not observed in
+  the running desktop application's WebView2 or WebKitGTK.
 - Version 0.98.1 releases a store's file lock when the store closes, even
   while a child process that another thread just started shares the file.
   On Unix an `flock` belongs to the open file description, and a child
