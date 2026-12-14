@@ -564,7 +564,9 @@ impl DesktopService {
     /// Windows the same consent grants the workspace's container read and
     /// write on the folder when this account can change its access list
     /// (ADR-0107). Registering a folder again reuses its identifier and
-    /// grants the folder only if that grant is missing.
+    /// grants the folder only if that grant is missing. The returned
+    /// overview names the registered workspace in `registered_workspace_id`,
+    /// so the window can select it whether it is new or not (ADR-0152).
     ///
     /// # Errors
     ///
@@ -593,10 +595,12 @@ impl DesktopService {
             .pick_folder(FolderPurpose::Workspace, start.as_deref())
             .ok_or_else(DesktopError::cancelled)?;
         confirm(prompt, &register_confirmation(&shown(&folder)))?;
-        self.apply_reporting(|store| {
+        let mut registered_id = None;
+        let overview = self.apply_reporting(|store| {
             let registered = store
                 .register_workspace_with_access(&folder, request.revision)
                 .map_err(|error| DesktopError::from_control(&error))?;
+            registered_id = Some(*registered.registration.id().as_uuid());
             let unfinished = match registered.grant {
                 Ok(FolderGrant::Granted(_) | FolderGrant::NotNeeded) => None,
                 Ok(FolderGrant::Skipped(reason)) => {
@@ -605,6 +609,10 @@ impl DesktopService {
                 Err(error) => Some(DesktopError::workspace_grant_failed(&error)),
             };
             Ok((AlsoWithdrawn::default(), unfinished))
+        })?;
+        Ok(SettingsOverview {
+            registered_workspace_id: registered_id,
+            ..overview
         })
     }
 

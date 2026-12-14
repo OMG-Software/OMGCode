@@ -2185,7 +2185,9 @@ Rust opens the same native dialogs and confirmations as on its page:
 4. **Model connections**: the **Connections** page's cards.
 5. **First workspace**: **Register workspace…**, disabled until a root is set,
    then the page of the workspace just registered (or the first, before one
-   is), without its removal card.
+   is), without its removal card. The registration's reply names that
+   workspace in `registered_workspace_id`, so a folder that was already a
+   workspace selects the existing one.
 
 A **Done** screen then sums up the root and how many toolchain profiles,
 accounts, connections, and workspaces are recorded, and offers **Finish

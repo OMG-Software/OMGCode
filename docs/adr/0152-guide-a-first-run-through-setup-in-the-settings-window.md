@@ -43,6 +43,8 @@ older build refuses when it sees an action it does not know.
    5. **First workspace**: **Register workspace…**, then the page of the
       workspace just registered, without its removal card: permissions,
       toolchain profile assignments, accounts, folders, and instructions.
+      The registration's reply names the registered workspace, new or the
+      existing one for the same folder, and the guide selects it.
 
    A sixth screen, **Done**, sums up what each step recorded, read from the
    overview, and offers **Finish setup**.

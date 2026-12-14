@@ -333,6 +333,7 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
         }),
         scope: inner.settings_scope(),
         setup_finished: setup::finished_or_decide(&inner.data_root, &inner.setup, store.revision()),
+        registered_workspace_id: None,
     };
     drop(store);
     overview

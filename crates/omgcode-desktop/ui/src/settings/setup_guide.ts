@@ -151,15 +151,15 @@ function stepList(current: SetupStep, overview: SettingsOverview, handlers: Setu
 
 /**
  * The fifth step's registration: the same change as **Register workspace…**, after which the
- * guide shows the workspace that was added, not whichever was shown before.
+ * guide shows the workspace Rust says was registered, whether it was added or the chosen folder
+ * was already a workspace, not whichever was shown before.
  */
 function registerAndShow(ctx: SectionContext): Change {
   return async (revision) => {
-    const before = new Set(ctx.overview.workspaces.map((w) => w.workspace_id));
     const overview = await ctx.actions.registerWorkspace()(revision);
-    const added = overview.workspaces.find((w) => !before.has(w.workspace_id));
-    if (added !== undefined) {
-      ctx.view.workspaceId = added.workspace_id;
+    const registered = overview.registered_workspace_id;
+    if (registered !== undefined) {
+      ctx.view.workspaceId = registered;
     }
     return overview;
   };

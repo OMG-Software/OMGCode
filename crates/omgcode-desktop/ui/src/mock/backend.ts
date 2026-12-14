@@ -1322,8 +1322,9 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         return changeSettings(args, () => {
           settings.development_root = "/home/dev";
         });
-      case "settings_register_workspace":
-        return changeSettings(args, () => {
+      case "settings_register_workspace": {
+        // Like Rust, the reply names the workspace it registered (ADR-0152).
+        const reply = changeSettings(args, () => {
           if (settings.development_root === null) {
             fail(
               "no_development_root",
@@ -1375,6 +1376,11 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             }
           }
         });
+        const registered = settings.workspaces[settings.workspaces.length - 1];
+        return registered === undefined
+          ? reply
+          : { ...reply, registered_workspace_id: registered.workspace_id };
+      }
       // Like core (ADR-0134): the identity is validated and grants nothing, so no confirmation.
       case "settings_set_git_identity":
         return changeSettings(args, () => {

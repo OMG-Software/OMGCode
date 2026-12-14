@@ -260,7 +260,7 @@ describe("the first-run setup guide (ADR-0152)", () => {
           revision: 5,
           workspaces: [existing, workspace(SECOND, "/home/dev/new")],
         };
-        return current;
+        return { ...current, registered_workspace_id: SECOND };
       },
     });
     stepButton("First workspace").click();
@@ -274,6 +274,25 @@ describe("the first-run setup guide (ADR-0152)", () => {
     // The guide shows the workspace's permissions but not its removal.
     expect(root.textContent).toContain("Permissions");
     expect(() => buttonByText(root, "Remove workspace")).toThrow();
+  });
+
+  it("shows an existing workspace whose folder was registered again", async () => {
+    const first = workspace(FIRST, "/home/dev/first");
+    const second = workspace(SECOND, "/home/dev/second");
+    const current = fresh({
+      revision: 4,
+      development_root: "/home/dev",
+      workspaces: [first, second],
+    });
+    await start(() => current, {
+      // Core reuses the existing workspace's identifier, so nothing is added.
+      settings_register_workspace: () => ({ ...current, registered_workspace_id: SECOND }),
+    });
+    stepButton("First workspace").click();
+    expect(root.querySelector(".workspace-title")?.textContent).toContain("/home/dev/first");
+    buttonByText(root, REGISTER_LABEL).click();
+    await settle();
+    expect(root.querySelector(".workspace-title")?.textContent).toContain("/home/dev/second");
   });
 
   it("records the finish, then shows the pages", async () => {
