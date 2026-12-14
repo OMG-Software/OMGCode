@@ -1,7 +1,7 @@
 import { button, el } from "../dom";
 import type { SettingsOverview } from "../ipc/types";
 import { card, pageHead } from "../ui/cards";
-import { type IconName, icon } from "../ui/icons";
+import { icon } from "../ui/icons";
 import type { Change, SectionContext } from "./context";
 import { toolchainGroup } from "./execution_forms";
 import { gitIdentityBlock } from "./git_identity";
@@ -26,59 +26,65 @@ export type SetupStep =
   | "workspace"
   | "done";
 
-/** One step: its label in the step list, its icon, its page title, and its help line. */
+/** One step: its label in the step list, its page title, and its help line. */
 interface StepInfo {
   readonly id: SetupStep;
   readonly label: string;
-  readonly icon: IconName;
   readonly title: string;
   readonly help: string;
 }
 
-export const SETUP_STEPS: ReadonlyArray<StepInfo> = [
-  {
-    id: "root",
-    label: "Workspace root",
-    icon: "folder",
-    title: "Choose your workspace root",
-    help: "Every workspace is a folder inside this one. OMGCode opens a folder dialog, then asks you to confirm.",
-  },
-  {
-    id: "toolchains",
-    label: "Toolchains",
-    icon: "tool",
-    title: "Find your toolchains",
-    help: "OMGCode reads install folders and your PATH, runs nothing, and proposes profiles. Commands run only with a profile assigned to their workspace.",
-  },
-  {
-    id: "source_control",
-    label: "Source control",
-    icon: "gitStatus",
-    title: "Add source control accounts",
-    help: "Accounts let Git, gh, and reviews reach a host. Each token stays in protected storage, and a workspace uses only the accounts you give it.",
-  },
-  {
-    id: "connections",
-    label: "Model connections",
-    icon: "plug",
-    title: "Connect a model",
-    help: "Add a local server, a subscription, or a hosted API, then choose the one the next turn uses.",
-  },
-  {
-    id: "workspace",
-    label: "First workspace",
-    icon: "list",
-    title: "Register your first workspace",
-    help: "Choose a project folder inside the workspace root, then set what the model may do there.",
-  },
-  {
-    id: "done",
-    label: "Done",
-    icon: "check",
-    title: "You are set up",
-    help: "Everything here can be changed later in Settings, and Setup guide runs this again.",
-  },
+/** The steps in the order the guide shows them. */
+const SETUP_ORDER: ReadonlyArray<SetupStep> = [
+  "root",
+  "toolchains",
+  "source_control",
+  "connections",
+  "workspace",
+  "done",
 ];
+
+/*
+ * Each part of a step is its own table keyed by the step, so the compiler checks every step has
+ * each part.
+ */
+const STEP_LABELS: Readonly<Record<SetupStep, string>> = {
+  root: "Workspace root",
+  toolchains: "Toolchains",
+  source_control: "Source control",
+  connections: "Model connections",
+  workspace: "First workspace",
+  done: "Done",
+};
+
+const STEP_TITLES: Readonly<Record<SetupStep, string>> = {
+  root: "Choose your workspace root",
+  toolchains: "Find your toolchains",
+  source_control: "Add source control accounts",
+  connections: "Connect a model",
+  workspace: "Register your first workspace",
+  done: "You are set up",
+};
+
+const STEP_HELP: Readonly<Record<SetupStep, string>> = {
+  root: "Every workspace is a folder inside this one. OMGCode opens a folder dialog, then asks you to confirm.",
+  toolchains:
+    "OMGCode reads install folders and your PATH, runs nothing, and proposes profiles. Commands run only with a profile assigned to their workspace.",
+  source_control:
+    "Accounts let Git, gh, and reviews reach a host. Each token stays in protected storage, and a workspace uses only the accounts you give it.",
+  connections:
+    "Add a local server, a subscription, or a hosted API, then choose the one the next turn uses.",
+  workspace:
+    "Choose a project folder inside the workspace root, then set what the model may do there.",
+  done: "Everything here can be changed later in Settings, and Setup guide runs this again.",
+};
+
+export const SETUP_STEPS: ReadonlyArray<StepInfo> = SETUP_ORDER.map((id) => ({
+  id,
+  label: STEP_LABELS[id],
+  title: STEP_TITLES[id],
+  help: STEP_HELP[id],
+}));
 
 /** The help line for a step whose page needs the root first. */
 export const ROOT_FIRST = "Choose a workspace root first: a workspace must be a folder inside it.";
