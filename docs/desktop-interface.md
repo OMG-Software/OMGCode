@@ -3328,7 +3328,7 @@ ACLs the private store refuses, see the notes in
   server. The chat completion timeout, `request_timeout_seconds` (1800
   seconds by default, ADR-0150), is the request deadline on both the Chat
   Completions and the ChatGPT plan route and covers the whole response, so a
-  generation longer than it fails. While a turn runs, the transcript is not
+  generation that lasts longer than the configured timeout fails. While a turn runs, the transcript is not
   reloaded, so the message just sent is not shown above the live entry until
   the turn settles.
 - Opening a very large first index can take seconds, because each journal
