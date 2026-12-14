@@ -3,7 +3,7 @@ Type=Application
 Name=OMGCode
 GenericName=Coding assistant
 Comment=Prototype coding assistant (testing build)
-Exec=omgcode-desktop
+Exec=systemd-run --user --scope --quiet -p Delegate=yes -- omgcode-desktop
 Icon=org.omg-software.omgcode
 Terminal=false
 Categories=Development;

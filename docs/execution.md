@@ -805,6 +805,14 @@ process group and `cgroup.kill`, and counts it empty only when the group is
 gone and `cgroup.events` reports `populated 0`. It removes the run cgroup
 afterwards; a cgroup that cannot be removed makes cleanup unconfirmed.
 
+The desktop application prepares the same way, but before it starts any child
+process, because a child starts in its parent's cgroup and would keep the
+delegated cgroup busy. Its WebKit processes, terminal, and other helpers
+therefore start in `omgcode-supervisor`. The Linux desktop entry starts it in a
+delegated scope with
+`systemd-run --user --scope --quiet -p Delegate=yes -- omgcode-desktop`
+([ADR-0153](adr/0153-prepare-the-linux-desktops-cgroup-before-it-starts-any-child.md)).
+
 The confined tree's Landlock rules let it write only to the workspace, its
 scratch directory, and `/dev/null`, so it cannot change its limits or leave
 its cgroup. Do not place a development root under `/sys/fs/cgroup`. Other

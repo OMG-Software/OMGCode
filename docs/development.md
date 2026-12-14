@@ -567,10 +567,15 @@ connection for a session in the `main` window's model box and confirm. It
 is never the default connection. A connection removed and added again under
 the same name is another profile, so each session that chose the first one
 must choose and confirm it again. On Linux a desktop turn needs the desktop
-application in a delegated cgroup v2, as the CLI does; start it with
-`systemd-run --user --scope -p Delegate=yes -- omgcode-desktop`, which has
-no argument to expand, so it needs no `--expand-environment=no` and also
-runs on systemd before 254. That launch and a Linux desktop turn have not been tested. When a revocation
+application in a delegated cgroup v2, as the CLI does. The packaged desktop
+entry starts it with
+`systemd-run --user --scope --quiet -p Delegate=yes -- omgcode-desktop`;
+start a development build the same way. The command line has no argument to
+expand, so it needs no `--expand-environment=no` and also runs on systemd
+before 254. The desktop prepares the cgroup before it starts any child, so
+its WebKit processes do not block the controllers (ADR-0153); it prints
+`runs with tree limits are unavailable` and the reason to stderr when it
+cannot. That launch and a Linux desktop turn have not been tested. When a revocation
 or removal reports that a turn was not observed to end with its whole
 process tree, check that tree before anything else: no `claude` process of
 the connection, none of its MCP relays, and none of their descendants may

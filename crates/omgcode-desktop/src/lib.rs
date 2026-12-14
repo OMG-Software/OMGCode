@@ -55,6 +55,7 @@ pub fn run() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(EXIT_USAGE);
     };
+    prepare_tree_limits();
     let service = match open_service(args) {
         Ok(service) => Arc::new(service),
         Err(message) => {
@@ -63,6 +64,27 @@ pub fn run() -> ExitCode {
         }
     };
     run_app(service)
+}
+
+/// Prepare tree limits before this process starts any child (ADR-0153).
+///
+/// On Linux this moves the process into its delegated cgroup's
+/// `omgcode-supervisor` leaf and enables the `memory` and `pids` controllers
+/// for that cgroup's children. cgroup v2 refuses the second step while the
+/// delegated cgroup holds any process, and every child inherits its parent's
+/// cgroup when it starts. Run here, before Tauri starts the WebKit helper
+/// processes, every later child starts in the leaf and leaves the delegated
+/// cgroup free for run cgroups. Prepared on the first limited run instead,
+/// the helpers stay behind and every Claude Code turn and command tool call
+/// fails. On Windows this does nothing.
+///
+/// A failure is reported to stderr and the application still starts: chat
+/// with other connections works without limits, and each limited run
+/// prepares again and reports its own failure.
+fn prepare_tree_limits() {
+    if let Err(error) = omgcode_platform::process::check_tree_limits() {
+        eprintln!("omgcode-desktop: runs with tree limits are unavailable: {error}");
+    }
 }
 
 /// Validates the endpoint and opens the one service for this process.
