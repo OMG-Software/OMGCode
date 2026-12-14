@@ -177,9 +177,11 @@ fn invoke(extension: &[u16], id: &str, path: &[u16]) -> Result<(), OpenWithError
 ///
 /// # Errors
 ///
-/// [`OpenWithError::Unavailable`] when the shell's list cannot be created
-/// or a step through it fails, so a failed walk is never taken for a list
-/// with no handlers. Only the list's own end is success.
+/// [`OpenWithError::Unavailable`] when the shell's list cannot be created,
+/// a step through it fails, or the walk ends, at the list's end or at its
+/// own bound, without one handler it could read, after skipping one it could
+/// not or before the list ended. A failed or incomplete walk is never taken
+/// for a list with no handlers: see [`walk_outcome`].
 #[allow(unsafe_code)]
 fn each_handler(
     extension: &[u16],
@@ -189,9 +191,11 @@ fn each_handler(
     // call.
     let list = unsafe { SHAssocEnumHandlers(PCWSTR(extension.as_ptr()), ASSOC_FILTER_RECOMMENDED) }
         .map_err(|_| OpenWithError::Unavailable)?;
+    let mut visited = 0usize;
+    let mut skipped = 0usize;
     // A bound on the walk itself, so a list that never ends cannot hold the
     // thread.
-    for _ in 0..(MAX_HANDLERS * 4) {
+    for _ in 0..WALK_BOUND {
         let mut slot: [Option<IAssocHandler>; 1] = [None];
         let mut fetched = 0u32;
         // SAFETY: `slot` has room for the one element asked for, and
@@ -202,7 +206,7 @@ fn each_handler(
         }
         // A success with nothing fetched is the end of the list.
         if fetched == 0 {
-            return Ok(());
+            return walk_outcome(visited, skipped, false);
         }
         let [Some(handler)] = slot else {
             return Err(OpenWithError::Unavailable);
@@ -213,16 +217,34 @@ fn each_handler(
         // SAFETY: as above.
         let ui_name = owned_string(unsafe { handler.GetUIName() });
         let (Some(name), Some(ui_name)) = (name, ui_name) else {
+            skipped += 1;
             continue;
         };
         if name.is_empty() || name.len() > super::MAX_HANDLER_ID_LEN {
+            skipped += 1;
             continue;
         }
+        visited += 1;
         if !visit(&name, &ui_name, &handler) {
             return Ok(());
         }
     }
-    // The walk's own bound ended it; the handlers visited are kept.
+    walk_outcome(visited, skipped, true)
+}
+
+/// The most handlers the shell's list is stepped through in one walk.
+const WALK_BOUND: usize = MAX_HANDLERS * 4;
+
+/// Whether a walk that ended without its visitor stopping it is a usable
+/// answer. One with at least one readable handler is, and keeps the handlers
+/// it found. One with none is a real empty list only when the shell's list
+/// ended (`bounded` false) and nothing was skipped; a walk that skipped an
+/// unreadable handler or stopped at [`WALK_BOUND`] may have missed a usable
+/// one, so it is [`OpenWithError::Unavailable`], never "none registered".
+fn walk_outcome(visited: usize, skipped: usize, bounded: bool) -> Result<(), OpenWithError> {
+    if visited == 0 && (skipped > 0 || bounded) {
+        return Err(OpenWithError::Unavailable);
+    }
     Ok(())
 }
 
@@ -296,5 +318,33 @@ mod tests {
             r"\\server\share\a.txt"
         );
         assert_eq!(plain(r"C:\ws\a.txt"), r"C:\ws\a.txt");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OpenWithError, walk_outcome};
+
+    #[test]
+    fn a_list_that_ends_with_nothing_skipped_is_a_real_empty_list() {
+        assert_eq!(walk_outcome(0, 0, false), Ok(()));
+    }
+
+    #[test]
+    fn a_walk_with_a_readable_handler_keeps_what_it_found() {
+        assert_eq!(walk_outcome(1, 0, false), Ok(()));
+        assert_eq!(walk_outcome(2, 5, false), Ok(()));
+        assert_eq!(walk_outcome(3, 93, true), Ok(()));
+    }
+
+    #[test]
+    fn only_unreadable_handlers_are_not_an_empty_list() {
+        assert_eq!(walk_outcome(0, 1, false), Err(OpenWithError::Unavailable));
+    }
+
+    #[test]
+    fn a_walk_stopped_at_its_bound_with_nothing_readable_is_not_an_empty_list() {
+        assert_eq!(walk_outcome(0, 0, true), Err(OpenWithError::Unavailable));
+        assert_eq!(walk_outcome(0, 96, true), Err(OpenWithError::Unavailable));
     }
 }

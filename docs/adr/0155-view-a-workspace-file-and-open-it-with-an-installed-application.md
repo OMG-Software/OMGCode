@@ -108,8 +108,10 @@ The operator chose three things:
      dialog.
    - The native confirmation names the file, the application, the program,
      and the host path. It says that the application runs as the operator,
-     outside the sandbox, with their access to files and network, and that a
-     model may have written the file.
+     outside the sandbox, with their access to files and network, that a
+     model may have written the file, and that the application opens the
+     path, which OMGCode checks again just before starting it but cannot keep
+     from being replaced after that check.
    - After the operator confirms, Rust resolves both again. If the file no
      longer passes the workspace-file checks or resolves to another path, or
      the handler is not equal to the one confirmed (its name, program, and,

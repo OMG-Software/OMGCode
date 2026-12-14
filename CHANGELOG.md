@@ -91,7 +91,8 @@ Changes are recorded here before a release version is assigned.
       extension.
   - Choosing one shows a native confirmation that names the application, its
     program, and the file, and says it runs as the operator outside the
-    sandbox. After the answer Rust looks both up again. It starts nothing
+    sandbox and opens the file by its path, which can be replaced after
+    OMGCode's last check. After the answer Rust looks both up again. It starts nothing
     when the file no longer passes the workspace-file checks or resolves to
     another path, or when the application's entry changed: its name, its
     program, or on Linux its arguments or working folder. It does not detect
@@ -101,7 +102,10 @@ Changes are recorded here before a release version is assigned.
     `%u` and `%U`.
   - On Windows a shell that is busy or does not answer within 10 seconds is
     reported as such: the list is never shown as empty, and a launch is never
-    reported as done before the shell answers.
+    reported as done before the shell answers. A list the shell fails to
+    give, or one walked without a single readable handler because some
+    could not be read or the walk reached its bound, is reported as
+    unreadable, not as no application.
   - Three `main` commands were added: `workspace_file_view`,
     `workspace_file_handlers`, and `workspace_file_open_with`. The shell now
     has 105 commands, 46 of them in `main`. None takes a host path or a

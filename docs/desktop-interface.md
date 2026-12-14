@@ -2925,8 +2925,9 @@ installed application
 - **Open.** Rust finds the file and the chosen handler first, and refuses an
   identifier that is not offered for that file. A native confirmation names
   the file, the application, the program, and the host path, and says the
-  application runs as the operator outside the sandbox and that a model may
-  have written the file. After the operator confirms, Rust resolves both
+  application runs as the operator outside the sandbox, that a model may
+  have written the file, and that the application opens the path, which can
+  be replaced after OMGCode's last check. After the operator confirms, Rust resolves both
   again, and starts nothing if the file no longer passes the workspace-file
   checks or resolves to another path, or if the handler differs in any field:
   name, program, or on Linux its arguments or working folder. One ordinary

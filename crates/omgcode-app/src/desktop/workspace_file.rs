@@ -274,12 +274,13 @@ impl DesktopService {
 }
 
 /// The native confirmation. Every word is fixed text, a display-safe name, or
-/// a display-safe path.
+/// a display-safe path. It says that the path, not the checked file, is
+/// opened, since the application reads it after the last check.
 fn confirmation(components: &[String], target: &OpenTarget, handler: &Handler) -> Confirmation {
     Confirmation {
         title: "Open with another application",
         message: format!(
-            "Open {} with {}?\n\nProgram: {}\nFile: {}\n\nThe application runs as you, outside the sandbox that OMGCode applies to model commands, with your account's access to your files and network. A model may have written this file. Open it only with an application you trust with untrusted files.",
+            "Open {} with {}?\n\nProgram: {}\nFile: {}\n\nThe application runs as you, outside the sandbox that OMGCode applies to model commands, with your account's access to your files and network. A model may have written this file. Open it only with an application you trust with untrusted files.\n\nThe application opens the file by this path. OMGCode checks the file again just before starting it, but cannot stop another program from replacing the file after that check.",
             display_safe_line(&components.join("/")),
             display_safe_line(&handler.name),
             display_safe_line(&handler.program),
