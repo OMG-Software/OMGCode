@@ -76,6 +76,7 @@ function overview(
     chat: chatDefaultsView(),
     git_identity: null,
     scope: null,
+    setup_finished: true,
     ...overrides,
   };
 }

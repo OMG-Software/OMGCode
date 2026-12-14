@@ -2170,6 +2170,9 @@ pub struct SettingsOverview {
     /// The workspace the window is scoped to, or `null` for the full view. It
     /// is display state only: it grants and removes nothing.
     pub scope: Option<SettingsScope>,
+    /// Whether the first-run setup guide was finished or skipped (ADR-0152).
+    /// While it is not, the window opens on the guide. It grants nothing.
+    pub setup_finished: bool,
 }
 
 /// The `settings` window's scope: one registered workspace chosen by the `main`

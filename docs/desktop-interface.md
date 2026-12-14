@@ -337,7 +337,7 @@ has not been run, so how it behaves in a delegated cgroup is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 101 commands (43 in `main`, 3 in `approvals`, and 55 in `settings`). No other command exists.
+The shell has three webview windows and 102 commands (43 in `main`, 3 in `approvals`, and 56 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -393,6 +393,7 @@ their registered identifier, and approvals by identifier.
 | `settings_save_chat_defaults` | settings | Save the chat budgets and the global custom instructions; no dialog (ADR-0080) |
 | `settings_set_git_identity` | settings | Record the application's Git commit identity, a name and an email that core validates, with the revision the window read; no dialog, because it grants nothing (ADR-0134) |
 | `settings_clear_git_identity` | settings | Remove the Git commit identity; no dialog (ADR-0134) |
+| `settings_finish_setup` | settings | Record that the first-run setup guide is finished or skipped; no arguments and no dialog, because it grants nothing (ADR-0152) |
 | `settings_set_workspace_instructions` | settings | Replace one registered workspace's custom instructions; empty removes them; no dialog (ADR-0080) |
 | `settings_choose_root` | settings | Choose the development root in a native folder dialog, after a native confirmation |
 | `settings_register_workspace` | settings | Register a folder below the root, chosen in a native dialog, after a native confirmation; on Windows the confirmation also says the workspace's sandbox gets read and write on the folder, which registering grants (ADR-0107) |
@@ -1625,7 +1626,9 @@ mark and **Settings**: **Chat** (**Connections**, **Chat defaults**),
 shown first), and **System** (**Toolchains**, **Skills**, **Sandbox
 grants**, and since 0.97.0 **Source control**). Since ADR-0142 a fourth
 group, **Reviews**, follows, with **Review skills**; its **Review hosts** page
-(ADR-0143) became **Source control** (ADR-0149). The group labels
+(ADR-0143) became **Source control** (ADR-0149). Since ADR-0152 a fifth
+group, **Setup**, holds **Setup guide**, which opens the
+[setup guide](#setup-guide) and is never marked as the current page. The group labels
 are text, not controls. Each page opens with a
 header: its group as an orange eyebrow, its title, and one line of help.
 **All workspaces**, **Skills**, **Source control**, and **Review skills** also put
@@ -2166,6 +2169,53 @@ returns no secret value. Every path and recorded name is passed through
 core's display-safe functions; a path that this system cannot represent is
 shown as a fixed note. A skill's description and body are never returned.
 An error is shown with its code, and **Refresh** stays available.
+
+### Setup guide
+
+Since ADR-0152 the `settings` window guides a first run through five steps.
+Each step shows cards the window's pages already have, wired to the same
+actions, so every control sends the same command with the same arguments and
+Rust opens the same native dialogs and confirmations as on its page:
+
+1. **Workspace root**: the **Development root** card from **All workspaces**.
+2. **Toolchains**: the **Toolchain profiles** card, discovery first
+   (ADR-0103).
+3. **Source control**: **Add account…**, the account cards (ADR-0149), and the
+   **Git** commit identity card (ADR-0134).
+4. **Model connections**: the **Connections** page's cards.
+5. **First workspace**: **Register workspace…**, disabled until a root is set,
+   then the page of the workspace just registered (or the first, before one
+   is), without its removal card.
+
+A **Done** screen then sums up the root and how many toolchain profiles,
+accounts, connections, and workspaces are recorded, and offers **Finish
+setup**. While the guide is shown, a row of step buttons replaces the
+navigation. The current step has `aria-current="step"`, and a step whose
+thing is recorded shows a check and is named "<step>, done". Each step opens
+with "Step N of 5", its title, one line of help, and **Skip setup**, and ends
+with **Back** and **Next**, or **Skip** while nothing is recorded for it.
+Moving between steps sends nothing and moves focus to the step's title. Every
+control is inside the window's disabled body while a change waits.
+
+**Finish setup** and **Skip setup** call `settings_finish_setup`, which takes
+no arguments and shows no dialog. Rust writes
+`<data_root>/desktop-v1/setup.json` (`{"version":1,"finished":true}`, at most
+4 KiB, parsed strictly and replaced through a synced temporary file) and
+returns the overview. The window then shows **All workspaces**. On a failure
+the guide stays on its step with the error (`setup`) above it.
+
+The overview's `setup_finished` says whether the guide was finished. With no
+marker file, Rust decides once and records the answer: not finished when the
+settings store is absent or at revision 0, finished when it has any later
+revision, so an installation configured by the CLI or an earlier build never
+sees the guide. A marker that cannot be read counts as finished and is left
+alone. At launch, before any window loads, the shell asks the same question.
+When setup is not finished it shows the `settings` window in front of `main`,
+and the window opens on the guide when its first overview says so. Later reads
+never reopen it. A scope from the main window takes precedence over the guide,
+which returns with **All settings**. **Setup guide** in the navigation opens
+it again at its first step. A store that cannot be read at launch leaves the
+guide closed; nothing shown at launch was observed in the running shell.
 
 ### Changing settings
 
@@ -3002,7 +3052,7 @@ What it does not do:
 
 | Item | Value |
 | --- | --- |
-| Commands | 101 |
+| Commands | 102 |
 | Git status changed paths | 1,000, and a 10-second deadline |
 | Sessions per listing | 5,000 |
 | Search terms and length | 16 terms, 256 characters |
@@ -3113,7 +3163,9 @@ ACLs the private store refuses, see the notes in
   their mock commands, including assignment (ADR-0088, ADR-0107);
   `ui/tests/settings_discovery.test.ts` the generated proposals, selection,
   add requests with and without a workspace, and their mock commands
-  (ADR-0103, ADR-0107); and
+  (ADR-0103, ADR-0107); `ui/tests/settings_setup.test.ts` the setup guide's
+  steps, the commands each step sends, finishing, skipping, a failed finish,
+  the scope, reopening it, and the mock's marker (ADR-0152); and
   `ui/tests/main_redesign.test.ts` the View menu, the status-bar approvals
   segment, the composer menus and counter, and the compact transcript rows.
   Since ADR-0071: `ui/tests/model_picker.test.ts` covers the model

@@ -140,11 +140,12 @@ pub enum Command {
     ReviewCancel,
     ReviewInfo,
     ReviewRemove,
+    SettingsFinishSetup,
 }
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 101] = [
+    pub const ALL: [Self; 102] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -246,6 +247,7 @@ impl Command {
         Self::ReviewCancel,
         Self::ReviewInfo,
         Self::ReviewRemove,
+        Self::SettingsFinishSetup,
     ];
 
     /// The command name exactly as the frontend invokes it.
@@ -355,6 +357,7 @@ impl Command {
             Self::ReviewCancel => "review_cancel",
             Self::ReviewInfo => "review_info",
             Self::ReviewRemove => "review_remove",
+            Self::SettingsFinishSetup => "settings_finish_setup",
         }
     }
 
@@ -409,6 +412,7 @@ impl Command {
             | Self::SettingsGrantClaudeCode
             | Self::SettingsRevokeClaudeCode
             | Self::SettingsSetGitIdentity
+            | Self::SettingsFinishSetup
             | Self::SettingsClearGitIdentity
             | Self::SettingsGrantGitWorkerFolder
             | Self::SettingsAddReviewHost
@@ -500,10 +504,10 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 101);
+        assert_eq!(Command::ALL.len(), 102);
         assert_eq!(with_window(WindowLabel::Main).len(), 43);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
-        assert_eq!(with_window(WindowLabel::Settings).len(), 55);
+        assert_eq!(with_window(WindowLabel::Settings).len(), 56);
     }
 
     #[test]
@@ -649,8 +653,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 101);
-        assert_eq!(shared.len(), 101);
+        assert_eq!(COMMAND_NAMES.len(), 102);
+        assert_eq!(shared.len(), 102);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

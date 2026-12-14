@@ -42,6 +42,7 @@ use super::session_connections::{
 use super::settings_chat::{
     chat_defaults_view, global_for_room, longest_for_room, workspace_instructions_view,
 };
+use super::setup;
 use super::state::folder_of_directory;
 use super::wire::{
     BranchState, BranchView, ClaudeCodeGrantView, ClaudeCodeView, ConnectionChoice,
@@ -331,6 +332,11 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
             email: identity.email().to_owned(),
         }),
         scope: inner.settings_scope(),
+        setup_finished: setup::finished_or_decide(
+            &inner.data_root,
+            &inner.setup,
+            Some(store.revision()),
+        ),
     };
     drop(store);
     overview

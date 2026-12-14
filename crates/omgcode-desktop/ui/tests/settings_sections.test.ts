@@ -119,6 +119,7 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
     review_hosts: [],
     git_identity: null,
     scope: null,
+    setup_finished: true,
     ...overrides,
   };
 }
@@ -222,7 +223,7 @@ afterEach(() => {
 });
 
 describe("settings navigation", () => {
-  it("lists eight pages in four groups, starts on All workspaces, and marks the shown one", async () => {
+  it("lists eight pages in four groups and the setup entry, starts on All workspaces, and marks the shown one", async () => {
     await startOverview(() => overview());
     expect(navItems().map((item) => item.textContent)).toEqual([
       "Connections",
@@ -238,7 +239,7 @@ describe("settings navigation", () => {
     // Source control closes System, and Review hosts is gone (ADR-0149).
     expect(
       Array.from(root.querySelectorAll(".nav-group-label")).map((label) => label.textContent),
-    ).toEqual(["Chat", "Workspaces", "System", "Reviews"]);
+    ).toEqual(["Chat", "Workspaces", "System", "Reviews", "Setup"]);
     expect(root.querySelector(".nav-group-label")?.closest("button")).toBeNull();
     expect(current()).toBe("All workspaces");
     expect(root.querySelector("h2")?.textContent).toBe("All workspaces");
@@ -458,7 +459,7 @@ describe("workspaces in the navigation", () => {
     expect(document.activeElement).not.toBe(root.querySelector(".workspace-title"));
   });
 
-  it("uses real buttons in tab order: Chat, toggle, entries, All workspaces, System, Reviews", async () => {
+  it("uses real buttons in tab order: Chat, toggle, entries, All workspaces, System, Reviews, Setup", async () => {
     await startOverview(() => overview());
     const order = Array.from(root.querySelectorAll<HTMLElement>(".settings-nav button")).map(
       (node) => node.getAttribute("aria-label") ?? node.textContent,
@@ -475,6 +476,7 @@ describe("workspaces in the navigation", () => {
       "Sandbox grants",
       "Source control",
       "Review skills",
+      "Setup guide",
       "Refresh",
     ]);
   });

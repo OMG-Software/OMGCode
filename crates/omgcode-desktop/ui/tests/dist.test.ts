@@ -110,8 +110,8 @@ suite(
     });
 
     it("reads every settings-window command from the settings client", () => {
-      // 55 in `settings`, as `policy.rs` and the guide count them.
-      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(55);
+      // 56 in `settings`, as `policy.rs` and the guide count them.
+      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(56);
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_overview");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_import_review_skill");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_add_review_host");

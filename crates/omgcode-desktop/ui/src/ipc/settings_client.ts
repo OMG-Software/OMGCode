@@ -124,6 +124,11 @@ export const settingsApi = {
   /** Saves the chat budgets and the global custom instructions (ADR-0080). Grants nothing. */
   saveChatDefaults: (defaults: ChatBudgets) =>
     invokeCommand<SettingsOverview>("settings_save_chat_defaults", { defaults }),
+  /**
+   * Records that the first-run setup guide is finished (ADR-0152), from its Finish or Skip setup.
+   * It grants nothing, so it names no revision and opens no dialog. The window then shows its pages.
+   */
+  finishSetup: () => invokeCommand<SettingsOverview>("settings_finish_setup", {}),
   /** Records the Git commit identity (ADR-0134). Rust validates it; it grants nothing. */
   setGitIdentity: (revision: number, name: string, email: string) =>
     invokeCommand<SettingsOverview>("settings_set_git_identity", { revision, name, email }),

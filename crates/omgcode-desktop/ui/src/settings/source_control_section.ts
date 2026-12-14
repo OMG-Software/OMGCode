@@ -587,7 +587,7 @@ function accountCard(account: ReviewHostView, ctx: SectionContext): HTMLElement 
  * open, and one card per account. No card shows a token, an identifier, or a path.
  */
 export function renderSourceControl(ctx: SectionContext): HTMLElement[] {
-  const { overview, view, rerender } = ctx;
+  const { view, rerender } = ctx;
   const open = button(
     ADD_ACCOUNT_LABEL,
     () => {
@@ -597,9 +597,17 @@ export function renderSourceControl(ctx: SectionContext): HTMLElement[] {
     { class: "primary" },
   );
   open.hidden = view.addAccountOpen;
+  return [pageHead("System", "Source control", SOURCE_CONTROL_HELP, open), ...accountCards(ctx)];
+}
+
+/**
+ * The Source control page's add form, when it is open, and one card per account, without the
+ * page header. The setup guide shows them under its own header with its own **Add account…**.
+ */
+export function accountCards(ctx: SectionContext): HTMLElement[] {
+  const { overview, view } = ctx;
   const accounts = overview.review_hosts;
   return [
-    pageHead("System", "Source control", SOURCE_CONTROL_HELP, open),
     ...(view.addAccountOpen ? [addForm(ctx)] : []),
     ...(accounts.length === 0
       ? [

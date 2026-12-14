@@ -10,6 +10,7 @@ import type {
   ToolchainProposalView,
   WorkspaceSettingsView,
 } from "../ipc/types";
+import type { SetupStep } from "./setup_guide";
 
 /** What one control asks the core to do, given the revision the window last read. */
 export type Change = (revision: number) => Promise<SettingsOverview>;
@@ -210,6 +211,11 @@ export type SectionId =
 /** What the window remembers between renders. It lives in memory only; nothing is stored. */
 export interface ViewState {
   section: SectionId;
+  /**
+   * The setup guide's step while the guide is shown (ADR-0152), or `null` for the pages. Display
+   * state: only Finish and Skip setup record anything.
+   */
+  setupStep: SetupStep | null;
   /** The workspace chosen under Workspaces in the navigation, by identifier. */
   workspaceId: string | null;
   /** Whether the Workspaces section shows that workspace, not the overview. */

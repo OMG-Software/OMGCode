@@ -815,3 +815,68 @@
 .nav-toggle[aria-expanded="false"] .icon {
   transform: rotate(-90deg);
 }
+
+/* The first-run setup guide (ADR-0152): a row of numbered steps, the step's page, then Back
+   and Next at its foot. It replaces the navigation, so the content takes the whole window. */
+.setup-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 6px;
+  border-color: transparent;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--settings-secondary-size);
+}
+
+.setup-step:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.setup-step-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--control-border);
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.setup-step.complete .setup-step-mark {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.setup-step[aria-current="step"] {
+  background: var(--surface-3);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.setup-step[aria-current="step"] .setup-step-mark {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.setup-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}

@@ -164,6 +164,11 @@ impl DesktopError {
         Self::new("preferences", "The chat preferences could not be saved.")
     }
 
+    /// The setup guide's marker could not be written (ADR-0152).
+    pub(crate) fn setup() -> Self {
+        Self::new("setup", "OMGCode could not record that setup is finished.")
+    }
+
     /// A save found the saved chat preferences but could not read them, so it
     /// changed nothing rather than overwrite fields it could not see.
     pub(crate) fn preferences_unreadable() -> Self {

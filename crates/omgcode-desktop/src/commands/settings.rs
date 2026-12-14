@@ -1331,6 +1331,23 @@ pub async fn settings_set_git_identity(
     .await
 }
 
+/// `settings` only. Records that the first-run setup guide is finished, from
+/// its **Finish setup** or **Skip setup** (ADR-0152). It grants nothing, so it
+/// takes no revision and shows no dialog.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`setup` when the marker cannot
+/// be written).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_finish_setup(
+    webview: Webview,
+    state: Service<'_>,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsFinishSetup, webview.label())?;
+    blocking(&state, |service| service.settings_finish_setup()).await
+}
+
 /// `settings` only. Removes the Git commit identity. It shows no dialog.
 ///
 /// # Errors

@@ -1392,6 +1392,10 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           }
           settings.git_identity = { name, email };
         });
+      // Rust records the marker, which changes no settings revision.
+      case "settings_finish_setup":
+        settings.setup_finished = true;
+        return overviewView();
       case "settings_clear_git_identity":
         return changeSettings(args, () => {
           if (settings.git_identity === null) {
@@ -2995,6 +2999,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       chat: chatView(),
       git_identity: null,
       scope: null,
+      // The mock starts set up, so the pages show first; **Setup guide** opens the guide.
+      setup_finished: true,
     };
   }
 

@@ -62,6 +62,8 @@ export interface NavHandlers {
   onSelectWorkspace(id: string): void;
   onToggleWorkspaces(): void;
   onRefresh(): void;
+  /** Opens the first-run setup guide again (ADR-0152). */
+  onSetup(): void;
 }
 
 export interface Nav {
@@ -75,6 +77,9 @@ export interface Nav {
 
 const CHILDREN_ID = "nav-workspaces";
 
+/** The entry that runs the first-run setup guide again (ADR-0152). */
+export const SETUP_GUIDE_LABEL = "Setup guide";
+
 /** A group's uppercase label. It names the group for the eye; each button names itself. */
 function groupLabel(text: string): HTMLElement {
   return el("span", { class: "nav-group-label", text });
@@ -82,7 +87,8 @@ function groupLabel(text: string): HTMLElement {
 
 /**
  * The left column: the brand, four groups of page buttons with the workspaces as a collapsible
- * list in the second, then the settings revision and Refresh.
+ * list in the second, a fifth group with the setup guide's entry (ADR-0152), then the settings
+ * revision and Refresh.
  */
 export function createNav(handlers: NavHandlers): Nav {
   const buttons = new Map<SectionId, HTMLButtonElement>();
@@ -99,6 +105,7 @@ export function createNav(handlers: NavHandlers): Nav {
   toggle.title = "Workspaces list";
   toggle.append(icon("chevronDown"));
   let disabled = false;
+  const setup = navEntry(SETUP_GUIDE_LABEL, "check", handlers.onSetup, "nav-setup");
   const list = el(
     "div",
     { class: "nav-list" },
@@ -112,6 +119,8 @@ export function createNav(handlers: NavHandlers): Nav {
     ),
     el("div", { class: "nav-group" }, groupLabel("System"), ...SYSTEM_ENTRIES.map(entry)),
     el("div", { class: "nav-group" }, groupLabel("Reviews"), ...REVIEW_ENTRIES.map(entry)),
+    // Not a page: it opens the guide over the pages, so it is never marked current.
+    el("div", { class: "nav-group" }, groupLabel("Setup"), setup),
   );
   const refresh = navEntry("Refresh", "refresh", handlers.onRefresh, "nav-refresh");
   const revision = el("span", { class: "revision" });
@@ -171,6 +180,7 @@ export function createNav(handlers: NavHandlers): Nav {
     setDisabled(value) {
       disabled = value;
       refresh.disabled = value;
+      setup.disabled = value;
       toggle.disabled = value;
       for (const choice of buttons.values()) {
         choice.disabled = value;
