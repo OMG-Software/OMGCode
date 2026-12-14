@@ -317,7 +317,9 @@ data upstream; check the server's configuration before sending sensitive text.
 - **Session interface:** The prototype desktop shell has a searchable session
   tree grouped by working folder, with sorting, archived and active views, and
   status; it supports archive, restore, and interrupt. Recovery workflows,
-  storage-use display, and packaging remain planned. The CLI stores the
+  storage-use display, a Windows installer, and package signing and
+  repositories remain planned; the testing build publishes unsigned Linux
+  packages (ADR-0151). The CLI stores the
   versioned JSONL journals and supports inspect, archive, and restore. See the
   [desktop interface guide](docs/desktop-interface.md).
 - **MCP support:** Connect local stdio and remote Streamable HTTP servers for
@@ -452,7 +454,8 @@ cannot grant permissions. See [context management](docs/context-management.md) a
 4. Extend the Rust core and build the desktop interface, session tree, and
    remaining persistence and recovery workflows. The first desktop prototype
    (session tree, search, chat, approvals, and a settings window) is implemented;
-   recovery, development panels, and packaging remain. Streaming of the local
+   recovery, development panels, a Windows installer, and signed Linux packages
+   remain; unsigned Linux packages are published (ADR-0151). Streaming of the local
    model's reply is implemented for that adapter only (ADR-0049).
 5. Expand provider adapters and add core-authorized tool workflows.
 6. Add visible instructions, token accounting, compaction, safe caching, skills,
