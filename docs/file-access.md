@@ -327,7 +327,9 @@ a relative target, the expected current digest and size, and complete proposed
 UTF-8 bytes. It checks fresh read and write preferences. The native broker
 captures the source bytes, file identity, owner, group, and mode through the
 same pinned file. It refuses extended attributes and special mode bits for
-checkpoint capture; ordinary reads keep their existing behavior. Stale expected
+checkpoint capture; ordinary reads keep their existing behavior. Since
+ADR-0156, a Linux file whose only extended attribute is `security.selinux` is
+accepted. Stale expected
 bytes, invalid UTF-8, oversized input, and unchanged content create no checkpoint.
 The capture is not an atomic filesystem snapshot.
 
@@ -456,9 +458,16 @@ read/list/create and standalone checkpoint preparation retain their earlier
 requirements.
 
 The source must be owned by the effective user. Apply preserves owner, group,
-and ordinary permission bits. It refuses extended attributes, including access
-ACLs, labels, and capabilities, special mode bits, and unpreserved inode flags,
-project IDs, or extent hints. Kernel allocation layout, inode ID, and times can
+and ordinary permission bits, and an SELinux label
+([ADR-0156](adr/0156-keep-a-files-selinux-label-through-checkpointed-apply.md)).
+The label must be the file's only extended attribute. The stage receives its
+exact bytes inside the private operation directory, and every recheck and the
+published check compare them, so a relabelled target is a changed target. A
+label that cannot be set fails closed like any other stage failure: no stage
+is recorded, no rename follows, and the prepared operation stays unresolved
+until it is acknowledged. The checkpoint does not record the label. Apply refuses every other extended attribute,
+including access ACLs and capabilities, alone or beside a label, special mode
+bits, and unpreserved inode flags, project IDs, or extent hints. Kernel allocation layout, inode ID, and times can
 change. An attribute query failure prevents publication. There is no fallback
 that copies default permissions onto the target.
 

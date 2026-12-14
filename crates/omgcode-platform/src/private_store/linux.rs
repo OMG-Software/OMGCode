@@ -17,6 +17,8 @@ use crate::{DirectoryIdentity, directory_identity};
 
 mod attributes;
 pub(crate) use attributes::LinuxFilesystem;
+mod selinux_label;
+pub(crate) use selinux_label::{apply_label, supported_label};
 
 /// Check privacy on the opened file before returning its device/inode identity.
 /// This never reopens a path or takes ownership from the caller.
@@ -34,17 +36,29 @@ pub(super) fn file_identity(file: &File) -> io::Result<super::PrivateFileIdentit
 }
 
 /// Validate supported replacement metadata on the same retained file handle.
+///
+/// An SELinux label is the only extended attribute allowed (ADR-0156). It is
+/// not part of [`super::StageMetadata`]; the replacement backend compares the
+/// label bytes itself.
 pub(super) fn stage_metadata(file: &File) -> io::Result<super::StageMetadata> {
     let metadata = file.metadata()?;
     if !metadata.is_file()
         || metadata.nlink() != 1
         || metadata.uid() != rustix::process::geteuid().as_raw()
         || metadata.mode() & 0o7000 != 0
-        || rustix::fs::flistxattr_query(file)? != 0
     {
         return Err(invalid(
             "replacement stage has unsupported type or metadata",
         ));
+    }
+    match supported_label(file) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => {
+            return Err(invalid(
+                "replacement stage has unsupported type or metadata",
+            ));
+        }
+        Err(error) => return Err(error),
     }
     validate_replacement_attributes(file)?;
     Ok(super::StageMetadata {

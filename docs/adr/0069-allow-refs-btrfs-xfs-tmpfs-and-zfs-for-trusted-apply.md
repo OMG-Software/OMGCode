@@ -1,6 +1,8 @@
 # 0069: Allow ReFS, btrfs, XFS, tmpfs, and ZFS for trusted apply
 
-- Status: Accepted
+- Status: Accepted; amended by
+  [ADR-0156](0156-keep-a-files-selinux-label-through-checkpointed-apply.md),
+  which accepts a file's SELinux label
 - Date: 2026-11-20
 
 ## Context
@@ -120,7 +122,8 @@ has still not run for any cell.
   tmpfs, and ZFS when the private store is on the same volume or mount.
 - tmpfs is not persistent. A checkpoint on tmpfs is lost at unmount or reboot.
 - SELinux hosts still refuse checkpoint capture of files that carry a
-  `security.selinux` extended attribute; that is a separate limit.
+  `security.selinux` extended attribute; that is a separate limit. ADR-0156
+  lifts it for a file whose only extended attribute is its label.
 - Windows refusals that used to name private storage now name the actual role.
 - The CI ZFS cell depends on the runner kernel's ZFS module, and the ZFS
   cell has not run on a developer host. The btrfs and XFS suites passed on

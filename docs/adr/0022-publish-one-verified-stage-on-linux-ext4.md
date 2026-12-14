@@ -2,7 +2,9 @@
 
 - Status: Accepted; amended by
   [ADR-0069](0069-allow-refs-btrfs-xfs-tmpfs-and-zfs-for-trusted-apply.md),
-  which also accepts btrfs, XFS, tmpfs, and ZFS
+  which also accepts btrfs, XFS, tmpfs, and ZFS, and by
+  [ADR-0156](0156-keep-a-files-selinux-label-through-checkpointed-apply.md),
+  which keeps a file's SELinux label
 - Date: 2026-11-10
 
 ## Context

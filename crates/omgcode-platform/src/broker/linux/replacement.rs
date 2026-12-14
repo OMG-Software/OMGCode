@@ -36,6 +36,9 @@ pub struct ReplacementTarget<'a> {
     source_snapshot: FileSnapshot,
     parent_created: SystemTime,
     capture: FileCapture,
+    /// The source's SELinux label, its one permitted extended attribute
+    /// (ADR-0156). Not part of the capture: no checkpoint records it.
+    label: Option<Vec<u8>>,
     mount_id: u64,
     #[cfg(test)]
     hook: Option<std::sync::Arc<dyn Fn(TestPoint) -> io::Result<()> + Send + Sync>>,
@@ -47,6 +50,8 @@ pub struct ReplacementStage {
     file: File,
     proposed: Vec<u8>,
     metadata: StageMetadata,
+    /// The label the stage was given: the retained target's.
+    label: Option<Vec<u8>>,
     source_snapshot: FileSnapshot,
     commit_started: bool,
 }
@@ -96,7 +101,7 @@ impl NativeWorkspace {
         if source_snapshot.length > max_bytes_u64 {
             return Err(invalid_data("replacement source exceeds the capture limit"));
         }
-        validate_checkpoint_metadata(&source, source_snapshot)?;
+        let label = validate_checkpoint_metadata(&source, source_snapshot)?;
         crate::private_store::linux::validate_replacement_attributes(&source)?;
         if source_snapshot.owner != rustix::process::geteuid().as_raw() {
             return Err(io::Error::new(
@@ -110,7 +115,7 @@ impl NativeWorkspace {
         let after = regular_single_link_snapshot(&source)?;
         if bytes.len() != source_length
             || !source_snapshot.same_object_and_version(after)
-            || !metadata_is_supported(&source, after)?
+            || !metadata_is_supported(&source, after, label.as_deref())?
         {
             return Err(changed_during_operation());
         }
@@ -133,6 +138,7 @@ impl NativeWorkspace {
                     mode: source_snapshot.mode & 0o777,
                 },
             },
+            label,
             mount_id,
             #[cfg(test)]
             hook: None,
@@ -178,11 +184,17 @@ impl ReplacementTarget<'_> {
             &file,
             Mode::from_raw_mode(self.source_snapshot.mode & 0o777),
         )?;
+        // The stage is still inside the mode-0700 operation directory, so
+        // its label can change before anything outside can reach it.
+        crate::private_store::linux::apply_label(&file, self.label.as_deref())?;
         file.sync_all()?;
         directory.sync()?;
         let snapshot = regular_single_link_snapshot(&file)?;
         let metadata = crate::private_store::stage_metadata(&file)?;
-        if metadata.security != self.capture.security || !file_bytes_matches(&file, proposed)? {
+        if metadata.security != self.capture.security
+            || crate::private_store::linux::supported_label(&file)? != self.label
+            || !file_bytes_matches(&file, proposed)?
+        {
             return Err(invalid_data(
                 "replacement stage metadata or bytes do not match",
             ));
@@ -199,6 +211,7 @@ impl ReplacementTarget<'_> {
             file,
             proposed: proposed.to_vec(),
             metadata,
+            label: self.label.clone(),
             source_snapshot: self.source_snapshot,
             commit_started: false,
         })
@@ -259,15 +272,13 @@ impl ReplacementTarget<'_> {
         if !snapshot.same_object_and_version(super::regular_single_link_snapshot(&readable)?) {
             return Ok(false);
         }
-        if !self.source_snapshot.same_object_and_version(snapshot)
-            || !metadata_is_supported(&readable, snapshot)?
-            || !file_bytes_matches(&readable, &self.capture.bytes)?
-            || !snapshot_matches(&readable, snapshot)?
-            || !metadata_is_supported(&readable, snapshot)?
-        {
-            return Ok(false);
-        }
-        Ok(true)
+        // Checked in this order, stopping at the first mismatch.
+        let label = self.label.as_deref();
+        Ok(self.source_snapshot.same_object_and_version(snapshot)
+            && metadata_is_supported(&readable, snapshot, label)?
+            && file_bytes_matches(&readable, &self.capture.bytes)?
+            && snapshot_matches(&readable, snapshot)?
+            && metadata_is_supported(&readable, snapshot, label)?)
     }
 
     fn parent_matches_registration(&self) -> io::Result<bool> {
@@ -394,7 +405,9 @@ fn validate_stage(stage: &ReplacementStage) -> io::Result<()> {
     let opened = stage.directory.open_stage()?;
     let initial = regular_single_link_snapshot(&opened)?;
     let metadata = crate::private_store::stage_metadata(&opened)?;
-    if metadata != stage.metadata {
+    if metadata != stage.metadata
+        || crate::private_store::linux::supported_label(&opened)? != stage.label
+    {
         return Err(invalid_data("replacement stage metadata changed"));
     }
     if !file_bytes_matches(&opened, &stage.proposed)? {
@@ -439,7 +452,9 @@ fn published_matches(target: &ReplacementTarget<'_>, stage: &ReplacementStage) -
         return Ok(false);
     }
     let metadata = crate::private_store::stage_metadata(&readable)?;
-    if metadata != stage.metadata {
+    if metadata != stage.metadata
+        || crate::private_store::linux::supported_label(&readable)? != stage.label
+    {
         return Ok(false);
     }
     if !file_bytes_matches(&readable, &stage.proposed)? {
@@ -447,7 +462,8 @@ fn published_matches(target: &ReplacementTarget<'_>, stage: &ReplacementStage) -
     }
     let after = regular_single_link_snapshot(&readable)?;
     Ok(snapshot.same_object_and_version(after)
-        && crate::private_store::stage_metadata(&readable)? == stage.metadata)
+        && crate::private_store::stage_metadata(&readable)? == stage.metadata
+        && crate::private_store::linux::supported_label(&readable)? == stage.label)
 }
 
 fn file_bytes_matches(file: &File, expected: &[u8]) -> io::Result<bool> {
@@ -477,9 +493,16 @@ fn snapshot_matches(file: &File, expected: FileSnapshot) -> io::Result<bool> {
     }
 }
 
-fn metadata_is_supported(file: &File, snapshot: FileSnapshot) -> io::Result<bool> {
+/// Whether the file still has only preservable metadata and the SELinux label
+/// `expected` (ADR-0156). A changed or added label is a changed target.
+fn metadata_is_supported(
+    file: &File,
+    snapshot: FileSnapshot,
+    expected: Option<&[u8]>,
+) -> io::Result<bool> {
     match super::validate_checkpoint_metadata(file, snapshot) {
-        Ok(()) => {}
+        Ok(label) if label.as_deref() == expected => {}
+        Ok(_) => return Ok(false),
         Err(error)
             if matches!(
                 error.kind(),
@@ -1041,6 +1064,88 @@ mod tests {
             workspace
                 .replacement_target(&RelativePath::new(Path::new("file")).expect("path"), 1024)
                 .is_err()
+        );
+    }
+
+    /// The label of `path`, which an SELinux host gives every file.
+    fn label_of(path: &Path) -> Vec<u8> {
+        crate::private_store::linux::supported_label(&File::open(path).expect("open labelled"))
+            .expect("label-only metadata")
+            .expect("an SELinux host labels every file")
+    }
+
+    /// A valid label that differs from `current` only in its MCS categories.
+    fn label_with_categories(current: &[u8], categories: &str) -> Vec<u8> {
+        let text = std::str::from_utf8(current.strip_suffix(b"\0").unwrap_or(current))
+            .expect("label text");
+        let fields: Vec<&str> = text.splitn(4, ':').collect();
+        assert_eq!(fields.len(), 4, "user:role:type:level label {text}");
+        format!(
+            "{}:{}:{}:s0:{categories}\0",
+            fields[0], fields[1], fields[2]
+        )
+        .into_bytes()
+    }
+
+    fn relabel(path: &Path, label: &[u8]) {
+        rustix::fs::setxattr(
+            path,
+            "security.selinux",
+            label,
+            rustix::fs::XattrFlags::empty(),
+        )
+        .expect("relabel fixture");
+        assert_eq!(label_of(path), label, "the kernel keeps the label as set");
+    }
+
+    #[test]
+    #[ignore = "needs an SELinux host that lets this user relabel its files; run with --ignored"]
+    fn a_labelled_target_keeps_its_own_label_through_publication() {
+        let (root, workspace, storage) = fixture();
+        let source_path = root.path().join("workspace/file");
+        fs::write(&source_path, b"before").expect("source bytes");
+        let label = label_with_categories(&label_of(&source_path), "c17,c42");
+        relabel(&source_path, &label);
+        // A new file in private storage gets another label, so the stage
+        // must be relabelled for the published file to keep the target's.
+        fs::write(storage.path().join("probe"), b"").expect("probe");
+        assert_ne!(label_of(&storage.path().join("probe")), label);
+        fs::remove_file(storage.path().join("probe")).expect("remove probe");
+
+        let target = target(&workspace);
+        assert_eq!(target.label.as_deref(), Some(label.as_slice()));
+        let directory = PrivateDirectory::open(storage.path()).expect("private directory");
+        target.check_storage(&directory).expect("same mount");
+        let mut stage = target.prepare_stage(directory, b"after").expect("stage");
+        assert_eq!(label_of(&storage.path().join(STAGE_NAME)), label);
+        assert!(target.recheck(&stage).expect("precommit checks"));
+        target.commit(&mut stage, || Ok(())).expect("publish");
+        assert_eq!(fs::read(&source_path).expect("published bytes"), b"after");
+        assert_eq!(label_of(&source_path), label);
+    }
+
+    #[test]
+    #[ignore = "needs an SELinux host that lets this user relabel its files; run with --ignored"]
+    fn a_label_changed_after_capture_stops_publication() {
+        let (root, workspace, storage) = fixture();
+        let source_path = root.path().join("workspace/file");
+        fs::write(&source_path, b"before").expect("source bytes");
+        let original = label_of(&source_path);
+        let target = target(&workspace);
+        let directory = PrivateDirectory::open(storage.path()).expect("private directory");
+        let mut stage = target.prepare_stage(directory, b"after").expect("stage");
+        let changed = label_with_categories(&original, "c18,c43");
+        relabel(&source_path, &changed);
+        assert!(
+            !target.recheck(&stage).expect("recheck"),
+            "a relabelled target is a changed target"
+        );
+        assert!(target.commit(&mut stage, || Ok(())).is_err());
+        assert_eq!(fs::read(&source_path).expect("target bytes"), b"before");
+        assert_eq!(label_of(&source_path), changed);
+        assert!(
+            storage.path().join(STAGE_NAME).exists(),
+            "the stage is kept"
         );
     }
 
