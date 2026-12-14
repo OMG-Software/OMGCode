@@ -51,10 +51,13 @@ Changes are recorded here before a release version is assigned.
   - rustup's proxies are not proposed: `~/.cargo/bin` has no `lib/rustlib`,
     and a `rustc` that links to `rustup`, as Arch's `rustup` package installs,
     has another name. A toolchain folder inside the rustup home is left to the
-    rustup detector.
-  - Such a proposal is named `rust` when it is the first Rust, otherwise
-    `rust-` and its installation's folder name, has no version, and is marked
-    not qualified. Windows is unchanged.
+    rustup detector, whether the rustup home is named directly or reached
+    through a link.
+  - Such a proposal is listed after every rustup toolchain, whatever the
+    version numbers, so a rustup toolchain keeps the name `rust`. It is named
+    `rust` when it is the first Rust, otherwise `rust-` and its
+    installation's folder name, has no version, and is marked not
+    qualified. Windows is unchanged.
   - The GitHub CLI detector's link-following helper moved to the shared
     discovery module unchanged, and both detectors use it.
   - On this Fedora 45 host (`rust-1.100.0-1.fc45`, no rustup), discovery

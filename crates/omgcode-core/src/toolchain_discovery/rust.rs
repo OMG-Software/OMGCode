@@ -1,5 +1,5 @@
 //! Rust toolchains installed by rustup, and on Linux a Rust installed
-//! without it (ADR-0153).
+//! without it (ADR-0154).
 //!
 //! Each proposal names one toolchain directory, such as
 //! `~/.rustup/toolchains/stable-x86_64-pc-windows-msvc`, and puts its own `bin`
@@ -17,13 +17,15 @@
 //! library that every complete installation keeps beside `bin`. This leaves
 //! out rustup's proxies: `~/.cargo/bin` has no `lib/rustlib` beside it, and
 //! a `rustc` that links to `rustup`, as Arch's `rustup` package installs, has
-//! another name. A folder inside the rustup home is left to the rustup
-//! detector. Nothing is run and no installer writes a version file, so these
+//! another name. A folder inside the rustup home, as named or as resolved,
+//! is left to the rustup detector. These proposals are listed after every
+//! rustup toolchain. Nothing is run and no installer writes a version file, so these
 //! proposals have no version; their variant is the installation's folder
 //! name, such as `usr`. One confined acceptance run passed, with Fedora 45's
 //! package in `/usr`; other distributions and the standalone installer were
 //! not run, so these proposals are not qualified.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::{
@@ -91,13 +93,18 @@ fn installed(host: &DiscoveryHost) -> Vec<Candidate> {
             folders.push(bin);
         }
     }
+    // `bin` is resolved, so a rustup home that is or passes through a link
+    // is compared in its resolved form too. `starts_with` compares whole
+    // components, so `~/.rustup-custom` is not inside `~/.rustup`.
+    let rustup_homes: Vec<PathBuf> = host
+        .rustup_home
+        .iter()
+        .flat_map(|rustup| [Some(rustup.clone()), fs::canonicalize(rustup).ok()])
+        .flatten()
+        .collect();
     folders
         .into_iter()
-        .filter(|bin| {
-            host.rustup_home
-                .as_deref()
-                .is_none_or(|rustup| !bin.starts_with(rustup))
-        })
+        .filter(|bin| !rustup_homes.iter().any(|rustup| bin.starts_with(rustup)))
         .filter_map(|bin| {
             let install = install_of(&bin)?;
             if !real_directory(&install.join("lib").join("rustlib")) {
@@ -108,6 +115,7 @@ fn installed(host: &DiscoveryHost) -> Vec<Candidate> {
                 "rust",
                 file_name(&install).unwrap_or_default(),
             );
+            candidate.fallback = true;
             candidate.roots.push(install);
             candidate.path_entries.push(bin);
             candidate.note(ProposalNote::OfflineDependencies);

@@ -625,6 +625,9 @@ struct Candidate {
     version: Option<String>,
     /// Listed and named first under its base name, such as rustup's default.
     preferred: bool,
+    /// Listed after every candidate of its base name that is not, whatever
+    /// its version, such as a Rust installed without rustup (ADR-0154).
+    fallback: bool,
     /// Whether this kind of toolchain passed the confined acceptance runs.
     qualified: bool,
     roots: Vec<PathBuf>,
@@ -641,6 +644,7 @@ impl Candidate {
             variant: variant.into(),
             version: None,
             preferred: false,
+            fallback: false,
             qualified: false,
             roots: Vec::new(),
             path_entries: Vec::new(),
@@ -776,8 +780,10 @@ pub fn discover_bounded(host: &DiscoveryHost) -> Discovered {
                 names.push(candidate.base_name);
             }
         }
-        // Stable sorts: preferred first, then by descending version.
+        // Stable sorts: preferred first, fallbacks last, then by descending
+        // version.
         found.sort_by_key(|candidate| std::cmp::Reverse(version_key(&candidate.variant)));
+        found.sort_by_key(|candidate| candidate.fallback);
         found.sort_by_key(|candidate| !candidate.preferred);
         let mut kept: Vec<Candidate> = Vec::new();
         for candidate in found {

@@ -32,12 +32,16 @@ proposes a GCC or Clang in `/usr/bin`, `/usr/local/bin`, or a `PATH` entry.
    `rustup` package links `/usr/bin/rustc` to `rustup`.
 4. **A folder inside the rustup home is left to the rustup detector**, so a
    toolchain's `bin` on `PATH` is proposed once, as a qualified rustup
-   toolchain.
+   toolchain. The home is compared as named and as resolved, because the
+   folder is resolved: a `~/.rustup` that links elsewhere still counts.
 5. **Shape.** The root is the installation and the `PATH` entry its `bin`;
    the system part is added as for every proposal, so a Rust in `/usr` adds
    nothing to it. No variable is set. It is named `rust`, as the first Rust
    on the host, and otherwise `rust-` and the installation's folder name,
-   such as `rust-usr` or `rust-local`, after every rustup toolchain. Nothing
+   such as `rust-usr` or `rust-local`, after every rustup toolchain whatever
+   the versions: the shared ordering lists such a fallback candidate after
+   every other one of its base name, so a rustup toolchain keeps its name.
+   Nothing
    is run and Fedora's package writes no version file, so these proposals
    have no version. Each carries the offline-dependencies note.
 6. **Not qualified.** The Rust acceptance case

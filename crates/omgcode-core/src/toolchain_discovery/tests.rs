@@ -1149,6 +1149,72 @@ fn a_rustup_toolchain_on_path_is_proposed_once_by_rustup() {
     assert!(!rust.notes().contains(&ProposalNote::NotQualified));
 }
 
+/// A rustup home that is a link: the toolchain's `bin` on `PATH` resolves
+/// under the link's target, and is still left to the rustup detector.
+#[cfg(unix)]
+#[test]
+fn a_rustup_toolchain_under_a_linked_rustup_home_is_proposed_once() {
+    let tree = Tree::new();
+    let toolchain = "toolchains/stable-x86_64-unknown-linux-gnu";
+    tree.file(&format!("srv/rustup/{toolchain}/bin/rustc"));
+    tree.dir(&format!("srv/rustup/{toolchain}/lib/rustlib"));
+    tree.dir("home/operator");
+    std::os::unix::fs::symlink(tree.path("srv/rustup"), tree.path("home/operator/.rustup"))
+        .expect("link");
+    let host = tree.linux().with_search_path(vec![
+        tree.path(&format!("home/operator/.rustup/{toolchain}/bin")),
+    ]);
+    let proposals = discover(&host);
+    assert_eq!(of_family(&proposals, ToolchainFamily::Rust), ["rust"]);
+    let rust = named(&proposals, "rust");
+    assert_eq!(rust.version(), Some("stable-x86_64-unknown-linux-gnu"));
+    assert!(!rust.notes().contains(&ProposalNote::NotQualified));
+}
+
+/// A folder whose name only begins with the rustup home's name is beside
+/// it, not inside it.
+#[cfg(unix)]
+#[test]
+fn an_installation_beside_the_rustup_home_is_not_taken_for_rustups() {
+    let tree = Tree::new();
+    tree.dir("home/operator/.rustup/toolchains");
+    tree.file("home/operator/.rustup-custom/bin/rustc");
+    tree.dir("home/operator/.rustup-custom/lib/rustlib");
+    let host = tree
+        .linux()
+        .with_search_path(vec![tree.path("home/operator/.rustup-custom/bin")]);
+    let proposals = discover(&host);
+    assert_eq!(of_family(&proposals, ToolchainFamily::Rust), ["rust"]);
+    assert_eq!(
+        named(&proposals, "rust").path_entries()[0],
+        tree.path("home/operator/.rustup-custom/bin")
+    );
+}
+
+/// Without a rustup default, an installation whose folder name holds a
+/// higher number still follows every rustup toolchain, which keeps `rust`.
+#[cfg(unix)]
+#[test]
+fn installed_rust_follows_every_rustup_toolchain_whatever_its_version() {
+    let tree = Tree::new();
+    tree.file("home/operator/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc");
+    tree.file("opt/rust-100/bin/rustc");
+    tree.dir("opt/rust-100/lib/rustlib");
+    let host = tree
+        .linux()
+        .with_search_path(vec![tree.path("opt/rust-100/bin")]);
+    let proposals = discover(&host);
+    assert_eq!(
+        of_family(&proposals, ToolchainFamily::Rust),
+        ["rust", "rust-rust-100"]
+    );
+    assert_eq!(
+        named(&proposals, "rust").version(),
+        Some("stable-x86_64-unknown-linux-gnu")
+    );
+    assert_eq!(named(&proposals, "rust-rust-100").version(), None);
+}
+
 /// The standalone installer's `/usr/local`, and a `PATH` link to an
 /// installation elsewhere, which is rooted at the link's target, follow the
 /// rustup default and are named by their installation folder.
