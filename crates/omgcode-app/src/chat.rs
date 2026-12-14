@@ -23,7 +23,9 @@ use omgcode_core::prompt::{
     self, BASE_PROMPT, BASE_PROMPT_VERSION, ProjectInstructionsPrompt, SkillPrompt,
 };
 use omgcode_core::provider::claude_code::{ClaudeCodeClient, ClaudeCodeConfig};
-use omgcode_core::provider::{LocalModelClient, LocalModelConfig, ReasoningEffort};
+use omgcode_core::provider::{
+    LocalModelClient, LocalModelConfig, MAX_REQUEST_TIMEOUT, ReasoningEffort,
+};
 use omgcode_core::session::{ManifestSkill, RequestManifest, SessionJournal};
 use omgcode_core::skills::SkillName;
 use omgcode_core::turn::{
@@ -42,14 +44,21 @@ use crate::tool_mode::{ToolMode, select};
 
 /// Default cooperative deadline for a tool-enabled chat turn, in seconds.
 ///
-/// Each Chat Completions request may take up to 30 seconds, and a turn that
-/// reads, writes, and checks several files makes several requests in
-/// sequence. Two minutes (ADR-0077) proved too short for a multi-step turn,
-/// and a ChatGPT plan request alone may take up to 120 seconds (ADR-0093),
-/// so the default was five minutes (ADR-0112). A tool-enabled turn may now make
+/// A turn that reads, writes, and checks several files makes several model
+/// requests in sequence, each bounded by the chat completion timeout
+/// ([`DEFAULT_REQUEST_TIMEOUT_SECONDS`]). Two minutes (ADR-0077) proved too
+/// short for a multi-step turn, and a ChatGPT plan request alone could take
+/// up to 120 seconds (ADR-0093), so the default was five minutes (ADR-0112). A tool-enabled turn may now make
 /// up to 1000 calls, so it is thirty minutes (ADR-0129). It applies only where
 /// nothing is saved: a value the operator saved is never raised for them.
 pub const DEFAULT_TURN_TIMEOUT_SECONDS: u64 = 1800;
+
+/// Default chat completion timeout: the total deadline of one model request
+/// to an OpenAI-compatible connection, Chat Completions or the ChatGPT plan
+/// route's Responses, in seconds (ADR-0150). Hosted reasoning models often
+/// took longer than the fixed thirty seconds that applied before. It applies
+/// only where nothing is saved.
+pub const DEFAULT_REQUEST_TIMEOUT_SECONDS: u64 = 1800;
 
 /// Selected model, budgets, and user-level preferences for chat turns.
 ///
@@ -69,6 +78,10 @@ pub struct ChatSettings {
     pub max_tool_calls: usize,
     /// Cooperative deadline for tool-enabled turns, excluding approval waits.
     pub turn_timeout_seconds: u64,
+    /// Total deadline of each model request to an OpenAI-compatible
+    /// connection, including compaction requests (ADR-0150). A Claude Code
+    /// connection uses the turn timeout instead.
+    pub request_timeout_seconds: u64,
     /// User-level preferences, sent as untrusted-origin custom instructions.
     pub instructions: String,
     /// Compact before a turn when the conservative estimate reaches this value.
@@ -91,6 +104,7 @@ impl ChatSettings {
             max_output_tokens: 1024,
             max_tool_calls: DEFAULT_MAX_TOOL_CALLS,
             turn_timeout_seconds: DEFAULT_TURN_TIMEOUT_SECONDS,
+            request_timeout_seconds: DEFAULT_REQUEST_TIMEOUT_SECONDS,
             instructions: String::new(),
             compact_threshold: DEFAULT_COMPACT_THRESHOLD,
             auto_compact: false,
@@ -99,9 +113,12 @@ impl ChatSettings {
     }
 }
 
+/// Check the turn's tool-call budget, turn timeout, and chat completion
+/// timeout against their bounds.
 pub(crate) fn validate_turn_budgets(
     max_tool_calls: usize,
     timeout_seconds: u64,
+    request_timeout_seconds: u64,
 ) -> Result<(), String> {
     if !(1..=MAX_TOOL_CALLS).contains(&max_tool_calls) {
         return Err(format!(
@@ -114,7 +131,23 @@ pub(crate) fn validate_turn_budgets(
             "Tool-enabled turn timeout must be between 1 and {max_timeout_seconds} seconds."
         ));
     }
+    let max_request_seconds = MAX_REQUEST_TIMEOUT.as_secs();
+    if !(1..=max_request_seconds).contains(&request_timeout_seconds) {
+        return Err(format!(
+            "Chat completion timeout must be between 1 and {max_request_seconds} seconds."
+        ));
+    }
     Ok(())
+}
+
+/// [`validate_turn_budgets`] for one turn's settings, as a configuration error.
+fn validate_settings_budgets(settings: &ChatSettings) -> Result<(), AppError> {
+    validate_turn_budgets(
+        settings.max_tool_calls,
+        settings.turn_timeout_seconds,
+        settings.request_timeout_seconds,
+    )
+    .map_err(|message| AppError::new(ErrorKind::Configuration, message))
 }
 
 /// The inputs of one chat turn.
@@ -213,14 +246,15 @@ impl ChatClients {
     /// Validate `settings` and build the chat client and the summary client.
     ///
     /// Only the chat client sends the settings' reasoning effort; the summary
-    /// client sends none (ADR-0102).
+    /// client sends none (ADR-0102). Both take the chat completion timeout as
+    /// each request's deadline (ADR-0150).
     ///
-    /// Returns `configuration` for an out-of-range turn budget and
+    /// Returns `configuration` for an out-of-range turn budget or timeout and
     /// `provider` for an unusable endpoint, model budget, or token, or for an
     /// effort the endpoint does not take. No network request is made.
     pub fn new(settings: &ChatSettings, token: Option<&str>) -> Result<Self, AppError> {
-        validate_turn_budgets(settings.max_tool_calls, settings.turn_timeout_seconds)
-            .map_err(|message| AppError::new(ErrorKind::Configuration, message))?;
+        validate_settings_budgets(settings)?;
+        let request_timeout = Duration::from_secs(settings.request_timeout_seconds);
         let chat = LocalModelClient::new(
             LocalModelConfig {
                 base_url: settings.endpoint.clone(),
@@ -231,6 +265,7 @@ impl ChatClients {
             // The client owns its header; the caller keeps one copy for redaction.
             token.map(str::to_owned),
         )
+        .and_then(|client| client.with_request_timeout(request_timeout))
         .and_then(|client| client.with_reasoning_effort(settings.reasoning_effort))
         .map_err(AppError::provider)?;
         let summary = LocalModelClient::new(
@@ -242,6 +277,7 @@ impl ChatClients {
             },
             token.map(str::to_owned),
         )
+        .and_then(|client| client.with_request_timeout(request_timeout))
         .map_err(AppError::provider)?;
         Ok(Self {
             chat: chat.into(),
@@ -260,8 +296,7 @@ impl ChatClients {
     /// model name, output budget, or effort the connection does not take. No
     /// process is started.
     pub fn claude_code(settings: &ChatSettings, paths: ClaudeCodePaths) -> Result<Self, AppError> {
-        validate_turn_budgets(settings.max_tool_calls, settings.turn_timeout_seconds)
-            .map_err(|message| AppError::new(ErrorKind::Configuration, message))?;
+        validate_settings_budgets(settings)?;
         let chat = ClaudeCodeClient::new(ClaudeCodeConfig {
             program: paths.program,
             config_folder: paths.config_folder,
@@ -298,8 +333,7 @@ impl ChatClients {
         let Some(plan) = &connection.plan else {
             return Self::new(settings, connection.token.as_ref().map(LmToken::expose));
         };
-        validate_turn_budgets(settings.max_tool_calls, settings.turn_timeout_seconds)
-            .map_err(|message| AppError::new(ErrorKind::Configuration, message))?;
+        validate_settings_budgets(settings)?;
         let build = |max_output_tokens, reasoning_effort| {
             LocalModelClient::chatgpt(
                 LocalModelConfig {
@@ -310,6 +344,9 @@ impl ChatClients {
                 },
                 plan.tokens(),
             )
+            .and_then(|client| {
+                client.with_request_timeout(Duration::from_secs(settings.request_timeout_seconds))
+            })
             .and_then(|client| client.with_reasoning_effort(reasoning_effort))
             .map_err(AppError::provider)
         };
@@ -384,8 +421,7 @@ pub fn run_chat_turn_with_clients(
     // Selection shape errors precede every other check, so nothing is
     // recorded or requested for a malformed selection.
     skills::validate_selection(input.skills)?;
-    validate_turn_budgets(settings.max_tool_calls, settings.turn_timeout_seconds)
-        .map_err(|message| AppError::new(ErrorKind::Configuration, message))?;
+    validate_settings_budgets(settings)?;
     let mut turn = Turn {
         message: &message,
         instructions: &instructions,

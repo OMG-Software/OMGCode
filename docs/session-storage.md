@@ -270,7 +270,7 @@ duplicate call identifier, end the turn before dispatch. For each operation it
 opens the control store, obtains a fresh session binding, releases the settings
 lock before the next model request, and never reconstructs authority from the
 journal. The runtime allows eight calls per response and 1 to 1000 calls per
-turn, defaulting to 1000 (ADR-0129). It reserves one model request per allowed call and
+turn, defaulting to 500 (ADR-0150; 1000 in ADR-0129). It reserves one model request per allowed call and
 one for the final reply. Tool messages are bounded to 16 KiB each and 256 KiB
 in aggregate.
 The core defaults to a 30-second cooperative deadline. Chat defaults to 1800

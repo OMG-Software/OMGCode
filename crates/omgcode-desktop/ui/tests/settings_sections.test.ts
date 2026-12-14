@@ -1166,6 +1166,7 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
         max_output_tokens: 4096,
         max_tool_calls: 64,
         turn_timeout_seconds: 600,
+        request_timeout_seconds: 240,
         instructions: "Be brief.",
       },
     });
@@ -1182,11 +1183,25 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
     expect(field<HTMLInputElement>("chat-context-tokens").value).toBe("8192");
     expect(field<HTMLInputElement>("chat-max-tool-calls").max).toBe("1000");
     expect(field<HTMLInputElement>("chat-turn-timeout-seconds").max).toBe("3600");
+    expect(field<HTMLInputElement>("chat-request-timeout-seconds").value).toBe("90");
+    expect(field<HTMLInputElement>("chat-request-timeout-seconds").max).toBe("3600");
+    // Each budget on its own line, one below another, in this order.
+    const rows = Array.from(block.querySelectorAll(".budget-fields > .field > label")).map(
+      (label) => label.textContent,
+    );
+    expect(rows).toEqual([
+      "Context tokens",
+      "Max output tokens",
+      "Tool calls per turn",
+      "Tool-enabled turn timeout (seconds)",
+      "Chat completion timeout (seconds)",
+    ]);
 
     type(field("chat-context-tokens"), "65536");
     type(field("chat-max-output-tokens"), "4096");
     type(field("chat-max-tool-calls"), "64");
     type(field("chat-turn-timeout-seconds"), "600");
+    type(field("chat-request-timeout-seconds"), "240");
     type(field("global-instructions"), "Be brief.");
     expect(block.querySelector(".byte-counter")?.textContent).toBe("9 / 16384 bytes");
     buttonByText(root, "Save chat defaults").click();
@@ -1201,6 +1216,7 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
             max_output_tokens: 4096,
             max_tool_calls: 64,
             turn_timeout_seconds: 600,
+            request_timeout_seconds: 240,
             instructions: "Be brief.",
           },
         },
@@ -1247,6 +1263,22 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
     expect(ipc.callsTo("settings_save_chat_defaults")[0]?.args).toMatchObject({
       defaults: { context_tokens: 2_000_000 },
     });
+  });
+
+  it("refuses a chat completion timeout outside 1 to 3600 seconds without sending (ADR-0150)", async () => {
+    await start(() => overview());
+    go("Chat defaults");
+    for (const value of ["0", "3601"]) {
+      type(field("chat-request-timeout-seconds"), value);
+      buttonByText(root, "Save chat defaults").click();
+      await settle();
+      expect(root.querySelector(".chat-defaults .error")?.textContent).toBe(
+        value === "0"
+          ? "Set Chat completion timeout (seconds) to a whole number of at least 1."
+          : "Set Chat completion timeout (seconds) to a whole number from 1 to 3600.",
+      );
+    }
+    expect(ipc.callsTo("settings_save_chat_defaults")).toHaveLength(0);
   });
 
   it("refuses a value outside its range without sending, and keeps the draft across a redraw", async () => {

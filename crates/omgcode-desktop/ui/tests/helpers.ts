@@ -33,6 +33,7 @@ export const SETTINGS: ChatSettings = {
   max_output_tokens: 1024,
   max_tool_calls: 128,
   turn_timeout_seconds: 120,
+  request_timeout_seconds: 90,
   instructions: "",
   compact_threshold: 200_000,
   auto_compact: true,
@@ -54,6 +55,7 @@ export function chatDefaultsView(overrides: Partial<ChatDefaultsView> = {}): Cha
       max_output_tokens: SETTINGS.max_output_tokens,
       max_tool_calls: SETTINGS.max_tool_calls,
       turn_timeout_seconds: SETTINGS.turn_timeout_seconds,
+      request_timeout_seconds: SETTINGS.request_timeout_seconds,
       instructions: SETTINGS.instructions,
     },
     source: "saved",
@@ -61,6 +63,7 @@ export function chatDefaultsView(overrides: Partial<ChatDefaultsView> = {}): Cha
     max_output_tokens_max: 4_294_967_295,
     tool_call_limit_max: 1000,
     turn_timeout_seconds_max: 3600,
+    request_timeout_seconds_max: 3600,
     instructions_max_bytes: 16 * 1024,
     ...overrides,
   };

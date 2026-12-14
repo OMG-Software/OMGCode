@@ -974,8 +974,9 @@ saved chat preferences, or from built-in values when none are saved, and
 each can be changed before a turn. Since 0.83.0 (ADR-0129) the built-in values
 are a context size of 1,100,000 tokens (it was 0, which a connection refuses),
 an output reserve of 256,000 tokens (it was 1,024), 1000 tool calls per turn
-(it was 128), and a 1800-second turn timeout (it was 300). A value already
-saved is kept. The built-in context is a number to adjust, not a measurement:
+(it was 128), and a 1800-second turn timeout (it was 300). Since 0.98.0
+(ADR-0150) the built-in tool-call budget is 500 and the chat completion
+timeout is 1800 seconds. A value already saved is kept. The built-in context is a number to adjust, not a measurement:
 set it to what the loaded model holds. The model is chosen from a list, not
 typed (see **Model choice**). The server must be able to load it, and the
 context size must match what the server loaded. A context of
@@ -984,20 +985,24 @@ estimate reached the compaction trigger. A context of 32,768 tokens worked.
 
 **Tool calls per turn**, on the settings window's **Chat defaults** page
 (ADR-0080, ADR-0136), accepts a whole number from 1 to 1000 and
-defaults to 1000 (ADR-0129; it was 1 to 256 and 128). **Save chat defaults** keeps the value.
+defaults to 500 (ADR-0150; 1000 in ADR-0129, and 1 to 256 and 128 before). **Save chat defaults** keeps the value.
 If the next batch would exceed the cap, the turn stops and reports the cap,
 calls used, and calls requested. Calls from that batch are skipped.
 
-**Tool-enabled turn timeout (seconds)**, beside it, defaults to 1800 since
+**Tool-enabled turn timeout (seconds)**, below it, defaults to 1800 since
 version 0.83.0 (ADR-0129; it was 300 from 0.75.0, ADR-0112, and 120 before) and
 accepts whole numbers from 1 to
 3600. A value already saved, even 120, is kept: the default applies only where
 nothing is saved, so change it here to use a longer deadline.
 The runtime checks the deadline between operations and excludes approval waits.
-Each model request still has a 30-second timeout of its own (120 seconds on
-the ChatGPT plan route, ADR-0093).
+**Chat completion timeout (seconds)**, below it (ADR-0150), is the total
+deadline of each model request to an OpenAI-compatible connection, local or
+hosted, streamed or not, the ChatGPT plan route and a turn's compaction
+requests included. It accepts whole numbers from 1 to 3600 and defaults to
+1800; before 0.98.0 it was fixed at 30 seconds (120 on the plan route,
+ADR-0093). A Claude Code connection uses the turn timeout instead.
 The settings window gets the maximum output reserve (4,294,967,295, the
-largest 32-bit count the request holds), tool-call, and timeout values from
+largest 32-bit count the request holds), tool-call, and both timeout values from
 the overview's `chat` block, and refuses a value outside them before sending.
 The composer reads the saved context size, output reserve, tool-call limit,
 timeout, and global instructions from `chat_defaults` when it starts, when
@@ -1132,10 +1137,11 @@ untouched controls take the returned values.
   `chat_preferences_save`, which refuses a threshold outside 128,000 to
   1,000,000 and any other field. The settings window's **Save chat
   defaults** sends the context size, output reserve, tool-call limit,
-  tool-enabled turn timeout, and global custom instructions to
+  tool-enabled turn timeout, chat completion timeout, and global custom
+  instructions to
   `settings_save_chat_defaults`, which refuses a context size outside 1 to
   2,000,000 (ADR-0126) or a zero output
-  reserve, a tool-call limit or timeout out of range, and global
+  reserve, a tool-call limit or either timeout out of range, and global
   instructions longer than the room the overview reports (see "Settings
   window"). Neither saves the model name; a file's saved
   name is kept. A file without `max_tool_calls` reads as 128, and one
@@ -1668,11 +1674,13 @@ waits. The window shows:
   labelled **API key** password field (`autocomplete="off"`) and a line that
   names the host prompts go to, or "the address you enter".
 - **Chat defaults.** Its own page since ADR-0136, beside the model
-  connection until then (ADR-0080). A **Budgets** card holds number fields
-  for **Context tokens** (at most 2,000,000,
+  connection until then (ADR-0080). A **Budgets** card holds number fields,
+  each on its own line, one below another (ADR-0150), for **Context tokens**
+  (at most 2,000,000,
   which `chat_defaults` reports as `context_tokens_max`; ADR-0126), **Max output
-  tokens**, **Tool calls per turn**, and **Tool-enabled turn timeout
-  (seconds)** and the line on what holds compaction down; a **Global
+  tokens**, **Tool calls per turn**, **Tool-enabled turn timeout
+  (seconds)**, and **Chat completion timeout (seconds)**, and the line on what
+  holds compaction down; a **Global
   instructions** card holds the **Global custom instructions** box with a UTF-8 byte
   counter against the room left beside the longest workspace text, and **Save chat defaults**, which calls
   `settings_save_chat_defaults` with no native dialog and no settings
@@ -3320,8 +3328,10 @@ ACLs the private store refuses, see the notes in
   unless the server sends them. Cancellation interrupts every model and
   compaction request but not a read, list, or edit tool call in progress, and
   the cancel path was checked against local fixtures only, with no live
-  server. The thirty-second request deadline (120 seconds on the ChatGPT plan
-  route) covers the whole response, so a long generation fails as before. While a turn runs, the transcript is not
+  server. The chat completion timeout, `request_timeout_seconds` (1800
+  seconds by default, ADR-0150), is the request deadline on both the Chat
+  Completions and the ChatGPT plan route and covers the whole response, so a
+  generation that lasts longer than the configured timeout fails. While a turn runs, the transcript is not
   reloaded, so the message just sent is not shown above the live entry until
   the turn settles.
 - Opening a very large first index can take seconds, because each journal

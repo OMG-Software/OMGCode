@@ -186,6 +186,8 @@ export interface ChatSettings {
   max_output_tokens: number;
   max_tool_calls: number;
   turn_timeout_seconds: number;
+  /** Chat completion timeout: each model request's deadline in seconds (ADR-0150). */
+  request_timeout_seconds: number;
   /** The global custom instructions; Rust adds the session workspace's own (ADR-0080). */
   instructions: string;
   compact_threshold: number;
@@ -406,6 +408,8 @@ export interface ChatBudgets {
   max_output_tokens: number;
   max_tool_calls: number;
   turn_timeout_seconds: number;
+  /** Chat completion timeout: each model request's deadline in seconds (ADR-0150). */
+  request_timeout_seconds: number;
   /** Global custom instructions for every workspace. */
   instructions: string;
 }
@@ -996,6 +1000,8 @@ export interface ChatDefaultsView {
   max_output_tokens_max: number;
   tool_call_limit_max: number;
   turn_timeout_seconds_max: number;
+  /** Largest chat completion timeout a save accepts: 3600 seconds (ADR-0150). */
+  request_timeout_seconds_max: number;
   /**
    * Largest global instruction text a save accepts, in UTF-8 bytes: 16 KiB less the longest
    * saved workspace text and the headings a turn adds (ADR-0080); `null` when a workspace's
