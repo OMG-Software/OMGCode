@@ -26,12 +26,11 @@
 //! No confined acceptance run has been made with `gh`, so every proposal says
 //! it is not qualified.
 
-use std::ffi::OsStr;
-use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{Candidate, DiscoveryHost, ProposalNote, ToolchainFamily, is_file, real_directory};
-use crate::run::native_form;
+use super::{
+    Candidate, DiscoveryHost, ProposalNote, ToolchainFamily, is_file, real_directory, real_folder,
+};
 
 /// The folder the GitHub CLI's Windows installer creates in `Program Files`.
 const WINDOWS_FOLDER: &str = "GitHub CLI";
@@ -70,38 +69,6 @@ pub(super) fn detect(host: &DiscoveryHost) -> Vec<Candidate> {
         folders.push(folder);
     }
     folders.into_iter().map(candidate).collect()
-}
-
-/// The folder whose `program` the runner would start: the folder of the file
-/// that `directory`'s `program` resolves to, because the runner resolves the
-/// program and then requires its folder to lie in a root. A link such as
-/// `/usr/local/bin/gh` to `/opt/gh/bin/gh` leads to `/opt/gh/bin`. On Windows
-/// only a `program` that is a link is resolved, to its drive-letter form;
-/// other folders are kept as found, as every detector keeps them there.
-/// `None` when the resolved file has another name, since its folder holds no
-/// `program` for the profile's `PATH` to find, or is not on a drive letter.
-fn real_folder(host: &DiscoveryHost, directory: &Path, program: &str) -> Option<PathBuf> {
-    let file = directory.join(program);
-    if host.is_windows()
-        && !fs::symlink_metadata(&file).is_ok_and(|metadata| metadata.file_type().is_symlink())
-    {
-        return Some(directory.to_path_buf());
-    }
-    let target = native_form(fs::canonicalize(&file).ok()?).ok()?;
-    let named = target
-        .file_name()
-        .and_then(OsStr::to_str)
-        .is_some_and(|name| {
-            if host.is_windows() {
-                name.eq_ignore_ascii_case(program)
-            } else {
-                name == program
-            }
-        });
-    if !named {
-        return None;
-    }
-    target.parent().map(Path::to_path_buf)
 }
 
 /// Whether two found folders are one. Windows paths ignore case, so there

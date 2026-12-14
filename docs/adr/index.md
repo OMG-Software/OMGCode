@@ -168,3 +168,4 @@ meaningful alternative does not need an ADR.
 | [0151: Publish Linux distribution packages in the latest release](0151-publish-linux-distribution-packages-in-the-latest-release.md) | Accepted | 2026-12-14 |
 | [0152: Guide a first run through setup in the settings window](0152-guide-a-first-run-through-setup-in-the-settings-window.md) | Accepted | 2026-12-14 |
 | [0153: Prepare the Linux desktop's cgroup before it starts any child](0153-prepare-the-linux-desktops-cgroup-before-it-starts-any-child.md) | Accepted | 2026-12-14 |
+| [0154: Propose a Rust installed without rustup](0154-propose-a-rust-installed-without-rustup.md) | Accepted | 2026-12-14 |

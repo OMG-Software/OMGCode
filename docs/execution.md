@@ -1563,7 +1563,8 @@ Core's trusted discovery service proposes profiles; it records and grants
 nothing. Adding proposals with a workspace chosen also assigns them to it
 (ADR-0107).
 
-- **Families:** Rust (rustup toolchains), C and C++ (MSVC with the Windows
+- **Families:** Rust (rustup toolchains, and on Linux a Rust installed
+  without rustup, ADR-0154), C and C++ (MSVC with the Windows
   SDK, Clang, and MinGW GCC on Windows; GCC and Clang on Linux), Java, Python,
   Perl, Go, Node.js, .NET, Ruby, Git, and the GitHub CLI. Each family is one
   detector in a registry. Git (ADR-0122) roots the whole installation, puts
@@ -1597,7 +1598,12 @@ nothing. Adding proposals with a workspace chosen also assigns them to it
   derived setup values only, such as `JAVA_HOME`, `GOROOT`, `DOTNET_ROOT`,
   and MSVC's `INCLUDE` and `LIB`; reserved names are never proposed. A Rust
   proposal is one toolchain directory, without the rustup proxies or
-  `~/.cargo`. At most 32 proposals are returned, 8 per base name, its
+  `~/.cargo`. On Linux a `rustc` in `/usr/bin`, `/usr/local/bin`, or a
+  `PATH` entry, followed to its real folder, is also proposed when that
+  folder's parent holds `lib/rustlib` and the folder is outside the rustup
+  home; a `rustc` that links to a file of another name, such as `rustup`, is
+  not. Such a proposal roots that parent, has no version, and is not
+  qualified (ADR-0154). At most 32 proposals are returned, 8 per base name, its
   preferred installation (such as rustup's default toolchain) first and
   then newest first; past 32, every base name keeps its first installation before any
   keeps a second, and the list says how many installations it left out. A

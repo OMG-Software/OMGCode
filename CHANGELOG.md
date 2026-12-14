@@ -57,6 +57,32 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.100.0: toolchain discovery proposes a Rust installed without
+  rustup on Linux, such as Fedora's `rust` package (ADR-0154). Before, the Rust
+  detector read only the rustup home, so a host whose Rust was in `/usr/bin`
+  with no `~/.rustup` got no Rust proposal.
+  - A `rustc` in `/usr/bin`, `/usr/local/bin`, or an operator `PATH` entry is
+    followed to its real folder. The folder's parent is proposed as the root
+    when it holds `lib/rustlib`, with the folder on `PATH`. A Rust in `/usr`
+    adds nothing to the system part.
+  - rustup's proxies are not proposed: `~/.cargo/bin` has no `lib/rustlib`,
+    and a `rustc` that links to `rustup`, as Arch's `rustup` package installs,
+    has another name. A toolchain folder inside the rustup home is left to the
+    rustup detector, whether the rustup home is named directly or reached
+    through a link.
+  - Such a proposal is listed after every rustup toolchain, whatever the
+    version numbers, so a rustup toolchain keeps the name `rust`. It is named
+    `rust` when it is the first Rust, otherwise `rust-` and its
+    installation's folder name, has no version, and is marked not
+    qualified. Windows is unchanged.
+  - The GitHub CLI detector's link-following helper moved to the shared
+    discovery module unchanged, and both detectors use it.
+  - On this Fedora 45 host (`rust-1.100.0-1.fc45`, no rustup), discovery
+    proposed `rust` with root `/usr` and `PATH` `/usr/bin`, and the confined
+    Rust acceptance case passed with `OMGCODE_ACCEPT_RUST=/usr`. No other
+    distribution or the standalone installer was run, so it stays not
+    qualified.
+
 - Version 0.99.0: the desktop shell guides a first run through setup
   (ADR-0152). On a data root with no configuration, the `settings` window
   opens in front of the main window on a five-step guide: the workspace
