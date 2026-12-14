@@ -90,7 +90,11 @@ The operator chose three things:
        - its `TryExec` or program is not found;
        - its `Exec` line cannot be parsed.
      - At most 24 handlers are listed. Every file read is bounded: 64 KiB per
-       entry, 1 MiB per list, 4 MiB for `globs2`, and 8,192 entries.
+       entry, 1 MiB per list, 4 MiB for `globs2`, and 8,192 directory
+       entries, each data folder taking an equal share of what is left so one
+       oversized folder cannot hide the rest. A linked folder inside
+       `applications` is not entered; a linked desktop entry, as Flatpak
+       exports, is read if its target is a regular file.
      - The identifier is the desktop-file id.
    - **Windows** asks the shell for the extension's recommended handlers
      (`SHAssocEnumHandlers` with `ASSOC_FILTER_RECOMMENDED`). The identifier is

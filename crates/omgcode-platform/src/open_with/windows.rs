@@ -319,11 +319,17 @@ mod tests {
         );
         assert_eq!(plain(r"C:\ws\a.txt"), r"C:\ws\a.txt");
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::{OpenWithError, walk_outcome};
+    #[test]
+    fn the_lists_normal_end_is_not_a_failed_step() {
+        // `IEnumAssocHandlers::Next` answers `S_FALSE` (1) at the list's end,
+        // and its wrapper maps an HRESULT with `ok()`, which treats every
+        // non-negative code as success: the end reaches the `fetched == 0`
+        // check, not the failed-step error.
+        let s_false = windows::core::HRESULT(1);
+        assert!(s_false.ok().is_ok());
+        assert!(windows::core::HRESULT(-2_147_467_259).ok().is_err());
+    }
 
     #[test]
     fn a_list_that_ends_with_nothing_skipped_is_a_real_empty_list() {

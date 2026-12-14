@@ -2915,7 +2915,9 @@ installed application
   replaces an older answer.
 - **Handlers.** On Linux Rust reads the XDG desktop entries, `mimeapps.list`,
   and the shared-mime-info glob, alias, and subclass files in process, and
-  runs nothing. Hidden, `NoDisplay`, `Terminal`, and other-desktop entries,
+  runs nothing; it does not enter a linked folder inside `applications`, and
+  each data folder gets a fair share of the directory entries read. Hidden,
+  `NoDisplay`, `Terminal`, and other-desktop entries,
   and entries whose program is missing or whose `Exec` line cannot be parsed,
   are left out. On Windows it asks the shell for the extension's recommended
   handlers, one call at a time on a COM thread with a 10-second wait; a busy

@@ -86,7 +86,9 @@ Changes are recorded here before a release version is assigned.
   - **Open with** lists the installed applications for the file, the default
     first.
     - On Linux they come from the XDG desktop entries, `mimeapps.list`, and
-      the shared-mime-info files, read in process with bounds.
+      the shared-mime-info files, read in process with bounds. Each data
+      folder gets a fair share of the 8,192 directory entries read, and a
+      linked folder inside `applications` is not entered.
     - On Windows they are the shell's recommended handlers for the
       extension.
   - Choosing one shows a native confirmation that names the application, its

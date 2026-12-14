@@ -550,3 +550,78 @@ fn every_directory_entry_counts_against_the_scan_budget() {
     entries.scan(&dirs, &applications, &applications, 0, &mut budget);
     assert_eq!(budget, 0, "files that are not desktop entries still count");
 }
+
+#[test]
+fn a_linked_folder_is_not_scanned_but_a_linked_entry_is_read() {
+    let session = Session::new();
+    session.program("good");
+    let outside = session._root.path().join("outside");
+    fs::create_dir_all(&outside).expect("outside folder");
+    fs::write(
+        outside.join("escaped.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Escaped\nExec=good\nMimeType=text/plain;\n",
+    )
+    .expect("write outside entry");
+    fs::write(
+        outside.join("target.desktop"),
+        "[Desktop Entry]\nType=Application\nName=Linked\nExec=good\nMimeType=text/plain;\n",
+    )
+    .expect("write link target");
+    let applications = session.data.join("applications");
+    std::os::unix::fs::symlink(&outside, applications.join("extra")).expect("link a folder");
+    std::os::unix::fs::symlink(
+        outside.join("target.desktop"),
+        applications.join("linked.desktop"),
+    )
+    .expect("link an entry");
+    assert_eq!(session.ids("/ws/a.txt", true), ["linked.desktop"]);
+}
+
+#[test]
+fn an_oversized_folder_cannot_hide_the_folders_after_it() {
+    let session = Session::new();
+    session.program("good");
+    let crowded = session._root.path().join("crowded");
+    fs::create_dir_all(crowded.join("applications")).expect("crowded applications");
+    for index in 0..40 {
+        fs::write(
+            crowded.join(format!("applications/other{index:02}.txt")),
+            "",
+        )
+        .expect("other file");
+    }
+    session.app(
+        "good.desktop",
+        "Type=Application\nName=Good\nExec=good\nMimeType=text/plain;\n",
+    );
+    let mut dirs = session.dirs.clone();
+    dirs.data.insert(0, crowded);
+    // Ten entries for two folders: the crowded one stops at five, and the
+    // session's folder still gets its share.
+    let entries = Entries::load_within(&dirs, 10);
+    assert!(entries.get("good.desktop").is_some());
+}
+
+#[test]
+fn a_folder_passes_its_unused_share_to_the_next() {
+    let session = Session::new();
+    session.program("good");
+    let sparse = session._root.path().join("sparse");
+    fs::create_dir_all(sparse.join("applications")).expect("sparse applications");
+    for index in 0..6 {
+        session.app(
+            &format!("app{index}.desktop"),
+            &format!("Type=Application\nName=App {index}\nExec=good\nMimeType=text/plain;\n"),
+        );
+    }
+    let mut dirs = session.dirs.clone();
+    dirs.data.insert(0, sparse);
+    // The empty first folder uses none of its five, so the second reads six.
+    let entries = Entries::load_within(&dirs, 10);
+    for index in 0..6 {
+        assert!(
+            entries.get(&format!("app{index}.desktop")).is_some(),
+            "app{index}"
+        );
+    }
+}

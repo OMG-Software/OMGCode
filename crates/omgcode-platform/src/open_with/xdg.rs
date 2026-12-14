@@ -33,7 +33,8 @@ const MAX_LIST_BYTES: u64 = 1024 * 1024;
 /// The largest `globs2` file read.
 const MAX_GLOBS_BYTES: u64 = 4 * 1024 * 1024;
 /// The most directory entries examined across every `applications` folder,
-/// whatever their kind.
+/// whatever their kind. Each data folder gets an equal share of what is
+/// left, so one oversized folder cannot hide the folders after it.
 const MAX_ENTRY_FILES: usize = 8192;
 /// How deep below an `applications` folder entries are looked for.
 const MAX_ENTRY_DEPTH: usize = 3;
@@ -408,14 +409,25 @@ struct Entries {
 
 impl Entries {
     fn load(dirs: &Dirs) -> Self {
+        Self::load_within(dirs, MAX_ENTRY_FILES)
+    }
+
+    /// Scan every data folder's `applications`, reading at most `total`
+    /// directory entries. Each folder's share is what is left divided by the
+    /// folders left, so a folder that uses less passes the rest on, and one
+    /// that would use more stops at its share.
+    fn load_within(dirs: &Dirs, total: usize) -> Self {
         let mut entries = Self {
             valid: Vec::new(),
             by_id: HashMap::new(),
         };
-        let mut budget = MAX_ENTRY_FILES;
-        for folder in &dirs.data {
+        let mut left = total;
+        for (index, folder) in dirs.data.iter().enumerate() {
+            let share = left / (dirs.data.len() - index);
+            let mut budget = share;
             let applications = folder.join("applications");
             entries.scan(dirs, &applications, &applications, 0, &mut budget);
+            left -= share - budget;
         }
         entries
     }
@@ -434,25 +446,33 @@ impl Entries {
         };
         // Every entry read counts, whatever its kind, so a folder of many
         // other files cannot make the scan unbounded. The budget is checked
-        // before each read, so none is read once it is spent.
-        let mut paths: Vec<PathBuf> = Vec::new();
+        // before each read, so none is read once it is spent. A folder with
+        // more entries than its share is cut at the share, in the order the
+        // file system lists them; what is read is then sorted.
+        let mut paths: Vec<(PathBuf, bool)> = Vec::new();
         while *budget > 0 {
             let Some(item) = listing.next() else {
                 break;
             };
             *budget -= 1;
             if let Ok(item) = item {
-                paths.push(item.path());
+                // The entry's own type, not its target's: a link is never a
+                // folder here, so the scan cannot leave the data folder.
+                let is_folder = item.file_type().is_ok_and(|kind| kind.is_dir());
+                paths.push((item.path(), is_folder));
             }
         }
         paths.sort();
-        for path in paths {
-            if path.is_dir() {
+        for (path, is_folder) in paths {
+            if is_folder {
                 if depth < MAX_ENTRY_DEPTH {
                     self.scan(dirs, base, &path, depth + 1, budget);
                 }
                 continue;
             }
+            // A link to a desktop entry, as Flatpak exports, is still read:
+            // `read_bounded` follows it and requires a regular file, so a
+            // link to a folder is refused there.
             if path
                 .extension()
                 .is_none_or(|extension| extension != "desktop")
