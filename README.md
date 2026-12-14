@@ -12,7 +12,10 @@ and each tool's own preferences. Writes and commands need an approval unless the
 operator sets them to `allow`. Git workflows remain planned. A prototype desktop shell (Tauri, with a strict TypeScript
 frontend) browses and searches sessions, runs chat, changes trusted settings in
 a separate window, and decides model-tool approvals in another; it has no
-installer and has run only on Windows.
+Windows installer and has run only on Windows. The rolling `latest` testing
+build adds unsigned packages for Fedora 44 and 45, openSUSE Leap 16.0, Ubuntu
+24.04 and 26.04, Debian 13, and Arch Linux, which were only installed and
+start-checked in containers.
 The trusted CLI `run` command starts one program for a workspace whose
 `execute` preference is enabled. It uses an operator-declared toolchain
 profile, records each run in a run journal, and confines the process tree with
@@ -171,7 +174,7 @@ chat that runs the same turn as `omgcode chat`, and an approvals window that
 shows an exact reviewed request before it lets the operator decide. The webview
 gets no authority: the Rust side authorizes every command, and no command
 accepts a host path. The webview is still not a trusted computing base. It has
-no installer, working terminal, diff view, or recovery interface, and it has not
+no Windows installer, working terminal, diff view, or recovery interface, and it has not
 been run on Linux. A separate `settings` window shows and changes the trusted
 configuration through native dialogs and confirmations; packages are fetched and
 trusted runs start only through the CLI. Chat streams the local model's

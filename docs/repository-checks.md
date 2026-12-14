@@ -151,6 +151,8 @@ newest tested commit ([ADR-0052](adr/0052-publish-rolling-testing-builds-from-ma
 | Package (windows-x86_64) | Windows Server 2025 | Release build, start-up check, `.zip` |
 | Package (ubuntu-x86_64) | `ubuntu-latest` | Release build, start-up check, `.tar.gz` |
 | Package (fedora44-x86_64) | Fedora 44 container on Ubuntu 24.04 | Release build, start-up check, `.tar.gz` |
+| Build the frontend for the Linux packages | Ubuntu 24.04 | `npm ci` and `npm run build`, shared as the `linux-ui-dist` artifact |
+| Package (`<distribution>`, `<format>`) | Seven distribution containers on Ubuntu 24.04 | Release build, start-up check, package, install check ([Linux packages](#linux-packages)) |
 | Publish the latest release | Ubuntu 24.04 | Checksums, staged draft, and release swap |
 
 Each package job builds the frontend, then runs
@@ -160,8 +162,8 @@ pinned toolchain. The start-up check runs `omgcode --version` and requires
 before any window opens. On Linux this also shows that the dynamic loader found
 WebKitGTK. Each archive holds both binaries, `LICENSE`, `README.md`, and a
 `BUILD-INFO.txt` with the version, commit, run URL, build OS, and toolchain.
-There is no installer and nothing is signed. The workflow artifacts are kept
-for seven days; the release holds the lasting copies.
+Nothing is signed, and there is no Windows installer. The workflow artifacts
+are kept for seven days; the release holds the lasting copies.
 
 The Fedora job uses `registry.fedoraproject.org/fedora:44` pinned by its image
 index digest, recorded on 2026-11-17. It installs Git, the archive tools, GCC,
@@ -224,7 +226,8 @@ before anything is deleted.
 The assets have stable names, so links do not change between builds:
 `https://github.com/OMG-Software/OMGCode/releases/download/latest/omgcode-windows-x86_64.zip`,
 `.../omgcode-ubuntu-x86_64.tar.gz`,
-`.../omgcode-fedora44-x86_64.tar.gz`, and `.../SHA256SUMS`.
+`.../omgcode-fedora44-x86_64.tar.gz`, the
+[Linux packages](#linux-packages), and `.../SHA256SUMS`.
 
 The tag is named `latest`, but GitHub's own `/releases/latest` route and the
 release list's "Latest" badge select the newest release that is not a
@@ -247,6 +250,105 @@ Limits:
   ADR-0052 first.
 - A start-up check is not a platform qualification. The
   [platform support guide](platform-support.md) remains the support statement.
+
+### Linux packages
+
+The `package-linux` matrix builds one unsigned package per distribution
+([ADR-0151](adr/0151-publish-linux-distribution-packages-in-the-latest-release.md)).
+Each image is pinned by its image index digest in the workflow; update a
+digest deliberately.
+
+| Distribution | Image | Asset |
+| --- | --- | --- |
+| Fedora 44 | `registry.fedoraproject.org/fedora:44` (the archive job's digest) | `omgcode-fedora44-x86_64.rpm` |
+| Fedora 45 | `registry.fedoraproject.org/fedora:45` | `omgcode-fedora45-x86_64.rpm` |
+| openSUSE Leap 16.0 | `registry.opensuse.org/opensuse/leap:16.0` | `omgcode-opensuse-leap16.0-x86_64.rpm` |
+| Ubuntu 24.04 | `docker.io/library/ubuntu:24.04` | `omgcode-ubuntu24.04-amd64.deb` |
+| Ubuntu 26.04 | `docker.io/library/ubuntu:26.04` | `omgcode-ubuntu26.04-amd64.deb` |
+| Debian 13 | `docker.io/library/debian:13` | `omgcode-debian13-amd64.deb` |
+| Arch Linux | `docker.io/library/archlinux:latest` | `omgcode-arch-x86_64.pkg.tar.zst` |
+
+A separate job builds the frontend once on the runner and uploads it as
+`linux-ui-dist`, kept for one day. Each matrix job downloads it into
+`crates/omgcode-desktop/ui/dist` and runs two containers with `docker run`:
+
+1. `packaging/linux/build.sh <distribution> dist/<asset>` in the checkout. It
+   requires `/etc/os-release` to name the expected distribution, installs the
+   build packages from the distribution's own repositories (WebKitGTK 4.1 and
+   OpenSSL development files, a C compiler, the package tool, and
+   `desktop-file-utils`) and the toolchain that `rust-toolchain.toml` pins
+   through the distribution's `rustup` package. It then runs
+   `cargo build --release --locked -p omgcode-cli -p omgcode-desktop` and the
+   start-up check, validates the desktop entry, and builds the package:
+   `dpkg-deb` with `Depends` from `dpkg-shlibdeps`, `rpmbuild` with
+   `packaging/linux/rpm/omgcode.spec` and rpm's automatic `Requires`, or
+   `makepkg` as an unprivileged user with `depends` from the packages that
+   own each `DT_NEEDED` library. The build fails unless the dependencies
+   include WebKitGTK 4.1. The Arch build upgrades the pinned image with
+   `pacman -Syu` first.
+2. `packaging/linux/verify.sh <distribution> /dist/<asset>` in a fresh
+   container of the same image, with the checkout's `packaging` folder and the
+   package mounted read-only. It installs the package with `apt-get`, `dnf`,
+   `zypper`, or `pacman -U` without recommended packages, so the package
+   manager must resolve every runtime dependency from the distribution's
+   repositories. It requires `omgcode` and `omgcode-desktop` in `/usr/bin`,
+   runs the start-up check against them, checks for the desktop entry and an
+   icon, removes the package, and checks that those files are gone.
+
+The build container gets the checkout and `GITHUB_SHA`, `GITHUB_RUN_ID`,
+`GITHUB_SERVER_URL`, and `GITHUB_REPOSITORY` for `BUILD-INFO.txt`, and no
+token. `PACKAGE_RELEASE` is the workflow run number. A package installs:
+
+- `/usr/bin/omgcode` and `/usr/bin/omgcode-desktop`;
+- `/usr/share/applications/org.omg-software.omgcode.desktop`;
+- `org.omg-software.omgcode.png` icons under
+  `/usr/share/icons/hicolor/{32x32,128x128,256x256,512x512}/apps`;
+- the licence in `/usr/share/licenses/omgcode/LICENSE`, or as
+  `/usr/share/doc/omgcode/copyright` in a `.deb`;
+- `README.md` and `BUILD-INFO.txt` in `/usr/share/doc/omgcode`.
+
+No package has an install or removal script. The version is the workspace
+version, and the release (`-N` in a `.deb`, `Release: N` with the
+distribution's `%{?dist}` suffix in an `.rpm`, `pkgrel=N` on Arch) is the run
+number.
+
+The same scripts run under Podman on a developer's machine. From the
+repository root, with the frontend built:
+
+```bash
+podman run --rm -v "$PWD:/src" -w /src -e PACKAGE_RELEASE=1 \
+  registry.fedoraproject.org/fedora:45 \
+  bash packaging/linux/build.sh fedora45 dist/omgcode-fedora45-x86_64.rpm
+```
+
+On an SELinux host add `--security-opt label=disable` or a `:z` volume
+option, and set `CARGO_TARGET_DIR` per distribution so builds for different
+distributions do not share `target/release`.
+
+Limits:
+
+- Only the start-up checks run on these distributions, in containers without
+  a display. The workspace tests do not, no window has been opened from an
+  installed package, and the desktop entry's association with the running
+  window is unverified.
+- The packages are unsigned. openSUSE's `zypper` needs `--allow-unsigned-rpm`.
+- No package was checked with `lintian` or `rpmlint`, and the `.deb` names no
+  maintainer email.
+- Leap 16.0's package was not installed on Tumbleweed, and Debian 13's not on
+  any other Debian release.
+- The `package-linux` jobs have not run on GitHub before this change merges.
+  Inspect the first main run: each job's install check and the release's
+  package assets.
+- On 2026-12-14 all seven packages were built with these scripts under Podman
+  on a Fedora 45 host, from the pinned images, and each passed `verify.sh` in
+  a fresh container. Some packages were built before the last script edits:
+  Ubuntu 26.04 and Debian 13 before the `rustup` workaround below, whose
+  toolchain steps were then rerun alone on both. Two distribution quirks are
+  handled in the family scripts: Ubuntu 24.04's `rustup` 1.26 package needs
+  `~/.cargo/bin/rustup` to exist and self-updates unless told not to, and on
+  openSUSE Leap 16.0 `pkgconfig(openssl)` resolves to LibreSSL, so the build
+  names `libopenssl-3-devel`. Arch's image reports a build date as
+  `VERSION_ID`, which `common.sh` ignores.
 
 ## SonarQube Cloud
 

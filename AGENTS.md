@@ -8,8 +8,8 @@ preferences, a bounded native file broker exposed through trusted CLI commands,
 and native identity checks. Follow [workspace settings](docs/workspace-permissions.md)
 and [workspace file access](docs/file-access.md) for their contracts. Enabled
 preferences never authorize execution. A prototype Tauri desktop shell adds a
-session tree, full-text search, chat, and an isolated approvals window. It is
-without an installer, has run only on Windows, and gives the webview no authority: the
+session tree, full-text search, chat, and an isolated approvals window. It has
+no Windows installer, has run only on Windows, and gives the webview no authority: the
 Rust side authorizes every command and the trusted CLI remains. Follow the
 [desktop interface](docs/desktop-interface.md) contract. The `main` window
 renders a recorded assistant reply as a bounded Markdown subset built from
@@ -366,10 +366,14 @@ profile has not passed a confined acceptance run.
 Other credentials, apart from ChatGPT sign-in and sign-out, still change, and packages are fetched and programs run,
 apart from a Claude Code turn's `claude`, the sign-in a Claude Code Add
 starts, and a source control login, only through the trusted CLI, and the operator's own terminal in the desktop. The
-desktop shell has no diff view, installer, or recovery interface. Its terminal has run only
+desktop shell has no diff view, Windows installer, or recovery interface. Its terminal has run only
 through Rust tests against a real shell on Windows and Linux and in the browser mock, not in
 the running desktop application. CI publishes unsigned archives of the newest tested merge to
-`main` under the rolling `latest` tag ([ADR-0052](docs/adr/0052-publish-rolling-testing-builds-from-main.md)). Most other planned features are not
+`main` under the rolling `latest` tag ([ADR-0052](docs/adr/0052-publish-rolling-testing-builds-from-main.md)),
+with unsigned packages for Fedora 44 and 45, openSUSE Leap 16.0, Ubuntu 24.04
+and 26.04, Debian 13, and Arch Linux, each built in its distribution's
+container and checked only by installing it in a fresh one and starting both
+programs ([ADR-0151](docs/adr/0151-publish-linux-distribution-packages-in-the-latest-release.md)). Most other planned features are not
 implemented.
 The core validates replacement records and can prepare protected checkpoints on
 Linux and Windows through a live authorized binding. The CLI provides

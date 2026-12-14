@@ -3,7 +3,8 @@
 OMGCode has a Rust CLI prototype for local chat, JSONL sessions, and a
 bounded native workspace file broker, and a prototype Tauri desktop shell with a
 session tree, search, chat, and an isolated approvals window. The shell is
-without an installer and has run only on Windows. The broker is available only through
+without a Windows installer and has run only on Windows; CI publishes unsigned
+Linux packages that were only start-checked in containers. The broker is available only through
 trusted operator commands and, when a workspace enables `model_tools`, to the
 selected model's read, list, edit, multi-edit, create, rename, delete,
 directory-creation, and command tools. A write or command needs an approval
