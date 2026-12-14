@@ -1828,8 +1828,14 @@ pub enum GitStatusState {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct GitPathView {
     /// The path relative to the workspace, display-safe. A trailing `/` marks
-    /// an untracked folder. It is text to show, never a path to open.
+    /// an untracked folder. It is text to show; it names a file only when
+    /// `openable` is set.
     pub path: String,
+    /// The path names a file that `workspace_file_view` and
+    /// `workspace_file_handlers` accept when it is split at `/` (ADR-0155):
+    /// valid Unicode shown unchanged, not a folder, not deleted, and every
+    /// component acceptable. Rust checks the components again on use.
+    pub openable: bool,
     /// The `HEAD`-to-index state, if any.
     pub index: Option<GitIndexState>,
     /// The index-to-worktree state, if any.

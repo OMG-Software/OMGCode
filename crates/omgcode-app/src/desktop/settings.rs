@@ -25,13 +25,14 @@ use omgcode_core::control::{
 };
 use omgcode_core::git_head::{WorkspaceHead, workspace_head};
 use omgcode_core::git_status::{
-    IndexChange, WorkspaceStatus, WorktreeChange, status_scope, workspace_status,
+    ChangedPath, IndexChange, WorkspaceStatus, WorktreeChange, status_scope, workspace_status,
 };
 use omgcode_core::git_worker::{WorkerState, worker_state};
 use omgcode_core::policy::WorkspaceId;
 use omgcode_core::session_index::IndexedState;
 use omgcode_core::skills::SkillPurpose;
 use omgcode_core::turn::display_safe_line;
+use omgcode_core::workspace_entries::validate_components;
 
 use super::error::DesktopError;
 use super::instructions;
@@ -724,6 +725,7 @@ fn git_status_view(branch: BranchView, status: WorkspaceStatus) -> GitStatusView
             paths
                 .into_iter()
                 .map(|changed| GitPathView {
+                    openable: git_path_openable(&changed),
                     path: display_safe_line(&changed.path),
                     index: changed.index.map(|state| match state {
                         IndexChange::Added => GitIndexState::Added,
@@ -750,6 +752,25 @@ fn git_status_view(branch: BranchView, status: WorkspaceStatus) -> GitStatusView
         paths,
         truncated,
     }
+}
+
+/// Whether a changed path names a file the Files menu can view or open
+/// (ADR-0155): its name is valid Unicode and shown unchanged, it is not an
+/// untracked folder, a deleted file, or an entry that Git or the disk records
+/// as other than a regular file (a link, for one), and its `/`-separated
+/// components pass
+/// the same checks as a request, which Rust repeats when one arrives.
+fn git_path_openable(changed: &ChangedPath) -> bool {
+    let deleted = changed.worktree == Some(WorktreeChange::Deleted)
+        || (changed.worktree.is_none() && changed.index == Some(IndexChange::Deleted));
+    if changed.lossy || changed.not_file || deleted || changed.path.ends_with('/') {
+        return false;
+    }
+    if display_safe_line(&changed.path) != changed.path {
+        return false;
+    }
+    let components: Vec<String> = changed.path.split('/').map(str::to_owned).collect();
+    validate_components(&components).is_ok_and(|path| !path.is_empty())
 }
 
 /// The setup and grants of the Claude Code connection `name`, or `None` for
@@ -837,5 +858,46 @@ const fn grant_state_name(state: ContainerGrantState) -> &'static str {
         ContainerGrantState::Pending => "pending",
         ContainerGrantState::Active => "active",
         ContainerGrantState::Revoking => "revoking",
+    }
+}
+
+#[cfg(test)]
+mod git_path_tests {
+    use super::*;
+
+    fn changed(path: &str) -> ChangedPath {
+        ChangedPath {
+            path: path.to_owned(),
+            lossy: false,
+            index: None,
+            worktree: Some(WorktreeChange::Modified),
+            not_file: false,
+        }
+    }
+
+    #[test]
+    fn only_a_regular_file_with_an_acceptable_name_is_openable() {
+        assert!(git_path_openable(&changed("src/lib.rs")));
+        // A link, or a path Git records as a type change, is not.
+        assert!(!git_path_openable(&ChangedPath {
+            not_file: true,
+            ..changed("src/config")
+        }));
+        assert!(!git_path_openable(&ChangedPath {
+            lossy: true,
+            ..changed("caf\u{fffd}.txt")
+        }));
+        assert!(!git_path_openable(&ChangedPath {
+            worktree: Some(WorktreeChange::Deleted),
+            ..changed("old.rs")
+        }));
+        assert!(!git_path_openable(&ChangedPath {
+            index: Some(IndexChange::Deleted),
+            worktree: None,
+            ..changed("gone.rs")
+        }));
+        assert!(!git_path_openable(&changed("target/")));
+        assert!(!git_path_openable(&changed("a/../b.rs")));
+        assert!(!git_path_openable(&changed("bad\u{202e}name.rs")));
     }
 }

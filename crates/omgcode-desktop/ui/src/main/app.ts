@@ -5,6 +5,7 @@ import { createPoller } from "../poll";
 import { createConnectionModel } from "./connection_state";
 import { createContextTab } from "./context_tab";
 import { createConversation } from "./conversation";
+import { createFileViewer } from "./file_viewer";
 import { createFilesTab } from "./files_tab";
 import { createGitTab } from "./git_tab";
 import { createShellLayout } from "./layout";
@@ -118,10 +119,12 @@ export function startMain(root: HTMLElement): MainApp {
   });
   // The right-hand panel's tabs (ADR-0072, ADR-0083, ADR-0085 to ADR-0087, ADR-0098, ADR-0144). One
   // entry adds one tab. The session views read only while their tab is visible.
-  const files = createFilesTab();
+  // One read-only file viewer for the Files and Git tabs' file menus (ADR-0155).
+  const fileViewer = createFileViewer();
+  const files = createFilesTab(fileViewer);
   const terminal = createTerminalTab();
   const sessionTabs = [
-    panelTab({ id: "git", label: "Git", icon: "gitStatus" }, createGitTab()),
+    panelTab({ id: "git", label: "Git", icon: "gitStatus" }, createGitTab(fileViewer)),
     panelTab({ id: "processes", label: "Processes", icon: "processes" }, createProcessesTab()),
     panelTab({ id: "web", label: "Web", icon: "web" }, createWebTab()),
     panelTab({ id: "context", label: "Context", icon: "context" }, createContextTab()),
@@ -206,6 +209,7 @@ export function startMain(root: HTMLElement): MainApp {
     footer.element,
     newSession.element,
     newReview.element,
+    fileViewer.element,
   );
 
   const approvalsPoller = createPoller(async () => {

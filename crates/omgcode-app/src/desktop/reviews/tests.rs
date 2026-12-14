@@ -46,6 +46,7 @@ use super::super::wire::{
     TreeSort, TreeView,
 };
 use super::super::workspace_entries::WorkspaceEntriesRequest;
+use super::super::workspace_file::{FileViewState, WorkspaceFileRequest};
 use super::super::{ClaudeCodeHost, DesktopConfig, DesktopError, DesktopService, Inner};
 use super::{DesktopTurns, StartFailure, remove_confirmation, spawn_operation, take_settings_flag};
 use crate::TokenSource;
@@ -861,6 +862,38 @@ fn an_open_review_lists_its_folder_and_a_closed_one_does_not() {
             .expect_err("closed");
         assert_eq!(error.code(), "review_closed");
     }
+}
+
+#[test]
+fn a_review_file_is_viewed_but_offered_to_no_application_and_a_missing_one_is_not_found() {
+    let fixture = Fixture::new();
+    let review = fixture.review("acme/widgets", "context");
+    let request = |name: &str| WorkspaceFileRequest {
+        session_id: review.session_id,
+        path: vec![name.to_owned()],
+    };
+    let view = fixture
+        .service
+        .workspace_file_view(request("review.json"))
+        .expect("view");
+    assert_eq!(view.state, FileViewState::Text);
+    let handlers = fixture
+        .service
+        .workspace_file_handlers(request("review.json"))
+        .expect("handlers");
+    assert!(handlers.handlers.is_empty());
+    assert!(handlers.note.is_some());
+    // The note is given only for a file the review folder holds.
+    let error = fixture
+        .service
+        .workspace_file_handlers(request("missing.txt"))
+        .expect_err("missing");
+    assert_eq!(error.code(), "not_found");
+    let error = fixture
+        .service
+        .workspace_file_handlers(request("scratch"))
+        .expect_err("a folder");
+    assert_eq!(error.code(), "invalid_request");
 }
 
 #[test]

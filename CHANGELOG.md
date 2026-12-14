@@ -76,6 +76,55 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.101.0: the Files and Git tabs of the desktop's right-hand panel
+  open a file. A right-click, the context-menu key, or Shift+F10 on a file
+  row shows **View** and **Open with**
+  ([ADR-0155](docs/adr/0155-view-a-workspace-file-and-open-it-with-an-installed-application.md)).
+  - **View** shows up to 1 MiB of the file's text, read once through the
+    broker, read-only and as one text node in a dialog. A binary or larger
+    file says so. Enter or a double-click on the row does the same.
+  - **Open with** lists the installed applications for the file, the default
+    first.
+    - On Linux they come from the XDG desktop entries, `mimeapps.list`, and
+      the shared-mime-info files, read in process with bounds. Each data
+      folder gets a fair share of the 8,192 directory entries read, and a
+      linked folder inside `applications` is not entered.
+    - On Windows they are the shell's recommended handlers for the
+      extension.
+  - Choosing one shows a native confirmation that names the application, its
+    program, and the file, and says it runs as the operator outside the
+    sandbox and opens the file by its path, which can be replaced after
+    OMGCode's last check. After the answer Rust looks both up again. It starts nothing
+    when the file no longer passes the workspace-file checks or resolves to
+    another path, or when the application's entry changed: its name, its
+    program, or on Linux its arguments or working folder. It does not detect
+    one ordinary file replaced by another at the same path, and the
+    application opens the file by path after the check. On Linux the program
+    starts with no shell, the file as one argument, or as a `file:` URI for
+    `%u` and `%U`.
+  - On Windows a shell that is busy or does not answer within 10 seconds is
+    reported as such: the list is never shown as empty, and a launch is never
+    reported as done before the shell answers. A list the shell fails to
+    give, or one walked without a single readable handler because some
+    could not be read or the walk reached its bound, is reported as
+    unreadable, not as no application.
+  - Three `main` commands were added: `workspace_file_view`,
+    `workspace_file_handlers`, and `workspace_file_open_with`. The shell now
+    has 105 commands, 46 of them in `main`. None takes a host path or a
+    program.
+  - A file entry from `workspace_entries` is now `openable`, and a Git
+    changed path carries `openable`. That is false for a lossy, deleted, or
+    unacceptable path, for an untracked folder, and for an entry Git or the
+    disk records as a link or other non-file, or as a type change.
+  - A review folder's file can be viewed but not opened elsewhere; a missing
+    one is still `not_found`.
+  - `omgcode-platform` uses the `windows` crate 0.62.2, already in the lock
+    file, on Windows.
+  - Rust tests on Linux launched a recording program from a fake desktop
+    entry and covered a declined dialog and a file swapped for a link during
+    the dialog. The desktop crate was not built locally, the Windows code was
+    not compiled or run, and no application was opened from the running
+    desktop.
 - Version 0.100.0: toolchain discovery proposes a Rust installed without
   rustup on Linux, such as Fedora's `rust` package (ADR-0154). Before, the Rust
   detector read only the rustup home, so a host whose Rust was in `/usr/bin`

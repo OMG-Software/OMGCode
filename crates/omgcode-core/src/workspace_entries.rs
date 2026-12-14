@@ -54,10 +54,11 @@ pub struct WorkspaceEntry {
     /// The native name is not valid Unicode, so `name` has replacement
     /// characters.
     pub lossy: bool,
-    /// A directory that can be listed next: its name, joined to the listed
-    /// path, passes [`validate_components`]. False for every other kind, for
-    /// a lossy name, and for a name the path rules refuse or that would be too
-    /// deep, such as a Unix directory whose name holds a backslash.
+    /// A directory that can be listed next, or a file that can be viewed or
+    /// opened in another application (ADR-0155): its name, joined to the
+    /// listed path, passes [`validate_components`]. False for `other` entries,
+    /// for a lossy name, and for a name the path rules refuse or that would be
+    /// too deep, such as a Unix name that holds a backslash.
     pub openable: bool,
 }
 
@@ -214,11 +215,29 @@ pub fn workspace_folder(
 /// when either folder's creation time no longer matches the record, and
 /// [`EntriesError::Native`] for a missing directory, a file, or a refused name.
 pub fn list_entries(entries: &EntriesScope) -> Result<WorkspaceListing, EntriesError> {
-    let EntriesScope {
-        scope,
-        target,
-        components,
-    } = entries;
+    let (workspace, _) = open_scope(entries)?;
+    let listing = workspace
+        .list(
+            &entries.target,
+            MAX_ENTRIES,
+            broker::MAX_DIRECTORY_NAME_UNITS,
+        )
+        .map_err(EntriesError::Native)?;
+    Ok(WorkspaceListing {
+        entries: shape(listing.entries, &entries.components),
+        truncated: listing.truncated,
+    })
+}
+
+/// Open the scope's workspace through the broker by its recorded identities,
+/// and check both folders' creation times against the record. Returns the
+/// workspace handle and the workspace folder's live path.
+///
+/// # Errors
+///
+/// As [`list_entries`], before any entry is touched.
+pub(crate) fn open_scope(entries: &EntriesScope) -> Result<(Workspace, PathBuf), EntriesError> {
+    let scope = &entries.scope;
     let root_path = scope
         .root
         .live_path()
@@ -246,13 +265,14 @@ pub fn list_entries(entries: &EntriesScope) -> Result<WorkspaceListing, EntriesE
     {
         return Err(EntriesError::Changed);
     }
-    let listing = workspace
-        .list(target, MAX_ENTRIES, broker::MAX_DIRECTORY_NAME_UNITS)
-        .map_err(EntriesError::Native)?;
-    Ok(WorkspaceListing {
-        entries: shape(listing.entries, components),
-        truncated: listing.truncated,
-    })
+    Ok((workspace, workspace_path))
+}
+
+impl EntriesScope {
+    /// The validated path below the workspace.
+    pub(crate) const fn target(&self) -> &RelativePath {
+        &self.target
+    }
 }
 
 /// Hide the store, name each entry, and sort directories first, then by name
@@ -284,7 +304,7 @@ fn shape(entries: Vec<broker::DirectoryEntry>, parent: &[String]) -> Vec<Workspa
 fn entry_of(name: OsString, kind: EntryClass, parent: &[String]) -> WorkspaceEntry {
     match name.into_string() {
         Ok(name) => {
-            let openable = kind == EntryClass::Directory && listable_below(parent, &name);
+            let openable = kind != EntryClass::Other && listable_below(parent, &name);
             WorkspaceEntry {
                 name,
                 kind,
@@ -301,9 +321,9 @@ fn entry_of(name: OsString, kind: EntryClass, parent: &[String]) -> WorkspaceEnt
     }
 }
 
-/// Whether `parent` followed by `name` is a path this module would list: the
-/// same check a request for it meets, so the tree never offers a folder that
-/// is then refused.
+/// Whether `parent` followed by `name` is a path this module would list or
+/// read: the same check a request for it meets, so the tree never offers a
+/// folder or file that is then refused.
 fn listable_below(parent: &[String], name: &str) -> bool {
     let mut path = Vec::with_capacity(parent.len() + 1);
     path.extend_from_slice(parent);
@@ -419,9 +439,9 @@ mod tests {
             ]
         );
         assert!(shaped.iter().all(|entry| !entry.lossy));
-        // Only the directories can be listed next.
+        // Directories can be listed next and files viewed; a link cannot.
         let openable: Vec<bool> = shaped.iter().map(|entry| entry.openable).collect();
-        assert_eq!(openable, [true, true, false, false, false]);
+        assert_eq!(openable, [true, true, true, false, true]);
     }
 
     #[test]
@@ -439,6 +459,18 @@ mod tests {
             .map(|entry| (entry.name.as_str(), entry.openable))
             .collect();
         assert_eq!(by_name, [("a\\b", false), ("ok", true)]);
+        let files = shape(
+            vec![
+                native("ok.txt", EntryKind::File),
+                native("a\\b.txt", EntryKind::File),
+            ],
+            &[],
+        );
+        let files: Vec<(&str, bool)> = files
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.openable))
+            .collect();
+        assert_eq!(files, [("a\\b.txt", false), ("ok.txt", true)]);
 
         // At the depth limit a child would be one component too deep.
         let full = vec!["d".to_owned(); MAX_DEPTH];

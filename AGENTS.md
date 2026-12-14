@@ -39,8 +39,14 @@ The other tabs read only while visible: a Files tree of names and kinds only
 ([ADR-0083](docs/adr/0083-show-a-names-only-workspace-file-tree-in-the-right-panel.md));
 a Git branch and changed-path list read in process with `gix`, which applies
 no repository configuration and runs no program or hook
-([ADR-0085](docs/adr/0085-read-git-status-with-gix-without-running-programs.md));
-the session's model command-tool calls, read-only
+([ADR-0085](docs/adr/0085-read-git-status-with-gix-without-running-programs.md)).
+A file row in either tab has a menu: **View** shows up to 1 MiB of its text,
+read through the broker, as inert text, and **Open with** lists the installed
+applications Rust finds (XDG desktop entries on Linux, the shell's recommended
+handlers on Windows) and starts one, unconfined, after a native confirmation
+that names it, with no shell. The Windows path has not run
+([ADR-0155](docs/adr/0155-view-a-workspace-file-and-open-it-with-an-installed-application.md)).
+The remaining tabs: the session's model command-tool calls, read-only
 ([ADR-0086](docs/adr/0086-show-the-sessions-subprocesses-in-the-main-window.md));
 the session's web fetches and every model action after its first fetched web
 content, read-only (ADR-0098);
@@ -373,7 +379,7 @@ itself grants nothing
 profile has not passed a confined acceptance run.
 Other credentials, apart from ChatGPT sign-in and sign-out, still change, and packages are fetched and programs run,
 apart from a Claude Code turn's `claude`, the sign-in a Claude Code Add
-starts, and a source control login, only through the trusted CLI, and the operator's own terminal in the desktop. The
+starts, and a source control login, only through the trusted CLI, and the operator's own terminal and **Open with** in the desktop. The
 desktop shell has no diff view, Windows installer, or recovery interface. Its terminal has run only
 through Rust tests against a real shell on Windows and Linux and in the browser mock, not in
 the running desktop application. CI publishes unsigned archives of the newest tested merge to

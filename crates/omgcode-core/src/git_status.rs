@@ -95,10 +95,17 @@ pub struct ChangedPath {
     /// `/` for an untracked folder. Lossy for non-Unicode names, so it is for
     /// display only and must never be used as a path.
     pub path: String,
+    /// The native path is not valid UTF-8, so `path` has replacement
+    /// characters and names no file.
+    pub lossy: bool,
     /// The `HEAD`-to-index state, if any.
     pub index: Option<IndexChange>,
     /// The index-to-worktree state, if any.
     pub worktree: Option<WorktreeChange>,
+    /// Git records the entry, or finds it on disk, as something other than a
+    /// regular file: a symbolic link, a submodule, a folder, or a type change.
+    /// Such a path is never offered for viewing or opening (ADR-0155).
+    pub not_file: bool,
 }
 
 /// The result of reading a workspace's status.
@@ -325,12 +332,12 @@ fn run(
         .into_iter(Vec::<gix::bstr::BString>::new())
         .map_err(|_| "the status cannot be computed")?;
 
-    let mut merged: BTreeMap<Vec<u8>, (Option<IndexChange>, Option<WorktreeChange>)> =
+    let mut merged: BTreeMap<Vec<u8>, (Option<IndexChange>, Option<WorktreeChange>, bool)> =
         BTreeMap::new();
     let mut truncated = false;
     for item in iterator {
         let item = item.map_err(|_| "the status cannot be computed")?;
-        let Some((path, index, worktree)) = classify(&item) else {
+        let Some((path, index, worktree, not_file)) = classify(&item) else {
             continue;
         };
         if !merged.contains_key(&path) && merged.len() >= MAX_CHANGED_PATHS {
@@ -340,28 +347,61 @@ fn run(
         let entry = merged.entry(path).or_default();
         entry.0 = index.or(entry.0);
         entry.1 = worktree.or(entry.1);
+        entry.2 |= not_file;
     }
     let paths = merged
         .into_iter()
-        .map(|(path, (index, worktree))| ChangedPath {
-            path: String::from_utf8_lossy(&path).into_owned(),
-            index,
-            worktree,
+        .map(|(path, (index, worktree, not_file))| {
+            let (path, lossy) = match String::from_utf8(path) {
+                Ok(path) => (path, false),
+                Err(error) => (String::from_utf8_lossy(error.as_bytes()).into_owned(), true),
+            };
+            ChangedPath {
+                path,
+                lossy,
+                index,
+                worktree,
+                not_file,
+            }
         })
         .collect();
     Ok((paths, truncated))
 }
 
-type Classified = (Vec<u8>, Option<IndexChange>, Option<WorktreeChange>);
+/// A path, its index and worktree states, and whether it is not a regular file.
+type Classified = (Vec<u8>, Option<IndexChange>, Option<WorktreeChange>, bool);
+
+/// The index records a regular file, executable or not.
+fn is_file_mode(mode: gix::index::entry::Mode) -> bool {
+    mode.to_tree_entry_mode().is_some_and(|mode| {
+        matches!(
+            mode.kind(),
+            gix::object::tree::EntryKind::Blob | gix::object::tree::EntryKind::BlobExecutable
+        )
+    })
+}
+
+/// The directory walk found a regular file.
+fn is_file_on_disk(entry: &gix::dir::Entry) -> bool {
+    entry.disk_kind == Some(gix::dir::entry::Kind::File)
+}
 
 fn classify(item: &gix::status::Item) -> Option<Classified> {
     use gix::status::Item;
     match item {
         Item::TreeIndex(change) => {
             use gix::diff::index::ChangeRef as Change;
-            let (path, state) = match change {
-                Change::Addition { location, .. } => (location, IndexChange::Added),
-                Change::Deletion { location, .. } => (location, IndexChange::Deleted),
+            let (path, state, mode) = match change {
+                Change::Addition {
+                    location,
+                    entry_mode,
+                    ..
+                } => (location, IndexChange::Added, *entry_mode),
+                Change::Deletion {
+                    location,
+                    entry_mode,
+                    ..
+                } => (location, IndexChange::Deleted, *entry_mode),
                 Change::Modification {
                     location,
                     previous_entry_mode,
@@ -378,15 +418,28 @@ fn classify(item: &gix::status::Item) -> Option<Classified> {
                     } else {
                         IndexChange::TypeChange
                     },
+                    *entry_mode,
                 ),
-                Change::Rewrite { location, .. } => (location, IndexChange::Renamed),
+                Change::Rewrite {
+                    location,
+                    entry_mode,
+                    ..
+                } => (location, IndexChange::Renamed, *entry_mode),
             };
-            Some((path.as_bytes().to_vec(), Some(state), None))
+            let not_file = state == IndexChange::TypeChange || !is_file_mode(mode);
+            Some((path.as_bytes().to_vec(), Some(state), None, not_file))
         }
         Item::IndexWorktree(item) => {
             use gix::status::index_worktree::iter::Summary;
             let mut path = item.rela_path().as_bytes().to_vec();
-            let state = match item.summary()? {
+            let summary = item.summary()?;
+            let not_file = summary == Summary::TypeChange
+                || match item {
+                    WorktreeItem::Modification { entry, .. } => !is_file_mode(entry.mode),
+                    WorktreeItem::DirectoryContents { entry, .. } => !is_file_on_disk(entry),
+                    WorktreeItem::Rewrite { dirwalk_entry, .. } => !is_file_on_disk(dirwalk_entry),
+                };
+            let state = match summary {
                 Summary::Removed => WorktreeChange::Deleted,
                 Summary::Added => {
                     if matches!(
@@ -407,7 +460,7 @@ fn classify(item: &gix::status::Item) -> Option<Classified> {
                 | Summary::Renamed
                 | Summary::Copied => WorktreeChange::Modified,
             };
-            Some((path, None, Some(state)))
+            Some((path, None, Some(state), not_file))
         }
     }
 }

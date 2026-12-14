@@ -9,6 +9,8 @@ import type {
   ComposerPreferences,
   ConnectionStatus,
   ContextBreakdown,
+  FileHandlers,
+  FileView,
   GitStatusView,
   ReasoningEffort,
   ReviewInfoView,
@@ -171,6 +173,22 @@ export const api = {
   /** One directory of the session's workspace; `path` is relative name components (ADR-0083). */
   workspaceEntries: (sessionId: string, path: string[]) =>
     invokeCommand<WorkspaceListing>("workspace_entries", { session_id: sessionId, path }),
+  /** The whole text of one workspace file, up to 1 MiB, read-only (ADR-0155). */
+  workspaceFileView: (sessionId: string, path: string[]) =>
+    invokeCommand<FileView>("workspace_file_view", { session_id: sessionId, path }),
+  /** The applications that can open one workspace file. Starts nothing (ADR-0155). */
+  workspaceFileHandlers: (sessionId: string, path: string[]) =>
+    invokeCommand<FileHandlers>("workspace_file_handlers", { session_id: sessionId, path }),
+  /**
+   * Opens one workspace file in a listed application. Rust looks the application up again and
+   * asks for a native confirmation that names it and the file before anything starts (ADR-0155).
+   */
+  workspaceFileOpenWith: (sessionId: string, path: string[], handlerId: string) =>
+    invokeCommand<null>("workspace_file_open_with", {
+      session_id: sessionId,
+      path,
+      handler_id: handlerId,
+    }),
   /** What the session's next turn would send, by part (ADR-0087). Sends nothing to a model. */
   sessionContextBreakdown: (sessionId: string) =>
     invokeCommand<ContextBreakdown>("session_context_breakdown", { session_id: sessionId }),
