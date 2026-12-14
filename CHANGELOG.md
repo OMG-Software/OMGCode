@@ -19,6 +19,12 @@ Changes are recorded here before a release version is assigned.
   filled the area at 27, 41, and 14 rows for window heights of 768, 1000, and
   560 px, and the Files tab kept its content's height. It was not observed in
   the running desktop application's WebView2 or WebKitGTK.
+- The desktop launch test for a profile with no settings store accepts the
+  tree-limits warning that 0.99.1 prints first where the process has no
+  delegated cgroup, as on a CI runner. It required the credential error to
+  start the output, so the Linux Rust job failed from 0.99.1 on. The error
+  must still end the output, and that warning is the only line allowed
+  before it.
 - Version 0.99.1 lets a Claude Code turn and a command tool call start from
   the Linux desktop. The desktop prepared its delegated cgroup v2 at the first
   run with tree limits, after Tauri had started the WebKit processes in the

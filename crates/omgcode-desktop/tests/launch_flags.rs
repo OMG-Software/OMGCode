@@ -73,8 +73,21 @@ fn a_profile_with_no_settings_store_exits_with_one_and_creates_nothing() {
     let output = run(&["--data-dir", data.as_str(), "--provider-profile", "lms"]);
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
+    // On Linux the desktop prepares its cgroup before it opens the service
+    // (ADR-0153) and reports, without stopping, that tree limits are
+    // unavailable where it has no delegated cgroup, as on a CI runner. That
+    // warning is the only line allowed before the credential error, which
+    // ends the output.
+    let lines: Vec<&str> = stderr.lines().collect();
+    let (last, before) = lines.split_last().expect("an error on stderr");
     assert!(
-        stderr.starts_with("omgcode-desktop: credential: no settings store exists"),
+        last.starts_with("omgcode-desktop: credential: no settings store exists"),
+        "{stderr}"
+    );
+    assert!(
+        before.iter().all(
+            |line| line.starts_with("omgcode-desktop: runs with tree limits are unavailable: ")
+        ),
         "{stderr}"
     );
     assert!(!root.exists(), "the launch check created the data root");
