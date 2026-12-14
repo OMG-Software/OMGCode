@@ -332,11 +332,7 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
             email: identity.email().to_owned(),
         }),
         scope: inner.settings_scope(),
-        setup_finished: setup::finished_or_decide(
-            &inner.data_root,
-            &inner.setup,
-            Some(store.revision()),
-        ),
+        setup_finished: setup::finished_or_decide(&inner.data_root, &inner.setup, store.revision()),
     };
     drop(store);
     overview

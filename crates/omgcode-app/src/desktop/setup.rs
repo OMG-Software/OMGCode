@@ -9,10 +9,15 @@
 //! The file is written once the answer is first needed, so the answer stays
 //! the same across launches until the guide is finished:
 //!
-//! - With no file, setup is finished when the settings store exists with a
-//!   revision above zero, meaning someone already configured this data root
-//!   through the CLI or an earlier build. Otherwise it is not. Either answer
-//!   is then recorded.
+//! - With no file, setup is finished when the settings store has a revision
+//!   above zero, meaning someone already configured this data root through
+//!   the CLI or an earlier build. Otherwise it is not. Either answer is then
+//!   recorded. The caller decides while it holds the settings store open, and
+//!   the store's exclusive lock orders the decision against every other
+//!   process that changes the store.
+//! - An answer that could not be written is kept in this process and written
+//!   again on each read, so a configuration change made meanwhile cannot turn
+//!   it into "finished".
 //! - A file that exists but cannot be used counts as finished and is left
 //!   alone: an uncertain answer never opens the guide on its own. **Setup
 //!   guide** in the window still opens it.
@@ -68,33 +73,37 @@ fn save(data_root: &Path, finished: bool) -> std::io::Result<()> {
 }
 
 /// Whether setup is finished, recording the answer the first time it is
-/// decided. `store_revision` is the settings store's revision, or `None` when
-/// no store exists.
+/// decided. `store_revision` is the revision of the settings store, which the
+/// caller must hold open for the whole call: its exclusive lock keeps another
+/// process from configuring the store, or deciding, between the read of the
+/// marker and its write.
 ///
-/// `lock` serializes this with [`DesktopService::settings_finish_setup`]. It
-/// is held for this file's input and output only, never while the settings
-/// store is opened, so it is always taken after the store's lock, never
-/// before it. A poisoned lock counts as finished, as an unusable file does.
+/// `unrecorded` holds an answer this process decided but could not write. It
+/// is used, and written again, until a write succeeds, so the first answer
+/// stands even if the store gains revisions meanwhile. Its mutex also
+/// serializes this with [`DesktopService::settings_finish_setup`]. It is held
+/// for this file's input and output only and never while the settings store
+/// is opened, so it is always taken after the store's lock, never before it.
+/// A poisoned mutex counts as finished, as an unusable file does.
 pub(super) fn finished_or_decide(
     data_root: &Path,
-    lock: &Mutex<()>,
-    store_revision: Option<u64>,
+    unrecorded: &Mutex<Option<bool>>,
+    store_revision: u64,
 ) -> bool {
-    let Ok(_guard) = lock.lock() else {
+    let Ok(mut unrecorded) = unrecorded.lock() else {
         return true;
     };
     match load(data_root) {
-        Ok(Some(finished)) => finished,
+        Ok(Some(finished)) => {
+            *unrecorded = None;
+            finished
+        }
         Ok(None) => {
-            let finished = store_revision.is_some_and(|revision| revision > 0);
-            if save(data_root, finished).is_err() {
-                // Intentionally not reported: this runs inside the overview
-                // read, which has no place for it. The answer is decided again
-                // on the next read, from a store that can only have gained
-                // revisions, so it can change only from "not finished" to
-                // "finished", and nothing else depends on the file existing.
-                // `settings_finish_setup` reports its own write failure.
-            }
+            let finished = unrecorded.unwrap_or(store_revision > 0);
+            // A failed write is kept here and retried on the next read. It is
+            // not reported, because the overview read that runs this has no
+            // place for it; `settings_finish_setup` reports its own failure.
+            *unrecorded = save(data_root, finished).err().map(|_| finished);
             finished
         }
         Err(_) => true,
@@ -105,19 +114,19 @@ impl DesktopService {
     /// Whether the first-run setup guide is finished, deciding and recording
     /// it the first time (ADR-0152). The desktop shell asks at launch, before
     /// any window loads, to decide whether to show the `settings` window. It
-    /// does not create the settings store.
+    /// creates an empty settings store when none exists, as the window's
+    /// first read would, so the decision is made under the store's lock.
     ///
     /// # Errors
     ///
-    /// `busy` or `control` when the settings store exists but cannot be
-    /// opened. The caller then leaves the guide closed.
+    /// `busy` or `control` when the settings store cannot be opened or
+    /// created. The caller then leaves the guide closed.
     pub fn setup_finished(&self) -> Result<bool, DesktopError> {
-        let revision = self.inner.open_control()?.map(|store| store.revision());
-        Ok(finished_or_decide(
-            &self.inner.data_root,
-            &self.inner.setup,
-            revision,
-        ))
+        let store = self.inner.open_or_create_control()?;
+        let finished =
+            finished_or_decide(&self.inner.data_root, &self.inner.setup, store.revision());
+        drop(store);
+        Ok(finished)
     }
 
     /// `settings` only. Record that the setup guide is finished, from its
@@ -127,17 +136,18 @@ impl DesktopService {
     ///
     /// # Errors
     ///
-    /// `preferences` when the file cannot be written, `internal` for a
-    /// poisoned lock, and the errors of
+    /// `setup` when the file cannot be written, `internal` for a poisoned
+    /// lock, and the errors of
     /// [`settings_overview`](Self::settings_overview).
     pub fn settings_finish_setup(&self) -> Result<SettingsOverview, DesktopError> {
         {
-            let _guard = self
+            let mut unrecorded = self
                 .inner
                 .setup
                 .lock()
                 .map_err(|_| DesktopError::poisoned())?;
             save(&self.inner.data_root, true).map_err(|_| DesktopError::setup())?;
+            *unrecorded = None;
         }
         self.settings_overview()
     }
@@ -154,36 +164,69 @@ mod tests {
     #[test]
     fn a_new_data_root_needs_setup_and_keeps_needing_it_once_configured() {
         let data = root();
-        let lock = Mutex::new(());
-        assert!(!finished_or_decide(data.path(), &lock, None));
+        let lock = Mutex::new(None);
+        assert!(!finished_or_decide(data.path(), &lock, 0));
         // The first answer is recorded, so configuring the store during the
         // guide does not end it.
-        assert!(!finished_or_decide(data.path(), &lock, Some(3)));
+        assert!(!finished_or_decide(data.path(), &lock, 3));
+        assert_eq!(load(data.path()).expect("readable"), Some(false));
+    }
+
+    /// The reviewer's case: the first marker write fails, the operator then
+    /// configures the store, and setup must still be unfinished.
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_that_could_not_be_written_holds_and_is_written_later() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let data = root();
+        let directory = data.path().join(DIRECTORY);
+        std::fs::create_dir_all(&directory).expect("directory");
+        // A directory without write access: the marker is absent, and a new
+        // one cannot be created in it.
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o500))
+            .expect("read-only directory");
+        let unrecorded = Mutex::new(None);
+        assert!(!finished_or_decide(data.path(), &unrecorded, 0));
+        let refused = load(data.path()).expect("readable").is_none()
+            && *unrecorded.lock().expect("unpoisoned") == Some(false);
+        // The store gains a revision while the marker still cannot be written.
+        let held = !finished_or_decide(data.path(), &unrecorded, 2);
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
+            .expect("writable directory");
+        // A process that may write anywhere (root) records the answer at once;
+        // the answer must hold either way.
+        assert!(held);
+        if refused {
+            // Once the write can succeed, the kept answer is what is written.
+            assert!(!finished_or_decide(data.path(), &unrecorded, 2));
+            assert_eq!(*unrecorded.lock().expect("unpoisoned"), None);
+        }
         assert_eq!(load(data.path()).expect("readable"), Some(false));
     }
 
     #[test]
     fn an_empty_store_needs_setup() {
         let data = root();
-        assert!(!finished_or_decide(data.path(), &Mutex::new(()), Some(0)));
+        assert!(!finished_or_decide(data.path(), &Mutex::new(None), 0));
     }
 
     #[test]
     fn a_configured_store_without_a_marker_is_finished_and_recorded() {
         let data = root();
-        let lock = Mutex::new(());
-        assert!(finished_or_decide(data.path(), &lock, Some(1)));
+        let lock = Mutex::new(None);
+        assert!(finished_or_decide(data.path(), &lock, 1));
         assert_eq!(load(data.path()).expect("readable"), Some(true));
-        assert!(finished_or_decide(data.path(), &lock, None));
+        assert!(finished_or_decide(data.path(), &lock, 0));
     }
 
     #[test]
     fn finishing_replaces_the_recorded_answer() {
         let data = root();
-        let lock = Mutex::new(());
-        assert!(!finished_or_decide(data.path(), &lock, None));
+        let lock = Mutex::new(None);
+        assert!(!finished_or_decide(data.path(), &lock, 0));
         save(data.path(), true).expect("saved");
-        assert!(finished_or_decide(data.path(), &lock, None));
+        assert!(finished_or_decide(data.path(), &lock, 0));
     }
 
     #[test]
@@ -197,7 +240,7 @@ mod tests {
             r#"{"version":1,"finished":false,"extra":1}"#,
         ] {
             std::fs::write(directory.join(FILE_NAME), contents).expect("written");
-            assert!(finished_or_decide(data.path(), &Mutex::new(()), None));
+            assert!(finished_or_decide(data.path(), &Mutex::new(None), 0));
             assert_eq!(
                 std::fs::read_to_string(directory.join(FILE_NAME)).expect("read"),
                 contents
@@ -215,13 +258,13 @@ mod tests {
             " ".repeat(5 * 1024)
         );
         std::fs::write(directory.join(FILE_NAME), padded).expect("written");
-        assert!(finished_or_decide(data.path(), &Mutex::new(()), None));
+        assert!(finished_or_decide(data.path(), &Mutex::new(None), 0));
     }
 
     #[test]
     fn a_poisoned_lock_counts_as_finished() {
         let data = root();
-        let lock = Mutex::new(());
+        let lock = Mutex::new(None);
         let poisoned = std::thread::scope(|scope| {
             scope
                 .spawn(|| {
@@ -231,7 +274,7 @@ mod tests {
                 .join()
         });
         assert!(poisoned.is_err());
-        assert!(finished_or_decide(data.path(), &lock, None));
+        assert!(finished_or_decide(data.path(), &lock, 0));
         assert_eq!(load(data.path()).expect("readable"), None);
     }
 }

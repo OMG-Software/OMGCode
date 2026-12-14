@@ -28,17 +28,20 @@ fn marker(data: &Path) -> std::path::PathBuf {
 }
 
 #[test]
-fn a_new_data_root_needs_setup_without_creating_the_settings_store() {
+fn a_new_data_root_needs_setup_and_the_answer_is_made_under_the_store_lock() {
     let fixture = Fixture::bare();
     let service = service(&fixture.data);
     assert!(!service.setup_finished().expect("answer"));
-    assert!(
+    // The launch check creates the empty store it decides under, as the
+    // window's first read would.
+    assert_eq!(
         ControlStore::open_existing(&fixture.data)
             .expect("open")
-            .is_none()
+            .expect("created")
+            .revision(),
+        0
     );
-    // The answer is recorded, and the overview, which creates the store,
-    // reports the same.
+    // The answer is recorded, and the overview reports the same.
     assert!(marker(&fixture.data).is_file());
     assert!(
         !service

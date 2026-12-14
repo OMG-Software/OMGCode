@@ -66,12 +66,18 @@ older build refuses when it sees an action it does not know.
    already configured this data root through the CLI or an earlier build.
    Either answer is written at once, so choosing a root during the guide does
    not end the guide on the next launch, and an existing installation never
-   sees it. A marker that exists but cannot be used counts as finished and is
-   left alone. A poisoned lock also counts as finished. An uncertain answer
-   never opens the guide on its own.
+   sees it. The answer is decided while the settings store is held open, so
+   its exclusive lock orders the decision against any other process that
+   configures the store or decides. An answer that cannot be written is kept
+   in the process and written again on each read, so a root chosen meanwhile
+   cannot turn it into "finished". A marker that exists but cannot be used
+   counts as finished and is left alone. A poisoned lock also counts as
+   finished. An uncertain answer never opens the guide on its own.
 5. **Rust decides at launch.** Before any window loads, the shell asks the
    service whether setup is finished. It asks before the window loads because
-   the `settings` window's first read creates the store. When setup is not
+   the `settings` window's first read creates the store. The launch check
+   opens the store, creating it empty when it is absent, and decides under its
+   lock. When setup is not
    finished, the shell shows the `settings` window in front of `main`. The
    window opens on the guide when its first overview says setup is not
    finished. Later reads never reopen the guide, so a refresh or focus change
