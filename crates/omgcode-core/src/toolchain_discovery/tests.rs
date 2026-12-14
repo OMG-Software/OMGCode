@@ -1070,6 +1070,133 @@ fn a_gh_that_is_not_a_file_is_not_proposed() {
 }
 
 /// A host with every family installed, for the invariants below.
+/// Fedora's `rust` package: `rustc` and `cargo` in `/usr/bin` and the
+/// standard library in `/usr/lib/rustlib`, with no rustup home. `/usr` is
+/// already in the system part, so the profile adds nothing to it.
+#[cfg(unix)]
+#[test]
+fn a_distribution_rust_in_usr_needs_only_the_system_roots() {
+    let tree = Tree::new();
+    let host = tree.linux();
+    tree.file("usr/bin/rustc");
+    tree.file("usr/bin/cargo");
+    tree.dir("usr/lib/rustlib/x86_64-unknown-linux-gnu/lib");
+    tree.dir("usr/lib64");
+    std::os::unix::fs::symlink(tree.path("usr/lib64"), tree.path("lib64")).expect("link");
+    let proposals = discover(&host);
+    assert_eq!(of_family(&proposals, ToolchainFamily::Rust), ["rust"]);
+    let rust = named(&proposals, "rust");
+    assert_eq!(rust.version(), None);
+    assert_eq!(rust.read_only_roots(), [tree.path("usr")]);
+    assert_eq!(rust.path_entries(), [tree.path("usr/bin")]);
+    assert!(variable_names(rust).is_empty());
+    assert_eq!(
+        rust.notes(),
+        [
+            ProposalNote::OfflineDependencies,
+            ProposalNote::NotQualified
+        ]
+    );
+}
+
+/// A `rustc` with no `lib/rustlib` beside its `bin` is not an installation:
+/// rustup's proxies in `~/.cargo/bin` are regular files of that shape.
+#[cfg(unix)]
+#[test]
+fn a_rustc_without_its_standard_library_is_not_proposed() {
+    let tree = Tree::new();
+    tree.file("usr/bin/rustc");
+    tree.file("home/operator/.cargo/bin/rustc");
+    tree.file("home/operator/.cargo/bin/rustup");
+    let host = tree
+        .linux()
+        .with_search_path(vec![tree.path("home/operator/.cargo/bin")]);
+    assert!(of_family(&discover(&host), ToolchainFamily::Rust).is_empty());
+}
+
+/// Arch's `rustup` package links `/usr/bin/rustc` to `rustup`. The link
+/// leads to a file of another name, so even with a `lib/rustlib` present it
+/// is not proposed.
+#[cfg(unix)]
+#[test]
+fn a_rustc_that_links_to_rustup_is_not_proposed() {
+    let tree = Tree::new();
+    let host = tree.linux();
+    tree.file("usr/bin/rustup");
+    std::os::unix::fs::symlink(tree.path("usr/bin/rustup"), tree.path("usr/bin/rustc"))
+        .expect("link");
+    tree.dir("usr/lib/rustlib");
+    let proposals = discover(&host.with_search_path(vec![tree.path("usr/bin")]));
+    assert!(of_family(&proposals, ToolchainFamily::Rust).is_empty());
+}
+
+/// A rustup toolchain's own `bin` on `PATH` is left to the rustup detector,
+/// so it is proposed once, as a qualified rustup toolchain.
+#[cfg(unix)]
+#[test]
+fn a_rustup_toolchain_on_path_is_proposed_once_by_rustup() {
+    let tree = Tree::new();
+    let toolchain = "home/operator/.rustup/toolchains/stable-x86_64-unknown-linux-gnu";
+    tree.file(&format!("{toolchain}/bin/rustc"));
+    tree.dir(&format!("{toolchain}/lib/rustlib"));
+    let host = tree
+        .linux()
+        .with_search_path(vec![tree.path(&format!("{toolchain}/bin"))]);
+    let proposals = discover(&host);
+    assert_eq!(of_family(&proposals, ToolchainFamily::Rust), ["rust"]);
+    let rust = named(&proposals, "rust");
+    assert_eq!(rust.version(), Some("stable-x86_64-unknown-linux-gnu"));
+    assert!(!rust.notes().contains(&ProposalNote::NotQualified));
+}
+
+/// The standalone installer's `/usr/local`, and a `PATH` link to an
+/// installation elsewhere, which is rooted at the link's target, follow the
+/// rustup default and are named by their installation folder.
+#[cfg(unix)]
+#[test]
+fn installed_rust_beside_rustup_follows_its_default_and_roots_its_prefix() {
+    let tree = Tree::new();
+    let rustup = "home/operator/.rustup";
+    tree.text(
+        &format!("{rustup}/settings.toml"),
+        "default_toolchain = \"stable-x86_64-unknown-linux-gnu\"\n",
+    );
+    tree.file(&format!(
+        "{rustup}/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc"
+    ));
+    tree.file("usr/local/bin/rustc");
+    tree.dir("usr/local/lib/rustlib");
+    tree.file("opt/toolchains/bin/rustc");
+    tree.dir("opt/toolchains/lib/rustlib");
+    tree.dir("home/operator/bin");
+    std::os::unix::fs::symlink(
+        tree.path("opt/toolchains/bin/rustc"),
+        tree.path("home/operator/bin/rustc"),
+    )
+    .expect("link");
+    let host = tree
+        .linux()
+        .with_search_path(vec![tree.path("home/operator/bin")]);
+    let proposals = discover(&host);
+    assert_eq!(
+        of_family(&proposals, ToolchainFamily::Rust),
+        ["rust", "rust-local", "rust-toolchains"]
+    );
+    let local = named(&proposals, "rust-local");
+    assert_eq!(local.read_only_roots(), [tree.path("usr")]);
+    assert_eq!(
+        local.path_entries(),
+        [tree.path("usr/local/bin"), tree.path("usr/bin")]
+    );
+    assert!(local.notes().contains(&ProposalNote::NotQualified));
+    let linked = named(&proposals, "rust-toolchains");
+    assert_eq!(
+        linked.read_only_roots(),
+        [tree.path("opt/toolchains"), tree.path("usr")]
+    );
+    assert_eq!(linked.path_entries()[0], tree.path("opt/toolchains/bin"));
+}
+
 fn everything() -> (Tree, Vec<ToolchainProposal>) {
     let tree = Tree::new();
     let host = tree.windows();
