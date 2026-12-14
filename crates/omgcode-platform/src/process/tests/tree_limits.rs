@@ -230,6 +230,91 @@ fn a_nested_job_limit_is_not_the_runs_limit() {
     );
 }
 
+/// A helper process outside the runner, like a desktop's WebKit processes,
+/// started from the sleeping fixture. Dropping it kills and reaps it.
+#[cfg(target_os = "linux")]
+struct Helper(std::process::Child);
+
+#[cfg(target_os = "linux")]
+impl Helper {
+    fn start() -> Self {
+        let fixture = spec("sleep");
+        let child = Command::new(&fixture.program)
+            .args(&fixture.arguments)
+            .envs(fixture.environment)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("start the helper");
+        Self(child)
+    }
+
+    fn cgroup(&self) -> String {
+        std::fs::read_to_string(format!("/proc/{}/cgroup", self.0.id()))
+            .expect("read the helper's cgroup")
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Helper {
+    fn drop(&mut self) {
+        // The helper may already be gone; the wait reaps it either way.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A process started before preparation stays in the delegated cgroup, and
+/// cgroup v2 then refuses to enable controllers for its children. This is
+/// why the desktop prepares before it starts any child (ADR-0153).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_helper_started_before_preparation_blocks_tree_limits() {
+    in_limit_scope(
+        "process::tests::tree_limits::a_helper_started_before_preparation_blocks_tree_limits",
+        || {
+            let helper = Helper::start();
+            let result = check_tree_limits();
+            assert!(
+                matches!(
+                    &result,
+                    Err(ProcessError::Confinement(error))
+                        if error.kind() == std::io::ErrorKind::ResourceBusy
+                ),
+                "{result:?}"
+            );
+            assert!(!helper.cgroup().trim_end().ends_with("/omgcode-supervisor"));
+            // Once the helper is gone, a later run prepares again and succeeds.
+            drop(helper);
+            check_tree_limits().expect("tree limits are available once the helper ended");
+        },
+    );
+}
+
+/// A process started after preparation joins the supervisor leaf, so limited
+/// runs keep working while it runs (ADR-0153).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_helper_started_after_preparation_leaves_tree_limits_available() {
+    in_limit_scope(
+        "process::tests::tree_limits::a_helper_started_after_preparation_leaves_tree_limits_available",
+        || {
+            check_tree_limits().expect("tree limits are available");
+            let helper = Helper::start();
+            assert!(
+                helper.cgroup().trim_end().ends_with("/omgcode-supervisor"),
+                "{}",
+                helper.cgroup()
+            );
+            let outcome =
+                run(&spec("echo"), &limited(roomy()), &CancelSignal::new()).expect("run fixture");
+            assert_eq!(outcome.termination, Termination::Exited { code: 7 });
+            assert!(outcome.usage.is_some());
+            drop(helper);
+        },
+    );
+}
+
 #[test]
 fn out_of_range_tree_limits_start_nothing() {
     let cases = [

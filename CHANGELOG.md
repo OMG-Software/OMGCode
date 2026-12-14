@@ -6,6 +6,23 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.99.1 lets a Claude Code turn and a command tool call start from
+  the Linux desktop. The desktop prepared its delegated cgroup v2 at the first
+  run with tree limits, after Tauri had started the WebKit processes in the
+  same cgroup. The kernel then refused to enable the `memory` and `pids`
+  controllers, so every such run failed before its program started, and a
+  Claude Code turn was journaled only as `model_error`
+  ([ADR-0153](docs/adr/0153-prepare-the-linux-desktops-cgroup-before-it-starts-any-child.md)).
+  - `omgcode-desktop` now prepares the cgroup before it starts any child
+    process, so its helpers start in the `omgcode-supervisor` leaf. A failure
+    is printed to stderr and the application still starts.
+  - The Linux desktop entry starts the application in a delegated scope with
+    `systemd-run --user --scope --quiet -p Delegate=yes`, so it needs
+    `systemd-run` and a user service manager.
+  - Two platform tests show that a process started before preparation blocks
+    it and one started after does not. The desktop was not built or started
+    on Linux for this change, and no Linux desktop turn of the real `claude`
+    has run.
 - Version 0.98.1 releases a store's file lock when the store closes, even
   while a child process that another thread just started shares the file.
   On Unix an `flock` belongs to the open file description, and a child

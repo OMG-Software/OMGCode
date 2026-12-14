@@ -332,8 +332,13 @@ data root, which holds real sessions and workspace registrations.
 Chat tools follow the workspace settings, as in the CLI. A command tool turn
 runs a process through the trusted runner, which on Linux requires the process
 to run inside a delegated cgroup v2 and refuses otherwise
-([execution](execution.md)). That behaviour is inherited. The shell on Linux
-has not been run, so how it behaves in a delegated cgroup is unverified.
+([execution](execution.md)). That behaviour is inherited. On Linux the shell
+prepares its cgroup before Tauri starts any WebKit process, and its desktop
+entry starts it in a delegated scope; a failure is printed to stderr and the
+shell still starts
+([ADR-0153](adr/0153-prepare-the-linux-desktops-cgroup-before-it-starts-any-child.md)).
+The shell on Linux has not been run in a delegated scope, so how it behaves
+there is unverified.
 
 ## Windows and commands
 
@@ -3417,3 +3422,8 @@ ACLs the private store refuses, see the notes in
   temporary folders, the native file dialog and the real shell's windows were not driven by
   automation, and a Linux desktop turn, which needs a delegated cgroup v2,
   is not verified.
+- ADR-0153: two platform tests in a delegated scope show that a process
+  started before the cgroup is prepared blocks it and one started after does
+  not. The desktop crate was not built or started on the Linux host where the
+  fault was observed, and the packaged desktop entry was checked only with
+  `desktop-file-validate`.
