@@ -327,6 +327,40 @@ fn registering_needs_a_root_first_and_shows_no_dialog_without_one() {
     assert!(prompt.asked().is_empty());
 }
 
+/// Registering a folder that is already a workspace names that workspace, so
+/// the window can select it although no workspace was added (ADR-0152).
+#[test]
+fn registering_a_folder_again_names_its_existing_workspace() {
+    let fixture = Fixture::new();
+    let project = fixture.development.join("project");
+    fs::create_dir_all(&project).expect("project");
+    let first = service(&fixture.data)
+        .settings_register_workspace(
+            revision(1),
+            &ScriptedPrompt::new().folder(Some(&project)).answer(true),
+        )
+        .expect("registered");
+    let existing = first.workspaces[0].workspace_id;
+
+    let again = service(&fixture.data)
+        .settings_register_workspace(
+            revision(first.revision),
+            &ScriptedPrompt::new().folder(Some(&project)).answer(true),
+        )
+        .expect("registered again");
+
+    assert_eq!(again.workspaces.len(), 1);
+    assert_eq!(again.registered_workspace_id, Some(existing));
+    // Only the registration's own reply names it.
+    assert_eq!(
+        service(&fixture.data)
+            .settings_overview()
+            .expect("overview")
+            .registered_workspace_id,
+        None
+    );
+}
+
 #[test]
 fn registering_starts_at_the_root_and_uses_the_default_preferences() {
     let fixture = Fixture::new();
@@ -344,6 +378,10 @@ fn registering_starts_at_the_root_and_uses_the_default_preferences() {
     assert_eq!(overview.workspaces.len(), 1);
     let workspace = &overview.workspaces[0];
     assert!(workspace.folder_display.ends_with("project"));
+    assert_eq!(
+        overview.registered_workspace_id,
+        Some(workspace.workspace_id)
+    );
     let defaults = PermissionSet::new_workspace();
     assert_eq!(workspace.model_tools, defaults.model_tools);
     assert_eq!(

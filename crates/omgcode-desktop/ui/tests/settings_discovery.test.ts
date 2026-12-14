@@ -80,6 +80,7 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
     review_hosts: [],
     git_identity: null,
     scope: null,
+    setup_finished: true,
     ...overrides,
   };
 }

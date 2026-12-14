@@ -120,6 +120,7 @@ mod settings_review_hosts;
 mod settings_skills;
 mod settings_source_control;
 mod settings_web_hosts;
+mod setup;
 mod state;
 mod terminal;
 mod turns;
@@ -396,6 +397,11 @@ struct Inner {
     /// and the workspace instruction files, which the `main` and `settings`
     /// windows both write (ADR-0080). Held for file input and output only.
     preferences: Mutex<()>,
+    /// Serializes reads and writes of the setup guide's marker file
+    /// (ADR-0152), and holds a first answer that could not be written yet.
+    /// Held for that file's input and output only, never while the settings
+    /// store is opened.
+    setup: Mutex<Option<bool>>,
     /// The cancel token of the running ChatGPT sign-in, if any (ADR-0093).
     chatgpt_sign_in: Mutex<Option<omgcode_core::turn::CancelToken>>,
     /// The address of the running ChatGPT sign-in, held from the moment its
@@ -483,6 +489,7 @@ impl DesktopService {
                 session_choices: Mutex::new(()),
                 session_setup: Mutex::new(None),
                 preferences: Mutex::new(()),
+                setup: Mutex::new(None),
                 chatgpt_sign_in: Mutex::new(None),
                 chatgpt_sign_in_address: Mutex::new(None),
                 open_browser: crate::open_system_browser,

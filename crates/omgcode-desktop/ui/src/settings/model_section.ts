@@ -569,10 +569,10 @@ function addConnection(ctx: SectionContext): HTMLElement {
  * form that adds one. The chat budgets have their own page.
  */
 export function renderConnections(ctx: SectionContext): HTMLElement[] {
-  return [
-    pageHead("Chat", "Connections", MODEL_HELP),
-    activeConnection(ctx),
-    connectionList(ctx),
-    addConnection(ctx),
-  ];
+  return [pageHead("Chat", "Connections", MODEL_HELP), ...connectionCards(ctx)];
+}
+
+/** The Connections page's cards without its header, which the setup guide also shows. */
+export function connectionCards(ctx: SectionContext): HTMLElement[] {
+  return [activeConnection(ctx), connectionList(ctx), addConnection(ctx)];
 }

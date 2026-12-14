@@ -40,6 +40,23 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.99.0: the desktop shell guides a first run through setup
+  (ADR-0152). On a data root with no configuration, the `settings` window
+  opens in front of the main window on a five-step guide: the workspace
+  (development) root, toolchain profiles generated from installed toolchains,
+  source control accounts and the Git commit identity, model connections, and
+  a first workspace with its permissions. A last screen sums up what was
+  recorded and offers **Finish setup**.
+  - Each step shows the cards of the matching settings page, so every control
+    sends the same command and gets the same native dialogs and confirmations.
+    Every step can be skipped, and **Skip setup** ends the guide from any step.
+  - The new `settings_finish_setup` command records the finish in
+    `desktop-v1/setup.json`. It grants nothing, so it takes no revision and
+    opens no dialog. The overview reports `setup_finished`.
+  - An installation whose settings store already has a configuration revision
+    is treated as set up and never sees the guide. **Setup guide** in the
+    settings navigation runs it again.
+
 - The Testing build workflow publishes unsigned Linux packages in the rolling
   `latest` prerelease (ADR-0151): `.rpm` for Fedora 44 and 45 and openSUSE
   Leap 16.0, `.deb` for Ubuntu 24.04 and 26.04 and Debian 13, and

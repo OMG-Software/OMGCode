@@ -161,6 +161,7 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
     review_hosts: [],
     git_identity: null,
     scope: null,
+    setup_finished: true,
     ...overrides,
   };
 }
@@ -647,6 +648,7 @@ describe("settings window", () => {
     await settle();
     expect(body().disabled).toBe(true);
     expect(buttonByText(root, "Refresh").disabled).toBe(true);
+    expect(buttonByText(root, "Setup guide").disabled).toBe(true);
 
     // Every control is disabled, the navigation included.
     const items = Array.from(root.querySelectorAll<HTMLButtonElement>(".nav-item"));

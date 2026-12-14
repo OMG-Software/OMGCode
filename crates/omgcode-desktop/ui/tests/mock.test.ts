@@ -1206,6 +1206,30 @@ describe("mock backend", () => {
       expect(defaults.settings.endpoint).toBe(removed.connection.endpoint);
     });
 
+    it("names the workspace it registered, reusing one whose folder is chosen again", async () => {
+      const { invoke } = createMockBackend();
+      const register = async (revision: number): Promise<SettingsOverview> =>
+        (await invoke("settings_register_workspace", { revision })) as SettingsOverview;
+      const { revision } = (await invoke("settings_overview", {})) as SettingsOverview;
+      const first = await register(revision);
+      const firstAdded = first.workspaces.at(-1);
+      expect(first.registered_workspace_id).toBe(firstAdded?.workspace_id);
+      const second = await register(first.revision);
+      const secondAdded = second.workspaces.at(-1);
+      expect(second.registered_workspace_id).toBe(secondAdded?.workspace_id);
+      // Removing the first makes the simulated dialog pick the second's folder again.
+      const removed = (await invoke("settings_unregister_workspace", {
+        revision: second.revision,
+        workspace_id: firstAdded?.workspace_id,
+      })) as SettingsOverview;
+      const again = await register(removed.revision);
+      expect(again.workspaces).toHaveLength(removed.workspaces.length);
+      expect(again.registered_workspace_id).toBe(secondAdded?.workspace_id);
+      // Only the registration's reply names it.
+      const read = (await invoke("settings_overview", {})) as SettingsOverview;
+      expect(read.registered_workspace_id).toBeUndefined();
+    });
+
     it("lists a registered workspace for a new session", async () => {
       const { invoke } = createMockBackend();
       const { revision } = (await invoke("settings_overview", {})) as SettingsOverview;

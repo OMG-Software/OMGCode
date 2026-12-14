@@ -2170,6 +2170,14 @@ pub struct SettingsOverview {
     /// The workspace the window is scoped to, or `null` for the full view. It
     /// is display state only: it grants and removes nothing.
     pub scope: Option<SettingsScope>,
+    /// Whether the first-run setup guide was finished or skipped (ADR-0152).
+    /// While it is not, the window opens on the guide. It grants nothing.
+    pub setup_finished: bool,
+    /// The workspace a registration recorded, new or the existing one for the
+    /// same folder, and absent from every other overview. The window selects
+    /// it (ADR-0152). It grants nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registered_workspace_id: Option<Uuid>,
 }
 
 /// The `settings` window's scope: one registered workspace chosen by the `main`

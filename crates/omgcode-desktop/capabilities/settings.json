@@ -27,6 +27,7 @@
     "allow-settings-clear-scope",
     "allow-settings-deselect-source-control-account",
     "allow-settings-discover-toolchains",
+    "allow-settings-finish-setup",
     "allow-settings-github-sign-in-code",
     "allow-settings-grant-claude-code",
     "allow-settings-grant-container-folder",

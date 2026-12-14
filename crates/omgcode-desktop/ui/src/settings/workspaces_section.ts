@@ -378,7 +378,7 @@ function permissionsCard(workspace: WorkspaceSettingsView, ctx: SectionContext):
  * One workspace's page (ADR-0136). `removable` adds the removal card, which only the full window
  * offers; a scoped window shows the same page without it.
  */
-function workspaceBlock(
+export function workspaceBlock(
   workspace: WorkspaceSettingsView,
   ctx: SectionContext,
   removable: boolean,
@@ -408,8 +408,8 @@ function workspaceBlock(
   );
 }
 
-/** The development root and the button that changes it. */
-function developmentRoot(overview: SettingsOverview, { submit, actions }: SectionContext) {
+/** The development root and the button that changes it. The setup guide's first step shows it. */
+export function developmentRoot(overview: SettingsOverview, { submit, actions }: SectionContext) {
   const rootSet = overview.development_root !== null;
   return el(
     "section",

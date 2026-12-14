@@ -157,12 +157,25 @@ fn check_connection(connection: &LocalConnection) -> Result<(), String> {
 }
 
 fn run_app(service: Arc<DesktopService>) -> ExitCode {
+    // Decided before any window loads, because the settings window's first
+    // read creates the settings store (ADR-0152). A store that cannot be read
+    // leaves the guide closed; the settings window reports the failure.
+    let open_setup = match service.setup_finished() {
+        Ok(finished) => !finished,
+        Err(_) => {
+            eprintln!("omgcode-desktop: could not tell whether setup is finished");
+            false
+        }
+    };
     let observed = Arc::clone(&service);
     let built = tauri::Builder::default()
         .manage(service)
         .manage(ShutdownGate::default())
         .setup(move |app| {
             windows::create_windows(app)?;
+            if open_setup {
+                windows::present_setup(app);
+            }
             // A turn that starts waiting for an approval shows the approvals
             // window (ADR-0105). The service keeps this observer and the handle
             // reaches the service through managed state; that cycle ends when
@@ -249,6 +262,7 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::terminal::terminal_close,
             commands::settings::settings_set_git_identity,
             commands::settings::settings_clear_git_identity,
+            commands::settings::settings_finish_setup,
             commands::settings::settings_grant_git_worker_folder,
             commands::settings::settings_revoke_container_grant,
             commands::settings::settings_add_web_fetch_host,

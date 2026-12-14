@@ -1108,6 +1108,16 @@ export interface SettingsOverview {
   git_identity: GitIdentityView | null;
   /** The workspace the window is scoped to (ADR-0071), or `null` for the full view. Display only. */
   scope: { workspace_id: string } | null;
+  /**
+   * Whether the first-run setup guide was finished or skipped (ADR-0152). While it is not, the
+   * settings window opens on the guide. It grants nothing.
+   */
+  setup_finished: boolean;
+  /**
+   * The workspace a registration recorded, new or the existing one for the same folder (ADR-0152).
+   * Present only in the reply to a workspace registration. It grants nothing.
+   */
+  registered_workspace_id?: string;
 }
 
 /** What one entry of a workspace directory is. `other` covers links and special entries. */

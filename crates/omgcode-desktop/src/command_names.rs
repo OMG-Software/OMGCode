@@ -105,4 +105,5 @@ pub const COMMAND_NAMES: &[&str] = &[
     "review_cancel",
     "review_info",
     "review_remove",
+    "settings_finish_setup",
 ];

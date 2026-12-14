@@ -291,6 +291,12 @@ No nested file or other name is read, and no real model was observed with it.
 A third, isolated desktop `settings` window shows the trusted configuration;
 the `main` window saves chat preferences and selects enabled
 skills for one turn ([ADR-0059](docs/adr/0059-configure-trusted-settings-in-an-isolated-desktop-settings-window.md)).
+On a data root with no configuration it opens in front of `main` on a setup
+guide: the workspace root, toolchain discovery, source control accounts, model
+connections, and a first workspace, each through its page's own controls and
+native dialogs, every step skippable. Finishing or skipping writes a marker
+that grants nothing, and the guide can be run again from its navigation
+(ADR-0152).
 The `settings` window changes the development root, workspace registrations,
 workspace preferences, and package cache roots, and lists workspaces under
 **Workspaces** in its navigation. It can unregister a workspace, which keeps

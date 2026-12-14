@@ -1322,17 +1322,27 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         return changeSettings(args, () => {
           settings.development_root = "/home/dev";
         });
-      case "settings_register_workspace":
-        return changeSettings(args, () => {
+      case "settings_register_workspace": {
+        // Like Rust, the reply names the workspace it registered (ADR-0152).
+        let registeredId = "";
+        const reply = changeSettings(args, () => {
           if (settings.development_root === null) {
             fail(
               "no_development_root",
               "Choose a development root before registering a workspace.",
             );
           }
-          settings.workspaces.push({
+          // The simulated folder dialog picks this folder. After an unregister it can already be a
+          // workspace's folder; like core, that workspace is reused and nothing is added.
+          const folder = `/home/dev/project-${settings.workspaces.length + 1}`;
+          const existing = settings.workspaces.find((w) => w.folder_display === folder);
+          if (existing !== undefined) {
+            registeredId = existing.workspace_id;
+            return;
+          }
+          const added: WorkspaceSettingsView = {
             workspace_id: `99999999-9999-4999-8999-${String(settings.workspaces.length).padStart(12, "0")}`,
-            folder_display: `/home/dev/project-${settings.workspaces.length + 1}`,
+            folder_display: folder,
             model_tools: true,
             read: "allow",
             write: "allow",
@@ -1359,22 +1369,23 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             package_cache_root: null,
             instructions: "",
             instructions_max_bytes: 0,
-          });
+          };
+          settings.workspaces.push(added);
+          registeredId = added.workspace_id;
           // Like core on Windows (ADR-0107): registering grants the workspace's container read
           // and write on its own folder.
           if (settings.container_grants_supported) {
-            const registered = settings.workspaces[settings.workspaces.length - 1];
-            if (registered !== undefined) {
-              settings.container_grants.push({
-                grant_id: mockGrantId(),
-                workspace_id: registered.workspace_id,
-                directory: registered.folder_display,
-                access: "read_write",
-                state: "active",
-              });
-            }
+            settings.container_grants.push({
+              grant_id: mockGrantId(),
+              workspace_id: added.workspace_id,
+              directory: added.folder_display,
+              access: "read_write",
+              state: "active",
+            });
           }
         });
+        return { ...reply, registered_workspace_id: registeredId };
+      }
       // Like core (ADR-0134): the identity is validated and grants nothing, so no confirmation.
       case "settings_set_git_identity":
         return changeSettings(args, () => {
@@ -1392,6 +1403,10 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           }
           settings.git_identity = { name, email };
         });
+      // Rust records the marker, which changes no settings revision.
+      case "settings_finish_setup":
+        settings.setup_finished = true;
+        return overviewView();
       case "settings_clear_git_identity":
         return changeSettings(args, () => {
           if (settings.git_identity === null) {
@@ -2995,6 +3010,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       chat: chatView(),
       git_identity: null,
       scope: null,
+      // The mock starts set up, so the pages show first; **Setup guide** opens the guide.
+      setup_finished: true,
     };
   }
 

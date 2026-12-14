@@ -136,6 +136,20 @@ pub fn create_windows(app: &App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Show the `settings` window in front of `main` at launch, because the
+/// first-run setup guide is not finished (ADR-0152). The window opens on the
+/// guide by itself once its first read says so. The launch was the operator's
+/// own action, so focusing needs no workaround. A failure is reported on
+/// standard error and the launch continues: **Settings** still opens it.
+pub fn present_setup(app: &App) {
+    let shown = app
+        .get_webview_window(WindowLabel::Settings.as_str())
+        .map(|window| bring_to_front(&window));
+    if !matches!(shown, Some(Ok(()))) {
+        eprintln!("omgcode-desktop: could not show the setup guide");
+    }
+}
+
 /// Unminimize, show, and focus `window`.
 ///
 /// Used when the operator asks for a window from `main`, a request that

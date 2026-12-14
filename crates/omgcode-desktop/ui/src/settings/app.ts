@@ -26,6 +26,7 @@ import {
 import { newConnectionDraft, renderConnections } from "./model_section";
 import { createNav } from "./nav";
 import { renderReviewSkills } from "./review_section";
+import { renderSetup, type SetupHandlers, type SetupStep } from "./setup_guide";
 import { renderSourceControl } from "./source_control_section";
 import { createStorageBanner } from "./storage_banner";
 import { renderGrants, renderSkills, renderToolchains } from "./system_section";
@@ -227,6 +228,7 @@ const ACTIONS: Omit<
 export function startSettings(root: HTMLElement): SettingsApp {
   const view: ViewState = {
     section: "workspaces",
+    setupStep: null,
     workspaceId: null,
     workspacePage: false,
     workspacesExpanded: true,
@@ -468,6 +470,7 @@ export function startSettings(root: HTMLElement): SettingsApp {
       draw();
     },
     onRefresh: () => void refresh(),
+    onSetup: () => showStep("root"),
   });
   const navSplitter = createSplitter({
     label: "settings sections",
@@ -490,6 +493,12 @@ export function startSettings(root: HTMLElement): SettingsApp {
    * the main window set meanwhile, so one more read follows it.
    */
   let readAgain = false;
+  /**
+   * Whether the window has read an overview yet. The first one that says setup is not finished
+   * opens the setup guide (ADR-0152); later reads never reopen it, so leaving it by the step list
+   * or a scope from the main window is not undone by a refresh.
+   */
+  let setupDecided = false;
   /** While a folder repair runs, the shared-folder problem its button was offered with. */
   let repairing: string | null = null;
 
@@ -509,6 +518,28 @@ export function startSettings(root: HTMLElement): SettingsApp {
       void refresh();
     }
   }
+
+  /** Shows a step of the setup guide, at its top, with its title focused for a keyboard user. */
+  function showStep(step: SetupStep): void {
+    view.setupStep = step;
+    content.scrollTop = 0;
+    draw();
+    body.querySelector<HTMLElement>("h2.page-title")?.focus();
+  }
+
+  const setupHandlers: SetupHandlers = {
+    go: showStep,
+    // Finish and Skip setup record the same thing. The guide closes only once Rust has recorded
+    // it, so a failure leaves the operator on the step they were on, with the error above it.
+    finish: () =>
+      submit(async () => {
+        const overview = await settingsApi.finishSetup();
+        view.setupStep = null;
+        view.section = "workspaces";
+        view.workspacePage = false;
+        return overview;
+      }),
+  };
 
   function renderSection(id: SectionId, context: SectionContext): HTMLElement[] {
     switch (id) {
@@ -555,17 +586,26 @@ export function startSettings(root: HTMLElement): SettingsApp {
       },
     };
     const scoped = scopedWorkspace(current) !== null;
-    // A scoped window shows one workspace and no section list; All settings restores both.
-    nav.element.hidden = scoped;
-    navSplitter.element.hidden = scoped;
+    // A scope from the main window wins over the setup guide, which returns with All settings.
+    const setupStep = scoped ? null : view.setupStep;
+    // A scoped window shows one workspace and no section list; All settings restores both. The
+    // setup guide has its own step list instead of the section list.
+    nav.element.hidden = scoped || setupStep !== null;
+    navSplitter.element.hidden = scoped || setupStep !== null;
     scopeBar.hidden = !scoped;
     windowElement.classList.toggle("scoped", scoped);
+    windowElement.classList.toggle("setup", setupStep !== null);
     // Drawing replaces every control. A focused control with an id gets focus back on its
     // replacement, so a keyboard user keeps their place.
     const active = document.activeElement;
     const focusedId = active instanceof HTMLElement && body.contains(active) ? active.id : "";
     const unsent = takeUnsentKeys();
-    replaceChildren(body, ...renderSection(scoped ? "workspaces" : view.section, context));
+    replaceChildren(
+      body,
+      ...(setupStep !== null
+        ? renderSetup(setupStep, context, setupHandlers)
+        : renderSection(scoped ? "workspaces" : view.section, context)),
+    );
     restoreUnsentKeys(unsent);
     // After the section, which settles the workspace shown when the chosen one is gone.
     nav.update({
@@ -656,6 +696,12 @@ export function startSettings(root: HTMLElement): SettingsApp {
 
   function show(overview: SettingsOverview): void {
     current = overview;
+    if (!setupDecided) {
+      setupDecided = true;
+      if (!overview.setup_finished) {
+        view.setupStep = "root";
+      }
+    }
     nav.setRevision(overview.revision);
     draw();
   }

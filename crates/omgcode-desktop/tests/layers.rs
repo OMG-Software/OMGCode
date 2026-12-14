@@ -181,6 +181,7 @@ fn settings_window_is_granted_only_its_own_commands() {
             "allow-settings-clear-scope",
             "allow-settings-deselect-source-control-account",
             "allow-settings-discover-toolchains",
+            "allow-settings-finish-setup",
             "allow-settings-github-sign-in-code",
             "allow-settings-grant-claude-code",
             "allow-settings-grant-container-folder",
@@ -286,15 +287,15 @@ fn build_script_declares_the_shared_command_list() {
     assert!(build.contains("include!(\"src/command_names.rs\")"));
     assert!(build.contains(".commands(COMMAND_NAMES)"));
 
-    // And the shared list holds the 101 unique policy names.
+    // And the shared list holds the 102 unique policy names.
     let listed: Vec<&str> = COMMAND_NAMES_SOURCE
         .lines()
         .filter_map(|line| line.trim().strip_prefix('"'))
         .filter_map(|rest| rest.strip_suffix("\","))
         .collect();
     let unique: BTreeSet<&str> = listed.iter().copied().collect();
-    assert_eq!(listed.len(), 101);
-    assert_eq!(unique.len(), 101);
+    assert_eq!(listed.len(), 102);
+    assert_eq!(unique.len(), 102);
     let policy: Vec<&str> = Command::ALL.into_iter().map(Command::name).collect();
     assert_eq!(listed, policy);
 }
@@ -405,7 +406,7 @@ fn frontend_clients_call_only_commands_the_policy_gives_their_window() {
         .collect();
     assert_eq!(settings_calls, settings_commands);
 
-    // Together they cover all 101 policy commands.
+    // Together they cover all 102 policy commands.
     let union: BTreeSet<String> = main_calls
         .union(&approval_calls)
         .cloned()
@@ -663,10 +664,10 @@ fn generate_handler_registers_exactly_the_policy_commands() {
         .map(|entry| entry.rsplit("::").next().expect("segment"))
         .collect();
 
-    // Then they are the 101 shared names, once each.
+    // Then they are the 102 shared names, once each.
     let unique: BTreeSet<&str> = registered.iter().copied().collect();
-    assert_eq!(registered.len(), 101);
-    assert_eq!(unique.len(), 101);
+    assert_eq!(registered.len(), 102);
+    assert_eq!(unique.len(), 102);
     let shared: BTreeSet<&str> = COMMAND_NAMES_SOURCE
         .lines()
         .filter_map(|line| line.trim().strip_prefix('"'))
@@ -683,7 +684,7 @@ fn generate_handler_registers_exactly_the_policy_commands() {
 #[test]
 fn every_handler_authorizes_its_own_command_before_touching_the_service() {
     let handlers = all_handlers();
-    assert_eq!(handlers.len(), 101);
+    assert_eq!(handlers.len(), 102);
     for handler in handlers {
         // Given the command the function name denotes.
         let command = Command::ALL
@@ -821,7 +822,7 @@ fn handler_parameters_match_the_keys_the_frontend_passes() {
     }
     assert_eq!(
         expected.len(),
-        101,
+        102,
         "all commands are called by the frontend"
     );
 
