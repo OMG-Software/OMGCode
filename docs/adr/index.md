@@ -167,3 +167,4 @@ meaningful alternative does not need an ADR.
 | [0150: Configure the chat completion timeout and default tool calls to 500](0150-configure-the-chat-completion-timeout-and-default-tool-calls-to-500.md) | Accepted | 2026-12-14 |
 | [0151: Publish Linux distribution packages in the latest release](0151-publish-linux-distribution-packages-in-the-latest-release.md) | Accepted | 2026-12-14 |
 | [0152: Guide a first run through setup in the settings window](0152-guide-a-first-run-through-setup-in-the-settings-window.md) | Accepted | 2026-12-14 |
+| [0153: Prepare the Linux desktop's cgroup before it starts any child](0153-prepare-the-linux-desktops-cgroup-before-it-starts-any-child.md) | Accepted | 2026-12-14 |

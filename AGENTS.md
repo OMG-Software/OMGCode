@@ -381,7 +381,10 @@ the running desktop application. CI publishes unsigned archives of the newest te
 with unsigned packages for Fedora 44 and 45, openSUSE Leap 16.0, Ubuntu 24.04
 and 26.04, Debian 13, and Arch Linux, each built in its distribution's
 container and checked only by installing it in a fresh one and starting both
-programs ([ADR-0151](docs/adr/0151-publish-linux-distribution-packages-in-the-latest-release.md)). Most other planned features are not
+programs ([ADR-0151](docs/adr/0151-publish-linux-distribution-packages-in-the-latest-release.md)).
+Their desktop entry starts the desktop in a delegated `systemd-run` scope, and
+on Linux the desktop prepares its cgroup before it starts any child, so its
+WebKit processes do not block tree limits (ADR-0153). Most other planned features are not
 implemented.
 The core validates replacement records and can prepare protected checkpoints on
 Linux and Windows through a live authorized binding. The CLI provides
