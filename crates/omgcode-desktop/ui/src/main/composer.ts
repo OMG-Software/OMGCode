@@ -90,7 +90,6 @@ export interface Composer {
    * since the send waits for the saved defaults and then for the turn.
    */
   clearSent(message: string, skills: readonly string[]): void;
-  readSettings(): ChatSettings;
   /** Offers these skill names for the next turn; an empty list hides the choice. */
   setSkills(names: readonly string[]): void;
   /** Removes the listeners the menus and the window focus put on the document. */
@@ -103,6 +102,7 @@ interface Budgets {
   max_output_tokens: number;
   max_tool_calls: number;
   turn_timeout_seconds: number;
+  request_timeout_seconds: number;
   instructions: string;
 }
 
@@ -269,16 +269,13 @@ export function createComposer(
   /** The open session's endpoint from the connection, or the launch default until it arrives. */
   let fixedEndpoint = "";
 
-  function readSettings(): ChatSettings {
+  /** The next turn's settings: the saved budgets, the session's model, and the composer's own. */
+  function readSettings(saved: Budgets): ChatSettings {
     return {
       endpoint: fixedEndpoint,
       model: modelBox.model(),
       reasoning_effort: modelBox.effort(),
-      context_tokens: budgets?.context_tokens ?? 0,
-      max_output_tokens: budgets?.max_output_tokens ?? 0,
-      max_tool_calls: budgets?.max_tool_calls ?? 0,
-      turn_timeout_seconds: budgets?.turn_timeout_seconds ?? 0,
-      instructions: budgets?.instructions ?? "",
+      ...saved,
       compact_threshold: Number(threshold.value),
       auto_compact: autoCompact.checked,
     };
@@ -331,6 +328,7 @@ export function createComposer(
       max_output_tokens: settings.max_output_tokens,
       max_tool_calls: settings.max_tool_calls,
       turn_timeout_seconds: settings.turn_timeout_seconds,
+      request_timeout_seconds: settings.request_timeout_seconds,
       instructions: settings.instructions,
     };
     if (connection.status() === null) {
@@ -406,7 +404,7 @@ export function createComposer(
     if (budgets === null) {
       return defaultsError === null ? "The chat defaults are being read." : null;
     }
-    if (!settingsValid(readSettings())) {
+    if (!settingsValid(readSettings(budgets))) {
       return savedUnreadable ? SAVED_DEFAULTS_UNREADABLE : SET_CONTEXT_IN_SETTINGS;
     }
     return messageProblem(box.value);
@@ -494,7 +492,7 @@ export function createComposer(
       return;
     }
     sentSkillsAt = skillsAt;
-    handlers.onSend(message, readSettings(), skills);
+    handlers.onSend(message, readSettings(budgets), skills);
   }
 
   function submit(): void {
@@ -620,7 +618,6 @@ export function createComposer(
       }
       refresh();
     },
-    readSettings,
     setSkills,
     dispose() {
       unsubscribe();

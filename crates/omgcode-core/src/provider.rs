@@ -47,14 +47,18 @@ const MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
 /// repeated envelope, so a 32 KiB tool-call argument (ADR-0099) streamed in
 /// small pieces is several mebibytes; the buffered limit is too small.
 const MAX_STREAM_BYTES: u64 = 8 * 1024 * 1024;
+/// The deadline of one Chat Completions request when the caller sets none.
+/// A chat turn sets the operator's chat completion timeout through
+/// [`LocalModelClient::with_request_timeout`] (ADR-0150).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// The deadline of one plan-route Responses request (ADR-0093). The route
-/// always streams, and reasoning models routinely take longer than the
-/// thirty seconds a Chat Completions request has. It equals the default turn
-/// timeout, which the turn checks between operations, so one slow request
-/// can use a default turn's whole budget; the docs tell plan users to raise
-/// the turn timeout for multi-step turns.
+/// The deadline of one plan-route Responses request when the caller sets
+/// none (ADR-0093). The route always streams, and reasoning models routinely
+/// take longer than thirty seconds. A chat turn sets the operator's chat
+/// completion timeout instead (ADR-0150).
 const RESPONSES_TIMEOUT: Duration = Duration::from_secs(120);
+/// The longest deadline [`LocalModelClient::with_request_timeout`] accepts
+/// for one model request: one hour, the longest turn deadline (ADR-0150).
+pub const MAX_REQUEST_TIMEOUT: Duration = Duration::from_secs(3_600);
 /// The most of a failed plan-route response body read to find its code.
 const MAX_ERROR_BODY_BYTES: u64 = 64 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -475,7 +479,8 @@ impl LocalModelClient {
     }
 
     /// Build the same validated transport with a short deadline in unit tests.
-    /// Production callers always use the fixed thirty-second deadline in `new`.
+    /// Production callers start from the thirty-second deadline in `new` and
+    /// may set another through [`Self::with_request_timeout`].
     fn with_timeout(
         config: LocalModelConfig,
         token: Option<String>,
@@ -577,6 +582,28 @@ impl LocalModelClient {
     /// The selected model identifier. This is descriptive, not an entitlement.
     pub fn model(&self) -> &str {
         &self.model
+    }
+
+    /// Give every request of this client `timeout` as its total deadline,
+    /// from sending the request until the last byte of the reply, streamed
+    /// or not (ADR-0150). The connect timeout stays five seconds, and a
+    /// cancellation still stops a request within about 25 ms.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidConfiguration` for a deadline shorter than one second or
+    /// longer than [`MAX_REQUEST_TIMEOUT`]. Nothing is sent.
+    pub fn with_request_timeout(mut self, timeout: Duration) -> Result<Self, ProviderError> {
+        if timeout < Duration::from_secs(1) || timeout > MAX_REQUEST_TIMEOUT {
+            return Err(ProviderError::InvalidConfiguration);
+        }
+        self.request_timeout = timeout;
+        Ok(self)
+    }
+
+    /// The total deadline of each request of this client.
+    pub const fn request_timeout(&self) -> Duration {
+        self.request_timeout
     }
 
     /// Send `effort` with every request of this client, or no effort field
@@ -1874,6 +1901,34 @@ mod tests {
             model: "minimax-m3".to_owned(),
             context_tokens: 131_072,
             max_output_tokens: 64,
+        }
+    }
+
+    /// A hosted client starts from the thirty-second deadline and takes any
+    /// whole deadline from one second to one hour (ADR-0150).
+    #[test]
+    fn a_request_timeout_from_one_second_to_one_hour_is_kept() {
+        let build = || {
+            LocalModelClient::new(cloud_config(), Some("not-a-real-key".to_owned()))
+                .expect("cloud client")
+        };
+        assert_eq!(build().request_timeout(), REQUEST_TIMEOUT);
+        for seconds in [1, 30, 1800, 3600] {
+            let client = build()
+                .with_request_timeout(Duration::from_secs(seconds))
+                .expect("a deadline inside the bound");
+            assert_eq!(client.request_timeout(), Duration::from_secs(seconds));
+        }
+        for timeout in [
+            Duration::ZERO,
+            Duration::from_millis(999),
+            MAX_REQUEST_TIMEOUT + Duration::from_secs(1),
+        ] {
+            assert_eq!(
+                build().with_request_timeout(timeout).err(),
+                Some(ProviderError::InvalidConfiguration),
+                "{timeout:?}"
+            );
         }
     }
 

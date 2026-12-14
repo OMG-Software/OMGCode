@@ -313,11 +313,12 @@ type MockPreferences = ChatBudgets & ComposerPreferences & { model: string };
 
 const BUILT_IN_PREFERENCES: MockPreferences = {
   model: "qwen2.5-coder",
-  // The built-in chat budgets of the real backend (ADR-0129).
+  // The built-in chat budgets of the real backend (ADR-0129, ADR-0150).
   context_tokens: 1_100_000,
   max_output_tokens: 256_000,
-  max_tool_calls: 1000,
+  max_tool_calls: 500,
   turn_timeout_seconds: 1800,
+  request_timeout_seconds: 1800,
   instructions: "",
   compact_threshold: 400_000,
   auto_compact: true,
@@ -2444,6 +2445,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         max_output_tokens: saved.max_output_tokens,
         max_tool_calls: saved.max_tool_calls,
         turn_timeout_seconds: saved.turn_timeout_seconds,
+        request_timeout_seconds: saved.request_timeout_seconds,
         instructions: saved.instructions,
       },
       source: savedPreferences === null ? "defaults" : "saved",
@@ -2451,6 +2453,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       max_output_tokens_max: U32_MAX,
       tool_call_limit_max: 1000,
       turn_timeout_seconds_max: 3600,
+      request_timeout_seconds_max: 3600,
       instructions_max_bytes: INSTRUCTIONS_MAX_BYTES,
     };
   }

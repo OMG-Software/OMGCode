@@ -598,9 +598,10 @@ documented route for local and open-source apps
   `plan_request_failed`, `plan_response_incomplete`, or the route's own code,
   such as `usage_limit_exceeded`. A model list whose access token cannot be
   had reports the same `provider` code. Nothing falls back to API-key billing. API-key `openai` profiles keep the Chat Completions path.
-  One plan request may take up to 120 seconds. The default turn timeout is
+  One plan request may take up to the chat completion timeout, 1800 seconds
+  by default (ADR-0150; it was a fixed 120 seconds). The default turn timeout is
   1800 seconds (ADR-0129; 300 in ADR-0112), which permits longer plan turns but does not
-  guarantee that they fit: three slow requests of 120 seconds need 360. A
+  guarantee that they fit: three slow requests of 600 seconds need 1800. A
   multi-step tool turn on a plan may need a larger turn timeout (`chat --turn-timeout-seconds`, or
   **Tool-enabled turn timeout (seconds)** in the `settings` window); OMGCode
   does not raise it for you, and a value already saved is kept. The ID-token key set is read

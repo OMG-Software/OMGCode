@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use super::error::DesktopError;
-use crate::chat::DEFAULT_TURN_TIMEOUT_SECONDS;
+use crate::chat::{DEFAULT_REQUEST_TIMEOUT_SECONDS, DEFAULT_TURN_TIMEOUT_SECONDS};
 
 /// Whether a listing or search covers active or archived sessions.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -171,6 +171,10 @@ pub struct ChatSettingsDto {
     /// Cooperative deadline for a tool-enabled turn, in seconds.
     #[serde(default = "default_turn_timeout_seconds")]
     pub turn_timeout_seconds: u64,
+    /// Chat completion timeout: the deadline of each model request, in
+    /// seconds (ADR-0150). Omitted fields read as the built-in default.
+    #[serde(default = "default_request_timeout_seconds")]
+    pub request_timeout_seconds: u64,
     /// The global custom instructions, sent as untrusted-origin user-level
     /// preferences. `chat_send` adds the session workspace's own instructions
     /// from storage (ADR-0080).
@@ -999,6 +1003,10 @@ pub struct ChatPreferencesDto {
     /// Cooperative deadline to start from. Older files read as the built-in default.
     #[serde(default = "default_turn_timeout_seconds")]
     pub turn_timeout_seconds: u64,
+    /// Chat completion timeout to start from (ADR-0150). Older files read as
+    /// the built-in default.
+    #[serde(default = "default_request_timeout_seconds")]
+    pub request_timeout_seconds: u64,
     /// Custom instructions to start from. Untrusted-origin text, as in a turn.
     pub instructions: String,
     /// The compaction threshold to start from.
@@ -1019,6 +1027,10 @@ const fn default_max_tool_calls() -> usize {
 
 const fn default_turn_timeout_seconds() -> u64 {
     DEFAULT_TURN_TIMEOUT_SECONDS
+}
+
+const fn default_request_timeout_seconds() -> u64 {
+    DEFAULT_REQUEST_TIMEOUT_SECONDS
 }
 
 /// The built-in "Enter to send" choice, also used for a file that predates it.
@@ -1067,6 +1079,9 @@ pub struct ChatBudgetsDto {
     pub max_tool_calls: usize,
     /// Cooperative deadline of a tool-enabled turn, in seconds.
     pub turn_timeout_seconds: u64,
+    /// Chat completion timeout: the deadline of each model request, in
+    /// seconds (ADR-0150).
+    pub request_timeout_seconds: u64,
     /// Global custom instructions for every workspace. Untrusted-origin text.
     pub instructions: String,
 }
@@ -1107,6 +1122,8 @@ pub struct ChatDefaultsView {
     pub tool_call_limit_max: usize,
     /// Largest supported turn timeout, in seconds.
     pub turn_timeout_seconds_max: u64,
+    /// Largest supported chat completion timeout, in seconds (ADR-0150).
+    pub request_timeout_seconds_max: u64,
     /// Largest global instruction text a save accepts, in UTF-8 bytes: 16 KiB
     /// less the longest saved workspace text and the headings a turn adds,
     /// so the two always fit together. `None` when a workspace's saved text

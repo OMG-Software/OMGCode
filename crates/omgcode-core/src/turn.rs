@@ -110,8 +110,9 @@ pub const TOOL_SCHEMA_VERSION: &str = "0.12.0";
 pub const MAX_TOOL_CALLS_PER_ROUND: usize = 8;
 /// Maximum tool calls dispatched across one turn.
 pub const MAX_TOOL_CALLS: usize = 1000;
-/// Default tool-call budget for a turn (ADR-0129).
-pub const DEFAULT_MAX_TOOL_CALLS: usize = 1000;
+/// Default tool-call budget for a turn: 500 (ADR-0150), down from 1000
+/// (ADR-0129). The limit [`MAX_TOOL_CALLS`] is unchanged.
+pub const DEFAULT_MAX_TOOL_CALLS: usize = 500;
 /// One model request per allowed tool call, plus a request for the final reply.
 pub const MAX_TOOL_ROUNDS: usize = MAX_TOOL_CALLS + 1;
 /// Maximum bytes in one source-labelled tool message.

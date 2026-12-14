@@ -21,14 +21,16 @@ export const DEFAULTS_UNREADABLE =
 export const INSTRUCTIONS_UNREADABLE =
   "Saved instructions for this workspace could not be read, and its sessions cannot send. Saving replaces them, but is refused while another program holds the file.";
 
+/** The draft key of a numeric chat default. */
+type NumberKey = Exclude<keyof ChatDraft, "instructions">;
+
 /** One numeric chat default: its draft key, label, and smallest value. */
-const NUMBER_FIELDS: ReadonlyArray<
-  readonly [key: Exclude<keyof ChatDraft, "instructions">, label: string, min: number]
-> = [
+const NUMBER_FIELDS: ReadonlyArray<readonly [key: NumberKey, label: string, min: number]> = [
   ["context_tokens", "Context tokens", 1],
   ["max_output_tokens", "Max output tokens", 1],
   ["max_tool_calls", "Tool calls per turn", 1],
   ["turn_timeout_seconds", "Tool-enabled turn timeout (seconds)", 1],
+  ["request_timeout_seconds", "Chat completion timeout (seconds)", 1],
 ];
 
 /** The draft of the saved values, as the form shows them. */
@@ -38,17 +40,21 @@ export function draftOf(defaults: ChatBudgets): ChatDraft {
     max_output_tokens: String(defaults.max_output_tokens),
     max_tool_calls: String(defaults.max_tool_calls),
     turn_timeout_seconds: String(defaults.turn_timeout_seconds),
+    request_timeout_seconds: String(defaults.request_timeout_seconds),
     instructions: defaults.instructions,
   };
 }
 
-/** The largest value each numeric field accepts, or `null` for none the window knows. */
-function maxOf(key: keyof ChatDraft, chat: ChatDefaultsView): number | null {
-  if (key === "context_tokens") return chat.context_tokens_max;
-  if (key === "max_output_tokens") return chat.max_output_tokens_max;
-  if (key === "max_tool_calls") return chat.tool_call_limit_max;
-  if (key === "turn_timeout_seconds") return chat.turn_timeout_seconds_max;
-  return null;
+/** The largest value each numeric field accepts, as Rust reports it. */
+function maxOf(key: NumberKey, chat: ChatDefaultsView): number {
+  const max: Record<NumberKey, number> = {
+    context_tokens: chat.context_tokens_max,
+    max_output_tokens: chat.max_output_tokens_max,
+    max_tool_calls: chat.tool_call_limit_max,
+    turn_timeout_seconds: chat.turn_timeout_seconds_max,
+    request_timeout_seconds: chat.request_timeout_seconds_max,
+  };
+  return max[key];
 }
 
 /**
@@ -56,17 +62,16 @@ function maxOf(key: keyof ChatDraft, chat: ChatDefaultsView): number | null {
  * only keeps an obviously wrong value from leaving the window.
  */
 export function budgetsOf(draft: ChatDraft, chat: ChatDefaultsView): ChatBudgets | string {
-  const numbers: Partial<Record<keyof ChatDraft, number>> = {};
+  const parsed = (key: NumberKey): number => Number(draft[key].trim());
   for (const [key, label, min] of NUMBER_FIELDS) {
-    const value = Number(draft[key].trim());
+    const value = parsed(key);
     const max = maxOf(key, chat);
     if (draft[key].trim() === "" || !Number.isSafeInteger(value) || value < min) {
       return `Set ${label} to a whole number of at least ${min}.`;
     }
-    if (max !== null && value > max) {
+    if (value > max) {
       return `Set ${label} to a whole number from ${min} to ${max}.`;
     }
-    numbers[key] = value;
   }
   // An unknown room is left to Rust, which reads the other text again when it saves.
   const room = chat.instructions_max_bytes;
@@ -74,10 +79,11 @@ export function budgetsOf(draft: ChatDraft, chat: ChatDefaultsView): ChatBudgets
     return `Shorten the global instructions to at most ${room} bytes, so they fit beside the longest workspace instructions.`;
   }
   return {
-    context_tokens: numbers.context_tokens ?? 0,
-    max_output_tokens: numbers.max_output_tokens ?? 0,
-    max_tool_calls: numbers.max_tool_calls ?? 0,
-    turn_timeout_seconds: numbers.turn_timeout_seconds ?? 0,
+    context_tokens: parsed("context_tokens"),
+    max_output_tokens: parsed("max_output_tokens"),
+    max_tool_calls: parsed("max_tool_calls"),
+    turn_timeout_seconds: parsed("turn_timeout_seconds"),
+    request_timeout_seconds: parsed("request_timeout_seconds"),
     instructions: draft.instructions,
   };
 }
@@ -135,8 +141,7 @@ export function chatDefaultsBlock({
     const input = el("input", {
       attrs: { id, type: "number", min: String(min), step: "1", inputmode: "numeric" },
     });
-    const max = maxOf(key, chat);
-    if (max !== null) input.max = String(max);
+    input.max = String(maxOf(key, chat));
     input.value = draft[key];
     input.addEventListener("input", () => {
       draft[key] = input.value;
@@ -177,7 +182,7 @@ export function chatDefaultsBlock({
     chat.source === "unreadable" ? el("p", { class: "notice", text: DEFAULTS_UNREADABLE }) : null,
     card(
       "Budgets",
-      el("div", { class: "number-grid" }, ...fields),
+      el("div", { class: "budget-fields" }, ...fields),
       el("p", { class: "muted", text: COMPACTION_HELP }),
     ),
     card(

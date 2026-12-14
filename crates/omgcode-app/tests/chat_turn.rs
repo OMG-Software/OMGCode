@@ -1335,7 +1335,7 @@ fn a_non_streamed_text_turn_cancelled_while_waiting_is_recorded_as_cancelled() {
     // When the token is cancelled once the request has arrived.
     let ended = cancel_while_a_reply_is_held(false, settings, |_| {});
 
-    // Then the request stops far inside its 30-second deadline, and the
+    // Then the request stops far inside its request deadline, and the
     // journal holds a cancelled failure, no reply, and no open turn.
     assert_eq!(ended.error.code(), "cancelled");
     assert_eq!(ended.error.message(), "turn was cancelled");

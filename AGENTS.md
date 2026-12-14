@@ -25,8 +25,10 @@ and one module writes the frontend's only style, a listed size property
 ([ADR-0101](docs/adr/0101-make-every-section-divider-movable.md)).
 A run of tool requests, results, and outputs is one narrower, darker card, closed until the
 operator opens it, with a closed card inside for each call, and a tool-enabled
-turn's timeout defaults to 1800 seconds and its calls to 1000
-(ADR-0129, ADR-0112, ADR-0116).
+turn's timeout defaults to 1800 seconds and its calls to 500. Each request to
+an OpenAI-compatible connection has a chat completion timeout, 1 to 3600
+seconds and 1800 by default, set with the other chat budgets, each on its own
+line (ADR-0129, ADR-0112, ADR-0116, ADR-0150).
 Session rows are one line with the time since the last update. The right-hand
 panel's tabs: a Terminal that runs the operator's own shell in the session's
 workspace folder, PowerShell on Windows and `$SHELL`, `bash`, or `sh` on Linux,

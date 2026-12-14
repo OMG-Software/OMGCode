@@ -433,6 +433,8 @@ fn the_settings_window_and_the_composer_each_save_their_own_chat_defaults() {
     );
     let defaults = service.chat_defaults();
     assert_eq!(defaults.settings.turn_timeout_seconds, 1800);
+    assert_eq!(defaults.settings.request_timeout_seconds, 1800);
+    assert_eq!(defaults.settings.max_tool_calls, 500);
     assert_eq!(
         defaults.tool_call_limit_max,
         omgcode_core::turn::MAX_TOOL_CALLS
@@ -455,6 +457,10 @@ fn the_settings_window_and_the_composer_each_save_their_own_chat_defaults() {
     assert_eq!(overview.chat.context_tokens_max, 2_000_000);
     assert_eq!(json_of(&overview.chat)["context_tokens_max"], 2_000_000);
     assert_eq!(overview.chat.instructions_max_bytes, Some(16 * 1024));
+    assert_eq!(overview.chat.defaults.max_tool_calls, 500);
+    assert_eq!(overview.chat.defaults.turn_timeout_seconds, 1800);
+    assert_eq!(overview.chat.defaults.request_timeout_seconds, 1800);
+    assert_eq!(overview.chat.request_timeout_seconds_max, 3600);
 
     // The settings window saves the budgets and the global instructions.
     let overview = service
@@ -463,6 +469,7 @@ fn the_settings_window_and_the_composer_each_save_their_own_chat_defaults() {
             "max_output_tokens": 2048,
             "max_tool_calls": 64,
             "turn_timeout_seconds": 900,
+            "request_timeout_seconds": 240,
             "instructions": "Prefer short answers."
         }})))
         .expect("settings save");
@@ -485,6 +492,7 @@ fn the_settings_window_and_the_composer_each_save_their_own_chat_defaults() {
     assert_eq!(saved.settings.max_output_tokens, 2048);
     assert_eq!(saved.settings.max_tool_calls, 64);
     assert_eq!(saved.settings.turn_timeout_seconds, 900);
+    assert_eq!(saved.settings.request_timeout_seconds, 240);
     assert_eq!(saved.settings.instructions, "Prefer short answers.");
     assert_eq!(saved.settings.compact_threshold, 256_000);
     assert!(saved.settings.auto_compact);
@@ -496,6 +504,7 @@ fn the_settings_window_and_the_composer_each_save_their_own_chat_defaults() {
             "max_output_tokens": 4096,
             "max_tool_calls": 32,
             "turn_timeout_seconds": 300,
+            "request_timeout_seconds": 600,
             "instructions": ""
         }})))
         .expect("second settings save");
@@ -563,6 +572,7 @@ fn settings_chat_defaults_are_checked_and_nothing_is_written_when_refused() {
         "max_output_tokens": 512,
         "max_tool_calls": 16,
         "turn_timeout_seconds": 120,
+        "request_timeout_seconds": 600,
         "instructions": ""
     });
     for (field, value) in [
@@ -575,6 +585,8 @@ fn settings_chat_defaults_are_checked_and_nothing_is_written_when_refused() {
             json!(omgcode_core::turn::MAX_TOOL_CALLS + 1),
         ),
         ("turn_timeout_seconds", json!(0)),
+        ("request_timeout_seconds", json!(0)),
+        ("request_timeout_seconds", json!(3601)),
         ("instructions", json!("i".repeat(16 * 1024 + 1))),
     ] {
         let mut defaults = valid.clone();
@@ -591,10 +603,33 @@ fn settings_chat_defaults_are_checked_and_nothing_is_written_when_refused() {
     let parsed = serde_json::from_value::<omgcode_app::desktop::ChatBudgetsSaveRequest>(
         json!({"defaults": {
             "context_tokens": 1, "max_output_tokens": 1, "max_tool_calls": 1,
-            "turn_timeout_seconds": 1, "instructions": "", "compact_threshold": 1
+            "turn_timeout_seconds": 1, "request_timeout_seconds": 1,
+            "instructions": "", "compact_threshold": 1
         }}),
     );
     assert!(parsed.is_err(), "a composer field is refused");
+    let mut missing = valid.clone();
+    missing
+        .as_object_mut()
+        .expect("object")
+        .remove("request_timeout_seconds");
+    let parsed = serde_json::from_value::<omgcode_app::desktop::ChatBudgetsSaveRequest>(
+        json!({ "defaults": missing }),
+    );
+    assert!(
+        parsed.is_err(),
+        "a settings save names the chat completion timeout"
+    );
+    let mut largest = valid;
+    largest["request_timeout_seconds"] = json!(3600);
+    let overview = service
+        .settings_save_chat_defaults(wire(json!({ "defaults": largest })))
+        .expect("the largest chat completion timeout");
+    assert_eq!(overview.chat.defaults.request_timeout_seconds, 3600);
+    assert_eq!(
+        service.chat_defaults().settings.request_timeout_seconds,
+        3600
+    );
 }
 
 #[test]
@@ -607,6 +642,7 @@ fn the_context_size_may_reach_two_million_tokens_and_no_more() {
             "max_output_tokens": 512,
             "max_tool_calls": 16,
             "turn_timeout_seconds": 120,
+            "request_timeout_seconds": 600,
             "instructions": ""
         }})))
     };
@@ -667,6 +703,7 @@ fn a_saved_context_size_over_the_ceiling_makes_the_file_unreadable() {
             "max_output_tokens": 512,
             "max_tool_calls": 16,
             "turn_timeout_seconds": 120,
+            "request_timeout_seconds": 600,
             "instructions": ""
         }})))
         .expect("a save replaces the unreadable file");
@@ -727,6 +764,7 @@ fn assert_saves_refused_while(hold: impl FnOnce(&Path) -> Box<dyn FnOnce()>) {
             "max_output_tokens": 4096,
             "max_tool_calls": 32,
             "turn_timeout_seconds": 300,
+            "request_timeout_seconds": 600,
             "instructions": "Keep these."
         }})))
         .expect("first save");
@@ -751,6 +789,7 @@ fn assert_saves_refused_while(hold: impl FnOnce(&Path) -> Box<dyn FnOnce()>) {
             "max_output_tokens": 1024,
             "max_tool_calls": 8,
             "turn_timeout_seconds": 60,
+            "request_timeout_seconds": 600,
             "instructions": ""
         }})))
         .expect_err("the settings window's save is refused");
@@ -830,6 +869,7 @@ fn every_save_keeps_the_global_and_workspace_instructions_sendable_together() {
             "max_output_tokens": 1024,
             "max_tool_calls": 8,
             "turn_timeout_seconds": 60,
+            "request_timeout_seconds": 600,
             "instructions": text
         }})))
     };
@@ -923,6 +963,7 @@ fn a_room_is_unknown_while_the_text_it_must_fit_beside_cannot_be_read() {
             "max_output_tokens": 1024,
             "max_tool_calls": 8,
             "turn_timeout_seconds": 60,
+            "request_timeout_seconds": 600,
             "instructions": text
         }})))
     };

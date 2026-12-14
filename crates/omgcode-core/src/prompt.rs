@@ -562,9 +562,11 @@ mod tests {
             })
         );
         assert_eq!(check_tool_turn_history_capacity(room + 1, 127), Ok(()));
-        // A turn at the default budget keeps the 384 messages it kept at 128.
+        // A turn at the largest budget keeps the 384 messages it kept at 128,
+        // and one at the 500-call default keeps 1,384 (ADR-0150).
+        assert_eq!(MAX_HISTORY_MESSAGES - 2 * crate::turn::MAX_TOOL_CALLS, 384);
         let default_room = MAX_HISTORY_MESSAGES - 2 * crate::turn::DEFAULT_MAX_TOOL_CALLS;
-        assert_eq!(default_room, 384);
+        assert_eq!(default_room, 1384);
         assert_eq!(
             check_tool_turn_history_capacity(default_room, crate::turn::DEFAULT_MAX_TOOL_CALLS),
             Ok(())

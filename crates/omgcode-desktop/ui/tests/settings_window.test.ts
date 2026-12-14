@@ -372,6 +372,7 @@ describe("settings window", () => {
       "chat-max-output-tokens",
       "chat-max-tool-calls",
       "chat-turn-timeout-seconds",
+      "chat-request-timeout-seconds",
       "global-instructions",
       "git-identity-name",
       "git-identity-email",

@@ -269,6 +269,7 @@ export interface ChatDraft {
   max_output_tokens: string;
   max_tool_calls: string;
   turn_timeout_seconds: string;
+  request_timeout_seconds: string;
   instructions: string;
 }
 

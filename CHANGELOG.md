@@ -6,6 +6,28 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- Version 0.98.0 makes the chat completion timeout configurable and lowers the
+  built-in tool-call budget to 500 (ADR-0150). Before, every request to an
+  OpenAI-compatible connection ended after a fixed 30 seconds (120 on the
+  ChatGPT plan route), so slow hosted replies failed long before the turn's
+  own deadline.
+  - **Settings > Chat defaults** adds **Chat completion timeout (seconds)**,
+    1 to 3600 and 1800 by default. It is the total deadline of each Chat
+    Completions or plan-route request, streamed or not, a turn's compaction
+    requests included. A Claude Code connection keeps using the turn
+    timeout. The CLI's `chat --request-timeout-seconds` sets it for one turn.
+    `session compact` keeps its existing deadlines: 30 seconds on Chat
+    Completions, 120 on the ChatGPT plan route, and 600 on Claude Code.
+  - **Tool calls per turn** defaults to 500 (it was 1000); the limit stays 1
+    to 1000. **Tool-enabled turn timeout** stays 1800 seconds. A value
+    already saved is kept, and a saved file without the new field reads as
+    1800.
+  - The **Budgets** card shows each field on its own line, one below
+    another, instead of a grid.
+  - `settings_save_chat_defaults` requires `request_timeout_seconds`, and
+    the overview's `chat` block reports `request_timeout_seconds_max`.
+  - No hosted provider was observed with the new deadline.
+
 - Version 0.94.0: a review that cannot reach its pull request says why, and
   the review host form shows how to create a token (ADR-0146). Before, a
   start with no review host recorded said only that the address was "not a

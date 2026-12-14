@@ -750,7 +750,7 @@ trusted application-data directory, and the workspace ID. The runtime:
 - reserves assembled-prompt capacity and enforces the selected per-message limit
   before recording any tool intent, result, or message;
 - enforces a configurable per-turn limit of 1 to 1000 tool calls, defaulting
-  to 1000 (ADR-0129; it was 1 to 256 and 128). It budgets a model request per
+  to 500 (ADR-0150; 1000 in ADR-0129, and 1 to 256 and 128 before). It budgets a model request per
   allowed call plus the final reply. The 256 KiB limit on aggregate tool text per
   turn did not rise with it, so a turn whose results carry much text ends on that
   limit before its call limit (ADR-0129). Because the runtime keeps room for one
@@ -895,7 +895,7 @@ before any approval is requested (ADR-0100). The write tools and the command
 tool need an approval under `prompt` and none under `allow`. When the
 workspace's `web_fetch` preference is `prompt` or `allow`, it offers
 `web_fetch` (ADR-0098). Set
-`--max-tool-calls <1–1000>` to override the default of 1000 for this turn. A batch
+`--max-tool-calls <1–1000>` to override the default of 500 for this turn. A batch
 that would exceed the cap is refused before any of its calls run. The `tool_limit`
 error reports the configured cap, calls used, and calls requested. Start a new
 turn or raise the limit to continue. Each read/list call is
@@ -978,10 +978,13 @@ its tool-call budget. When `--auto-compact`
 compacts before the turn, the summarizer requests come first, with at most 24
 requests per round (16 before ADR-0129) and at most four combination rounds after the first.
 `session compact` sends only summarizer
-requests under the same bound. There is a five-second connect timeout and a thirty-second
-timeout per request, with no automatic retry or provider fallback. Set
+requests under the same bound. There is a five-second connect timeout and a
+chat completion timeout per request, 1800 seconds by default, which
+`chat --request-timeout-seconds <1–3600>` changes (ADR-0150; it was a fixed
+thirty seconds). `session compact` keeps its existing deadlines: thirty seconds
+(120 on the ChatGPT plan route, 600 on Claude Code). There is no automatic retry or provider fallback. Set
 `chat --turn-timeout-seconds <1–3600>` to change the tool-enabled turn's
-cooperative deadline from its 120-second default. The runtime checks it
+cooperative deadline from its 1800-second default. The runtime checks it
 between operations and excludes desktop approval waits. A slow first inference
 can time out. Its remote outcome can be unknown, and a retry is a new explicit
 user action.
@@ -1178,8 +1181,8 @@ can archive, restore, and interrupt a session; see the
 | Edit preview lines | 65,536 per side when changed |
 | Edit preview diff | 64 KiB |
 | Source-labelled tool message | 16 KiB |
-| Model requests per tool-enabled turn, including the final reply | 1,001 default and maximum |
-| Tool calls per response / per turn | 8 / 1000 default, configurable from 1 to 1000 |
+| Model requests per tool-enabled turn, including the final reply | 501 default, 1,001 maximum |
+| Tool calls per response / per turn | 8 / 500 default, configurable from 1 to 1000 (ADR-0150) |
 | Aggregate tool text per turn | 256 KiB |
 | Cooperative turn deadline | 30 seconds in the core by default. Chat defaults to 1800 seconds and accepts 1 to 3600 seconds. |
 | Raw tool calls accepted from one response | 64 before runtime validation |

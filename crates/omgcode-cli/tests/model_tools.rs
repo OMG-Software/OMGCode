@@ -1385,11 +1385,30 @@ fn tool_chat_reserves_room_for_its_budget_before_starting_the_turn() {
     fixture.set("--model-tools", true);
     let journal = fixture.session();
     // 384 saved messages fit the first prompt, but the pending request and
-    // 2,000 possible tool/interim messages would exceed 2,384 together.
+    // 2,000 possible tool/interim messages would exceed 2,384 together. The
+    // default is 500 calls (ADR-0150), so the turn names the largest budget.
     seed_short_exchanges(&journal, 192);
     let before = fs::read(&journal).expect("fixture journal");
     let server = SequenceServer::start(Vec::new());
-    let output = fixture.chat(&journal, &server.endpoint, "next request");
+    let output = run_cli(
+        &fixture.data,
+        &[
+            "chat",
+            "--journal",
+            path_arg(&journal),
+            "--endpoint",
+            &server.endpoint,
+            "--model",
+            "fixture",
+            "--context-tokens",
+            "131072",
+            "--max-output-tokens",
+            "64",
+            "--max-tool-calls",
+            "1000",
+            "next request",
+        ],
+    );
     assert!(server.finish().is_empty());
     assert_error_code(&output, "context");
     let error: Value = serde_json::from_slice(&output.stderr).expect("CLI error is JSON");
