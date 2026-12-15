@@ -74,7 +74,7 @@ the read. A missing, empty, non-UTF-8, or unauthorized file loads nothing.
 Nested `AGENTS.md` files and other file names are not read.
 
 Prompt assembly limits custom instruction text and each history message to 16
-KiB, history to 640 messages, and the assembled UTF-8 text to 4 MiB. The
+KiB, history to 2,384 messages, and the assembled UTF-8 text to 4 MiB. The
 adapter applies a caller-supplied context budget using a byte-based estimate and
 fixed overhead. This is not an exact tokenizer or model-capacity check. The
 desktop shell's saved global and workspace instructions are the only saved
