@@ -2940,7 +2940,10 @@ installed application
   **View** does and the `HEAD` version in process with `gix`, from the
   repository the Git tab opens, with no program, filter, attribute, or diff
   driver; a `HEAD` entry that is not a regular file is `unavailable`, and no
-  entry, or no commit yet, makes every line added. Each side is at most
+  entry, or no commit yet, makes every line added. The blob is read only
+  from the workspace's own `.git/objects`, checked through the anchored
+  handle first: an alternate object store, a linked object folder or pack,
+  or a linked or hard-linked object file makes the answer `unavailable`. Each side is at most
   1 MiB. Lines are compared with `gix`'s histogram diff; when `HEAD` holds no
   CR and the working file has CRLF endings, they are compared as LF and the
   answer says so. The state is `text`, `binary`, `too_large`,
@@ -2957,7 +2960,9 @@ installed application
   sideways; on, it wraps, and a `↩` mark, hidden from screen readers and not
   selectable, sits at the end of each visual row the line continues past.
   The marks are measured after layout and redrawn when the width changes.
-  The choice, and the diff layout, last until the window closes.
+  The choice and the diff layout carry over to the next file, so closing
+  the viewer keeps them; they last until the `main` window closes or
+  reloads, and nothing is stored.
 - **Handlers.** On Linux Rust reads the XDG desktop entries, `mimeapps.list`,
   and the shared-mime-info glob, alias, and subclass files in process, and
   runs nothing; it does not enter a linked folder inside `applications`, and

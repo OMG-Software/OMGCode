@@ -315,9 +315,12 @@ Changes are recorded here before a release version is assigned.
     `workspace_file_diff` reads the working file through the broker, as
     **View** does, and its `HEAD` version in process with `gix` from the
     repository the Git tab opens, with no program, filter, or diff driver.
-    Each side is at most 1 MiB. Lines are compared with `gix`'s histogram
-    diff; CRLF in the working file is compared as LF when `HEAD` has no CR,
-    and the view says so. A file not in `HEAD` shows every line added.
+    The blob is read only from the workspace's own `.git/objects`: an
+    alternate object store, or a linked or hard-linked object file or
+    folder, makes the diff unavailable. Each side is at most 1 MiB. Lines
+    are compared with `gix`'s histogram diff; CRLF in the working file is
+    compared as LF when `HEAD` has no CR, and the view says so. A file not
+    in `HEAD` shows every line added.
   - The diff view shows **Stacked** rows with both line numbers, or **Side by
     side**, `HEAD` on the left. A changed line has a bluish-green or
     vermilion-red tint, a `+` or `−` sign, a bar at its start, and a hidden

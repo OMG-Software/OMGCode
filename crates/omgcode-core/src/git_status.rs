@@ -157,7 +157,7 @@ pub fn status_scope(
 #[must_use]
 pub fn workspace_status(scope: &StatusScope) -> WorkspaceStatus {
     match open_repository(scope) {
-        Ok(repository) => status_of(&repository),
+        Ok((repository, _)) => status_of(&repository),
         Err(status) => status,
     }
 }
@@ -166,13 +166,16 @@ pub fn workspace_status(scope: &StatusScope) -> WorkspaceStatus {
 /// [`workspace_status`] does: through the anchored workspace handle, with
 /// `gix`'s isolated options and the section filter, and only when it is the
 /// plain `<workspace>/.git` repository. Call it after the control store is
-/// released.
+/// released. The anchored workspace handle is returned with it, so a caller
+/// can check a repository file without following a link.
 ///
 /// # Errors
 ///
 /// The [`WorkspaceStatus::NotRepository`] or [`WorkspaceStatus::Unavailable`]
 /// value to report instead.
-pub(crate) fn open_repository(scope: &StatusScope) -> Result<gix::Repository, WorkspaceStatus> {
+pub(crate) fn open_repository(
+    scope: &StatusScope,
+) -> Result<(gix::Repository, Workspace), WorkspaceStatus> {
     let OpenedScope {
         workspace_path,
         workspace,
@@ -187,7 +190,7 @@ pub(crate) fn open_repository(scope: &StatusScope) -> Result<gix::Repository, Wo
         // missing entry, so every failure names what `.git` is.
         return Err(without_head(&workspace, is_missing_entry(&error)));
     }
-    open_directory(&workspace_path)
+    open_directory(&workspace_path).map(|repository| (repository, workspace))
 }
 
 /// Name what `.git` is when `.git/HEAD` could not be read: nothing, a pointer

@@ -39,6 +39,27 @@ fn repository(directory: &Path, entries: &[(&str, EntryKind, &[u8])]) -> gix::Re
     repo
 }
 
+/// The broker's anchored handle on `directory`, as a registered workspace
+/// would have it.
+fn anchored(directory: &Path) -> Workspace {
+    let identity = omgcode_platform::directory_identity(&fs::File::open(directory).expect("open"))
+        .expect("identity");
+    let empty = RelativePath::new(Path::new("")).expect("empty");
+    Workspace::open(directory, identity, &empty, identity).expect("workspace")
+}
+
+/// The loose object path of the blob at `path` in `HEAD`.
+fn loose_object(directory: &Path, repo: &gix::Repository, path: &str) -> std::path::PathBuf {
+    let id = repo
+        .rev_parse_single(format!("HEAD:{path}").as_str())
+        .expect("blob")
+        .detach()
+        .to_hex()
+        .to_string();
+    let (folder, name) = id.split_at(2);
+    directory.join(".git/objects").join(folder).join(name)
+}
+
 fn components(path: &str) -> Vec<String> {
     path.split('/').map(str::to_owned).collect()
 }
@@ -181,31 +202,35 @@ fn reads_the_head_blob_of_a_nested_path_as_stored() {
         ],
     );
     assert_eq!(
-        head_version(&repo, &components("src/lib.rs")),
+        head_version(&repo, &anchored(temp.path()), &components("src/lib.rs")),
         HeadVersion::Content(FileContent::Text("fn one() {}\n".to_owned()))
     );
     assert_eq!(
-        head_version(&repo, &components("run.sh")),
+        head_version(&repo, &anchored(temp.path()), &components("run.sh")),
         HeadVersion::Content(FileContent::Text("echo hi\n".to_owned()))
     );
     assert_eq!(
-        head_version(&repo, &components("image.bin")),
+        head_version(&repo, &anchored(temp.path()), &components("image.bin")),
         HeadVersion::Content(FileContent::Binary)
     );
     assert_eq!(
-        head_version(&repo, &components("new.txt")),
+        head_version(&repo, &anchored(temp.path()), &components("new.txt")),
         HeadVersion::Absent
     );
     assert_eq!(
-        head_version(&repo, &components("src/lib.rs/below")),
+        head_version(
+            &repo,
+            &anchored(temp.path()),
+            &components("src/lib.rs/below")
+        ),
         HeadVersion::Absent
     );
     assert_eq!(
-        head_version(&repo, &components("link")),
+        head_version(&repo, &anchored(temp.path()), &components("link")),
         HeadVersion::Unavailable("the HEAD version is not a regular file")
     );
     assert_eq!(
-        head_version(&repo, &components("src")),
+        head_version(&repo, &anchored(temp.path()), &components("src")),
         HeadVersion::Unavailable("the HEAD version is not a regular file")
     );
 }
@@ -223,11 +248,11 @@ fn a_head_blob_over_the_bound_is_not_read() {
         ],
     );
     assert_eq!(
-        head_version(&repo, &components("large.txt")),
+        head_version(&repo, &anchored(temp.path()), &components("large.txt")),
         HeadVersion::Content(FileContent::TooLarge)
     );
     assert!(matches!(
-        head_version(&repo, &components("edge.txt")),
+        head_version(&repo, &anchored(temp.path()), &components("edge.txt")),
         HeadVersion::Content(FileContent::Text(text)) if text.len() == MAX_VIEW_BYTES
     ));
 }
@@ -245,7 +270,95 @@ fn a_branch_with_no_commit_has_no_head_version() {
     .to_thread_local();
     fs::write(temp.path().join("new.txt"), "x\n").expect("file");
     assert_eq!(
-        head_version(&repo, &components("new.txt")),
+        head_version(&repo, &anchored(temp.path()), &components("new.txt")),
         HeadVersion::Absent
+    );
+}
+
+#[test]
+fn a_repository_with_an_alternate_object_store_is_refused() {
+    let temp = tempfile::tempdir().expect("temp");
+    let other = tempfile::tempdir().expect("other");
+    repository(other.path(), &[("a.txt", EntryKind::Blob, b"outside\n")]);
+    repository(temp.path(), &[("a.txt", EntryKind::Blob, b"inside\n")]);
+    let info = temp.path().join(".git/objects/info");
+    fs::create_dir_all(&info).expect("info");
+    fs::write(
+        info.join("alternates"),
+        format!("{}\n", other.path().join(".git/objects").display()),
+    )
+    .expect("alternates");
+    // Reopened, so `gix` itself sees the alternate store.
+    let repo = gix::open_opts(temp.path(), gix::open::Options::isolated()).expect("open");
+    assert_eq!(
+        head_version(&repo, &anchored(temp.path()), &components("a.txt")),
+        HeadVersion::Unavailable(OBJECTS_OUTSIDE)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_object_file_or_folder_is_not_read() {
+    use std::os::unix::fs::symlink;
+
+    // The blob's loose file is a link to a copy outside the workspace.
+    let temp = tempfile::tempdir().expect("temp");
+    let outside = tempfile::tempdir().expect("outside");
+    let repo = repository(temp.path(), &[("a.txt", EntryKind::Blob, b"a\n")]);
+    let object = loose_object(temp.path(), &repo, "a.txt");
+    fs::copy(&object, outside.path().join("copy")).expect("copy");
+    fs::remove_file(&object).expect("remove");
+    symlink(outside.path().join("copy"), &object).expect("link");
+    assert_eq!(
+        head_version(&repo, &anchored(temp.path()), &components("a.txt")),
+        HeadVersion::Unavailable(OBJECTS_LINKED)
+    );
+
+    // A hard link has a second name, which may be outside the workspace.
+    let temp = tempfile::tempdir().expect("temp");
+    let repo = repository(temp.path(), &[("a.txt", EntryKind::Blob, b"a\n")]);
+    let object = loose_object(temp.path(), &repo, "a.txt");
+    fs::hard_link(&object, temp.path().join("second")).expect("hard link");
+    assert_eq!(
+        head_version(&repo, &anchored(temp.path()), &components("a.txt")),
+        HeadVersion::Unavailable(OBJECTS_LINKED)
+    );
+
+    // A link in the pack folder could be a pack from anywhere.
+    let temp = tempfile::tempdir().expect("temp");
+    let repo = repository(temp.path(), &[("a.txt", EntryKind::Blob, b"a\n")]);
+    let pack = temp.path().join(".git/objects/pack");
+    fs::create_dir_all(&pack).expect("pack");
+    symlink(outside.path().join("copy"), pack.join("pack-1.pack")).expect("link");
+    assert_eq!(
+        head_version(&repo, &anchored(temp.path()), &components("a.txt")),
+        HeadVersion::Unavailable(OBJECTS_LINKED)
+    );
+
+    // The whole object folder is a link to a copy outside the workspace.
+    let temp = tempfile::tempdir().expect("temp");
+    let moved = tempfile::tempdir().expect("moved");
+    let repo = repository(temp.path(), &[("a.txt", EntryKind::Blob, b"a\n")]);
+    let objects = temp.path().join(".git/objects");
+    fs::rename(&objects, moved.path().join("objects")).expect("move");
+    symlink(moved.path().join("objects"), &objects).expect("link");
+    assert_eq!(
+        head_version(&repo, &anchored(temp.path()), &components("a.txt")),
+        HeadVersion::Unavailable(OBJECTS_LINKED)
+    );
+}
+
+#[test]
+fn ordinary_pack_files_are_read() {
+    let temp = tempfile::tempdir().expect("temp");
+    let repo = repository(temp.path(), &[("a.txt", EntryKind::Blob, b"a\n")]);
+    let pack = temp.path().join(".git/objects/pack");
+    fs::create_dir_all(&pack).expect("pack");
+    // An ordinary file there is checked and passes; `gix` ignores a name
+    // without a matching index.
+    fs::write(pack.join("notes"), "x").expect("file");
+    assert_eq!(
+        head_version(&repo, &anchored(temp.path()), &components("a.txt")),
+        HeadVersion::Content(FileContent::Text("a\n".to_owned()))
     );
 }

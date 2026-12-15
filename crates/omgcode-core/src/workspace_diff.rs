@@ -17,6 +17,14 @@
 //!   `<workspace>/.git` repository. The blob's stored bytes are compared: no
 //!   attribute, filter, or diff driver is applied. A blob larger than
 //!   [`MAX_VIEW_BYTES`] is not read.
+//! - Unlike the Git tab, which only lists paths, the diff shows a blob's
+//!   bytes, so the blob must come from the workspace's own object store.
+//!   Before it is read, `.git/objects` is checked through the anchored
+//!   workspace handle, which follows no link: a repository with alternate
+//!   object stores is refused, `.git/objects`, its `pack` folder, and the
+//!   blob's loose folder must be folders, not links, and every pack file and
+//!   the blob's loose file must be an ordinary single-link file. A repository
+//!   whose objects are hard links, such as a local clone, is refused too.
 //!
 //! The lines are compared with `gix`'s built-in histogram diff, the one the
 //! model's `workspace_git_read` diff uses. When the `HEAD` version holds no CR
@@ -32,6 +40,7 @@ use gix::object::tree::EntryKind;
 use crate::git_status::{StatusScope, WorkspaceStatus, open_repository};
 use crate::workspace_entries::{EntriesError, EntriesScope};
 use crate::workspace_file::{FileContent, MAX_VIEW_BYTES, view_file};
+use omgcode_platform::broker::{self, DirectoryEntry, RelativePath, Workspace, is_missing_entry};
 
 /// How a run of lines differs between `HEAD` and the working file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -116,7 +125,7 @@ pub fn diff_with_head(
 ) -> Result<DiffContent, EntriesError> {
     let new = view_file(file)?;
     let old = match open_repository(status) {
-        Ok(repository) => head_version(&repository, file.components()),
+        Ok((repository, workspace)) => head_version(&repository, &workspace, file.components()),
         Err(WorkspaceStatus::NotRepository) => return Ok(DiffContent::NotRepository),
         Err(WorkspaceStatus::Unavailable(reason)) => HeadVersion::Unavailable(reason),
         Err(WorkspaceStatus::Changes { .. }) => {
@@ -205,7 +214,11 @@ fn compare(old: HeadVersion, new: FileContent) -> DiffContent {
 }
 
 /// The `HEAD` commit's version of the file named by `components`.
-fn head_version(repository: &gix::Repository, components: &[String]) -> HeadVersion {
+fn head_version(
+    repository: &gix::Repository,
+    workspace: &Workspace,
+    components: &[String],
+) -> HeadVersion {
     let commit = match repository.head_commit() {
         Ok(commit) => commit,
         Err(_) => {
@@ -230,6 +243,9 @@ fn head_version(repository: &gix::Repository, components: &[String]) -> HeadVers
         return HeadVersion::Unavailable("the HEAD version is not a regular file");
     }
     let id = entry.object_id();
+    if let Err(reason) = objects_are_inside(repository, workspace, id) {
+        return HeadVersion::Unavailable(reason);
+    }
     let unreadable = HeadVersion::Unavailable("the HEAD version cannot be read");
     let Ok(header) = repository.find_header(id) else {
         return unreadable;
@@ -246,6 +262,78 @@ fn head_version(repository: &gix::Repository, components: &[String]) -> HeadVers
         return HeadVersion::Content(FileContent::Binary);
     }
     HeadVersion::Content(String::from_utf8(data).map_or(FileContent::Binary, FileContent::Text))
+}
+
+/// The object store is outside the workspace or names another one.
+const OBJECTS_OUTSIDE: &str =
+    "the repository reads objects from outside the workspace, which a diff does not show";
+/// An object folder or file is a link, a hard link, or a special entry.
+const OBJECTS_LINKED: &str =
+    "the repository's objects include a link or a linked file, which a diff does not read";
+/// A folder holds more entries than the broker lists.
+const OBJECTS_TOO_MANY: &str = "the repository has too many object files to check";
+
+/// Check, before `id` is read, that every place `gix` can read it from is in
+/// the workspace's own `.git/objects`: no alternate store, the expected
+/// object folder, and only folders and single-link regular files on the way,
+/// each seen through the anchored handle without following a link.
+fn objects_are_inside(
+    repository: &gix::Repository,
+    workspace: &Workspace,
+    id: gix::ObjectId,
+) -> Result<(), &'static str> {
+    let store = repository.objects.store_ref();
+    if store.path() != repository.git_dir().join("objects") {
+        return Err(OBJECTS_OUTSIDE);
+    }
+    match store.alternate_db_paths() {
+        Ok(paths) if paths.is_empty() => {}
+        _ => return Err(OBJECTS_OUTSIDE),
+    }
+    // `gix` found the blob, so the folder exists; a missing one is a link or
+    // a race, and is refused either way.
+    if entries(workspace, ".git/objects")?.is_none() {
+        return Err(OBJECTS_LINKED);
+    }
+    if let Some(info) = entries(workspace, ".git/objects/info")?
+        && info.iter().any(|entry| entry.name == "alternates")
+    {
+        return Err(OBJECTS_OUTSIDE);
+    }
+    if let Some(packs) = entries(workspace, ".git/objects/pack")?
+        && packs
+            .iter()
+            .any(|entry| entry.kind != broker::EntryKind::File)
+    {
+        return Err(OBJECTS_LINKED);
+    }
+    let hex = id.to_hex().to_string();
+    let (folder, name) = hex.split_at(2);
+    if let Some(loose) = entries(workspace, &format!(".git/objects/{folder}"))?
+        && loose
+            .iter()
+            .any(|entry| entry.name == name && entry.kind != broker::EntryKind::File)
+    {
+        return Err(OBJECTS_LINKED);
+    }
+    Ok(())
+}
+
+/// The entries of a workspace folder, `None` when it does not exist. A link
+/// anywhere on the path, a folder too large to list, or any other failure is
+/// an error, never a fallback.
+fn entries(workspace: &Workspace, path: &str) -> Result<Option<Vec<DirectoryEntry>>, &'static str> {
+    let path = RelativePath::new(std::path::Path::new(path)).map_err(|_| OBJECTS_LINKED)?;
+    match workspace.list(
+        &path,
+        broker::MAX_DIRECTORY_ENTRIES,
+        broker::MAX_DIRECTORY_NAME_UNITS,
+    ) {
+        Ok(listing) if listing.truncated => Err(OBJECTS_TOO_MANY),
+        Ok(listing) => Ok(Some(listing.entries)),
+        Err(error) if is_missing_entry(&error) => Ok(None),
+        Err(_) => Err(OBJECTS_LINKED),
+    }
 }
 
 #[cfg(test)]

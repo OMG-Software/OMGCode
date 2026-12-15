@@ -553,6 +553,8 @@ describe("the diff view (ADR-0160)", () => {
       "Side by side",
     );
 
+    // Closing the viewer keeps the choice for the next diff.
+    viewer.close();
     viewer.showDiff({ sessionId: "s-1", path: ["src", "lib.rs"] });
     await settle();
     expect(viewer.element.querySelector(".diff-split")).not.toBeNull();
@@ -689,11 +691,12 @@ describe("wrapping lines", () => {
     expect(lines.map((line) => line.classList.contains("wrapped"))).toEqual([false, false, false]);
   });
 
-  it("keeps the wrap choice for the next file and for the diff view", async () => {
+  it("keeps the wrap choice for the next file and for the diff view, after closing", async () => {
     fakeLayout({ long: 2 });
     await viewing("long\n");
     control("Wrap lines").click();
     vi.runAllTimers();
+    viewer.close();
 
     ipc.on("workspace_file_diff", () =>
       compared({

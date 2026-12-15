@@ -49,7 +49,8 @@ handlers on Windows) and starts one, unconfined, after a native confirmation
 that names it, with no shell. The Windows path has not run
 ([ADR-0155](docs/adr/0155-view-a-workspace-file-and-open-it-with-an-installed-application.md)).
 A Git row's menu adds **Diff**: Rust reads the file through the broker and
-its `HEAD` version in process with `gix`, running no program, and the viewer
+its `HEAD` version in process with `gix`, running no program and reading only
+objects whose files lie in the workspace's `.git/objects`, and the viewer
 shows the lines stacked or side by side in a colour-blind-checked green and
 red with `+` and `−` signs. Both views can wrap lines, marking each wrapped
 row with `↩`. No diff was opened in the running desktop

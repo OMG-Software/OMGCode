@@ -181,8 +181,9 @@ function splitTable(rows: readonly DiffRow[], largest: number): HTMLElement {
  *
  * **Wrap lines** wraps long lines instead of scrolling sideways; a wrapped line shows
  * {@link WRAP_MARK} at the end of each visual row it continues past. The marks are measured after
- * layout and redrawn when the view's width changes. The wrap choice and the diff layout last
- * until the window closes.
+ * layout and redrawn when the view's width changes. The wrap choice and the diff layout carry over
+ * to the next file, so closing the viewer keeps them; they last until the `main` window closes or
+ * reloads, and nothing is stored.
  */
 export function createFileViewer(): FileViewer {
   const title = el("h2", {

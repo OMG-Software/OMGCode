@@ -43,6 +43,15 @@ allows no `data:` image.
      must be a regular or executable file; its blob is read only when it is
      at most 1 MiB, and its stored bytes are compared, with no attribute,
      filter, or diff driver.
+   - The blob must come from the workspace's own object store. Before it is
+     read, `.git/objects` is checked through the anchored workspace handle,
+     which follows no link. A repository with an `objects/info/alternates`
+     file, or one `gix` reports alternate stores for, is `unavailable`.
+     `.git/objects`, its `pack` folder, and the blob's loose folder must be
+     folders, not links, and every pack file and the blob's loose file must be
+     an ordinary single-link file. A repository whose objects are hard links,
+     such as a local clone made with them, is therefore `unavailable` too. A
+     folder with more than 512 entries cannot be checked and is refused.
    - No entry at the path, or a branch with no commit, means the file is new:
      every line is added.
    - Lines are compared with `gix`'s built-in histogram diff, which the
@@ -86,8 +95,10 @@ allows no `data:` image.
    padding at the end of each visual row the line continues past. The marks
    are text, hidden from assistive technology and not selectable. They are
    measured after layout, in one read pass and one write pass, and redrawn
-   when the view's width changes. The wrap choice and the diff layout last
-   until the window closes.
+   when the view's width changes. The wrap choice and the diff layout carry
+   over to the next file the viewer opens, so closing the viewer keeps them;
+   they last until the `main` window closes or reloads, and nothing is
+   stored.
 6. **Large files stay responsive.** At most 20,000 rows are drawn. A longer
    file in **View** is one text node without numbers or marks, as before, and
    a longer comparison shows its first 20,000 rows and says so.
@@ -114,6 +125,11 @@ allows no `data:` image.
   content security policy, and a pseudo-element can repeat a glyph only a
   fixed number of times. Measuring each line gives one mark per wrapped row
   with no limit.
+- **Read through the object store as the status run does.** An
+  `objects/info/alternates` entry, a linked object folder, or a linked pack
+  could then show a blob from another repository on the host. The status run
+  only lists paths, but the diff shows bytes, which would disclose host data
+  the workspace was not granted.
 - **Remove the side panel's minimum for the conversation as well.** The
   composer needs its width; the operator can still collapse the sessions
   panel for more room.
@@ -124,16 +140,23 @@ allows no `data:` image.
   `workspace_file_diff` returns at most 2 MiB of file text, from one file the
   operator chose, and starts nothing.
 - The webview now receives a file's committed text as well as its working
-  text. Both are shown as text nodes. The `HEAD` read touches the object
-  store the repository names, which can include an `objects/info/alternates`
-  entry outside the workspace, as the status run already does (ADR-0085).
+  text. Both are shown as text nodes. The status run (ADR-0085) may still
+  read an alternate object store outside the workspace to decide which paths
+  to list, but the diff shows bytes, so it reads only objects whose files are
+  inside `.git/objects`. A loose tree or commit is not checked by name: it
+  only chooses which blob is read, and the shown bytes always come from a
+  pack or loose file inside the workspace. The check and the read are
+  separate steps, so a writer that swaps an object file between them is not
+  detected.
 - The two reads happen at different moments, so a file or commit that
   changes between them is compared as found. The comparison is display only.
 - Deleted files still offer no menu, so they cannot be diffed yet.
 - Observed:
   - Core tests cover the line runs, a changed final newline, CRLF
     normalization, binary and oversized sides, nested paths, a link or folder
-    in `HEAD`, and a branch with no commit.
+    in `HEAD`, a branch with no commit, and a refused alternate store,
+    linked or hard-linked loose object, linked pack, and linked object
+    folder.
   - App tests through `DesktopService` cover a changed, an unchanged, and a
     new file in a real repository made with `gix`, a folder that is not a
     repository, a binary side, refusals, and a link.
