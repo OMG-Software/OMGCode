@@ -203,11 +203,12 @@ pub fn add_worktree(
         should_interrupt,
     );
     match added {
-        Ok(worktree) => {
-            #[cfg(windows)]
-            ordinary_links(&request.destination, worktree.git_dir())?;
-            #[cfg(not(windows))]
-            drop(worktree);
+        Ok((worktree, _checkout)) => {
+            // Checked on every platform so it always compiles; only Windows
+            // has extended-length paths.
+            if cfg!(windows) {
+                ordinary_links(&request.destination, worktree.git_dir())?;
+            }
             Ok(WorktreeAdded {
                 branch: name.as_bstr().to_string(),
                 base: base.as_bstr().to_string(),
@@ -239,7 +240,6 @@ pub fn add_worktree(
 /// Windows refuses a repository reached through such a link as possibly not
 /// local ("dubious ownership"), so the operator's own `git` in the worktree
 /// would fail.
-#[cfg(windows)]
 fn ordinary_links(destination: &Path, git_dir: &Path) -> Result<(), GitWriteError> {
     for link in [destination.join(".git"), git_dir.join("gitdir")] {
         let text = std::fs::read(&link).map_err(|_| GitWriteError::Unreadable)?;
@@ -255,7 +255,6 @@ fn ordinary_links(destination: &Path, git_dir: &Path) -> Result<(), GitWriteErro
 /// `//server/share/x`, after an optional `gitdir: ` prefix. `None` when the
 /// path has no such prefix, or another kind (`//?/Volume{...}`), which is
 /// left alone.
-#[cfg(any(windows, test))]
 pub(super) fn ordinary_link(text: &[u8]) -> Option<Vec<u8>> {
     const VERBATIM: &[u8] = b"//?/";
     let (prefix, path) = match text.strip_prefix(b"gitdir: ") {
