@@ -398,6 +398,9 @@ Changes are recorded here before a release version is assigned.
     changes or untracked files is kept), core removes the empty folder and
     unregisters it, and the branch is deleted only when merged. The trusted
     CLI `workspace remove-worktree <id> [--keep-branch]` does the same.
+  - The `omgcode` program now links with an 8 MiB main-thread stack on
+    Windows, the size Linux gives: a debug build's command-line parser no
+    longer fit the 1 MiB Windows default once these commands were added.
   - The Git worker's wire protocol is version 3. `gix` gains the
     `worktree-mutation` feature and seven packages (see the development
     guide).
