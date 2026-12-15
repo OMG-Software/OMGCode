@@ -62,7 +62,59 @@ const PAIRS: Array<[string, string]> = [
   ["warn", "warn-bg"],
   ["text", "mark"],
   ["bg", "text"],
+  // The diff view (ADR-0159): code on a changed line, and each sign on its own line's tint.
+  ["text", "diff-added-bg"],
+  ["text", "diff-removed-bg"],
+  ["diff-added", "diff-added-bg"],
+  ["diff-removed", "diff-removed-bg"],
+  ["diff-added", "surface-2"],
+  ["diff-removed", "surface-2"],
 ];
+
+/**
+ * Machado, Oliveira and Fernandes (2009) simulation matrices at full severity, applied to linear
+ * RGB, for the two red-green colour vision deficiencies.
+ */
+const DEFICIENCIES: Record<string, ReadonlyArray<readonly [number, number, number]>> = {
+  deuteranopia: [
+    [0.367322, 0.860646, -0.227968],
+    [0.280085, 0.672501, 0.047413],
+    [-0.01182, 0.04294, 0.968881],
+  ],
+  protanopia: [
+    [0.152286, 1.052583, -0.204868],
+    [0.114503, 0.786281, 0.099216],
+    [-0.003882, -0.048116, 1.051998],
+  ],
+};
+
+function linear(hex: string): [number, number, number] {
+  return [channel(hex, 1), channel(hex, 3), channel(hex, 5)];
+}
+
+/** CIELAB under D65 from linear sRGB. */
+function lab([r, g, b]: readonly number[]): [number, number, number] {
+  const [rr, gg, bb] = [r ?? 0, g ?? 0, b ?? 0];
+  const x = (0.4124 * rr + 0.3576 * gg + 0.1805 * bb) / 0.95047;
+  const y = 0.2126 * rr + 0.7152 * gg + 0.0722 * bb;
+  const z = (0.0193 * rr + 0.1192 * gg + 0.9505 * bb) / 1.08883;
+  const f = (t: number): number => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
+}
+
+/** CIE76 colour difference between two colours as a viewer with `deficiency` sees them. */
+function seenDifference(a: string, b: string, deficiency: string): number {
+  const matrix = DEFICIENCIES[deficiency] ?? [];
+  const simulate = (hex: string): number[] => {
+    const rgb = linear(hex);
+    return matrix.map((row) =>
+      Math.min(1, Math.max(0, row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2])),
+    );
+  };
+  const [l1, a1, b1] = lab(simulate(a));
+  const [l2, a2, b2] = lab(simulate(b));
+  return Math.hypot(l1 - l2, a1 - a2, b1 - b2);
+}
 
 describe("theme tokens", () => {
   it("declares one dark scheme and no light override", () => {
@@ -84,6 +136,28 @@ describe("theme tokens", () => {
   it.each(["bg", "surface", "surface-2"])("control borders and focus reach 3:1 on %s", (bg) => {
     expect(contrast(token("control-border"), token(bg))).toBeGreaterThanOrEqual(3);
     expect(contrast(token("accent"), token(bg))).toBeGreaterThanOrEqual(3);
+  });
+
+  // Added and removed lines must stay apart for red-green colour blindness (ADR-0159). A CIE76
+  // difference above about 10 is plainly visible side by side; the signs and the line tints are
+  // held well above it. The + and − signs carry the change without colour as well.
+  it.each(Object.keys(DEFICIENCIES))("added and removed stay distinct under %s", (deficiency) => {
+    expect(
+      seenDifference(token("diff-added-bg"), token("diff-removed-bg"), deficiency),
+    ).toBeGreaterThanOrEqual(15);
+    expect(
+      seenDifference(token("diff-added"), token("diff-removed"), deficiency),
+    ).toBeGreaterThanOrEqual(25);
+  });
+
+  it("simulates colour vision with the reference matrices", () => {
+    // Pure red and green differ hugely with full colour vision and far less under deuteranopia.
+    const normal = Math.hypot(
+      ...lab(linear("#ff0000")).map((value, index) => value - (lab(linear("#00ff00"))[index] ?? 0)),
+    );
+    expect(normal).toBeGreaterThan(150);
+    expect(seenDifference("#ff0000", "#00ff00", "deuteranopia")).toBeLessThan(normal / 3);
+    expect(seenDifference("#777777", "#777777", "protanopia")).toBeCloseTo(0, 5);
   });
 
   it("computes the reference contrast values correctly", () => {

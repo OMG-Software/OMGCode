@@ -86,7 +86,7 @@ meaningful alternative does not need an ADR.
 | [0069: Allow ReFS, btrfs, XFS, tmpfs, and ZFS for trusted apply](0069-allow-refs-btrfs-xfs-tmpfs-and-zfs-for-trusted-apply.md) | Accepted; amended by ADR-0156 | 2026-11-20 |
 | [0070: Keep checkpoints in a protected per-workspace `.OMGCode` folder](0070-keep-checkpoints-in-a-protected-per-workspace-omgcode-folder.md) | Accepted | 2026-11-20 |
 | [0071: Choose the provider and model per session and add Ollama Cloud](0071-choose-the-provider-and-model-per-session-and-add-ollama-cloud.md) | Accepted, amended by ADR-0080, ADR-0084, ADR-0089, and ADR-0092 | 2026-11-20 |
-| [0072: Resize and collapse the main window panels and follow the transcript end](0072-resize-and-collapse-the-main-window-panels-and-follow-the-transcript-end.md) | Accepted, amended by ADR-0083 and ADR-0101 | 2026-11-20 |
+| [0072: Resize and collapse the main window panels and follow the transcript end](0072-resize-and-collapse-the-main-window-panels-and-follow-the-transcript-end.md) | Accepted, amended by ADR-0083, ADR-0101, and ADR-0159 | 2026-11-20 |
 | [0073: Remove extra data folder grants after operator confirmation](0073-remove-extra-data-folder-grants-after-operator-confirmation.md) | Accepted | 2026-11-20 |
 | [0074: Give chat bubbles a shared width](0074-give-chat-bubbles-a-shared-width.md) | Accepted | 2026-11-23 |
 | [0075: Budget model requests for sequential tool calls](0075-budget-model-requests-for-sequential-tool-calls.md) | Accepted, amended by ADR-0076 and ADR-0077 | 2026-11-23 |
@@ -169,7 +169,8 @@ meaningful alternative does not need an ADR.
 | [0152: Guide a first run through setup in the settings window](0152-guide-a-first-run-through-setup-in-the-settings-window.md) | Accepted | 2026-12-14 |
 | [0153: Prepare the Linux desktop's cgroup before it starts any child](0153-prepare-the-linux-desktops-cgroup-before-it-starts-any-child.md) | Accepted | 2026-12-14 |
 | [0154: Propose a Rust installed without rustup](0154-propose-a-rust-installed-without-rustup.md) | Accepted | 2026-12-14 |
-| [0155: View a workspace file and open it with an installed application](0155-view-a-workspace-file-and-open-it-with-an-installed-application.md) | Accepted | 2026-12-14 |
+| [0155: View a workspace file and open it with an installed application](0155-view-a-workspace-file-and-open-it-with-an-installed-application.md) | Accepted; extended by ADR-0159 | 2026-12-14 |
 | [0156: Keep a file's SELinux label through checkpointed apply](0156-keep-a-files-selinux-label-through-checkpointed-apply.md) | Accepted | 2026-12-14 |
 | [0157: Compact the latest turn before a turn and ask for the summary last](0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md) | Accepted | 2026-12-15 |
 | [0158: Check every repository Git could use for a credentialed run](0158-check-every-repository-git-could-use-for-a-credentialed-run.md) | Accepted | 2026-12-15 |
+| [0159: Diff a changed file against HEAD, wrap viewer lines, and widen the side panel](0159-diff-a-changed-file-against-head-wrap-viewer-lines-and-widen-the-side-panel.md) | Accepted | 2026-12-15 |

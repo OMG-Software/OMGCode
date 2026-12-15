@@ -11,6 +11,10 @@
 //! that names the application, its program, and the file. The webview never
 //! names a program, an argument, or a host path.
 //!
+//! [`DesktopService::workspace_file_diff`] compares the file with its version
+//! in the workspace's `HEAD` commit, read in process by `gix` as the Git tab
+//! reads the status (ADR-0085, ADR-0159).
+//!
 //! None of these is a model action. They do not need the workspace's `read`
 //! preference, are not journaled, and grant nothing. A started application
 //! runs as the operator, outside the sandbox, on a file a model may have
@@ -18,7 +22,9 @@
 //! but not opened in another application, because it holds a pull request's
 //! files from another account.
 
+use omgcode_core::git_status::status_scope;
 use omgcode_core::turn::display_safe_line;
+use omgcode_core::workspace_diff::{DiffContent, LineChange, diff_with_head};
 use omgcode_core::workspace_entries::{EntriesError, EntriesScope};
 use omgcode_core::workspace_file::{
     FileContent, MAX_VIEW_BYTES, OpenTarget, file_scope, is_missing, open_target, view_file,
@@ -75,6 +81,71 @@ pub struct FileView {
     /// untrusted text, shown as a text node.
     pub text: String,
     /// The largest file shown.
+    pub max_bytes: u64,
+}
+
+/// What a comparison with `HEAD` found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileDiffState {
+    /// `old_text`, `new_text`, and `runs` hold the comparison.
+    Text,
+    /// A side is not UTF-8 text; nothing is returned.
+    Binary,
+    /// A side is larger than `max_bytes`; nothing is returned.
+    TooLarge,
+    /// The workspace folder is not a Git repository.
+    NotRepository,
+    /// The repository or the file's `HEAD` version cannot be read; `note`
+    /// says why.
+    Unavailable,
+}
+
+/// How a run of lines differs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffRunKind {
+    /// In both versions.
+    Same,
+    /// Only in `HEAD`.
+    Removed,
+    /// Only in the working file.
+    Added,
+}
+
+/// Consecutive lines that differ the same way.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct DiffRunView {
+    /// How they differ.
+    pub kind: DiffRunKind,
+    /// How many lines, at least one.
+    pub lines: u32,
+}
+
+/// A file compared with its version in `HEAD`, for the diff view.
+///
+/// A line ends after each `\n`, and a last line without one is still a line.
+/// The `same` and `removed` runs count the lines of `old_text`, and the `same`
+/// and `added` runs those of `new_text`. Both texts are untrusted and shown as
+/// text nodes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct FileDiffView {
+    /// What the comparison found.
+    pub state: FileDiffState,
+    /// A fixed reason when `state` is `unavailable`. Never file content.
+    pub note: Option<String>,
+    /// Whether `HEAD` holds the file. When it does not, every line is added.
+    pub in_head: bool,
+    /// The `HEAD` version's text when `state` is `text`, else empty.
+    pub old_text: String,
+    /// The working file's text when `state` is `text`, else empty.
+    pub new_text: String,
+    /// The runs, in order, when `state` is `text`, else empty.
+    pub runs: Vec<DiffRunView>,
+    /// The working file's CRLF line endings were compared, and are returned,
+    /// as LF, because the `HEAD` version has none.
+    pub line_endings_normalized: bool,
+    /// The largest side compared.
     pub max_bytes: u64,
 }
 
@@ -145,6 +216,44 @@ impl DesktopService {
                 max_bytes,
             },
         })
+    }
+
+    /// One file of the session's registered workspace compared, by line, with
+    /// its version in the workspace's `HEAD` commit (ADR-0159).
+    ///
+    /// The working file is read through the broker as
+    /// [`Self::workspace_file_view`] reads it. The `HEAD` version is read in
+    /// process by `gix` from the plain `<workspace>/.git` repository, with no
+    /// program run and no filter applied. Read-only, not a model action, not
+    /// journaled, and it grants nothing. A review session has no registered
+    /// workspace and is refused.
+    ///
+    /// # Errors
+    ///
+    /// `not_found` for an unknown session or a missing file,
+    /// `unknown_workspace` for a session whose workspace is not registered
+    /// here, `invalid_request` for an unacceptable path or a file that cannot
+    /// be read, `busy`, `control`, or `internal`. Repository problems are
+    /// states, not errors.
+    pub fn workspace_file_diff(
+        &self,
+        request: WorkspaceFileRequest,
+    ) -> Result<FileDiffView, DesktopError> {
+        let Some((store, workspace_id)) = self.session_workspace(SessionRequest {
+            session_id: request.session_id,
+        })?
+        else {
+            return Err(DesktopError::unknown_workspace());
+        };
+        let file =
+            file_scope(&store, workspace_id, &request.path).map_err(|error| file_error(&error))?;
+        let status = status_scope(&store, workspace_id)
+            .map_err(|error| DesktopError::from_control(&error))?;
+        // Reading both sides touches the disk and the object store: release
+        // the settings lock first, as the status and the view do.
+        drop(store);
+        let content = diff_with_head(&status, &file).map_err(|error| file_error(&error))?;
+        Ok(diff_view(content))
     }
 
     /// The applications that can open one file of the session's workspace.
@@ -287,6 +396,48 @@ fn confirmation(components: &[String], target: &OpenTarget, handler: &Handler) -
             display_safe_line(&target.path.to_string_lossy()),
         ),
     }
+}
+
+/// Shape a comparison for the wire.
+fn diff_view(content: DiffContent) -> FileDiffView {
+    let mut view = FileDiffView {
+        state: FileDiffState::Text,
+        note: None,
+        in_head: false,
+        old_text: String::new(),
+        new_text: String::new(),
+        runs: Vec::new(),
+        line_endings_normalized: false,
+        max_bytes: u64::try_from(MAX_VIEW_BYTES).unwrap_or(u64::MAX),
+    };
+    match content {
+        DiffContent::Text(diff) => {
+            view.in_head = diff.in_head;
+            view.old_text = diff.old;
+            view.new_text = diff.new;
+            view.line_endings_normalized = diff.normalized;
+            view.runs = diff
+                .runs
+                .into_iter()
+                .map(|run| DiffRunView {
+                    kind: match run.change {
+                        LineChange::Same => DiffRunKind::Same,
+                        LineChange::Removed => DiffRunKind::Removed,
+                        LineChange::Added => DiffRunKind::Added,
+                    },
+                    lines: run.lines,
+                })
+                .collect();
+        }
+        DiffContent::Binary => view.state = FileDiffState::Binary,
+        DiffContent::TooLarge => view.state = FileDiffState::TooLarge,
+        DiffContent::NotRepository => view.state = FileDiffState::NotRepository,
+        DiffContent::Unavailable(reason) => {
+            view.state = FileDiffState::Unavailable;
+            view.note = Some(reason.to_owned());
+        }
+    }
+    view
 }
 
 /// Map a file failure. Fixed text only: no path, no native error text.

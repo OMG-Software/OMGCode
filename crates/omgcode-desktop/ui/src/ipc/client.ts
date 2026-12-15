@@ -9,6 +9,7 @@ import type {
   ComposerPreferences,
   ConnectionStatus,
   ContextBreakdown,
+  FileDiffView,
   FileHandlers,
   FileView,
   GitStatusView,
@@ -176,6 +177,12 @@ export const api = {
   /** The whole text of one workspace file, up to 1 MiB, read-only (ADR-0155). */
   workspaceFileView: (sessionId: string, path: string[]) =>
     invokeCommand<FileView>("workspace_file_view", { session_id: sessionId, path }),
+  /**
+   * One workspace file compared by line with its version in `HEAD`, which Rust reads in process
+   * with no program run (ADR-0159). Read-only.
+   */
+  workspaceFileDiff: (sessionId: string, path: string[]) =>
+    invokeCommand<FileDiffView>("workspace_file_diff", { session_id: sessionId, path }),
   /** The applications that can open one workspace file. Starts nothing (ADR-0155). */
   workspaceFileHandlers: (sessionId: string, path: string[]) =>
     invokeCommand<FileHandlers>("workspace_file_handlers", { session_id: sessionId, path }),

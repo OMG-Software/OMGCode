@@ -182,6 +182,33 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.102.0: the desktop's Git tab compares a changed file with its
+  last commit, the file viewer wraps lines, and the right-hand panel can be
+  widened as far as the window allows
+  ([ADR-0159](docs/adr/0159-diff-a-changed-file-against-head-wrap-viewer-lines-and-widen-the-side-panel.md)).
+  - A Git row's menu adds **Diff** after **View**. The new `main` command
+    `workspace_file_diff` reads the working file through the broker, as
+    **View** does, and its `HEAD` version in process with `gix` from the
+    repository the Git tab opens, with no program, filter, or diff driver.
+    Each side is at most 1 MiB. Lines are compared with `gix`'s histogram
+    diff; CRLF in the working file is compared as LF when `HEAD` has no CR,
+    and the view says so. A file not in `HEAD` shows every line added.
+  - The diff view shows **Stacked** rows with both line numbers, or **Side by
+    side**, `HEAD` on the left. A changed line has a bluish-green or
+    vermilion-red tint, a `+` or `−` sign, a bar at its start, and a hidden
+    "Added" or "Removed" for screen readers. A token test simulates
+    deuteranopia and protanopia and keeps the two colours apart.
+  - The viewer draws each line as its own numbered text node. **Wrap lines**
+    in both views wraps long lines and puts a `↩` mark at the end of each
+    visual row a line continues past. At most 20,000 rows are drawn.
+  - The right-hand panel's 720-pixel maximum is gone; only the conversation's
+    360-pixel minimum and the sessions panel bound it.
+  - The shell has 106 commands, 47 in `main`.
+  - Tests: core tests for the line runs and the `HEAD` read, app tests
+    through `DesktopService` against repositories made with `gix`, and
+    frontend tests for the menu, both layouts, the states, wrap marks, the
+    panel width, the colours, and the mock. The desktop crate's tests were
+    not run locally, and no diff was opened in the running desktop.
 - Version 0.101.0: the Files and Git tabs of the desktop's right-hand panel
   open a file. A right-click, the context-menu key, or Shift+F10 on a file
   row shows **View** and **Open with**

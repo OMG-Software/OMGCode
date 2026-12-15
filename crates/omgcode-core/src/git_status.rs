@@ -156,14 +156,28 @@ pub fn status_scope(
 /// [`WorkspaceStatus::NotRepository`] value.
 #[must_use]
 pub fn workspace_status(scope: &StatusScope) -> WorkspaceStatus {
+    match open_repository(scope) {
+        Ok(repository) => status_of(&repository),
+        Err(status) => status,
+    }
+}
+
+/// Open the repository of a workspace whose scope [`status_scope`] took, as
+/// [`workspace_status`] does: through the anchored workspace handle, with
+/// `gix`'s isolated options and the section filter, and only when it is the
+/// plain `<workspace>/.git` repository. Call it after the control store is
+/// released.
+///
+/// # Errors
+///
+/// The [`WorkspaceStatus::NotRepository`] or [`WorkspaceStatus::Unavailable`]
+/// value to report instead.
+pub(crate) fn open_repository(scope: &StatusScope) -> Result<gix::Repository, WorkspaceStatus> {
     let OpenedScope {
         workspace_path,
         workspace,
         ..
-    } = match open_scope(&scope.0) {
-        Ok(opened) => opened,
-        Err(reason) => return WorkspaceStatus::Unavailable(reason),
-    };
+    } = open_scope(&scope.0).map_err(WorkspaceStatus::Unavailable)?;
     // `.git/HEAD` read through the anchored handle proves `.git` is a real
     // folder inside the workspace, not a link or a pointer file.
     let head = RelativePath::new(Path::new(".git/HEAD"))
@@ -171,9 +185,9 @@ pub fn workspace_status(scope: &StatusScope) -> WorkspaceStatus {
     if let Err(error) = head {
         // `.git/HEAD` below a `.git` file fails as "not a directory", not as a
         // missing entry, so every failure names what `.git` is.
-        return without_head(&workspace, is_missing_entry(&error));
+        return Err(without_head(&workspace, is_missing_entry(&error)));
     }
-    status_of_directory(&workspace_path)
+    open_directory(&workspace_path)
 }
 
 /// Name what `.git` is when `.git/HEAD` could not be read: nothing, a pointer
@@ -201,15 +215,34 @@ fn without_head(workspace: &Workspace, head_missing: bool) -> WorkspaceStatus {
     }
 }
 
-/// The status of the repository whose worktree is exactly `directory`.
+/// The status of the repository whose worktree is exactly `directory`, for
+/// tests that have no registered workspace.
+#[cfg(test)]
 pub(crate) fn status_of_directory(directory: &Path) -> WorkspaceStatus {
+    match open_directory(directory) {
+        Ok(repository) => status_of(&repository),
+        Err(status) => status,
+    }
+}
+
+/// Open the repository whose worktree is exactly `directory`.
+fn open_directory(directory: &Path) -> Result<gix::Repository, WorkspaceStatus> {
     let Ok(repository) = gix::open_opts(directory, open_options()) else {
-        return WorkspaceStatus::Unavailable("the repository cannot be read");
+        return Err(WorkspaceStatus::Unavailable(
+            "the repository cannot be read",
+        ));
     };
     if !is_exactly(&repository, directory) {
-        return WorkspaceStatus::Unavailable("the repository is not the workspace's own");
+        return Err(WorkspaceStatus::Unavailable(
+            "the repository is not the workspace's own",
+        ));
     }
-    match collect(&repository, None) {
+    Ok(repository)
+}
+
+/// The changed paths of an opened repository.
+fn status_of(repository: &gix::Repository) -> WorkspaceStatus {
+    match collect(repository, None) {
         Ok((paths, truncated)) => WorkspaceStatus::Changes { paths, truncated },
         Err(CollectFailure::Unavailable(reason)) => WorkspaceStatus::Unavailable(reason),
         Err(CollectFailure::Interrupted) => {

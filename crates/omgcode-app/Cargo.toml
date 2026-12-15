@@ -26,6 +26,8 @@ uuid.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+# Builds a repository in diff-view tests with no Git program (ADR-0159).
+gix.workspace = true
 tempfile.workspace = true
 
 [lints]

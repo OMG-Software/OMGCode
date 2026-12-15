@@ -9,7 +9,7 @@
  * dividers, which never collapse a section, use `createSplitter` with the same keys.
  */
 
-import { setSizeProperty } from "../ui/size_property";
+import { MAX_SECTION_SIZE, setSizeProperty } from "../ui/size_property";
 import { KEY_STEP, LARGE_KEY_STEP } from "../ui/splitter";
 
 export { KEY_STEP, LARGE_KEY_STEP };
@@ -22,8 +22,14 @@ export interface PanelLimits {
 }
 
 export const LEFT_PANEL: PanelLimits = { min: 200, max: 480, initial: 260, collapsed: false };
-// The terminal panel opens collapsed: it has no backend yet, and the conversation keeps the room.
-export const RIGHT_PANEL: PanelLimits = { min: 240, max: 720, initial: 360, collapsed: true };
+// The side panel opens collapsed, so the conversation keeps the room. It has no width limit of
+// its own: it may grow until the conversation reaches its minimum and the sessions panel its own.
+export const RIGHT_PANEL: PanelLimits = {
+  min: 240,
+  max: MAX_SECTION_SIZE,
+  initial: 360,
+  collapsed: true,
+};
 /** The conversation's width that resizing a panel does not take from it. */
 export const CENTER_MIN_WIDTH = 360;
 /** Matches `--rail-width` in main.css. */

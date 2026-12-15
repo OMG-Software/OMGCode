@@ -34,6 +34,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "workspace_file_view",
     "workspace_file_handlers",
     "workspace_file_open_with",
+    "workspace_file_diff",
     "connection_status",
     "connection_select",
     "session_model_select",

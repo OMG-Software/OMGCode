@@ -30,6 +30,13 @@
   --warn-bg: #2b2410;
   --success: #62d394;
   --mark: #6a4310;
+  /* The diff view (ADR-0159): a bluish green and a vermilion red, chosen so that added and
+     removed lines stay apart under simulated deuteranopia and protanopia, which
+     tests/tokens.test.ts checks. Every changed line also has a + or − sign. */
+  --diff-added: #3fd9b4;
+  --diff-added-bg: #10413a;
+  --diff-removed: #fb6a56;
+  --diff-removed-bg: #461410;
   --radius: 6px;
   --radius-lg: 10px;
   /* A card on the window background, and a darker panel inside one (ADR-0136, ADR-0137). */

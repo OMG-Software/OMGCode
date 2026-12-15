@@ -1,5 +1,6 @@
-//! `main`-window handlers for viewing a workspace file and opening it in
-//! another application (ADR-0155).
+//! `main`-window handlers for viewing a workspace file, comparing it with its
+//! `HEAD` version (ADR-0159), and opening it in another application
+//! (ADR-0155).
 //!
 //! The webview names a session, a file as relative components (as the file
 //! tree does, ADR-0083), and for a launch a handler identifier that Rust
@@ -9,7 +10,7 @@
 //! before anything starts.
 
 use omgcode_app::desktop::{
-    FileHandlers, FileView, WorkspaceFileRequest, WorkspaceOpenWithRequest,
+    FileDiffView, FileHandlers, FileView, WorkspaceFileRequest, WorkspaceOpenWithRequest,
 };
 use tauri::Webview;
 use uuid::Uuid;
@@ -36,6 +37,26 @@ pub async fn workspace_file_view(
     authorize(Command::WorkspaceFileView, webview.label())?;
     let request = WorkspaceFileRequest { session_id, path };
     blocking(&state, move |service| service.workspace_file_view(request)).await
+}
+
+/// `main` only. One file of the session's registered workspace compared, by
+/// line, with its version in the workspace's `HEAD` commit, which Rust reads in
+/// process with no program run (ADR-0159). Read-only, not a model action, not
+/// journaled, and it grants nothing.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn workspace_file_diff(
+    webview: Webview,
+    state: Service<'_>,
+    session_id: Uuid,
+    path: Vec<String>,
+) -> Result<FileDiffView, CommandError> {
+    authorize(Command::WorkspaceFileDiff, webview.label())?;
+    let request = WorkspaceFileRequest { session_id, path };
+    blocking(&state, move |service| service.workspace_file_diff(request)).await
 }
 
 /// `main` only. The applications the desktop associates with one file of the
