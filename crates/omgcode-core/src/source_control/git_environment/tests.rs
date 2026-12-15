@@ -369,6 +369,15 @@ fn signal(arguments: &[&str]) -> Signal {
 /// counts as the group being gone.
 #[cfg(unix)]
 fn clean_up(child: &mut std::process::Child) -> Result<(), String> {
+    clean_up_with(child, signal)
+}
+
+/// [`clean_up`] with the signal sender given, so a test can make it fail.
+#[cfg(unix)]
+fn clean_up_with(
+    child: &mut std::process::Child,
+    signal: impl Fn(&[&str]) -> Signal,
+) -> Result<(), String> {
     let group = format!("-{}", child.id());
     let mut problems = Vec::new();
     if let Signal::Failed(problem) = signal(&["-KILL", "--", &group]) {
@@ -407,6 +416,45 @@ fn clean_up(child: &mut std::process::Child) -> Result<(), String> {
     } else {
         Err(problems.join("; "))
     }
+}
+
+/// A refused group signal makes cleanup fail, both for the kill and for the
+/// absence check, and the child is still killed and reaped through
+/// `Child::kill`, which needs no signal of the system `kill`.
+#[cfg(unix)]
+#[test]
+fn a_refused_group_signal_fails_the_cleanup() {
+    use std::os::unix::process::CommandExt;
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .process_group(0)
+        .spawn()
+        .expect("spawn sleep");
+    let pid = child.id().to_string();
+
+    let result = clean_up_with(&mut child, |_| Signal::Failed("refused".to_owned()));
+
+    let problem = result.expect_err("a refused signal must fail the cleanup");
+    assert!(problem.contains("group kill: refused"), "{problem}");
+    assert!(problem.contains("group check: refused"), "{problem}");
+    assert!(
+        matches!(child.try_wait(), Ok(Some(_))),
+        "the child was not reaped"
+    );
+    assert_eq!(signal(&["-0", &pid]), Signal::NoSuchProcess);
+
+    // A failed kill fails the cleanup even when the group is then gone.
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .process_group(0)
+        .spawn()
+        .expect("spawn sleep");
+    let result = clean_up_with(&mut child, |arguments| match arguments {
+        ["-KILL", ..] => Signal::Failed("refused".to_owned()),
+        _ => Signal::NoSuchProcess,
+    });
+    assert_eq!(result, Err("group kill: refused".to_owned()));
+    assert!(matches!(child.try_wait(), Ok(Some(_))));
 }
 
 /// Only "No such process" proves a process absent; a refused or otherwise
