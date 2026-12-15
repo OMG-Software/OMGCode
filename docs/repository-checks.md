@@ -256,11 +256,20 @@ release in place. The check fails closed: it looks the tag up with
 a confirmed missing tag skips the comparison. Any API error stops the job
 before anything is deleted.
 
-The assets have stable names, so links do not change between builds:
-`https://github.com/OMG-Software/OMGCode/releases/download/latest/omgcode-windows-x86_64.zip`,
-`.../omgcode-ubuntu-x86_64.tar.gz`,
-`.../omgcode-fedora44-x86_64.tar.gz`, the
-[Linux packages](#linux-packages), and `.../SHA256SUMS`.
+Every asset except `SHA256SUMS` is named `omgcode-<version>-<platform>`,
+so the desktop update check can read the version
+([ADR-0162](adr/0162-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)):
+`https://github.com/OMG-Software/OMGCode/releases/download/latest/omgcode-<version>-windows-x86_64.zip`,
+`.../omgcode-<version>-ubuntu-x86_64.tar.gz`,
+`.../omgcode-<version>-fedora44-x86_64.tar.gz`, the
+[Linux packages](#linux-packages), and `.../SHA256SUMS`. The links change
+with each version. The archive jobs take the version from
+`omgcode --version`, and the Linux package jobs from the `[workspace.package]`
+version in `Cargo.toml`, which `packaging/linux/build.sh` compares with the
+built binary's. Every one of them, and the publish job, accepts only the
+update check's version grammar: three numbers of at most 999999 with no
+leading zero. The publish job refuses assets that are not named that way
+or that name more than one version, and puts the version in the notes.
 
 The tag is named `latest`, but GitHub's own `/releases/latest` route and the
 release list's "Latest" badge select the newest release that is not a
@@ -293,13 +302,13 @@ digest deliberately.
 
 | Distribution | Image | Asset |
 | --- | --- | --- |
-| Fedora 44 | `registry.fedoraproject.org/fedora:44` (the archive job's digest) | `omgcode-fedora44-x86_64.rpm` |
-| Fedora 45 | `registry.fedoraproject.org/fedora:45` | `omgcode-fedora45-x86_64.rpm` |
-| openSUSE Leap 16.0 | `registry.opensuse.org/opensuse/leap:16.0` | `omgcode-opensuse-leap16.0-x86_64.rpm` |
-| Ubuntu 24.04 | `docker.io/library/ubuntu:24.04` | `omgcode-ubuntu24.04-amd64.deb` |
-| Ubuntu 26.04 | `docker.io/library/ubuntu:26.04` | `omgcode-ubuntu26.04-amd64.deb` |
-| Debian 13 | `docker.io/library/debian:13` | `omgcode-debian13-amd64.deb` |
-| Arch Linux | `docker.io/library/archlinux:latest` | `omgcode-arch-x86_64.pkg.tar.zst` |
+| Fedora 44 | `registry.fedoraproject.org/fedora:44` (the archive job's digest) | `omgcode-<version>-fedora44-x86_64.rpm` |
+| Fedora 45 | `registry.fedoraproject.org/fedora:45` | `omgcode-<version>-fedora45-x86_64.rpm` |
+| openSUSE Leap 16.0 | `registry.opensuse.org/opensuse/leap:16.0` | `omgcode-<version>-opensuse-leap16.0-x86_64.rpm` |
+| Ubuntu 24.04 | `docker.io/library/ubuntu:24.04` | `omgcode-<version>-ubuntu24.04-amd64.deb` |
+| Ubuntu 26.04 | `docker.io/library/ubuntu:26.04` | `omgcode-<version>-ubuntu26.04-amd64.deb` |
+| Debian 13 | `docker.io/library/debian:13` | `omgcode-<version>-debian13-amd64.deb` |
+| Arch Linux | `docker.io/library/archlinux:latest` | `omgcode-<version>-arch-x86_64.pkg.tar.zst` |
 
 A separate job builds the frontend once on the runner and uploads it as
 `linux-ui-dist`, kept for one day. Each matrix job downloads it into
@@ -351,7 +360,7 @@ repository root, with the frontend built:
 ```bash
 podman run --rm -v "$PWD:/src" -w /src -e PACKAGE_RELEASE=1 \
   registry.fedoraproject.org/fedora:45 \
-  bash packaging/linux/build.sh fedora45 dist/omgcode-fedora45-x86_64.rpm
+  bash packaging/linux/build.sh fedora45 dist/omgcode-0.103.0-fedora45-x86_64.rpm
 ```
 
 On an SELinux host add `--security-opt label=disable` or a `:z` volume

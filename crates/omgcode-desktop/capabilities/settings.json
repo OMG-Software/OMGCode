@@ -20,6 +20,7 @@
     "allow-settings-cancel-github-sign-in",
     "allow-settings-cancel-source-control-log-in",
     "allow-settings-chatgpt-sign-in-address",
+    "allow-settings-check-for-updates",
     "allow-settings-choose-package-cache",
     "allow-settings-choose-root",
     "allow-settings-clear-git-identity",
@@ -57,11 +58,13 @@
     "allow-settings-set-permissions",
     "allow-settings-set-review-host-token",
     "allow-settings-set-skill-state",
+    "allow-settings-set-update-check",
     "allow-settings-set-workspace-instructions",
     "allow-settings-sign-in-chatgpt",
     "allow-settings-sign-in-github",
     "allow-settings-sign-out-chatgpt",
     "allow-settings-unassign-toolchain-profile",
-    "allow-settings-unregister-workspace"
+    "allow-settings-unregister-workspace",
+    "allow-settings-updates"
   ]
 }

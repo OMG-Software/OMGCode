@@ -149,6 +149,8 @@ describe("source scan", () => {
       "src/ipc/settings_client.ts",
       "src/mock/backend.ts",
       "src/settings/app.ts",
+      // The Updates page keeps its own state outside the overview (ADR-0162).
+      "src/settings/updates_section.ts",
     ]);
   });
 

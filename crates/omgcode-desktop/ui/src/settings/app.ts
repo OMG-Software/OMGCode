@@ -30,6 +30,7 @@ import { renderSetup, type SetupHandlers, type SetupStep } from "./setup_guide";
 import { renderSourceControl } from "./source_control_section";
 import { createStorageBanner } from "./storage_banner";
 import { renderGrants, renderSkills, renderToolchains } from "./system_section";
+import { createUpdatesPage } from "./updates_section";
 import { webHostMessage } from "./web_hosts";
 import { renderWorkspaces, SCOPED_HELP } from "./workspaces_section";
 
@@ -459,6 +460,8 @@ export function startSettings(root: HTMLElement): SettingsApp {
     signInBar,
     body,
   );
+  // The Updates page keeps its own state, read when it is shown (ADR-0162).
+  const updatesPage = createUpdatesPage();
   const nav = createNav({
     onSelect: (id) => select(id),
     onSelectWorkspace: (id) => {
@@ -557,6 +560,8 @@ export function startSettings(root: HTMLElement): SettingsApp {
         return renderGrants(context);
       case "source_control":
         return renderSourceControl(context);
+      case "updates":
+        return [updatesPage.element];
       case "review_skills":
         return renderReviewSkills(context);
     }
@@ -682,6 +687,9 @@ export function startSettings(root: HTMLElement): SettingsApp {
   }
 
   function select(id: SectionId, workspacePage = false): void {
+    if (id === "updates") {
+      updatesPage.refresh();
+    }
     view.section = id;
     view.workspacePage = id === "workspaces" && workspacePage;
     // A new section starts at its heading, not at the last section's scroll offset.
@@ -791,6 +799,11 @@ export function startSettings(root: HTMLElement): SettingsApp {
   }
 
   async function refresh(): Promise<void> {
+    // The Updates page keeps its own state, read whenever the window reads again while it is shown,
+    // such as on regaining focus, whether or not the overview changed.
+    if (view.section === "updates") {
+      updatesPage.refresh();
+    }
     if (working) {
       readAgain = true;
       return;

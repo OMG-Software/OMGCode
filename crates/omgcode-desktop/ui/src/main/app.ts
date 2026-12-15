@@ -20,6 +20,7 @@ import { createSidebar } from "./sidebar";
 import { createStatusFooter } from "./status_footer";
 import { createTerminalTab } from "./terminal_panel";
 import { REVIEW_FOLDER_LABEL } from "./tree";
+import { createUpdateNotice, UPDATE_POLL_MS } from "./update_notice";
 import { createWebTab } from "./web_tab";
 
 export const APPROVALS_POLL_MS = 3000;
@@ -202,9 +203,13 @@ export function startMain(root: HTMLElement): MainApp {
     void sidebar.refresh();
   });
 
+  // The update notice (ADR-0162). Rust contacts GitHub only while Check for updates is on.
+  const updateNotice = createUpdateNotice();
+
   replaceChildren(
     root,
     layout.element,
+    updateNotice.element,
     statusBar,
     footer.element,
     newSession.element,
@@ -218,13 +223,22 @@ export function startMain(root: HTMLElement): MainApp {
     footer.setPending(pending);
   }, APPROVALS_POLL_MS);
 
+  const updatePoller = createPoller(() => updateNotice.poll(), UPDATE_POLL_MS);
+
   void sidebar.refresh();
   void approvalsPoller.tick();
   approvalsPoller.start();
+  void updatePoller.tick();
+  updatePoller.start();
+  api.appInfo().then(
+    (info) => sidebar.setVersion(info.version),
+    () => undefined,
+  );
 
   return {
     dispose() {
       approvalsPoller.stop();
+      updatePoller.stop();
       newReview.dispose();
       layout.dispose();
       sidePanel.dispose();

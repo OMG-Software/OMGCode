@@ -10,6 +10,7 @@ import type {
   ReviewHostKind,
   SettingsOverview,
   ToolchainDiscovery,
+  UpdateView,
 } from "./types";
 
 /**
@@ -21,6 +22,13 @@ import type {
  */
 export const settingsApi = {
   overview: () => invokeCommand<SettingsOverview>("settings_overview", {}),
+  /** The update check's switch and last result (ADR-0162). Contacts nothing. */
+  updates: () => invokeCommand<UpdateView>("settings_updates", {}),
+  /** Turns Check for updates on or off. It grants nothing, so no dialog asks. */
+  setUpdateCheck: (enabled: boolean) =>
+    invokeCommand<UpdateView>("settings_set_update_check", { enabled }),
+  /** Check now: Rust asks GitHub at once and shows a dismissed notice again. */
+  checkForUpdates: () => invokeCommand<UpdateView>("settings_check_for_updates", {}),
   chooseRoot: (revision: number) =>
     invokeCommand<SettingsOverview>("settings_choose_root", { revision }),
   registerWorkspace: (revision: number) =>

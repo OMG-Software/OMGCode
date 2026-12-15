@@ -206,6 +206,7 @@ export type SectionId =
   | "skills"
   | "grants"
   | "source_control"
+  | "updates"
   | "review_skills";
 
 /** What the window remembers between renders. It lives in memory only; nothing is stored. */

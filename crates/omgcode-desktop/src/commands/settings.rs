@@ -21,7 +21,8 @@ use omgcode_app::desktop::{
     SettingsOverview, SettingsRevisionRequest, SkillChoice, SkillRemoveRequest, SkillStateRequest,
     SourceControlLogInAgainRequest, SourceControlLogInRequest, SourceControlSelectRequest,
     ToolchainDiscovery, ToolchainDiscoveryRequest, ToolchainProfileAddRequest,
-    WebHostChangeRequest, WorkspaceInstructionsRequest, WorkspaceRevisionRequest, discovery_host,
+    UpdateCheckSetRequest, UpdateView, WebHostChangeRequest, WorkspaceInstructionsRequest,
+    WorkspaceRevisionRequest, discovery_host,
 };
 use tauri::Webview;
 use uuid::Uuid;
@@ -1346,6 +1347,57 @@ pub async fn settings_finish_setup(
 ) -> Result<SettingsOverview, CommandError> {
     authorize(Command::SettingsFinishSetup, webview.label())?;
     blocking(&state, |service| service.settings_finish_setup()).await
+}
+
+/// `settings` only. The update check's switch and last result (ADR-0162).
+/// It contacts nothing.
+///
+/// # Errors
+///
+/// `forbidden_window`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_updates(
+    webview: Webview,
+    state: Service<'_>,
+) -> Result<UpdateView, CommandError> {
+    authorize(Command::SettingsUpdates, webview.label())?;
+    blocking(&state, |service| Ok(service.settings_updates())).await
+}
+
+/// `settings` only. Turns **Check for updates** on or off (ADR-0162). It
+/// grants nothing and contacts nothing, so it shows no dialog.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`preferences` when the file
+/// cannot be written).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_set_update_check(
+    webview: Webview,
+    state: Service<'_>,
+    enabled: bool,
+) -> Result<UpdateView, CommandError> {
+    authorize(Command::SettingsSetUpdateCheck, webview.label())?;
+    let request = UpdateCheckSetRequest { enabled };
+    blocking(&state, move |service| {
+        service.settings_set_update_check(request)
+    })
+    .await
+}
+
+/// `settings` only. **Check now**: asks GitHub at once for the newest
+/// release (ADR-0162).
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`update_check_off`, `busy`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_check_for_updates(
+    webview: Webview,
+    state: Service<'_>,
+) -> Result<UpdateView, CommandError> {
+    authorize(Command::SettingsCheckForUpdates, webview.label())?;
+    blocking(&state, |service| service.settings_check_for_updates()).await
 }
 
 /// `settings` only. Removes the Git commit identity. It shows no dialog.

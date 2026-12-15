@@ -33,6 +33,7 @@ mod storage;
 mod test_support;
 pub mod toolchain_discovery;
 pub mod turn;
+pub mod update_check;
 pub mod web_fetch;
 mod workspace;
 pub mod workspace_diff;

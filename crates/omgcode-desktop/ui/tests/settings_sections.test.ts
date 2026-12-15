@@ -44,6 +44,7 @@ import {
   mountRoot,
   rejection,
   settle,
+  updateView,
 } from "./helpers";
 
 const A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -223,7 +224,7 @@ afterEach(() => {
 });
 
 describe("settings navigation", () => {
-  it("lists eight pages in four groups and the setup entry, starts on All workspaces, and marks the shown one", async () => {
+  it("lists nine pages in four groups and the setup entry, starts on All workspaces, and marks the shown one", async () => {
     await startOverview(() => overview());
     expect(navItems().map((item) => item.textContent)).toEqual([
       "Connections",
@@ -233,6 +234,7 @@ describe("settings navigation", () => {
       "Skills",
       "Sandbox grants",
       "Source control",
+      "Updates",
       "Review skills",
     ]);
     // The group labels are text, not controls (ADR-0136); Reviews follows System (ADR-0142).
@@ -475,6 +477,7 @@ describe("workspaces in the navigation", () => {
       "Skills",
       "Sandbox grants",
       "Source control",
+      "Updates",
       "Review skills",
       "Setup guide",
       "Refresh",
@@ -1976,5 +1979,23 @@ describe("source control accounts on the workspace page (ADR-0149)", () => {
     expect(ACCOUNTS_EMPTY).toBe(
       "No source control account is recorded. Add one under System > Source control.",
     );
+  });
+});
+
+describe("the Updates page in the settings window (ADR-0162)", () => {
+  it("reads the update check again when the window regains focus", async () => {
+    await startOverview(() => overview(), { settings_updates: () => updateView() });
+    go("Updates");
+    await settle();
+    expect(ipc.callsTo("settings_updates")).toHaveLength(1);
+    // The overview is unchanged, but the Updates page is read again.
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(ipc.callsTo("settings_updates")).toHaveLength(2);
+    // Another page does not read it.
+    go("Source control");
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(ipc.callsTo("settings_updates")).toHaveLength(2);
   });
 });

@@ -59,7 +59,8 @@ package_version() {
   local bin_dir=$1 out version
   out=$("$bin_dir/omgcode" --version) || die "omgcode --version failed"
   version=${out#omgcode }
-  [[ "$out" == "omgcode $version" && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+  # The update check's grammar (ADR-0162): no leading zero, at most 999999.
+  [[ "$out" == "omgcode $version" && "$version" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]] \
     || die "unexpected omgcode --version output: $out"
   printf '%s\n' "$version"
 }

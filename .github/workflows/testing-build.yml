@@ -68,10 +68,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $name = 'omgcode-windows-x86_64'
+          # The archive is named for the version the binary reports, so the
+          # desktop update check can read it (ADR-0162).
+          $version = (& .\target\release\omgcode.exe --version)
+          if ($version -notmatch '^omgcode ((0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5}))$') { throw "unexpected omgcode --version output: $version" }
+          $name = "omgcode-$($Matches[1])-windows-x86_64"
           New-Item -ItemType Directory -Path "dist/$name" | Out-Null
           Copy-Item target/release/omgcode.exe, target/release/omgcode-desktop.exe, LICENSE, README.md "dist/$name/"
-          $version = (& .\target\release\omgcode.exe --version)
           $rustc = (& rustc --version)
           $os = (Get-CimInstance Win32_OperatingSystem)
           @(
@@ -87,7 +90,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: omgcode-windows-x86_64
-          path: dist/omgcode-windows-x86_64.zip
+          path: dist/omgcode-*-windows-x86_64.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -131,12 +134,21 @@ jobs:
           fi
       - name: Package
         env:
-          PACKAGE_NAME: omgcode-ubuntu-x86_64
+          PACKAGE_SUFFIX: ubuntu-x86_64
           RUNTIME_NOTE: >-
             Runtime prerequisites for omgcode-desktop: libwebkit2gtk-4.1-0 and its
             GTK dependencies. The binaries link against this Ubuntu release's glibc.
         run: |
           set -euo pipefail
+          # The archive is named for the version the binary reports, so the
+          # desktop update check can read it (ADR-0162).
+          version_output=$(target/release/omgcode --version)
+          version=${version_output#omgcode }
+          if [[ "$version_output" != "omgcode $version" || ! "$version" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]]; then
+            echo "unexpected omgcode --version output: $version_output" >&2
+            exit 1
+          fi
+          PACKAGE_NAME="omgcode-${version}-${PACKAGE_SUFFIX}"
           mkdir -p "dist/$PACKAGE_NAME"
           cp target/release/omgcode target/release/omgcode-desktop LICENSE README.md "dist/$PACKAGE_NAME/"
           . /etc/os-release
@@ -153,7 +165,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: omgcode-ubuntu-x86_64
-          path: dist/omgcode-ubuntu-x86_64.tar.gz
+          path: dist/omgcode-*-ubuntu-x86_64.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -204,13 +216,22 @@ jobs:
           fi
       - name: Package
         env:
-          PACKAGE_NAME: omgcode-fedora44-x86_64
+          PACKAGE_SUFFIX: fedora44-x86_64
           RUNTIME_NOTE: >-
             Runtime prerequisites for omgcode-desktop: webkit2gtk4.1 and its GTK
             dependencies. Built in a Fedora 44 container; the workspace tests did
             not run on Fedora.
         run: |
           set -euo pipefail
+          # The archive is named for the version the binary reports, so the
+          # desktop update check can read it (ADR-0162).
+          version_output=$(target/release/omgcode --version)
+          version=${version_output#omgcode }
+          if [[ "$version_output" != "omgcode $version" || ! "$version" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]]; then
+            echo "unexpected omgcode --version output: $version_output" >&2
+            exit 1
+          fi
+          PACKAGE_NAME="omgcode-${version}-${PACKAGE_SUFFIX}"
           mkdir -p "dist/$PACKAGE_NAME"
           cp target/release/omgcode target/release/omgcode-desktop LICENSE README.md "dist/$PACKAGE_NAME/"
           . /etc/os-release
@@ -227,7 +248,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: omgcode-fedora44-x86_64
-          path: dist/omgcode-fedora44-x86_64.tar.gz
+          path: dist/omgcode-*-fedora44-x86_64.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -274,39 +295,39 @@ jobs:
             format: rpm
             # The same digest as the package-fedora archive job.
             image: registry.fedoraproject.org/fedora:44@sha256:98b558564d3510363f0f706a44b1ee9de461b030373d741c5729ae3f24d8cb26
-            asset: omgcode-fedora44-x86_64.rpm
+            suffix: fedora44-x86_64.rpm
           - os: fedora45
             format: rpm
             # Pinned on 2026-12-14.
             image: registry.fedoraproject.org/fedora:45@sha256:39f697f9b73c464b15200cc4bdd541440724a4c7b9b4322df337a9d6e6f51f91
-            asset: omgcode-fedora45-x86_64.rpm
+            suffix: fedora45-x86_64.rpm
           - os: opensuse-leap16.0
             format: rpm
             # Pinned on 2026-12-14.
             image: registry.opensuse.org/opensuse/leap:16.0@sha256:613e8f412410c9e4ea2b11da08ecb27d8e87a05d7fb5d3805ba1366a469075f3
-            asset: omgcode-opensuse-leap16.0-x86_64.rpm
+            suffix: opensuse-leap16.0-x86_64.rpm
           - os: ubuntu24.04
             format: deb
             # Pinned on 2026-12-14.
             image: docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
-            asset: omgcode-ubuntu24.04-amd64.deb
+            suffix: ubuntu24.04-amd64.deb
           - os: ubuntu26.04
             format: deb
             # Pinned on 2026-12-14.
             image: docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
-            asset: omgcode-ubuntu26.04-amd64.deb
+            suffix: ubuntu26.04-amd64.deb
           - os: debian13
             format: deb
             # Pinned on 2026-12-14.
             image: docker.io/library/debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
-            asset: omgcode-debian13-amd64.deb
+            suffix: debian13-amd64.deb
           - os: arch
             format: pkg.tar.zst
             # A rolling release: the pinned image is upgraded with pacman -Syu
             # before the build and before the install check. Pinned on
             # 2026-12-14.
             image: docker.io/library/archlinux:latest@sha256:7ce4d7b3fadf988721f261c0905557907eaa30f6edc3ada279b0515cdfe567bc
-            asset: omgcode-arch-x86_64.pkg.tar.zst
+            suffix: arch-x86_64.pkg.tar.zst
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -315,11 +336,24 @@ jobs:
         with:
           name: linux-ui-dist
           path: crates/omgcode-desktop/ui/dist
+      - name: Name the package for the workspace version
+        env:
+          SUFFIX: ${{ matrix.suffix }}
+        # The package is named omgcode-<version>-<suffix> so the desktop
+        # update check can read the version (ADR-0162). build.sh refuses a
+        # name whose version differs from the one the built binary reports.
+        run: |
+          set -euo pipefail
+          version=$(sed -n '/^\[workspace\.package\]$/,/^\[/s/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' Cargo.toml)
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]]; then
+            echo "no MAJOR.MINOR.PATCH workspace version in Cargo.toml" >&2
+            exit 1
+          fi
+          echo "ASSET=omgcode-${version}-${SUFFIX}" >> "$GITHUB_ENV"
       - name: Build the package in the distribution's container
         env:
           IMAGE: ${{ matrix.image }}
           OS: ${{ matrix.os }}
-          ASSET: ${{ matrix.asset }}
         # The container gets the checkout and the run's identifiers for
         # BUILD-INFO.txt, never a token. PACKAGE_RELEASE is the run number,
         # so each rolling build's package sorts after the one before it.
@@ -333,7 +367,6 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
           OS: ${{ matrix.os }}
-          ASSET: ${{ matrix.asset }}
         run: |
           docker run --rm \
             -v "$PWD/packaging:/packaging:ro" -v "$PWD/dist:/dist:ro" \
@@ -341,7 +374,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: omgcode-${{ matrix.os }}-${{ matrix.format }}
-          path: dist/${{ matrix.asset }}
+          path: dist/${{ env.ASSET }}
           if-no-files-found: error
           retention-days: 7
 
@@ -363,6 +396,25 @@ jobs:
           pattern: omgcode-*
           path: assets
           merge-multiple: true
+      - name: Check that every package names one version
+        working-directory: assets
+        # The desktop update check reads the version from the asset names and
+        # refuses a release whose packages disagree (ADR-0162).
+        run: |
+          set -euo pipefail
+          versions=$(for asset in omgcode-*; do
+            # The update check's name grammar: also no ".." in the suffix.
+            if [[ ! "$asset" =~ ^omgcode-((0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5}))-[a-z0-9][a-z0-9._-]*$ || "$asset" == *..* ]]; then
+              echo "::error::${asset} is not named omgcode-<version>-<suffix>." >&2
+              exit 1
+            fi
+            echo "${BASH_REMATCH[1]}"
+          done | sort -u)
+          if [ "$(printf '%s\n' "$versions" | grep -c .)" != 1 ]; then
+            echo "::error::The packages name more than one version: ${versions}"
+            exit 1
+          fi
+          echo "PACKAGE_VERSION=${versions}" >> "$GITHUB_ENV"
       - name: Write checksums
         working-directory: assets
         run: |
@@ -376,12 +428,14 @@ jobs:
         run: |
           set -euo pipefail
           short_sha="${GITHUB_SHA::12}"
+          v="${PACKAGE_VERSION}"
           cat > notes.md <<EOF
-          Rolling prototype build of \`main\` at ${GITHUB_SHA}.
+          Rolling prototype build of \`main\` at ${GITHUB_SHA}, version ${v}.
 
           This tag moves on every merge to \`main\`. The build is not
           release-qualified and makes no sandbox, platform, or security claim
           beyond the [platform support guide](${GITHUB_SERVER_URL}/${GH_REPO}/blob/${GITHUB_SHA}/docs/platform-support.md).
+          Every file is named for its version, \`omgcode-${v}-<platform>\`.
           Each archive holds \`omgcode\`, \`omgcode-desktop\`, the licence, the
           README, and \`BUILD-INFO.txt\`. There is no Windows installer.
 
@@ -394,17 +448,17 @@ jobs:
           tests did not run on these distributions. They put \`omgcode\` and
           \`omgcode-desktop\` in \`/usr/bin\` with a desktop entry and icons:
 
-          - Fedora 44 and 45: \`omgcode-fedora44-x86_64.rpm\`, \`omgcode-fedora45-x86_64.rpm\`
-          - openSUSE Leap 16.0: \`omgcode-opensuse-leap16.0-x86_64.rpm\`
-          - Ubuntu 24.04 and 26.04: \`omgcode-ubuntu24.04-amd64.deb\`, \`omgcode-ubuntu26.04-amd64.deb\`
-          - Debian 13: \`omgcode-debian13-amd64.deb\`
-          - Arch Linux: \`omgcode-arch-x86_64.pkg.tar.zst\`
+          - Fedora 44 and 45: \`omgcode-${v}-fedora44-x86_64.rpm\`, \`omgcode-${v}-fedora45-x86_64.rpm\`
+          - openSUSE Leap 16.0: \`omgcode-${v}-opensuse-leap16.0-x86_64.rpm\`
+          - Ubuntu 24.04 and 26.04: \`omgcode-${v}-ubuntu24.04-amd64.deb\`, \`omgcode-${v}-ubuntu26.04-amd64.deb\`
+          - Debian 13: \`omgcode-${v}-debian13-amd64.deb\`
+          - Arch Linux: \`omgcode-${v}-arch-x86_64.pkg.tar.zst\`
 
           Install a downloaded package with the distribution's package manager, such
-          as \`sudo dnf install ./omgcode-fedora45-x86_64.rpm\`,
-          \`sudo zypper install --allow-unsigned-rpm ./omgcode-opensuse-leap16.0-x86_64.rpm\`,
-          \`sudo apt install ./omgcode-ubuntu24.04-amd64.deb\`, or
-          \`sudo pacman -U omgcode-arch-x86_64.pkg.tar.zst\`.
+          as \`sudo dnf install ./omgcode-${v}-fedora45-x86_64.rpm\`,
+          \`sudo zypper install --allow-unsigned-rpm ./omgcode-${v}-opensuse-leap16.0-x86_64.rpm\`,
+          \`sudo apt install ./omgcode-${v}-ubuntu24.04-amd64.deb\`, or
+          \`sudo pacman -U omgcode-${v}-arch-x86_64.pkg.tar.zst\`.
 
           Verify downloads against \`SHA256SUMS\`.
           Workflow run: ${GITHUB_SERVER_URL}/${GH_REPO}/actions/runs/${GITHUB_RUN_ID}

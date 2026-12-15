@@ -145,11 +145,17 @@ pub enum Command {
     ReviewInfo,
     ReviewRemove,
     SettingsFinishSetup,
+    SettingsUpdates,
+    SettingsSetUpdateCheck,
+    SettingsCheckForUpdates,
+    UpdateCheck,
+    UpdateDownload,
+    UpdateDismiss,
 }
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 106] = [
+    pub const ALL: [Self; 112] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -256,6 +262,12 @@ impl Command {
         Self::ReviewInfo,
         Self::ReviewRemove,
         Self::SettingsFinishSetup,
+        Self::SettingsUpdates,
+        Self::SettingsSetUpdateCheck,
+        Self::SettingsCheckForUpdates,
+        Self::UpdateCheck,
+        Self::UpdateDownload,
+        Self::UpdateDismiss,
     ];
 
     /// The command name exactly as the frontend invokes it.
@@ -370,6 +382,12 @@ impl Command {
             Self::ReviewInfo => "review_info",
             Self::ReviewRemove => "review_remove",
             Self::SettingsFinishSetup => "settings_finish_setup",
+            Self::SettingsUpdates => "settings_updates",
+            Self::SettingsSetUpdateCheck => "settings_set_update_check",
+            Self::SettingsCheckForUpdates => "settings_check_for_updates",
+            Self::UpdateCheck => "update_check",
+            Self::UpdateDownload => "update_download",
+            Self::UpdateDismiss => "update_dismiss",
         }
     }
 
@@ -435,7 +453,10 @@ impl Command {
             | Self::SettingsGitHubSignInCode
             | Self::SettingsLogInSourceControl
             | Self::SettingsLogInSourceControlAgain
-            | Self::SettingsCancelSourceControlLogIn => WindowLabel::Settings,
+            | Self::SettingsCancelSourceControlLogIn
+            | Self::SettingsUpdates
+            | Self::SettingsSetUpdateCheck
+            | Self::SettingsCheckForUpdates => WindowLabel::Settings,
             Self::AppInfo
             | Self::SessionTree
             | Self::SessionSearch
@@ -482,7 +503,10 @@ impl Command {
             | Self::ReviewProgress
             | Self::ReviewCancel
             | Self::ReviewInfo
-            | Self::ReviewRemove => WindowLabel::Main,
+            | Self::ReviewRemove
+            | Self::UpdateCheck
+            | Self::UpdateDownload
+            | Self::UpdateDismiss => WindowLabel::Main,
         }
     }
 }
@@ -520,10 +544,10 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 106);
-        assert_eq!(with_window(WindowLabel::Main).len(), 47);
+        assert_eq!(Command::ALL.len(), 112);
+        assert_eq!(with_window(WindowLabel::Main).len(), 50);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
-        assert_eq!(with_window(WindowLabel::Settings).len(), 56);
+        assert_eq!(with_window(WindowLabel::Settings).len(), 59);
     }
 
     #[test]
@@ -645,6 +669,32 @@ mod tests {
     }
 
     #[test]
+    fn update_commands_keep_to_their_windows() {
+        // ADR-0162: the switch and Check now in settings; the notice in main.
+        for (command, window) in [
+            (Command::SettingsUpdates, WindowLabel::Settings),
+            (Command::SettingsSetUpdateCheck, WindowLabel::Settings),
+            (Command::SettingsCheckForUpdates, WindowLabel::Settings),
+            (Command::UpdateCheck, WindowLabel::Main),
+            (Command::UpdateDownload, WindowLabel::Main),
+            (Command::UpdateDismiss, WindowLabel::Main),
+        ] {
+            assert_eq!(authorize(command, window.as_str()), Ok(()));
+            for other in WindowLabel::ALL
+                .into_iter()
+                .filter(|label| *label != window)
+            {
+                assert_eq!(
+                    authorize(command, other.as_str()),
+                    Err(CommandError::forbidden_window()),
+                    "{} must be refused for {other:?}",
+                    command.name()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn terminal_commands_are_main_only() {
         for command in [
             Command::TerminalOpen,
@@ -690,8 +740,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 106);
-        assert_eq!(shared.len(), 106);
+        assert_eq!(COMMAND_NAMES.len(), 112);
+        assert_eq!(shared.len(), 112);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }
