@@ -141,7 +141,7 @@ pub async fn workspace_list(
 
 /// `main` only. Creates a session in a registered workspace or, with
 /// `worktree`, in a new Git worktree of it (ADR-0164); `fetch` first runs one
-/// confined `git fetch origin` in the workspace.
+/// confined `git fetch origin` in the workspace. Both are off when absent.
 ///
 /// # Errors
 ///
@@ -155,16 +155,17 @@ pub async fn session_create(
     workspace_id: Uuid,
     title: String,
     setup: Option<SessionSetupChoice>,
-    worktree: bool,
-    fetch: bool,
+    worktree: Option<bool>,
+    fetch: Option<bool>,
 ) -> Result<SessionSummary, CommandError> {
     authorize(Command::SessionCreate, webview.label())?;
+    // An older caller that names neither creates no worktree.
     let request = SessionCreateRequest {
         workspace_id,
         title,
         setup,
-        worktree,
-        fetch,
+        worktree: worktree.unwrap_or(false),
+        fetch: fetch.unwrap_or(false),
     };
     blocking(&state, move |service| service.session_create(request)).await
 }

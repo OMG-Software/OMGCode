@@ -237,6 +237,10 @@ pub fn add_worktree(
     }
 }
 
+/// The lock reason `gix` writes while it adds a worktree, which it removes
+/// once the add is complete.
+const INTERRUPTED_ADD_LOCK: &str = "initializing";
+
 /// Attempts at creating the branch while the base stays where it was read.
 const BASE_ATTEMPTS: usize = 3;
 
@@ -403,7 +407,16 @@ pub fn remove_worktree(
             _ => Err(GitWriteError::WorktreeMissing),
         };
     };
-    if proxy.is_locked() {
+    // `gix` locks a worktree as `initializing` while it adds it and unlocks
+    // it once the checkout is complete, so that lock is left only by an add
+    // that was stopped: a worker that was killed, timed out, or crashed. No
+    // session ever used such a worktree (core creates its session only
+    // after the add), so it is removed with whatever the add checked out.
+    // Any other lock is the operator's and refuses.
+    let interrupted_add = proxy
+        .lock_reason()
+        .is_some_and(|reason| reason == INTERRUPTED_ADD_LOCK);
+    if proxy.is_locked() && !interrupted_add {
         return Err(GitWriteError::WorktreeLocked);
     }
     // `gix` removes the folder itself too where it may. The folder stays for
@@ -418,7 +431,7 @@ pub fn remove_worktree(
         std::fs::remove_dir_all(proxy.git_dir()).map_err(|_| GitWriteError::Unreadable)?;
         let branch = match &request.delete_branch {
             None => BranchOutcome::Kept,
-            Some(branch) => delete_merged_branch(&opened, branch, identity),
+            Some(branch) => delete_branch_after(&opened, branch, &wanted, identity),
         };
         return Ok(WorktreeRemoved {
             files_removed: true,
@@ -432,7 +445,14 @@ pub fn remove_worktree(
             thread_limit: Some(1),
             ..gix::worktree::remove::Options::default()
         })
-        .remove(gix::worktree::remove::Force::Never, gix::progress::Discard);
+        .remove(
+            if interrupted_add {
+                gix::worktree::remove::Force::OverrideLock
+            } else {
+                gix::worktree::remove::Force::Never
+            },
+            gix::progress::Discard,
+        );
     // The folder itself cannot be removed inside the sandbox on Linux, which
     // grants no change to the worktree root, so the files are checked here
     // and core removes the empty folder. A removal that failed counts only
@@ -452,7 +472,7 @@ pub fn remove_worktree(
     let branch = match &request.delete_branch {
         None => BranchOutcome::Kept,
         Some(_) if !files_removed => BranchOutcome::Kept,
-        Some(branch) => delete_merged_branch(&opened, branch, identity),
+        Some(branch) => delete_branch_after(&opened, branch, &wanted, identity),
     };
     Ok(WorktreeRemoved {
         files_removed,
@@ -514,6 +534,26 @@ fn find_worktree<'repo>(
 /// Whether the repository still lists a linked worktree at `wanted`.
 fn still_registered(repo: &gix::Repository, wanted: &Path) -> Result<bool, GitWriteError> {
     find_worktree(repo, wanted).map(|found| found.is_some())
+}
+
+/// Delete `branch` once the worktree at `folder` is removed. The
+/// worktree's own branch (see [`names_its_folder`]) goes when nothing would
+/// be lost: it is checked out nowhere and its tip is reachable from `HEAD`
+/// or the base, so a branch at an `origin` base that the local branch has
+/// not caught up with goes too, with or without an identity. Any other
+/// branch goes only when it is merged into `HEAD`, as a model branch delete
+/// would.
+fn delete_branch_after(
+    opened: &Opened,
+    branch: &str,
+    folder: &Path,
+    identity: Option<&GitIdentity>,
+) -> BranchOutcome {
+    if names_its_folder(branch, folder) {
+        take_back_unused_branch(opened, branch, identity)
+    } else {
+        delete_merged_branch(opened, branch, identity)
+    }
 }
 
 /// Delete `branch` if it is merged into `HEAD`, as `git branch -d` would.

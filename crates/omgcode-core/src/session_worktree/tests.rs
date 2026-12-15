@@ -196,7 +196,13 @@ fn a_failed_creation_keeps_its_registration_while_anything_is_left() {
 
     // A file the worker left keeps the registration and the folder.
     std::fs::write(folder.join("left.txt"), b"x").expect("file");
-    match undone(&data, Path::new("/nonexistent/omgcode"), child, failure()) {
+    match undone(
+        &data,
+        Path::new("/nonexistent/omgcode"),
+        child,
+        failure(),
+        BranchAfter::Untouched,
+    ) {
         SessionWorktreeError::CleanupIncomplete { workspace, .. } => assert_eq!(workspace, child),
         other => panic!("expected an incomplete cleanup: {other:?}"),
     }
@@ -215,7 +221,13 @@ fn a_failed_creation_keeps_its_registration_while_anything_is_left() {
     )
     .expect("link");
     assert!(matches!(
-        undone(&data, Path::new("/nonexistent/omgcode"), child, failure()),
+        undone(
+            &data,
+            Path::new("/nonexistent/omgcode"),
+            child,
+            failure(),
+            BranchAfter::Untouched,
+        ),
         SessionWorktreeError::CleanupIncomplete { .. }
     ));
     assert!(registered(child));
@@ -224,7 +236,13 @@ fn a_failed_creation_keeps_its_registration_while_anything_is_left() {
     // Nothing left: the failure is reported as it was, the folder is removed,
     // and the workspace unregistered.
     assert!(matches!(
-        undone(&data, Path::new("/nonexistent/omgcode"), child, failure()),
+        undone(
+            &data,
+            Path::new("/nonexistent/omgcode"),
+            child,
+            failure(),
+            BranchAfter::Untouched,
+        ),
         SessionWorktreeError::Incomplete("the add failed")
     ));
     assert!(!folder.exists());
@@ -282,26 +300,39 @@ fn removal_needs_every_session_of_the_worktree_archived() {
     assert!(!sessions_allow_removal(Some(id), &sessions, &[busy]));
 }
 
-/// Only a worker that was stopped may have left the recorded branch behind:
-/// one that answered took back its own, one that found the branch taken or
-/// never started made none, and a failure before the worker made none, so
-/// cleanup leaves a branch of that name alone then.
+/// Only a worker that was stopped after it started may have left the
+/// recorded branch behind, so only then does cleanup take it back. One that
+/// answered took back its own, and a branch it left is named; one that found
+/// the branch taken or never started made none, which is left alone.
 #[test]
 fn only_a_stopped_worker_lets_cleanup_take_the_branch_back() {
     use crate::git_write::GitWriteError;
-    let worker = |error| SessionWorktreeError::Worker(error);
-    assert!(may_have_made_branch(&worker(GitWorkerError::TimedOut)));
-    assert!(may_have_made_branch(&worker(GitWorkerError::Failed(
-        "crashed"
-    ))));
-    assert!(!may_have_made_branch(&worker(GitWorkerError::Write(
-        GitWriteError::BranchExists
-    ))));
-    assert!(!may_have_made_branch(&worker(GitWorkerError::Write(
-        GitWriteError::Changed
-    ))));
-    assert!(!may_have_made_branch(&worker(GitWorkerError::NotStarted(
-        Box::new(GitWorkerError::NoProgram)
-    ))));
-    assert!(!may_have_made_branch(&SessionWorktreeError::Cancelled));
+    assert_eq!(
+        branch_after(&GitWorkerError::TimedOut),
+        BranchAfter::Stopped
+    );
+    assert_eq!(
+        branch_after(&GitWorkerError::Cancelled),
+        BranchAfter::Stopped
+    );
+    assert_eq!(
+        branch_after(&GitWorkerError::Failed("crashed")),
+        BranchAfter::Stopped
+    );
+    assert_eq!(
+        branch_after(&GitWorkerError::Write(
+            GitWriteError::WorktreeCheckoutIncomplete
+        )),
+        BranchAfter::Answered
+    );
+    assert_eq!(
+        branch_after(&GitWorkerError::Write(GitWriteError::BranchExists)),
+        BranchAfter::Untouched
+    );
+    assert_eq!(
+        branch_after(&GitWorkerError::NotStarted(Box::new(
+            GitWorkerError::Cancelled
+        ))),
+        BranchAfter::Untouched
+    );
 }

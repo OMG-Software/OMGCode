@@ -406,15 +406,17 @@ Changes are recorded here before a release version is assigned.
     Git's message is shown escaped. A checkout that could not write every
     file is taken back with its branch
     (`git_worktree_checkout_incomplete`). Any other failure is taken back
-    as a removal would, including, after a stopped worker, the folder's own
-    new branch when it has no commit of its own; such a branch that has to
-    stay is reported as
+    as a removal would, including, after a worker stopped, timed out,
+    cancelled, or crashed after it started, the worktree its add left
+    locked as `initializing` and the folder's own new branch when it has
+    no commit of its own; a branch that has to stay is reported as
     `worktree_branch_kept`. When that cleanup fails, the worktree workspace
     stays registered, reported as `worktree_cleanup_incomplete` with its
     identifier, in the desktop's session creation too. A new
     worktree name skips a suffix whose branch exists. A session journal
     left by a failed creation, or one that could not be read, keeps its
-    worktree.
+    worktree. The desktop redeems the provider choice before the fetch and
+    checkout, so an expired choice fails before anything is created.
   - **Worktree workspaces follow their parent.** Preferences, tool limits,
     web hosts, toolchain profiles, granted folders, source control accounts,
     skill overrides, and custom instructions come from the parent; changing
@@ -428,7 +430,13 @@ Changes are recorded here before a release version is assigned.
     its own read-write grant, the only grant it may have, a folder is
     granted once per container, and a command run checks and measures the
     folders of the parent and every sibling worktree, which the shared
-    container can write: worktrees are not isolated from each other there. The Git status tab, the status bar's branch, the diff viewer,
+    container can write: worktrees are not isolated from each other there.
+    A worktree whose grant is gone is left out of those folders, many large
+    worktrees can pass the disk monitor's budget, the 32-grant limit is the
+    container's, and revoking any grant in it waits for the runs of the
+    parent and all its worktrees. A worktree session's results from the
+    parent's granted folders are kept for later turns, and every use holds
+    a worktree's root to the root rules. The Git status tab, the status bar's branch, the diff viewer,
     and the credentialed-run configuration check read a worktree through
     the parent's recorded `.git`.
   - **Removal.** After a session is archived, the `main` window offers to
@@ -438,7 +446,10 @@ Changes are recorded here before a release version is assigned.
     checks every session that records it from the journals. The worker
     removes a clean worktree (one with changes or untracked files is kept),
     core revokes its grant, removes the empty folder, and only then
-    unregisters it, and the branch is deleted only when merged. A busy
+    unregisters it, waiting on Windows for the runs that share its
+    container. The worktree's own branch is deleted when no commit would be
+    lost, its tip reachable from `HEAD` or the base, with or without a Git
+    identity; any other branch only when merged into `HEAD`. A busy
     journal keeps the worktree. A removal that stopped part way is finished
     by the next one; a folder deleted while Git still lists it is refused
     until `git worktree prune` runs. The trusted CLI

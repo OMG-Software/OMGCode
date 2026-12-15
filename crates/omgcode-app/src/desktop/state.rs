@@ -83,12 +83,6 @@ impl IndexState {
         }
     }
 
-    /// Bring the index up to date within a time bound.
-    ///
-    /// Calls `refresh(200)` until nothing remains or the deadline passes. A
-    /// refresh that stops at the deadline is partial; the next call continues.
-    /// Unless `force` is set, a completed refresh less than a second old is
-    /// reused.
     /// Bring the index fully up to date now, within the time bound, and say
     /// whether it got there.
     pub(super) fn refresh_complete(&mut self) -> Result<bool, DesktopError> {
@@ -99,6 +93,12 @@ impl IndexState {
             .is_some_and(|finished| finished >= started))
     }
 
+    /// Bring the index up to date within a time bound.
+    ///
+    /// Calls `refresh(200)` until nothing remains or the deadline passes. A
+    /// refresh that stops at the deadline is partial; the next call continues.
+    /// Unless `force` is set, a completed refresh less than a second old is
+    /// reused.
     pub(super) fn refresh_bounded(&mut self, force: bool) -> Result<(), DesktopError> {
         if !force
             && self

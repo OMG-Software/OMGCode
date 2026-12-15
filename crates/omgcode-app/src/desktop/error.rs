@@ -450,9 +450,6 @@ impl DesktopError {
         mapped
     }
 
-    /// Add that GitHub issued a token the sign-in did not record, and where
-    /// the operator ends it (ADR-0148). The code is kept.
-    /// The same error with `note` appended to its message.
     /// The failure `self`, under the code `code` instead of its own, with
     /// `note` after its message: for a session whose worktree could not be
     /// cleaned up after it (ADR-0164).
@@ -460,12 +457,15 @@ impl DesktopError {
         Self::new(code, self.message).with_note(note)
     }
 
+    /// The same error with `note` appended to its message.
     pub(crate) fn with_note(mut self, note: &str) -> Self {
         self.message.push(' ');
         self.message.push_str(note);
         self
     }
 
+    /// Add that GitHub issued a token the sign-in did not record, and where
+    /// the operator ends it (ADR-0148). The code is kept.
     pub(crate) fn with_unrecorded_github_token(mut self, revoke_page: &str) -> Self {
         self.message = format!(
             "{} GitHub issued a token that was not recorded; end the app's access at {revoke_page}.",

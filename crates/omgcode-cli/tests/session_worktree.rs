@@ -3,9 +3,10 @@
 //!
 //! As in `git_worker.rs`, Linux needs a delegated cgroup v2 for the worker's
 //! tree limits, so each case re-runs itself under
-//! `systemd-run --user --scope -p Delegate=yes`. Windows has not run these
-//! cases.
-#![cfg(target_os = "linux")]
+//! `systemd-run --user --scope -p Delegate=yes`. Windows runs the worker in
+//! the parent's AppContainer, so the scene grants the worker program's folder
+//! read-execute; only the add-and-remove case runs there.
+#![cfg(any(target_os = "linux", windows))]
 
 mod support;
 
@@ -15,8 +16,12 @@ use std::sync::atomic::AtomicBool;
 
 use omgcode_core::control::ControlStore;
 use omgcode_core::git_read::{GitReadOperation, GitReadRequest};
-use omgcode_core::git_worker::{self, GitWorkerError, GitWorkerScope};
-use omgcode_core::git_write::{BranchOutcome, GitIdentity, GitWriteError, GitWriteRequest};
+#[cfg(target_os = "linux")]
+use omgcode_core::git_worker::GitWorkerError;
+use omgcode_core::git_worker::{self, GitWorkerScope};
+use omgcode_core::git_write::BranchOutcome;
+#[cfg(target_os = "linux")]
+use omgcode_core::git_write::{GitIdentity, GitWriteError, GitWriteRequest};
 use omgcode_core::policy::WorkspaceId;
 use omgcode_core::session_worktree::{
     SessionWorktreeError, WorktreeCreateRequest, create_session_worktree, remove_session_worktree,
@@ -27,6 +32,7 @@ use support::{assert_success, run_cli, run_with_deadline, spawn_gate};
 
 const SIGNATURE: &str = "Test <test@example.invalid> 1700000000 +0000";
 const SUBPROCESS_DEADLINE: std::time::Duration = std::time::Duration::from_secs(180);
+#[cfg(target_os = "linux")]
 const DELEGATED_ENV: &str = "OMGCODE_DELEGATED_TEST";
 
 /// A repository at `directory` with one commit on `main`.
@@ -60,6 +66,7 @@ fn repository(directory: &Path) -> gix::ObjectId {
 }
 
 fn in_scope(test: &str, body: impl FnOnce()) {
+    #[cfg(target_os = "linux")]
     if std::env::var_os(DELEGATED_ENV).is_none() {
         let mut command = std::process::Command::new("systemd-run");
         command
@@ -92,11 +99,39 @@ fn in_scope(test: &str, body: impl FnOnce()) {
         }
         return;
     }
+    let _ = test;
     body();
 }
 
+/// The worker program: this build's `omgcode`, or on Windows a copy in a
+/// top-level folder every application package can traverse, because the
+/// build folder is beneath the user's profile. The folder is kept for the
+/// process; each scene grants it with [`grant_program`].
 fn program() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_omgcode"))
+    let built = PathBuf::from(env!("CARGO_BIN_EXE_omgcode"));
+    if cfg!(windows) {
+        static COPY: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        COPY.get_or_init(|| {
+            let folder = tempfile::TempDir::new_in("C:\\").expect("top-level folder");
+            let path = folder.path().join("omgcode.exe");
+            fs::copy(&built, &path).expect("copy the executable");
+            // Kept for the whole process, which several cases share.
+            std::mem::forget(folder);
+            path
+        })
+        .clone()
+    } else {
+        built
+    }
+}
+
+/// On Windows, grant the scene's container read-execute on the worker
+/// program's folder; the scene revokes it when it ends.
+fn grant_program(scene: &mut Scene) {
+    if cfg!(windows) {
+        let program = program();
+        scene.grant(program.parent().expect("program folder"), "read-execute");
+    }
 }
 
 fn scope(scene: &Scene, id: WorkspaceId) -> GitWorkerScope {
@@ -125,6 +160,7 @@ fn set_identity(scene: &Scene) {
     ));
 }
 
+#[cfg(target_os = "linux")]
 fn identity() -> GitIdentity {
     GitIdentity::new("Test Author", "author@example.invalid").expect("identity")
 }
@@ -166,6 +202,50 @@ fn remove(
     })
 }
 
+/// The worker adds a worktree and removes it again, with its branch, on
+/// every platform: on Windows inside the parent's AppContainer, where `gix`
+/// resolves the destination and the removal roots.
+#[test]
+fn a_session_worktree_is_added_and_removed_in_the_confined_worker() {
+    in_scope(
+        "a_session_worktree_is_added_and_removed_in_the_confined_worker",
+        body_of_a_session_worktree_is_added_and_removed,
+    );
+}
+
+fn body_of_a_session_worktree_is_added_and_removed() {
+    let mut scene = Scene::build(false, true);
+    grant_program(&mut scene);
+    let commit = repository(&scene.workspace);
+    set_identity(&scene);
+    let parent: WorkspaceId = scene.id.parse().expect("workspace id");
+
+    let created = create(&scene, parent, "Confined add");
+    assert_eq!(created.commit, commit.to_string());
+    assert_eq!(
+        fs::read(created.path.join("a.txt")).expect("checked out"),
+        b"one\n"
+    );
+    assert!(git_lists(&scene.workspace, &created.path));
+    let status = git_worker::read_in_worker(
+        &scope(&scene, created.workspace_id),
+        &GitReadRequest::new(GitReadOperation::Status),
+        4096,
+        &AtomicBool::new(false),
+    )
+    .expect("status");
+    assert!(status.text.contains(&created.branch), "{}", status.text);
+
+    let removed = remove(&scene, created.workspace_id).expect("removed");
+    assert_eq!(removed.branch, BranchOutcome::Deleted);
+    assert!(!created.path.exists());
+    assert!(!git_lists(&scene.workspace, &created.path));
+    assert_eq!(branch_tip(&scene.workspace, &created.branch), None);
+    assert!(registered(&scene, created.workspace_id).is_none());
+    scene.close();
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn a_session_worktree_is_created_used_and_removed_in_the_confined_worker() {
     in_scope(
@@ -174,6 +254,7 @@ fn a_session_worktree_is_created_used_and_removed_in_the_confined_worker() {
     );
 }
 
+#[cfg(target_os = "linux")]
 fn body_of_a_session_worktree_is_created_used_and_removed() {
     let scene = Scene::build(false, false);
     let commit = repository(&scene.workspace);
@@ -355,6 +436,7 @@ fn registered(scene: &Scene, id: WorkspaceId) -> Option<WorkspaceId> {
 
 /// The branch, the Git status, and a diff of `a.txt` of a worktree
 /// workspace, read as the desktop's side panel reads them.
+#[cfg(target_os = "linux")]
 fn side_panel_reads(scene: &Scene, workspace: WorkspaceId, branch: &str) {
     use omgcode_core::git_head::{WorkspaceHead, workspace_head};
     use omgcode_core::git_status::{WorkspaceStatus, status_scope, workspace_status};

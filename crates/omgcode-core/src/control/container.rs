@@ -27,7 +27,8 @@ use super::{
 use crate::policy::WorkspaceId;
 use crate::workspace::DirectoryRecord;
 
-/// Most grants, in any state, for one workspace container.
+/// Most grants, in any state, for one workspace container, which a
+/// workspace shares with its session worktrees.
 pub(super) const MAX_GRANTS_PER_WORKSPACE: usize = 32;
 /// Most grants, in any state, across every workspace.
 pub(super) const MAX_GRANTS: usize = 256;
@@ -603,11 +604,13 @@ impl ControlStore {
                 "this directory is granted twice in one batch",
             ));
         }
+        // The limit is the container's, which a workspace shares with its
+        // session worktrees (ADR-0164).
         let held = self
             .snapshot
             .container_grants
             .iter()
-            .filter(|status| status.grant.workspace_id == workspace_id)
+            .filter(|status| self.settings_owner(status.grant.workspace_id) == owner)
             .count();
         if held + batch.len() >= MAX_GRANTS_PER_WORKSPACE {
             return Err(ControlError::GrantRefused(
@@ -751,11 +754,25 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                 .iter()
                 .find(|workspace| workspace.id == grant.workspace_id)
                 .ok_or(ControlError::Invalid("grant for an unknown workspace"))?;
-            let per_workspace = state
+            // A workspace and its session worktrees share one container, its
+            // grant limit, and its folders, which are granted once in it; a
+            // worktree's only grant is read-write on its own folder, as the
+            // writer requires (ADR-0164).
+            let owner = state.settings_owner(grant.workspace_id);
+            let per_container = state
                 .container_grants
                 .iter()
-                .filter(|status| status.grant.workspace_id == grant.workspace_id)
+                .filter(|status| state.settings_owner(status.grant.workspace_id) == owner)
                 .count();
+            let worktree_grant_refused = state
+                .worktrees
+                .iter()
+                .find(|record| record.id() == grant.workspace_id)
+                .is_some_and(|record| {
+                    grant.access != ContainerGrantAccess::ReadWrite
+                        || grant.folder_id.is_some()
+                        || !record.directory().same_directory(&grant.directory)
+                });
             let matching_folder_with_access = |folder: &GrantedFolder| {
                 folder.workspace_id() == grant.workspace_id
                     && folder.directory().same_directory(&grant.directory)
@@ -782,11 +799,12 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                 || !valid_sid(&grant.sid)
                 || !grant.directory.validate_shape()
                 || !scope_allows_access
-                || per_workspace >= MAX_GRANTS_PER_WORKSPACE
+                || worktree_grant_refused
+                || per_container >= MAX_GRANTS_PER_WORKSPACE
                 || state.container_grants.len() >= MAX_GRANTS
                 || state.container_grants.iter().any(|status| {
                     status.grant.id == grant.id
-                        || (status.grant.workspace_id == grant.workspace_id
+                        || (state.settings_owner(status.grant.workspace_id) == owner
                             && status.grant.directory.same_directory(&grant.directory))
                 })
             {

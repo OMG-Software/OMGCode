@@ -90,6 +90,64 @@ fn origin_head_is_preferred_over_the_local_main_branch() {
     assert!(!destination.join("b.txt").exists());
 }
 
+/// A worktree's own branch at an `origin` base ahead of the local `HEAD`
+/// holds no commit of its own, so its removal deletes it, also with no
+/// identity; a branch that is not the folder's own keeps the merged rule.
+#[test]
+fn a_worktrees_own_branch_at_a_base_ahead_of_head_goes_with_it() {
+    let (temp, work, _) = scene();
+    let first = head_id(&work, "refs/heads/main");
+    write(&work, "b.txt", b"later\n");
+    stage(&work, &["b.txt"]);
+    commit(&work, "second");
+    let second = head_id(&work, "refs/heads/main");
+    let remotes = work.join(".git/refs/remotes/origin");
+    fs::create_dir_all(&remotes).expect("remotes");
+    fs::write(remotes.join("main"), format!("{second}\n")).expect("origin/main");
+    fs::write(work.join(".git/refs/heads/main"), format!("{first}\n")).expect("main");
+    let destination = temp.path().join("worktrees").join("work-topic-a1b2c3");
+    fs::create_dir_all(&destination).expect("destination");
+    let added = add_worktree(
+        &work,
+        &add_request("omgcode/topic-a1b2c3", &destination),
+        None,
+        &AtomicBool::new(false),
+    )
+    .expect("added");
+    assert_eq!(added.commit, second);
+    let removed = remove_worktree(
+        &work,
+        &WorktreeRemoveRequest {
+            worktree: destination,
+            delete_branch: Some("omgcode/topic-a1b2c3".to_owned()),
+        },
+        None,
+    )
+    .expect("removed");
+    assert_eq!(removed.branch, BranchOutcome::Deleted);
+    assert!(!work.join(".git/refs/heads/omgcode/topic-a1b2c3").exists());
+
+    let other = temp.path().join("worktrees").join("work-other");
+    fs::create_dir_all(&other).expect("destination");
+    add_worktree(
+        &work,
+        &add_request("omgcode/other", &other),
+        None,
+        &AtomicBool::new(false),
+    )
+    .expect("added");
+    let removed = remove_worktree(
+        &work,
+        &WorktreeRemoveRequest {
+            worktree: other,
+            delete_branch: Some("omgcode/other".to_owned()),
+        },
+        None,
+    )
+    .expect("removed");
+    assert_eq!(removed.branch, BranchOutcome::KeptNoIdentity);
+}
+
 #[test]
 fn a_worktree_is_added_without_an_identity_and_writes_no_branch_log() {
     let (_temp, work, destination) = scene();
@@ -264,6 +322,42 @@ fn a_clean_worktree_is_removed_and_a_merged_branch_deleted() {
         assert!(!list.contains("omgcode/topic"), "{list}");
         assert_eq!(git(&work, &["branch", "--list", "omgcode/topic"]), "");
     }
+}
+
+/// A worktree still locked as `initializing` was left by an add that was
+/// stopped, so it is removed with whatever it checked out; a lock with any
+/// other reason is the operator's and refuses.
+#[test]
+fn a_worktree_left_by_a_stopped_add_is_removed_despite_its_lock() {
+    let (_temp, work, destination) = scene();
+    let identity = identity();
+    add_worktree(
+        &work,
+        &add_request("omgcode/topic", &destination),
+        Some(&identity),
+        &AtomicBool::new(false),
+    )
+    .expect("added");
+    let lock = work.join(".git/worktrees/work-topic/locked");
+    let request = WorktreeRemoveRequest {
+        worktree: destination.clone(),
+        delete_branch: Some("omgcode/topic".to_owned()),
+    };
+    fs::write(&lock, b"kept by the operator\n").expect("lock");
+    assert_eq!(
+        remove_worktree(&work, &request, Some(&identity)),
+        Err(GitWriteError::WorktreeLocked)
+    );
+    assert!(destination.join("a.txt").exists());
+
+    // As a stopped add leaves it: locked, with a file the checkout had not
+    // yet recorded.
+    fs::write(&lock, b"initializing\n").expect("lock");
+    fs::write(destination.join("partial.txt"), b"x").expect("partial");
+    let removed = remove_worktree(&work, &request, Some(&identity)).expect("removed");
+    assert!(removed.files_removed);
+    assert_eq!(removed.branch, BranchOutcome::Deleted);
+    assert!(!work.join(".git/worktrees/work-topic").exists());
 }
 
 #[test]

@@ -1051,8 +1051,8 @@ creates the worktree and its workspace before the session, and on a failure
 creates no session and undoes the worktree as far as it can. When the undo
 is incomplete, the error says what was left: a workspace that is still
 registered (`worktree_cleanup_incomplete`, with the CLI command that removes
-it), a branch kept because it could not be deleted, such as when no Git
-identity is set (`worktree_branch_kept`), or a worktree kept because a
+it), a branch kept because it could not be deleted, such as one checked out
+in another worktree (`worktree_branch_kept`), or a worktree kept because a
 journal of the failed session exists, under the failure's own code. The
 dialog shows the error code.
 
@@ -1060,7 +1060,8 @@ After **Archive** succeeds, the `main` window calls `worktree_offer`. When it
 names a worktree, a notice above the transcript shows its folder and branch
 with **Remove worktree** and **Keep**. **Remove worktree** calls
 `worktree_remove` with `delete_branch` on; Rust shows a native confirmation,
-removes a clean worktree, and deletes the branch only when it is merged. The
+removes a clean worktree, and deletes the branch only when no commit would
+be lost. The
 notice then says what became of the branch. A declined confirmation leaves the
 offer; a refusal, such as `git_worktree_dirty`, is shown in the notice.
 Restoring the session, opening another, **Keep**, or any summary of the open

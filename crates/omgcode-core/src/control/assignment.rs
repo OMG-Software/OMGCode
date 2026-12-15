@@ -1035,10 +1035,13 @@ impl ControlStore {
     fn revoke_each(&mut self, grants: &[Uuid]) -> Revocations {
         let mut revocations = Revocations::default();
         for grant in grants {
-            if let Some(workspace) = self.container_grant_workspace(*grant)
-                && !revocations.workspaces.contains(&workspace)
-            {
-                revocations.workspaces.push(workspace);
+            // Every workspace that shares the grant's container.
+            if let Some(workspace) = self.container_grant_workspace(*grant) {
+                for member in self.container_members(workspace) {
+                    if !revocations.workspaces.contains(&member) {
+                        revocations.workspaces.push(member);
+                    }
+                }
             }
             match self.revoke_container_grant(*grant) {
                 Ok(revocation) => revocations.revoked.push(revocation),

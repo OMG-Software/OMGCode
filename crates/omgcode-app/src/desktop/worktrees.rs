@@ -89,6 +89,14 @@ impl DesktopService {
         })?;
         omgcode_core::session::validate_title(&request.title)
             .map_err(|error| DesktopError::from_session(&error))?;
+        // The provider choice is redeemed before the fetch and checkout,
+        // which can outlast its lifetime; the guard held for the whole
+        // creation keeps the settings it was checked against.
+        let setup = request
+            .setup
+            .map(|setup| inner.take_session_setup(setup))
+            .transpose()?
+            .flatten();
         let created = create_session_worktree(
             &inner.data_root,
             &WorktreeCreateRequest {
@@ -100,7 +108,7 @@ impl DesktopService {
             &AtomicBool::new(false),
         )
         .map_err(|error| DesktopError::from_worktree(&error))?;
-        let journal = match request.setup {
+        let journal = match setup {
             None => SessionJournal::create_with_workspace_id(
                 &inner.data_root,
                 &created.path,
@@ -108,15 +116,13 @@ impl DesktopService {
                 created.workspace_id,
             )
             .map_err(|error| DesktopError::from_session(&error)),
-            Some(setup) => SessionJournal::create_with_workspace_id_and_prepare(
+            Some(record) => SessionJournal::create_with_workspace_id_and_prepare(
                 &inner.data_root,
                 &created.path,
                 &request.title,
                 created.workspace_id,
                 |session_id| {
-                    if let Some(record) = inner.take_session_setup(setup)? {
-                        inner.update_session_record(session_id, |_| record)?;
-                    }
+                    inner.update_session_record(session_id, |_| record)?;
                     Ok::<_, DesktopError>(())
                 },
             ),
@@ -164,8 +170,9 @@ impl DesktopService {
                 "The new worktree, workspace {workspace}, was kept because a session may use it."
             ));
         }
-        // The worktree is new and clean, and its branch is at the main
-        // branch, so this removes both when a Git identity is set.
+        // The worktree is new and clean, and its branch is at the base with
+        // no commit of its own, so this removes both, with or without a Git
+        // identity; a branch checked out elsewhere since stays.
         match remove_session_worktree(
             &inner.data_root,
             workspace,
@@ -177,7 +184,7 @@ impl DesktopService {
             Ok(_) => error.recoded(
                 "worktree_branch_kept",
                 "The new worktree was removed, but its branch was kept because it could not be \
-                 deleted.",
+                 deleted; delete it with your own Git if you do not want it.",
             ),
             // The same code a failed creation's cleanup reports in core.
             Err(_) => error.recoded(

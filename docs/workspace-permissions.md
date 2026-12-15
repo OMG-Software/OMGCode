@@ -1172,13 +1172,19 @@ A session can run in its own Git worktree
   is taken back with its branch (`git_worktree_checkout_incomplete`). Any
   other failure is taken back as a removal would: a clean checkout and
   Git's entry go, then the folder and the registration. A worker that
-  answered has already taken back the branch it created. After a worker
-  that was stopped, timed out, or crashed, the branch goes too when it is
+  answered has already taken back the branch it created; a branch it could
+  not take back is named with `worktree_branch_kept`. After a worker that
+  was stopped, timed out, cancelled, or crashed after it started, the
+  worktree is removed even though its add left it locked as
+  `initializing`, and the branch goes too when it is
   the folder's own (its `-<6 hex>` suffix ends the folder's name), is
   checked out nowhere, and has no commit of its own: its tip is reachable
   from the parent's `HEAD` or from the base, so a base that is ahead of
   `HEAD` still counts. A failure before the worker created the branch,
-  including `git_branch_exists`, leaves any branch of that name alone. When that cleanup succeeds the creation
+  including `git_branch_exists`, leaves any branch of that name alone.
+  The desktop redeems the provider choice before the fetch and checkout,
+  so a choice that expires during them cannot throw the worktree away.
+  When that cleanup succeeds the creation
   reports only its own failure, or `worktree_branch_kept`, naming the
   branch, when the branch had to stay. When a cleanup step fails, the
   worktree workspace stays registered, with the failure
@@ -1219,19 +1225,27 @@ A session can run in its own Git worktree
   parent or any of its worktrees can write all of their folders: worktrees
   are not isolated from each other or from their parent on Windows. A
   command run checks the container's access to each of those folders and
-  counts their growth against the disk limit.
+  counts their growth against the disk limit, so it samples every
+  worktree, and fails once their entries pass the disk monitor's budget
+  (4,000,000 entries or 30 seconds a scan): remove worktrees you no longer
+  need. A worktree whose grant is gone is left out. The 32-grant limit is
+  the container's, and revoking any grant in it waits for the runs of the
+  parent and all its worktrees.
 - **Removing one.** After a session is archived, the `main` window offers to
   remove its worktree when no other active session uses it and no turn
   runs in it. After a native confirmation the desktop reserves the worktree
   until the removal ends, refusing a restore, a new session, or a turn in it
   (`worktree_removing`), and checks again from the sessions' journals. The
   confined worker removes a clean worktree (one with changes or untracked
-  files is kept, `git_worktree_dirty`); core then revokes the worktree
-  workspace's grant, removes the empty folder if it is still the recorded
-  one, and only then unregisters it. Its branch is deleted only when it is
-  merged into the parent's `HEAD`, or, for an empty folder that Git no
-  longer lists, when it is the folder's own branch with no commit of its
-  own, reachable from `HEAD` or the base. A session journal held by a writer keeps
+  files is kept, `git_worktree_dirty`, and so is one locked for any reason
+  but an interrupted add); core then revokes the worktree workspace's
+  grant, waits for the runs of the parent and its worktrees that share the
+  container on Windows, removes the empty folder if it is still the
+  recorded one, and only then unregisters it. The worktree's own branch
+  (whose `-<6 hex>` suffix ends the folder's name) is deleted when it is
+  checked out nowhere and its tip is reachable from the parent's `HEAD` or
+  the base, with or without a Git identity; any other branch name only when
+  it is merged into `HEAD`, with an identity. A session journal held by a writer keeps
   the worktree. A removal that stopped part way is finished by the next
   one; a folder deleted while Git still lists it is refused until
   `git worktree prune` runs in the parent. The trusted CLI

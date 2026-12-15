@@ -125,9 +125,16 @@ Constraints found in the code:
      write the parent's folder and every sibling worktree's folder. A
      command run lists each of those folders that is still the recorded one
      among its writable roots, so the container's access to it is checked
-     before the run and its growth counts against the disk limit. Worktrees
-     are therefore not isolated from each other or from their parent on
-     Windows. A container profile
+     before the run and its growth counts against the disk limit; a sibling
+     with no recorded grant, such as one whose removal stopped after its
+     revocation, is left out rather than refusing the run. Every run thus
+     samples the parent and every worktree, and a run fails once their
+     entries pass the disk monitor's budget (4,000,000 entries or 30 seconds
+     a scan), so many large worktrees of one workspace stop its runs until
+     some are removed. Worktrees are therefore not isolated from each other
+     or from their parent on Windows. The container's grant limit (32) is
+     shared too, and a revocation of any of their grants waits for the runs
+     of all of them, which share its access. A container profile
      is deleted only with the last grant of any workspace that uses it.
    - The Git worker's worktree actions name the parent's `.git` as core
      recorded it, and the worker refuses one that is not among its writable
@@ -144,8 +151,12 @@ Constraints found in the code:
    removes it with their own `git worktree remove`, or deletes the folder
    and runs `git worktree prune`. Remove a worktree before unregistering it.
    A replayed registration must lie directly in the worktree root recorded
-   at the time and name a common folder inside the parent's folder, by the
-   recorded paths; live identity and scope are checked again on every use.
+   at the time, which is no drive root and does not contain the development
+   root, and name a common folder inside the parent's folder, by the
+   recorded paths. A replayed grant of a child must be its read-write grant
+   on its own folder. Every use checks live identity and scope again, and
+   holds the folder's root to the rules of item 2: not the home folder or
+   an ancestor, no sign-in folder, no development root inside it.
 
 ### Creating a session worktree
 
@@ -206,10 +217,15 @@ Constraints found in the code:
     nothing interrupts: a clean checkout and Git's entry go, and then the
     child's grant is revoked, the folder removed, and the child
     unregistered, in that order. The branch goes too only when the worker
-    was stopped, timed out, or crashed, since only such a worker may have
-    created it and left it: one that answered took back its own, and one
-    that refused the branch as taken (`git_branch_exists`), never started,
-    or was never reached created none. Core recorded the branch name, absent
+    was stopped, timed out, cancelled, or crashed after it started, since
+    only such a worker may have created it and left it: one that answered
+    took back its own, and one that refused the branch as taken
+    (`git_branch_exists`), never started, or was never reached created none.
+    A branch that an answering worker could not take back is named with
+    `worktree_branch_kept`, not deleted. A worker stopped during the
+    checkout leaves the worktree locked as `initializing`, the lock `gix`
+    holds while it adds one; removal treats exactly that lock as an
+    interrupted add and removes the worktree despite it. Core recorded the branch name, absent
     then, in the control journal before the worker ran, so that branch is
     this creation's own. Even then it goes only when it is the folder's own
     (its `-<hex>` suffix ends the folder's name), is checked out in no
@@ -235,10 +251,14 @@ Constraints found in the code:
     workspace cannot be read, which may be that one, is not a cleanup
     failure: the error keeps the journal failure's own code and adds a note
     that names the kept workspace, no removal is attempted, and archiving
-    the session offers it later. When the worktree is removed, its branch
-    is deleted with it only when a Git identity is set; otherwise the branch
-    stays and the error is `worktree_branch_kept`. A removal that is
-    attempted and fails is `worktree_cleanup_incomplete`, as above.
+    the session offers it later. When the worktree is removed, its branch,
+    which is at the base with no commit of its own, is deleted with it, with
+    or without a Git identity (item 18); a branch that stays, such as one
+    checked out elsewhere since, gives `worktree_branch_kept`. A removal
+    that is attempted and fails is `worktree_cleanup_incomplete`, as above.
+    The desktop redeems the new session's provider choice before the fetch
+    and checkout, which can outlast its lifetime, so a choice that has
+    expired fails before anything is created.
 15. **Worker limits.** The add and remove actions get a 10-minute deadline,
     540 seconds of CPU time, 2 GiB of memory, 64 processes and threads, and
     16 GiB of net disk growth in their writable folders, since a checkout's
@@ -266,12 +286,17 @@ Constraints found in the code:
     again. Until the removal ends, a restore, a new session, or a turn in
     that worktree from the desktop is refused with `worktree_removing`.
     The worker refuses a worktree with changes or untracked files
-    (`git_worktree_dirty`) or a locked one (`git_worktree_locked`).
+    (`git_worktree_dirty`) or one locked for any reason but an interrupted
+    add (`git_worktree_locked`); a worktree still locked as `initializing`
+    is removed with whatever its add checked out, since no session used it.
     Otherwise it removes the files and the `.git/worktrees/<id>` entry; it
     never removes the folder itself (on Linux the sandbox does not allow it,
     and on Windows the worker holds the folder open without delete sharing
     while it works). Core then revokes the child's own container grant,
-    removes the empty folder if it is still the recorded one, and only then
+    waits, as any revocation does, for the runs of the parent and its
+    worktrees that share the container, and keeps the registration when one
+    is not seen to stop; it removes the empty folder if it is still the
+    recorded one, and only then
     unregisters the child, so a step that fails leaves the registration for
     a retry. A removal that stopped part way is finished by the next one,
     which reads Git's `worktrees/*/gitdir` links in process to see whether
@@ -291,10 +316,15 @@ Constraints found in the code:
     nor any journal of unknown workspace, is held by a writer; it takes no
     desktop reservation, so the operator closes the desktop's sessions in
     that worktree first.
-18. **The branch.** The confirmation can also delete the branch. Core deletes
-    it only when its tip is reachable from the parent's `HEAD`, as
-    `git branch -d` does, and otherwise keeps it and says so. Removal never
-    deletes unmerged work.
+18. **The branch.** The confirmation can also delete the branch. The worker
+    deletes the worktree's own branch (the one whose `-<hex>` suffix ends
+    the folder's name) only when it is checked out nowhere and its tip is
+    reachable from the parent's `HEAD` or from the base, so a branch whose
+    work is already in `origin`'s main branch goes even when the local
+    branch is behind; it needs no Git identity. Any other branch name is
+    deleted only when it is merged into `HEAD`, as `git branch -d` does,
+    with an identity. Otherwise the branch is kept, and the result says so.
+    Removal never deletes a commit that no other reference reaches.
 
 ## Alternatives considered
 
@@ -329,9 +359,13 @@ Constraints found in the code:
   from the dialog in this record.
 - On Linux a test creates, reads, writes, and removes a session worktree
   through the real confined worker, and reads its branch, status, and diff.
-  The Windows paths (shared container, child grant) compile and are covered
-  by the cross-platform unit tests of the recorded state, but have not run
-  on Windows. No fetch has run against a real remote, and no worktree was
+  A smaller test adds and removes one through the confined worker on Linux
+  and Windows. `gix` resolves the destination and the removal roots with
+  `std::fs::canonicalize`, which the project records as failing inside the
+  Windows Server 2025 AppContainer (ADR-0133); that test is what shows
+  whether a confined add works on Windows. The other Windows paths (shared
+  container, child grant) are covered by the cross-platform unit tests of
+  the recorded state only. No fetch has run against a real remote, and no worktree was
   created from the running desktop.
 - A worktree left by a failed add may keep its `.git/worktrees/<id>` entry
   until `git worktree prune`.

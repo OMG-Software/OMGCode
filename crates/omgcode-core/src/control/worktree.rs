@@ -201,6 +201,20 @@ impl ControlStore {
             .find(|record| record.id == id)
     }
 
+    /// The workspaces that share `id`'s container: its settings owner and
+    /// every session worktree of that owner, owner first (ADR-0164). A
+    /// revocation of any of their grants can withdraw the runs of all.
+    pub fn container_members(&self, id: WorkspaceId) -> Vec<WorkspaceId> {
+        let owner = self.settings_owner(id);
+        std::iter::once(owner)
+            .chain(
+                self.worktrees()
+                    .filter(|record| record.parent_id() == owner)
+                    .map(WorktreeRecord::id),
+            )
+            .collect()
+    }
+
     /// The workspace whose settings apply to `id`: the parent of a worktree
     /// workspace, and `id` itself otherwise.
     pub fn settings_owner(&self, id: WorkspaceId) -> WorkspaceId {
@@ -463,6 +477,12 @@ impl ControlStore {
         let parent = self
             .workspace(record.parent_id)
             .ok_or(ControlError::UnknownWorkspace)?;
+        // The folder's root is held to the rules a worktree root is set
+        // under, on every use, as the root a replayed journal recorded may
+        // not have been (ADR-0164).
+        let folder = record.directory.live_path()?;
+        let root = folder.parent().ok_or(ControlError::DirectoryChanged)?;
+        self.check_worktree_root(&DirectoryRecord::capture(root)?)?;
         self.check_directory_scope(&parent.directory)?;
         if !record.directory.is_current()? || !record.common_git.is_current()? {
             return Err(ControlError::DirectoryChanged);
@@ -614,7 +634,20 @@ fn recorded_in_place(
     ) else {
         return false;
     };
-    folder.parent() == Some(root.as_path()) && common.starts_with(&parent) && common != parent
+    // The root's rules that recorded paths alone can show: it is not a drive
+    // root and does not contain the development root. The home folder and
+    // the sign-in folders need the environment and live folders, so every
+    // use checks them ([`ControlStore::check_worktree_scope`]).
+    let development_inside = state
+        .development_root
+        .as_ref()
+        .and_then(|development| development.live_path().ok())
+        .is_some_and(|development| development.starts_with(&root));
+    folder.parent() == Some(root.as_path())
+        && root.parent().is_some()
+        && common.starts_with(&parent)
+        && common != parent
+        && !development_inside
 }
 
 /// Refuse to unregister a workspace that still has worktree workspaces, and

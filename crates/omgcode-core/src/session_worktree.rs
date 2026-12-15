@@ -27,7 +27,7 @@ use crate::control::{ControlError, ControlStore, ProfilePlatform, ProfileStatus,
 use crate::git_worker::{
     GitWorkerError, GitWorkerScope, add_worktree_in_worker, remove_worktree_in_worker,
 };
-use crate::git_write::BranchOutcome;
+use crate::git_write::{BranchOutcome, GitWriteError};
 use crate::policy::WorkspaceId;
 use crate::run::{CancelSignal, ProcessLimits, RunRequest, TreeLimits};
 use crate::run_journal::RunResult;
@@ -231,12 +231,16 @@ pub fn create_session_worktree(
                 workspace: staged.child,
             })
         }
-        Err(error) => Err(undone(
-            data_root,
-            request.program,
-            staged.child,
-            error.into(),
-        )),
+        Err(error) => {
+            let branch = branch_after(&error);
+            Err(undone(
+                data_root,
+                request.program,
+                staged.child,
+                error.into(),
+                branch,
+            ))
+        }
     }
 }
 
@@ -300,7 +304,13 @@ fn stage_worktree(
         control.revision(),
     ) {
         drop(control);
-        return Err(undone(data_root, request.program, child, error.into()));
+        return Err(undone(
+            data_root,
+            request.program,
+            child,
+            error.into(),
+            BranchAfter::Untouched,
+        ));
     }
     // The checkout goes into the folder the registration recorded, by its
     // identity; a folder put in its place since is refused.
@@ -311,6 +321,7 @@ fn stage_worktree(
             request.program,
             child,
             ControlError::Invalid("a recorded worktree is missing").into(),
+            BranchAfter::Untouched,
         ));
     };
     let identity = control.git_identity();
@@ -364,8 +375,9 @@ fn undone(
     program: &Path,
     child: WorkspaceId,
     failure: SessionWorktreeError,
+    branch: BranchAfter,
 ) -> SessionWorktreeError {
-    match undo(data_root, program, child, may_have_made_branch(&failure)) {
+    match undo(data_root, program, child, branch) {
         Undone::All => failure,
         Undone::BranchKept(branch) => SessionWorktreeError::BranchKept {
             failure: Box::new(failure),
@@ -378,20 +390,31 @@ fn undone(
     }
 }
 
-/// Whether the worker may have created the recorded branch before it failed
-/// with `failure` and left it behind. A worker that answered took back what
-/// it created itself, and one that refused the branch as taken
-/// (`git_branch_exists`) or never started created nothing; only a worker
-/// that was stopped, timed out, or crashed may have left it. Core recorded
-/// the branch name, absent then, before the worker ran (ADR-0164), so only
-/// then is the branch of that name this creation's own.
-fn may_have_made_branch(failure: &SessionWorktreeError) -> bool {
-    match failure {
-        SessionWorktreeError::Worker(error) => !matches!(
-            error,
-            GitWorkerError::NotStarted(_) | GitWorkerError::Write(_) | GitWorkerError::Read { .. }
-        ),
-        _ => false,
+/// What a failed creation may have left of the recorded branch, which core
+/// recorded, absent, before the worker ran (ADR-0164).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BranchAfter {
+    /// Nothing was created: the worker never started, or refused the branch
+    /// as taken (`git_branch_exists`), or the failure came before it ran. A
+    /// branch of that name is someone else's and is left alone.
+    Untouched,
+    /// The worker answered and took back what it created itself, which can
+    /// fail; a branch that is still there is named, not deleted.
+    Answered,
+    /// The worker was stopped, timed out, was cancelled, or crashed after it
+    /// started, so it may have left its branch: cleanup takes it back when it
+    /// has no commit of its own, and names it otherwise.
+    Stopped,
+}
+
+/// What the worker's `error` says about the recorded branch.
+fn branch_after(error: &GitWorkerError) -> BranchAfter {
+    match error {
+        GitWorkerError::NotStarted(_) | GitWorkerError::Write(GitWriteError::BranchExists) => {
+            BranchAfter::Untouched
+        }
+        GitWorkerError::Write(_) | GitWorkerError::Read { .. } => BranchAfter::Answered,
+        _ => BranchAfter::Stopped,
     }
 }
 
@@ -407,12 +430,12 @@ enum Undone {
 
 /// Take back a failed creation of the worktree workspace `child` as a
 /// removal would ([`remove_session_worktree`]): a clean checkout and Git's
-/// entry go, and, when `own_branch` says the worker may have made it, a
-/// branch with no commit of its own; anything it cannot take back keeps the
-/// registration for `omgcode workspace remove-worktree`. Nothing interrupts
-/// it. Such a branch that survives a cleanup that otherwise finished is
+/// entry go, and, after a [`BranchAfter::Stopped`] worker, a branch with no
+/// commit of its own; anything it cannot take back keeps the registration
+/// for `omgcode workspace remove-worktree`. Nothing interrupts it. A branch
+/// the creation made that survives a cleanup that otherwise finished is
 /// named.
-fn undo(data_root: &Path, program: &Path, child: WorkspaceId, own_branch: bool) -> Undone {
+fn undo(data_root: &Path, program: &Path, child: WorkspaceId, branch: BranchAfter) -> Undone {
     let Some(record) = open_control(data_root)
         .ok()
         .and_then(|control| control.worktree(child).cloned())
@@ -420,8 +443,12 @@ fn undo(data_root: &Path, program: &Path, child: WorkspaceId, own_branch: bool) 
         return Undone::Incomplete;
     };
     let stop = AtomicBool::new(false);
-    match remove_session_worktree(data_root, child, program, own_branch, &stop) {
-        Ok(_) if own_branch && branch_exists(record.common_git(), record.branch()) => {
+    let take_back = branch == BranchAfter::Stopped;
+    match remove_session_worktree(data_root, child, program, take_back, &stop) {
+        Ok(_)
+            if branch != BranchAfter::Untouched
+                && branch_exists(record.common_git(), record.branch()) =>
+        {
             Undone::BranchKept(record.branch().to_owned())
         }
         Ok(_) => Undone::All,
@@ -707,8 +734,16 @@ fn settle(
         .filter(|status| status.grant().workspace_id() == workspace)
         .map(|status| status.grant().id())
         .collect();
-    for grant in grants {
-        control.revoke_container_grant(grant).map_err(|_| {
+    // The revocation withdraws the runs of every workspace that shares the
+    // container, the parent and its other worktrees, which can write this
+    // folder; they are listed under the lock, before anything is revoked.
+    let affected = if grants.is_empty() {
+        Ok(Vec::new())
+    } else {
+        crate::run::workspace_runs(&control, workspace)
+    };
+    for grant in &grants {
+        control.revoke_container_grant(*grant).map_err(|_| {
             SessionWorktreeError::Incomplete(
                 "its container grant could not be revoked, so its folder and registration were \
                  kept",
@@ -716,6 +751,23 @@ fn settle(
         })?;
     }
     drop(control);
+    if !grants.is_empty() {
+        let withdrawn = crate::run::stop_withdrawn_runs(
+            data_root,
+            crate::run::REVOCATION_WAIT,
+            affected.as_deref().unwrap_or(&[]),
+        );
+        if !withdrawn.is_ok_and(|withdrawn| {
+            withdrawn.unconfirmed.is_empty() && withdrawn.unconfirmed_git_reads.is_empty()
+        }) || affected.is_err()
+        {
+            return Err(SessionWorktreeError::Incomplete(
+                "its container grant was revoked, but the runs of the workspaces that share its \
+                 container were not all observed to stop, so its folder and registration were \
+                 kept; inspect them with `omgcode runs audit`",
+            ));
+        }
+    }
     if folder_state(record, path)? != FolderState::Gone {
         fs::remove_dir(path).map_err(|_| {
             SessionWorktreeError::Incomplete(

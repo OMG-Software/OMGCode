@@ -118,14 +118,9 @@ fn selected<'a>(request: &CredentialedRequest<'a>) -> Result<Vec<&'a ReviewHostS
 /// the parent's `.git`, whose configuration is then checked too (ADR-0164).
 fn repository_roots(request: &CredentialedRequest<'_>) -> Result<Vec<PathBuf>, RunError> {
     let mut roots = vec![request.workspace_path.to_path_buf()];
-    if let Some(record) = request.control.worktree(request.workspace_id) {
-        let common = record.common_git();
-        if !common.is_current()? {
-            return Err(RunError::Refused(
-                "the parent repository's .git folder was moved, replaced, or removed",
-            ));
-        }
-        roots.push(native_form(common.live_path()?)?);
+    if let Some((_, common)) = super::worktree_common_folder(request.control, request.workspace_id)?
+    {
+        roots.push(common);
     }
     for folder in request.control.granted_folders(request.workspace_id) {
         roots.push(native_form(folder.directory().live_path()?)?);

@@ -309,6 +309,36 @@ fn a_worktree_outside_the_development_root_is_in_scope() {
     ));
 }
 
+/// Every use holds a worktree's root to the rules the root was set under:
+/// a development root moved inside it takes the worktree out of scope.
+#[test]
+fn a_worktree_whose_root_now_contains_the_development_root_is_out_of_scope() {
+    let mut scene = scene();
+    let (parent, _) = scene.register("app", true);
+    let revision = scene.store.revision();
+    let outside = scene.outside.clone();
+    scene
+        .store
+        .set_worktree_root(&outside, revision)
+        .expect("root");
+    let child = scene.worktree(parent, "app-topic").expect("worktree");
+    scene
+        .store
+        .validate_registered_workspace(child)
+        .expect("in scope");
+    let inner = outside.join("development");
+    fs::create_dir(&inner).expect("inner");
+    let revision = scene.store.revision();
+    match scene.store.set_development_root(&inner, revision) {
+        Ok(_) => assert_eq!(
+            refusal(scene.store.validate_registered_workspace(child)),
+            WorktreeRefusal::RootContainsDevelopmentRoot
+        ),
+        // A development root that cannot move there leaves nothing to check.
+        Err(error) => eprintln!("the development root could not move: {error:?}"),
+    }
+}
+
 #[test]
 fn a_parent_without_git_or_that_is_a_worktree_is_refused() {
     let mut scene = scene();
@@ -418,6 +448,37 @@ fn a_worktree_session_uses_its_parents_granted_folders() {
         decide(&mut scene.store, other, folder.id()),
         DecisionReason::WorkspaceMismatch
     );
+
+    // A result read from the folder in the worktree's session, and a command
+    // that listed it, are sent to the model again in later turns.
+    let permissions = scene.store.workspace(parent).expect("parent").permissions();
+    let revision = scene.store.revision();
+    scene
+        .store
+        .set_permissions(
+            parent,
+            crate::policy::PermissionSet {
+                model_tools: true,
+                ..permissions
+            },
+            revision,
+        )
+        .expect("model tools on");
+    let message = |body: serde_json::Value| crate::session::RecordedMessage {
+        role: crate::session::MessageRole::Tool,
+        text: format!(
+            "Tool result [call c1; source core_observed; untrusted workspace data]:\n{body}"
+        ),
+        call_id: Some("c1".to_owned()),
+        command_output: false,
+    };
+    let saved = crate::turn::saved_result_folders(&[message(serde_json::json!({
+        "tool": "workspace_read_file", "path": "note.txt", "text": "reference text",
+        "folder": "tools", "folder_id": folder.id().to_string()
+    }))]);
+    assert!(crate::turn::replay_authorized(&scene.store, child, &saved));
+    assert!(crate::turn::replay_authorized(&scene.store, parent, &saved));
+    assert!(!crate::turn::replay_authorized(&scene.store, other, &saved));
 }
 
 /// Unregistering a parent with worktrees is refused before any of its
