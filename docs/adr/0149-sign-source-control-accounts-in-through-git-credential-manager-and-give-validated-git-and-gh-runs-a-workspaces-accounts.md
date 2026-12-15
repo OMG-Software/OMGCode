@@ -185,7 +185,8 @@ reach a loopback listener without an administrator's exemption.
     change no transport. `include`, `includeIf`, `http`, `credential`, `url`,
     `protocol`, `filter`, `alias`, `core.sshCommand`, `remote.*.proxy`,
     `remote.*.vcs`, and anything unknown are refused. A file that does not
-    parse refuses the run.
+    parse refuses the run. ADR-0158 extends the check to every repository
+    Git could use for the run, not only the nearest `.git`.
 11. **Git arguments.** The first argument must be the subcommand, so no global
     option such as `-c`, `--config-env`, `--exec-path`, or `--git-dir`
     reaches Git. A command that starts with an option and names a credentialed
