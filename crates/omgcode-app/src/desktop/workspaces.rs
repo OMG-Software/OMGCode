@@ -105,7 +105,7 @@ impl DesktopService {
             return self.session_create_in_worktree(workspace_id, request);
         }
         // A worktree being removed gets no new session; the lock is held until
-        // the journal exists (ADR-0163).
+        // the journal exists (ADR-0164).
         let removals = inner.lock_worktree_removals()?;
         if removals.contains(workspace_id.as_uuid()) {
             return Err(DesktopError::worktree_removing());

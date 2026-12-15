@@ -217,7 +217,7 @@ pub enum GitWriteError {
     #[error("no commit identity is recorded")]
     #[serde(rename = "git_identity_missing")]
     IdentityMissing,
-    /// No main branch was found to start a worktree from (ADR-0163).
+    /// No main branch was found to start a worktree from (ADR-0164).
     #[error("no main branch was found to start the worktree from")]
     #[serde(rename = "git_worktree_base_missing")]
     WorktreeBaseMissing,
@@ -517,7 +517,7 @@ pub fn prepare(
 }
 
 /// [`prepare`] for a worktree workspace, whose Git common folder is
-/// `common`, the parent repository's `.git` outside `boundary` (ADR-0163).
+/// `common`, the parent repository's `.git` outside `boundary` (ADR-0164).
 ///
 /// # Errors
 ///
@@ -571,7 +571,7 @@ pub fn apply(
 }
 
 /// [`apply`] for a worktree workspace, whose Git common folder is `common`,
-/// the parent repository's `.git` outside `boundary` (ADR-0163).
+/// the parent repository's `.git` outside `boundary` (ADR-0164).
 ///
 /// # Errors
 ///

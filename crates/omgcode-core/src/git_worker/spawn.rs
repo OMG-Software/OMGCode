@@ -37,7 +37,7 @@ const PROCESSES: u32 = 16;
 /// Tree CPU-time limit.
 const CPU_TIME: Duration = Duration::from_secs(20);
 /// Wall-clock deadline of a run that adds or removes a session worktree,
-/// which checks out or deletes a whole tree (ADR-0163).
+/// which checks out or deletes a whole tree (ADR-0164).
 const WORKTREE_DEADLINE: Duration = Duration::from_secs(600);
 /// Tree memory limit of a worktree run.
 const WORKTREE_MEMORY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -97,7 +97,7 @@ pub(super) struct Setup<'a> {
     /// common folder, both inside the workspace. A read run has none.
     pub(super) writable: &'a [std::path::PathBuf],
     /// Folders a run reads beyond the workspace: a worktree workspace's
-    /// recorded common folder on a read run (ADR-0163).
+    /// recorded common folder on a read run (ADR-0164).
     pub(super) readable: &'a [std::path::PathBuf],
     /// The run's time and memory.
     pub(super) budget: Budget,

@@ -31,7 +31,7 @@ export type DiscoveryChange = (revision: number) => Promise<ToolchainDiscovery>;
  */
 export interface Actions {
   chooseRoot(): Change;
-  /** Chooses the folder for session worktrees; Rust opens the dialogs (ADR-0163). */
+  /** Chooses the folder for session worktrees; Rust opens the dialogs (ADR-0164). */
   chooseWorktreeRoot(): Change;
   /** Forgets the chosen worktree root, so the default applies again. */
   resetWorktreeRoot(): Change;

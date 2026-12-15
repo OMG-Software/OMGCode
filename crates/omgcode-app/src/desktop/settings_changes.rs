@@ -78,7 +78,7 @@ use super::wire::{
 pub enum FolderPurpose {
     /// The development root.
     DevelopmentRoot,
-    /// The folder that holds session worktrees (ADR-0163).
+    /// The folder that holds session worktrees (ADR-0164).
     WorktreeRoot,
     /// A workspace to register below the development root.
     Workspace,
@@ -572,7 +572,7 @@ impl DesktopService {
     }
 
     /// `settings` only. Ask the operator for a folder and, after a native
-    /// confirmation, make it the worktree root (ADR-0163). Each session
+    /// confirmation, make it the worktree root (ADR-0164). Each session
     /// worktree is created in it, and the worktree's workspace gets the same
     /// access as the workspace it came from, so the confirmation says so.
     ///

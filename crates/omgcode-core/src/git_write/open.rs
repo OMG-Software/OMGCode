@@ -91,7 +91,7 @@ pub(super) fn open(worktree: &Path, bounds: Bounds<'_>) -> Result<Opened, GitWri
 }
 
 /// [`open`] with `extra` configuration overrides after the five settings,
-/// for the reference-log identity of a worktree add (ADR-0163).
+/// for the reference-log identity of a worktree add (ADR-0164).
 pub(super) fn open_with(
     worktree: &Path,
     bounds: Bounds<'_>,

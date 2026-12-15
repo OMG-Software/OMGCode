@@ -305,7 +305,7 @@ impl DesktopService {
 
         // A worktree being removed starts no turn. The reservation lock is
         // held until the turn is in the table, where the removal's check
-        // finds it (ADR-0163).
+        // finds it (ADR-0164).
         let removals = inner.lock_worktree_removals()?;
         if session
             .workspace_id

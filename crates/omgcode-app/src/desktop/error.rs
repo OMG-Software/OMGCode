@@ -653,7 +653,7 @@ impl DesktopError {
     }
 
     /// The session's worktree is being removed, so it is not restored, given
-    /// a new session, or sent a turn (ADR-0163).
+    /// a new session, or sent a turn (ADR-0164).
     pub(crate) fn worktree_removing() -> Self {
         Self::new(
             "worktree_removing",

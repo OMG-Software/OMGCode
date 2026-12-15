@@ -237,7 +237,7 @@ describe("the first-run setup guide (ADR-0152)", () => {
     expect(title()).toBe("Choose your workspace root");
   });
 
-  it("shows the worktree root and what a fetch at session start needs (ADR-0163)", async () => {
+  it("shows the worktree root and what a fetch at session start needs (ADR-0164)", async () => {
     let current = fresh({ revision: 2, development_root: "/home/dev" });
     current = { ...current, worktree_root_default: "/home/dev/.worktrees" };
     await start(() => current, {

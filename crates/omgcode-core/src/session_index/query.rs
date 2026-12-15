@@ -326,7 +326,7 @@ impl SessionIndex {
 
     /// Every indexed session, active or archived, whose journal records
     /// `workspace_id`, with no limit. A session worktree is removed only when
-    /// none but its own session is active (ADR-0163).
+    /// none but its own session is active (ADR-0164).
     ///
     /// # Errors
     ///

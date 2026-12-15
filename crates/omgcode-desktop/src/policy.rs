@@ -712,7 +712,7 @@ mod tests {
 
     #[test]
     fn worktree_commands_keep_to_their_windows() {
-        // ADR-0163: the worktree root in settings; the removal offer in main.
+        // ADR-0164: the worktree root in settings; the removal offer in main.
         for (command, window) in [
             (Command::SettingsChooseWorktreeRoot, WindowLabel::Settings),
             (Command::SettingsResetWorktreeRoot, WindowLabel::Settings),

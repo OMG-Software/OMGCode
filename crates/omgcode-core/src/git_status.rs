@@ -138,7 +138,7 @@ pub enum WorkspaceStatus {
 pub struct StatusScope {
     file: FileScope,
     /// A session worktree's recorded common folder, the parent's `.git`
-    /// (ADR-0163).
+    /// (ADR-0164).
     common: Option<DirectoryRecord>,
 }
 
@@ -223,7 +223,7 @@ pub(crate) fn open_repository(
     })
 }
 
-/// Open a session worktree's repository (ADR-0163): `.git` must be a file
+/// Open a session worktree's repository (ADR-0164): `.git` must be a file
 /// read through the anchored handle, and `gix` must find the worktree at the
 /// workspace folder, its common folder at the recorded parent `.git`, and its
 /// own Git folder in that folder's `worktrees`. Objects are then checked

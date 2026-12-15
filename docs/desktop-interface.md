@@ -8,6 +8,10 @@ the binaries as a rolling `latest` prerelease
 ([ADR-0052](adr/0052-publish-rolling-testing-builds-from-main.md)), with
 unsigned Linux packages that install both binaries in `/usr/bin` with a desktop
 entry ([ADR-0151](adr/0151-publish-linux-distribution-packages-in-the-latest-release.md)).
+On Linux the shell names its GTK program after the application identifier,
+`org.omg-software.omgcode`, before GTK starts, so the windows' Wayland app_id
+and X11 `WM_CLASS` instance name that entry and desktop shells show its icon
+([ADR-0163](adr/0163-name-the-gtk-program-after-the-application-identifier.md)).
 
 The decisions behind it are recorded in
 [ADR-0044](adr/0044-observe-journals-without-the-writer-lock-and-index-them-in-sqlite.md),
@@ -372,7 +376,7 @@ their registered identifier, and approvals by identifier.
 | `session_interrupt` | main | Close a session's unfinished turn as `operator_interrupted` |
 | `workspace_list` | main | List the registered workspaces a session can be created in |
 | `session_setup` | main | Prepare a recorded provider choice and obtain its models and supported effort values for a new session |
-| `session_create` | main | Create a session in a registered workspace and save its initial model choices; with `worktree`, first create a Git worktree of the workspace and create the session there, and with `fetch`, run one confined `git fetch origin` before that (ADR-0163) |
+| `session_create` | main | Create a session in a registered workspace and save its initial model choices; with `worktree`, first create a Git worktree of the workspace and create the session there, and with `fetch`, run one confined `git fetch origin` before that (ADR-0164) |
 | `chat_defaults` | main | Return the endpoint the next turn uses and the saved or built-in chat preferences |
 | `chat_models` | main | List the model ids a session's connection reports, for the composer's model choice; takes the session id |
 | `chat_preferences_save` | main | Save the composer's own chat defaults: compaction threshold, auto-compact, and the send key (ADR-0080) |
@@ -424,12 +428,12 @@ their registered identifier, and approvals by identifier.
 | `update_check` | main | The update check's result, after a request to GitHub when the check is on and the last one started six hours ago or more (ADR-0162) |
 | `update_download` | main | Save one package of a newer release where a native save dialog says, after its size and SHA-256 check out; takes the package name from the last result, never a URL or path, and answers with the file name and digest only (ADR-0162) |
 | `update_dismiss` | main | Hide the notice for the version the check found; takes that version (ADR-0162) |
-| `worktree_offer` | main | The folder and branch of an archived session's worktree that may be removed, or `null`; read-only, no dialog (ADR-0163) |
-| `worktree_remove` | main | Remove an archived session's worktree after a native confirmation that names its folder and branch; takes the session id and `delete_branch`, never a path, and answers with what became of the branch (ADR-0163) |
+| `worktree_offer` | main | The folder and branch of an archived session's worktree that may be removed, or `null`; read-only, no dialog (ADR-0164) |
+| `worktree_remove` | main | Remove an archived session's worktree after a native confirmation that names its folder and branch; takes the session id and `delete_branch`, never a path, and answers with what became of the branch (ADR-0164) |
 | `settings_set_workspace_instructions` | settings | Replace one registered workspace's custom instructions; empty removes them; no dialog (ADR-0080) |
 | `settings_choose_root` | settings | Choose the development root in a native folder dialog, after a native confirmation |
-| `settings_choose_worktree_root` | settings | Choose the folder that holds session worktrees in a native folder dialog, after a native confirmation (ADR-0163) |
-| `settings_reset_worktree_root` | settings | Forget the chosen worktree root, so new worktrees use `<development root>/.worktrees`; no dialog (ADR-0163) |
+| `settings_choose_worktree_root` | settings | Choose the folder that holds session worktrees in a native folder dialog, after a native confirmation (ADR-0164) |
+| `settings_reset_worktree_root` | settings | Forget the chosen worktree root, so new worktrees use `<development root>/.worktrees`; no dialog (ADR-0164) |
 | `settings_register_workspace` | settings | Register a folder below the root, chosen in a native dialog, after a native confirmation; on Windows the confirmation also says the workspace's sandbox gets read and write on the folder, which registering grants (ADR-0107) |
 | `settings_set_permissions` | settings | Set one workspace's preferences and per-tool write limits; no confirmation, in either direction (ADR-0115) |
 | `settings_choose_package_cache` | settings | Choose one workspace's package cache root in a native dialog, after a native confirmation |
@@ -1023,7 +1027,7 @@ once (ADR-0120).
 Since 0.104.0 the dialog also has **Create a worktree**, on by default, and
 **Fetch origin first**, off by default and enabled only while **Create a
 worktree** is on
-([ADR-0163](adr/0163-create-a-git-worktree-for-each-session-under-a-worktree-root.md);
+([ADR-0164](adr/0164-create-a-git-worktree-for-each-session-under-a-worktree-root.md);
 [contract](workspace-permissions.md#worktree-workspaces)). Both are hidden
 for a worktree workspace, which cannot have worktrees of its own. Help text
 under **Fetch origin first** says that the fetch runs through the trusted
@@ -1795,7 +1799,7 @@ waits. The window shows:
   succeeds.
 - **Workspaces.** **All workspaces** has **Register workspace…** in its
   header, disabled until a root is set; a **Development root** card with
-  **Choose folder…** or **Change…**; a **Worktree root** card (ADR-0163)
+  **Choose folder…** or **Change…**; a **Worktree root** card (ADR-0164)
   that shows the chosen root, or the default `<development root>/.worktrees`
   marked "(default)", with **Choose…**, disabled until a development root is
   set, and **Use default** while a root is chosen; and a **Registered workspaces** card
@@ -2286,7 +2290,7 @@ Rust opens the same native dialogs and confirmations as on its page:
 1. **Workspace root**: the **Development root** and **Worktree root** cards
    from **All workspaces**, and a note on what **Fetch origin first** needs:
    task networking, a Git toolchain profile, and a source control account
-   for a private remote (ADR-0163).
+   for a private remote (ADR-0164).
 2. **Toolchains**: the **Toolchain profiles** card, discovery first
    (ADR-0103).
 3. **Source control**: **Add account…**, the account cards (ADR-0149), and the
@@ -2929,7 +2933,7 @@ when a turn settles, so the status run never starts for a hidden tab; see
   linked worktree or submodule pointer) shows "Git status unavailable: the
   .git entry is a file, so linked worktrees and submodules are not shown",
   except in a session worktree's workspace, whose status is read through the
-  parent's recorded `.git` (ADR-0163); a
+  parent's recorded `.git` (ADR-0164); a
   `.git` folder without a readable `HEAD`, and a `.git` link or special entry,
   each show their own reason.
 - **No program runs.** The repository is read in process with the `gix` crate,

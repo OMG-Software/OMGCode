@@ -87,6 +87,21 @@ fn prepare_tree_limits() {
     }
 }
 
+/// Names the GTK program after the application identifier (ADR-0163).
+///
+/// GTK sends the program name as the Wayland `xdg_toplevel` app_id and as the
+/// X11 `WM_CLASS` instance. Desktop shells find a window's desktop entry, and
+/// so its icon, by that name. Without this the name is the executable's,
+/// `omgcode-desktop`, which matches no entry: KDE Plasma on Wayland showed a
+/// generic icon in the task bar and title bar. The packaged entry is named
+/// after the identifier (ADR-0151). Must run before Tauri initialises GTK,
+/// which keeps a name that is already set. Windows takes a window's icon from
+/// the executable and needs nothing here.
+#[cfg(target_os = "linux")]
+fn name_the_program(identifier: &str) {
+    glib::set_prgname(Some(identifier));
+}
+
 /// Validates the endpoint and opens the one service for this process.
 fn open_service(args: LaunchArgs) -> Result<DesktopService, String> {
     let (data_root, endpoint, token_source) = match (args.provider_profile, args.endpoint) {
@@ -189,6 +204,9 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             false
         }
     };
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "linux")]
+    name_the_program(&context.config().identifier);
     let observed = Arc::clone(&service);
     let built = tauri::Builder::default()
         .manage(service)
@@ -329,7 +347,7 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::worktrees::worktree_offer,
             commands::worktrees::worktree_remove
         ])
-        .build(tauri::generate_context!());
+        .build(context);
     match built {
         Ok(app) => {
             app.run(|handle, event| {
@@ -432,5 +450,38 @@ mod tests {
     #[test]
     fn a_loopback_endpoint_needs_no_token() {
         assert_eq!(check_endpoint("http://127.0.0.1:1234/v1", None), Ok(()));
+    }
+
+    /// KDE Plasma on Wayland showed no icon because the window's app_id, the
+    /// GTK program name, was `omgcode-desktop` and matched no desktop entry
+    /// (ADR-0163). The program must be named after the identifier, and the
+    /// packaged entry, its icon, and the packaging scripts must use that name.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_program_is_named_after_the_packaged_desktop_entry() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
+        let identifier = config["identifier"].as_str().expect("an identifier");
+
+        name_the_program(identifier);
+        assert_eq!(glib::prgname().as_deref(), Some(identifier));
+
+        let packaging =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/linux");
+        let entry = std::fs::read_to_string(packaging.join(format!("{identifier}.desktop")))
+            .expect("a desktop entry named after the identifier");
+        assert!(
+            entry
+                .lines()
+                .any(|line| line == format!("Icon={identifier}")),
+            "the entry's icon is not named after the identifier"
+        );
+        let common = std::fs::read_to_string(packaging.join("common.sh")).expect("common.sh");
+        assert!(
+            common
+                .lines()
+                .any(|line| line == format!("readonly APP_ID={identifier}")),
+            "the packaging scripts install the entry and icons under another name"
+        );
     }
 }

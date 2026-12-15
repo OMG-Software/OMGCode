@@ -149,7 +149,7 @@ export const api = {
   /**
    * Creates a session. With `worktree`, Rust first makes a Git worktree of the workspace on a new
    * branch from its main branch and runs the session there; `fetch` first runs one confined
-   * `git fetch origin` (ADR-0163). The webview names the workspace, never a folder or branch.
+   * `git fetch origin` (ADR-0164). The webview names the workspace, never a folder or branch.
    */
   sessionCreate: (
     workspaceId: string,
@@ -166,7 +166,7 @@ export const api = {
       fetch,
     }),
   /**
-   * The worktree of an archived session that Rust may remove, or `null` (ADR-0163). Folder and
+   * The worktree of an archived session that Rust may remove, or `null` (ADR-0164). Folder and
    * branch are display text only and are never sent back.
    */
   worktreeOffer: (sessionId: string) =>

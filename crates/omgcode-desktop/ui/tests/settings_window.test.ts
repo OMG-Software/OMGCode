@@ -2129,7 +2129,7 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
   });
 });
 
-describe("session worktrees in the settings window (ADR-0163)", () => {
+describe("session worktrees in the settings window (ADR-0164)", () => {
   const CHILD = "66666666-6666-4666-8666-666666666666";
 
   function worktreeCard(): HTMLElement {

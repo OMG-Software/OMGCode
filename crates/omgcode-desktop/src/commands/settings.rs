@@ -71,7 +71,7 @@ pub async fn settings_choose_root(
 }
 
 /// `settings` only. Opens a native folder dialog and, after a native
-/// confirmation, sets the folder that holds session worktrees (ADR-0163).
+/// confirmation, sets the folder that holds session worktrees (ADR-0164).
 /// Existing worktrees stay where they are.
 ///
 /// # Errors
@@ -95,7 +95,7 @@ pub async fn settings_choose_worktree_root(
 
 /// `settings` only. Forgets the chosen worktree root, so new session
 /// worktrees use `<development root>/.worktrees` again. It widens no access,
-/// so no dialog is shown (ADR-0163).
+/// so no dialog is shown (ADR-0164).
 ///
 /// # Errors
 ///

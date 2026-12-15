@@ -656,12 +656,12 @@ describe("conversation", () => {
     archive.click();
     await settle();
     expect(ipc.callsTo("session_archive")[0]?.args).toEqual({ session_id: "s-one" });
-    // A session with no worktree to remove offers nothing (ADR-0163).
+    // A session with no worktree to remove offers nothing (ADR-0164).
     expect(ipc.callsTo("worktree_offer")[0]?.args).toEqual({ session_id: "s-one" });
     expect((root.querySelector(".worktree-offer") as HTMLElement).hidden).toBe(true);
   });
 
-  describe("the worktree offer after an archive (ADR-0163)", () => {
+  describe("the worktree offer after an archive (ADR-0164)", () => {
     const OFFER = {
       folder: "/home/dev/.worktrees/project-fix-abc123",
       branch: "omgcode/fix-abc123",
@@ -1369,7 +1369,7 @@ describe("approvals segment and new session", () => {
       workspace_id: "w1",
       title: "Fresh",
       setup: { setup_id: "setup-ollama", model: "qwen", reasoning_effort: "high" },
-      // A session worktree is on by default; fetching first is off (ADR-0163).
+      // A session worktree is on by default; fetching first is off (ADR-0164).
       worktree: true,
       fetch: false,
     });

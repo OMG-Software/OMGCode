@@ -1207,7 +1207,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         item.summary.archived = true;
         return clone(item.summary);
       }
-      // Session worktrees (ADR-0163): the offer after an archive, and the removal, whose native
+      // Session worktrees (ADR-0164): the offer after an archive, and the removal, whose native
       // confirmation is accepted here.
       case "worktree_offer": {
         const offered = removableWorktree(str(args, "session_id"));
@@ -1324,7 +1324,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       }
       case "session_create": {
         const id = `00000000-0000-4000-8000-${String(100 + sessions.length).padStart(12, "0")}`;
-        // Like core (ADR-0163): the worktree is made before the session, and a failure leaves
+        // Like core (ADR-0164): the worktree is made before the session, and a failure leaves
         // neither. The mock records the child workspace only; no folder or branch exists. Core
         // redeems the setup when it creates the journal and removes the new worktree when that
         // fails, so an expired setup leaves no child workspace here either.
@@ -1517,7 +1517,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         return changeSettings(args, () => {
           settings.development_root = "/home/dev";
         });
-      // Like core (ADR-0163): the dialog "chooses" a fixed folder, and Use default forgets it.
+      // Like core (ADR-0164): the dialog "chooses" a fixed folder, and Use default forgets it.
       case "settings_choose_worktree_root":
         return changeSettings(args, () => {
           settings.worktree_root = "/home/worktrees";
@@ -2902,7 +2902,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
   }
 
   /** Applies one mock settings change after the same revision check as core. */
-  /** Like core (ADR-0163): a session worktree follows its parent, so its own settings stay. */
+  /** Like core (ADR-0164): a session worktree follows its parent, so its own settings stay. */
   function refuseWorktreeChange(args: Record<string, unknown>): void {
     if (mockWorkspace(args).parent_workspace_id !== null) {
       fail(
@@ -2913,7 +2913,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
   }
 
   /**
-   * Records a session worktree of `parentId` as core does (ADR-0163): a child workspace that keeps
+   * Records a session worktree of `parentId` as core does (ADR-0164): a child workspace that keeps
    * the parent's preferences, on a new branch in the worktree root. A fetch needs task networking.
    */
   function createMockWorktree(parentId: string, title: string, fetch: boolean): string {

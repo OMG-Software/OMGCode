@@ -5,7 +5,7 @@
 //! worktree whose `.git` file names `<common>/worktrees/<id>`, where
 //! `<common>` is a `.git` folder inside the boundary, or is exactly the
 //! boundary's recorded common folder: the parent repository's `.git` of a
-//! worktree workspace (ADR-0163). Anything else is refused. The checks run twice: on the pointer files before `gix` follows
+//! worktree workspace (ADR-0164). Anything else is refused. The checks run twice: on the pointer files before `gix` follows
 //! them, and on what `gix` resolved after it opened.
 
 use std::fs;
@@ -50,7 +50,7 @@ enum Layout {
 
 /// The folders a repository may be read from: `folder`, which holds the
 /// worktree, and for a worktree workspace the parent repository's `.git`
-/// folder, which may lie outside it (ADR-0163).
+/// folder, which may lie outside it (ADR-0164).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Bounds<'a> {
     /// The boundary folder.

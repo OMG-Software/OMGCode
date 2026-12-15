@@ -2300,7 +2300,7 @@ mark {
   overflow-wrap: anywhere;
 }
 
-/* The offer to remove an archived session's worktree, below the transcript (ADR-0163). */
+/* The offer to remove an archived session's worktree, below the transcript (ADR-0164). */
 .worktree-offer {
   display: flex;
   flex-wrap: wrap;
@@ -2320,7 +2320,7 @@ mark {
   margin: 0;
 }
 
-/* The new-session dialog's worktree choices (ADR-0163). */
+/* The new-session dialog's worktree choices (ADR-0164). */
 .worktree-fields {
   display: grid;
   gap: 4px;

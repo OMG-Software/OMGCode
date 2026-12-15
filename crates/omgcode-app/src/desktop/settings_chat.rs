@@ -104,7 +104,7 @@ impl DesktopService {
                 let workspace = store
                     .registered_workspace(request.workspace_id)
                     .ok_or_else(DesktopError::unknown_workspace)?;
-                // A session worktree sends its parent's text (ADR-0163).
+                // A session worktree sends its parent's text (ADR-0164).
                 if store.worktree(workspace.id()).is_some() {
                     return Err(DesktopError::from_control(
                         &omgcode_core::control::ControlError::Worktree(

@@ -1,4 +1,4 @@
-//! Session worktrees (ADR-0163): adding a linked worktree on a new branch
+//! Session worktrees (ADR-0164): adding a linked worktree on a new branch
 //! from the main branch, removing it, and reading and writing inside it with
 //! the parent's `.git` as the recorded common folder. The `git` oracle checks
 //! what the engine wrote when it is installed.

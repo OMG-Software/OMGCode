@@ -1147,7 +1147,7 @@ checks every offer condition runs on Linux only.
 ## Worktree workspaces
 
 A session can run in its own Git worktree
-([ADR-0163](adr/0163-create-a-git-worktree-for-each-session-under-a-worktree-root.md)).
+([ADR-0164](adr/0164-create-a-git-worktree-for-each-session-under-a-worktree-root.md)).
 
 - **Worktree root.** Session worktrees are created in the worktree root:
   the folder the operator chose with `workspace set-worktree-root <path>

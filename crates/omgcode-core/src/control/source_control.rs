@@ -87,7 +87,7 @@ impl ControlSnapshot {
 
     /// The accounts `workspace_id` selects, in the order they were selected.
     pub fn selected_accounts(&self, workspace_id: WorkspaceId) -> Vec<&ReviewHostStatus> {
-        // A worktree workspace has its parent's accounts (ADR-0163).
+        // A worktree workspace has its parent's accounts (ADR-0164).
         let owner = self.settings_owner(workspace_id);
         self.source_control_selections
             .iter()

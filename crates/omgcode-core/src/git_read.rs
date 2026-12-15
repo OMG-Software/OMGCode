@@ -254,7 +254,7 @@ pub fn read_repository(
 }
 
 /// [`read_repository`] for a worktree workspace, whose Git common folder is
-/// `common`, the parent repository's `.git` outside `boundary` (ADR-0163).
+/// `common`, the parent repository's `.git` outside `boundary` (ADR-0164).
 /// With `None` it is [`read_repository`].
 ///
 /// # Errors

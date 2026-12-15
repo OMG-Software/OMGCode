@@ -4,7 +4,7 @@ import { CANCELLED_CODE, toIpcError } from "../ipc/errors";
 import type { WorktreeBranchOutcome, WorktreeOffer } from "../ipc/types";
 
 /**
- * What became of a removed worktree's branch (ADR-0163). Rust deletes it only when it is merged
+ * What became of a removed worktree's branch (ADR-0164). Rust deletes it only when it is merged
  * into the workspace's current branch, so unmerged work is never lost.
  */
 export function branchOutcomeText(outcome: WorktreeBranchOutcome, branch: string): string {
@@ -39,7 +39,7 @@ export interface WorktreeOfferBar {
 }
 
 /**
- * The offer to remove an archived session's worktree (ADR-0163). The folder and branch are
+ * The offer to remove an archived session's worktree (ADR-0164). The folder and branch are
  * display text from Rust and are never sent back: removal names the session only, and Rust shows
  * a native confirmation that names both before it removes anything.
  */

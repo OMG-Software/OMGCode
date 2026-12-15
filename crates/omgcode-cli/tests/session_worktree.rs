@@ -1,5 +1,5 @@
 //! A session worktree created, used, and removed through the real confined
-//! Git worker (ADR-0163).
+//! Git worker (ADR-0164).
 //!
 //! As in `git_worker.rs`, Linux needs a delegated cgroup v2 for the worker's
 //! tree limits, so each case re-runs itself under
@@ -216,7 +216,7 @@ fn body_of_a_session_worktree_is_created_used_and_removed() {
     .expect("status");
     assert!(status.text.contains(&created.branch), "{}", status.text);
     // The side panel's branch, status, and diff read the worktree through
-    // the parent's `.git` (ADR-0163).
+    // the parent's `.git` (ADR-0164).
     fs::write(created.path.join("a.txt"), b"one\nchanged\n").expect("file");
     side_panel_reads(&scene, created.workspace_id, &created.branch);
     fs::write(created.path.join("a.txt"), b"one\n").expect("file");

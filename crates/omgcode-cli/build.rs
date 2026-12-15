@@ -2,7 +2,7 @@
 //! Linux gives by default. Windows gives a main thread 1 MiB, and a debug
 //! build of the derived command-line parser for every subcommand needs more
 //! than that: `omgcode --help` overflowed it once the worktree commands were
-//! added (ADR-0163). Nothing changes on other platforms.
+//! added (ADR-0164). Nothing changes on other platforms.
 
 fn main() {
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

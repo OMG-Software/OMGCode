@@ -333,7 +333,7 @@ function removeWorkspace(workspace: WorkspaceSettingsView, { submit, actions }: 
 
 /**
  * The page's header: the folder, then the model-tools switch on the right. A session worktree's
- * header shows the state as text instead, because its settings follow its parent (ADR-0163).
+ * header shows the state as text instead, because its settings follow its parent (ADR-0164).
  */
 function workspaceHead(workspace: WorkspaceSettingsView, ctx: SectionContext): HTMLElement {
   const worktree = workspace.parent_workspace_id !== null;
@@ -360,7 +360,7 @@ function workspaceHead(workspace: WorkspaceSettingsView, ctx: SectionContext): H
   );
 }
 
-/** Says that a session worktree's settings are its parent's (ADR-0163). */
+/** Says that a session worktree's settings are its parent's (ADR-0164). */
 export const WORKTREE_FOLLOWS_PARENT =
   "This is a session worktree. It follows the settings of the workspace it came from: change them there.";
 
@@ -373,7 +373,7 @@ function parentFolder(workspace: WorkspaceSettingsView, ctx: SectionContext): st
 }
 
 /**
- * A session worktree's page (ADR-0163): which workspace it came from and its branch, its
+ * A session worktree's page (ADR-0164): which workspace it came from and its branch, its
  * preferences read-only, and no control that changes them, since core refuses every change with
  * `worktree_follows_parent`. Unregistering stays, as for any workspace.
  */
@@ -501,12 +501,12 @@ export function developmentRoot(overview: SettingsOverview, { submit, actions }:
   );
 }
 
-/** What the worktree root card says (ADR-0163). */
+/** What the worktree root card says (ADR-0164). */
 export const WORKTREE_ROOT_HELP =
   "Session worktrees are created here. Each worktree's sessions get the same access as the workspace they came from.";
 
 /**
- * The folder that holds session worktrees (ADR-0163): the chosen one, or the default under the
+ * The folder that holds session worktrees (ADR-0164): the chosen one, or the default under the
  * development root. **Use default** shows only while one is recorded. Rust opens the folder dialog
  * and the confirmation; the window sends the revision only.
  */

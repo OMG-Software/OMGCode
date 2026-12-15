@@ -12,7 +12,7 @@
 //!
 //! Version 3 adds the recorded common folder of a linked worktree, which a
 //! worktree workspace's repository layout may name outside its folder, and
-//! the adding and removal of a session's worktree (ADR-0163).
+//! the adding and removal of a session's worktree (ADR-0164).
 
 use std::io::Read;
 use std::path::Path;
@@ -153,9 +153,9 @@ pub(super) enum WireAction {
     Prepare(GitWriteRequest),
     /// Check the expectations again, then write.
     Apply(WireApply),
-    /// Add a session worktree (ADR-0163).
+    /// Add a session worktree (ADR-0164).
     WorktreeAdd(WireWorktreeAdd),
-    /// Remove a session worktree (ADR-0163).
+    /// Remove a session worktree (ADR-0164).
     WorktreeRemove(WireWorktreeRemove),
 }
 

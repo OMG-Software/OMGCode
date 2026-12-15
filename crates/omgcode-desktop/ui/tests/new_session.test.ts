@@ -488,7 +488,7 @@ describe("new session dialog: no workspace", () => {
   });
 });
 
-describe("new session dialog: worktree (ADR-0163)", () => {
+describe("new session dialog: worktree (ADR-0164)", () => {
   const WORKTREE: WorkspaceChoice = {
     ...WORKSPACE,
     workspace_id: "w2",
@@ -527,7 +527,7 @@ describe("new session dialog: worktree (ADR-0163)", () => {
     expect(fetch.checked).toBe(false);
     expect(fetch.disabled).toBe(false);
     expect(dialog.element.textContent).toContain(FETCH_HELP);
-    // What core checks before the fetch, and where the branch starts (ADR-0163).
+    // What core checks before the fetch, and where the branch starts (ADR-0164).
     for (const fact of [
       "execute, read, write, and task networking preferences set to Allow or Ask",
       "a Git toolchain profile assigned to the workspace",

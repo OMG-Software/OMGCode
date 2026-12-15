@@ -156,7 +156,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
   });
   composer.element.prepend(messageSplitter.element);
   const noticeLine = el("p", { class: "notice", attrs: { role: "status" } });
-  // After an archive, the offer to remove the session's worktree (ADR-0163).
+  // After an archive, the offer to remove the session's worktree (ADR-0164).
   const worktreeOffer = createWorktreeOffer({ onRemoved: () => deps.onTreeChanged() });
   // Moves on Restore, on opening another session, and on dispose, so an archive whose transcript
   // reload was still pending then asks for no offer when it finishes.
@@ -697,7 +697,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
 
   /**
    * Archives the session and, when that succeeded and the session is still shown as archived,
-   * offers to remove its worktree if it has one that no other active session uses (ADR-0163).
+   * offers to remove its worktree if it has one that no other active session uses (ADR-0164).
    * A Restore, another session opened, or dispose while the archive or its reload is pending
    * moves `offerToken`, so no offer is asked for.
    */

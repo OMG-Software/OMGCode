@@ -1,5 +1,5 @@
 //! Create and remove a session's linked worktree in process with `gix`
-//! (ADR-0163). No program runs: no hook, no filter, no `git`.
+//! (ADR-0164). No program runs: no hook, no filter, no `git`.
 //!
 //! Both run in the confined Git worker. The host gives the worker the parent
 //! repository's folders and the new worktree folder, which core created empty

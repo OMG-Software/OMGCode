@@ -1,4 +1,4 @@
-//! `main`-window handlers for session worktrees (ADR-0163): the offer to
+//! `main`-window handlers for session worktrees (ADR-0164): the offer to
 //! remove an archived session's worktree, and its removal.
 //!
 //! The webview names a session, never a folder or a branch. Rust finds the

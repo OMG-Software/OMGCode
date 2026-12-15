@@ -213,7 +213,7 @@ pub enum ControlError {
     /// The commit identity was refused. The reason is fixed text.
     #[error("Git commit identity refused: {0}")]
     GitIdentity(&'static str),
-    /// A worktree root or worktree workspace request was refused (ADR-0163).
+    /// A worktree root or worktree workspace request was refused (ADR-0164).
     /// See [`WorktreeRefusal::code`].
     #[error("worktree refused: {0}")]
     Worktree(WorktreeRefusal),
@@ -389,7 +389,7 @@ pub struct ControlSnapshot {
     store_id: Uuid,
     revision: u64,
     development_root: Option<DirectoryRecord>,
-    /// The operator's worktree root (ADR-0163). `None` means the default,
+    /// The operator's worktree root (ADR-0164). `None` means the default,
     /// `<development root>/.worktrees`, until the first worktree records it.
     #[serde(skip_serializing_if = "Option::is_none")]
     worktree_root: Option<DirectoryRecord>,
@@ -414,7 +414,7 @@ pub struct ControlSnapshot {
     /// operations each allows (ADR-0118). Configuration, never authority.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     granted_folders: Vec<GrantedFolder>,
-    /// Worktree workspaces and their parents (ADR-0163). Each is also in
+    /// Worktree workspaces and their parents (ADR-0164). Each is also in
     /// `workspaces`. Configuration, never authority.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     worktrees: Vec<WorktreeRecord>,
@@ -559,14 +559,14 @@ enum Action {
         directory: DirectoryRecord,
     },
     /// The operator chose a worktree root, or core recorded the default when
-    /// it created it (ADR-0163).
+    /// it created it (ADR-0164).
     WorktreeRootSet {
         directory: DirectoryRecord,
     },
     /// The operator went back to the default worktree root.
     WorktreeRootCleared,
     /// Core created a worktree folder and registered it as a worktree
-    /// workspace of its parent (ADR-0163).
+    /// workspace of its parent (ADR-0164).
     WorktreeRegistered {
         worktree: WorktreeRecord,
     },
@@ -1264,7 +1264,7 @@ impl ControlStore {
     /// recorded. A model-origin run compares this with the count at start so
     /// a disable followed by a re-enable still stops it.
     pub(crate) fn model_tool_revocations(&self, workspace_id: WorkspaceId) -> u64 {
-        // A worktree workspace's `model_tools` is its parent's (ADR-0163).
+        // A worktree workspace's `model_tools` is its parent's (ADR-0164).
         let owner = self.settings_owner(workspace_id);
         self.snapshot
             .model_tool_revocations
@@ -2301,7 +2301,7 @@ impl ControlStore {
         // whichever event ended it.
         source_control::prune(state);
         // A worktree workspace's permissions, hosts, and profiles are copies
-        // of its parent's, derived again after every event (ADR-0163).
+        // of its parent's, derived again after every event (ADR-0164).
         worktree::sync_children(state);
         state.revision = revision;
         Ok(())

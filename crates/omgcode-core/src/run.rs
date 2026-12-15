@@ -1217,7 +1217,7 @@ fn prepare(
     // A worktree workspace's Git folder lies in the parent's `.git`, its
     // recorded common folder, which joins a Linux sandbox read-write so Git
     // in the worktree can commit. On Windows the parent's container, which
-    // the worktree shares, already holds it (ADR-0163).
+    // the worktree shares, already holds it (ADR-0164).
     #[cfg(target_os = "linux")]
     if let Some(record) = control.worktree(request.workspace_id) {
         let common = record.common_git();
@@ -1647,7 +1647,7 @@ fn platform_setup(
 
     workspace_access(control, request.workspace_id, workspace_record, false)
         .map_err(RunError::Refused)?;
-    // A worktree workspace runs in its parent's container (ADR-0163).
+    // A worktree workspace runs in its parent's container (ADR-0164).
     let name = container_name(control.settings_owner(request.workspace_id))?;
     let home = native_form(omgcode_platform::container::profile_folder(&name)?)?;
     let local = std::env::var_os("LOCALAPPDATA").ok_or(RunError::Refused(
@@ -1671,7 +1671,7 @@ fn platform_setup(
     // A worktree's Git folder lies in its parent's `.git`, which a commit in
     // the worktree writes. The parent's folder, which the shared container
     // already holds read-write, joins the writable roots so that its access
-    // is checked and its growth measured (ADR-0163).
+    // is checked and its growth measured (ADR-0164).
     if let Some(record) = control.worktree(request.workspace_id) {
         let parent = control
             .workspace(record.parent_id())

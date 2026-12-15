@@ -1,4 +1,4 @@
-//! Worktree workspaces and the worktree root (ADR-0163).
+//! Worktree workspaces and the worktree root (ADR-0164).
 //!
 //! A worktree workspace is a registration whose folder is a Git linked
 //! worktree of another, ordinary workspace: its parent. Only core records one,

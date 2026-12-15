@@ -32,7 +32,7 @@ pub(crate) enum WorkspaceCommand {
         #[arg(long)]
         revision: u64,
     },
-    /// Choose the folder that holds session worktrees (ADR-0163). Without
+    /// Choose the folder that holds session worktrees (ADR-0164). Without
     /// one, the first worktree creates and records
     /// `<development root>/.worktrees`.
     SetWorktreeRoot {

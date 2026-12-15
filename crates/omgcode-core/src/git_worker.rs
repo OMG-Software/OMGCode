@@ -152,7 +152,7 @@ pub struct GitWorkerScope {
     file: FileScope,
     program: PathBuf,
     /// The workspace whose container the worker runs in: the parent of a
-    /// worktree workspace, which shares its container (ADR-0163).
+    /// worktree workspace, which shares its container (ADR-0164).
     #[cfg_attr(not(windows), allow(dead_code))]
     container_owner: WorkspaceId,
     /// A worktree workspace's recorded common folder, the parent's `.git`.
@@ -493,7 +493,7 @@ pub fn apply_in_worker(
     }
 }
 
-/// Add a session worktree in a confined worker (ADR-0163): create `branch`
+/// Add a session worktree in a confined worker (ADR-0164): create `branch`
 /// at the repository's main branch and check it out into `destination`, the
 /// empty folder core created in the worktree root. `scope` is the parent
 /// workspace's; the run may change its Git folders and `destination` only.
@@ -537,7 +537,7 @@ pub(crate) fn add_worktree_in_worker(
     }
 }
 
-/// Remove a session worktree in a confined worker (ADR-0163). A worktree
+/// Remove a session worktree in a confined worker (ADR-0164). A worktree
 /// with changes or untracked files, or one that is locked, is refused.
 /// `delete_branch` is deleted only when it is merged into the parent's
 /// `HEAD`. The worker cannot remove the worktree folder itself on Linux: the
@@ -654,7 +654,7 @@ struct StagedRun {
 /// A worktree workspace's run reads its recorded common folder, the parent's
 /// `.git`, and a write run may change that folder, which holds the
 /// worktree's own Git folder. Adding or removing a session worktree runs on
-/// the parent repository with the worktree folder writable (ADR-0163).
+/// the parent repository with the worktree folder writable (ADR-0164).
 fn stage_run(scope: &GitWorkerScope, action: &Action<'_>) -> Result<StagedRun, GitWorkerError> {
     // The program must still be the file captured.
     if checked_program(&scope.program).ok().as_deref() != Some(scope.program.as_path()) {
@@ -739,7 +739,7 @@ fn stage_run(scope: &GitWorkerScope, action: &Action<'_>) -> Result<StagedRun, G
 /// Refuse a worktree add or remove whose repository Git folder, found in the
 /// parent workspace, is not the `.git` the worktree was recorded with: a
 /// `.git` replaced since staging must not get the branch or lose its entry
-/// (ADR-0163). The sandbox then binds the folder found to its identity.
+/// (ADR-0164). The sandbox then binds the folder found to its identity.
 fn require_recorded_git(
     writable: &[PathBuf],
     parent_git: &DirectoryRecord,

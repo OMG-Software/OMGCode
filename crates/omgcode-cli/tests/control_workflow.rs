@@ -1778,7 +1778,7 @@ fn the_git_identity_is_set_shown_validated_and_cleared() {
 }
 
 /// The worktree root is chosen outside the development root, refused when
-/// it contains the development root, and reset to the default (ADR-0163).
+/// it contains the development root, and reset to the default (ADR-0164).
 #[test]
 fn the_worktree_root_is_chosen_refused_and_reset() {
     let temporary = TempDir::new().expect("temporary directory");

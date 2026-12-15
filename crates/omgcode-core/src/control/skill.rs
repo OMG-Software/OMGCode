@@ -434,7 +434,7 @@ impl ControlSnapshot {
     }
 
     fn effective_enabled(&self, skill_id: Uuid, workspace_id: WorkspaceId) -> bool {
-        // A worktree workspace has its parent's overrides (ADR-0163).
+        // A worktree workspace has its parent's overrides (ADR-0164).
         let workspace_id = self.settings_owner(workspace_id);
         self.setting(skill_id, SkillScope::Workspace { workspace_id })
             .or_else(|| self.setting(skill_id, SkillScope::Application))

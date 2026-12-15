@@ -244,7 +244,7 @@ impl DesktopService {
     pub fn session_restore(&self, request: SessionRequest) -> Result<SessionSummary, DesktopError> {
         // Held until the restore is recorded, so a worktree removal that
         // reserves the workspace afterwards sees the session active
-        // (ADR-0163).
+        // (ADR-0164).
         let workspace = self.inner.session_workspace(request.session_id)?;
         let removals = self.inner.lock_worktree_removals()?;
         if workspace.is_some_and(|workspace| removals.contains(&workspace)) {

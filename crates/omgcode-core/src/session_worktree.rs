@@ -1,4 +1,4 @@
-//! A session's own Git worktree (ADR-0163).
+//! A session's own Git worktree (ADR-0164).
 //!
 //! Creating one names a branch and a folder from the session title, creates
 //! the empty folder in the worktree root, registers it as a worktree

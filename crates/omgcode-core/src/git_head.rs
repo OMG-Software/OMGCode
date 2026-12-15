@@ -95,7 +95,7 @@ pub fn workspace_head(
         workspace_path.join(target)
     };
     // A session worktree's Git directory is in the parent repository's
-    // recorded `.git`, read from that folder's own handle (ADR-0163).
+    // recorded `.git`, read from that folder's own handle (ADR-0164).
     if let Some(record) = control.worktree(workspace_id) {
         let (common_path, common) = match open_recorded(record.common_git()) {
             Ok(opened) => opened,
@@ -189,7 +189,7 @@ pub(crate) fn open_scope(scope: &FileScope) -> Result<OpenedScope, &'static str>
 
 /// Open a recorded folder by its identity as its own anchored handle, and
 /// check that it was not replaced: a session worktree's common `.git`
-/// (ADR-0163). The reason is a fixed text for display.
+/// (ADR-0164). The reason is a fixed text for display.
 pub(crate) fn open_recorded(
     record: &DirectoryRecord,
 ) -> Result<(PathBuf, Workspace), &'static str> {

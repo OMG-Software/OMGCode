@@ -1,4 +1,4 @@
-# 0163: Create a Git worktree for each session under a worktree root
+# 0164: Create a Git worktree for each session under a worktree root
 
 - Status: Accepted
 - Date: 2026-12-15

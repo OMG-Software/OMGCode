@@ -16,7 +16,7 @@ export interface NewSessionDialog {
   show(folder?: string): Promise<void>;
 }
 
-/** The help under **Fetch origin first** (ADR-0163). */
+/** The help under **Fetch origin first** (ADR-0164). */
 export const FETCH_HELP =
   "Runs git fetch origin through the trusted runner before the worktree is created. It needs the workspace's execute, read, write, and task networking preferences set to Allow or Ask, a Git toolchain profile assigned to the workspace, and a source control account for a private remote. A worktree without a fetch needs none of these. The new branch starts from the branch that origin/HEAD points to, or else the first of origin/main, origin/master, main, and master that exists. Without a fetch, origin's branches are as last fetched.";
 
@@ -90,7 +90,7 @@ export function createNewSessionDialog(
     const title = el("input", {
       attrs: { type: "text", "aria-label": "Title", autocomplete: "off" },
     });
-    // A session worktree (ADR-0163): on by default, hidden for a workspace that is itself a
+    // A session worktree (ADR-0164): on by default, hidden for a workspace that is itself a
     // worktree. Fetching first is off by default and needs the worktree.
     const worktree = el("input", { attrs: { type: "checkbox" } });
     worktree.checked = true;

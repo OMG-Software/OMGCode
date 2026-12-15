@@ -250,7 +250,7 @@ fn no_dialog_plugin_or_other_tauri_plugin_is_a_dependency() {
     // in main, opening a file with another application in main, and Allow
     // host in approvals may open one, as may saving an update package and
     // removing a session worktree in main (ADR-0089, ADR-0110, ADR-0120,
-    // ADR-0124, ADR-0144, ADR-0155, ADR-0162, ADR-0163).
+    // ADR-0124, ADR-0144, ADR-0155, ADR-0162, ADR-0164).
     let single_dialog_handlers = [
         ("chat.rs", "connection_select"),
         ("sessions.rs", "session_setup"),

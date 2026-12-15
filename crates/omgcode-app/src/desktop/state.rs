@@ -156,7 +156,7 @@ impl Inner {
         self.reviews.lock().map_err(|_| DesktopError::poisoned())
     }
 
-    /// The worktree workspaces being removed (ADR-0163). Lock this before
+    /// The worktree workspaces being removed (ADR-0164). Lock this before
     /// the turn table or the index, never after.
     pub(super) fn lock_worktree_removals(
         &self,
@@ -236,7 +236,7 @@ impl Inner {
     }
 
     /// The registered workspace whose custom instructions `workspace`'s
-    /// turns send: its parent for a session worktree (ADR-0163), itself
+    /// turns send: its parent for a session worktree (ADR-0164), itself
     /// otherwise, and `None` when it is not registered.
     ///
     /// # Errors

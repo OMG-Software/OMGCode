@@ -249,7 +249,7 @@ impl ControlStore {
     /// when it started: any revocation of its workspace withdraws it, even
     /// one whose grant was added after the run started.
     pub fn grant_revocations(&self, workspace_id: WorkspaceId) -> u64 {
-        // A worktree workspace runs in its parent's container (ADR-0163), so
+        // A worktree workspace runs in its parent's container (ADR-0164), so
         // a revocation of either withdraws its runs.
         let own = self
             .snapshot
@@ -455,7 +455,7 @@ impl ControlStore {
                 "a folder changed after its grant was confirmed; review the change again",
             ));
         }
-        // A worktree workspace runs in its parent's container (ADR-0163).
+        // A worktree workspace runs in its parent's container (ADR-0164).
         let name = container_name(self.settings_owner(workspace_id))?;
         let grant = ContainerGrant {
             id: Uuid::new_v4(),
@@ -550,7 +550,7 @@ impl ControlStore {
         self.check_storage_overlap(&directory)?;
         // A worktree workspace runs in its parent's container and follows
         // its parent's grants. Its one grant of its own is read-write on its
-        // folder, which creating it records (ADR-0163).
+        // folder, which creating it records (ADR-0164).
         if let Some(worktree) = self.worktree(workspace_id)
             && !(kind == GrantKind::Ordinary
                 && access == ContainerGrantAccess::ReadWrite

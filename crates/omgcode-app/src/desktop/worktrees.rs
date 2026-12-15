@@ -1,4 +1,4 @@
-//! Session worktrees in the desktop (ADR-0163): a new session in its own
+//! Session worktrees in the desktop (ADR-0164): a new session in its own
 //! worktree, and the offer to remove an archived session's worktree.
 
 use std::sync::atomic::AtomicBool;
@@ -62,7 +62,7 @@ impl DesktopError {
 }
 
 impl DesktopService {
-    /// Create the session in a new worktree of `parent` (ADR-0163): the
+    /// Create the session in a new worktree of `parent` (ADR-0164): the
     /// worktree is created first, then the session journal in the worktree
     /// workspace. A journal that cannot be created removes the worktree
     /// again.

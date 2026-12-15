@@ -405,7 +405,7 @@ struct Inner {
     /// Serializes the read-modify-write cycles of the per-session choices file
     /// (ADR-0071). Held for file input and output only.
     session_choices: Mutex<()>,
-    /// The worktree workspaces being removed (ADR-0163). A removal reserves
+    /// The worktree workspaces being removed (ADR-0164). A removal reserves
     /// its workspace here before its last checks; a restore, a session
     /// creation, or a turn start in a reserved workspace is refused, and each
     /// holds this lock from its check until its change is recorded. Lock

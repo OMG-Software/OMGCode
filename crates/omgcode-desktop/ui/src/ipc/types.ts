@@ -247,7 +247,7 @@ export interface WorkspaceChoice {
   write: Access;
   execute: Access;
   /**
-   * For a session worktree, the workspace it was made from, whose settings it follows (ADR-0163);
+   * For a session worktree, the workspace it was made from, whose settings it follows (ADR-0164);
    * `null` for an ordinary workspace. A worktree workspace gets no further worktree.
    */
   parent_workspace_id: string | null;
@@ -540,7 +540,7 @@ export interface FolderFlags {
 export interface WorkspaceSettingsView {
   workspace_id: string;
   /**
-   * For a session worktree, the workspace whose settings it follows (ADR-0163); `null` for an
+   * For a session worktree, the workspace whose settings it follows (ADR-0164); `null` for an
    * ordinary workspace. A worktree's own settings cannot be changed (`worktree_follows_parent`).
    */
   parent_workspace_id: string | null;
@@ -1140,7 +1140,7 @@ export interface SettingsOverview {
   development_root: string | null;
   /**
    * The worktree root the operator chose, or the one recorded when the first session worktree was
-   * made (ADR-0163); `null` when none is recorded and `worktree_root_default` applies.
+   * made (ADR-0164); `null` when none is recorded and `worktree_root_default` applies.
    */
   worktree_root: string | null;
   /** `<development root>/.worktrees`, used when no root is recorded; `null` without a root. */
@@ -1297,13 +1297,13 @@ export interface ReviewProgressView {
   session: SessionSummary | null;
 }
 
-/** An archived session's worktree that `main` may offer to remove (ADR-0163). Display text only. */
+/** An archived session's worktree that `main` may offer to remove (ADR-0164). Display text only. */
 export interface WorktreeOffer {
   folder: string;
   branch: string;
 }
 
-/** What happened to a removed worktree's branch (ADR-0163). Unmerged work is never deleted. */
+/** What happened to a removed worktree's branch (ADR-0164). Unmerged work is never deleted. */
 export type WorktreeBranchOutcome =
   | "deleted"
   | "kept"

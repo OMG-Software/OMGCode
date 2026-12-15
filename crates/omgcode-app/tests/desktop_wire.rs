@@ -1086,7 +1086,7 @@ fn requests_match_the_argument_objects_the_client_sends() {
     }));
     assert!(create.worktree && !create.fetch);
 
-    // ADR-0163: the worktree offer and removal name the session only.
+    // ADR-0164: the worktree offer and removal name the session only.
     assert!(client.contains("\"worktree_offer\", { session_id: sessionId }"));
     assert!(client.contains("session_id: sessionId,\n      delete_branch: deleteBranch,"));
     let remove: WorktreeRemoveRequest = wire(json!({"session_id": session, "delete_branch": true}));

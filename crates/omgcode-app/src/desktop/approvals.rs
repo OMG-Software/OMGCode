@@ -319,7 +319,7 @@ impl DesktopService {
             check_host_offer(&store, &status, &host)?;
             // A worktree workspace's hosts are its parent's, so the
             // confirmation names the parent and how many worktrees share
-            // them (ADR-0163).
+            // them (ADR-0164).
             let owner = store.settings_owner(status.workspace_id);
             let folder = folder_of_directory(
                 store

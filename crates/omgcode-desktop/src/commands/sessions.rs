@@ -140,7 +140,7 @@ pub async fn workspace_list(
 }
 
 /// `main` only. Creates a session in a registered workspace or, with
-/// `worktree`, in a new Git worktree of it (ADR-0163); `fetch` first runs one
+/// `worktree`, in a new Git worktree of it (ADR-0164); `fetch` first runs one
 /// confined `git fetch origin` in the workspace.
 ///
 /// # Errors

@@ -617,7 +617,7 @@ describe("mock backend", () => {
     expect(chosen.stale).toBe(false);
   });
 
-  it("creates a session worktree, offers it after the archive, and removes it (ADR-0163)", async () => {
+  it("creates a session worktree, offers it after the archive, and removes it (ADR-0164)", async () => {
     const { invoke } = createMockBackend();
     const before = (await invoke("settings_overview", {})) as SettingsOverview;
     expect(before.worktree_root).toBeNull();
@@ -661,7 +661,7 @@ describe("mock backend", () => {
     expect(await invoke("worktree_offer", { session_id: created.session_id })).toBeNull();
   });
 
-  it("leaves no worktree workspace when a worktree session's setup has expired (ADR-0163)", async () => {
+  it("leaves no worktree workspace when a worktree session's setup has expired (ADR-0164)", async () => {
     const { invoke } = createMockBackend();
     const before = (await invoke("workspace_list", {})) as WorkspaceList;
     const parent = before.workspaces[0]?.workspace_id;

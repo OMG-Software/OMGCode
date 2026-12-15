@@ -87,7 +87,7 @@ export const SETUP_STEPS: ReadonlyArray<StepInfo> = SETUP_ORDER.map((id) => ({
 }));
 
 /**
- * The first step's note on session worktrees (ADR-0163): where they go, and what **Fetch origin
+ * The first step's note on session worktrees (ADR-0164): where they go, and what **Fetch origin
  * first** in the New session dialog needs, since a fetch reaches the network.
  */
 export const WORKTREE_NOTE =
@@ -174,7 +174,7 @@ function registerAndShow(ctx: SectionContext): Change {
 
 /**
  * The first step: the development root card, which the guide calls the workspace root, then the
- * worktree root card and what session worktrees need (ADR-0163).
+ * worktree root card and what session worktrees need (ADR-0164).
  */
 function rootStep(ctx: SectionContext): HTMLElement[] {
   return [

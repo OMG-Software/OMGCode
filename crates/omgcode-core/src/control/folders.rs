@@ -172,7 +172,7 @@ impl ControlStore {
         &self,
         workspace_id: WorkspaceId,
     ) -> impl Iterator<Item = &GrantedFolder> {
-        // A worktree workspace has its parent's folders (ADR-0163).
+        // A worktree workspace has its parent's folders (ADR-0164).
         let owner = self.settings_owner(workspace_id);
         self.snapshot
             .granted_folders
@@ -546,7 +546,7 @@ impl ControlStore {
     /// the preferences that apply to the scope.
     ///
     /// `bound` is the workspace the session is bound to. A session worktree
-    /// has its parent's granted folders (ADR-0163), so a folder of the parent
+    /// has its parent's granted folders (ADR-0164), so a folder of the parent
     /// used from the worktree is judged as the worktree's own, with the same
     /// preferences, which the worktree shares with its parent.
     pub(crate) fn scope_request(

@@ -427,7 +427,7 @@ impl ControlStore {
             now_unix,
         )?;
         // A worktree workspace's allowlist is its parent's, which the Allow
-        // host confirmation names (ADR-0163).
+        // host confirmation names (ADR-0164).
         let owner = self.settings_owner(workspace_id);
         self.add_web_fetch_host(owner, host.pattern().as_str(), revision)
             .map(|_| ())

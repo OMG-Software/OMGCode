@@ -1593,7 +1593,7 @@ fn report_symlink(result: std::io::Result<()>) -> bool {
 }
 
 /// Every session of one workspace is listed, archived or not, and no other
-/// workspace's sessions, however many there are (ADR-0163).
+/// workspace's sessions, however many there are (ADR-0164).
 #[test]
 fn a_workspaces_sessions_are_listed_whatever_their_view() {
     let (_temp, root, workspace) = setup();

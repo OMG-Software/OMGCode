@@ -755,7 +755,7 @@ impl ControlStore {
             return Err(ControlError::UnknownWorkspace);
         }
         // Refused before any grant is revoked, so a parent with worktrees
-        // keeps its access (ADR-0163).
+        // keeps its access (ADR-0164).
         if self.worktrees().any(|record| record.parent_id() == id) {
             return Err(ControlError::Worktree(super::WorktreeRefusal::HasWorktrees));
         }

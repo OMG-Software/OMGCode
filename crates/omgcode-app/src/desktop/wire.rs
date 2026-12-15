@@ -102,7 +102,7 @@ pub struct SessionCreateRequest {
     /// Initial provider, model, and effort from the new-session dialog.
     pub setup: Option<SessionSetupChoice>,
     /// Create a Git worktree for the session on a new branch from the main
-    /// branch, and run the session in it (ADR-0163). Off when absent.
+    /// branch, and run the session in it (ADR-0164). Off when absent.
     #[serde(default)]
     pub worktree: bool,
     /// With `worktree`, run `git fetch origin` in the workspace first, which
@@ -814,7 +814,7 @@ pub struct WorkspaceChoice {
     /// The execute preference: `deny`, `prompt`, or `allow`.
     pub execute: Access,
     /// For a session worktree, the workspace it was made from, whose
-    /// settings it follows (ADR-0163); `None` for an ordinary workspace.
+    /// settings it follows (ADR-0164); `None` for an ordinary workspace.
     pub parent_workspace_id: Option<Uuid>,
 }
 
@@ -1199,7 +1199,7 @@ pub struct WorkspaceSettingsView {
     /// The workspace identifier.
     pub workspace_id: Uuid,
     /// For a session worktree, the workspace whose settings it follows
-    /// (ADR-0163); its own settings cannot be changed.
+    /// (ADR-0164); its own settings cannot be changed.
     pub parent_workspace_id: Option<Uuid>,
     /// For a session worktree, its branch, display-safe.
     pub worktree_branch: Option<String>,
@@ -2165,7 +2165,7 @@ pub struct SettingsOverview {
     /// Display-safe development root, if one is set.
     pub development_root: Option<String>,
     /// Display-safe worktree root the operator chose or the first worktree
-    /// recorded, if any (ADR-0163).
+    /// recorded, if any (ADR-0164).
     pub worktree_root: Option<String>,
     /// Display-safe default worktree root, `<development root>/.worktrees`,
     /// used when none is recorded; `None` without a development root.

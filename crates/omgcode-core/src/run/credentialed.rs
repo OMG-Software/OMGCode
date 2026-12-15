@@ -115,7 +115,7 @@ fn selected<'a>(request: &CredentialedRequest<'a>) -> Result<Vec<&'a ReviewHostS
 
 /// The folders a repository's Git folder may lie in: the workspace, every
 /// folder granted to it, and a session worktree's recorded common folder,
-/// the parent's `.git`, whose configuration is then checked too (ADR-0163).
+/// the parent's `.git`, whose configuration is then checked too (ADR-0164).
 fn repository_roots(request: &CredentialedRequest<'_>) -> Result<Vec<PathBuf>, RunError> {
     let mut roots = vec![request.workspace_path.to_path_buf()];
     if let Some(record) = request.control.worktree(request.workspace_id) {

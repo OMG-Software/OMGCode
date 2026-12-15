@@ -1,4 +1,4 @@
-//! The worktree root and worktree workspaces (ADR-0163): the default root,
+//! The worktree root and worktree workspaces (ADR-0164): the default root,
 //! the operator's root and its refusals, child registrations that follow
 //! their parent, and replay.
 

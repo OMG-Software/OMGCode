@@ -27,7 +27,7 @@ describe("the hidden attribute in each window stylesheet", () => {
   // have equal specificity, so the later `display: flex` won. Check the computed style instead.
   // The settings sidebar, and the collapsible Workspaces group inside it, whose list sets
   // `display: flex` and is hidden when the group is collapsed.
-  // The main window's new-session worktree choices, hidden for a worktree workspace (ADR-0163),
+  // The main window's new-session worktree choices, hidden for a worktree workspace (ADR-0164),
   // and the offer to remove an archived session's worktree.
   it.each([
     ["settings.css", "nav", "settings-nav", "flex"],
