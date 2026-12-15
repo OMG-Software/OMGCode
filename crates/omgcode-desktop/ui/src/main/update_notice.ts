@@ -78,7 +78,7 @@ export function createUpdateNotice(): UpdateNotice {
   let downloading = false;
   /** The last result received, kept while a download runs and applied when it ends. */
   let latest: UpdateView | null = null;
-  /** Counts dismissals, so a poll that overlapped one is dropped. */
+  /** Advanced when a dismissal starts and when it ends, so a poll that overlapped one is dropped. */
   let dismissals = 0;
 
   function hide(): void {
@@ -148,10 +148,15 @@ export function createUpdateNotice(): UpdateNotice {
   }
 
   async function hideVersion(version: string): Promise<void> {
+    // Counted when the dismissal starts and again when it ends, so a poll that overlaps any part
+    // of it, including one started while it is pending, is dropped.
     dismissals += 1;
     try {
-      show(await api.updateDismiss(version));
+      const view = await api.updateDismiss(version);
+      dismissals += 1;
+      show(view);
     } catch {
+      dismissals += 1;
       // The notice stays; the next poll shows the recorded state.
     }
   }

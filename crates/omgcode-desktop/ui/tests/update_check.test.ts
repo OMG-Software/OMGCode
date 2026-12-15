@@ -155,6 +155,48 @@ describe("the update notice (ADR-0162)", () => {
     expect(notice.element.hidden).toBe(true);
   });
 
+  it("drops a poll that started while a dismissal was pending", async () => {
+    let answerCheck: (view: UpdateView) => void = () => undefined;
+    let answerDismiss: (view: UpdateView) => void = () => undefined;
+    installFakeIpc({
+      update_check: () =>
+        new Promise<UpdateView>((resolve) => {
+          answerCheck = resolve;
+        }),
+      update_dismiss: () =>
+        new Promise<UpdateView>((resolve) => {
+          answerDismiss = resolve;
+        }),
+    });
+    const notice = createUpdateNotice();
+    notice.show(available());
+    buttonByText(notice.element, DISMISS_LABEL).click();
+    await settle();
+    // The poll starts while the dismissal is still pending and reads the state before it.
+    const polled = notice.poll();
+    answerDismiss(available({ dismissed: true }));
+    await settle();
+    expect(notice.element.hidden).toBe(true);
+    answerCheck(available());
+    await polled;
+    expect(notice.element.hidden).toBe(true);
+  });
+
+  it("shows a poll that started after a dismissal ended", async () => {
+    installFakeIpc({
+      update_check: () => available({ latest_version: "3.0.0" }),
+      update_dismiss: () => available({ dismissed: true }),
+    });
+    const notice = createUpdateNotice();
+    notice.show(available());
+    buttonByText(notice.element, DISMISS_LABEL).click();
+    await settle();
+    expect(notice.element.hidden).toBe(true);
+    await notice.poll();
+    expect(notice.element.hidden).toBe(false);
+    expect(notice.element.textContent).toContain("OMGCode 3.0.0 is available.");
+  });
+
   it("applies a result that arrived during a download when it ends", async () => {
     let finish: () => void = () => undefined;
     installFakeIpc({

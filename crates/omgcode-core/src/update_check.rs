@@ -31,6 +31,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use reqwest::header::{ACCEPT, CONTENT_LENGTH, HeaderValue, LOCATION, USER_AGENT};
@@ -40,6 +41,8 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::runtime::Runtime;
 use uuid::Uuid;
+
+use crate::web_fetch::address::{AddressScope, LookupLimit, PinningResolver, ResolveState};
 
 mod release;
 
@@ -77,6 +80,18 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// The deadline of each connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Name lookups the update check may have running at once in the whole
+/// process, counting those that outlived the check that started them.
+const MAX_LOOKUPS: usize = 2;
+
+/// The one lookup limit every production source shares. A system lookup
+/// cannot be stopped, so a check that ends at its deadline leaves its lookup
+/// running; the limit counts it until the system call returns, so repeated
+/// checks against a stalled resolver hold at most [`MAX_LOOKUPS`] threads.
+fn process_lookups() -> Arc<LookupLimit> {
+    static LOOKUPS: OnceLock<Arc<LookupLimit>> = OnceLock::new();
+    Arc::clone(LOOKUPS.get_or_init(|| Arc::new(LookupLimit::new(MAX_LOOKUPS))))
+}
 
 /// A controlled update-check or download failure. Each has a stable code and
 /// a message that holds no path, URL, or response text.
@@ -163,6 +178,8 @@ pub struct UpdateSource {
     allow_http: bool,
     check_timeout: Duration,
     download_timeout: Duration,
+    /// The running name lookups, shared by every production source.
+    lookups: Arc<LookupLimit>,
 }
 
 impl UpdateSource {
@@ -183,6 +200,7 @@ impl UpdateSource {
             allow_http: false,
             check_timeout: CHECK_TIMEOUT,
             download_timeout: DOWNLOAD_TIMEOUT,
+            lookups: process_lookups(),
         })
     }
 
@@ -197,6 +215,7 @@ impl UpdateSource {
             allow_http: true,
             check_timeout: timeout,
             download_timeout: timeout,
+            lookups: Arc::new(LookupLimit::new(MAX_LOOKUPS)),
         }
     }
 
@@ -210,6 +229,13 @@ impl UpdateSource {
             .tls_version_min(reqwest::tls::Version::TLS_1_2)
             .connect_timeout(CONNECT_TIMEOUT.min(deadline))
             .pool_max_idle_per_host(0)
+            // Bounded lookups, as the review-host client has, and only
+            // global unicast addresses: GitHub has no other.
+            .dns_resolver(PinningResolver::with_limit(
+                Arc::new(ResolveState::default()),
+                AddressScope::Global,
+                Arc::clone(&self.lookups),
+            ))
             .build()
             .map_err(|_| UpdateError::Runtime)
     }

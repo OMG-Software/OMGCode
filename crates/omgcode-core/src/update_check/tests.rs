@@ -472,6 +472,27 @@ fn a_check_follows_no_redirect_and_reports_a_status() {
 }
 
 #[test]
+fn lookups_that_outlive_their_check_are_capped_for_the_whole_process() {
+    // Every production source counts against one limit.
+    let first = UpdateSource::github().expect("source");
+    let second = UpdateSource::github().expect("source");
+    assert!(Arc::ptr_eq(&first.lookups, &second.lookups));
+    // With the limit taken, as by lookups a stalled resolver never answered,
+    // a check fails at once and starts no other.
+    let base = Url::parse("http://update-check.invalid/").expect("base");
+    let source = UpdateSource::loopback(&base, Duration::from_secs(5));
+    let held: Vec<_> = (0..MAX_LOOKUPS)
+        .map(|_| source.lookups.try_start().expect("permit"))
+        .collect();
+    let started = Instant::now();
+    assert!(matches!(check_latest(&source), Err(UpdateError::Transport)));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(source.lookups.running(), MAX_LOOKUPS);
+    drop(held);
+    assert_eq!(source.lookups.running(), 0);
+}
+
+#[test]
 fn an_oversized_release_is_refused() {
     let big = format!(
         r#"{{"assets":[],"padding":"{}"}}"#,

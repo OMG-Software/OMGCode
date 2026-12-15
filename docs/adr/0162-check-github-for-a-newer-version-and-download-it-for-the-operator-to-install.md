@@ -185,7 +185,11 @@ choose a host, a URL, or a path. The packages are unsigned.
   code, and the operator should save to a folder only they can write.
 - A DNS lookup still running at the deadline is left to end by itself: each
   request's runtime shuts down without waiting for it, so neither a check
-  nor a download, nor the one-at-a-time flag, outlasts its deadline.
+  nor a download, nor the one-at-a-time flag, outlasts its deadline. Names
+  resolve through the review-host client's bounded, pinning resolver: at
+  most two update-check lookups run in the process, counting those that
+  outlived their check, and connections go only to the global unicast
+  addresses found.
 - The six-hour interval and one-at-a-time flag bound OMGCode's own requests
   far below GitHub's unauthenticated limit of 60 an hour.
 - Verification: core tests drive the check and download against a loopback
