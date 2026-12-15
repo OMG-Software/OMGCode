@@ -8,6 +8,10 @@ the binaries as a rolling `latest` prerelease
 ([ADR-0052](adr/0052-publish-rolling-testing-builds-from-main.md)), with
 unsigned Linux packages that install both binaries in `/usr/bin` with a desktop
 entry ([ADR-0151](adr/0151-publish-linux-distribution-packages-in-the-latest-release.md)).
+On Linux the shell names its GTK program after the application identifier,
+`org.omg-software.omgcode`, before GTK starts, so the windows' Wayland app_id
+and X11 `WM_CLASS` instance name that entry and desktop shells show its icon
+([ADR-0163](adr/0163-name-the-gtk-program-after-the-application-identifier.md)).
 
 The decisions behind it are recorded in
 [ADR-0044](adr/0044-observe-journals-without-the-writer-lock-and-index-them-in-sqlite.md),

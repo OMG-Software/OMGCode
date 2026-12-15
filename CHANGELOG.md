@@ -6,6 +6,27 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.103.1: on Linux the desktop windows show the OMGCode icon in the
+  task bar and title bar
+  ([ADR-0163](docs/adr/0163-name-the-gtk-program-after-the-application-identifier.md)).
+  - On KDE Plasma under Wayland they showed a generic icon. The compositor
+    finds a window's icon through the desktop entry named by its app_id,
+    which GTK takes from the program name. That name was the executable's,
+    `omgcode-desktop`. The packaged entry is
+    `org.omg-software.omgcode.desktop`.
+  - The shell now names the GTK program after the Tauri identifier,
+    `org.omg-software.omgcode`, before GTK starts. The X11 `WM_CLASS`
+    instance changes the same way. `glib` 0.18.5, which `gtk` already links,
+    is now a direct Linux-only dependency; no crate is added.
+  - A unit test requires the program name, the packaged entry's name and
+    `Icon`, and the packaging scripts' `APP_ID` to equal the identifier.
+  - On Fedora 45 with Plasma 6.8.4 under Wayland, KWin matched a release
+    build's windows to `org.omg-software.omgcode`; the unfixed 0.103.0
+    package's windows matched `omgcode-desktop`. X11 and other compositors
+    were not tested.
+  - A build run from a source tree has no installed entry and still shows a
+    generic icon on Wayland. Windows is unchanged.
+
 - Version 0.102.1: a Linux credential operation no longer makes
   gnome-keyring abort
   ([ADR-0161](docs/adr/0161-read-the-secret-service-before-opening-a-session.md)).

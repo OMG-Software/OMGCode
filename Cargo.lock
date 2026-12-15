@@ -3726,6 +3726,7 @@ dependencies = [
 name = "omgcode-desktop"
 version = "0.104.0"
 dependencies = [
+ "glib",
  "omgcode-app",
  "omgcode-platform",
  "rfd",
