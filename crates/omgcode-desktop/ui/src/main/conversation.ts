@@ -654,9 +654,15 @@ export function createConversation(deps: ConversationDeps): Conversation {
     try {
       const updated = await action();
       if (!stillOn(id, token)) {
-        // The operator opened another session meanwhile; the action still happened, so only the
-        // tree is refreshed.
+        // The operator opened another session meanwhile; the action still happened, so the tree
+        // is refreshed.
         deps.onTreeChanged();
+        if (session?.session_id === id) {
+          // The operator came back to this session before the action finished, so the reopen may
+          // have read it before the change. Read it again as the reopen did, keeping any search
+          // hit it has not shown yet; another session's pane is left alone.
+          await open(updated, folder, highlightSeq);
+        }
         return;
       }
       session = updated;

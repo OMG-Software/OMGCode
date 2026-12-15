@@ -700,6 +700,39 @@ describe("conversation", () => {
       expect(ipc.callsTo("session_transcript").at(-1)?.args).toMatchObject({ session_id: "s-b" });
     });
 
+    it("reads the session again when the operator came back before its action finished", async () => {
+      let finish: (value: SessionSummary) => void = () => undefined;
+      let archived = false;
+      await start({
+        session_tree: treeOf(a, b),
+        session_transcript: (args) =>
+          page(args.session_id === "s-a" ? { ...a, archived } : b, [userMessage(1, "hi")]),
+        session_archive: () =>
+          new Promise<SessionSummary>((resolve) => {
+            finish = resolve;
+          }),
+      });
+      itemFor("s-a").click();
+      await settle();
+      buttonByLabel(root.querySelector(".pane-header") as HTMLElement, "Archive").click();
+      await settle();
+      itemFor("s-b").click();
+      await settle();
+      itemFor("s-a").click();
+      await settle();
+      // The reopen read Session A before the archive finished, so the pane still offers Archive.
+      const before = root.querySelector(".pane-header") as HTMLElement;
+      expect(before.textContent).toContain("Session A");
+      expect(buttonByLabel(before, "Archive")).toBeTruthy();
+      archived = true;
+      finish({ ...a, archived: true });
+      await settle();
+      const header = root.querySelector(".pane-header") as HTMLElement;
+      expect(header.textContent).toContain("Session A");
+      expect(buttonByLabel(header, "Restore")).toBeTruthy();
+      expect(ipc.callsTo("session_transcript").at(-1)?.args).toMatchObject({ session_id: "s-a" });
+    });
+
     it("shows no error of an earlier session's failed action on the newer one", async () => {
       let fail: (reason: unknown) => void = () => undefined;
       await start({

@@ -940,10 +940,16 @@ Reading a transcript uses the lock-free inspection path:
   turn ends; a session it never loaded shows the failure. Opening a session
   without a search hit reads pages to the end, up to 50, and follows its end
   (ADR-0130). Opening a search hit reads pages until the hit's entry is loaded,
-  within the same 50; a hit on a later part of a joined reply highlights that
-  reply, and a hit that is not loaded highlights nothing. A session action,
-  send, or cancel that fails or finishes after the operator opened another
-  session changes nothing in the open pane and only refreshes the tree.
+  within the same 50; when the last page read ends inside a stored reply, up to
+  four more pages are read to finish it, so a hit in those pages also loads. A
+  hit on a later part of a joined reply highlights that reply, and a hit that
+  is not loaded highlights nothing. A session action, send, or cancel that
+  fails or finishes after the operator opened another session changes nothing
+  in that session's pane. An action that succeeds then refreshes the tree, and
+  if the operator has since returned to its session, the pane reads that
+  session again. A late failure refreshes nothing, and a late send or cancel
+  does not refresh the tree itself; the tree is refreshed when the turn's
+  settled chat status arrives.
 - A journal that fails validation reports `invalid_journal` with a stable code.
 
 Transcript text, tool arguments, and snippets are returned as recorded. The

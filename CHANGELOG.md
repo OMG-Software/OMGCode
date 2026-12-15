@@ -10,12 +10,14 @@ Changes are recorded here before a release version is assigned.
   longer highlights an unrelated reply, and a session action, send, or cancel
   that finishes after the operator opened another session no longer redraws or
   reports into the open one. Opening a hit now reads pages until its entry is
-  loaded, within the 50-page bound, and the joined-reply fallback applies only
-  to a reply whose loaded parts include the hit. A slow action of the earlier
-  session now only refreshes the tree, and its errors are not shown on the new
-  session. Regression tests in `ui/tests/main_window.test.ts` failed on the
-  unfixed code: the page-loading hit, the unloaded hit, and the three
-  session-switch cases (action result, action error, send error). Not run in
+  loaded, within the 50-page bound plus up to four pages that finish a stored
+  reply, and the joined-reply fallback applies only to a reply whose loaded
+  parts include the hit. A slow action of the earlier session now refreshes
+  the tree and, if the operator has returned to that session, reads its pane
+  again; its errors are not shown on the new session. Regression tests in
+  `ui/tests/main_window.test.ts` failed on the unfixed code: the page-loading
+  hit, the unloaded hit, and the four session-switch cases (action result,
+  return before the action finished, action error, send error). Not run in
   the real desktop application; Vitest against the fake transport only.
 - Version 0.101.3: a credentialed `git` or `gh` run checks the
   configuration of every repository Git could use, not only the nearest
