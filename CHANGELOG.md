@@ -21,11 +21,14 @@ Changes are recorded here before a release version is assigned.
     Ctrl-C during a CLI sign-in reached `xdg-open` and any browser it started
     in the terminal's foreground group. It now uses `process_group(0)`, and
     its reaper thread is started with a builder that tolerates a failed
-    start instead of panicking; when no thread can start, the launcher is
-    waited for at once, so it is not left as a zombie. New tests check that a
-    harmless program spawned through the same command builder leads its own
-    group, and that a launcher is reaped when the reaper thread cannot start
-    (which failed without the synchronous wait). The real
+    start instead of panicking; when no thread can start, the launch waits up
+    to two seconds for the launcher, so one that exits is not left as a
+    zombie, and leaves one still running alone rather than killing it (it may
+    be the browser). New tests check that a harmless program spawned through
+    the same command builder leads its own group, that a launcher is reaped
+    when the reaper thread cannot start (which failed without that wait), and
+    that one that keeps running neither holds the launch nor is killed. The
+    real
     `xdg-open` and a real Ctrl-C were not exercised.
 
 - Version 0.101.2: context compaction works after a long turn, and its

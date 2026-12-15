@@ -245,25 +245,38 @@ fn launch(address: &str, _stop: &dyn Fn() -> bool) -> Result<Handoff, BrowserErr
     let child = launcher_command("/usr/bin/xdg-open", address)
         .spawn()
         .map_err(|_| BrowserError::LaunchFailed)?;
-    reap(child, |reaper| {
-        std::thread::Builder::new()
-            .name("omgcode-browser".to_owned())
-            .spawn(reaper)
-            .map(|_| ())
-    });
+    reap(
+        child,
+        |reaper| {
+            std::thread::Builder::new()
+                .name("omgcode-browser".to_owned())
+                .spawn(reaper)
+                .map(|_| ())
+        },
+        LAUNCHER_GRACE,
+    );
     Ok(Handoff::Done)
 }
+
+/// How long the launch waits for `xdg-open` itself when no reaper thread can
+/// be started. It normally hands the address on and exits well within this.
+#[cfg(not(windows))]
+const LAUNCHER_GRACE: Duration = Duration::from_secs(2);
 
 /// Reap the launcher so it does not linger as a zombie. Its exit status is
 /// not reported: xdg-open returns once it has handed the address on, and the
 /// browser's own outcome is not observable here. `start` runs the reaper on a
-/// thread of its own; when no thread can be started the child is still held
-/// here and is waited for at once, since a `Child` is not reaped when it is
-/// dropped.
+/// thread of its own. When no thread can be started the child is still held
+/// here, since a `Child` is not reaped when it is dropped, and is polled for
+/// at most `grace`, so the launch never waits without bound. A launcher still
+/// running then is left running rather than killed: where `xdg-open` executes
+/// the browser in its own process, killing it would close the browser. It is
+/// reaped when OMGCode exits.
 #[cfg(not(windows))]
 fn reap(
     child: std::process::Child,
     start: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
+    grace: Duration,
 ) {
     use std::sync::{Arc, Mutex, PoisonError};
     let slot = Arc::new(Mutex::new(Some(child)));
@@ -277,7 +290,10 @@ fn reap(
     if start(reaper).is_err() {
         let taken = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(mut child) = taken {
-            let _status = child.wait();
+            let end = std::time::Instant::now() + grace;
+            while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
     }
 }
@@ -313,10 +329,41 @@ mod tests {
             .spawn()
             .expect("spawn a harmless program");
         let pid = child.id() as libc::pid_t;
-        reap(child, |_reaper| Err(std::io::Error::other("no thread")));
+        reap(
+            child,
+            |_reaper| Err(std::io::Error::other("no thread")),
+            Duration::from_secs(5),
+        );
         // SAFETY: signal 0 only checks whether the process exists.
         let alive = unsafe { libc::kill(pid, 0) } == 0;
         assert!(!alive, "the launcher was left unreaped");
+    }
+
+    /// When no reaper thread can start, a launcher that keeps running does
+    /// not hold the launch past the grace period, and is not killed.
+    #[cfg(not(windows))]
+    #[test]
+    #[allow(unsafe_code)]
+    fn a_launcher_that_keeps_running_does_not_hold_the_launch() {
+        let mut command = launcher_command("/bin/sleep", "30");
+        let child = command.spawn().expect("spawn a long-running program");
+        let pid = child.id() as libc::pid_t;
+        let started = std::time::Instant::now();
+        reap(
+            child,
+            |_reaper| Err(std::io::Error::other("no thread")),
+            Duration::from_millis(200),
+        );
+        let waited = started.elapsed();
+        // SAFETY: signal 0 only checks whether the process exists.
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        // SAFETY: this ends the test's own child, which `reap` left running.
+        let _killed = unsafe { libc::kill(pid, libc::SIGKILL) };
+        assert!(
+            waited < Duration::from_secs(5),
+            "the launch waited {waited:?}"
+        );
+        assert!(alive, "the running launcher was killed");
     }
 
     #[test]
