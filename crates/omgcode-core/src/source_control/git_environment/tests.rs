@@ -232,6 +232,45 @@ fn unhardened_git(home: &Path, directory: &Path) -> std::process::Command {
     command
 }
 
+/// How long one `git` of the oracle test may take. A timeout fails the test.
+#[cfg(unix)]
+const GIT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Run `command` in a process group of its own and return its output, or
+/// fail the test when it has not finished within [`GIT_DEADLINE`]: the
+/// whole group, the `ext::` command included, is then killed and reaped.
+#[cfg(unix)]
+fn bounded(mut command: std::process::Command, what: &str) -> std::process::Output {
+    use std::os::unix::process::CommandExt;
+    let child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap_or_else(|error| panic!("start {what}: {error}"));
+    let group = child.id();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let waiter = std::thread::spawn(move || {
+        let _sent = sender.send(child.wait_with_output());
+    });
+    match receiver.recv_timeout(GIT_DEADLINE) {
+        Ok(output) => {
+            waiter.join().expect("join the waiter");
+            output.unwrap_or_else(|error| panic!("wait for {what}: {error}"))
+        }
+        Err(_) => {
+            // `omgcode-core` forbids unsafe code, so the system `kill` ends
+            // the group; the waiter then reaps the child.
+            let _killed = std::process::Command::new("kill")
+                .args(["-KILL", "--", &format!("-{group}")])
+                .status();
+            let _reaped = receiver.recv_timeout(GIT_DEADLINE);
+            panic!("{what} did not finish within {GIT_DEADLINE:?}");
+        }
+    }
+}
+
 /// With only the run's hardening in force, the real `git` neither uses a
 /// bare repository it finds by searching nor starts an `ext::` remote a
 /// repository allows, so a planted remote cannot run a command beside the
@@ -240,37 +279,35 @@ fn unhardened_git(home: &Path, directory: &Path) -> std::process::Command {
 #[cfg(unix)]
 #[test]
 fn the_real_git_runs_no_planted_ext_remote() {
-    let available = std::process::Command::new("git")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success());
-    if !available {
+    // Found on `PATH` without starting anything, so the check needs no deadline.
+    let installed = std::env::var_os("PATH").is_some_and(|path| {
+        std::env::split_paths(&path).any(|folder| folder.join("git").is_file())
+    });
+    let mut version = std::process::Command::new("git");
+    version.arg("--version");
+    if !installed || !bounded(version, "git --version").status.success() {
         eprintln!("SKIPPED: git is not installed");
         return;
     }
     let root = tempfile::tempdir().expect("root");
     let workspace = root.path().join("workspace");
-    let marker = root.path().join("ext-ran");
     let program = PathBuf::from("/usr/bin/git");
     let environment = credentialed_git(&program, &workspace, &[]);
-    // `ext::` splits its command at spaces, which would make the check vacuous.
-    assert!(
-        !marker.display().to_string().contains(' '),
-        "{}",
-        marker.display()
-    );
-    let remote = format!("ext::touch {}", marker.display());
+    // A fixed relative name: `ext::` splits its command at spaces and expands
+    // `%` placeholders, so a temporary path in it could break the control.
+    // The command runs in the repository's folder, where the marker appears.
+    let remote = "ext::touch ext-ran";
     let setup = |directory: &Path, args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let mut command = std::process::Command::new("git");
+        command
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", root.path())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .arg("-C")
             .arg(directory)
-            .args(args)
-            .output()
-            .expect("git setup");
+            .args(args);
+        let output = bounded(command, "git setup");
         assert!(output.status.success(), "git {args:?}: {output:?}");
     };
 
@@ -279,18 +316,17 @@ fn the_real_git_runs_no_planted_ext_remote() {
     fs::create_dir_all(&bare).expect("bare folder");
     setup(&bare, &["init", "--quiet", "--bare"]);
     setup(&bare, &["config", "protocol.ext.allow", "always"]);
-    setup(&bare, &["config", "remote.origin.url", &remote]);
+    setup(&bare, &["config", "remote.origin.url", remote]);
+    let marker = bare.join("ext-ran");
     // The control: under the earlier hardening alone, the remote runs.
-    let _status = unhardened_git(root.path(), &bare)
-        .args(["fetch", "origin"])
-        .output()
-        .expect("control fetch in bare");
+    let mut control = unhardened_git(root.path(), &bare);
+    control.args(["fetch", "origin"]);
+    let _output = bounded(control, "control fetch in bare");
     assert!(marker.exists(), "the control did not run the ext remote");
     fs::remove_file(&marker).expect("remove marker");
-    let output = hardened_git(&environment, &bare)
-        .args(["fetch", "origin"])
-        .output()
-        .expect("fetch in bare");
+    let mut fetch = hardened_git(&environment, &bare);
+    fetch.args(["fetch", "origin"]);
+    let output = bounded(fetch, "fetch in bare");
     assert!(!output.status.success(), "{output:?}");
     assert!(
         !marker.exists(),
@@ -302,17 +338,16 @@ fn the_real_git_runs_no_planted_ext_remote() {
     fs::create_dir_all(&ordinary).expect("ordinary folder");
     setup(&ordinary, &["init", "--quiet"]);
     setup(&ordinary, &["config", "protocol.ext.allow", "always"]);
-    setup(&ordinary, &["config", "remote.origin.url", &remote]);
-    let _status = unhardened_git(root.path(), &ordinary)
-        .args(["fetch", "origin"])
-        .output()
-        .expect("control fetch in ordinary");
+    setup(&ordinary, &["config", "remote.origin.url", remote]);
+    let marker = ordinary.join("ext-ran");
+    let mut control = unhardened_git(root.path(), &ordinary);
+    control.args(["fetch", "origin"]);
+    let _output = bounded(control, "control fetch in ordinary");
     assert!(marker.exists(), "the control did not run the ext remote");
     fs::remove_file(&marker).expect("remove marker");
-    let output = hardened_git(&environment, &ordinary)
-        .args(["fetch", "origin"])
-        .output()
-        .expect("fetch in ordinary");
+    let mut fetch = hardened_git(&environment, &ordinary);
+    fetch.args(["fetch", "origin"]);
+    let output = bounded(fetch, "fetch in ordinary");
     assert!(!output.status.success(), "{output:?}");
     assert!(!marker.exists(), "a repository's protocol.ext.allow won");
 }
