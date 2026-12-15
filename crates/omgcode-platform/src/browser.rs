@@ -242,20 +242,44 @@ fn launcher_command(program: &str, address: &str) -> std::process::Command {
 
 #[cfg(not(windows))]
 fn launch(address: &str, _stop: &dyn Fn() -> bool) -> Result<Handoff, BrowserError> {
-    let mut child = launcher_command("/usr/bin/xdg-open", address)
+    let child = launcher_command("/usr/bin/xdg-open", address)
         .spawn()
         .map_err(|_| BrowserError::LaunchFailed)?;
-    // Reap the launcher so it does not linger as a zombie. Its exit status is
-    // not reported: xdg-open returns once it has handed the address on, and
-    // the browser's own outcome is not observable here. If no thread can be
-    // started the launcher is only reaped when OMGCode exits; the launch
-    // itself succeeded.
-    let _reaper = std::thread::Builder::new()
-        .name("omgcode-browser".to_owned())
-        .spawn(move || {
-            let _status = child.wait();
-        });
+    reap(child, |reaper| {
+        std::thread::Builder::new()
+            .name("omgcode-browser".to_owned())
+            .spawn(reaper)
+            .map(|_| ())
+    });
     Ok(Handoff::Done)
+}
+
+/// Reap the launcher so it does not linger as a zombie. Its exit status is
+/// not reported: xdg-open returns once it has handed the address on, and the
+/// browser's own outcome is not observable here. `start` runs the reaper on a
+/// thread of its own; when no thread can be started the child is still held
+/// here and is waited for at once, since a `Child` is not reaped when it is
+/// dropped.
+#[cfg(not(windows))]
+fn reap(
+    child: std::process::Child,
+    start: impl FnOnce(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
+) {
+    use std::sync::{Arc, Mutex, PoisonError};
+    let slot = Arc::new(Mutex::new(Some(child)));
+    let held = Arc::clone(&slot);
+    let reaper: Box<dyn FnOnce() + Send> = Box::new(move || {
+        let taken = held.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(mut child) = taken {
+            let _status = child.wait();
+        }
+    });
+    if start(reaper).is_err() {
+        let taken = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(mut child) = taken {
+            let _status = child.wait();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -277,6 +301,22 @@ mod tests {
         let _ = child.wait();
         assert_eq!(group, pid);
         assert_ne!(group, own);
+    }
+
+    /// A launcher whose reaper thread cannot start is still reaped: a zombie
+    /// still answers signal 0, a reaped process does not.
+    #[cfg(not(windows))]
+    #[test]
+    #[allow(unsafe_code)]
+    fn the_launcher_is_reaped_when_no_reaper_thread_can_start() {
+        let child = launcher_command("/bin/true", "unused")
+            .spawn()
+            .expect("spawn a harmless program");
+        let pid = child.id() as libc::pid_t;
+        reap(child, |_reaper| Err(std::io::Error::other("no thread")));
+        // SAFETY: signal 0 only checks whether the process exists.
+        let alive = unsafe { libc::kill(pid, 0) } == 0;
+        assert!(!alive, "the launcher was left unreaped");
     }
 
     #[test]
