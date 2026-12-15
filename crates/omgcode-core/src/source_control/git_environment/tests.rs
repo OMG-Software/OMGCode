@@ -304,35 +304,74 @@ fn wait_within(
     }
 }
 
-/// Run the system `kill` with `arguments`, bounded, and report whether it
-/// succeeded. `omgcode-core` forbids unsafe code, so `killpg` is not used.
+/// What the system `kill` reported for one signal.
 #[cfg(unix)]
-fn signal(arguments: &[&str]) -> Result<bool, String> {
-    let mut kill = std::process::Command::new("kill")
+#[derive(Debug, PartialEq, Eq)]
+enum Signal {
+    /// The signal reached a process.
+    Delivered,
+    /// No process matched: the only failure that proves absence.
+    NoSuchProcess,
+    /// Any other failure, such as a refused signal, which proves nothing.
+    Failed(String),
+}
+
+/// Classify `kill`'s outcome. Its messages are read under `LC_ALL=C`, where
+/// every common `kill` names `ESRCH` as "No such process".
+#[cfg(unix)]
+fn classify(success: bool, stderr: &str) -> Signal {
+    if success {
+        Signal::Delivered
+    } else if stderr.contains("No such process") {
+        Signal::NoSuchProcess
+    } else {
+        Signal::Failed(stderr.trim().to_owned())
+    }
+}
+
+/// Run the system `kill` with `arguments`, bounded. `omgcode-core` forbids
+/// unsafe code, so `killpg` is not used.
+#[cfg(unix)]
+fn signal(arguments: &[&str]) -> Signal {
+    let folder = match tempfile::tempdir() {
+        Ok(folder) => folder,
+        Err(error) => return Signal::Failed(format!("no folder for kill: {error}")),
+    };
+    let errors = folder.path().join("stderr");
+    let file = match fs::File::create(&errors) {
+        Ok(file) => file,
+        Err(error) => return Signal::Failed(format!("no file for kill: {error}")),
+    };
+    let mut kill = match std::process::Command::new("kill")
         .args(arguments)
+        .env("LC_ALL", "C")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(file)
         .spawn()
-        .map_err(|error| format!("kill could not start: {error}"))?;
-    if let Some(status) = wait_within(&mut kill, CLEANUP_DEADLINE) {
-        return Ok(status.success());
-    }
-    let killed = kill.kill();
-    let reaped = wait_within(&mut kill, CLEANUP_DEADLINE).is_some();
-    Err(format!(
-        "kill did not finish (kill: {killed:?}, reaped: {reaped})"
-    ))
+    {
+        Ok(kill) => kill,
+        Err(error) => return Signal::Failed(format!("kill could not start: {error}")),
+    };
+    let Some(status) = wait_within(&mut kill, CLEANUP_DEADLINE) else {
+        let killed = kill.kill();
+        let reaped = wait_within(&mut kill, CLEANUP_DEADLINE).is_some();
+        return Signal::Failed(format!(
+            "kill did not finish (kill: {killed:?}, reaped: {reaped})"
+        ));
+    };
+    let stderr = fs::read_to_string(&errors).unwrap_or_default();
+    classify(status.success(), &stderr)
 }
 
 /// Kill the child's whole process group, reap the child, and confirm that
-/// no process of the group is left. Each failure is reported.
+/// no process of the group is left. Each failure is reported; only `ESRCH`
+/// counts as the group being gone.
 #[cfg(unix)]
 fn clean_up(child: &mut std::process::Child) -> Result<(), String> {
     let group = format!("-{}", child.id());
     let mut problems = Vec::new();
-    // `false` here only means no process of the group was left to signal.
-    if let Err(problem) = signal(&["-KILL", "--", &group]) {
+    if let Signal::Failed(problem) = signal(&["-KILL", "--", &group]) {
         problems.push(format!("group kill: {problem}"));
     }
     // The child itself, also when the system `kill` could not run.
@@ -344,20 +383,20 @@ fn clean_up(child: &mut std::process::Child) -> Result<(), String> {
             problems.push("the child was not reaped".to_owned());
         }
     }
-    // Once the child is reaped, signal 0 to the group fails only when none of
-    // its processes is left; orphans are reaped by init.
+    // Once the child is reaped, the group is gone when signal 0 finds no
+    // process of it; orphans are reaped by init.
     let end = std::time::Instant::now() + CLEANUP_DEADLINE;
     loop {
         match signal(&["-0", "--", &group]) {
-            Ok(false) => break,
-            Ok(true) if std::time::Instant::now() < end => {
+            Signal::NoSuchProcess => break,
+            Signal::Delivered if std::time::Instant::now() < end => {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            Ok(true) => {
+            Signal::Delivered => {
                 problems.push("a process of the group survived".to_owned());
                 break;
             }
-            Err(problem) => {
+            Signal::Failed(problem) => {
                 problems.push(format!("group check: {problem}"));
                 break;
             }
@@ -368,6 +407,33 @@ fn clean_up(child: &mut std::process::Child) -> Result<(), String> {
     } else {
         Err(problems.join("; "))
     }
+}
+
+/// Only "No such process" proves a process absent; a refused or otherwise
+/// failed signal does not.
+#[cfg(unix)]
+#[test]
+fn only_a_missing_process_counts_as_gone() {
+    assert_eq!(classify(true, ""), Signal::Delivered);
+    assert_eq!(
+        classify(false, "kill: (-4242): No such process\n"),
+        Signal::NoSuchProcess
+    );
+    assert_eq!(
+        classify(
+            false,
+            "kill: sending signal to -4242 failed: No such process\n"
+        ),
+        Signal::NoSuchProcess
+    );
+    assert_eq!(
+        classify(false, "kill: (1): Operation not permitted\n"),
+        Signal::Failed("kill: (1): Operation not permitted".to_owned())
+    );
+    assert!(matches!(classify(false, ""), Signal::Failed(_)));
+    // Init exists: signalling it is delivered (as root) or refused, never
+    // taken for its absence.
+    assert_ne!(signal(&["-0", "1"]), Signal::NoSuchProcess);
 }
 
 /// Whether the `git` the oracle would start runs and is 2.31 or later, the
@@ -419,7 +485,7 @@ fn an_overrunning_oracle_command_fails_and_leaves_nothing_running() {
     let descendant = fs::read_to_string(&recorded).expect("recorded pid");
     assert_eq!(
         signal(&["-0", descendant.trim()]),
-        Ok(false),
+        Signal::NoSuchProcess,
         "the background process survived"
     );
 }
