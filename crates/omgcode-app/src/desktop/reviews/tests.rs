@@ -2122,6 +2122,26 @@ fn a_review_closed_in_the_store_only_runs_no_turn_and_sends_no_request() {
     assert_eq!(fixture.closed_in_journal(review.session_id), None);
 }
 
+/// The check a turn repeats before its first request sees a review closed
+/// after the turn was admitted, and passes an open one.
+#[test]
+fn the_check_before_the_first_request_sees_a_review_closed_meanwhile() {
+    let fixture = Fixture::new();
+    let review = fixture.review("acme/widgets", "context");
+    let path = fixture
+        .inner()
+        .resolve_path(review.session_id)
+        .expect("journal path");
+    let journal = SessionJournal::open(&path).expect("journal");
+    assert!(crate::tool_mode::refuse_closed_review(&fixture.data, &journal).is_ok());
+
+    fixture.close_in_store(&review, ReviewCloseReason::Removed);
+
+    let error =
+        crate::tool_mode::refuse_closed_review(&fixture.data, &journal).expect_err("closed review");
+    assert_eq!(error.code(), "review_closed");
+}
+
 #[test]
 fn an_open_review_is_not_refused_as_closed() {
     let fixture = Fixture::new();

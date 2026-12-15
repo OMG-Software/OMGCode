@@ -68,6 +68,34 @@ impl ToolMode {
     }
 }
 
+/// Whether the session belongs to a review that current settings record as
+/// closed. Invalid settings fail closed with a `control` error, and the
+/// settings lock is released before this returns.
+pub(crate) fn review_closed(data_root: &Path, journal: &SessionJournal) -> Result<bool, AppError> {
+    let Some(control) = ControlStore::open_existing_waiting(data_root)
+        .map_err(|error| AppError::new(ErrorKind::Control, error.to_string()))?
+    else {
+        return Ok(false);
+    };
+    Ok(control
+        .review_workspace_for(journal.snapshot().workspace_id)
+        .is_some_and(|review| !review.is_active()))
+}
+
+/// Refuse the turn with `review_closed` when the session's review is closed.
+/// A turn checks again just before its first request, since a review can
+/// close after [`select`] released the settings lock; closing then cancels
+/// and joins the turn, and a cancelled turn sends no further request.
+pub(crate) fn refuse_closed_review(
+    data_root: &Path,
+    journal: &SessionJournal,
+) -> Result<(), AppError> {
+    if review_closed(data_root, journal)? {
+        return Err(AppError::review_closed());
+    }
+    Ok(())
+}
+
 /// Decide the tool mode from current settings without holding the settings lock.
 ///
 /// An unsupported platform, an absent store, an unregistered workspace, or a
@@ -76,9 +104,13 @@ impl ToolMode {
 /// stays text-only. The settings lock is released before this returns.
 pub fn select(data_root: &Path, journal: &SessionJournal) -> Result<ToolMode, AppError> {
     if !MODEL_TOOLS_SUPPORTED {
-        return Ok(ToolMode::Disabled {
-            reason: "platform_unsupported",
-        });
+        // A closed review runs no turn on any platform, text-only included.
+        let reason = if review_closed(data_root, journal)? {
+            "review_closed"
+        } else {
+            "platform_unsupported"
+        };
+        return Ok(ToolMode::Disabled { reason });
     }
     let Some(control) = ControlStore::open_existing_waiting(data_root)
         .map_err(|error| AppError::new(ErrorKind::Control, error.to_string()))?
