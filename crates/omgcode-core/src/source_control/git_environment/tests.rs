@@ -237,38 +237,113 @@ fn unhardened_git(home: &Path, directory: &Path) -> std::process::Command {
 const GIT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Run `command` in a process group of its own and return its output, or
-/// fail the test when it has not finished within [`GIT_DEADLINE`]: the
-/// whole group, the `ext::` command included, is then killed and reaped.
+/// fail the test when it has not finished within [`GIT_DEADLINE`].
 #[cfg(unix)]
-fn bounded(mut command: std::process::Command, what: &str) -> std::process::Output {
+fn bounded(command: std::process::Command, what: &str) -> std::process::Output {
+    bounded_within(command, what, GIT_DEADLINE)
+}
+
+/// As [`bounded`], with the deadline given. The child is polled, not handed
+/// to a waiting thread, so on timeout it can be killed and reaped here.
+#[cfg(unix)]
+fn bounded_within(
+    mut command: std::process::Command,
+    what: &str,
+    deadline: std::time::Duration,
+) -> std::process::Output {
     use std::os::unix::process::CommandExt;
-    let child = command
+    let mut child = command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .process_group(0)
         .spawn()
         .unwrap_or_else(|error| panic!("start {what}: {error}"));
-    let group = child.id();
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let waiter = std::thread::spawn(move || {
-        let _sent = sender.send(child.wait_with_output());
-    });
-    match receiver.recv_timeout(GIT_DEADLINE) {
-        Ok(output) => {
-            waiter.join().expect("join the waiter");
-            output.unwrap_or_else(|error| panic!("wait for {what}: {error}"))
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let end = std::time::Instant::now() + deadline;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() < end => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(None) => stop(&mut child, what, "did not finish within the deadline"),
+            Err(_) => stop(&mut child, what, "could not be polled"),
         }
-        Err(_) => {
-            // `omgcode-core` forbids unsafe code, so the system `kill` ends
-            // the group; the waiter then reaps the child.
-            let _killed = std::process::Command::new("kill")
-                .args(["-KILL", "--", &format!("-{group}")])
-                .status();
-            let _reaped = receiver.recv_timeout(GIT_DEADLINE);
-            panic!("{what} did not finish within {GIT_DEADLINE:?}");
-        }
+    };
+    // The pipes close once the group has exited; a descendant that kept one
+    // open fails the test rather than holding it.
+    let grace = std::time::Duration::from_secs(5);
+    let collect = |pipe: std::sync::mpsc::Receiver<Vec<u8>>, name: &str| {
+        pipe.recv_timeout(grace)
+            .unwrap_or_else(|_| panic!("{what}: its {name} stayed open after it exited"))
+    };
+    std::process::Output {
+        status,
+        stdout: collect(stdout, "stdout"),
+        stderr: collect(stderr, "stderr"),
     }
+}
+
+/// Read a child's pipe to its end on a thread of its own.
+#[cfg(unix)]
+fn drain<R: std::io::Read + Send + 'static>(pipe: Option<R>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let _reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _read = pipe.read_to_end(&mut bytes);
+        }
+        let _sent = sender.send(bytes);
+    });
+    receiver
+}
+
+/// Kill and reap a child that overran, and fail the test with what each
+/// step reported. `Child::kill` needs no external program and stops `git`
+/// itself; the system `kill`, bounded too, also ends the rest of its group
+/// (an `ext::` command), since `omgcode-core` forbids the unsafe `killpg`.
+#[cfg(unix)]
+fn stop(child: &mut std::process::Child, what: &str, why: &str) -> ! {
+    let group = format!("-{}", child.id());
+    let group_kill = std::process::Command::new("kill")
+        .args(["-KILL", "--", &group])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| error.to_string())
+        .and_then(|mut kill| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                match kill.try_wait() {
+                    Ok(Some(status)) => return Ok(status),
+                    Ok(None) if std::time::Instant::now() < end => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Ok(None) => {
+                        let _killed = kill.kill();
+                        let _reaped = kill.wait();
+                        return Err("kill did not finish".to_owned());
+                    }
+                    Err(error) => return Err(error.to_string()),
+                }
+            }
+        });
+    let killed = child.kill();
+    let reaped = child.wait();
+    panic!("{what} {why}; group kill: {group_kill:?}, child kill: {killed:?}, reap: {reaped:?}");
+}
+
+/// An overrunning child fails the test promptly instead of holding it.
+#[cfg(unix)]
+#[test]
+#[should_panic(expected = "did not finish within the deadline")]
+fn an_overrunning_oracle_command_fails_the_test() {
+    let mut sleeper = std::process::Command::new("sleep");
+    sleeper.arg("30");
+    let _output = bounded_within(sleeper, "sleep", std::time::Duration::from_millis(200));
 }
 
 /// With only the run's hardening in force, the real `git` neither uses a
