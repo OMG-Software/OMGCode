@@ -174,3 +174,4 @@ meaningful alternative does not need an ADR.
 | [0157: Compact the latest turn before a turn and ask for the summary last](0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md) | Accepted | 2026-12-15 |
 | [0158: Check every repository Git could use for a credentialed run](0158-check-every-repository-git-could-use-for-a-credentialed-run.md) | Accepted | 2026-12-15 |
 | [0159: Refuse desktop entries that put the file path into shell code](0159-refuse-desktop-entries-that-put-the-file-path-into-shell-code.md) | Accepted | 2026-12-15 |
+| [0160: Check GitHub for a newer version and download it for the operator to install](0160-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md) | Accepted | 2026-12-15 |

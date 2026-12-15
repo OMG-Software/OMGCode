@@ -189,10 +189,10 @@ afterEach(() => {
 });
 
 describe("the Source control page (ADR-0149)", () => {
-  it("sits last in the System group, replaces Review hosts, and says no account is recorded", async () => {
+  it("sits in the System group before Updates, replaces Review hosts, and says no account is recorded", async () => {
     await start(() => overview([]));
     const items = Array.from(root.querySelectorAll(".nav-item")).map((item) => item.textContent);
-    expect(items.slice(-2)).toEqual(["Source control", "Review skills"]);
+    expect(items.slice(-3)).toEqual(["Source control", "Updates", "Review skills"]);
     expect(items).not.toContain("Review hosts");
     expect(root.querySelector("h2")?.textContent).toBe("Source control");
     expect(root.textContent).toContain("No account is recorded.");

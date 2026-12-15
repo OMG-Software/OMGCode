@@ -109,4 +109,10 @@ pub const COMMAND_NAMES: &[&str] = &[
     "review_info",
     "review_remove",
     "settings_finish_setup",
+    "settings_updates",
+    "settings_set_update_check",
+    "settings_check_for_updates",
+    "update_check",
+    "update_download",
+    "update_dismiss",
 ];

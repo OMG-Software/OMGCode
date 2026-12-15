@@ -15,7 +15,9 @@ a separate window, and decides model-tool approvals in another; it has no
 Windows installer and has run only on Windows. The rolling `latest` testing
 build adds unsigned packages for Fedora 44 and 45, openSUSE Leap 16.0, Ubuntu
 24.04 and 26.04, Debian 13, and Arch Linux, which were only installed and
-start-checked in containers.
+start-checked in containers. Every file is named for its version. An opt-in
+**Check for updates** setting in the desktop finds a newer version and saves
+its package for you to install; OMGCode never installs it.
 The trusted CLI `run` command starts one program for a workspace whose
 `execute` preference is enabled. It uses an operator-declared toolchain
 profile, records each run in a run journal, and confines the process tree with

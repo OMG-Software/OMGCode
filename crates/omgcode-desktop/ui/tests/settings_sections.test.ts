@@ -223,7 +223,7 @@ afterEach(() => {
 });
 
 describe("settings navigation", () => {
-  it("lists eight pages in four groups and the setup entry, starts on All workspaces, and marks the shown one", async () => {
+  it("lists nine pages in four groups and the setup entry, starts on All workspaces, and marks the shown one", async () => {
     await startOverview(() => overview());
     expect(navItems().map((item) => item.textContent)).toEqual([
       "Connections",
@@ -233,6 +233,7 @@ describe("settings navigation", () => {
       "Skills",
       "Sandbox grants",
       "Source control",
+      "Updates",
       "Review skills",
     ]);
     // The group labels are text, not controls (ADR-0136); Reviews follows System (ADR-0142).
@@ -475,6 +476,7 @@ describe("workspaces in the navigation", () => {
       "Skills",
       "Sandbox grants",
       "Source control",
+      "Updates",
       "Review skills",
       "Setup guide",
       "Refresh",

@@ -38,6 +38,7 @@
 //! | `pending_cache` | an atomic copy of the last pending-approval count read |
 //! | `approval_wait_observer` | the shell's one approval-wait observer (ADR-0105) |
 //! | `session_choices` | the read-modify-write of `session-connections.json` (ADR-0071) |
+//! | `updates` | the last update check's result and `updates.json` (ADR-0160) |
 //!
 //! **Lock order** when two are ever needed: `turns`, then `index`, then
 //! `reviews`. The code takes one at a time. The `events` lock is never held
@@ -124,6 +125,7 @@ mod setup;
 mod state;
 mod terminal;
 mod turns;
+mod updates;
 mod web_audit;
 mod wire;
 mod workspace_entries;
@@ -176,6 +178,11 @@ pub use self::terminal::{
 };
 pub use self::turns::ShutdownReport;
 use self::turns::TurnTable;
+pub use self::updates::{
+    AUTOMATIC_INTERVAL as UPDATE_CHECK_INTERVAL, UpdateCheckSetRequest, UpdateDismissRequest,
+    UpdateDownloadRequest, UpdateDownloadResult, UpdateErrorView, UpdatePackageView, UpdateState,
+    UpdateView,
+};
 pub use self::web_audit::{
     SessionWebAudit, WebAuditAuthorization, WebAuditEntry, WebAuditOutcome, WebAuditTarget,
 };
@@ -433,6 +440,15 @@ struct Inner {
     /// The operator's open terminals (ADR-0124). Closed by
     /// [`DesktopService::shutdown`]; each owns its threads.
     terminals: TerminalHub,
+    /// The last update check's result and the read-modify-write cycles of
+    /// `updates.json` (ADR-0160). Held for bookkeeping and that file only,
+    /// never across a request, a dialog, or a download, and never with
+    /// another service lock.
+    updates: Mutex<updates::UpdateMemory>,
+    /// Set while one update check or download runs (ADR-0160).
+    update_busy: AtomicBool,
+    /// GitHub and the running system. Tests replace it.
+    update_backend: updates::UpdateBackend,
 }
 
 /// The desktop command service. See the [module documentation](self).
@@ -505,6 +521,9 @@ impl DesktopService {
                 source_control_log_in: Mutex::new(None),
                 log_in_source_control: settings_source_control::log_in_with_credential_manager,
                 terminals: TerminalHub::default(),
+                updates: Mutex::new(updates::UpdateMemory::default()),
+                update_busy: AtomicBool::new(false),
+                update_backend: updates::UpdateBackend::github(),
             }),
         })
     }

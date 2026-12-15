@@ -10,6 +10,7 @@ import type {
   SessionTree,
   TranscriptEntry,
   TranscriptPage,
+  UpdateView,
 } from "../src/ipc/types";
 
 export type Handler = (args: Record<string, unknown>) => unknown;
@@ -167,6 +168,24 @@ export function mainHandlers(overrides: Record<string, Handler> = {}): Record<st
       workspace_registered: true,
       branch: { state: "branch", name: "main", note: null },
     }),
+    // The title's version and the update check, off (ADR-0160).
+    app_info: () => ({ version: "1.2.3", platform: "linux", model_tools_supported: true }),
+    update_check: () => updateView(),
+    ...overrides,
+  };
+}
+
+/** An update check result (ADR-0160): off unless overridden. */
+export function updateView(overrides: Partial<UpdateView> = {}): UpdateView {
+  return {
+    enabled: false,
+    current_version: "1.2.3",
+    state: "off",
+    latest_version: null,
+    checked_at: null,
+    packages: [],
+    dismissed: false,
+    error: null,
     ...overrides,
   };
 }

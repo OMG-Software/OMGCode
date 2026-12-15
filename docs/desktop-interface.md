@@ -350,7 +350,7 @@ there is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 105 commands (46 in `main`, 3 in `approvals`, and 56 in `settings`). No other command exists.
+The shell has three webview windows and 111 commands (49 in `main`, 3 in `approvals`, and 59 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -410,6 +410,12 @@ their registered identifier, and approvals by identifier.
 | `settings_set_git_identity` | settings | Record the application's Git commit identity, a name and an email that core validates, with the revision the window read; no dialog, because it grants nothing (ADR-0134) |
 | `settings_clear_git_identity` | settings | Remove the Git commit identity; no dialog (ADR-0134) |
 | `settings_finish_setup` | settings | Record that the first-run setup guide is finished or skipped; no arguments and no dialog, because it grants nothing (ADR-0152) |
+| `settings_updates` | settings | The update check's switch and last result; contacts nothing ([Updates](#updates), ADR-0160) |
+| `settings_set_update_check` | settings | Turn **Check for updates** on or off; takes `enabled`, opens no dialog, and contacts nothing (ADR-0160) |
+| `settings_check_for_updates` | settings | **Check now**: ask GitHub at once and show a dismissed notice again; `update_check_off` while the check is off, `busy` while a check or download runs (ADR-0160) |
+| `update_check` | main | The update check's result, after a request to GitHub when the check is on and the last one started six hours ago or more (ADR-0160) |
+| `update_download` | main | Save one package of a newer release where a native save dialog says, after its size and SHA-256 check out; takes the package name from the last result, never a URL or path, and answers with the file name and digest only (ADR-0160) |
+| `update_dismiss` | main | Hide the notice for the version the check found; takes that version (ADR-0160) |
 | `settings_set_workspace_instructions` | settings | Replace one registered workspace's custom instructions; empty removes them; no dialog (ADR-0080) |
 | `settings_choose_root` | settings | Choose the development root in a native folder dialog, after a native confirmation |
 | `settings_register_workspace` | settings | Register a folder below the root, chosen in a native dialog, after a native confirmation; on Windows the confirmation also says the workspace's sandbox gets read and write on the folder, which registering grants (ADR-0107) |
@@ -2959,6 +2965,47 @@ installed application
 - **Mock.** `npm run dev` answers the three commands with fixed text, binary,
   and too-large files and two fake applications, and starts nothing.
 
+## Updates
+
+**Check for updates** asks GitHub for a newer OMGCode and saves a package
+where the operator says. The operator installs it
+([ADR-0160](adr/0160-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)).
+
+- **Off by default.** The **Updates** page under System in the `settings`
+  window has the switch, this version, the last result, and **Check now**.
+  The switch and one dismissed version are kept in
+  `<data_root>/desktop-v1/updates.json`; a missing or unusable file is off.
+  Turning it on or off needs no confirmation and contacts nothing.
+- **Version.** The `main` window's title shows this build's version after
+  **OMGCode**, smaller and in the muted colour, from `app_info`.
+- **Check.** While the check is on, the `main` window asks `update_check`
+  when it opens and every five minutes while visible. Rust sends one `GET`
+  to `https://api.github.com/repos/OMG-Software/OMGCode/releases/tags/latest`
+  at most once every six hours, with no credential, proxy, cookie, retry, or
+  redirect. The version comes from the asset names,
+  `omgcode-<version>-<platform>`, which must all agree. The last result is
+  kept in memory only.
+- **Notice.** When the release names a later version, a notice above the
+  status bar names it and lists this platform's packages, the recommended one
+  first: the Windows archive, or on Linux the package named for the
+  `os-release` `ID` and `VERSION_ID`, else that release's archive.
+  **Dismiss** hides that version's notice until a check finds another or
+  **Check now** runs.
+- **Download.** **Download…** sends the package name. Rust opens a native
+  save dialog in the Downloads folder with the release's file name, fetches
+  `SHA256SUMS` and the package from
+  `https://github.com/OMG-Software/OMGCode/releases/download/latest/`,
+  following HTTPS redirects only to `github.com`,
+  `objects.githubusercontent.com`, or `release-assets.githubusercontent.com`,
+  and renames a hidden `.part` file onto the chosen name only when the size
+  and SHA-256 match. The notice then says the file name and digest. Nothing
+  is opened, unpacked, or installed.
+- **Limits.** The packages are unsigned, and `SHA256SUMS` comes from the
+  same release, so the check finds a damaged or swapped download, not a
+  replaced release. No proxy is used. A process that ends during a download
+  leaves its `.part` file. No request has reached GitHub from a running
+  shell, and no native save dialog has been opened.
+
 ## Security properties and limits
 
 What the design does:
@@ -3181,7 +3228,9 @@ What it does not do:
 
 | Item | Value |
 | --- | --- |
-| Commands | 105 |
+| Commands | 111 |
+| Update check interval and deadline | 6 hours between automatic checks; 30 seconds; a 1 MiB release body |
+| Update download | 512 MiB, 15 minutes, 5 redirects; `SHA256SUMS` at most 64 KiB |
 | Git status changed paths | 1,000, and a 10-second deadline |
 | Sessions per listing | 5,000 |
 | Search terms and length | 16 terms, 256 characters |

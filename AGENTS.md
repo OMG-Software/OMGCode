@@ -384,10 +384,18 @@ desktop shell has no diff view, Windows installer, or recovery interface. Its te
 through Rust tests against a real shell on Windows and Linux and in the browser mock, not in
 the running desktop application. CI publishes unsigned archives of the newest tested merge to
 `main` under the rolling `latest` tag ([ADR-0052](docs/adr/0052-publish-rolling-testing-builds-from-main.md)),
+each named `omgcode-<version>-<platform>`,
 with unsigned packages for Fedora 44 and 45, openSUSE Leap 16.0, Ubuntu 24.04
 and 26.04, Debian 13, and Arch Linux, each built in its distribution's
 container and checked only by installing it in a fresh one and starting both
 programs ([ADR-0151](docs/adr/0151-publish-linux-distribution-packages-in-the-latest-release.md)).
+The `main` window's title shows the running version. A **Check for updates**
+switch in the `settings` window, off by default, lets Rust ask GitHub's API for
+that release at most every six hours; a newer version shows a notice whose
+**Download…** saves one package where a native save dialog says, after its size
+and `SHA256SUMS` digest match. OMGCode never installs, opens, or runs it, and no
+request has reached GitHub from a running shell
+([ADR-0160](docs/adr/0160-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)).
 Their desktop entry starts the desktop in a delegated `systemd-run` scope, and
 on Linux the desktop prepares its cgroup before it starts any child, so its
 WebKit processes do not block tree limits (ADR-0153). Most other planned features are not

@@ -32,6 +32,8 @@ import type {
   TranscriptPage,
   TreeSort,
   TreeView,
+  UpdateDownloadResult,
+  UpdateView,
   WorkspaceList,
   WorkspaceListing,
 } from "./types";
@@ -111,6 +113,19 @@ function terminalChannel(onMessage: (value: unknown) => void): unknown {
 
 export const api = {
   appInfo: () => invokeCommand<AppInfo>("app_info", {}),
+  /**
+   * The update check's result (ADR-0160). Rust asks GitHub only while the check is on and at most
+   * once every six hours; otherwise it answers with the last result.
+   */
+  updateCheck: () => invokeCommand<UpdateView>("update_check", {}),
+  /**
+   * Saves one package of the newer release where a native save dialog Rust opens says, after its
+   * size and SHA-256 check out. Sends the package name from the last result, never a path or URL.
+   */
+  updateDownload: (name: string) =>
+    invokeCommand<UpdateDownloadResult>("update_download", { name }),
+  /** Hides the notice for the version the check found. */
+  updateDismiss: (version: string) => invokeCommand<UpdateView>("update_dismiss", { version }),
   sessionTree: (view: TreeView, sort: TreeSort, descending: boolean) =>
     invokeCommand<SessionTree>("session_tree", { view, sort, descending }),
   sessionSearch: (query: string, view: TreeView, limit: number) =>

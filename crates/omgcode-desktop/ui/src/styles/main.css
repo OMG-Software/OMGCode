@@ -1334,6 +1334,31 @@ mark {
   gap: 4px;
 }
 
+/* The notice that a newer OMGCode exists (ADR-0160). */
+.update-notice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 6px var(--gap);
+  background: var(--accent-soft);
+  color: var(--text);
+  border-top: 1px solid var(--border);
+}
+
+.update-notice[hidden] {
+  display: none;
+}
+
+.update-notice-title {
+  font-weight: 600;
+}
+
+.update-notice-message {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
 .statusbar {
   display: flex;
   gap: 10px;

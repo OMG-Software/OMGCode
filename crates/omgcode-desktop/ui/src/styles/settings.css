@@ -426,6 +426,13 @@
   border-color: var(--accent-fg);
 }
 
+/* A labelled switch on its own line, such as Check for updates (ADR-0160). */
+.switch-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
 .facts {
   display: grid;
   grid-template-columns: fit-content(40%) minmax(0, 1fr);

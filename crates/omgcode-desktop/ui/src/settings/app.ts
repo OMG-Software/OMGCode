@@ -30,6 +30,7 @@ import { renderSetup, type SetupHandlers, type SetupStep } from "./setup_guide";
 import { renderSourceControl } from "./source_control_section";
 import { createStorageBanner } from "./storage_banner";
 import { renderGrants, renderSkills, renderToolchains } from "./system_section";
+import { createUpdatesPage } from "./updates_section";
 import { webHostMessage } from "./web_hosts";
 import { renderWorkspaces, SCOPED_HELP } from "./workspaces_section";
 
@@ -459,6 +460,8 @@ export function startSettings(root: HTMLElement): SettingsApp {
     signInBar,
     body,
   );
+  // The Updates page keeps its own state, read when it is shown (ADR-0160).
+  const updatesPage = createUpdatesPage();
   const nav = createNav({
     onSelect: (id) => select(id),
     onSelectWorkspace: (id) => {
@@ -469,7 +472,12 @@ export function startSettings(root: HTMLElement): SettingsApp {
       view.workspacesExpanded = !view.workspacesExpanded;
       draw();
     },
-    onRefresh: () => void refresh(),
+    onRefresh: () => {
+      void refresh();
+      if (view.section === "updates") {
+        updatesPage.refresh();
+      }
+    },
     onSetup: () => showStep("root"),
   });
   const navSplitter = createSplitter({
@@ -557,6 +565,8 @@ export function startSettings(root: HTMLElement): SettingsApp {
         return renderGrants(context);
       case "source_control":
         return renderSourceControl(context);
+      case "updates":
+        return [updatesPage.element];
       case "review_skills":
         return renderReviewSkills(context);
     }
@@ -682,6 +692,9 @@ export function startSettings(root: HTMLElement): SettingsApp {
   }
 
   function select(id: SectionId, workspacePage = false): void {
+    if (id === "updates") {
+      updatesPage.refresh();
+    }
     view.section = id;
     view.workspacePage = id === "workspaces" && workspacePage;
     // A new section starts at its heading, not at the last section's scroll offset.

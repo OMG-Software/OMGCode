@@ -259,6 +259,41 @@ export interface AppInfo {
   model_tools_supported: boolean;
 }
 
+/** The state of the update check (ADR-0160). */
+export type UpdateState = "off" | "not_checked" | "up_to_date" | "available" | "failed";
+
+/** One package a newer release offers for this platform. The name is the release's file name. */
+export interface UpdatePackageView {
+  name: string;
+  size: number;
+  recommended: boolean;
+}
+
+/**
+ * The update check's switch, this build's version, and the last result (ADR-0160). Every text
+ * field is from Rust; package names and versions passed the release name grammar.
+ */
+export interface UpdateView {
+  enabled: boolean;
+  current_version: string;
+  state: UpdateState;
+  latest_version: string | null;
+  /** RFC 3339 in UTC. */
+  checked_at: string | null;
+  /** While `available`: this platform's packages, the recommended one first. */
+  packages: UpdatePackageView[];
+  /** Whether the operator dismissed the notice for `latest_version`. */
+  dismissed: boolean;
+  error: { code: string; message: string } | null;
+}
+
+/** A saved update package: its file name only, never its folder. */
+export interface UpdateDownloadResult {
+  file_name: string;
+  sha256: string;
+  bytes: number;
+}
+
 export type ApprovalState = "pending" | "approved" | "denied" | "consumed" | "expired";
 export type ApprovalOperation =
   | "command"

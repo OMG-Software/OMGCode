@@ -45,6 +45,7 @@ import type {
   ToolchainProposalView,
   TreeSort,
   TreeView,
+  UpdateView,
   WebAuditEntry,
   WorkspaceListing,
   WorkspaceSettingsView,
@@ -558,6 +559,26 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
   const sessionWorkspaces = new Map<string, string>();
   const settings: SettingsOverview = initialSettings();
   const nowUnix = (): number => Math.floor(now() / 1000);
+  /** The update check (ADR-0160): off until turned on, then a newer version is found. */
+  const updates: UpdateView = {
+    enabled: false,
+    current_version: "0.0.0-mock",
+    state: "off",
+    latest_version: null,
+    checked_at: null,
+    packages: [],
+    dismissed: false,
+    error: null,
+  };
+  function checkUpdates(): void {
+    updates.state = "available";
+    updates.latest_version = "999.0.0";
+    updates.checked_at = new Date(now()).toISOString();
+    updates.packages = [
+      { name: "omgcode-999.0.0-fedora45-x86_64.rpm", size: 31457280, recommended: true },
+      { name: "omgcode-999.0.0-ubuntu-x86_64.tar.gz", size: 29360128, recommended: false },
+    ];
+  }
 
   const approvals: ApprovalView[] = [
     approval("a1", "command", "cargo test -p omgcode-core", 600, 1, "Fix a flaky CI test"),
@@ -1102,6 +1123,24 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     switch (command) {
       case "app_info":
         return { version: "0.0.0-mock", platform: "other", model_tools_supported: true };
+      case "update_check":
+        if (updates.enabled && updates.state === "not_checked") {
+          checkUpdates();
+        }
+        return clone(updates);
+      case "update_dismiss":
+        if (str(args, "version") !== updates.latest_version) {
+          fail("invalid_request", "That version is not the one the update check found.");
+        }
+        updates.dismissed = true;
+        return clone(updates);
+      case "update_download": {
+        const name = str(args, "name");
+        if (!updates.packages.some((item) => item.name === name)) {
+          fail("invalid_request", "The update check offers no package of that name.");
+        }
+        return { file_name: name, sha256: "0".repeat(64), bytes: 31457280 };
+      }
       case "session_tree":
         return tree(args.view as TreeView, args.sort as TreeSort, args.descending === true);
       case "session_search":
@@ -1474,6 +1513,22 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       case "settings_finish_setup":
         settings.setup_finished = true;
         return overviewView();
+      case "settings_updates":
+        return clone(updates);
+      case "settings_set_update_check":
+        updates.enabled = args.enabled === true;
+        updates.state = updates.enabled ? "not_checked" : "off";
+        updates.latest_version = null;
+        updates.checked_at = null;
+        updates.packages = [];
+        return clone(updates);
+      case "settings_check_for_updates":
+        if (!updates.enabled) {
+          fail("update_check_off", "Check for updates is off. Turn it on in Settings first.");
+        }
+        checkUpdates();
+        updates.dismissed = false;
+        return clone(updates);
       case "settings_clear_git_identity":
         return changeSettings(args, () => {
           if (settings.git_identity === null) {

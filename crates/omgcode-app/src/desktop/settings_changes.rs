@@ -165,6 +165,16 @@ pub trait SettingsPrompt {
         None
     }
 
+    /// Ask the operator where to save a download (ADR-0160), offering
+    /// `file_name` in `start` when given. `None` when the operator cancels or
+    /// no dialog can be shown, which is what a prompt that offers no save
+    /// dialog answers, so nothing is downloaded. A dialog that asks before
+    /// replacing an existing file does so here.
+    fn pick_save_file(&self, file_name: &str, start: Option<&Path>) -> Option<PathBuf> {
+        let _ = (file_name, start);
+        None
+    }
+
     /// Ask the operator to confirm a change. `true` only on an explicit
     /// confirmation.
     fn confirm(&self, confirmation: &Confirmation) -> bool;

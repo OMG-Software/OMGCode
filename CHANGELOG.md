@@ -307,6 +307,51 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.102.0: the desktop can check GitHub for a newer OMGCode and save
+  its package for the operator to install
+  ([ADR-0160](docs/adr/0160-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)).
+  - **Check for updates** is a switch on a new **Updates** page under System
+    in the `settings` window. It is off until the operator turns it on. The
+    page also shows this version, the last result, and **Check now**. The
+    switch and one dismissed version are kept in
+    `desktop-v1/updates.json`; a missing or unusable file means off.
+  - While it is on, Rust asks GitHub's REST API for the `latest` release at
+    most once every six hours, from a constant address, with no credential,
+    proxy, cookie, retry, or redirect, and reads at most 1 MiB. The version
+    comes from the asset names, which must all name the same one.
+  - A newer version shows a notice above the `main` window's status bar. It
+    lists this platform's packages, the one named for this Windows or Linux
+    release first, with **Download…** and **Dismiss**.
+  - **Download…** sends only the package name. Rust opens a native save
+    dialog and fetches `SHA256SUMS` and the package from the release's
+    download folder, following HTTPS redirects only to GitHub's three
+    release hosts. A hidden `.part` file is renamed onto the chosen name only
+    when its size and SHA-256 match. Nothing is opened, unpacked, or
+    installed.
+  - The `main` window's title shows the running version after **OMGCode**,
+    in smaller, muted text.
+  - Every release asset is now named `omgcode-<version>-<platform>`, such as
+    `omgcode-0.102.0-fedora45-x86_64.rpm`. The publish job refuses assets
+    named otherwise or naming more than one version, and
+    `packaging/linux/build.sh` refuses a name whose version differs from the
+    built binary's. Links to the old fixed names no longer work.
+  - Six commands were added: `settings_updates`, `settings_set_update_check`,
+    and `settings_check_for_updates` in `settings`, and `update_check`,
+    `update_download`, and `update_dismiss` in `main`. The shell now has 111
+    commands. None takes a URL, host, or path.
+  - Tests:
+    - Core tests drive the check and the download against a loopback
+      fixture: request headers, redirects followed and refused, a redirect
+      loop, size and digest mismatches, a missing checksum, and an oversized
+      body. They also cover the version, name, checksum, and `os-release`
+      parsers and the package recommendation.
+    - App tests drive the service with a replaced network backend: off by
+      default, the interval, Check now, dismissal, busy, and downloads that
+      are refused, cancelled, or fail.
+    - Frontend tests cover the notice, the title's version, and the page.
+    - The desktop crate was built and tested in a Fedora 45 container. No
+      request reached GitHub, no native save dialog was opened, and the
+      workflow changes have not run on GitHub.
 - Version 0.101.0: the Files and Git tabs of the desktop's right-hand panel
   open a file. A right-click, the context-menu key, or Shift+F10 on a file
   row shows **View** and **Open with**

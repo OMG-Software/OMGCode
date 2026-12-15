@@ -22,6 +22,7 @@ const SYSTEM_ENTRIES: ReadonlyArray<Entry> = [
   ["skills", "Skills", "skills"],
   ["grants", "Sandbox grants", "shield"],
   ["source_control", "Source control", "gitStatus"],
+  ["updates", "Updates", "package"],
 ];
 /** The Reviews group, after System (ADR-0142): the skills that tell the model how to review. */
 const REVIEW_ENTRIES: ReadonlyArray<Entry> = [["review_skills", "Review skills", "eye"]];
@@ -43,6 +44,7 @@ export const GROUP_OF: Readonly<Record<SectionId, string>> = {
   skills: "System",
   grants: "System",
   source_control: "System",
+  updates: "System",
   review_skills: "Reviews",
 };
 

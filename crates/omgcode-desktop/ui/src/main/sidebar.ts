@@ -40,6 +40,8 @@ export interface Sidebar {
   setPending(count: number): void;
   /** Shows the rail of icons instead of the full panel, or the full panel again. */
   setCollapsed(collapsed: boolean): void;
+  /** Shows this build's version after the title, in smaller, softer text (ADR-0160). */
+  setVersion(version: string): void;
   dispose(): void;
 }
 
@@ -166,13 +168,16 @@ export function createSidebar(handlers: SidebarHandlers): Sidebar {
     el("div", { class: "field" }, el("span", { text: "Order" }), directionButton),
   );
 
+  // Empty until `app_info` answers, so the title never shows a guessed version.
+  const versionLabel = el("span", { class: "brand-version" });
+  versionLabel.hidden = true;
   const header = el(
     "div",
     { class: "sidebar-header" },
     el(
       "div",
       { class: "sidebar-title-row" },
-      el("h1", { class: "brand-title" }, brandMark(), "OMGCode"),
+      el("h1", { class: "brand-title" }, brandMark(), "OMGCode", versionLabel),
       el(
         "div",
         { class: "sidebar-title-actions" },
@@ -346,6 +351,10 @@ export function createSidebar(handlers: SidebarHandlers): Sidebar {
       if (query === "" && lastTree !== null) {
         drawTree(lastTree);
       }
+    },
+    setVersion(version) {
+      replaceChildren(versionLabel, version);
+      versionLabel.hidden = version === "";
     },
     setPending(count) {
       approvalsBadge.hidden = count <= 0;

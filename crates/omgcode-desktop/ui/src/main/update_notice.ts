@@ -1,0 +1,139 @@
+import { button, el, replaceChildren } from "../dom";
+import { api } from "../ipc/client";
+import { toIpcError } from "../ipc/errors";
+import type { UpdatePackageView, UpdateView } from "../ipc/types";
+
+/**
+ * How often the main window asks Rust for the update check's result (ADR-0160). Rust contacts
+ * GitHub at most once every six hours and otherwise answers from memory, so this only bounds how
+ * soon a result from Check now in Settings reaches the notice.
+ */
+export const UPDATE_POLL_MS = 5 * 60 * 1000;
+
+export const DOWNLOAD_LABEL = "Download…";
+export const DISMISS_LABEL = "Dismiss";
+/** What the notice says once a package is saved: OMGCode never installs or opens it. */
+export const INSTALL_YOURSELF =
+  "Install it yourself; OMGCode does not open, unpack, or install downloads.";
+
+export interface UpdateNotice {
+  element: HTMLElement;
+  /** Shows the notice for an available, undismissed version, and hides it otherwise. */
+  show(view: UpdateView): void;
+}
+
+/** A size in MiB with one decimal, for the package list. */
+export function formatSize(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function packageLabel(item: UpdatePackageView): string {
+  const recommended = item.recommended ? ", recommended" : "";
+  return `${item.name} (${formatSize(item.size)}${recommended})`;
+}
+
+/**
+ * The notice above the status bar that a newer OMGCode exists (ADR-0160). It names the version,
+ * offers this platform's packages with the recommended one chosen, and downloads the chosen one
+ * where a native save dialog says. The webview sends only the package name; Rust builds the
+ * address and checks the file. Dismiss hides this version's notice until a check finds another or
+ * Check now runs.
+ */
+export function createUpdateNotice(): UpdateNotice {
+  const element = el("div", {
+    class: "update-notice",
+    attrs: { role: "status", "aria-live": "polite", "aria-label": "Update available" },
+  });
+  element.hidden = true;
+  /** The version shown, so a poll that finds the same one keeps a message the operator reads. */
+  let shownVersion: string | null = null;
+  let downloading = false;
+
+  function hide(): void {
+    replaceChildren(element);
+    element.hidden = true;
+    shownVersion = null;
+  }
+
+  function render(view: UpdateView, message: string | null): void {
+    const latest = view.latest_version ?? "";
+    const select = el("select", { attrs: { "aria-label": "Package to download" } });
+    for (const item of view.packages) {
+      select.append(el("option", { text: packageLabel(item), attrs: { value: item.name } }));
+    }
+    // The recommended package comes first, and the first is chosen.
+    select.selectedIndex = 0;
+    const download = button(DOWNLOAD_LABEL, () => void save(view, select.value), {
+      class: "primary",
+    });
+    const dismiss = button(DISMISS_LABEL, () => void hideVersion(latest));
+    const status = el("span", { class: "update-notice-message", text: message ?? "" });
+    status.hidden = message === null;
+    for (const control of [select, download, dismiss]) {
+      control.disabled = downloading;
+    }
+    replaceChildren(
+      element,
+      el("span", {
+        class: "update-notice-title",
+        text: `OMGCode ${latest} is available. You have ${view.current_version}.`,
+      }),
+      view.packages.length > 1 ? select : el("span", { text: view.packages[0]?.name ?? "" }),
+      download,
+      dismiss,
+      status,
+    );
+    element.hidden = false;
+    shownVersion = latest;
+  }
+
+  async function save(view: UpdateView, name: string): Promise<void> {
+    if (downloading || name === "") {
+      return;
+    }
+    downloading = true;
+    render(view, `Downloading ${name}…`);
+    let message: string;
+    try {
+      const saved = await api.updateDownload(name);
+      message = `Saved ${saved.file_name}, SHA-256 ${saved.sha256}. ${INSTALL_YOURSELF}`;
+    } catch (reason) {
+      const error = toIpcError(reason);
+      message =
+        error.code === "cancelled"
+          ? "Nothing was saved."
+          : `The download failed: ${error.message} (${error.code})`;
+    }
+    downloading = false;
+    render(view, message);
+  }
+
+  async function hideVersion(version: string): Promise<void> {
+    try {
+      show(await api.updateDismiss(version));
+    } catch {
+      // The notice stays; the next poll shows the recorded state.
+    }
+  }
+
+  function show(view: UpdateView): void {
+    const visible =
+      view.enabled &&
+      view.state === "available" &&
+      !view.dismissed &&
+      view.latest_version !== null &&
+      view.packages.length > 0;
+    if (!visible) {
+      if (!downloading) {
+        hide();
+      }
+      return;
+    }
+    // A poll for the same version keeps the notice, and any message, as it is.
+    if (shownVersion !== view.latest_version && !downloading) {
+      render(view, null);
+    }
+  }
+
+  return { element, show };
+}
