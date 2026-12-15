@@ -45,8 +45,9 @@ export interface UpdatesPage {
  * The Updates page under System (ADR-0162): the switch, which is off until the operator turns it
  * on, this build's version, the last result, and Check now. The page keeps its own state, which
  * is not part of the settings overview, and sends no package name, address, or path. Its controls
- * are built once, so keyboard focus stays where it was across a request, and the status line is a
- * polite live region that announces what a check found.
+ * are built once and are never disabled during a request, only marked `aria-disabled` and made to
+ * ignore activation, so keyboard focus stays wherever the operator leaves it and is never moved
+ * back. The status line is a polite live region that announces what a check found.
  */
 export function createUpdatesPage(): UpdatesPage {
   let view: UpdateView | null = null;
@@ -58,6 +59,12 @@ export function createUpdatesPage(): UpdatesPage {
   });
   const input = el("input", {
     attrs: { type: "checkbox", id: SWITCH_ID, "aria-label": UPDATE_SWITCH_LABEL },
+  });
+  // While a request runs the switch keeps focus but does not toggle.
+  input.addEventListener("click", (event) => {
+    if (busy) {
+      event.preventDefault();
+    }
   });
   input.addEventListener("change", () => {
     const enabled = input.checked;
@@ -82,20 +89,6 @@ export function createUpdatesPage(): UpdatesPage {
     if (busy) {
       return;
     }
-    // Disabling the focused control during the request moves focus to the page body, so the
-    // control gets it back afterwards unless the operator moved focus anywhere else meanwhile,
-    // even if it has since fallen back to the body.
-    const active = document.activeElement;
-    const focused = active === checkNow ? checkNow : active === input ? input : null;
-    let moved = false;
-    const noteMove = (event: FocusEvent): void => {
-      if (event.target !== focused) {
-        moved = true;
-      }
-    };
-    if (focused !== null) {
-      document.addEventListener("focusin", noteMove);
-    }
     busy = true;
     error = null;
     draw();
@@ -104,22 +97,22 @@ export function createUpdatesPage(): UpdatesPage {
     } catch (reason) {
       const failure = toIpcError(reason);
       error = `${failure.message} (${failure.code})`;
-    } finally {
-      document.removeEventListener("focusin", noteMove);
     }
     busy = false;
     draw();
-    const now = document.activeElement;
-    if (focused !== null && !moved && (now === null || now === document.body || now === focused)) {
-      focused.focus();
-    }
   }
 
   /** Updates the controls in place; only the facts list is rebuilt. */
   function draw(): void {
-    checkNow.disabled = busy || view === null || !view.enabled;
+    // A busy control stays as it was, so one with focus keeps it; activating it does nothing.
+    if (!busy) {
+      checkNow.disabled = view === null || !view.enabled;
+      input.disabled = view === null;
+    }
+    for (const control of [checkNow, input]) {
+      control.setAttribute("aria-disabled", String(busy || control.disabled));
+    }
     input.checked = view?.enabled ?? false;
-    input.disabled = busy || view === null;
     const text = view === null ? "" : busy ? "Checking…" : describeUpdate(view);
     if (status.textContent !== text) {
       status.textContent = text;

@@ -370,8 +370,6 @@ describe("the Updates settings page (ADR-0162)", () => {
     expect(buttonByText(page.element, CHECK_NOW_LABEL)).toBe(checkNow);
     checkNow.focus();
     checkNow.click();
-    // A browser moves focus off a control that becomes disabled.
-    checkNow.blur();
     await settle();
     expect(document.activeElement).toBe(checkNow);
   });
@@ -383,6 +381,7 @@ describe("the Updates settings page (ADR-0162)", () => {
     toggle: HTMLInputElement;
     answer: () => void;
     answered: () => boolean;
+    ipc: ReturnType<typeof installFakeIpc>;
   }> {
     let pending: (() => void) | null = null;
     let done = false;
@@ -393,7 +392,7 @@ describe("the Updates settings page (ADR-0162)", () => {
           resolve(view);
         };
       });
-    installFakeIpc({
+    const ipc = installFakeIpc({
       settings_updates: () => updateView({ enabled: true, state: "not_checked" }),
       settings_check_for_updates: () => wait(available()),
       settings_set_update_check: (args) =>
@@ -420,19 +419,30 @@ describe("the Updates settings page (ADR-0162)", () => {
         pending();
       },
       answered: () => done,
+      ipc,
     };
   }
 
-  it("gives the switch its focus back after the change", async () => {
-    const { toggle, answer, answered } = await pendingPage();
+  it("keeps the switch focused and inert while its change runs", async () => {
+    const { checkNow, toggle, answer, answered, ipc } = await pendingPage();
     toggle.focus();
-    toggle.checked = false;
-    toggle.dispatchEvent(new Event("change"));
-    // A browser moves focus off a control that becomes disabled.
-    toggle.blur();
+    toggle.click();
     // The request reaches Rust before it is answered.
     await settle();
     expect(answered()).toBe(false);
+    // Neither control is disabled, so neither loses focus, but both say they are unavailable
+    // and ignore activation until the answer.
+    expect(toggle.disabled).toBe(false);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-disabled")).toBe("true");
+    expect(checkNow.getAttribute("aria-disabled")).toBe("true");
+    const shown = toggle.checked;
+    toggle.click();
+    expect(toggle.checked).toBe(shown);
+    checkNow.click();
+    await settle();
+    expect(ipc.callsTo("settings_set_update_check")).toHaveLength(1);
+    expect(ipc.callsTo("settings_check_for_updates")).toHaveLength(0);
     answer();
     await settle();
     expect(answered()).toBe(true);
@@ -445,7 +455,6 @@ describe("the Updates settings page (ADR-0162)", () => {
     document.body.append(elsewhere);
     checkNow.focus();
     checkNow.click();
-    checkNow.blur();
     elsewhere.focus();
     // The request reaches Rust before it is answered.
     await settle();
@@ -456,16 +465,12 @@ describe("the Updates settings page (ADR-0162)", () => {
     expect(document.activeElement).toBe(elsewhere);
   });
 
-  it("does not take focus back after it moved away and fell back to the body", async () => {
+  it("leaves the body focused when the operator clicks away during a check", async () => {
     const { checkNow, answer, answered } = await pendingPage();
-    const elsewhere = el("button", { text: "Elsewhere" });
-    document.body.append(elsewhere);
     checkNow.focus();
     checkNow.click();
-    checkNow.blur();
-    elsewhere.focus();
     // A click on something that takes no focus leaves the body active.
-    elsewhere.blur();
+    checkNow.blur();
     // The request reaches Rust before it is answered.
     await settle();
     expect(answered()).toBe(false);
