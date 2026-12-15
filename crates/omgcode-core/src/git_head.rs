@@ -28,6 +28,7 @@ use omgcode_platform::broker::{RelativePath, Workspace, is_missing_entry};
 
 use crate::control::{ControlError, ControlStore, FileScope};
 use crate::policy::WorkspaceId;
+use crate::workspace::DirectoryRecord;
 
 /// The most bytes read from `HEAD` or from a `.git` pointer file.
 pub const MAX_HEAD_BYTES: usize = 4096;
@@ -93,6 +94,26 @@ pub fn workspace_head(
     } else {
         workspace_path.join(target)
     };
+    // A session worktree's Git directory is in the parent repository's
+    // recorded `.git`, read from that folder's own handle (ADR-0163).
+    if let Some(record) = control.worktree(workspace_id) {
+        let (common_path, common) = match open_recorded(record.common_git()) {
+            Ok(opened) => opened,
+            Err(reason) => return Ok(WorkspaceHead::Unreadable(reason)),
+        };
+        let Some(inside) = normalize(&absolute)
+            .and_then(|path| strip_root(&path, &common_path))
+            .filter(|path| path.starts_with("worktrees"))
+        else {
+            return Ok(WorkspaceHead::Unreadable(
+                "the linked Git directory is not in the parent repository",
+            ));
+        };
+        return Ok(match read_small(&common, &inside.join("HEAD")) {
+            Ok(bytes) => parse_head(&bytes),
+            Err(_) => WorkspaceHead::Unreadable("the linked Git directory cannot be read"),
+        });
+    }
     let Some(inside) = normalize(&absolute).and_then(|path| strip_root(&path, &root_path)) else {
         return Ok(WorkspaceHead::Unreadable(
             "the linked Git directory is outside the development root",
@@ -164,6 +185,28 @@ pub(crate) fn open_scope(scope: &FileScope) -> Result<OpenedScope, &'static str>
         workspace_path,
         workspace,
     })
+}
+
+/// Open a recorded folder by its identity as its own anchored handle, and
+/// check that it was not replaced: a session worktree's common `.git`
+/// (ADR-0163). The reason is a fixed text for display.
+pub(crate) fn open_recorded(
+    record: &DirectoryRecord,
+) -> Result<(PathBuf, Workspace), &'static str> {
+    let Ok(path) = record.live_path() else {
+        return Err("the parent repository's .git folder cannot be found");
+    };
+    let Ok(empty) = RelativePath::new(Path::new("")) else {
+        return Err("the parent repository's .git folder cannot be opened");
+    };
+    let identity = record.native_identity();
+    let Ok(handle) = Workspace::open(&path, identity, &empty, identity) else {
+        return Err("the parent repository's .git folder cannot be opened");
+    };
+    match handle.creation_times() {
+        Ok((created, _)) if record.matches_created(created) => Ok((path, handle)),
+        _ => Err("the parent repository's .git folder changed"),
+    }
 }
 
 fn read_small(workspace: &Workspace, path: &Path) -> io::Result<Vec<u8>> {

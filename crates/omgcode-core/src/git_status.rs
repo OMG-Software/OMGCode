@@ -46,9 +46,10 @@ use gix::bstr::ByteSlice;
 use gix::status::index_worktree::Item as WorktreeItem;
 
 use crate::control::{ControlError, ControlStore, FileScope};
-use crate::git_head::{MAX_HEAD_BYTES, OpenedScope, open_scope};
+use crate::git_head::{MAX_HEAD_BYTES, OpenedScope, open_recorded, open_scope};
 use crate::git_open::open_options;
 use crate::policy::WorkspaceId;
+use crate::workspace::DirectoryRecord;
 use omgcode_platform::broker::{self, RelativePath, Workspace, is_missing_entry};
 
 /// The most changed paths reported. More set `truncated`.
@@ -134,7 +135,20 @@ pub enum WorkspaceStatus {
 /// the recorded native identities, so a replaced folder is refused. A
 /// workspace unregistered between the two calls is read once more for display,
 /// which grants nothing.
-pub struct StatusScope(FileScope);
+pub struct StatusScope {
+    file: FileScope,
+    /// A session worktree's recorded common folder, the parent's `.git`
+    /// (ADR-0163).
+    common: Option<DirectoryRecord>,
+}
+
+/// Where a diff checks the object files before it reads one: the anchored
+/// handle of the folder that holds `objects`, and the path of `objects` in
+/// it.
+pub(crate) struct ObjectsHandle {
+    pub(crate) handle: Workspace,
+    pub(crate) objects: &'static str,
+}
 
 /// Take the scope of a registered workspace for [`workspace_status`].
 ///
@@ -146,7 +160,12 @@ pub fn status_scope(
     control: &ControlStore,
     workspace_id: WorkspaceId,
 ) -> Result<StatusScope, ControlError> {
-    control.file_scope(workspace_id).map(StatusScope)
+    Ok(StatusScope {
+        file: control.file_scope(workspace_id)?,
+        common: control
+            .worktree(workspace_id)
+            .map(|record| record.common_git().clone()),
+    })
 }
 
 /// Read the status of a workspace whose scope [`status_scope`] took. Call it
@@ -175,12 +194,15 @@ pub fn workspace_status(scope: &StatusScope) -> WorkspaceStatus {
 /// value to report instead.
 pub(crate) fn open_repository(
     scope: &StatusScope,
-) -> Result<(gix::Repository, Workspace), WorkspaceStatus> {
+) -> Result<(gix::Repository, ObjectsHandle), WorkspaceStatus> {
     let OpenedScope {
         workspace_path,
         workspace,
         ..
-    } = open_scope(&scope.0).map_err(WorkspaceStatus::Unavailable)?;
+    } = open_scope(&scope.file).map_err(WorkspaceStatus::Unavailable)?;
+    if let Some(common) = &scope.common {
+        return open_worktree(&workspace_path, &workspace, common);
+    }
     // `.git/HEAD` read through the anchored handle proves `.git` is a real
     // folder inside the workspace, not a link or a pointer file.
     let head = RelativePath::new(Path::new(".git/HEAD"))
@@ -190,7 +212,78 @@ pub(crate) fn open_repository(
         // missing entry, so every failure names what `.git` is.
         return Err(without_head(&workspace, is_missing_entry(&error)));
     }
-    open_directory(&workspace_path).map(|repository| (repository, workspace))
+    open_directory(&workspace_path).map(|repository| {
+        (
+            repository,
+            ObjectsHandle {
+                handle: workspace,
+                objects: ".git/objects",
+            },
+        )
+    })
+}
+
+/// Open a session worktree's repository (ADR-0163): `.git` must be a file
+/// read through the anchored handle, and `gix` must find the worktree at the
+/// workspace folder, its common folder at the recorded parent `.git`, and its
+/// own Git folder in that folder's `worktrees`. Objects are then checked
+/// through the parent `.git`'s own handle.
+fn open_worktree(
+    workspace_path: &Path,
+    workspace: &Workspace,
+    common: &DirectoryRecord,
+) -> Result<(gix::Repository, ObjectsHandle), WorkspaceStatus> {
+    let pointer =
+        RelativePath::new(Path::new(".git")).and_then(|path| workspace.read(&path, MAX_HEAD_BYTES));
+    match pointer {
+        Ok(_) => {}
+        Err(error) if is_missing_entry(&error) => return Err(WorkspaceStatus::NotRepository),
+        Err(_) => {
+            return Err(WorkspaceStatus::Unavailable(
+                "the worktree's .git entry is not a file",
+            ));
+        }
+    }
+    let (common_path, handle) = open_recorded(common).map_err(WorkspaceStatus::Unavailable)?;
+    let Ok(repository) = gix::open_opts(workspace_path, open_options()) else {
+        return Err(WorkspaceStatus::Unavailable(
+            "the repository cannot be read",
+        ));
+    };
+    if !is_worktree_of(&repository, workspace_path, &common_path) {
+        return Err(WorkspaceStatus::Unavailable(
+            "the worktree is not linked to the parent repository",
+        ));
+    }
+    Ok((
+        repository,
+        ObjectsHandle {
+            handle,
+            objects: "objects",
+        },
+    ))
+}
+
+/// Whether `repository` is the linked worktree at `directory` of the
+/// repository whose Git folder is `common`.
+fn is_worktree_of(repository: &gix::Repository, directory: &Path, common: &Path) -> bool {
+    let canonical = |path: &Path| std::fs::canonicalize(path).ok();
+    let (Some(workdir), Some(expected), Some(common)) = (
+        repository.workdir().and_then(canonical),
+        canonical(directory),
+        canonical(common),
+    ) else {
+        return false;
+    };
+    let (Some(common_dir), Some(git_dir)) = (
+        canonical(repository.common_dir()),
+        canonical(repository.git_dir()),
+    ) else {
+        return false;
+    };
+    workdir == expected
+        && common_dir == common
+        && git_dir.parent() == Some(common.join("worktrees").as_path())
 }
 
 /// Name what `.git` is when `.git/HEAD` could not be read: nothing, a pointer

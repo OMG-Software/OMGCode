@@ -215,6 +215,11 @@ fn body_of_a_session_worktree_is_created_used_and_removed() {
     )
     .expect("status");
     assert!(status.text.contains(&created.branch), "{}", status.text);
+    // The side panel's branch, status, and diff read the worktree through
+    // the parent's `.git` (ADR-0163).
+    fs::write(created.path.join("a.txt"), b"one\nchanged\n").expect("file");
+    side_panel_reads(&scene, created.workspace_id, &created.branch);
+    fs::write(created.path.join("a.txt"), b"one\n").expect("file");
     fs::write(created.path.join("b.txt"), b"two\n").expect("file");
     for request in [
         GitWriteRequest::Stage {
@@ -263,4 +268,39 @@ fn body_of_a_session_worktree_is_created_used_and_removed() {
     assert_eq!(removed.branch, BranchOutcome::Deleted);
     assert!(!second.path.exists());
     scene.close();
+}
+
+/// The branch, the Git status, and a diff of `a.txt` of a worktree
+/// workspace, read as the desktop's side panel reads them.
+fn side_panel_reads(scene: &Scene, workspace: WorkspaceId, branch: &str) {
+    use omgcode_core::git_head::{WorkspaceHead, workspace_head};
+    use omgcode_core::git_status::{WorkspaceStatus, status_scope, workspace_status};
+    use omgcode_core::workspace_diff::{DiffContent, diff_with_head};
+    use omgcode_core::workspace_entries::entries_scope;
+
+    let (head, status, file) = spawn_gate::without_child_spawns(|| {
+        let control = ControlStore::open_existing(&scene.data)
+            .expect("open settings")
+            .expect("settings exist");
+        (
+            workspace_head(&control, workspace).expect("head"),
+            status_scope(&control, workspace).expect("status scope"),
+            entries_scope(&control, workspace, &["a.txt".to_owned()]).expect("file scope"),
+        )
+    });
+    assert_eq!(head, WorkspaceHead::Branch(branch.to_owned()));
+    match workspace_status(&status) {
+        WorkspaceStatus::Changes { paths, .. } => {
+            assert!(paths.iter().any(|path| path.path == "a.txt"), "{paths:?}");
+        }
+        other => panic!("expected changes: {other:?}"),
+    }
+    match diff_with_head(&status, &file).expect("diff") {
+        DiffContent::Text(diff) => {
+            assert!(diff.in_head);
+            assert_eq!(diff.old, "one\n");
+            assert_eq!(diff.new, "one\nchanged\n");
+        }
+        other => panic!("expected a text diff: {other:?}"),
+    }
 }
