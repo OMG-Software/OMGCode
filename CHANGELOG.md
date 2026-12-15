@@ -23,17 +23,28 @@ Changes are recorded here before a release version is assigned.
   - CI starts the daemon through a transient D-Bus activation file. After a
     daemon ends, the next call starts an unlocked one, not the packaged
     locked one. The start script kills its first daemon and requires an
-    unlocked replacement. The diagnostics step runs after every Linux job and
-    warns, after a success, when a daemon ended during the tests.
+    unlocked replacement. Its own checks use one connection that reads
+    `Collections` first, as the credential code does. The diagnostics step
+    runs after every Linux job and warns, after a success, when a daemon
+    ended during the tests. It counts the exits and the daemons the bus
+    started, but not the start script's own kill.
   - A new stop script runs when that setup fails and as the last step of
     every Linux job. It puts back the activation file that was there before,
     or removes the job's own, unless another process changed it since. It
-    then stops each daemon the job started, with `SIGTERM` and then
-    `SIGKILL` after 5 seconds. On a private test bus with a scratch keyring,
-    it restored an earlier file and removed a new one. After a failed setup
-    it stopped the daemon, and it left a file changed by another process. A
-    daemon that ignored `SIGTERM` was gone within 5 seconds, and a second run
-    changed nothing.
+    reloads the bus in every case. It then stops each daemon the job started,
+    matched by PID and start time: `SIGTERM`, then `SIGKILL` after 5
+    seconds, then up to 2 more seconds to exit.
+  - These scripts ran on a private test bus with a scratch keyring:
+    - The stop script restored an earlier file and removed a new one.
+    - After a failed setup, it stopped the daemon.
+    - It left a file that another process had changed.
+    - A daemon that ignored `SIGTERM` received `SIGKILL` after 5 seconds.
+    - It left a process whose start time differed from the record.
+    - A second run changed nothing.
+    - A bus monitor showed that each check connection read `Collections`
+      before `ReadAlias`.
+    - The previous scripts failed the call-order, start-time, and diagnostics
+      checks.
   - Tests:
     - A new mock-service test requires the property read before
       `OpenSession`. It failed on the unfixed code.

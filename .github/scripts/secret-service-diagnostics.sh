@@ -6,27 +6,34 @@
 # section even when one fails.
 #
 # $1 is the job's status. After a successful job it prints only a line, unless
-# a daemon ended after start-secret-service.sh reported it ready: the bus then
-# started an unlocked replacement, which this reports as a warning with the
-# full evidence.
+# a daemon ended after start-secret-service.sh reported it ready, which this
+# reports as a warning with the full evidence. The warning counts the exits
+# and the daemons the bus started after that line; it does not claim that a
+# replacement followed each exit or that it was unlocked.
 set -uo pipefail
 
 state_dir="${RUNNER_TEMP:?}/secret-service"
 job_status=${1:-failure}
 
-# Exits after the "ready:" line. The start script's own replacement check
-# kills one daemon before that line.
+# Exits and starts after the "ready:" line. The start script's replacement
+# check kills one daemon before that line, but that daemon's wrapper can log
+# its exit after it, so exits of a PID the check killed are not counted.
 ended=0
+started=0
 if [[ -f "$state_dir/daemon.log" ]]; then
-  ended=$(awk '/ ready: /{ready = 1; next} ready && / exited with /{n++} END{print n + 0}' \
-    "$state_dir/daemon.log")
+  read -r ended started < <(awk '
+    / replacement check: killing PID / { killed[$NF] = 1; next }
+    / ready: / { ready = 1; next }
+    ready && / gnome-keyring-daemon PID [0-9]+ exited with / { if (!($4 in killed)) n++ }
+    ready && / started gnome-keyring-daemon PID / { s++ }
+    END { print n + 0, s + 0 }' "$state_dir/daemon.log")
 fi
 if [[ "$job_status" = "success" ]]; then
   if [[ "$ended" -eq 0 ]]; then
     echo "No gnome-keyring-daemon ended during the tests."
     exit 0
   fi
-  echo "::warning::gnome-keyring-daemon ended $ended time(s) during the tests; the session bus started an unlocked replacement each time."
+  echo "::warning::gnome-keyring-daemon ended $ended time(s) during the tests, and the session bus started $started daemon(s) after setup."
 fi
 
 echo "::group::Daemons started by this job"

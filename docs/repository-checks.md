@@ -129,7 +129,10 @@ empty password line and appends each start and exit to
 process owns the name before the first start. It starts the service through
 the bus driver, requires that the owner is a child of that script and that
 the default collection's `Locked` property is false, and checks the owner
-again after its last Secret Service call. It then kills that daemon with
+again after its last Secret Service call. It makes those Secret Service calls
+through `.github/scripts/secret-service-check.py` (with `python3-gi`) on one
+connection, reading the service's `Collections` property first, as the
+credential code does; `busctl` would open a new connection for each call. It then kills that daemon with
 `SIGKILL` and requires the same of the replacement the bus starts. During the
 tests, a call made after a daemon ends starts an unlocked replacement rather
 than the packaged daemon, whose login collection is locked; calls in flight
@@ -138,12 +141,18 @@ still fail
 The start script keeps any activation file that was there before.
 `.github/scripts/stop-secret-service.sh` runs when that setup fails and as the
 last step of every Linux job. It puts the earlier file back, or removes the
-job's file, but leaves a file that another process changed since, with a
-warning. It then reloads the bus and stops each daemon the job's file
-started, by its recorded PID: `SIGTERM`, then `SIGKILL` after 5 seconds.
+job's file, but leaves a file that another process changed or removed since,
+with a warning. In every case it then reloads the bus, so the bus forgets the
+job's entry. It stops each daemon the job's file started, identified by its
+recorded PID and start time so that a reused PID is never signalled:
+`SIGTERM`, then `SIGKILL` after 5 seconds, then up to 2 more seconds for it to
+exit.
 `.github/scripts/secret-service-diagnostics.sh` runs after every Linux job.
 After a success it prints one line, or a warning and the evidence below when a
-daemon ended after the start script reported it ready. After a failure it
+daemon ended after the start script reported it ready. The warning counts
+those exits, apart from a late exit record of the daemon that the start
+script killed, and the daemons the bus started after that point. It does not
+claim that each exit was followed by an unlocked replacement. After a failure it
 prints that log, whether the ready daemon still runs, the activation file, the
 current name owner, journal entries for gnome-keyring, the session bus, and
 systemd-oomd, the daemon's core dumps through `coredumpctl` (the runner's

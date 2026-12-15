@@ -5,8 +5,9 @@
 # org.freedesktop.secrets and no process owns that name: first when that
 # script starts the job's daemon, and again after a daemon has ended. Each
 # start and exit is appended to "$1/daemon.log", which
-# secret-service-diagnostics.sh prints, and each daemon's PID to
-# "$1/daemon.pids", which stop-secret-service.sh reads.
+# secret-service-diagnostics.sh prints, and each daemon's PID and start time
+# to "$1/daemon.pids", which stop-secret-service.sh reads so that it signals
+# only that process.
 set -uo pipefail
 
 state_dir=${1:?usage: secret-service-daemon.sh STATE_DIR}
@@ -20,7 +21,12 @@ now() { date -u +%Y-%m-%dT%H:%M:%S.%NZ; }
 # collection.
 gnome-keyring-daemon --foreground --unlock --components=secrets < <(printf '\n') &
 daemon_pid=$!
-echo "$daemon_pid" >>"$state_dir/daemon.pids"
+# Field 22 of /proc/PID/stat, counted after the parenthesised command name: the
+# start time, which exec does not change.
+stat=$(cat "/proc/$daemon_pid/stat")
+stat=${stat##*) }
+read -r -a fields <<<"$stat"
+echo "$daemon_pid ${fields[19]:-}" >>"$state_dir/daemon.pids"
 echo "$(now) started gnome-keyring-daemon PID $daemon_pid"
 status=0
 wait "$daemon_pid" || status=$?

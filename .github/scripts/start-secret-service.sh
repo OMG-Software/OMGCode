@@ -25,7 +25,8 @@ activation_file="$services_dir/org.freedesktop.secrets.service"
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$state_dir" "$services_dir"
 
-bash "$script_dir/apt-install-ubuntu.sh" gnome-keyring
+# python3-gi runs secret-service-check.py.
+bash "$script_dir/apt-install-ubuntu.sh" gnome-keyring python3-gi
 
 now() { date -u +%Y-%m-%dT%H:%M:%S.%NZ; }
 on_exit() {
@@ -86,9 +87,6 @@ if [[ "$(bus_driver NameHasOwner s org.freedesktop.secrets)" != "b false" ]]; th
   not_our_daemon "$(secrets_owner)" "before the first start"
 fi
 
-secret_service() {
-  busctl --user "$1" org.freedesktop.secrets "${@:2}"
-}
 # Start a daemon through the bus, as a test's first call would, and require
 # that the activation file above started it and that its default collection
 # is unlocked. Sets daemon_pid.
@@ -101,28 +99,11 @@ start_daemon() {
   if [[ "$parent_args" != *"$daemon_script"* ]]; then
     not_our_daemon "$daemon_pid" "a child of $daemon_script"
   fi
-  for _ in $(seq 1 50); do
-    case "$(secret_service call /org/freedesktop/secrets org.freedesktop.Secret.Service \
-      ReadAlias s default 2>/dev/null || true)" in */collection/*) break ;; esac
-    sleep 0.2
-  done
-  local alias_path collection locked
-  alias_path=$(secret_service call /org/freedesktop/secrets org.freedesktop.Secret.Service \
-    ReadAlias s default)
-  collection=${alias_path#o \"}
-  collection=${collection%\"}
-  case "$collection" in
-    /org/freedesktop/secrets/collection/*) ;;
-    *)
-      echo "::error::The Secret Service has no default collection: $alias_path" >&2
-      exit 1
-      ;;
-  esac
-  locked=$(secret_service get-property "$collection" org.freedesktop.Secret.Collection Locked)
-  if [[ "$locked" != "b false" ]]; then
-    echo "::error::The default collection $collection is locked: $locked" >&2
-    exit 1
-  fi
+  # One connection, reading Collections before any call that needs the
+  # caller's record, as OMGCode's credential code does (ADR-0160). The helper
+  # reports its own error.
+  local collection
+  collection=$(python3 -I "$script_dir/secret-service-check.py")
   # The daemon could have left the bus during the calls above, and a call
   # then would have started another, so the owner is checked again.
   local owner_now
