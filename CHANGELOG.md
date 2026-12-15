@@ -34,6 +34,21 @@ Changes are recorded here before a release version is assigned.
   - Not verified: Windows, the desktop UI, and clippy beyond the commands
     listed in the pull request.
 
+- Version 0.101.4: A command that ran could be reported as failed
+  `output_too_large` when JSON escaping of control bytes (4 KiB of NUL is
+  24 KiB) pushed its result over the message limit; the command's outcome was
+  then lost. The result now cuts the longer stream on a character boundary and
+  sets its `*_truncated` flag until it fits. A cancelled turn also no longer
+  consumes an approved command record before starting the run: it ends as
+  `cancelled` and the record stays. A tool call identifier with a zero-width,
+  bidirectional or other format character is now refused when the reply is
+  parsed and when the session journal appends it, as the action journal already
+  did (replay keeps the earlier rule, so a journal that already holds such an
+  identifier still opens), so the
+  turn ends as `invalid_tool_call` and not as `audit_unavailable` after an
+  approval. The cancelled-approval unit test failed on the unfixed code
+  (`command_failed` instead of `cancelled`); the other new tests were not run
+  against the unfixed code. A real command with escaped output was not run.
 - Version 0.101.3: a credentialed `git` or `gh` run checks the
   configuration of every repository Git could use, not only the nearest
   `.git`
