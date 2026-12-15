@@ -24,10 +24,12 @@ Changes are recorded here before a release version is assigned.
     start instead of panicking; when no thread can start, the launch waits up
     to two seconds for the launcher, so one that exits is not left as a
     zombie, and leaves one still running alone rather than killing it (it may
-    be the browser). New tests check that a harmless program spawned through
+    be the browser), holding it so that a later launch or reaper thread reaps
+    it once it has exited. New tests check that a harmless program spawned through
     the same command builder leads its own group, that a launcher is reaped
     when the reaper thread cannot start (which failed without that wait), and
-    that one that keeps running neither holds the launch nor is killed. The
+    that one that keeps running neither holds the launch nor is killed, and
+    that a held launcher is reaped by a later sweep once it exits. The
     real
     `xdg-open` and a real Ctrl-C were not exercised.
 
