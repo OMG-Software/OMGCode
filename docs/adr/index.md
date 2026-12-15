@@ -175,3 +175,4 @@ meaningful alternative does not need an ADR.
 | [0158: Check every repository Git could use for a credentialed run](0158-check-every-repository-git-could-use-for-a-credentialed-run.md) | Accepted | 2026-12-15 |
 | [0159: Refuse desktop entries that put the file path into shell code](0159-refuse-desktop-entries-that-put-the-file-path-into-shell-code.md) | Accepted | 2026-12-15 |
 | [0160: Diff a changed file against HEAD, wrap viewer lines, and widen the side panel](0160-diff-a-changed-file-against-head-wrap-viewer-lines-and-widen-the-side-panel.md) | Accepted | 2026-12-15 |
+| [0161: Read the Secret Service before opening a session](0161-read-the-secret-service-before-opening-a-session.md) | Accepted | 2026-12-15 |

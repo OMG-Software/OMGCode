@@ -6,6 +6,59 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.102.1: a Linux credential operation no longer makes
+  gnome-keyring abort
+  ([ADR-0161](docs/adr/0161-read-the-secret-service-before-opening-a-session.md)).
+  The fault affected Linux only.
+  - Each operation opened a new bus connection whose first call to the
+    Secret Service was a DH `OpenSession`. gnome-keyring creates the
+    caller's record from a high-priority idle and expects it to run before
+    the call. GLib can run the call first. The daemon then failed
+    `gkd_secret_service_get_pkcs11_session: assertion 'client' failed` and
+    died with `SIGTRAP`. Parallel credential tests did this in four CI runs
+    on 2026-12-15. After that, the packaged daemon with a locked collection
+    took over, and 36 to 85 tests failed.
+  - Now each connection first reads the service's `Collections` property,
+    which needs no record, and opens the session after the reply.
+  - CI starts the daemon through a transient D-Bus activation file. After a
+    daemon ends, the next call starts an unlocked one, not the packaged
+    locked one. The start script kills its first daemon and requires an
+    unlocked replacement. Its own checks use one connection that reads
+    `Collections` first, as the credential code does. The diagnostics step
+    runs after every Linux job and warns, after a success, when a daemon
+    ended during the tests. It counts the exits and the daemons the bus
+    started, but not the start script's own kill.
+  - A new stop script runs when that setup fails and as the last step of
+    every Linux job. It puts back the activation file that was there before,
+    or removes the job's own, unless another process changed it since. It
+    reloads the bus in every case. It then stops each daemon the job started,
+    matched by PID and start time: `SIGTERM`, then `SIGKILL` after 5
+    seconds, then up to 2 more seconds to exit.
+  - These scripts ran on a private test bus with a scratch keyring:
+    - The stop script restored an earlier file and removed a new one.
+    - After a failed setup, it stopped the daemon.
+    - It left a file that another process had changed.
+    - A daemon that ignored `SIGTERM` received `SIGKILL` after 5 seconds.
+    - It left a process whose start time differed from the record.
+    - A second run changed nothing.
+    - A bus monitor showed that each check connection read `Collections`
+      before `ReadAlias`.
+    - The previous scripts failed the call-order, start-time, and diagnostics
+      checks.
+  - Sonar no longer counts `.github/scripts` as code to cover. Those scripts
+    run only in CI jobs, with no coverage tool, and the Python check helper
+    otherwise failed the 80% new-code coverage gate with 46 uncovered lines.
+    Sonar still analyses them for issues and hotspots.
+  - Tests:
+    - A new mock-service test requires the property read before
+      `OpenSession`. It failed on the unfixed code.
+    - Locally, with gnome-keyring 51.1 and the credential unit tests of both
+      crates run together in a loop, the unfixed code crashed the daemon in
+      rounds 1 and 10. The fixed code ran three runs of 40 rounds without a
+      crash.
+    - A daemon killed with `SIGTRAP` during those tests was replaced 2.5 ms
+      later; only the calls in flight failed.
+    - No CI run has yet shown a crash and its replacement.
 - Version 0.101.13: a closed review session runs no text-only turn, and the
   CLI's JSON output escapes C1 controls, DEL, and bidirectional or zero-width
   characters. A turn of a review whose control record was closed, but whose

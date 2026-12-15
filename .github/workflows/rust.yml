@@ -79,9 +79,17 @@ jobs:
         run: cargo test --workspace --all-targets --locked
       - name: Run documentation tests
         run: cargo test --workspace --doc --locked
+      # After a success it prints a line, or a warning if a daemon ended and
+      # the bus started a replacement during the tests.
       - name: Show Secret Service diagnostics
-        if: failure() && runner.os == 'Linux'
-        run: bash .github/scripts/secret-service-diagnostics.sh
+        if: always() && runner.os == 'Linux'
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: bash .github/scripts/secret-service-diagnostics.sh "$JOB_STATUS"
+      # Last, so the diagnostics above still see the daemon and the file.
+      - name: Stop the Secret Service and restore its activation file
+        if: always() && runner.os == 'Linux'
+        run: bash .github/scripts/stop-secret-service.sh
 
   # ADR-0069: rerun the file-access suites with the temporary directory, and so
   # every fixture's data root and workspace, on each accepted filesystem. The
@@ -199,6 +207,14 @@ jobs:
           cargo test -p omgcode-cli --locked
           --test replacement_apply --test checkpoint_lifecycle --test checkpoint_recovery
           --test file_workflow --test model_tools
+      # After a success it prints a line, or a warning if a daemon ended and
+      # the bus started a replacement during the tests.
       - name: Show Secret Service diagnostics
-        if: failure() && runner.os == 'Linux'
-        run: bash .github/scripts/secret-service-diagnostics.sh
+        if: always() && runner.os == 'Linux'
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: bash .github/scripts/secret-service-diagnostics.sh "$JOB_STATUS"
+      # Last, so the diagnostics above still see the daemon and the file.
+      - name: Stop the Secret Service and restore its activation file
+        if: always() && runner.os == 'Linux'
+        run: bash .github/scripts/stop-secret-service.sh

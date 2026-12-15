@@ -61,6 +61,9 @@ const COLLECTION_INTERFACE: &str = "org.freedesktop.Secret.Collection";
 const ITEM_INTERFACE: &str = "org.freedesktop.Secret.Item";
 const SESSION_INTERFACE: &str = "org.freedesktop.Secret.Session";
 const PROMPT_INTERFACE: &str = "org.freedesktop.Secret.Prompt";
+const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
+/// The service property read before a session is opened.
+const COLLECTIONS_PROPERTY: &str = "Collections";
 const LABEL_PROPERTY: &str = "org.freedesktop.Secret.Item.Label";
 const ATTRIBUTES_PROPERTY: &str = "org.freedesktop.Secret.Item.Attributes";
 /// The path the protocol returns for "no prompt" and "no object".
@@ -177,15 +180,48 @@ pub(super) fn label(id: &CredentialId) -> String {
 /// Connect to the session bus and open the crate's encrypted session on the
 /// same connection, so raw calls and crate calls reach the same service.
 fn connect<'a>() -> Result<(Connection, SecretService<'a>), CredentialError> {
-    let unavailable = |error: &dyn std::fmt::Display| {
-        CredentialError::Unavailable(format!(
-            "the Secret Service on the session bus did not answer: {error}"
-        ))
-    };
     let connection = Connection::session().map_err(|error| unavailable(&error))?;
-    let service = SecretService::connect_with_existing(EncryptionType::Dh, connection.clone())
-        .map_err(|error| unavailable(&error))?;
+    let service = open_service(&connection, Some(SERVICE))?;
     Ok((connection, service))
+}
+
+fn unavailable(error: &dyn std::fmt::Display) -> CredentialError {
+    CredentialError::Unavailable(format!(
+        "the Secret Service on the session bus did not answer: {error}"
+    ))
+}
+
+/// Open the crate's encrypted session after one completed call to the
+/// service, so that `OpenSession` is never the connection's first call.
+///
+/// gnome-keyring (46.1 and 51.1 were read) records a client for each sender
+/// from a high-priority idle that a message filter queues, and a DH
+/// `OpenSession` needs that record. GLib releases the main context's lock
+/// while it checks each source, so a method call can be dispatched before the
+/// idle that its own filter queued. The daemon then fails an assertion and
+/// aborts. After the reply to an earlier call, the idle queued for that call
+/// runs before any later method call is dispatched. The `Collections`
+/// property is read on the daemon's main thread through its own session,
+/// which needs no client record, and the value is discarded.
+///
+/// `destination` addresses only the property read, so a test can send it
+/// over a peer-to-peer connection; the crate always names the service. Any
+/// failure is [`CredentialError::Unavailable`].
+fn open_service<'a>(
+    connection: &Connection,
+    destination: Option<&str>,
+) -> Result<SecretService<'a>, CredentialError> {
+    connection
+        .call_method(
+            destination,
+            SERVICE_PATH,
+            Some(PROPERTIES_INTERFACE),
+            "Get",
+            &(SERVICE_INTERFACE, COLLECTIONS_PROPERTY),
+        )
+        .map_err(|error| unavailable(&error))?;
+    SecretService::connect_with_existing(EncryptionType::Dh, connection.clone())
+        .map_err(|error| unavailable(&error))
 }
 
 /// The default collection. A missing alias is unavailable, never created.

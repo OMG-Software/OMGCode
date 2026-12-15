@@ -119,24 +119,57 @@ that `apt-get update` would otherwise only warn about (`--error-on=any`), and
 so does a missing source file.
 
 The Linux credential tests need an unlocked Secret Service.
-`.github/scripts/start-secret-service.sh` installs gnome-keyring and runs
-`gnome-keyring-daemon --foreground --unlock --components=secrets` under a
-background subshell that writes the daemon's output and exit status to
-`$RUNNER_TEMP/secret-service/daemon.log`. It waits through the D-Bus driver,
-which never starts a service, until that daemon owns
-`org.freedesktop.secrets`, and fails if another process owns the name. It
-then requires the default collection's `Locked` property to be false, and
-checks the owner again after that last Secret Service call, because a call
-made after the daemon left the bus would have started a replacement. When a
-later step fails, `.github/scripts/secret-service-diagnostics.sh` prints that
-log, whether the daemon still runs, the current name owner, journal entries
-for gnome-keyring, the session bus, and systemd-oomd, the daemon's core dumps
-through `coredumpctl` (the runner's `core_pattern` is systemd-coredump), and
-kernel OOM and crash lines. In the second attempt of that run the daemon left the session bus
-partway through the core tests, D-Bus activated the packaged
-`gnome-keyring-daemon.service` with a locked login collection, and 28
-credential tests failed with `Locked`. Its cause is unknown. The scripts only
-record evidence; no test is retried or serialised.
+`.github/scripts/start-secret-service.sh` installs gnome-keyring and writes a
+transient D-Bus activation file for `org.freedesktop.secrets` to
+`$XDG_RUNTIME_DIR/dbus-1/services`, which takes precedence over the packaged
+file. Its `Exec` runs `.github/scripts/secret-service-daemon.sh`, which runs
+`gnome-keyring-daemon --foreground --unlock --components=secrets` with one
+empty password line and appends each start and exit to
+`$RUNNER_TEMP/secret-service/daemon.log`. The start script fails if any
+process owns the name before the first start. It starts the service through
+the bus driver, requires that the owner is a child of that script and that
+the default collection's `Locked` property is false, and checks the owner
+again after its last Secret Service call. It makes those Secret Service calls
+through `.github/scripts/secret-service-check.py` (with `python3-gi`) on one
+connection, reading the service's `Collections` property first, as the
+credential code does; `busctl` would open a new connection for each call. It then kills that daemon with
+`SIGKILL` and requires the same of the replacement the bus starts. During the
+tests, a call made after a daemon ends starts an unlocked replacement rather
+than the packaged daemon, whose login collection is locked; calls in flight
+still fail
+([ADR-0161](adr/0161-read-the-secret-service-before-opening-a-session.md)).
+The start script keeps any activation file that was there before.
+`.github/scripts/stop-secret-service.sh` runs when that setup fails and as the
+last step of every Linux job. It puts the earlier file back, or removes the
+job's file, but leaves a file that another process changed or removed since,
+with a warning. In every case it then reloads the bus, so the bus forgets the
+job's entry. It stops each daemon the job's file started, identified by its
+recorded PID and start time so that a reused PID is never signalled:
+`SIGTERM`, then `SIGKILL` after 5 seconds, then up to 2 more seconds for it to
+exit.
+`.github/scripts/secret-service-diagnostics.sh` runs after every Linux job.
+After a success it prints one line, or a warning and the evidence below when a
+daemon ended after the start script reported it ready. The warning counts
+those exits, apart from a late exit record of the daemon that the start
+script killed, and the daemons the bus started after that point. It does not
+claim that each exit was followed by an unlocked replacement. After a failure it
+prints that log, whether the ready daemon still runs, the activation file, the
+current name owner, journal entries for gnome-keyring, the session bus, and
+systemd-oomd, the daemon's core dumps through `coredumpctl` (the runner's
+`core_pattern` is systemd-coredump), and kernel OOM and crash lines.
+
+That evidence identified a crash in four pull request runs on 2026-12-15
+(jobs 152194764036, 152194770594, 152214629149, and 152237665554). The
+gnome-keyring 46.1 daemon logged
+`gkd_secret_service_get_pkcs11_session: assertion 'client' failed` and died
+with `SIGTRAP` 0.4 to 7 seconds into the core or platform unit tests. D-Bus
+then activated the packaged daemon, and 36 to 85 credential tests failed with
+`NoReply` or `Locked`. The cause was a race in gnome-keyring that a connection
+whose first call is `OpenSession` can lose; OMGCode now reads a property
+first (ADR-0161). In the second attempt of run 46051772270, before the
+daemon's output was kept, the daemon left the bus partway through the core
+tests and 28 credential tests failed with `Locked`; that cause was not
+recorded. No test is retried or serialised.
 
 ## Testing build workflow
 
@@ -421,7 +454,10 @@ with no exclusion. On 2026-11-17 it measured 85.7% of lines and 76.0% of
 branches, which is about 82% by Sonar's combined measure against a required
 80%. That margin is thin: new frontend code needs tests, or the gate fails.
 Rust is not measured for coverage at all. Do not read a passing gate as
-evidence of Rust test coverage.
+evidence of Rust test coverage. Nor are the CI scripts in `.github/scripts`:
+`sonar.coverage.exclusions` leaves them out of the code to cover, because
+they run only in the workflow jobs that use them, with no coverage tool. Sonar
+still analyses them for issues and hotspots.
 
 Both workflows install the frontend's dependencies with
 `npm ci --ignore-scripts`. The flag repeats what `ui/.npmrc` sets, so no

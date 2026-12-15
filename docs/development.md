@@ -418,6 +418,10 @@ backend and its state. A control journal written by 0.27.0 cannot be read by
   empty placeholder with an `omgcode_state=pending` attribute; the secret is
   then sent through the encrypted session and the marker removed. A
   placeholder left by an interrupted store loads as `credential_corrupt`.
+  Each operation reads the service's `Collections` property before it opens
+  the encrypted session, because gnome-keyring can abort on an
+  `OpenSession` that is a connection's first call
+  ([ADR-0161](adr/0161-read-the-secret-service-before-opening-a-session.md)).
   No bus, service, or default collection is `credential_unavailable`. Nothing
   falls back to a plaintext file.
 
@@ -1327,8 +1331,9 @@ and fail without one. With gnome-keyring, one empty password line creates and
 unlocks a login collection:
 `printf '\n' | gnome-keyring-daemon --unlock --components=secrets`. Use a
 scratch `XDG_DATA_HOME` to keep test keyrings apart from your own. CI starts
-the daemon with `.github/scripts/start-secret-service.sh`, which keeps its
-output for diagnosis
+the daemon through a transient D-Bus activation file written by
+`.github/scripts/start-secret-service.sh`, so the bus starts an unlocked
+replacement if it ends, and keeps its output for diagnosis
 ([repository checks](repository-checks.md#rust-and-frontend-workflows)).
 Tests use private data and loopback fixtures. They do not call a live model. Live compatibility checks
 are explicit, bounded checks of a particular server/model/auth profile.
