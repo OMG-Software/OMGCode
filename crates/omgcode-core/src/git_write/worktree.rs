@@ -97,15 +97,19 @@ pub struct WorktreeRemoved {
 /// log off when there is none, so a write never takes an identity from the
 /// repository's own configuration (which the isolated open drops).
 fn identity_overrides(identity: Option<&GitIdentity>) -> Vec<String> {
+    // One checkout worker: the worker's tree limits count threads as
+    // processes, and the linked worktree is opened with these options.
+    let mut overrides = vec![String::from("checkout.workers=1")];
     match identity {
-        Some(identity) => vec![
+        Some(identity) => overrides.extend([
             format!("user.name={}", identity.name()),
             format!("user.email={}", identity.email()),
             format!("committer.name={}", identity.name()),
             format!("committer.email={}", identity.email()),
-        ],
-        None => vec![String::from("core.logAllRefUpdates=false")],
+        ]),
+        None => overrides.push(String::from("core.logAllRefUpdates=false")),
     }
+    overrides
 }
 
 /// The reference a new worktree starts from and its commit.

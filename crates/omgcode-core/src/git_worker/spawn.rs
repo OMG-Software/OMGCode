@@ -41,6 +41,9 @@ const CPU_TIME: Duration = Duration::from_secs(20);
 const WORKTREE_DEADLINE: Duration = Duration::from_secs(600);
 /// Tree memory limit of a worktree run.
 const WORKTREE_MEMORY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Process and thread limit of a worktree run. The checkout is asked for one
+/// worker; the rest is headroom for `gix`'s own threads.
+const WORKTREE_PROCESSES: u32 = 64;
 /// CPU-time limit of a worktree run.
 const WORKTREE_CPU_TIME: Duration = Duration::from_secs(540);
 
@@ -50,6 +53,7 @@ pub(super) struct Budget {
     deadline: Duration,
     memory: u64,
     cpu: Duration,
+    processes: u32,
 }
 
 impl Budget {
@@ -58,12 +62,14 @@ impl Budget {
         deadline: WALL_DEADLINE,
         memory: MEMORY_BYTES,
         cpu: CPU_TIME,
+        processes: PROCESSES,
     };
     /// Adding or removing a session worktree: 10 minutes, 2 GiB.
     pub(super) const WORKTREE: Self = Self {
         deadline: WORKTREE_DEADLINE,
         memory: WORKTREE_MEMORY_BYTES,
         cpu: WORKTREE_CPU_TIME,
+        processes: WORKTREE_PROCESSES,
     };
 }
 /// Standard error kept for the supervisor's record. It is never returned.
@@ -156,7 +162,7 @@ fn plan(
         // bounded by its input (64 paths, 128 MiB of file content).
         tree: Some(TreeLimits {
             max_memory_bytes: setup.budget.memory,
-            max_processes: PROCESSES,
+            max_processes: setup.budget.processes,
             max_cpu_time: setup.budget.cpu,
             max_disk_bytes: None,
         }),

@@ -41,11 +41,14 @@ fn repository(directory: &Path, entries: &[(&str, EntryKind, &[u8])]) -> gix::Re
 
 /// The broker's anchored handle on `directory`, as a registered workspace
 /// would have it.
-fn anchored(directory: &Path) -> Workspace {
+fn anchored(directory: &Path) -> crate::git_status::ObjectsHandle {
     let folder = crate::workspace::open_directory(directory).expect("open");
     let identity = omgcode_platform::directory_identity(&folder).expect("identity");
     let empty = RelativePath::new(Path::new("")).expect("empty");
-    Workspace::open(directory, identity, &empty, identity).expect("workspace")
+    crate::git_status::ObjectsHandle {
+        handle: Workspace::open(directory, identity, &empty, identity).expect("workspace"),
+        objects: ".git/objects",
+    }
 }
 
 /// The loose object path of the blob at `path` in `HEAD`.
