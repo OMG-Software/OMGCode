@@ -36,6 +36,36 @@ const MEMORY_BYTES: u64 = 512 * 1024 * 1024;
 const PROCESSES: u32 = 16;
 /// Tree CPU-time limit.
 const CPU_TIME: Duration = Duration::from_secs(20);
+/// Wall-clock deadline of a run that adds or removes a session worktree,
+/// which checks out or deletes a whole tree (ADR-0163).
+const WORKTREE_DEADLINE: Duration = Duration::from_secs(600);
+/// Tree memory limit of a worktree run.
+const WORKTREE_MEMORY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// CPU-time limit of a worktree run.
+const WORKTREE_CPU_TIME: Duration = Duration::from_secs(540);
+
+/// The time and memory one run may use.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Budget {
+    deadline: Duration,
+    memory: u64,
+    cpu: Duration,
+}
+
+impl Budget {
+    /// A model tool's read or write: 30 seconds, 512 MiB.
+    pub(super) const TOOL: Self = Self {
+        deadline: WALL_DEADLINE,
+        memory: MEMORY_BYTES,
+        cpu: CPU_TIME,
+    };
+    /// Adding or removing a session worktree: 10 minutes, 2 GiB.
+    pub(super) const WORKTREE: Self = Self {
+        deadline: WORKTREE_DEADLINE,
+        memory: WORKTREE_MEMORY_BYTES,
+        cpu: WORKTREE_CPU_TIME,
+    };
+}
 /// Standard error kept for the supervisor's record. It is never returned.
 const STDERR_BYTES: usize = 4096;
 /// Time to observe an empty tree after it was told to stop.
@@ -53,6 +83,11 @@ pub(super) struct Setup<'a> {
     /// The folders a write run may change: the repository's Git folder and
     /// common folder, both inside the workspace. A read run has none.
     pub(super) writable: &'a [std::path::PathBuf],
+    /// Folders a run reads beyond the workspace: a worktree workspace's
+    /// recorded common folder on a read run (ADR-0163).
+    pub(super) readable: &'a [std::path::PathBuf],
+    /// The run's time and memory.
+    pub(super) budget: Budget,
     /// The workspace and each writable folder with the identity that was
     /// checked, on Linux. Windows lists none (ADR-0135).
     pub(super) checked: &'a [CheckedFolder],
@@ -78,7 +113,14 @@ pub(super) fn run(
     let (body, cap, spec, confinement, limits) =
         plan(setup, request, cancel).map_err(GitWorkerError::not_started)?;
     let child = spawn_confined_streaming(&spec, &confinement, &limits).map_err(start_error)?;
-    supervise(child, body, cap, request.max_bytes, cancel)
+    supervise(
+        child,
+        body,
+        cap,
+        request.max_bytes,
+        setup.budget.deadline,
+        cancel,
+    )
 }
 
 /// The request body, reply cap, process, confinement, and limits for one run,
@@ -105,7 +147,7 @@ fn plan(
     };
     let confinement = confinement(setup)?;
     let limits = ProcessLimits {
-        deadline: WALL_DEADLINE,
+        deadline: setup.budget.deadline,
         max_stdout_bytes: cap,
         max_stderr_bytes: STDERR_BYTES,
         cleanup_timeout: CLEANUP,
@@ -113,9 +155,9 @@ fn plan(
         // disk monitor measures writable roots. A write run's growth is
         // bounded by its input (64 paths, 128 MiB of file content).
         tree: Some(TreeLimits {
-            max_memory_bytes: MEMORY_BYTES,
+            max_memory_bytes: setup.budget.memory,
             max_processes: PROCESSES,
-            max_cpu_time: CPU_TIME,
+            max_cpu_time: setup.budget.cpu,
             max_disk_bytes: None,
         }),
     };
@@ -129,6 +171,7 @@ fn supervise(
     body: Vec<u8>,
     cap: usize,
     max_bytes: usize,
+    deadline: Duration,
     cancel: &AtomicBool,
 ) -> Result<WireReply, GitWorkerError> {
     let (Some(mut stdin), Some(stdout)) = (child.take_stdin(), child.take_stdout()) else {
@@ -185,7 +228,7 @@ fn supervise(
                     stop = Some(GitWorkerError::Cancelled);
                     break;
                 }
-                if started.elapsed() > WALL_DEADLINE.saturating_add(HOST_SLACK) {
+                if started.elapsed() > deadline.saturating_add(HOST_SLACK) {
                     stop = Some(GitWorkerError::TimedOut);
                     break;
                 }
@@ -295,6 +338,11 @@ fn confinement(setup: &Setup<'_>) -> Result<Confinement, GitWorkerError> {
         .ok_or(GitWorkerError::NoProgram)?
         .to_path_buf();
     let mut read_only = vec![setup.workspace.to_path_buf(), program_folder];
+    for path in setup.readable {
+        if !read_only.contains(path) {
+            read_only.push(path.clone());
+        }
+    }
     for path in system_folders() {
         if !read_only.contains(&path) {
             read_only.push(path);
@@ -404,6 +452,8 @@ mod tests {
             program,
             workspace,
             writable,
+            readable: &[],
+            budget: Budget::TOOL,
             checked: &[],
             #[cfg(windows)]
             container: crate::control::container_name(
@@ -465,6 +515,8 @@ mod tests {
             program: &shell,
             workspace: &workspace,
             writable: &folders,
+            readable: &[],
+            budget: Budget::TOOL,
             checked: &checked,
         };
         let confinement = confinement(&write).expect("confinement");

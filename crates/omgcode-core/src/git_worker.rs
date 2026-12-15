@@ -58,10 +58,11 @@ use thiserror::Error;
 
 use crate::control::{ContainerGrant, ContainerGrantAccess, ControlError, ControlStore, FileScope};
 use crate::git_head::open_scope;
-use crate::git_read::layout::writable_folders;
+use crate::git_read::layout::{Bounds, writable_folders, writable_folders_in};
 use crate::git_read::{GitReadError, GitReadOutput, GitReadRequest};
 use crate::git_write::{
     Applied, Expectations, GitIdentity, GitWriteError, GitWriteRequest, Prepared, Review,
+    WorktreeAdded, WorktreeRemoved,
 };
 use crate::policy::WorkspaceId;
 use crate::turn::MAX_READ_BYTES;
@@ -150,8 +151,12 @@ impl GitWorkerError {
 pub struct GitWorkerScope {
     file: FileScope,
     program: PathBuf,
+    /// The workspace whose container the worker runs in: the parent of a
+    /// worktree workspace, which shares its container (ADR-0163).
     #[cfg_attr(not(windows), allow(dead_code))]
-    workspace_id: WorkspaceId,
+    container_owner: WorkspaceId,
+    /// A worktree workspace's recorded common folder, the parent's `.git`.
+    common: Option<DirectoryRecord>,
 }
 
 impl GitWorkerScope {
@@ -182,8 +187,17 @@ impl GitWorkerScope {
         Ok(Self {
             file,
             program,
-            workspace_id: workspace,
+            container_owner: control.settings_owner(workspace),
+            common: control
+                .worktree(workspace)
+                .map(|record| record.common_git().clone()),
         })
+    }
+
+    /// Whether this is the scope of a worktree workspace.
+    #[must_use]
+    pub fn is_worktree(&self) -> bool {
+        self.common.is_some()
     }
 }
 
@@ -479,6 +493,85 @@ pub fn apply_in_worker(
     }
 }
 
+/// Add a session worktree in a confined worker (ADR-0163): create `branch`
+/// at the repository's main branch and check it out into `destination`, the
+/// empty folder core created in the worktree root. `scope` is the parent
+/// workspace's; the run may change its Git folders and `destination` only.
+///
+/// Call this with no lock held. It blocks for at most ten minutes, and stops
+/// and observes the tree empty when `cancel` is set. After any failure other
+/// than a refusal the branch or the worktree may exist, so the caller removes
+/// what is left before it reports the failure.
+///
+/// # Errors
+///
+/// [`GitWorkerError::Write`] when the engine refused, and every other
+/// [`GitWorkerError`] as for a read.
+pub(crate) fn add_worktree_in_worker(
+    scope: &GitWorkerScope,
+    branch: &str,
+    destination: &DirectoryRecord,
+    identity: Option<&GitIdentity>,
+    cancel: &AtomicBool,
+) -> Result<WorktreeAdded, GitWorkerError> {
+    crate::git_write::validate_branch_name(branch).map_err(GitWorkerError::Write)?;
+    let action = Action::WorktreeAdd {
+        branch,
+        destination,
+        identity,
+    };
+    match dispatch(scope, &action, cancel)? {
+        WireReply::WorktreeAdded(added) if added.branch == format!("refs/heads/{branch}") => {
+            Ok(added)
+        }
+        WireReply::WriteError(error) => Err(GitWorkerError::Write(error)),
+        WireReply::Error(error) => Err(GitWorkerError::Read {
+            kind: error.kind,
+            message: error.message,
+        }),
+        _ => Err(GitWorkerError::Failed(
+            "the worker's reply does not answer the request",
+        )),
+    }
+}
+
+/// Remove a session worktree in a confined worker (ADR-0163). A worktree
+/// with changes or untracked files, or one that is locked, is refused.
+/// `delete_branch` is deleted only when it is merged into the parent's
+/// `HEAD`. The worker cannot remove the worktree folder itself on Linux: the
+/// caller removes it once [`WorktreeRemoved::files_removed`] says it is empty.
+///
+/// # Errors
+///
+/// As [`add_worktree_in_worker`].
+pub(crate) fn remove_worktree_in_worker(
+    scope: &GitWorkerScope,
+    worktree: &DirectoryRecord,
+    delete_branch: Option<&str>,
+    identity: Option<&GitIdentity>,
+    cancel: &AtomicBool,
+) -> Result<WorktreeRemoved, GitWorkerError> {
+    if let Some(branch) = delete_branch {
+        crate::git_write::validate_branch_name(branch).map_err(GitWorkerError::Write)?;
+    }
+    let action = Action::WorktreeRemove {
+        worktree,
+        delete_branch,
+        identity,
+    };
+    match dispatch(scope, &action, cancel)? {
+        WireReply::WorktreeRemoved(removed) => Ok(removed),
+        WireReply::WriteError(error) => Err(GitWorkerError::Write(error)),
+        WireReply::Error(error) => Err(GitWorkerError::Read {
+            kind: error.kind,
+            message: error.message,
+        }),
+        _ => Err(GitWorkerError::Failed(
+            "the worker's reply does not answer the request",
+        )),
+    }
+}
+
 /// What one worker run is asked to do.
 enum Action<'a> {
     Read {
@@ -489,6 +582,16 @@ enum Action<'a> {
     Apply {
         request: &'a GitWriteRequest,
         expectations: &'a Expectations,
+        identity: Option<&'a GitIdentity>,
+    },
+    WorktreeAdd {
+        branch: &'a str,
+        destination: &'a DirectoryRecord,
+        identity: Option<&'a GitIdentity>,
+    },
+    WorktreeRemove {
+        worktree: &'a DirectoryRecord,
+        delete_branch: Option<&'a str>,
         identity: Option<&'a GitIdentity>,
     },
 }
@@ -507,68 +610,188 @@ fn dispatch(
     action: &Action<'_>,
     cancel: &AtomicBool,
 ) -> Result<WireReply, GitWorkerError> {
-    let (workspace, wire, writable, checked) =
-        stage_run(scope, action).map_err(GitWorkerError::not_started)?;
+    let staged = stage_run(scope, action).map_err(GitWorkerError::not_started)?;
+    let budget = match action {
+        Action::WorktreeAdd { .. } | Action::WorktreeRemove { .. } => spawn::Budget::WORKTREE,
+        Action::Read { .. } | Action::Prepare(_) | Action::Apply { .. } => spawn::Budget::TOOL,
+    };
     let setup = spawn::Setup {
         program: &scope.program,
-        workspace: &workspace,
-        writable: &writable,
-        checked: &checked,
+        workspace: &staged.workspace,
+        writable: &staged.writable,
+        readable: &staged.readable,
+        budget,
+        checked: &staged.checked,
         #[cfg(windows)]
-        container: crate::control::container_name(scope.workspace_id).map_err(|_| {
+        container: crate::control::container_name(scope.container_owner).map_err(|_| {
             GitWorkerError::Failed("the workspace container name is invalid").not_started()
         })?,
     };
-    spawn::run(&setup, &wire, cancel)
+    spawn::run(&setup, &staged.wire, cancel)
 }
 
-/// The workspace folder, the request, the writable folders, and the folders
-/// the sandbox binds to what was checked, for one run, all read before any
-/// worker starts.
-fn stage_run(
-    scope: &GitWorkerScope,
-    action: &Action<'_>,
-) -> Result<(PathBuf, WireRequest, Vec<PathBuf>, Vec<CheckedFolder>), GitWorkerError> {
+/// Everything one run needs, read before any worker starts.
+struct StagedRun {
+    workspace: PathBuf,
+    wire: WireRequest,
+    writable: Vec<PathBuf>,
+    readable: Vec<PathBuf>,
+    checked: Vec<CheckedFolder>,
+}
+
+/// The workspace folder, the request, the writable and extra readable
+/// folders, and the folders the sandbox binds to what was checked, for one
+/// run, all read before any worker starts.
+///
+/// A worktree workspace's run reads its recorded common folder, the parent's
+/// `.git`, and a write run may change that folder, which holds the
+/// worktree's own Git folder. Adding or removing a session worktree runs on
+/// the parent repository with the worktree folder writable (ADR-0163).
+fn stage_run(scope: &GitWorkerScope, action: &Action<'_>) -> Result<StagedRun, GitWorkerError> {
     // The program must still be the file captured.
     if checked_program(&scope.program).ok().as_deref() != Some(scope.program.as_path()) {
         return Err(GitWorkerError::NoProgram);
     }
     let opened = open_scope(&scope.file).map_err(GitWorkerError::Failed)?;
     let workspace = native_form(opened.workspace_path.clone())?;
-    let (wire, writable) = match action {
+    let common = scope.common.as_ref().map(current_path).transpose()?;
+    let mut extra: Vec<(PathBuf, &DirectoryRecord)> = Vec::new();
+    let (wire, writable, readable) = match action {
         Action::Read { request, max_bytes } => (
-            WireRequest::new(&workspace, &workspace, request, *max_bytes)?,
+            WireRequest::new(&workspace, &workspace, request, *max_bytes)?
+                .with_common(common.as_deref())?,
             Vec::new(),
+            common.iter().cloned().collect(),
         ),
         Action::Prepare(request) => (
-            WireRequest::prepare(&workspace, &workspace, request)?,
-            write_folders(&workspace)?,
+            WireRequest::prepare(&workspace, &workspace, request)?
+                .with_common(common.as_deref())?,
+            write_folders(&workspace, common.as_deref())?,
+            Vec::new(),
         ),
         Action::Apply {
             request,
             expectations,
             identity,
         } => (
-            WireRequest::apply(&workspace, &workspace, request, expectations, *identity)?,
-            write_folders(&workspace)?,
+            WireRequest::apply(&workspace, &workspace, request, expectations, *identity)?
+                .with_common(common.as_deref())?,
+            write_folders(&workspace, common.as_deref())?,
+            Vec::new(),
         ),
+        Action::WorktreeAdd {
+            branch,
+            destination,
+            identity,
+        } => {
+            if common.is_some() {
+                return Err(GitWorkerError::Write(GitWriteError::Refused));
+            }
+            let path = current_path(destination)?;
+            let mut writable = write_folders(&workspace, None)?;
+            writable.push(path.clone());
+            let wire = WireRequest::worktree_add(&workspace, branch, &path, *identity)?;
+            extra.push((path, *destination));
+            (wire, writable, Vec::new())
+        }
+        Action::WorktreeRemove {
+            worktree,
+            delete_branch,
+            identity,
+        } => {
+            if common.is_some() {
+                return Err(GitWorkerError::Write(GitWriteError::Refused));
+            }
+            let path = current_path(worktree)?;
+            let mut writable = write_folders(&workspace, None)?;
+            writable.push(path.clone());
+            let wire = WireRequest::worktree_remove(&workspace, &path, *delete_branch, *identity)?;
+            extra.push((path, *worktree));
+            (wire, writable, Vec::new())
+        }
     };
-    let checked = checked_folders(scope, &opened, &workspace, &writable)?;
-    Ok((workspace, wire, writable, checked))
+    let mut checked = checked_folders(scope, &opened, &workspace, &writable)?;
+    add_checked(&mut checked, scope.common.as_ref(), common.as_deref())?;
+    for (path, record) in &extra {
+        add_checked(&mut checked, Some(record), Some(path))?;
+    }
+    Ok(StagedRun {
+        workspace,
+        wire,
+        writable,
+        readable,
+        checked,
+    })
+}
+
+/// The live path of a recorded folder, refused when the folder at its path
+/// is no longer the recorded one.
+fn current_path(record: &DirectoryRecord) -> Result<PathBuf, GitWorkerError> {
+    match record.is_current() {
+        Ok(true) => {}
+        _ => return Err(GitWorkerError::Write(GitWriteError::Refused)),
+    }
+    let path = record
+        .live_path()
+        .map_err(|_| GitWorkerError::Write(GitWriteError::Unreadable))?;
+    native_form(path)
+}
+
+/// Bind a folder outside the workspace to its recorded identity, on Linux,
+/// so the sandbox grants it only while it is still that folder (ADR-0135).
+/// Windows lists none.
+#[cfg_attr(not(target_os = "linux"), allow(clippy::unnecessary_wraps))]
+fn add_checked(
+    checked: &mut Vec<CheckedFolder>,
+    record: Option<&DirectoryRecord>,
+    path: Option<&Path>,
+) -> Result<(), GitWorkerError> {
+    #[cfg(target_os = "linux")]
+    if let (Some(record), Some(path)) = (record, path) {
+        checked.push(
+            record
+                .checked_folder(path.to_path_buf())
+                .map_err(|_| GitWorkerError::Write(GitWriteError::Unreadable))?,
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (checked, record, path);
+    Ok(())
 }
 
 /// The Git folder and common folder of the repository at `workspace`, in the
-/// ordinary form of the platform. Both must lie inside the workspace.
-fn write_folders(workspace: &Path) -> Result<Vec<PathBuf>, GitWorkerError> {
-    let folders = writable_folders(workspace, workspace).map_err(|error| match error {
+/// ordinary form of the platform. Both must lie inside the workspace, except
+/// that a worktree workspace's folders lie in its recorded common folder,
+/// which is then the one writable folder: the worktree's own Git folder is
+/// inside it.
+fn write_folders(workspace: &Path, common: Option<&Path>) -> Result<Vec<PathBuf>, GitWorkerError> {
+    let found = match common {
+        None => writable_folders(workspace, workspace),
+        Some(common) => writable_folders_in(
+            workspace,
+            Bounds {
+                folder: workspace,
+                common: Some(common),
+            },
+        ),
+    };
+    if let Some(common) = common {
+        found.map_err(write_layout_error)?;
+        return Ok(vec![common.to_path_buf()]);
+    }
+    let folders = found.map_err(write_layout_error)?;
+    folders.into_iter().map(native_form).collect()
+}
+
+fn write_layout_error(error: GitReadError) -> GitWorkerError {
+    match error {
         GitReadError::NotRepository => GitWorkerError::Write(GitWriteError::NotRepository),
         GitReadError::Refused(_) => GitWorkerError::Write(GitWriteError::Refused),
         GitReadError::InvalidArgument(_)
         | GitReadError::UnknownRevision
         | GitReadError::Interrupted
         | GitReadError::Unreadable(_) => GitWorkerError::Write(GitWriteError::Unreadable),
-    })?;
-    folders.into_iter().map(native_form).collect()
+    }
 }
 
 /// The workspace, with its recorded identity, and each writable folder, with
@@ -592,6 +815,11 @@ fn checked_folders(
             .map_err(|_| GitWorkerError::Write(GitWriteError::Unreadable))?,
     ];
     for folder in writable {
+        // A folder outside the workspace is a recorded folder, bound by
+        // `add_checked` to its own record.
+        if scope.common.is_some() || !folder.starts_with(workspace) {
+            continue;
+        }
         // The layout checks put each folder inside the workspace, so a path
         // that is not beneath it, or not a valid broker path, is refused as
         // the layout would be.
@@ -800,7 +1028,7 @@ fn missing_grant(
     // grant on a folder since replaced at the same path covers nothing.
     let covered = control.container_grants().iter().any(|status| {
         status.state() == ContainerGrantState::Active
-            && status.grant().workspace_id() == workspace
+            && status.grant().workspace_id() == control.settings_owner(workspace)
             && status
                 .grant()
                 .directory()

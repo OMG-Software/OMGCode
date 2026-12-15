@@ -68,7 +68,7 @@ fn write_requests_survive_encoding_and_reading() {
     let prepare = WireRequest::prepare(&folder, &folder, &stage(&["a.txt"])).expect("prepare");
     let bytes = prepare.encode().expect("encode");
     let text = String::from_utf8(bytes.clone()).expect("utf-8");
-    assert!(text.contains("\"version\":2"), "{text}");
+    assert!(text.contains("\"version\":3"), "{text}");
     assert!(text.contains("\"prepare\""), "{text}");
     assert_eq!(WireRequest::read(bytes.as_slice()).expect("read"), prepare);
     prepare.check().expect("valid");
@@ -534,5 +534,68 @@ fn a_commit_expectation_keeps_a_branch_name_byte_exact_and_the_review_is_cleaned
         assert!(
             WireReply::decode(&encode(&WireReply::Prepared(prepared)), WRITE_REPLY_BYTES).is_err()
         );
+    }
+}
+
+#[test]
+fn worktree_requests_name_absolute_folders_and_no_common_folder() {
+    let temp = tempfile::tempdir().expect("temp");
+    let folder = canonical(temp.path());
+    let destination = folder.join("topic");
+    let add = WireRequest::worktree_add(&folder, "omgcode/topic", &destination, None).expect("add");
+    add.check().expect("valid");
+    let bytes = add.encode().expect("encode");
+    assert_eq!(WireRequest::read(bytes.as_slice()).expect("read"), add);
+    assert_eq!(add.read_request(), None);
+    // A worktree action runs on the parent repository and names no common
+    // folder.
+    let with_common = add.clone().with_common(Some(&folder)).expect("common");
+    assert!(with_common.check().is_err());
+    let relative =
+        WireRequest::worktree_add(&folder, "omgcode/topic", Path::new("topic"), None).expect("add");
+    assert!(relative.check().is_err());
+
+    let remove = WireRequest::worktree_remove(&folder, &destination, Some("omgcode/topic"), None)
+        .expect("remove");
+    remove.check().expect("valid");
+    let text = String::from_utf8(remove.encode().expect("encode")).expect("utf-8");
+    assert!(text.contains("\"worktree_remove\""), "{text}");
+
+    // A read of a worktree workspace names its common folder, which must be
+    // absolute.
+    let read = WireRequest::prepare(&folder, &folder, &stage(&["a.txt"]))
+        .expect("prepare")
+        .with_common(Some(Path::new("relative/.git")))
+        .expect("common");
+    assert!(read.check().is_err());
+}
+
+#[test]
+fn a_worktree_reply_must_name_references_and_a_commit() {
+    let id = "a".repeat(40);
+    let good = WireReply::WorktreeAdded(crate::git_write::WorktreeAdded {
+        branch: "refs/heads/omgcode/topic".to_owned(),
+        base: "refs/remotes/origin/main".to_owned(),
+        commit: id.clone(),
+    });
+    assert_eq!(
+        WireReply::decode(&encode(&good), WRITE_REPLY_BYTES).expect("decode"),
+        good
+    );
+    for (branch, base, commit) in [
+        ("omgcode/topic", "refs/heads/main", id.as_str()),
+        (
+            "refs/heads/omgcode/topic",
+            "refs/heads/m\u{1b}ain",
+            id.as_str(),
+        ),
+        ("refs/heads/omgcode/topic", "refs/heads/main", "xyz"),
+    ] {
+        let bad = WireReply::WorktreeAdded(crate::git_write::WorktreeAdded {
+            branch: branch.to_owned(),
+            base: base.to_owned(),
+            commit: commit.to_owned(),
+        });
+        assert!(WireReply::decode(&encode(&bad), WRITE_REPLY_BYTES).is_err());
     }
 }

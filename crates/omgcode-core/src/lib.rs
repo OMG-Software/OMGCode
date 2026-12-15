@@ -26,6 +26,7 @@ pub mod run;
 pub mod run_journal;
 pub mod session;
 pub mod session_index;
+pub mod session_worktree;
 pub mod skills;
 pub mod source_control;
 mod storage;

@@ -1210,9 +1210,25 @@ fn prepare(
     };
     // Folders granted to the workspace with `execute` join the sandbox after
     // every other entry, so the profile roots keep their positions (ADR-0118).
-    let granted = granted_folder_roots(control, request.workspace_id)?;
+    let mut granted = granted_folder_roots(control, request.workspace_id)?;
     confinement.read_only.extend(granted.read_only);
     confinement.read_write.extend(granted.read_write);
+    // A worktree workspace's Git folder lies in the parent's `.git`, its
+    // recorded common folder, which joins a Linux sandbox read-write so Git
+    // in the worktree can commit. On Windows the parent's container, which
+    // the worktree shares, already holds it (ADR-0163).
+    #[cfg(target_os = "linux")]
+    if let Some(record) = control.worktree(request.workspace_id) {
+        let common = record.common_git();
+        if !common.is_current()? {
+            return Err(RunError::Refused(
+                "the parent repository's .git folder was moved, replaced, or removed",
+            ));
+        }
+        let path = native_form(common.live_path()?)?;
+        confinement.read_write.push(path.clone());
+        granted.checked.push(common.checked_folder(path)?);
+    }
     // Bind each folder that was checked against its record to that record's
     // identity, so a folder moved into its place since is refused (ADR-0135).
     confinement.checked = bound_folders(

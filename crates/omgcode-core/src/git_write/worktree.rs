@@ -244,17 +244,7 @@ pub fn remove_worktree(
     let opened = open_parent(repository, identity)?;
     let repo = opened.repository();
     let wanted = crate::git_read::layout::resolved(&request.worktree)?;
-    let mut found = None;
-    for proxy in repo.worktrees().map_err(unreadable)? {
-        let Ok(base) = proxy.base() else {
-            continue;
-        };
-        if crate::git_read::layout::resolved(&base).ok().as_ref() == Some(&wanted) {
-            found = Some(proxy);
-            break;
-        }
-    }
-    let proxy = found.ok_or(GitWriteError::WorktreeMissing)?;
+    let proxy = find_worktree(repo, &wanted)?.ok_or(GitWriteError::WorktreeMissing)?;
     if proxy.is_locked() {
         return Err(GitWriteError::WorktreeLocked);
     }
@@ -266,15 +256,22 @@ pub fn remove_worktree(
             ..gix::worktree::remove::Options::default()
         })
         .remove(gix::worktree::remove::Force::Never, gix::progress::Discard);
-    if let Err(error) = removal {
-        return Err(removal_refusal(&error).unwrap_or(GitWriteError::Unreadable));
-    }
-    // The folder itself cannot be removed inside the sandbox on Linux, so
-    // the files are checked here and core removes the empty folder.
+    // The folder itself cannot be removed inside the sandbox on Linux, which
+    // grants no change to the worktree root, so the files are checked here
+    // and core removes the empty folder. A removal that failed counts only
+    // when the folder is empty and the registration is gone.
     let files_removed = match std::fs::read_dir(&wanted) {
         Ok(mut entries) => entries.next().is_none(),
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     };
+    if let Err(error) = removal {
+        if let Some(refusal) = removal_refusal(&error) {
+            return Err(refusal);
+        }
+        if !files_removed || still_registered(repo, &wanted)? {
+            return Err(GitWriteError::Unreadable);
+        }
+    }
     let branch = match &request.delete_branch {
         None => BranchOutcome::Kept,
         Some(_) if !files_removed => BranchOutcome::Kept,
@@ -284,6 +281,27 @@ pub fn remove_worktree(
         files_removed,
         branch,
     })
+}
+
+/// The registration of the linked worktree at `wanted`, if any.
+fn find_worktree<'repo>(
+    repo: &'repo gix::Repository,
+    wanted: &Path,
+) -> Result<Option<gix::worktree::Proxy<'repo>>, GitWriteError> {
+    for proxy in repo.worktrees().map_err(unreadable)? {
+        let Ok(base) = proxy.base() else {
+            continue;
+        };
+        if crate::git_read::layout::resolved(&base).ok().as_deref() == Some(wanted) {
+            return Ok(Some(proxy));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the repository still lists a linked worktree at `wanted`.
+fn still_registered(repo: &gix::Repository, wanted: &Path) -> Result<bool, GitWriteError> {
+    find_worktree(repo, wanted).map(|found| found.is_some())
 }
 
 /// Delete `branch` if it is merged into `HEAD`, as `git branch -d` would.

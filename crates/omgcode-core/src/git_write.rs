@@ -77,6 +77,15 @@ use crate::git_read::layout::Bounds;
 
 pub use open::MAX_CONFIG_BYTES;
 
+/// Check a branch name as a branch creation does.
+///
+/// # Errors
+///
+/// [`GitWriteError::InvalidArgument`] for a name Git would refuse.
+pub(crate) fn validate_branch_name(branch: &str) -> Result<(), GitWriteError> {
+    branch::validate_name(branch)
+}
+
 /// The most paths one stage or unstage call names.
 pub const MAX_PATHS: usize = 64;
 /// The most characters in a commit message.

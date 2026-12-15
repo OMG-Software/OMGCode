@@ -9,6 +9,10 @@
 //! Version 2 adds the write requests. A request carries one action: a read,
 //! the preparation of a write, or the application of a prepared write with
 //! its expectations and, for an operation that signs, the commit identity.
+//!
+//! Version 3 adds the recorded common folder of a linked worktree, which a
+//! worktree workspace's repository layout may name outside its folder, and
+//! the adding and removal of a session's worktree (ADR-0163).
 
 use std::io::Read;
 use std::path::Path;
@@ -18,14 +22,15 @@ use serde::{Deserialize, Serialize};
 use crate::git_read::{GitReadError, GitReadOperation, GitReadOutput, GitReadRequest};
 use crate::git_write::{
     Applied, Expectations, GitIdentity, GitWriteError, GitWriteRequest, MAX_BRANCH_BYTES,
-    MAX_PATHS, MAX_REVIEW_NAME_BYTES, MAX_REVIEW_PATHS, Prepared, Review,
+    MAX_PATHS, MAX_REVIEW_NAME_BYTES, MAX_REVIEW_PATHS, Prepared, Review, WorktreeAdded,
+    WorktreeRemoved,
 };
 use crate::turn::MAX_READ_BYTES;
 
 use super::GitWorkerError;
 
 /// The protocol version both sides speak.
-pub(super) const WIRE_VERSION: u32 = 2;
+pub(super) const WIRE_VERSION: u32 = 3;
 /// The largest request, in bytes.
 ///
 /// A read request is a few hundred bytes. The limit is for a write: an apply
@@ -111,6 +116,33 @@ pub(super) struct WireApply {
     pub(super) identity: Option<GitIdentity>,
 }
 
+/// A session worktree to add from the repository the request names.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WireWorktreeAdd {
+    /// The new branch, without `refs/heads/`.
+    pub(super) branch: String,
+    /// The empty folder core created, absolute, as UTF-8.
+    pub(super) destination: String,
+    /// The identity that signs the new branch's log entry, when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) identity: Option<GitIdentity>,
+}
+
+/// A session worktree of the repository the request names, to remove.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WireWorktreeRemove {
+    /// The worktree folder, absolute, as UTF-8.
+    pub(super) worktree: String,
+    /// The branch to delete when it is merged, without `refs/heads/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) delete_branch: Option<String>,
+    /// The identity that signs a branch deletion, when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) identity: Option<GitIdentity>,
+}
+
 /// What the host asks the worker to do.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -121,6 +153,10 @@ pub(super) enum WireAction {
     Prepare(GitWriteRequest),
     /// Check the expectations again, then write.
     Apply(WireApply),
+    /// Add a session worktree (ADR-0163).
+    WorktreeAdd(WireWorktreeAdd),
+    /// Remove a session worktree (ADR-0163).
+    WorktreeRemove(WireWorktreeRemove),
 }
 
 /// What the host asks the worker to do, and where.
@@ -132,6 +168,10 @@ pub(super) struct WireRequest {
     pub(super) worktree: String,
     /// The absolute folder that every file the call touches must lie in.
     pub(super) boundary: String,
+    /// The recorded common folder of a linked worktree, absolute, as UTF-8:
+    /// the one folder outside `boundary` its layout may name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) common: Option<String>,
     pub(super) action: WireAction,
     /// The text limit of a read, or [`WRITE_REPLY_BYTES`] for a write.
     pub(super) max_bytes: usize,
@@ -154,6 +194,7 @@ impl WireRequest {
             version: WIRE_VERSION,
             worktree: folder_text(worktree)?,
             boundary: folder_text(boundary)?,
+            common: None,
             action,
             max_bytes,
         })
@@ -214,6 +255,53 @@ impl WireRequest {
         )
     }
 
+    /// The same request with the recorded common folder of a linked
+    /// worktree.
+    pub(super) fn with_common(mut self, common: Option<&Path>) -> Result<Self, GitWorkerError> {
+        self.common = common.map(folder_text).transpose()?;
+        Ok(self)
+    }
+
+    /// Build the request that adds a session worktree from the repository at
+    /// `repository`.
+    pub(super) fn worktree_add(
+        repository: &Path,
+        branch: &str,
+        destination: &Path,
+        identity: Option<&GitIdentity>,
+    ) -> Result<Self, GitWorkerError> {
+        Self::with(
+            repository,
+            repository,
+            WireAction::WorktreeAdd(WireWorktreeAdd {
+                branch: branch.to_owned(),
+                destination: folder_text(destination)?,
+                identity: identity.cloned(),
+            }),
+            WRITE_REPLY_BYTES,
+        )
+    }
+
+    /// Build the request that removes a session worktree of the repository
+    /// at `repository`.
+    pub(super) fn worktree_remove(
+        repository: &Path,
+        worktree: &Path,
+        delete_branch: Option<&str>,
+        identity: Option<&GitIdentity>,
+    ) -> Result<Self, GitWorkerError> {
+        Self::with(
+            repository,
+            repository,
+            WireAction::WorktreeRemove(WireWorktreeRemove {
+                worktree: folder_text(worktree)?,
+                delete_branch: delete_branch.map(str::to_owned),
+                identity: identity.cloned(),
+            }),
+            WRITE_REPLY_BYTES,
+        )
+    }
+
     /// The read this request asks for; `None` for a write.
     pub(super) fn read_request(&self) -> Option<GitReadRequest> {
         match &self.action {
@@ -224,24 +312,46 @@ impl WireRequest {
                 staged: read.staged,
                 limit: read.limit,
             }),
-            WireAction::Prepare(_) | WireAction::Apply(_) => None,
+            WireAction::Prepare(_)
+            | WireAction::Apply(_)
+            | WireAction::WorktreeAdd(_)
+            | WireAction::WorktreeRemove(_) => None,
         }
     }
 
     /// Check what the readers and the engine do not: the version, the byte
-    /// limit, and that both folders are absolute.
+    /// limit, and that every folder is absolute. A worktree action names no
+    /// common folder: it runs on the parent repository.
     pub(super) fn check(&self) -> Result<(), &'static str> {
         if self.version != WIRE_VERSION {
             return Err("unsupported protocol version");
         }
         let limit_ok = match self.action {
             WireAction::Read(_) => (1..=MAX_READ_BYTES).contains(&self.max_bytes),
-            WireAction::Prepare(_) | WireAction::Apply(_) => self.max_bytes == WRITE_REPLY_BYTES,
+            WireAction::Prepare(_)
+            | WireAction::Apply(_)
+            | WireAction::WorktreeAdd(_)
+            | WireAction::WorktreeRemove(_) => self.max_bytes == WRITE_REPLY_BYTES,
         };
         if !limit_ok {
             return Err("the byte limit is out of range");
         }
         if !Path::new(&self.worktree).is_absolute() || !Path::new(&self.boundary).is_absolute() {
+            return Err("the folders must be absolute");
+        }
+        let named = match &self.action {
+            WireAction::WorktreeAdd(add) => Some(add.destination.as_str()),
+            WireAction::WorktreeRemove(remove) => Some(remove.worktree.as_str()),
+            WireAction::Read(_) | WireAction::Prepare(_) | WireAction::Apply(_) => None,
+        };
+        if named.is_some() && self.common.is_some() {
+            return Err("a worktree action names no common folder");
+        }
+        if named
+            .into_iter()
+            .chain(self.common.as_deref())
+            .any(|folder| !Path::new(folder).is_absolute())
+        {
             return Err("the folders must be absolute");
         }
         Ok(())
@@ -331,6 +441,8 @@ pub(super) enum WireReply {
     Error(WireError),
     Prepared(Prepared),
     Applied(Applied),
+    WorktreeAdded(WorktreeAdded),
+    WorktreeRemoved(WorktreeRemoved),
     WriteError(GitWriteError),
 }
 
@@ -370,6 +482,16 @@ impl WireReply {
             Ok(applied) => Self::Applied(applied),
             Err(error) => Self::WriteError(error),
         }
+    }
+
+    /// The reply for an added worktree.
+    pub(super) fn of_worktree_add(result: Result<WorktreeAdded, GitWriteError>) -> Self {
+        result.map_or_else(Self::WriteError, Self::WorktreeAdded)
+    }
+
+    /// The reply for a removed worktree.
+    pub(super) fn of_worktree_remove(result: Result<WorktreeRemoved, GitWriteError>) -> Self {
+        result.map_or_else(Self::WriteError, Self::WorktreeRemoved)
     }
 
     /// An error reply for a request the worker could not use.
@@ -435,6 +557,17 @@ impl WireReply {
                 }
                 Self::Applied(applied)
             }
+            Self::WorktreeAdded(added) => {
+                if !(valid_reference(&added.branch)
+                    && valid_reference(&added.base)
+                    && !added.base.chars().any(char::is_control)
+                    && valid_id(&added.commit))
+                {
+                    return Err(GitWorkerError::Failed("the worker's reply is malformed"));
+                }
+                Self::WorktreeAdded(added)
+            }
+            Self::WorktreeRemoved(removed) => Self::WorktreeRemoved(removed),
             Self::WriteError(error) => Self::WriteError(error),
         })
     }
