@@ -818,7 +818,24 @@ describe("chat lifecycle", () => {
       settings: { model: "test-model", context_tokens: 8192, auto_compact: true },
       skills: [],
     });
-    expect((root.querySelector(".composer .running") as HTMLElement).hidden).toBe(false);
+    const activity = root.querySelector(".composer .turn-activity") as HTMLElement;
+    expect(activity.hidden).toBe(false);
+    expect(activity.getAttribute("role")).toBe("status");
+    expect(activity.textContent).toBe("Working…");
+    expect(activity.classList.contains("cancelling")).toBe(false);
+    // Above the message box, not in the toolbar under it.
+    const messageBox = root.querySelector(".composer .message-box") as HTMLElement;
+    expect(
+      activity.compareDocumentPosition(messageBox) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+    expect(root.querySelector(".composer-send .turn-activity")).toBeNull();
+    // The reason Send is disabled sits in the toolbar, just before Cancel and Send.
+    const composer = root.querySelector(".composer") as HTMLElement;
+    const note = composer.querySelector(".composer-note") as HTMLElement;
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toBe("A turn is running.");
+    expect(note.parentElement?.classList.contains("composer-send")).toBe(true);
+    expect(note.nextElementSibling).toBe(buttonByText(composer, "Cancel"));
     const transcriptCalls = ipc.callsTo("session_transcript").length;
     const treeCalls = ipc.callsTo("session_tree").length;
     await settle(750);
@@ -926,9 +943,16 @@ describe("chat lifecycle", () => {
   it("cancels a running turn", async () => {
     await startChat([{ ...running, state: "cancelling" }]);
     const composer = root.querySelector(".composer") as HTMLElement;
+    const activity = composer.querySelector(".turn-activity") as HTMLElement;
+    expect(activity.textContent).toBe("Working…");
+    expect(activity.classList.contains("cancelling")).toBe(false);
     buttonByText(composer, "Cancel").click();
     await settle();
     expect(ipc.callsTo("chat_cancel")[0]?.args).toEqual({ session_id: "s-chat" });
+    // The cancel request's reply says `cancelling`; the indicator shows it until the turn ends.
+    expect(activity.hidden).toBe(false);
+    expect(activity.textContent).toBe("Cancelling…");
+    expect(activity.classList.contains("cancelling")).toBe(true);
     await settle(750);
     expect(ipc.callsTo("chat_status").length).toBeGreaterThan(0);
   });
@@ -960,7 +984,9 @@ describe("chat lifecycle", () => {
     const notice = root.querySelector(".notice") as HTMLElement;
     expect(notice.textContent).toBe("Turn cancelled.");
     expect(notice.classList.contains("error")).toBe(false);
-    expect((root.querySelector(".composer .running") as HTMLElement).hidden).toBe(true);
+    const activity = root.querySelector(".composer .turn-activity") as HTMLElement;
+    expect(activity.hidden).toBe(true);
+    expect(activity.textContent).toBe("");
     expect(buttonByText(root, "Cancel").hidden).toBe(true);
   });
 

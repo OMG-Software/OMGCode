@@ -671,14 +671,23 @@ The `main` window is laid out as follows.
   inside a closed card opens that card, the call card around it, and the hit
   itself when it is a call. Nothing is stored: a reload closes every card.
 - **Composer.** A movable top line that sets the message box's height
-  (see [section dividers](#section-dividers)), the message box, then one
-  toolbar on the right. Left to
-  right it holds the byte counter, the running label, a **Skills** icon button
+  (see [section dividers](#section-dividers)), a turn activity indicator, the
+  message box, then one toolbar on the right. Since version 0.104.0 the
+  indicator shows while the open session's turn runs: three dots that pulse
+  in turn and the text "Working…", or "Cancelling…" with grey dots after a
+  cancel request until the turn ends. It is a `role="status"` live region;
+  the dots are hidden from assistive technology and stay still when the
+  system asks for reduced motion. It shows only that the turn has not ended.
+  It does not say whether the model, a tool call, or an approval is the wait
+  (see "No waiting marker" below). Left to
+  right the toolbar holds the byte counter, a **Skills** icon button
   (a puzzle piece) that opens the skills menu, hidden when no skill is
   enabled, a **Chat settings** icon button (a gear) that opens the chat
   settings menu, the **Workspace settings** icon button (see "Settings
-  window"), **Cancel**, and **Send**. Each menu button is named and tooltipped
-  by `aria-label` and `title`, and reports `aria-expanded` and `aria-controls`.
+  window"), the reason **Send** is disabled (such as "A turn is running.",
+  wrapping when long), **Cancel**, and **Send**. Each menu button is named
+  and tooltipped by `aria-label` and `title`, and reports `aria-expanded` and
+  `aria-controls`.
   The Skills tooltip is "Skills for this turn", or "Skills for this turn (n
   selected)" when n skills are chosen, and a small badge with n shows on the
   button then (hidden from assistive technology). The gear is distinct from the
