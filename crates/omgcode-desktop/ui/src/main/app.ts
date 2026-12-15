@@ -203,7 +203,7 @@ export function startMain(root: HTMLElement): MainApp {
     void sidebar.refresh();
   });
 
-  // The update notice (ADR-0161). Rust contacts GitHub only while Check for updates is on.
+  // The update notice (ADR-0162). Rust contacts GitHub only while Check for updates is on.
   const updateNotice = createUpdateNotice();
 
   replaceChildren(

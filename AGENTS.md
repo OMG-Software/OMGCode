@@ -404,7 +404,7 @@ that release at most every six hours; a newer version shows a notice whose
 **Download…** saves one package where a native save dialog says, after its size
 and `SHA256SUMS` digest match. OMGCode never installs, opens, or runs it, and no
 request has reached GitHub from a running shell
-([ADR-0161](docs/adr/0161-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)).
+([ADR-0162](docs/adr/0162-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)).
 Their desktop entry starts the desktop in a delegated `systemd-run` scope, and
 on Linux the desktop prepares its cgroup before it starts any child, so its
 WebKit processes do not block tree limits (ADR-0153). Most other planned features are not

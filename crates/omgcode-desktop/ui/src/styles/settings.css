@@ -426,7 +426,7 @@
   border-color: var(--accent-fg);
 }
 
-/* A labelled switch on its own line, such as Check for updates (ADR-0161). */
+/* A labelled switch on its own line, such as Check for updates (ADR-0162). */
 .switch-row {
   display: flex;
   gap: 8px;

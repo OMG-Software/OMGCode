@@ -1,4 +1,4 @@
-//! `main`-window handlers for the update check (ADR-0161).
+//! `main`-window handlers for the update check (ADR-0162).
 //!
 //! The `main` window asks for the check's result, which contacts GitHub at
 //! most once every six hours while **Check for updates** is on; dismisses one

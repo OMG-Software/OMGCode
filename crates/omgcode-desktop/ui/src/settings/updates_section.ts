@@ -42,7 +42,7 @@ export interface UpdatesPage {
 }
 
 /**
- * The Updates page under System (ADR-0161): the switch, which is off until the operator turns it
+ * The Updates page under System (ADR-0162): the switch, which is off until the operator turns it
  * on, this build's version, the last result, and Check now. The page keeps its own state, which
  * is not part of the settings overview, and sends no package name, address, or path. Its controls
  * are built once, so keyboard focus stays where it was across a request, and the status line is a

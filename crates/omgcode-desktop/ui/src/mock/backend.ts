@@ -610,7 +610,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
   const sessionWorkspaces = new Map<string, string>();
   const settings: SettingsOverview = initialSettings();
   const nowUnix = (): number => Math.floor(now() / 1000);
-  /** The update check (ADR-0161): off until turned on, then a newer version is found. */
+  /** The update check (ADR-0162): off until turned on, then a newer version is found. */
   const updates: UpdateView = {
     enabled: false,
     current_version: "0.0.0-mock",

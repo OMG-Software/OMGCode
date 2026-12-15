@@ -259,7 +259,7 @@ export interface AppInfo {
   model_tools_supported: boolean;
 }
 
-/** The state of the update check (ADR-0161). */
+/** The state of the update check (ADR-0162). */
 export type UpdateState = "off" | "not_checked" | "up_to_date" | "available" | "failed";
 
 /** One package a newer release offers for this platform. The name is the release's file name. */
@@ -270,7 +270,7 @@ export interface UpdatePackageView {
 }
 
 /**
- * The update check's switch, this build's version, and the last result (ADR-0161). Every text
+ * The update check's switch, this build's version, and the last result (ADR-0162). Every text
  * field is from Rust; package names and versions passed the release name grammar.
  */
 export interface UpdateView {

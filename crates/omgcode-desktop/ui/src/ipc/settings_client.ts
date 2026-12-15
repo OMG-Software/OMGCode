@@ -22,7 +22,7 @@ import type {
  */
 export const settingsApi = {
   overview: () => invokeCommand<SettingsOverview>("settings_overview", {}),
-  /** The update check's switch and last result (ADR-0161). Contacts nothing. */
+  /** The update check's switch and last result (ADR-0162). Contacts nothing. */
   updates: () => invokeCommand<UpdateView>("settings_updates", {}),
   /** Turns Check for updates on or off. It grants nothing, so no dialog asks. */
   setUpdateCheck: (enabled: boolean) =>

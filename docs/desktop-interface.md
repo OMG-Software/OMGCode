@@ -418,12 +418,12 @@ their registered identifier, and approvals by identifier.
 | `settings_set_git_identity` | settings | Record the application's Git commit identity, a name and an email that core validates, with the revision the window read; no dialog, because it grants nothing (ADR-0134) |
 | `settings_clear_git_identity` | settings | Remove the Git commit identity; no dialog (ADR-0134) |
 | `settings_finish_setup` | settings | Record that the first-run setup guide is finished or skipped; no arguments and no dialog, because it grants nothing (ADR-0152) |
-| `settings_updates` | settings | The update check's switch and last result; contacts nothing ([Updates](#updates), ADR-0161) |
-| `settings_set_update_check` | settings | Turn **Check for updates** on or off; takes `enabled`, opens no dialog, and contacts nothing (ADR-0161) |
-| `settings_check_for_updates` | settings | **Check now**: ask GitHub at once and show a dismissed notice again; `update_check_off` while the check is off, `busy` while a check or download runs (ADR-0161) |
-| `update_check` | main | The update check's result, after a request to GitHub when the check is on and the last one started six hours ago or more (ADR-0161) |
-| `update_download` | main | Save one package of a newer release where a native save dialog says, after its size and SHA-256 check out; takes the package name from the last result, never a URL or path, and answers with the file name and digest only (ADR-0161) |
-| `update_dismiss` | main | Hide the notice for the version the check found; takes that version (ADR-0161) |
+| `settings_updates` | settings | The update check's switch and last result; contacts nothing ([Updates](#updates), ADR-0162) |
+| `settings_set_update_check` | settings | Turn **Check for updates** on or off; takes `enabled`, opens no dialog, and contacts nothing (ADR-0162) |
+| `settings_check_for_updates` | settings | **Check now**: ask GitHub at once and show a dismissed notice again; `update_check_off` while the check is off, `busy` while a check or download runs (ADR-0162) |
+| `update_check` | main | The update check's result, after a request to GitHub when the check is on and the last one started six hours ago or more (ADR-0162) |
+| `update_download` | main | Save one package of a newer release where a native save dialog says, after its size and SHA-256 check out; takes the package name from the last result, never a URL or path, and answers with the file name and digest only (ADR-0162) |
+| `update_dismiss` | main | Hide the notice for the version the check found; takes that version (ADR-0162) |
 | `settings_set_workspace_instructions` | settings | Replace one registered workspace's custom instructions; empty removes them; no dialog (ADR-0080) |
 | `settings_choose_root` | settings | Choose the development root in a native folder dialog, after a native confirmation |
 | `settings_register_workspace` | settings | Register a folder below the root, chosen in a native dialog, after a native confirmation; on Windows the confirmation also says the workspace's sandbox gets read and write on the folder, which registering grants (ADR-0107) |
@@ -3010,7 +3010,7 @@ installed application
 
 **Check for updates** asks GitHub for a newer OMGCode and saves a package
 where the operator says. The operator installs it
-([ADR-0161](adr/0161-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)).
+([ADR-0162](adr/0162-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)).
 
 - **Off by default.** The **Updates** page under System in the `settings`
   window has the switch, this version, the last result, and **Check now**.

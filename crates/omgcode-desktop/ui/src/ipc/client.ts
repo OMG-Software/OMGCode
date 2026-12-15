@@ -115,7 +115,7 @@ function terminalChannel(onMessage: (value: unknown) => void): unknown {
 export const api = {
   appInfo: () => invokeCommand<AppInfo>("app_info", {}),
   /**
-   * The update check's result (ADR-0161). Rust asks GitHub only while the check is on and at most
+   * The update check's result (ADR-0162). Rust asks GitHub only while the check is on and at most
    * once every six hours; otherwise it answers with the last result.
    */
   updateCheck: () => invokeCommand<UpdateView>("update_check", {}),

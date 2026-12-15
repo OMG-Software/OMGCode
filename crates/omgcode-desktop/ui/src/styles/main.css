@@ -1538,7 +1538,7 @@ mark {
   gap: 4px;
 }
 
-/* The notice that a newer OMGCode exists (ADR-0161). */
+/* The notice that a newer OMGCode exists (ADR-0162). */
 .update-notice {
   display: flex;
   flex-wrap: wrap;

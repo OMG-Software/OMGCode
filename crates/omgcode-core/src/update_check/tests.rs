@@ -246,7 +246,7 @@ fn a_release_that_is_not_one_version_is_refused() {
             asset("omgcode-1.0.1-fedora45-x86_64.rpm", 10),
             sums.clone(),
         ],
-        // A package without a version, as builds before ADR-0161 named them.
+        // A package without a version, as builds before ADR-0162 named them.
         vec![asset("omgcode-windows-x86_64.zip", 10), sums.clone()],
         // A name outside the grammar.
         vec![asset("omgcode-1.0.0-Windows.zip", 10), sums.clone()],

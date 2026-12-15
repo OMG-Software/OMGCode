@@ -670,7 +670,7 @@ mod tests {
 
     #[test]
     fn update_commands_keep_to_their_windows() {
-        // ADR-0161: the switch and Check now in settings; the notice in main.
+        // ADR-0162: the switch and Check now in settings; the notice in main.
         for (command, window) in [
             (Command::SettingsUpdates, WindowLabel::Settings),
             (Command::SettingsSetUpdateCheck, WindowLabel::Settings),

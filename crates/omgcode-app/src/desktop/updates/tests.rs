@@ -1,4 +1,4 @@
-//! Tests for the update check (ADR-0161).
+//! Tests for the update check (ADR-0162).
 //!
 //! No test reaches GitHub: every service here replaces the backend with
 //! functions that count their calls on the test's own thread.

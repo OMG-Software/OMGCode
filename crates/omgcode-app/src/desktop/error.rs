@@ -27,7 +27,7 @@ use crate::error::{AppError, ErrorKind};
 /// `turn_running`, `turn_open`, `too_many_turns`, `not_pending`,
 /// `writers_stopped_required`, `unknown_workspace`, `shutting_down`,
 /// `review_closed`, `review_refused`, `terminal_unavailable`,
-/// `update_check_off` and core's `update_*` codes (ADR-0161), the codes core
+/// `update_check_off` and core's `update_*` codes (ADR-0162), the codes core
 /// gives a failed review start (`review_*`, ADR-0144), and `internal`. Failures that come from the application layer keep their
 /// [`ErrorKind`] code (`provider`, `session`, `control`, `context`,
 /// `permission`, `turn`, and the others).
@@ -74,7 +74,7 @@ impl DesktopError {
         )
     }
 
-    /// **Check for updates** is off (ADR-0161).
+    /// **Check for updates** is off (ADR-0162).
     pub(crate) fn update_check_off() -> Self {
         Self::new(
             "update_check_off",
@@ -83,7 +83,7 @@ impl DesktopError {
     }
 
     /// A failed update download, with core's code and a message without a
-    /// path (ADR-0161).
+    /// path (ADR-0162).
     pub(crate) fn update(error: &omgcode_core::update_check::UpdateError) -> Self {
         Self::new(error.code(), error.display_message())
     }

@@ -10,7 +10,7 @@
 //! The dialogs are modal to the window whose command asked: the `settings`
 //! window, the `main` window for a session's provider (ADR-0071), or the
 //! `approvals` window for **Allow host** (ADR-0110), or the `main` window for
-//! an update package's save dialog (ADR-0161). They block the calling
+//! an update package's save dialog (ADR-0162). They block the calling
 //! thread, so those handlers call the service on the blocking pool. Each dialog
 //! runs on its own short-lived thread, joined before the call returns, so its
 //! COM apartment on Windows does not depend on a pooled thread's history. A
@@ -88,7 +88,7 @@ impl SettingsPrompt for NativePrompt {
         .flatten()
     }
 
-    /// The save dialog for an update package (ADR-0161). The platform's
+    /// The save dialog for an update package (ADR-0162). The platform's
     /// dialog asks before it replaces an existing file.
     fn pick_save_file(&self, file_name: &str, start: Option<&Path>) -> Option<PathBuf> {
         on_dialog_thread(|| {

@@ -460,7 +460,7 @@ export function startSettings(root: HTMLElement): SettingsApp {
     signInBar,
     body,
   );
-  // The Updates page keeps its own state, read when it is shown (ADR-0161).
+  // The Updates page keeps its own state, read when it is shown (ADR-0162).
   const updatesPage = createUpdatesPage();
   const nav = createNav({
     onSelect: (id) => select(id),

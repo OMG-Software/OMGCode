@@ -165,7 +165,7 @@ pub trait SettingsPrompt {
         None
     }
 
-    /// Ask the operator where to save a download (ADR-0161), offering
+    /// Ask the operator where to save a download (ADR-0162), offering
     /// `file_name` in `start` when given. `None` when the operator cancels or
     /// no dialog can be shown, which is what a prompt that offers no save
     /// dialog answers, so nothing is downloaded. A dialog that asks before

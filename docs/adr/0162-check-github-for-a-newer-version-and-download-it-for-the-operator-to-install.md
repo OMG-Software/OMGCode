@@ -1,4 +1,4 @@
-# 0161: Check GitHub for a newer version and download it for the operator to install
+# 0162: Check GitHub for a newer version and download it for the operator to install
 
 - Status: Accepted
 - Date: 2026-12-15

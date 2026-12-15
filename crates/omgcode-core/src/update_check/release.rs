@@ -1,5 +1,5 @@
 //! What a release says, read from GitHub's release JSON, `SHA256SUMS`, and
-//! the host's `os-release` file (ADR-0161). Nothing here touches the network
+//! the host's `os-release` file (ADR-0162). Nothing here touches the network
 //! or the file system; every input is untrusted text with its own bound.
 
 use std::fmt;

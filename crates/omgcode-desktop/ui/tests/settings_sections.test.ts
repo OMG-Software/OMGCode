@@ -1982,7 +1982,7 @@ describe("source control accounts on the workspace page (ADR-0149)", () => {
   });
 });
 
-describe("the Updates page in the settings window (ADR-0161)", () => {
+describe("the Updates page in the settings window (ADR-0162)", () => {
   it("reads the update check again when the window regains focus", async () => {
     await startOverview(() => overview(), { settings_updates: () => updateView() });
     go("Updates");

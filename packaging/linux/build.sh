@@ -7,7 +7,7 @@
 #
 # OUT_FILE must be named omgcode-<version>-<suffix>, where <version> is the
 # version the built omgcode reports, so the desktop update check can read it
-# (ADR-0161). Any other name is refused after the build.
+# (ADR-0162). Any other name is refused after the build.
 #
 # It installs the build packages from the distribution's own repositories and
 # the pinned toolchain through the distribution's rustup, builds and checks
