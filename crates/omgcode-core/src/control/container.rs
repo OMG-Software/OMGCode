@@ -236,8 +236,10 @@ impl ControlStore {
     /// profile cannot be assigned to it (ADR-0107), and the `settings` window
     /// says so (ADR-0139).
     pub(crate) fn has_unsettled_grant(&self, workspace_id: WorkspaceId) -> bool {
+        let owner = self.settings_owner(workspace_id);
         self.container_grants().iter().any(|status| {
-            status.grant().workspace_id() == workspace_id
+            (status.grant().workspace_id() == workspace_id
+                || status.grant().workspace_id() == owner)
                 && status.state() != ContainerGrantState::Active
         })
     }
@@ -247,11 +249,25 @@ impl ControlStore {
     /// when it started: any revocation of its workspace withdraws it, even
     /// one whose grant was added after the run started.
     pub fn grant_revocations(&self, workspace_id: WorkspaceId) -> u64 {
-        self.snapshot
+        // A worktree workspace runs in its parent's container (ADR-0163), so
+        // a revocation of either withdraws its runs.
+        let own = self
+            .snapshot
             .grant_revocations
             .get(&workspace_id)
             .copied()
-            .unwrap_or(0)
+            .unwrap_or(0);
+        let owner = self.settings_owner(workspace_id);
+        if owner == workspace_id {
+            return own;
+        }
+        own.saturating_add(
+            self.snapshot
+                .grant_revocations
+                .get(&owner)
+                .copied()
+                .unwrap_or(0),
+        )
     }
 
     /// Record a requested and applied grant without changing any ACL, for
@@ -313,7 +329,7 @@ impl ControlStore {
         let grant = ContainerGrant {
             id: Uuid::new_v4(),
             workspace_id,
-            container: container_name(workspace_id)
+            container: container_name(self.settings_owner(workspace_id))
                 .expect("name")
                 .as_str()
                 .to_owned(),
@@ -439,7 +455,8 @@ impl ControlStore {
                 "a folder changed after its grant was confirmed; review the change again",
             ));
         }
-        let name = container_name(workspace_id)?;
+        // A worktree workspace runs in its parent's container (ADR-0163).
+        let name = container_name(self.settings_owner(workspace_id))?;
         let grant = ContainerGrant {
             id: Uuid::new_v4(),
             workspace_id,
@@ -525,7 +542,10 @@ impl ControlStore {
         let workspace = self
             .workspace(workspace_id)
             .ok_or(ControlError::UnknownWorkspace)?;
-        self.check_directory_scope(&workspace.directory)?;
+        match self.worktree(workspace_id) {
+            Some(worktree) => self.check_worktree_scope(worktree)?,
+            None => self.check_directory_scope(&workspace.directory)?,
+        }
         let directory = DirectoryRecord::capture(path)?;
         self.check_storage_overlap(&directory)?;
         if kind == GrantKind::Ordinary {
@@ -731,7 +751,8 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                         .any(matching_folder_with_access)
             };
             if !valid_uuid(grant.id)
-                || grant.container != container_name(grant.workspace_id)?.as_str()
+                || grant.container
+                    != container_name(state.settings_owner(grant.workspace_id))?.as_str()
                 || !valid_sid(&grant.sid)
                 || !grant.directory.validate_shape()
                 || !scope_allows_access

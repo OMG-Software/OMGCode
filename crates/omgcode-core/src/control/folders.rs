@@ -172,10 +172,12 @@ impl ControlStore {
         &self,
         workspace_id: WorkspaceId,
     ) -> impl Iterator<Item = &GrantedFolder> {
+        // A worktree workspace has its parent's folders (ADR-0163).
+        let owner = self.settings_owner(workspace_id);
         self.snapshot
             .granted_folders
             .iter()
-            .filter(move |grant| grant.workspace_id == workspace_id)
+            .filter(move |grant| grant.workspace_id == owner)
     }
 
     /// One granted folder by identifier, in any workspace.
@@ -225,6 +227,7 @@ impl ControlStore {
         expected_revision: u64,
     ) -> Result<GrantedFolder, ControlError> {
         self.check_revision(expected_revision)?;
+        self.check_not_worktree(workspace_id)?;
         let workspace_directory = self
             .workspace(workspace_id)
             .ok_or(ControlError::UnknownWorkspace)?
@@ -561,6 +564,9 @@ impl ControlStore {
     /// workspace under the development root, or the granted folder current and
     /// apart from application storage.
     pub(crate) fn check_scope_directory(&self, scope: WorkspaceId) -> Result<(), ControlError> {
+        if let Some(worktree) = self.worktree(scope) {
+            return self.check_worktree_scope(worktree);
+        }
         if let Some(workspace) = self.workspace(scope) {
             return self.check_directory_scope(&workspace.directory);
         }

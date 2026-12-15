@@ -1615,7 +1615,8 @@ fn platform_setup(
 
     workspace_access(control, request.workspace_id, workspace_record, false)
         .map_err(RunError::Refused)?;
-    let name = container_name(request.workspace_id)?;
+    // A worktree workspace runs in its parent's container (ADR-0163).
+    let name = container_name(control.settings_owner(request.workspace_id))?;
     let home = native_form(omgcode_platform::container::profile_folder(&name)?)?;
     let local = std::env::var_os("LOCALAPPDATA").ok_or(RunError::Refused(
         "LOCALAPPDATA must be set to start a container process",

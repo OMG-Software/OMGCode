@@ -177,3 +177,4 @@ meaningful alternative does not need an ADR.
 | [0160: Diff a changed file against HEAD, wrap viewer lines, and widen the side panel](0160-diff-a-changed-file-against-head-wrap-viewer-lines-and-widen-the-side-panel.md) | Accepted | 2026-12-15 |
 | [0161: Read the Secret Service before opening a session](0161-read-the-secret-service-before-opening-a-session.md) | Accepted | 2026-12-15 |
 | [0162: Check GitHub for a newer version and download it for the operator to install](0162-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md) | Accepted | 2026-12-15 |
+| [0163: Create a Git worktree for each session under a worktree root](0163-create-a-git-worktree-for-each-session-under-a-worktree-root.md) | Accepted; amends ADR-0149 | 2026-12-15 |

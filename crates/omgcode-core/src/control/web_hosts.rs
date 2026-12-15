@@ -382,6 +382,8 @@ impl ControlStore {
         expected_revision: u64,
     ) -> Result<WebHostPattern, ControlError> {
         self.check_revision(expected_revision)?;
+        // A worktree workspace's allowlist is its parent's (ADR-0163).
+        let workspace_id = self.settings_owner(workspace_id);
         if self.workspace(workspace_id).is_none() {
             return Err(ControlError::UnknownWorkspace);
         }
@@ -410,6 +412,8 @@ impl ControlStore {
         expected_revision: u64,
     ) -> Result<WebHostPattern, ControlError> {
         self.check_revision(expected_revision)?;
+        // A worktree workspace's allowlist is its parent's (ADR-0163).
+        let workspace_id = self.settings_owner(workspace_id);
         if self.workspace(workspace_id).is_none() {
             return Err(ControlError::UnknownWorkspace);
         }

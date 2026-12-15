@@ -1,0 +1,213 @@
+# 0163: Create a Git worktree for each session under a worktree root
+
+- Status: Accepted
+- Date: 2026-12-15
+- Builds on: [ADR-0133](0133-read-git-history-for-the-model-in-a-confined-worker.md)
+  (confined Git worker), [ADR-0134](0134-write-git-changes-for-the-model-behind-a-git-preference.md)
+  (Git writes, which named session worktrees as a later record),
+  [ADR-0107](0107-assign-toolchain-profiles-to-workspaces-and-grant-on-assignment.md)
+  (container grants), [ADR-0149](0149-sign-source-control-accounts-in-through-git-credential-manager-and-give-validated-git-and-gh-runs-a-workspaces-accounts.md)
+  (credentialed `git` runs), [ADR-0152](0152-guide-a-first-run-through-setup-in-the-settings-window.md)
+  (setup guide)
+- Amends: ADR-0149 item 7, for the operator's own fetch at session start
+
+## Context
+
+The operator asked for Git worktree support:
+
+- a **worktree root** setting beside the development root, defaulting to
+  `<development root>/.worktrees`, which the operator can point at any
+  folder, with the permissions it needs applied;
+- a **Create a worktree** checkbox in the new-session dialog, on by default,
+  that gives the session its own worktree, made from the tip of
+  `origin/main` or whatever the main branch is;
+- a choice between fetching from `origin` first and using the local
+  `origin/main` as last fetched, with the network need stated, also in the
+  setup guide;
+- worktree creation in process with `gix`, with no `git` program;
+- each worktree registered as a child workspace of the workspace it came
+  from;
+- an offer to remove the worktree when its session is archived (sessions
+  have no delete).
+
+Constraints found in the code:
+
+1. A session, its file broker scope, its sandbox, its Git tools, and every
+   side-panel tab resolve the workspace through the identifier recorded in
+   the session journal. A worktree therefore needs a registration of its own.
+2. Workspaces must lie inside the development root, and the broker opens a
+   workspace beneath the root's handle. A worktree root can be anywhere.
+3. A linked worktree's `.git` is a file that names
+   `<repository>/.git/worktrees/<id>`. The Git status tab, the diff viewer,
+   the Git worker, and the credentialed-run configuration check all refuse a
+   Git folder outside the workspace.
+4. The control journal never rotates (4,096 events). Copying a parent's
+   settings into a child with one event per item would spend that budget,
+   and some settings cannot be shared: a package cache root is refused when
+   it overlaps another workspace's, and Windows container grants belong to
+   the container named by the workspace identifier.
+5. `gix` 0.91 creates and removes linked worktrees
+   (`Repository::add_worktree`, `remove_worktree`) behind its
+   `worktree-mutation` feature. It runs no hook and, with the isolated open
+   of ADR-0085, no filter driver. It does not set upstream tracking.
+6. `gix` has no fetch without its network transport features. A confined,
+   credentialed `git fetch` already exists for model commands (ADR-0149).
+
+## Decision
+
+### Worktree root
+
+1. **A recorded root, or the default.** The settings journal gains
+   `worktree_root_set { directory }` and `worktree_root_cleared`; each
+   advances the revision. With no recorded root the effective root is
+   `<development root>/.worktrees`. Core creates that folder when the first
+   worktree is made and records it then, so every later use is
+   identity-checked like any recorded folder.
+2. **Any folder the operator chooses**, through the trusted CLI
+   `workspace set-worktree-root <path> --revision <n>` or the **Worktree
+   root** card beside **Development root** in the `settings` window, which
+   opens a native folder dialog and a native confirmation. **Use default**
+   (`workspace reset-worktree-root`) clears it. Core refuses a folder that
+   overlaps application storage or a Claude Code sign-in folder, contains
+   the development root, or is a drive root or the home folder or one of
+   its ancestors.
+3. **Changing the root moves nothing.** Existing worktrees stay where they
+   are and stay usable: a worktree workspace's broker scope is its own
+   folder, not the root.
+4. **Permissions applied per worktree.** The root itself gets no grant. Each
+   worktree, when it is made, is granted what its parent workspace's
+   sandbox has (item 8), so a root outside the development root works the
+   same as the default.
+
+### Worktree workspaces
+
+5. **A child registration.** `worktree_registered { worktree }` records the
+   new folder's identity, its parent workspace, its branch, and the
+   identity of the parent repository's `.git` folder. It is a workspace
+   with its own identifier, so sessions, the broker, tools, tabs, and
+   journals work unchanged.
+6. **Settings follow the parent.** The child keeps copies of the parent's
+   permissions, `web_fetch` allowlist, and profile assignments, which replay
+   re-derives after every event, so a change to the parent reaches every
+   child with no extra event. Granted folders, source control accounts,
+   skill overrides, and custom instructions are read through the parent.
+   Changing any of these on the child is refused with `worktree_follows_parent`.
+   A package cache root is not inherited.
+7. **Scope.** A worktree workspace must still be its recorded folder, its
+   parent must be registered and in scope, and the folder must not overlap
+   application storage. Its broker scope is its own folder (the root
+   itself, a case the broker already supports), so it need not lie in the
+   development root.
+8. **Sandboxes.** The child's Git common folder is the parent's `.git`.
+   - The Git worker, the Git status tab, the diff viewer, and the
+     credentialed-run configuration check accept a linked worktree whose
+     Git folder is `<parent>/.git/worktrees/<id>` and whose common folder is
+     the recorded parent `.git`, rechecked by identity.
+   - On Linux a command run and a Git write run in the child also get the
+     parent's `.git` read-write.
+   - On Windows the child runs in its **parent's AppContainer**. The
+     parent's grants (its folder, which holds `.git`, and its profile roots)
+     cover it, and the child adds one read-write grant on its own folder.
+     A container profile is deleted only with the last grant of any
+     workspace that uses it.
+9. **Unregistering.** A parent with worktree children cannot be
+   unregistered (`workspace_has_worktrees`). Unregistering a child revokes
+   its own grant first, as for any workspace.
+
+### Creating a session worktree
+
+10. **The dialog.** **Create a worktree** is on by default for an ordinary
+    workspace and hidden for a worktree workspace. **Fetch origin first**
+    is off by default and says that it needs task networking, a Git
+    toolchain profile assigned to the workspace, and the workspace's
+    source control account for a private remote.
+11. **Fetch (optional).** One confined `git fetch origin` runs in the parent
+    workspace through the trusted runner, with the workspace's selected
+    accounts, under all of ADR-0149's binary, argument, and configuration
+    checks. This amends ADR-0149 item 7: the operator's own checked fetch at
+    session start is the one non-model `git` run that gets credentials. It
+    needs `execute`, `read`, `write`, and `task_network` to permit it and an
+    assigned profile whose `PATH` has `git`. A failed fetch fails the
+    session start with `worktree_fetch_failed`, and nothing is created.
+12. **Base.** The worker resolves, in order, the target of
+    `refs/remotes/origin/HEAD`, then `refs/remotes/origin/main`,
+    `refs/remotes/origin/master`, `refs/heads/main`, and `refs/heads/master`.
+    None gives `worktree_base_missing`.
+13. **Branch and folder.** The branch is `omgcode/<slug>-<6 hex>` and the
+    folder `<parent folder name>-<slug>-<6 hex>` in the worktree root, where
+    the slug comes from the title (lower-case ASCII letters, digits, and
+    `-`, at most 40 characters, `session` when empty).
+14. **Order.**
+    1. Core creates the empty folder in the worktree root (no
+       replacement of an existing entry).
+    2. It records the child registration and, on Windows, its read-write
+       grant.
+    3. The Git worker, confined to the parent's Git folders and the new
+       folder, creates the branch with a compare-and-swap that requires it
+       to be absent, then adds the linked worktree with `gix` and checks out
+       the base commit. Reflog entries use OMGCode's Git identity when one
+       is set, and no reflog is written otherwise.
+    4. The session journal is created in the child workspace.
+    A failure after step 1 unregisters the child, revokes its grant, and
+    removes the folder when it is empty; the code names the failed step.
+15. **Worker limits.** The add and remove actions get a 10-minute deadline
+    and 2 GiB of memory, and `gix` runs single-threaded.
+16. **No program runs** except the optional `git fetch`. No hook, filter,
+    or upstream tracking is set; the branch has no upstream.
+
+### Removing a worktree
+
+17. **After archive.** Archiving a session whose workspace is a worktree
+    offers **Remove worktree…** in the main window. After a native
+    confirmation that names the folder and branch, core refuses when a
+    turn runs, when another active session uses the worktree, or when the
+    worktree has changes (`worktree_dirty`) or is locked. The worker
+    removes the files and the `.git/worktrees/<id>` entry, then core removes
+    the empty folder, revokes the grant, and unregisters the child.
+18. **The branch.** The confirmation can also delete the branch. Core deletes
+    it only when its tip is reachable from the parent's `HEAD`, as
+    `git branch -d` does, and otherwise keeps it and says so. Removal never
+    deletes unmerged work.
+
+## Alternatives considered
+
+- **Run `git worktree add` through the confined runner.** It would set
+  upstream tracking and match Git exactly, but it runs the repository's
+  `post-checkout` hook unless suppressed and starts a program for every
+  session. The operator chose in-process `gix`.
+- **A per-session root override on the parent workspace.** Every broker,
+  runner, Git, and tab path would need a second root. Rejected for the many
+  places it could be missed.
+- **Copy the parent's settings into the child with events.** Spends the
+  non-rotating journal and cannot copy cache roots or container grants.
+- **Fetch with `gix`.** Needs its HTTP transport and TLS features and a
+  second credential path beside ADR-0149's.
+- **A container per worktree on Windows.** Would need its own profile-root
+  grants and a read-write grant on the parent's `.git`, which ADR-0107's
+  rule (read-write only on the workspace folder) refuses.
+- **Remove the worktree automatically on archive.** Could lose work; the
+  operator chose an offer.
+
+## Consequences
+
+- `gix` gains the `worktree-mutation` feature, which adds
+  `gix-worktree-state`, `dua-core`, `io-close`, and `crossbeam` crates (see
+  the dependency table in the development guide).
+- A worktree session sees its own checkout: its own `AGENTS.md`, status,
+  branch, and diff. Commits made in it land in the parent repository's
+  object store.
+- The branch has no upstream; a push must name the remote branch.
+- A session start with **Create a worktree** takes as long as a checkout of
+  the base commit and, with a fetch, the fetch. Neither can be cancelled
+  from the dialog in this record.
+- The Windows paths (shared container, child grant) compile and are covered
+  by the cross-platform unit tests of the recorded state, but have not run
+  on Windows. No fetch has reached a real remote.
+
+## References
+
+- [Workspace permissions](../workspace-permissions.md#worktree-workspaces)
+- [Desktop interface](../desktop-interface.md)
+- [Execution contract](../execution.md)
+- `git-worktree(1)` and `gitrepository-layout(5)` for the linked-worktree
+  layout

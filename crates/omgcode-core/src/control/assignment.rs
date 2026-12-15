@@ -318,6 +318,7 @@ impl ControlStore {
         expected_revision: u64,
     ) -> Result<Uuid, ControlError> {
         self.check_revision(expected_revision)?;
+        self.check_not_worktree(workspace_id)?;
         let workspace = self
             .workspace(workspace_id)
             .ok_or(ControlError::UnknownWorkspace)?;
@@ -774,6 +775,7 @@ impl ControlStore {
     /// The profile `name`'s identifier when it can be assigned to
     /// `workspace_id` now.
     fn assignable(&self, workspace_id: WorkspaceId, name: &str) -> Result<Uuid, ControlError> {
+        self.check_not_worktree(workspace_id)?;
         let workspace = self
             .workspace(workspace_id)
             .ok_or(ControlError::UnknownWorkspace)?;
