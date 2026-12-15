@@ -10,10 +10,18 @@
 //! refused if any key is outside an allowlist of keys that start no program
 //! and change no transport. A file that does not parse refuses the run.
 //!
-//! The repository is found from the run's working folder upwards, stopping
-//! at the workspace, as the run's `GIT_CEILING_DIRECTORIES` makes Git stop.
-//! Its Git folder must lie inside the workspace or a granted folder, so a
-//! `.git` file cannot make the runner read another file.
+//! Every folder Git could take as the run's Git folder is checked, from the
+//! run's working folder upwards to the workspace, where the run's
+//! `GIT_CEILING_DIRECTORIES` makes Git stop (ADR-0158). Git takes the first
+//! of these it accepts, and the runner cannot tell in advance which one that
+//! is: a `.git` folder that is not a valid Git folder is skipped, and a
+//! folder that is itself a repository is taken as a bare one. So the runner
+//! checks each `.git` folder whether or not Git would accept it, the folder a
+//! `.git` file names (where Git's search ends), and each folder that could
+//! be a bare repository: one holding `HEAD` and any of `objects`, `refs`, or
+//! `commondir`, which Git requires of a Git folder. Each Git folder must lie
+//! inside the workspace or a granted folder, so a `.git` file cannot make the
+//! runner read another file.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -119,9 +127,10 @@ pub enum Purpose {
     Gh,
 }
 
-/// Check the configuration of the repository that `working_directory` is in.
-/// `roots` are the folders a Git folder may lie in: the workspace and every
-/// granted folder. A working folder in no repository passes.
+/// Check the configuration of every repository Git could use for a run in
+/// `working_directory` (see the module documentation). `roots` are the
+/// folders a Git folder may lie in: the workspace and every granted folder.
+/// A working folder in no repository passes.
 ///
 /// # Errors
 ///
@@ -133,29 +142,28 @@ pub fn check_repository(
     roots: &[PathBuf],
     purpose: Purpose,
 ) -> Result<(), ConfigRefusal> {
-    let Some(git_folder) = find_git_folder(working_directory, workspace)? else {
-        return Ok(());
-    };
     let inside = |path: &Path| roots.iter().any(|root| path.starts_with(root));
-    if !inside(&git_folder) {
-        return Err(refusal(
-            "the repository's Git folder lies outside the workspace and its granted folders",
-        ));
-    }
-    let mut files = vec![
-        git_folder.join("config"),
-        git_folder.join("config.worktree"),
-    ];
-    if let Some(common) = common_folder(&git_folder)? {
-        if !inside(&common) {
+    for git_folder in git_folders(working_directory, workspace)? {
+        if !inside(&git_folder) {
             return Err(refusal(
-                "the repository's common Git folder lies outside the workspace and its granted folders",
+                "the repository's Git folder lies outside the workspace and its granted folders",
             ));
         }
-        files.push(common.join("config"));
-    }
-    for file in files {
-        check_file(&file, purpose)?;
+        let mut files = vec![
+            git_folder.join("config"),
+            git_folder.join("config.worktree"),
+        ];
+        if let Some(common) = common_folder(&git_folder)? {
+            if !inside(&common) {
+                return Err(refusal(
+                    "the repository's common Git folder lies outside the workspace and its granted folders",
+                ));
+            }
+            files.push(common.join("config"));
+        }
+        for file in files {
+            check_file(&file, purpose)?;
+        }
     }
     Ok(())
 }
@@ -164,34 +172,58 @@ fn refusal(text: impl Into<String>) -> ConfigRefusal {
     ConfigRefusal(text.into())
 }
 
-/// The Git folder of the repository `start` is in, searching upwards and
-/// stopping at `workspace`. A `.git` file is followed to the folder it names.
-fn find_git_folder(start: &Path, workspace: &Path) -> Result<Option<PathBuf>, ConfigRefusal> {
+/// Every folder Git could take as the Git folder of a run in `start`,
+/// searching upwards and stopping at `workspace`: each `.git` folder, valid
+/// or not, and each folder that could be a bare repository, up to a `.git`
+/// file, which ends Git's search and is followed to the folder it names.
+fn git_folders(start: &Path, workspace: &Path) -> Result<Vec<PathBuf>, ConfigRefusal> {
+    let mut folders = Vec::new();
     for folder in start.ancestors() {
         if !folder.starts_with(workspace) {
             break;
         }
         let candidate = folder.join(".git");
-        let Ok(metadata) = fs::symlink_metadata(&candidate) else {
-            continue;
-        };
-        if metadata.file_type().is_symlink() {
-            return Err(refusal("the repository's .git is a link"));
+        if let Ok(metadata) = fs::symlink_metadata(&candidate) {
+            if metadata.file_type().is_symlink() {
+                return Err(refusal("the repository's .git is a link"));
+            }
+            if !metadata.is_dir() {
+                // Git uses the folder a `.git` file names, or stops with an
+                // error; it never looks further up.
+                folders.push(git_file_target(folder, &candidate)?);
+                return Ok(folders);
+            }
+            // Git skips a `.git` folder it does not accept, so check this
+            // one and keep looking.
+            folders.push(canonical(&candidate)?);
         }
-        if metadata.is_dir() {
-            return canonical(&candidate).map(Some);
+        if may_be_git_folder(folder) {
+            folders.push(canonical(folder)?);
         }
-        let text = read_small(&candidate)?;
-        let named = text
-            .lines()
-            .next()
-            .and_then(|line| line.strip_prefix("gitdir:"))
-            .map(str::trim)
-            .filter(|path| !path.is_empty())
-            .ok_or_else(|| refusal("the repository's .git file does not name a Git folder"))?;
-        return canonical(&folder.join(named)).map(Some);
     }
-    Ok(None)
+    Ok(folders)
+}
+
+/// The folder a `.git` file in `folder` names.
+fn git_file_target(folder: &Path, file: &Path) -> Result<PathBuf, ConfigRefusal> {
+    let text = read_small(file)?;
+    let named = text
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("gitdir:"))
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .ok_or_else(|| refusal("the repository's .git file does not name a Git folder"))?;
+    canonical(&folder.join(named))
+}
+
+/// Whether Git could accept `folder` itself as a Git folder. Git requires a
+/// valid `HEAD`, and `objects` and `refs` either there or in the folder that
+/// `commondir` names; a folder holding `HEAD` and any of the three may be
+/// one. Erring towards "may be" only adds a file to check.
+fn may_be_git_folder(folder: &Path) -> bool {
+    let present = |name: &str| fs::symlink_metadata(folder.join(name)).is_ok();
+    present("HEAD") && (present("objects") || present("refs") || present("commondir"))
 }
 
 /// The common folder a linked worktree's Git folder names, if any.

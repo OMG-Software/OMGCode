@@ -34,6 +34,31 @@ Changes are recorded here before a release version is assigned.
   - Not verified: Windows, the desktop UI, and clippy beyond the commands
     listed in the pull request.
 
+- Version 0.101.3: a credentialed `git` or `gh` run checks the
+  configuration of every repository Git could use, not only the nearest
+  `.git`
+  ([ADR-0158](docs/adr/0158-check-every-repository-git-could-use-for-a-credentialed-run.md)).
+  The fault affected every platform.
+  - The runner took the first `.git` entry above the working folder, even an
+    empty one, and never treated the working folder as a bare repository.
+    Git skips an invalid `.git` folder and uses a bare repository it finds.
+    A model could therefore plant a configuration that the check never read,
+    such as `protocol.ext.allow=always` with an `ext::` remote. A credentialed
+    `git fetch` from that folder then started the remote's command, whose
+    environment holds the account's `Authorization` header.
+  - Now each `.git` folder is checked, along with each folder that holds
+    `HEAD` and `objects`, `refs`, or `commondir`, and the folder a `.git`
+    file names.
+  - The command-scope hardening now also sets
+    `protocol.<name>.allow=never` for `ext`, `fd`, `file`, `git`, `ssh`, and
+    `http`, and sets `safe.bareRepository=explicit`.
+  - Tests:
+    - The new configuration-check and hardening tests failed on the unfixed
+      code.
+    - A Unix-only real-`git` test shows the planted remote running under the
+      earlier hardening and not under the new one.
+    - No Windows run or full credentialed run through the runner was
+      repeated.
 - Version 0.101.2: context compaction works after a long turn, and its
   summary request asks for a summary
   ([ADR-0157](docs/adr/0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md)).
