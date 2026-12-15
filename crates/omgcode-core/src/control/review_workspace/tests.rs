@@ -625,29 +625,64 @@ fn an_open_review_keeps_a_closing_slot_in_a_full_journal() {
     // Fill the journal with harmless policy audits up to the reserve.
     let session = session_id();
     let binding = store.bind_session(session, id).expect("binding");
+    let request = PolicyRequest {
+        session_id: session,
+        workspace_id: id,
+        operation: Operation::Read,
+    };
+    let decision = store
+        .evaluate(&binding, &request)
+        .expect("an open review is audited");
+    assert_eq!(decision.reason(), DecisionReason::Enabled);
     let mut guard = 0;
-    while store.entries.len() < MAX_EVENTS {
+    let stopped = loop {
         guard += 1;
         assert!(guard <= MAX_EVENTS, "the journal must fill");
-        let result = store.evaluate(
+        if let Err(error) = store.evaluate(&binding, &request) {
+            break error;
+        }
+    };
+    assert!(
+        matches!(stopped, ControlError::LimitReached),
+        "the audits stop at the reserve, not on another refusal: {stopped:?}"
+    );
+    assert!(
+        store.entries.len() > 100 && store.entries.len() < MAX_EVENTS,
+        "appends stop before the reserved slots: {}",
+        store.entries.len()
+    );
+    store
+        .close_review_workspace(id, ReviewCloseReason::Removed)
+        .expect("a full journal still closes an open review");
+}
+
+/// An audit of an open review's scope records the review as the target, so
+/// the decision returns and the event replays.
+#[test]
+fn evaluating_a_review_scope_returns_the_decision_and_replays() {
+    let fixture = fixture();
+    let mut store = fixture.store();
+    let host_id = add_host(&mut store, "acme");
+    let id = open_review(&mut store, host_id);
+    let session = session_id();
+    let binding = store.bind_session(session, id).expect("binding");
+
+    let decision = store
+        .evaluate(
             &binding,
             &PolicyRequest {
                 session_id: session,
                 workspace_id: id,
                 operation: Operation::Read,
             },
-        );
-        if result.is_err() {
-            break;
-        }
-    }
-    assert!(
-        store.entries.len() < MAX_EVENTS,
-        "appends stop before the reserved slots"
-    );
-    store
-        .close_review_workspace(id, ReviewCloseReason::Removed)
-        .expect("a full journal still closes an open review");
+        )
+        .expect("the review is audited");
+
+    assert_eq!(decision.reason(), DecisionReason::Enabled);
+    let revision = store.revision();
+    drop(store);
+    let reopened = ControlStore::open(&fixture.data).expect("the audit replays");
+    assert_eq!(reopened.revision(), revision);
 }
 
 /// The closing event stays inside its reserve.

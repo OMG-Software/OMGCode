@@ -166,7 +166,9 @@ impl FetchUrl {
     /// notation (including the integer forms the URL parser rewrites) is
     /// refused, as are `localhost`, `*.localhost`, single-label names and
     /// the private suffixes `.local`, `.internal`, `.home.arpa`, `.lan`,
-    /// `.localdomain` and `.onion`. The fragment is removed.
+    /// `.localdomain` and `.onion` (also the bare suffix, such as `home.arpa`);
+    /// a name with an empty label other than one trailing dot is refused.
+    /// The fragment is removed.
     ///
     /// # Errors
     ///
@@ -249,11 +251,26 @@ fn check_domain(domain: &str) -> Result<(), UrlRefusal> {
     if name.is_empty() {
         return Err(UrlRefusal::NoHost);
     }
+    // The URL parser keeps an empty label (`127.0.0.1..`) as part of a
+    // domain, so it never reaches the IP rules; the one trailing dot removed
+    // above is the only empty label a public name has.
+    if name.split('.').any(str::is_empty) {
+        let last = name.rsplit('.').find(|label| !label.is_empty());
+        return Err(
+            if last.is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit())) {
+                UrlRefusal::IpLiteral
+            } else {
+                UrlRefusal::LocalName
+            },
+        );
+    }
     // No dot also covers `localhost` and every single-label name.
     if !name.contains('.')
         || name == "localhost"
         || name.ends_with(".localhost")
-        || LOCAL_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+        || LOCAL_SUFFIXES.iter().any(|suffix| {
+            name.ends_with(suffix) || suffix.strip_prefix('.').is_some_and(|bare| name == bare)
+        })
     {
         return Err(UrlRefusal::LocalName);
     }
@@ -454,22 +471,17 @@ impl WebFetcher for HttpsFetcher {
 /// cut it at `max_bytes` on a character boundary.
 ///
 /// Removed: C0 and C1 controls and DEL except `\n` and `\t` (so `\r` goes),
-/// U+200B to U+200F, U+202A to U+202E, U+2060 to U+2064, U+2066 to U+2069
-/// and U+FEFF. Returns the text and whether the cap cut it.
+/// and every character `turn::is_hidden_format` lists (bidirectional and
+/// zero-width marks including U+061C, soft hyphen, fillers, variation
+/// selectors, tag characters and the like). Returns the text and whether the
+/// cap cut it.
 pub(crate) fn sanitize_text(text: &str, max_bytes: usize) -> (String, bool) {
     let mut out = String::with_capacity(text.len().min(max_bytes));
     for c in text.chars() {
         if c.is_control() && c != '\n' && c != '\t' {
             continue;
         }
-        if matches!(
-            c,
-            '\u{200b}'..='\u{200f}'
-                | '\u{202a}'..='\u{202e}'
-                | '\u{2060}'..='\u{2064}'
-                | '\u{2066}'..='\u{2069}'
-                | '\u{feff}'
-        ) {
+        if crate::turn::is_hidden_format(c) {
             continue;
         }
         if out.len() + c.len_utf8() > max_bytes {
