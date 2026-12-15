@@ -226,26 +226,58 @@ fn shell_open(file: &[u16]) -> Result<(), BrowserError> {
 }
 
 #[cfg(not(windows))]
-fn launch(address: &str, _stop: &dyn Fn() -> bool) -> Result<Handoff, BrowserError> {
-    let mut child = std::process::Command::new("/usr/bin/xdg-open")
+fn launcher_command(program: &str, address: &str) -> std::process::Command {
+    use std::os::unix::process::CommandExt;
+    let mut command = std::process::Command::new(program);
+    command
         .arg(address)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
+        // A group of its own, so a Ctrl-C at the terminal's foreground group
+        // does not reach the launcher or the browser it starts.
+        .process_group(0);
+    command
+}
+
+#[cfg(not(windows))]
+fn launch(address: &str, _stop: &dyn Fn() -> bool) -> Result<Handoff, BrowserError> {
+    let mut child = launcher_command("/usr/bin/xdg-open", address)
         .spawn()
         .map_err(|_| BrowserError::LaunchFailed)?;
     // Reap the launcher so it does not linger as a zombie. Its exit status is
     // not reported: xdg-open returns once it has handed the address on, and
-    // the browser's own outcome is not observable here.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
+    // the browser's own outcome is not observable here. If no thread can be
+    // started the launcher is only reaped when OMGCode exits; the launch
+    // itself succeeded.
+    let _reaper = std::thread::Builder::new()
+        .name("omgcode-browser".to_owned())
+        .spawn(move || {
+            let _status = child.wait();
+        });
     Ok(Handoff::Done)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    #[allow(unsafe_code)]
+    fn the_launcher_runs_in_its_own_process_group() {
+        let mut child = launcher_command("/bin/sleep", "5")
+            .spawn()
+            .expect("spawn a harmless program");
+        let pid = child.id() as libc::pid_t;
+        // SAFETY: `getpgid` only reads the process table for a child this
+        // test has not yet reaped.
+        let (group, own) = unsafe { (libc::getpgid(pid), libc::getpgid(0)) };
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(group, pid);
+        assert_ne!(group, own);
+    }
 
     #[test]
     fn refuses_anything_but_a_plain_https_address() {

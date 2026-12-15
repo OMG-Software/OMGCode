@@ -6,6 +6,25 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.101.8: Linux binary trust refuses a group-writable object, and
+  the browser launcher no longer receives a terminal Ctrl-C.
+  - The Linux administrator-protection check accepted a root-owned file or
+    folder with the group-write bit when its group was root (gid 0), so a
+    `0775 root:root` Git, `gh`, install folder, ancestor, or `PATH` folder was
+    trusted although the documented rule is root-owned and writable by no one
+    else. Any group write is now refused. A new unit test of the owner and
+    mode rule (`0o775` and `0o770` refused, `0o755` accepted) is new; it could
+    not run against the unfixed code because the rule had no testable
+    function. The check was not run against a real `0775 root:root` folder
+    (tests cannot chown to root).
+  - The Linux `xdg-open` launch did not start a process group of its own, so
+    Ctrl-C during a CLI sign-in reached `xdg-open` and any browser it started
+    in the terminal's foreground group. It now uses `process_group(0)`, and
+    its reaper thread is started with a builder that tolerates a failed
+    start instead of panicking. A new test spawns a harmless program through
+    the same command builder and checks it leads its own group. The real
+    `xdg-open` and a real Ctrl-C were not exercised.
+
 - Version 0.101.2: context compaction works after a long turn, and its
   summary request asks for a summary
   ([ADR-0157](docs/adr/0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md)).
