@@ -1694,6 +1694,24 @@ fn validate_manifest(manifest: &RequestManifest, schema_version: u32) -> Result<
 fn validate_tool_call_id(call_id: &str) -> Result<(), SessionError> {
     if call_id.is_empty()
         || call_id.len() > MAX_TOOL_CALL_ID_BYTES
+        || call_id
+            .chars()
+            .any(crate::action_journal::is_display_unsafe)
+    {
+        Err(SessionError::InvalidValue(
+            "tool call identifier is invalid or exceeds 128 bytes",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// The rule a recorded call identifier is replayed under: the one appends
+/// used before they also refused invisible characters. A journal written
+/// then may hold such an identifier, and replay must still open it.
+fn validate_recorded_tool_call_id(call_id: &str) -> Result<(), SessionError> {
+    if call_id.is_empty()
+        || call_id.len() > MAX_TOOL_CALL_ID_BYTES
         || call_id.chars().any(char::is_control)
     {
         Err(SessionError::InvalidValue(
@@ -2112,7 +2130,7 @@ fn replay(
                                 .ok_or(SessionError::InvalidJournal(
                                     "tool message has no call identifier",
                                 ))?;
-                        validate_tool_call_id(call_id).map_err(|_| {
+                        validate_recorded_tool_call_id(call_id).map_err(|_| {
                             SessionError::InvalidJournal("tool message call identifier is invalid")
                         })?;
                         if !tool_state.completed.contains(call_id)
@@ -2198,7 +2216,7 @@ fn replay(
                         "tool request does not match active turn",
                     ));
                 }
-                validate_tool_call_id(&payload.call_id).map_err(|_| {
+                validate_recorded_tool_call_id(&payload.call_id).map_err(|_| {
                     SessionError::InvalidJournal("tool request call identifier is invalid")
                 })?;
                 validate_tool_name(&payload.tool)
@@ -2249,7 +2267,7 @@ fn replay(
                         "tool result does not match active turn",
                     ));
                 }
-                validate_tool_call_id(&payload.call_id).map_err(|_| {
+                validate_recorded_tool_call_id(&payload.call_id).map_err(|_| {
                     SessionError::InvalidJournal("tool result call identifier is invalid")
                 })?;
                 if !tool_state.pending.contains(&payload.call_id) {
@@ -2545,6 +2563,19 @@ mod tests {
     use super::{CompactionRecord, MessageRole, SessionError, SessionJournal, sha256_hex};
     use std::fs::{self, File};
     use std::io::{Read, Seek, SeekFrom};
+
+    /// The journal refuses the call identifiers the action journal refuses.
+    #[test]
+    fn a_call_identifier_with_an_invisible_character_is_refused() {
+        assert!(super::validate_tool_call_id("call-1").is_ok());
+        for bad in ["a\u{200B}b", "a\u{202E}b", "\u{FEFF}", "a\nb", ""] {
+            assert!(super::validate_tool_call_id(bad).is_err(), "{bad:?}");
+        }
+        // Replay keeps the earlier rule, so a journal that recorded such an
+        // identifier before appends refused it still opens.
+        assert!(super::validate_recorded_tool_call_id("a\u{200B}b").is_ok());
+        assert!(super::validate_recorded_tool_call_id("a\nb").is_err());
+    }
 
     #[test]
     fn create_with_workspace_id_preserves_metadata_across_sessions_and_reopen() {

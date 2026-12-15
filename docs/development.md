@@ -900,7 +900,9 @@ shows it to the model. When not even one character fits the selected tool
 message limit the result is `output_too_large`.
 When `execute`, `read`, and `write`
 also allow it and a toolchain profile is recorded for the running platform, it
-offers `workspace_run_command`, whose `profile` parameter
+offers `workspace_run_command` (a result over the message limit is shortened,
+with `stdout_truncated` or `stderr_truncated` set, and never replaced once the
+command ran), whose `profile` parameter
 lists those profiles; a call naming another profile gets `profile_not_recorded`
 before any approval is requested (ADR-0100). The write tools and the command
 tool need an approval under `prompt` and none under `allow`. When the
