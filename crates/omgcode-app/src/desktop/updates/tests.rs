@@ -19,8 +19,13 @@ use super::*;
 use crate::TokenSource;
 use crate::test_support::private_data_root;
 
+type Hook = Box<dyn FnOnce()>;
+
 thread_local! {
     static CHECKS: Cell<usize> = const { Cell::new(0) };
+    /// Run inside the next `newer_after_hook` check, as if the operator acted
+    /// while the request was in flight.
+    static DURING_CHECK: RefCell<Option<Hook>> = const { RefCell::new(None) };
     static DOWNLOADS: RefCell<Vec<(String, PathBuf)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -50,6 +55,13 @@ fn release(version: &str) -> LatestRelease {
 fn newer() -> Result<LatestRelease, UpdateError> {
     CHECKS.set(CHECKS.get() + 1);
     Ok(release("999.0.0"))
+}
+
+fn newer_after_hook() -> Result<LatestRelease, UpdateError> {
+    if let Some(hook) = DURING_CHECK.take() {
+        hook();
+    }
+    newer()
 }
 
 fn same() -> Result<LatestRelease, UpdateError> {
@@ -84,6 +96,13 @@ fn fedora() -> HostSystem {
         platform: Some(HostPlatform::Linux),
         x86_64: true,
         linux_release: Some("fedora45".to_owned()),
+    }
+}
+
+fn fedora_on_arm() -> HostSystem {
+    HostSystem {
+        x86_64: false,
+        ..fedora()
     }
 }
 
@@ -279,6 +298,65 @@ fn turning_the_check_off_forgets_its_result() {
         .settings_set_update_check(UpdateCheckSetRequest { enabled: true })
         .expect("on");
     assert_eq!(view.state, UpdateState::NotChecked);
+}
+
+#[test]
+fn a_check_that_ends_after_the_switch_went_off_records_nothing() {
+    let fixture = Fixture::new();
+    let service = turned_on(&fixture, backend(newer_after_hook));
+    let same_service = DesktopService {
+        inner: Arc::clone(&service.inner),
+    };
+    // The operator turns the check off and on again while GitHub answers.
+    DURING_CHECK.set(Some(Box::new(move || {
+        for enabled in [false, true] {
+            same_service
+                .settings_set_update_check(UpdateCheckSetRequest { enabled })
+                .expect("switched");
+        }
+    })));
+    let view = service.update_check().expect("checked");
+    assert_eq!(CHECKS.get(), 1);
+    assert_eq!(view.state, UpdateState::NotChecked);
+    assert!(view.checked_at.is_none());
+    // Nothing recent was recorded, so the next check runs at once.
+    assert_eq!(
+        service.update_check().expect("checked again").state,
+        UpdateState::Available
+    );
+    assert_eq!(CHECKS.get(), 2);
+}
+
+#[test]
+fn a_host_of_another_architecture_is_offered_nothing() {
+    let fixture = Fixture::new();
+    let service = turned_on(
+        &fixture,
+        UpdateBackend {
+            host: fedora_on_arm,
+            ..backend(newer)
+        },
+    );
+    let view = service.update_check().expect("checked");
+    assert_eq!(view.state, UpdateState::Available);
+    assert!(view.packages.is_empty());
+    let prompt = SavePrompt::answering(Some(fixture.data.join("x")));
+    for name in [FEDORA_RPM, UBUNTU_ARCHIVE] {
+        assert_eq!(
+            service
+                .update_download(
+                    &UpdateDownloadRequest {
+                        name: name.to_owned()
+                    },
+                    &prompt
+                )
+                .expect_err("not for this host")
+                .code(),
+            "invalid_request"
+        );
+    }
+    assert!(prompt.offered.borrow().is_empty());
+    DOWNLOADS.with_borrow(|calls| assert!(calls.is_empty()));
 }
 
 #[test]

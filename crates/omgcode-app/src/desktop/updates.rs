@@ -146,6 +146,9 @@ enum Outcome {
 /// The in-memory state behind the `updates` lock.
 #[derive(Default)]
 pub(super) struct UpdateMemory {
+    /// Advanced each time the check is turned off, so a check that was
+    /// already running when it was turned off records nothing.
+    generation: u64,
     /// When the last check started, failed or not.
     last_attempt: Option<Instant>,
     /// When the last check ended, for display.
@@ -276,7 +279,10 @@ impl DesktopService {
             choices.check_for_updates = request.enabled;
             save(&self.inner.data_root, &choices).map_err(|_| DesktopError::preferences())?;
             if !request.enabled {
-                *memory = UpdateMemory::default();
+                *memory = UpdateMemory {
+                    generation: memory.generation.wrapping_add(1),
+                    ..UpdateMemory::default()
+                };
             }
         }
         Ok(self.update_view())
@@ -429,12 +435,10 @@ impl DesktopService {
         };
         let host = (self.inner.update_backend.host)();
         let offered = is_newer(release)
-            && host.platform.is_some_and(|platform| {
-                release
-                    .packages_for(platform)
-                    .iter()
-                    .any(|package| package.name == name)
-            });
+            && release
+                .packages_for_host(&host)
+                .iter()
+                .any(|package| package.name == name);
         if offered {
             Ok(release.clone())
         } else {
@@ -442,16 +446,19 @@ impl DesktopService {
         }
     }
 
-    /// Run one check and record its result. The caller holds the busy flag.
+    /// Run one check and record its result, unless the check was turned off
+    /// while it ran: its request is not cancelled, but its result is dropped.
+    /// The caller holds the busy flag.
     fn run_check(&self) -> Result<(), DesktopError> {
-        {
+        let generation = {
             let mut memory = self
                 .inner
                 .updates
                 .lock()
                 .map_err(|_| DesktopError::poisoned())?;
             memory.last_attempt = Some(Instant::now());
-        }
+            memory.generation
+        };
         let outcome = match (self.inner.update_backend.check)() {
             Ok(release) => Outcome::Found(release),
             Err(error) => Outcome::Failed {
@@ -464,8 +471,10 @@ impl DesktopService {
             .updates
             .lock()
             .map_err(|_| DesktopError::poisoned())?;
-        memory.outcome = Some(outcome);
-        memory.checked_at = Some(OffsetDateTime::now_utc());
+        if memory.generation == generation {
+            memory.outcome = Some(outcome);
+            memory.checked_at = Some(OffsetDateTime::now_utc());
+        }
         Ok(())
     }
 
@@ -525,12 +534,10 @@ fn is_newer(release: &LatestRelease) -> bool {
     PackageVersion::current().is_some_and(|current| release.version > current)
 }
 
-/// This platform's packages, the recommended one first.
+/// The packages for this platform and architecture, the recommended one
+/// first.
 fn package_views(release: &LatestRelease, host: &HostSystem) -> Vec<UpdatePackageView> {
-    let Some(platform) = host.platform else {
-        return Vec::new();
-    };
-    let offered = release.packages_for(platform);
+    let offered = release.packages_for_host(host);
     let best = update_check::recommended(&offered, host).map(|package| package.name.as_str());
     let mut views: Vec<UpdatePackageView> = offered
         .iter()

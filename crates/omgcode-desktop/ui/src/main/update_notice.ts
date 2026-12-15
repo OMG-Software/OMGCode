@@ -27,6 +27,18 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
+/**
+ * What the notice shows: the version and each package's name, size, and recommendation. The rolling
+ * release can be replaced with the same version and other packages, so the version alone is not
+ * enough.
+ */
+function noticeKey(view: UpdateView): string {
+  return JSON.stringify([
+    view.latest_version,
+    view.packages.map((item) => [item.name, item.size, item.recommended]),
+  ]);
+}
+
 function packageLabel(item: UpdatePackageView): string {
   const recommended = item.recommended ? ", recommended" : "";
   return `${item.name} (${formatSize(item.size)}${recommended})`;
@@ -45,14 +57,14 @@ export function createUpdateNotice(): UpdateNotice {
     attrs: { role: "status", "aria-live": "polite", "aria-label": "Update available" },
   });
   element.hidden = true;
-  /** The version shown, so a poll that finds the same one keeps a message the operator reads. */
-  let shownVersion: string | null = null;
+  /** What is shown, so a poll that finds the same result keeps a message the operator reads. */
+  let shownKey: string | null = null;
   let downloading = false;
 
   function hide(): void {
     replaceChildren(element);
     element.hidden = true;
-    shownVersion = null;
+    shownKey = null;
   }
 
   function render(view: UpdateView, message: string | null): void {
@@ -84,7 +96,7 @@ export function createUpdateNotice(): UpdateNotice {
       status,
     );
     element.hidden = false;
-    shownVersion = latest;
+    shownKey = noticeKey(view);
   }
 
   async function save(view: UpdateView, name: string): Promise<void> {
@@ -129,8 +141,9 @@ export function createUpdateNotice(): UpdateNotice {
       }
       return;
     }
-    // A poll for the same version keeps the notice, and any message, as it is.
-    if (shownVersion !== view.latest_version && !downloading) {
+    // A poll with the same version and packages keeps the notice, and any message, as it is; a
+    // replaced release of the same version draws its new packages.
+    if (shownKey !== noticeKey(view) && !downloading) {
       render(view, null);
     }
   }

@@ -175,6 +175,19 @@ impl LatestRelease {
             .collect()
     }
 
+    /// The packages that install and run on `host`: its platform's, and only
+    /// on an x86-64 host, the one architecture packaged, those built for it.
+    #[must_use]
+    pub fn packages_for_host(&self, host: &HostSystem) -> Vec<&ReleasePackage> {
+        let Some(platform) = host.platform.filter(|_| host.x86_64) else {
+            return Vec::new();
+        };
+        self.packages
+            .iter()
+            .filter(|package| package.kind.platform() == platform && package.for_x86_64())
+            .collect()
+    }
+
     /// The package of this exact name.
     #[must_use]
     pub fn package(&self, name: &str) -> Option<&ReleasePackage> {
@@ -285,7 +298,7 @@ fn os_field(value: &str) -> Option<String> {
 /// Split `omgcode-<version>-<suffix>` into its version and suffix, if the
 /// name follows the grammar: at most 128 bytes, and a suffix that starts with
 /// a lowercase letter or digit and holds only those, `.`, `_`, and `-`.
-fn split_name(name: &str) -> Option<(PackageVersion, &str)> {
+pub(super) fn split_name(name: &str) -> Option<(PackageVersion, &str)> {
     if name.len() > MAX_NAME_BYTES {
         return None;
     }

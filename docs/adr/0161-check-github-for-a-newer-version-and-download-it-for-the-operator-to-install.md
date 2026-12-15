@@ -32,7 +32,10 @@ choose a host, a URL, or a path. The packages are unsigned.
    `omgcode-0.103.0-fedora45-x86_64.rpm`. The archive's top folder carries the
    same name.
    - The archive jobs read the version from `omgcode --version` after the
-     build and refuse output other than `omgcode MAJOR.MINOR.PATCH`.
+     build and refuse output other than `omgcode MAJOR.MINOR.PATCH`. Every
+     job, `packaging/linux/build.sh`, and the publish job accept only the
+     update check's version grammar below, so CI never publishes a version
+     the check would call unreadable.
    - The Linux package jobs read the `[workspace.package]` version from
      `Cargo.toml` before the build. `packaging/linux/build.sh` refuses an
      output name whose version differs from what the built `omgcode`
@@ -56,7 +59,10 @@ choose a host, a URL, or a path. The packages are unsigned.
    - A version is plain `MAJOR.MINOR.PATCH` with no leading zero and
      components up to 999,999, compared numerically. A release is newer only
      when its version is greater than this build's.
-   - `download_package` takes a package name from that release only. It
+   - `download_package` takes a package name from that release only, and
+     checks it again against the name grammar, since any caller can build a
+     release value; the joined address must sit directly in the download
+     folder on an allowed host before the first request. It
      fetches `SHA256SUMS`, then the package, from the constant
      `https://github.com/OMG-Software/OMGCode/releases/download/latest/`,
      following at most five redirects, each to HTTPS on the default port of
@@ -64,7 +70,8 @@ choose a host, a URL, or a path. The packages are unsigned.
      `release-assets.githubusercontent.com`, within 15 minutes.
    - It writes to a new hidden `.omgcode-update-<uuid>.part` file beside the
      destination, readable and writable by the operator only on Linux (mode
-     `0600`; on Windows the folder's permissions apply), flushes it, and renames it onto the destination only when
+     `0600`; on Windows the folder's permissions apply), flushes it, and
+     renames it onto the destination only when
      its size equals the size the release reported and its SHA-256 equals the
      line `SHA256SUMS` gives. Every failure it sees removes the file. The
      download is never opened, unpacked, or run.
@@ -74,7 +81,8 @@ choose a host, a URL, or a path. The packages are unsigned.
      recommended package is the Windows archive on Windows, and on Linux the
      package manager's package named for the release (such as `fedora45-`),
      else that release's archive. Without a match nothing is recommended and
-     the operator chooses.
+     the operator chooses. Every package is built for x86-64, so a build on
+     another architecture is offered none, and none can be downloaded.
 3. **The service.** `omgcode_app::desktop::updates`:
    - The switch and one dismissed version are kept in
      `<data_root>/desktop-v1/updates.json`, beside the chat preferences,
@@ -87,7 +95,9 @@ choose a host, a URL, or a path. The packages are unsigned.
      download runs at a time; a second is refused with `busy`, and the
      automatic check answers with the last result instead.
    - The last result is kept in memory only. Turning the check off forgets
-     it.
+     it. A check already running then is not cancelled, but its result is
+     dropped, so turning the check off and on again before it ends shows no
+     result from it.
    - A download needs the check on and a name that the last check offered
      for this platform from a newer release. The save dialog offers the
      release's file name in the operator's Downloads folder.

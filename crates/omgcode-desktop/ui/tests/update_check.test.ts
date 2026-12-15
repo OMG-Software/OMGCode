@@ -108,6 +108,12 @@ describe("the update notice (ADR-0161)", () => {
     // A poll for the same version keeps the message.
     notice.show(available());
     expect(notice.element.textContent).toContain(`Saved ${ARCHIVE}`);
+    // The rolling release replaced with the same version and other packages draws them.
+    const replaced = "omgcode-2.0.0-fedora45-x86_64.tar.gz";
+    notice.show(available({ packages: [{ name: replaced, size: 1_048_576, recommended: true }] }));
+    expect(notice.element.textContent).not.toContain(`Saved ${ARCHIVE}`);
+    expect(notice.element.textContent).toContain(replaced);
+    expect(notice.element.querySelector("select")).toBeNull();
   });
 
   it("reports a closed dialog and a failed download", async () => {
@@ -157,7 +163,7 @@ describe("the main window (ADR-0161)", () => {
     await settle();
     const version = root.querySelector(".brand-title .brand-version");
     expect(version?.textContent).toBe("1.2.3");
-    expect(root.querySelector(".brand-title")?.textContent).toContain("OMGCode1.2.3");
+    expect(root.querySelector(".brand-title")?.textContent).toContain("OMGCode 1.2.3");
     expect(ipc.callsTo("update_check")).toHaveLength(1);
     const notice = root.querySelector<HTMLElement>(".update-notice");
     expect(notice?.hidden).toBe(true);

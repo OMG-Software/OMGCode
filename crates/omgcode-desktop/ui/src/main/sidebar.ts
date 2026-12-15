@@ -177,7 +177,9 @@ export function createSidebar(handlers: SidebarHandlers): Sidebar {
     el(
       "div",
       { class: "sidebar-title-row" },
-      el("h1", { class: "brand-title" }, brandMark(), "OMGCode", versionLabel),
+      // The flex gap spaces the version on screen; the space keeps the heading's text
+      // "OMGCode 1.2.3" for copying and assistive technology.
+      el("h1", { class: "brand-title" }, brandMark(), "OMGCode", " ", versionLabel),
       el(
         "div",
         { class: "sidebar-title-actions" },

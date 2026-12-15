@@ -3025,11 +3025,14 @@ where the operator says. The operator installs it
   at most once every six hours, with no credential, proxy, cookie, retry, or
   redirect. The version comes from the asset names,
   `omgcode-<version>-<platform>`, which must all agree. The last result is
-  kept in memory only.
+  kept in memory only; a check that ends after the switch was turned off
+  records nothing.
 - **Notice.** When the release names a later version, a notice above the
   status bar names it and lists this platform's packages, the recommended one
   first: the Windows archive, or on Linux the package named for the
-  `os-release` `ID` and `VERSION_ID`, else that release's archive.
+  `os-release` `ID` and `VERSION_ID`, else that release's archive. Every
+  package is x86-64, so another architecture is offered none. A release
+  replaced with the same version and other packages redraws the list.
   **Dismiss** hides that version's notice until a check finds another or
   **Check now** runs.
 - **Download.** **Download…** sends the package name. Rust opens a native
@@ -3039,8 +3042,9 @@ where the operator says. The operator installs it
   following HTTPS redirects only to `github.com`,
   `objects.githubusercontent.com`, or `release-assets.githubusercontent.com`,
   and renames a hidden `.part` file, which only the operator can read on
-  Linux, onto the chosen name only when the size and SHA-256 match. The notice then says the file name and digest. Nothing
-  is opened, unpacked, or installed.
+  Linux, onto the chosen name only when the size and SHA-256 match. The
+  notice then says the file name and digest. Nothing is opened, unpacked, or
+  installed.
 - **Limits.** The packages are unsigned, and `SHA256SUMS` comes from the
   same release, so the check finds a damaged or swapped download, not a
   replaced release. No proxy is used. A process that ends during a download

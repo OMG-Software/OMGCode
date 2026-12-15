@@ -233,7 +233,9 @@ so the desktop update check can read the version
 with each version. The archive jobs take the version from
 `omgcode --version`, and the Linux package jobs from the `[workspace.package]`
 version in `Cargo.toml`, which `packaging/linux/build.sh` compares with the
-built binary's. The publish job refuses assets that are not named that way
+built binary's. Every one of them, and the publish job, accepts only the
+update check's version grammar: three numbers of at most 999999 with no
+leading zero. The publish job refuses assets that are not named that way
 or that name more than one version, and puts the version in the notes.
 
 The tag is named `latest`, but GitHub's own `/releases/latest` route and the
@@ -325,7 +327,7 @@ repository root, with the frontend built:
 ```bash
 podman run --rm -v "$PWD:/src" -w /src -e PACKAGE_RELEASE=1 \
   registry.fedoraproject.org/fedora:45 \
-  bash packaging/linux/build.sh fedora45 dist/omgcode-fedora45-x86_64.rpm
+  bash packaging/linux/build.sh fedora45 dist/omgcode-0.103.0-fedora45-x86_64.rpm
 ```
 
 On an SELinux host add `--security-opt label=disable` or a `:z` volume

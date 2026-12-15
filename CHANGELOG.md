@@ -321,21 +321,24 @@ Changes are recorded here before a release version is assigned.
     comes from the asset names, which must all name the same one.
   - A newer version shows a notice above the `main` window's status bar. It
     lists this platform's packages, the one named for this Windows or Linux
-    release first, with **Download…** and **Dismiss**.
+    release first, with **Download…** and **Dismiss**. Every package is
+    x86-64, so another architecture is offered none. A release replaced with
+    the same version and other packages redraws the list. A check that ends
+    after the switch was turned off records nothing.
   - **Download…** sends only the package name. Rust opens a native save
     dialog and fetches `SHA256SUMS` and the package from the release's
     download folder, following HTTPS redirects only to GitHub's three
     release hosts. A hidden `.part` file, which only the operator can read on
     Linux, is renamed onto the chosen name only when its size and SHA-256
-    match. Nothing is opened, unpacked, or
-    installed.
+    match. Nothing is opened, unpacked, or installed.
   - The `main` window's title shows the running version after **OMGCode**,
     in smaller, muted text.
   - Every release asset is now named `omgcode-<version>-<platform>`, such as
     `omgcode-0.103.0-fedora45-x86_64.rpm`. The publish job refuses assets
     named otherwise or naming more than one version, and
     `packaging/linux/build.sh` refuses a name whose version differs from the
-    built binary's. Links to the old fixed names no longer work.
+    built binary's. Both, and the archive jobs, accept only the update
+    check's version grammar: no leading zero and at most 999999 a part. Links to the old fixed names no longer work.
   - Six commands were added: `settings_updates`, `settings_set_update_check`,
     and `settings_check_for_updates` in `settings`, and `update_check`,
     `update_download`, and `update_dismiss` in `main`. The shell now has 112

@@ -71,7 +71,7 @@ jobs:
           # The archive is named for the version the binary reports, so the
           # desktop update check can read it (ADR-0161).
           $version = (& .\target\release\omgcode.exe --version)
-          if ($version -notmatch '^omgcode (\d+\.\d+\.\d+)$') { throw "unexpected omgcode --version output: $version" }
+          if ($version -notmatch '^omgcode ((0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5}))$') { throw "unexpected omgcode --version output: $version" }
           $name = "omgcode-$($Matches[1])-windows-x86_64"
           New-Item -ItemType Directory -Path "dist/$name" | Out-Null
           Copy-Item target/release/omgcode.exe, target/release/omgcode-desktop.exe, LICENSE, README.md "dist/$name/"
@@ -144,7 +144,7 @@ jobs:
           # desktop update check can read it (ADR-0161).
           version_output=$(target/release/omgcode --version)
           version=${version_output#omgcode }
-          if [[ "$version_output" != "omgcode $version" || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          if [[ "$version_output" != "omgcode $version" || ! "$version" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]]; then
             echo "unexpected omgcode --version output: $version_output" >&2
             exit 1
           fi
@@ -227,7 +227,7 @@ jobs:
           # desktop update check can read it (ADR-0161).
           version_output=$(target/release/omgcode --version)
           version=${version_output#omgcode }
-          if [[ "$version_output" != "omgcode $version" || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          if [[ "$version_output" != "omgcode $version" || ! "$version" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]]; then
             echo "unexpected omgcode --version output: $version_output" >&2
             exit 1
           fi
@@ -345,7 +345,7 @@ jobs:
         run: |
           set -euo pipefail
           version=$(sed -n '/^\[workspace\.package\]$/,/^\[/s/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' Cargo.toml)
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          if [[ ! "$version" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]]; then
             echo "no MAJOR.MINOR.PATCH workspace version in Cargo.toml" >&2
             exit 1
           fi
@@ -403,7 +403,7 @@ jobs:
         run: |
           set -euo pipefail
           versions=$(for asset in omgcode-*; do
-            if [[ ! "$asset" =~ ^omgcode-([0-9]+\.[0-9]+\.[0-9]+)-[a-z0-9][a-z0-9._-]*$ ]]; then
+            if [[ ! "$asset" =~ ^omgcode-((0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5}))-[a-z0-9][a-z0-9._-]*$ ]]; then
               echo "::error::${asset} is not named omgcode-<version>-<suffix>." >&2
               exit 1
             fi

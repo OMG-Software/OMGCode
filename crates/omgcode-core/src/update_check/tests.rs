@@ -71,7 +71,10 @@ impl Fixture {
                     reply.headers
                 );
                 stream.write_all(response.as_bytes()).expect("write head");
-                stream.write_all(&reply.body).expect("write body");
+                // A client that refuses the body by its declared length closes
+                // the connection while this is still being written; that reset
+                // is what such a test expects, not a fixture failure.
+                let _ = stream.write_all(&reply.body);
                 await_client_close(&mut stream);
                 heads.push(head);
             }
@@ -330,6 +333,49 @@ fn the_distribution_release_is_read_from_os_release() {
 }
 
 #[test]
+fn only_a_hosts_platform_and_architecture_are_offered() {
+    let names = [
+        "windows-x86_64.zip",
+        "fedora45-x86_64.rpm",
+        "fedora45-aarch64.rpm",
+        "ubuntu24.04-amd64.deb",
+    ];
+    let assets: Vec<String> = names
+        .iter()
+        .map(|suffix| asset(&package_name(suffix), 10))
+        .chain([asset("SHA256SUMS", 100)])
+        .collect();
+    let release = parse_release(release_json(&assets).as_bytes()).expect("release");
+    let offered = |platform, x86_64| {
+        let host = HostSystem {
+            platform,
+            x86_64,
+            linux_release: Some("fedora45".to_owned()),
+        };
+        release
+            .packages_for_host(&host)
+            .iter()
+            .map(|package| package.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        offered(Some(HostPlatform::Linux), true),
+        [
+            package_name("fedora45-x86_64.rpm"),
+            package_name("ubuntu24.04-amd64.deb")
+        ]
+    );
+    assert_eq!(
+        offered(Some(HostPlatform::Windows), true),
+        [package_name("windows-x86_64.zip")]
+    );
+    // Nothing is packaged for another architecture or platform.
+    assert!(offered(Some(HostPlatform::Linux), false).is_empty());
+    assert!(offered(Some(HostPlatform::Windows), false).is_empty());
+    assert!(offered(None, true).is_empty());
+}
+
+#[test]
 fn the_recommended_package_suits_the_host() {
     let names = [
         "windows-x86_64.zip",
@@ -431,6 +477,41 @@ fn an_oversized_release_is_refused() {
         Err(UpdateError::TooLarge)
     ));
     fixture.finish();
+}
+
+#[test]
+fn a_package_name_that_would_leave_the_release_folder_is_not_fetched() {
+    let fixture = Fixture::start(0, HashMap::new());
+    let folder = tempfile::tempdir().expect("folder");
+    for name in [
+        "https://attacker.example/file",
+        "//attacker.example/file",
+        "../other",
+        "omgcode-1.0.0-x/../../evil",
+        "omgcode-1.0.0-a?b",
+        "omgcode-1.0.0-fedora45-x86_64.rpm#x",
+        "omgcode-1.0.0-%2e%2e",
+        "other-1.0.0-fedora45-x86_64.rpm",
+    ] {
+        // Built by a caller, not by `parse_release`, which refuses these.
+        let release = LatestRelease {
+            version: PackageVersion::parse("1.0.0").expect("version"),
+            packages: vec![ReleasePackage {
+                name: name.to_owned(),
+                size: 1,
+                kind: PackageKind::Rpm,
+            }],
+        };
+        assert!(
+            matches!(
+                download_package(&fixture.source(), &release, name, &folder.path().join("x")),
+                Err(UpdateError::UnknownPackage)
+            ),
+            "{name}"
+        );
+    }
+    assert!(fixture.finish().is_empty(), "no request was sent");
+    assert_eq!(fs::read_dir(folder.path()).expect("list").count(), 0);
 }
 
 /// Routes for a download of `name`: `SHA256SUMS` and the package, each

@@ -48,7 +48,7 @@ pub use release::{
     ReleasePackage, linux_release_name, recommended,
 };
 
-use release::{MAX_SUMS_BYTES, SUMS_NAME, checksum_for, parse_release};
+use release::{MAX_SUMS_BYTES, SUMS_NAME, checksum_for, parse_release, split_name};
 
 /// GitHub's REST address for the rolling release.
 const RELEASE_API_URL: &str =
@@ -227,12 +227,25 @@ impl UpdateSource {
                 .is_some_and(|host| self.download_hosts.iter().any(|allowed| allowed == host))
     }
 
+    /// The address of `name` in the release's download folder. The name is
+    /// checked here again, since any caller can build a [`LatestRelease`]:
+    /// it must be `SHA256SUMS` or follow the package name grammar, which
+    /// allows no `/`, `?`, `#`, `%`, `:`, or `..`. The result must still be
+    /// directly inside the folder, on an allowed host, before any request.
     fn package_url(&self, name: &str) -> Result<Url, UpdateError> {
-        // The name passed the grammar, which allows no `/`, `?`, `#`, `%`,
-        // or `..`, so joining it cannot leave the release folder.
-        self.download_base
+        if name != SUMS_NAME && split_name(name).is_none() {
+            return Err(UpdateError::UnknownPackage);
+        }
+        let url = self
+            .download_base
             .join(name)
-            .map_err(|_| UpdateError::UnknownPackage)
+            .map_err(|_| UpdateError::UnknownPackage)?;
+        let inside = url.as_str().strip_prefix(self.download_base.as_str()) == Some(name);
+        if inside && self.allows_redirect(&url) {
+            Ok(url)
+        } else {
+            Err(UpdateError::UnknownPackage)
+        }
     }
 }
 
