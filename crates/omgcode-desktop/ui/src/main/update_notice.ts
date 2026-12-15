@@ -76,6 +76,8 @@ export function createUpdateNotice(): UpdateNotice {
   /** What is shown, so a poll that finds the same result keeps a message the operator reads. */
   let shownKey: string | null = null;
   let downloading = false;
+  /** The package the operator last chose, kept across redraws while the release lists it. */
+  let chosen: string | null = null;
   /** The last result received, kept while a download runs and applied when it ends. */
   let latest: UpdateView | null = null;
   /** Advanced when a dismissal starts and when it ends, so a poll that overlapped one is dropped. */
@@ -93,8 +95,16 @@ export function createUpdateNotice(): UpdateNotice {
     for (const item of view.packages) {
       select.append(el("option", { text: packageLabel(item), attrs: { value: item.name } }));
     }
-    // The recommended package comes first, and the first is chosen.
-    select.selectedIndex = 0;
+    // The operator's choice survives a redraw, such as after a failed download, while the
+    // release still lists it; otherwise the recommended package, which comes first, is chosen.
+    const kept = view.packages.findIndex((item) => item.name === chosen);
+    if (kept < 0) {
+      chosen = null;
+    }
+    select.selectedIndex = Math.max(kept, 0);
+    select.addEventListener("change", () => {
+      chosen = select.value;
+    });
     const download = button(DOWNLOAD_LABEL, () => void save(view, select.value), {
       class: "primary",
     });
@@ -124,6 +134,7 @@ export function createUpdateNotice(): UpdateNotice {
       return;
     }
     downloading = true;
+    chosen = name;
     render(view, `Downloading ${name}…`);
     let message: string;
     try {

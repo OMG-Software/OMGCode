@@ -135,6 +135,39 @@ describe("the update notice (ADR-0162)", () => {
     );
   });
 
+  it("retries the package the operator chose after a failed download", async () => {
+    const ipc = installFakeIpc({
+      update_download: () => rejection("update_unreachable", "GitHub could not be reached"),
+    });
+    const notice = createUpdateNotice();
+    notice.show(available());
+    const select = notice.element.querySelector("select");
+    if (select === null) {
+      throw new Error("no package list");
+    }
+    select.value = ARCHIVE;
+    select.dispatchEvent(new Event("change"));
+    buttonByText(notice.element, DOWNLOAD_LABEL).click();
+    await settle();
+    expect(notice.element.textContent).toContain("The download failed");
+    expect(notice.element.querySelector("select")?.value).toBe(ARCHIVE);
+    buttonByText(notice.element, DOWNLOAD_LABEL).click();
+    await settle();
+    expect(ipc.callsTo("update_download").map((call) => call.args)).toEqual([
+      { name: ARCHIVE },
+      { name: ARCHIVE },
+    ]);
+    // A new release that does not list it chooses the recommended package again.
+    notice.show(
+      available({
+        latest_version: "3.0.0",
+        packages: [{ name: "omgcode-3.0.0-fedora45-x86_64.rpm", size: 1, recommended: true }],
+      }),
+    );
+    notice.show(available({ latest_version: "3.0.1" }));
+    expect(notice.element.querySelector("select")?.value).toBe(RPM);
+  });
+
   it("drops a poll that overlapped a dismissal", async () => {
     let answer: (view: UpdateView) => void = () => undefined;
     installFakeIpc({

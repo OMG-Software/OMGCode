@@ -568,6 +568,9 @@ fn a_download_is_checked_and_saved_at_the_destination() {
     let fixture = Fixture::start(4, download_routes(&name, &body, &sums));
     let folder = tempfile::tempdir().expect("folder");
     let destination = folder.path().join("chosen.rpm");
+    // The operator confirmed replacing an existing file in the save dialog.
+    // `fs::rename` replaces it on Windows too (`MoveFileExW` with
+    // `MOVEFILE_REPLACE_EXISTING`), and this test runs on both.
     fs::write(&destination, b"an older file").expect("older file");
     let report =
         download_package(&fixture.source(), &release, &name, &destination).expect("downloaded");
