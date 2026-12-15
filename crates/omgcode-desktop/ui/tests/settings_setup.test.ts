@@ -13,6 +13,7 @@ import {
   SETUP_STEPS,
   SKIP_SETUP_LABEL,
   stepComplete,
+  WORKTREE_NOTE,
 } from "../src/settings/setup_guide";
 import {
   buttonByText,
@@ -38,6 +39,8 @@ const ALL_TOOLS: WriteToolAccess = {
 function workspace(id: string, folder: string): WorkspaceSettingsView {
   return {
     workspace_id: id,
+    parent_workspace_id: null,
+    worktree_branch: null,
     folder_display: folder,
     model_tools: true,
     read: "allow",
@@ -64,6 +67,8 @@ function fresh(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
   return {
     revision: 0,
     development_root: null,
+    worktree_root: null,
+    worktree_root_default: null,
     workspaces: [],
     connection: {
       endpoint: "http://127.0.0.1:1234/v1",
@@ -230,6 +235,35 @@ describe("the first-run setup guide (ADR-0152)", () => {
     expect(footButton("Next").classList.contains("primary")).toBe(true);
     // A change leaves the operator on the step they were on.
     expect(title()).toBe("Choose your workspace root");
+  });
+
+  it("shows the worktree root and what a fetch at session start needs (ADR-0163)", async () => {
+    let current = fresh({ revision: 2, development_root: "/home/dev" });
+    current = { ...current, worktree_root_default: "/home/dev/.worktrees" };
+    await start(() => current, {
+      settings_choose_worktree_root: () => {
+        current = { ...current, revision: 3, worktree_root: "/srv/trees" };
+        return current;
+      },
+    });
+    const card = root.querySelector(".worktree-root") as HTMLElement;
+    expect(card.textContent).toContain("/home/dev/.worktrees (default)");
+    expect(root.textContent).toContain(WORKTREE_NOTE);
+    for (const need of [
+      "task networking",
+      "Git toolchain profile",
+      "source control account for a private remote",
+    ]) {
+      expect(WORKTREE_NOTE).toContain(need);
+    }
+    buttonByText(card, "Choose…").click();
+    await settle();
+    expect(ipc.callsTo("settings_choose_worktree_root")).toEqual([
+      { command: "settings_choose_worktree_root", args: { revision: 2 } },
+    ]);
+    expect(title()).toBe("Choose your workspace root");
+    stepButton("Done").click();
+    expect(root.querySelector(".facts")?.textContent).toContain("Worktree root/srv/trees");
   });
 
   it("offers toolchain discovery and the source control accounts and Git identity", async () => {

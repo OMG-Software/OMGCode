@@ -151,11 +151,15 @@ pub enum Command {
     UpdateCheck,
     UpdateDownload,
     UpdateDismiss,
+    SettingsChooseWorktreeRoot,
+    SettingsResetWorktreeRoot,
+    WorktreeOffer,
+    WorktreeRemove,
 }
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 112] = [
+    pub const ALL: [Self; 116] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -268,6 +272,10 @@ impl Command {
         Self::UpdateCheck,
         Self::UpdateDownload,
         Self::UpdateDismiss,
+        Self::SettingsChooseWorktreeRoot,
+        Self::SettingsResetWorktreeRoot,
+        Self::WorktreeOffer,
+        Self::WorktreeRemove,
     ];
 
     /// The command name exactly as the frontend invokes it.
@@ -388,6 +396,10 @@ impl Command {
             Self::UpdateCheck => "update_check",
             Self::UpdateDownload => "update_download",
             Self::UpdateDismiss => "update_dismiss",
+            Self::SettingsChooseWorktreeRoot => "settings_choose_worktree_root",
+            Self::SettingsResetWorktreeRoot => "settings_reset_worktree_root",
+            Self::WorktreeOffer => "worktree_offer",
+            Self::WorktreeRemove => "worktree_remove",
         }
     }
 
@@ -400,6 +412,8 @@ impl Command {
             }
             Self::SettingsOverview
             | Self::SettingsChooseRoot
+            | Self::SettingsChooseWorktreeRoot
+            | Self::SettingsResetWorktreeRoot
             | Self::SettingsRegisterWorkspace
             | Self::SettingsSetPermissions
             | Self::SettingsChoosePackageCache
@@ -506,7 +520,9 @@ impl Command {
             | Self::ReviewRemove
             | Self::UpdateCheck
             | Self::UpdateDownload
-            | Self::UpdateDismiss => WindowLabel::Main,
+            | Self::UpdateDismiss
+            | Self::WorktreeOffer
+            | Self::WorktreeRemove => WindowLabel::Main,
         }
     }
 }
@@ -544,10 +560,10 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 112);
-        assert_eq!(with_window(WindowLabel::Main).len(), 50);
+        assert_eq!(Command::ALL.len(), 116);
+        assert_eq!(with_window(WindowLabel::Main).len(), 52);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
-        assert_eq!(with_window(WindowLabel::Settings).len(), 59);
+        assert_eq!(with_window(WindowLabel::Settings).len(), 61);
     }
 
     #[test]
@@ -695,6 +711,30 @@ mod tests {
     }
 
     #[test]
+    fn worktree_commands_keep_to_their_windows() {
+        // ADR-0163: the worktree root in settings; the removal offer in main.
+        for (command, window) in [
+            (Command::SettingsChooseWorktreeRoot, WindowLabel::Settings),
+            (Command::SettingsResetWorktreeRoot, WindowLabel::Settings),
+            (Command::WorktreeOffer, WindowLabel::Main),
+            (Command::WorktreeRemove, WindowLabel::Main),
+        ] {
+            assert_eq!(authorize(command, window.as_str()), Ok(()));
+            for other in WindowLabel::ALL
+                .into_iter()
+                .filter(|label| *label != window)
+            {
+                assert_eq!(
+                    authorize(command, other.as_str()),
+                    Err(CommandError::forbidden_window()),
+                    "{} must be refused for {other:?}",
+                    command.name()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn terminal_commands_are_main_only() {
         for command in [
             Command::TerminalOpen,
@@ -740,8 +780,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 112);
-        assert_eq!(shared.len(), 112);
+        assert_eq!(COMMAND_NAMES.len(), 116);
+        assert_eq!(shared.len(), 116);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

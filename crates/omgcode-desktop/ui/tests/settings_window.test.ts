@@ -47,6 +47,7 @@ import {
   STORAGE_BANNER_TITLE,
 } from "../src/settings/storage_banner";
 import { SKILLS_HELP } from "../src/settings/system_section";
+import { WORKTREE_FOLLOWS_PARENT, WORKTREE_ROOT_HELP } from "../src/settings/workspaces_section";
 import {
   buttonByLabel,
   buttonByText,
@@ -71,6 +72,8 @@ const ALL_TOOLS: WriteToolAccess = {
 function workspace(overrides: Partial<WorkspaceSettingsView> = {}): WorkspaceSettingsView {
   return {
     workspace_id: WORKSPACE,
+    parent_workspace_id: null,
+    worktree_branch: null,
     folder_display: "/home/dev/project",
     model_tools: true,
     read: "allow",
@@ -127,6 +130,8 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
   return {
     revision: 7,
     development_root: "/home/dev",
+    worktree_root: null,
+    worktree_root_default: null,
     workspaces: [workspace()],
     connection: {
       endpoint: "http://127.0.0.1:1234/v1",
@@ -2121,5 +2126,77 @@ describe("ChatGPT sign-in (ADR-0093)", () => {
       finish({ overview: choosable({ revision: 8 }), revoked: true });
       await settle();
     });
+  });
+});
+
+describe("session worktrees in the settings window (ADR-0163)", () => {
+  const CHILD = "66666666-6666-4666-8666-666666666666";
+
+  function worktreeCard(): HTMLElement {
+    const found = root.querySelector<HTMLElement>(".worktree-root");
+    if (found === null) {
+      throw new Error("No worktree root card");
+    }
+    return found;
+  }
+
+  it("shows the default worktree root, chooses one, and goes back to the default", async () => {
+    const DEFAULT = "/home/dev/.worktrees";
+    await startOverview(() => overview({ worktree_root_default: DEFAULT }), {
+      settings_choose_worktree_root: () =>
+        overview({ revision: 8, worktree_root: "/srv/trees", worktree_root_default: DEFAULT }),
+      settings_reset_worktree_root: () =>
+        overview({ revision: 9, worktree_root: null, worktree_root_default: DEFAULT }),
+    });
+    expect(worktreeCard().textContent).toContain(`${DEFAULT} (default)`);
+    expect(worktreeCard().textContent).toContain(WORKTREE_ROOT_HELP);
+    // Nothing is recorded, so there is no default to go back to.
+    expect(() => buttonByText(worktreeCard(), "Use default")).toThrow();
+
+    buttonByText(worktreeCard(), "Choose…").click();
+    await settle();
+    // The window names no folder: Rust opens the dialog and the confirmation.
+    expect(ipc.callsTo("settings_choose_worktree_root")[0]?.args).toEqual({ revision: 7 });
+    expect(worktreeCard().textContent).toContain("/srv/trees");
+    expect(worktreeCard().textContent).not.toContain("(default)");
+
+    buttonByText(worktreeCard(), "Use default").click();
+    await settle();
+    expect(ipc.callsTo("settings_reset_worktree_root")[0]?.args).toEqual({ revision: 8 });
+    expect(worktreeCard().textContent).toContain(`${DEFAULT} (default)`);
+    expect(() => buttonByText(worktreeCard(), "Use default")).toThrow();
+  });
+
+  it("disables Choose until a development root gives the worktree root a default", async () => {
+    await startOverview(() => overview({ development_root: null, workspaces: [] }));
+    expect(worktreeCard().textContent).toContain("not set");
+    expect(buttonByText(worktreeCard(), "Choose…").disabled).toBe(true);
+  });
+
+  it("shows a worktree workspace as following its parent, with no control that changes it", async () => {
+    const child = workspace({
+      workspace_id: CHILD,
+      folder_display: "/home/dev/.worktrees/project-fix-abc123",
+      parent_workspace_id: WORKSPACE,
+      worktree_branch: "omgcode/fix-abc123",
+    });
+    await startOverview(() => overview({ workspaces: [workspace(), child] }));
+    // The All workspaces list names the branch instead of the model tools state.
+    expect(root.querySelector(".workspace-links")?.textContent).toContain(
+      "Worktree, branch omgcode/fix-abc123",
+    );
+
+    openWorkspace(1);
+    expect(root.textContent).toContain(WORKTREE_FOLLOWS_PARENT);
+    const facts = root.querySelector(".workspace-block .facts")?.textContent ?? "";
+    expect(facts).toContain("Worktree of/home/dev/project");
+    expect(facts).toContain("Branchomgcode/fix-abc123");
+    expect(root.querySelector("[role=radiogroup]")).toBeNull();
+    expect(root.querySelector("#workspace-model-tools")).toBeNull();
+    expect(root.textContent).toContain("Model tools on");
+
+    buttonByText(root, "Open its workspace").click();
+    expect(root.querySelector(".workspace-title")?.textContent).toBe("/home/dev/project");
+    expect(root.querySelector("[role=radiogroup]")).not.toBeNull();
   });
 });

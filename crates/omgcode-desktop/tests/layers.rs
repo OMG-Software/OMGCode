@@ -177,6 +177,7 @@ fn settings_window_is_granted_only_its_own_commands() {
             "allow-settings-check-for-updates",
             "allow-settings-choose-package-cache",
             "allow-settings-choose-root",
+            "allow-settings-choose-worktree-root",
             "allow-settings-clear-git-identity",
             "allow-settings-clear-package-cache",
             "allow-settings-clear-scope",
@@ -201,6 +202,7 @@ fn settings_window_is_granted_only_its_own_commands() {
             "allow-settings-remove-toolchain-profile",
             "allow-settings-remove-web-fetch-host",
             "allow-settings-repair-data-folder",
+            "allow-settings-reset-worktree-root",
             "allow-settings-revoke-claude-code",
             "allow-settings-revoke-container-grant",
             "allow-settings-save-chat-defaults",
@@ -246,8 +248,9 @@ fn no_dialog_plugin_or_other_tauri_plugin_is_a_dependency() {
     // The settings handlers may open dialogs. Outside settings only the two
     // provider choices in main, starting a terminal in main, removing a review
     // in main, opening a file with another application in main, and Allow
-    // host in approvals may open one, as may saving an update package in main
-    // (ADR-0089, ADR-0110, ADR-0120, ADR-0124, ADR-0144, ADR-0155, ADR-0162).
+    // host in approvals may open one, as may saving an update package and
+    // removing a session worktree in main (ADR-0089, ADR-0110, ADR-0120,
+    // ADR-0124, ADR-0144, ADR-0155, ADR-0162, ADR-0163).
     let single_dialog_handlers = [
         ("chat.rs", "connection_select"),
         ("sessions.rs", "session_setup"),
@@ -256,6 +259,7 @@ fn no_dialog_plugin_or_other_tauri_plugin_is_a_dependency() {
         ("reviews.rs", "review_remove"),
         ("files.rs", "workspace_file_open_with"),
         ("updates.rs", "update_download"),
+        ("worktrees.rs", "worktree_remove"),
     ];
     for (path, text) in handler_sources() {
         let opens_dialogs = text.contains("NativePrompt");
@@ -293,15 +297,15 @@ fn build_script_declares_the_shared_command_list() {
     assert!(build.contains("include!(\"src/command_names.rs\")"));
     assert!(build.contains(".commands(COMMAND_NAMES)"));
 
-    // And the shared list holds the 112 unique policy names.
+    // And the shared list holds the 116 unique policy names.
     let listed: Vec<&str> = COMMAND_NAMES_SOURCE
         .lines()
         .filter_map(|line| line.trim().strip_prefix('"'))
         .filter_map(|rest| rest.strip_suffix("\","))
         .collect();
     let unique: BTreeSet<&str> = listed.iter().copied().collect();
-    assert_eq!(listed.len(), 112);
-    assert_eq!(unique.len(), 112);
+    assert_eq!(listed.len(), 116);
+    assert_eq!(unique.len(), 116);
     let policy: Vec<&str> = Command::ALL.into_iter().map(Command::name).collect();
     assert_eq!(listed, policy);
 }
@@ -389,13 +393,13 @@ fn frontend_clients_call_only_commands_the_policy_gives_their_window() {
     );
     let main_calls: BTreeSet<String> = main_calls.union(&channel_calls).cloned().collect();
 
-    // Then the main side uses all 50 main commands.
+    // Then the main side uses all 52 main commands.
     let main_commands: BTreeSet<String> = commands_for(WindowLabel::Main)
         .into_iter()
         .map(str::to_owned)
         .collect();
     assert!(main_calls.is_subset(&main_commands), "{main_calls:?}");
-    assert_eq!(main_calls.len(), 50);
+    assert_eq!(main_calls.len(), 52);
     assert_eq!(main_calls, main_commands);
 
     // ...the approvals client uses exactly the three approval commands...
@@ -412,7 +416,7 @@ fn frontend_clients_call_only_commands_the_policy_gives_their_window() {
         .collect();
     assert_eq!(settings_calls, settings_commands);
 
-    // Together they cover all 112 policy commands.
+    // Together they cover all 116 policy commands.
     let union: BTreeSet<String> = main_calls
         .union(&approval_calls)
         .cloned()
@@ -670,10 +674,10 @@ fn generate_handler_registers_exactly_the_policy_commands() {
         .map(|entry| entry.rsplit("::").next().expect("segment"))
         .collect();
 
-    // Then they are the 112 shared names, once each.
+    // Then they are the 116 shared names, once each.
     let unique: BTreeSet<&str> = registered.iter().copied().collect();
-    assert_eq!(registered.len(), 112);
-    assert_eq!(unique.len(), 112);
+    assert_eq!(registered.len(), 116);
+    assert_eq!(unique.len(), 116);
     let shared: BTreeSet<&str> = COMMAND_NAMES_SOURCE
         .lines()
         .filter_map(|line| line.trim().strip_prefix('"'))
@@ -690,7 +694,7 @@ fn generate_handler_registers_exactly_the_policy_commands() {
 #[test]
 fn every_handler_authorizes_its_own_command_before_touching_the_service() {
     let handlers = all_handlers();
-    assert_eq!(handlers.len(), 112);
+    assert_eq!(handlers.len(), 116);
     for handler in handlers {
         // Given the command the function name denotes.
         let command = Command::ALL
@@ -828,7 +832,7 @@ fn handler_parameters_match_the_keys_the_frontend_passes() {
     }
     assert_eq!(
         expected.len(),
-        112,
+        116,
         "all commands are called by the frontend"
     );
 

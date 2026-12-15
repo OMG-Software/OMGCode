@@ -331,8 +331,12 @@ function removeWorkspace(workspace: WorkspaceSettingsView, { submit, actions }: 
   );
 }
 
-/** The page's header: the folder, then the model-tools switch on the right. */
+/**
+ * The page's header: the folder, then the model-tools switch on the right. A session worktree's
+ * header shows the state as text instead, because its settings follow its parent (ADR-0163).
+ */
 function workspaceHead(workspace: WorkspaceSettingsView, ctx: SectionContext): HTMLElement {
+  const worktree = workspace.parent_workspace_id !== null;
   return el(
     "header",
     { class: "page-head workspace-head" },
@@ -340,14 +344,79 @@ function workspaceHead(workspace: WorkspaceSettingsView, ctx: SectionContext): H
     el(
       "div",
       { class: "page-head-text" },
-      el("p", { class: "eyebrow", text: "Workspace" }),
+      el("p", { class: "eyebrow", text: worktree ? "Session worktree" : "Workspace" }),
       el("h2", {
         class: "page-title workspace-title",
         text: workspace.folder_display,
         attrs: { tabindex: "-1" },
       }),
     ),
-    modelToolsToggle(workspace, ctx),
+    worktree
+      ? el("span", {
+          class: "switch-state",
+          text: workspace.model_tools ? "Model tools on" : "Model tools off",
+        })
+      : modelToolsToggle(workspace, ctx),
+  );
+}
+
+/** Says that a session worktree's settings are its parent's (ADR-0163). */
+export const WORKTREE_FOLLOWS_PARENT =
+  "This is a session worktree. It follows the settings of the workspace it came from: change them there.";
+
+/** The folder of a worktree's parent, or a line saying it is not registered here. */
+function parentFolder(workspace: WorkspaceSettingsView, ctx: SectionContext): string {
+  const parent = ctx.overview.workspaces.find(
+    (w) => w.workspace_id === workspace.parent_workspace_id,
+  );
+  return parent?.folder_display ?? "not registered";
+}
+
+/**
+ * A session worktree's page (ADR-0163): which workspace it came from and its branch, its
+ * preferences read-only, and no control that changes them, since core refuses every change with
+ * `worktree_follows_parent`. Unregistering stays, as for any workspace.
+ */
+function worktreeBlock(
+  workspace: WorkspaceSettingsView,
+  ctx: SectionContext,
+  removable: boolean,
+): HTMLElement {
+  const parentId = workspace.parent_workspace_id;
+  const parentShown =
+    removable &&
+    parentId !== null &&
+    ctx.overview.workspaces.some((w) => w.workspace_id === parentId);
+  return el(
+    "div",
+    { class: "workspace-block" },
+    workspaceHead(workspace, ctx),
+    el(
+      "p",
+      { class: "access-help" },
+      icon("shield"),
+      el("span", { text: WORKTREE_FOLLOWS_PARENT }),
+    ),
+    card(
+      "Worktree",
+      facts([
+        ["Worktree of", parentFolder(workspace, ctx)],
+        ["Branch", workspace.worktree_branch ?? "unknown"],
+        ["Identifier", workspace.workspace_id],
+      ]),
+      parentShown && parentId !== null
+        ? el(
+            "div",
+            { class: "row-actions" },
+            button("Open its workspace", () => ctx.open("workspaces", parentId)),
+          )
+        : null,
+    ),
+    card(
+      "Permissions (from its workspace)",
+      facts(PERMISSION_LABELS.map(([key, label]) => [label, accessLabel(workspace[key])])),
+    ),
+    removable ? removeWorkspace(workspace, ctx) : null,
   );
 }
 
@@ -383,6 +452,9 @@ export function workspaceBlock(
   ctx: SectionContext,
   removable: boolean,
 ): HTMLElement {
+  if (workspace.parent_workspace_id !== null) {
+    return worktreeBlock(workspace, ctx, removable);
+  }
   return el(
     "div",
     { class: "workspace-block" },
@@ -429,9 +501,54 @@ export function developmentRoot(overview: SettingsOverview, { submit, actions }:
   );
 }
 
+/** What the worktree root card says (ADR-0163). */
+export const WORKTREE_ROOT_HELP =
+  "Session worktrees are created here. Each worktree's sessions get the same access as the workspace they came from.";
+
+/**
+ * The folder that holds session worktrees (ADR-0163): the chosen one, or the default under the
+ * development root. **Use default** shows only while one is recorded. Rust opens the folder dialog
+ * and the confirmation; the window sends the revision only.
+ */
+export function worktreeRoot(overview: SettingsOverview, { submit, actions }: SectionContext) {
+  const chosen = overview.worktree_root;
+  const shown =
+    chosen ??
+    (overview.worktree_root_default === null
+      ? "not set"
+      : `${overview.worktree_root_default} (default)`);
+  const choose = button("Choose…", () => submit(actions.chooseWorktreeRoot()));
+  choose.disabled = overview.development_root === null && chosen === null;
+  return el(
+    "section",
+    { class: "block root-card worktree-root" },
+    el(
+      "div",
+      { class: "root-card-text" },
+      settingInfo(
+        "Worktree root",
+        "A session started with Create a worktree gets its own Git worktree in a new folder here. Changing the root moves nothing: existing worktrees stay where they are. Use default returns to the .worktrees folder in the development root.",
+        el("h3", { text: "Worktree root" }),
+      ),
+      el("span", { class: "root", text: shown }),
+      el("span", { class: "muted", text: WORKTREE_ROOT_HELP }),
+    ),
+    el(
+      "div",
+      { class: "row-actions" },
+      choose,
+      chosen === null ? null : button("Use default", () => submit(actions.resetWorktreeRoot())),
+    ),
+  );
+}
+
 /** One registered workspace on the All workspaces page; choosing it opens its page. */
 function workspaceLink(workspace: WorkspaceSettingsView, ctx: SectionContext): HTMLElement {
-  const state = workspace.model_tools ? "Model tools on" : "Model tools off";
+  const tools = workspace.model_tools ? "Model tools on" : "Model tools off";
+  const state =
+    workspace.parent_workspace_id === null
+      ? tools
+      : `Worktree, branch ${workspace.worktree_branch ?? "unknown"}`;
   // The name repeats the visible text, folder first, so a screen reader hears the state too.
   const open = button("", () => ctx.open("workspaces", workspace.workspace_id), {
     class: "workspace-link",
@@ -504,6 +621,7 @@ export function renderWorkspaces(ctx: SectionContext): HTMLElement[] {
     pageHead("Workspaces", "All workspaces", WORKSPACES_HELP, register),
     gone,
     developmentRoot(ctx.overview, ctx),
+    worktreeRoot(ctx.overview, ctx),
     workspaceList(ctx),
   ].filter((node): node is HTMLElement => node !== null);
 }

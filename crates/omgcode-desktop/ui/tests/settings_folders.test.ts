@@ -54,6 +54,8 @@ function folder(id: string, name: string, extra: Partial<GrantedFolderView> = {}
 function workspace(folders: GrantedFolderView[]) {
   return {
     workspace_id: A,
+    parent_workspace_id: null,
+    worktree_branch: null,
     folder_display: "/home/dev/a",
     model_tools: true,
     read: "allow",
@@ -82,6 +84,8 @@ function overview(
   return {
     revision: 3,
     development_root: "/home/dev",
+    worktree_root: null,
+    worktree_root_default: null,
     workspaces: [workspace(folders)],
     connection: {
       endpoint: "http://127.0.0.1:1234/v1",

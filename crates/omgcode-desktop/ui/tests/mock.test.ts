@@ -617,6 +617,75 @@ describe("mock backend", () => {
     expect(chosen.stale).toBe(false);
   });
 
+  it("creates a session worktree, offers it after the archive, and removes it (ADR-0163)", async () => {
+    const { invoke } = createMockBackend();
+    const before = (await invoke("settings_overview", {})) as SettingsOverview;
+    expect(before.worktree_root).toBeNull();
+    expect(before.worktree_root_default).toBe(`${before.development_root}/.worktrees`);
+    const parent = before.workspaces[0]?.workspace_id;
+    const created = (await invoke("session_create", {
+      workspace_id: parent,
+      title: "Fix the build",
+      setup: null,
+      worktree: true,
+      fetch: false,
+    })) as { session_id: string };
+    const { workspaces } = (await invoke("workspace_list", {})) as WorkspaceList;
+    const child = workspaces.find((w) => w.parent_workspace_id === parent);
+    expect(child?.folder_display).toMatch(/\/\.worktrees\/.+-fix-the-build-[0-9a-f]{6}$/);
+    const recorded = (await invoke("settings_overview", {})) as SettingsOverview;
+    expect(recorded.worktree_root).toBe(before.worktree_root_default);
+    // A worktree follows its parent: its own preferences cannot change.
+    await expect(
+      invoke("settings_set_permissions", {
+        workspace_id: child?.workspace_id,
+        revision: recorded.revision,
+        permissions: {},
+      }),
+    ).rejects.toMatchObject({ code: "worktree_follows_parent" });
+
+    // No offer while the session is active.
+    expect(await invoke("worktree_offer", { session_id: created.session_id })).toBeNull();
+    await invoke("session_archive", { session_id: created.session_id });
+    const offer = (await invoke("worktree_offer", { session_id: created.session_id })) as {
+      folder: string;
+      branch: string;
+    };
+    expect(offer.folder).toBe(child?.folder_display);
+    expect(offer.branch).toMatch(/^omgcode\/fix-the-build-[0-9a-f]{6}$/);
+    expect(
+      await invoke("worktree_remove", { session_id: created.session_id, delete_branch: true }),
+    ).toEqual({ branch: "deleted" });
+    const after = (await invoke("workspace_list", {})) as WorkspaceList;
+    expect(after.workspaces.some((w) => w.parent_workspace_id === parent)).toBe(false);
+    expect(await invoke("worktree_offer", { session_id: created.session_id })).toBeNull();
+  });
+
+  it("refuses a fetch without task networking and chooses and resets the worktree root", async () => {
+    const { invoke } = createMockBackend();
+    const overview = (await invoke("settings_overview", {})) as SettingsOverview;
+    const closed = overview.workspaces.find((w) => w.task_network === "deny");
+    await expect(
+      invoke("session_create", {
+        workspace_id: closed?.workspace_id,
+        title: "t",
+        worktree: true,
+        fetch: true,
+      }),
+    ).rejects.toMatchObject({ code: "worktree_fetch_failed" });
+    await expect(
+      invoke("settings_reset_worktree_root", { revision: overview.revision }),
+    ).rejects.toMatchObject({ code: "worktree_root_not_recorded" });
+    const chosen = (await invoke("settings_choose_worktree_root", {
+      revision: overview.revision,
+    })) as SettingsOverview;
+    expect(chosen.worktree_root).toBe("/home/worktrees");
+    const reset = (await invoke("settings_reset_worktree_root", {
+      revision: chosen.revision,
+    })) as SettingsOverview;
+    expect(reset.worktree_root).toBeNull();
+  });
+
   it("opens Workspace settings for the workspace a new session belongs to", async () => {
     const { invoke } = createMockBackend();
     const { workspaces } = (await invoke("workspace_list", {})) as WorkspaceList;
@@ -1261,6 +1330,7 @@ describe("mock backend", () => {
         read: "allow",
         write: "allow",
         execute: "allow",
+        parent_workspace_id: null,
       });
     });
   });

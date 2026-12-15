@@ -116,4 +116,8 @@ pub const COMMAND_NAMES: &[&str] = &[
     "update_check",
     "update_download",
     "update_dismiss",
+    "settings_choose_worktree_root",
+    "settings_reset_worktree_root",
+    "worktree_offer",
+    "worktree_remove",
 ];

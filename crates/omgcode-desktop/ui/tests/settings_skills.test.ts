@@ -23,6 +23,8 @@ const B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 function workspace(id: string, folder: string): SettingsOverview["workspaces"][number] {
   return {
     workspace_id: id,
+    parent_workspace_id: null,
+    worktree_branch: null,
     folder_display: folder,
     model_tools: true,
     read: "allow",
@@ -58,6 +60,8 @@ function overview(
   return {
     revision: 5,
     development_root: "/home/dev",
+    worktree_root: null,
+    worktree_root_default: null,
     workspaces: [workspace(A, "/home/dev/a"), workspace(B, "/home/dev/b")],
     connection: {
       endpoint: "http://127.0.0.1:1234/v1",

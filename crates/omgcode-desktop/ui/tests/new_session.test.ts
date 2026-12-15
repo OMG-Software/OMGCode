@@ -13,7 +13,7 @@ import {
   HOSTED_WARNING,
   UNLISTED_SUFFIX,
 } from "../src/main/model_picker";
-import { createNewSessionDialog, type NewSessionDialog } from "../src/main/new_session";
+import { createNewSessionDialog, FETCH_HELP, type NewSessionDialog } from "../src/main/new_session";
 import {
   buttonByText,
   choose,
@@ -28,6 +28,7 @@ import {
 
 const WORKSPACE: WorkspaceChoice = {
   workspace_id: "w1",
+  parent_workspace_id: null,
   folder_display: "C:\\work",
   model_tools: true,
   read: "allow",
@@ -302,6 +303,8 @@ describe("new session dialog: model list", () => {
       workspace_id: "w1",
       title: "Fresh",
       setup: { setup_id: "setup-1", model: "", reasoning_effort: null },
+      worktree: true,
+      fetch: false,
     });
   });
 
@@ -482,5 +485,98 @@ describe("new session dialog: no workspace", () => {
     await settle();
     expect(ipc.callsTo("settings_show_window")).toHaveLength(1);
     expect(dialog.element.open).toBe(false);
+  });
+});
+
+describe("new session dialog: worktree (ADR-0163)", () => {
+  const WORKTREE: WorkspaceChoice = {
+    ...WORKSPACE,
+    workspace_id: "w2",
+    folder_display: "C:\\worktrees\\work-fix-abc123",
+    parent_workspace_id: "w1",
+  };
+
+  function check(label: string): HTMLInputElement {
+    const found = Array.from(dialog.element.querySelectorAll("label.field-check")).find(
+      (each) => each.textContent === label,
+    );
+    const box = found?.querySelector("input");
+    if (box === null || box === undefined) {
+      throw new Error(`No ${label} checkbox`);
+    }
+    return box;
+  }
+
+  function toggle(box: HTMLInputElement): void {
+    box.click();
+  }
+
+  async function create(): Promise<Record<string, unknown> | undefined> {
+    typeTitle("Fresh");
+    choose(modelSelect(), "qwen");
+    buttonByText(dialog.element, "Create").click();
+    await settle();
+    return ipc.callsTo("session_create")[0]?.args;
+  }
+
+  it("offers a worktree by default, without a fetch, and says what a fetch needs", async () => {
+    await show();
+    const worktree = check("Create a worktree");
+    const fetch = check("Fetch origin first");
+    expect(worktree.checked).toBe(true);
+    expect(fetch.checked).toBe(false);
+    expect(fetch.disabled).toBe(false);
+    expect(dialog.element.textContent).toContain(FETCH_HELP);
+    expect(await create()).toMatchObject({ worktree: true, fetch: false });
+  });
+
+  it("sends a fetch only with a worktree", async () => {
+    await show();
+    toggle(check("Fetch origin first"));
+    expect(await create()).toMatchObject({ workspace_id: "w1", worktree: true, fetch: true });
+  });
+
+  it("disables and clears Fetch origin first while no worktree is wanted", async () => {
+    await show();
+    const fetch = check("Fetch origin first");
+    toggle(fetch);
+    toggle(check("Create a worktree"));
+    expect(fetch.checked).toBe(false);
+    expect(fetch.disabled).toBe(true);
+
+    // Turning the worktree back on enables the fetch again, still unchecked.
+    toggle(check("Create a worktree"));
+    expect(fetch.disabled).toBe(false);
+    expect(fetch.checked).toBe(false);
+
+    toggle(check("Create a worktree"));
+    expect(await create()).toMatchObject({ worktree: false, fetch: false });
+  });
+
+  it("hides the worktree choices for a workspace that is itself a worktree", async () => {
+    await show({
+      workspace_list: () => ({ development_root_set: true, workspaces: [WORKSPACE, WORKTREE] }),
+    });
+    const fields = field(".worktree-fields");
+    expect(fields.hidden).toBe(false);
+    choose(field('[aria-label="Workspace"]'), "w2");
+    expect(fields.hidden).toBe(true);
+    // A checked box that is hidden is not sent: a worktree gets no worktree of its own.
+    expect(check("Create a worktree").checked).toBe(true);
+    expect(await create()).toMatchObject({ workspace_id: "w2", worktree: false, fetch: false });
+  });
+
+  it("shows the worktree failure Rust reports and creates nothing", async () => {
+    await show({
+      session_create: () =>
+        rejection("worktree_fetch_failed", "git fetch origin failed: no network."),
+    });
+    toggle(check("Fetch origin first"));
+    await create();
+    expect(errorLine().textContent).toBe(
+      "git fetch origin failed: no network. (worktree_fetch_failed)",
+    );
+    expect(created).toEqual([]);
+    expect(dialog.element.open).toBe(true);
   });
 });

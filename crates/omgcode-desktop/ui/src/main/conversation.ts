@@ -41,6 +41,7 @@ import {
   renderEntries,
   replyStartSeq,
 } from "./transcript";
+import { createWorktreeOffer } from "./worktree_offer";
 
 const MAX_PAGES_PER_LOAD = 50;
 /**
@@ -155,6 +156,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
   });
   composer.element.prepend(messageSplitter.element);
   const noticeLine = el("p", { class: "notice", attrs: { role: "status" } });
+  // After an archive, the offer to remove the session's worktree (ADR-0163).
+  const worktreeOffer = createWorktreeOffer({ onRemoved: () => deps.onTreeChanged() });
   const empty = el(
     "div",
     { class: "pane-empty" },
@@ -168,6 +171,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     reviewHeader.element,
     transcript,
     noticeLine,
+    worktreeOffer.element,
     composer.element,
   );
   content.hidden = true;
@@ -212,21 +216,16 @@ export function createConversation(deps: ConversationDeps): Conversation {
     if (actions.archive) {
       append(
         buttons,
-        iconButton(
-          "archive",
-          "Archive",
-          () => void runAction(() => api.sessionArchive(current.session_id)),
-        ),
+        iconButton("archive", "Archive", () => void archive(current.session_id)),
       );
     }
     if (actions.restore) {
       append(
         buttons,
-        iconButton(
-          "restore",
-          "Restore",
-          () => void runAction(() => api.sessionRestore(current.session_id)),
-        ),
+        iconButton("restore", "Restore", () => {
+          worktreeOffer.clear();
+          void runAction(() => api.sessionRestore(current.session_id));
+        }),
       );
     }
     if (actions.interrupt && !confirmInterrupt) {
@@ -644,9 +643,10 @@ export function createConversation(deps: ConversationDeps): Conversation {
     return opening === token && session?.session_id === id;
   }
 
-  async function runAction(action: () => Promise<SessionSummary>): Promise<void> {
+  /** Runs one header action; answers with the summary it returned, or `null` when it failed. */
+  async function runAction(action: () => Promise<SessionSummary>): Promise<SessionSummary | null> {
     if (session === null) {
-      return;
+      return null;
     }
     confirmInterrupt = false;
     const id = session.session_id;
@@ -663,20 +663,32 @@ export function createConversation(deps: ConversationDeps): Conversation {
           // hit it has not shown yet; another session's pane is left alone.
           await open(updated, folder, highlightSeq);
         }
-        return;
+        return updated;
       }
       session = updated;
       setNotice(null);
       renderHeader();
       deps.onTreeChanged();
       await reload(false);
+      return updated;
     } catch (reason) {
-      if (!stillOn(id, token)) {
-        return;
+      if (stillOn(id, token)) {
+        const error = toIpcError(reason);
+        setNotice({ text: `${error.message} (${error.code})`, error: true });
+        renderHeader();
       }
-      const error = toIpcError(reason);
-      setNotice({ text: `${error.message} (${error.code})`, error: true });
-      renderHeader();
+      return null;
+    }
+  }
+
+  /**
+   * Archives the session and, when that succeeded and the session is still shown, offers to remove
+   * its worktree if it has one that no other active session uses (ADR-0163).
+   */
+  async function archive(id: string): Promise<void> {
+    const archived = await runAction(() => api.sessionArchive(id));
+    if (archived?.archived === true && session?.session_id === id) {
+      await worktreeOffer.check(id);
     }
   }
 
@@ -790,6 +802,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       opening += 1;
       entries = [];
       setNotice(null);
+      worktreeOffer.clear();
       chatState = runner.isActive(next.session_id) ? "running" : "idle";
       composer.setSkills([]);
       void loadSkills(next.session_id, opening);
@@ -827,6 +840,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       resizeObserver?.disconnect();
       messageSplitter.dispose();
       reviewHeader.dispose();
+      worktreeOffer.clear();
       runner.dispose();
       composer.dispose();
     },

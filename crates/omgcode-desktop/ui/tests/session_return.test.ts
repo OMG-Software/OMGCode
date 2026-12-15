@@ -176,6 +176,7 @@ describe("New session from a workspace row", () => {
   const workspaces: WorkspaceChoice[] = [
     {
       workspace_id: "w-one",
+      parent_workspace_id: null,
       folder_display: "C:\\work\\one",
       model_tools: false,
       read: "allow",
@@ -184,6 +185,7 @@ describe("New session from a workspace row", () => {
     },
     {
       workspace_id: "w-two",
+      parent_workspace_id: null,
       folder_display: "/home/dev/two",
       model_tools: false,
       read: "allow",

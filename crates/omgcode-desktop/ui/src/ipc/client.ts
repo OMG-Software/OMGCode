@@ -37,6 +37,8 @@ import type {
   UpdateView,
   WorkspaceList,
   WorkspaceListing,
+  WorktreeOffer,
+  WorktreeRemoval,
 } from "./types";
 
 /** The only module that imports `@tauri-apps/api`. All IPC goes through `invokeCommand`. */
@@ -144,8 +146,40 @@ export const api = {
   sessionInterrupt: (sessionId: string) =>
     invokeCommand<SessionSummary>("session_interrupt", { session_id: sessionId }),
   workspaceList: () => invokeCommand<WorkspaceList>("workspace_list", {}),
-  sessionCreate: (workspaceId: string, title: string, setup: SessionSetupChoice) =>
-    invokeCommand<SessionSummary>("session_create", { workspace_id: workspaceId, title, setup }),
+  /**
+   * Creates a session. With `worktree`, Rust first makes a Git worktree of the workspace on a new
+   * branch from its main branch and runs the session there; `fetch` first runs one confined
+   * `git fetch origin` (ADR-0163). The webview names the workspace, never a folder or branch.
+   */
+  sessionCreate: (
+    workspaceId: string,
+    title: string,
+    setup: SessionSetupChoice,
+    worktree: boolean,
+    fetch: boolean,
+  ) =>
+    invokeCommand<SessionSummary>("session_create", {
+      workspace_id: workspaceId,
+      title,
+      setup,
+      worktree,
+      fetch,
+    }),
+  /**
+   * The worktree of an archived session that Rust may remove, or `null` (ADR-0163). Folder and
+   * branch are display text only and are never sent back.
+   */
+  worktreeOffer: (sessionId: string) =>
+    invokeCommand<WorktreeOffer | null>("worktree_offer", { session_id: sessionId }),
+  /**
+   * Removes an archived session's worktree after a native confirmation Rust shows; with
+   * `deleteBranch`, its branch too when merged. Sends the session only.
+   */
+  worktreeRemove: (sessionId: string, deleteBranch: boolean) =>
+    invokeCommand<WorktreeRemoval>("worktree_remove", {
+      session_id: sessionId,
+      delete_branch: deleteBranch,
+    }),
   /** Confirms a provider, when chosen explicitly, and lists models before creating a session. */
   sessionSetup: (provider: SessionSetupProvider) =>
     invokeCommand<SessionSetup>("session_setup", { provider }),

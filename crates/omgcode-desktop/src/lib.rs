@@ -323,7 +323,11 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::reviews::review_progress,
             commands::reviews::review_cancel,
             commands::reviews::review_info,
-            commands::reviews::review_remove
+            commands::reviews::review_remove,
+            commands::settings::settings_choose_worktree_root,
+            commands::settings::settings_reset_worktree_root,
+            commands::worktrees::worktree_offer,
+            commands::worktrees::worktree_remove
         ])
         .build(tauri::generate_context!());
     match built {

@@ -57,6 +57,8 @@ function overview(
   return {
     revision: 5,
     development_root: "/home/dev",
+    worktree_root: null,
+    worktree_root_default: null,
     workspaces: [],
     connection: {
       endpoint: "http://127.0.0.1:1234/v1",

@@ -15,7 +15,8 @@ use omgcode_app::desktop::{
     ReviewStartRequest, SearchHit, SearchRequest, SearchResult, SearchRoleDto,
     SessionCreateRequest, SessionRequest, SessionStatus, SessionSummary, SessionTree, SnippetPart,
     ToolOutcomeDto, ToolsMode, TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest,
-    TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup, WorkspaceList,
+    TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup, WorkspaceList, WorktreeOffer,
+    WorktreeRemoval, WorktreeRemoveRequest,
 };
 use omgcode_core::policy::Access;
 use omgcode_core::review::fetch::Phase;
@@ -809,6 +810,17 @@ fn every_serialized_interface_has_exactly_the_fields_types_ts_declares() {
             })),
         ),
         ("ReviewInfoView", keys_of(&info)),
+        (
+            "WorktreeOffer",
+            keys_of(&json_of(&WorktreeOffer {
+                folder: "f".to_owned(),
+                branch: "omgcode/b".to_owned(),
+            })),
+        ),
+        (
+            "WorktreeRemoval",
+            keys_of(&json_of(&WorktreeRemoval { branch: "deleted" })),
+        ),
         ("SessionSummary", keys_of(&tree["groups"][0]["sessions"][0])),
         ("WorkspaceGroup", keys_of(&tree["groups"][0])),
         ("SessionTree", keys_of(&tree)),
@@ -1049,7 +1061,9 @@ fn requests_match_the_argument_objects_the_client_sends() {
     let by_session: SessionRequest = wire(json!({"session_id": session}));
     assert_eq!(by_session.session_id, session);
 
-    assert!(client.contains("{ workspace_id: workspaceId, title, setup }"));
+    assert!(client.contains(
+        "workspace_id: workspaceId,\n      title,\n      setup,\n      worktree,\n      fetch,"
+    ));
     assert!(client.contains("\"session_setup\", { provider }"));
     let create: SessionCreateRequest = wire(json!({"workspace_id": session, "title": "t"}));
     assert_eq!(create.title, "t");
@@ -1066,6 +1080,18 @@ fn requests_match_the_argument_objects_the_client_sends() {
         setup.reasoning_effort,
         Some(omgcode_app::desktop::ReasoningEffort::High)
     );
+
+    let create: SessionCreateRequest = wire(json!({
+        "workspace_id": session, "title": "t", "setup": null, "worktree": true, "fetch": false,
+    }));
+    assert!(create.worktree && !create.fetch);
+
+    // ADR-0163: the worktree offer and removal name the session only.
+    assert!(client.contains("\"worktree_offer\", { session_id: sessionId }"));
+    assert!(client.contains("session_id: sessionId,\n      delete_branch: deleteBranch,"));
+    let remove: WorktreeRemoveRequest = wire(json!({"session_id": session, "delete_branch": true}));
+    assert_eq!(remove.session_id, session);
+    assert!(remove.delete_branch);
 
     assert!(client.contains("{ session_id: sessionId, message, settings, skills }"));
     let send: ChatSendRequest = wire(json!({

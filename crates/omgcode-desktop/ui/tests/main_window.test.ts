@@ -12,6 +12,7 @@ import {
   SET_CONTEXT_IN_SETTINGS,
   tokenLabel,
 } from "../src/main/composer";
+import { branchOutcomeText } from "../src/main/worktree_offer";
 import { createMockBackend } from "../src/mock/backend";
 import { HOSTILE } from "../src/mock/fixtures";
 import {
@@ -640,6 +641,7 @@ describe("conversation", () => {
       session_tree: treeOf(s),
       session_transcript: () => page(s, []),
       session_archive: () => ({ ...s, archived: true }),
+      worktree_offer: () => null,
     });
     itemFor("s-one").click();
     await settle();
@@ -650,6 +652,93 @@ describe("conversation", () => {
     archive.click();
     await settle();
     expect(ipc.callsTo("session_archive")[0]?.args).toEqual({ session_id: "s-one" });
+    // A session with no worktree to remove offers nothing (ADR-0163).
+    expect(ipc.callsTo("worktree_offer")[0]?.args).toEqual({ session_id: "s-one" });
+    expect((root.querySelector(".worktree-offer") as HTMLElement).hidden).toBe(true);
+  });
+
+  describe("the worktree offer after an archive (ADR-0163)", () => {
+    const OFFER = {
+      folder: "/home/dev/.worktrees/project-fix-abc123",
+      branch: "omgcode/fix-abc123",
+    };
+
+    function offerBar(): HTMLElement {
+      return root.querySelector(".worktree-offer") as HTMLElement;
+    }
+
+    async function archived(more: Record<string, Handler> = {}): Promise<void> {
+      await start({
+        session_tree: treeOf(s),
+        session_transcript: () => page(s, []),
+        session_archive: () => ({ ...s, archived: true }),
+        worktree_offer: () => OFFER,
+        ...more,
+      });
+      itemFor("s-one").click();
+      await settle();
+      buttonByLabel(root.querySelector(".pane-header") as HTMLElement, "Archive").click();
+      await settle();
+    }
+
+    it("offers to remove the worktree, removes it with its merged branch, and says so", async () => {
+      await archived({ worktree_remove: () => ({ branch: "deleted" }) });
+      expect(offerBar().hidden).toBe(false);
+      expect(offerBar().textContent).toContain(
+        `This session's worktree is still on disk: ${OFFER.folder} (branch ${OFFER.branch})`,
+      );
+      const trees = ipc.callsTo("session_tree").length;
+      buttonByText(offerBar(), "Remove worktree").click();
+      await settle();
+      // The window names the session only; Rust confirms natively with the folder and branch.
+      expect(ipc.callsTo("worktree_remove")[0]?.args).toEqual({
+        session_id: "s-one",
+        delete_branch: true,
+      });
+      expect(offerBar().querySelector(".worktree-offer-message")?.textContent).toBe(
+        branchOutcomeText("deleted", OFFER.branch),
+      );
+      expect(ipc.callsTo("session_tree").length).toBeGreaterThan(trees);
+      buttonByText(offerBar(), "Close").click();
+      expect(offerBar().hidden).toBe(true);
+    });
+
+    it("says why an unmerged branch was kept", async () => {
+      await archived({ worktree_remove: () => ({ branch: "kept_not_merged" }) });
+      buttonByText(offerBar(), "Remove worktree").click();
+      await settle();
+      expect(offerBar().textContent).toContain("was kept because it is not merged");
+    });
+
+    it("keeps the worktree on Keep and asks nothing more", async () => {
+      await archived();
+      buttonByText(offerBar(), "Keep").click();
+      expect(offerBar().hidden).toBe(true);
+      expect(ipc.callsTo("worktree_remove")).toHaveLength(0);
+    });
+
+    it("keeps the offer when the confirmation is declined, and shows a refusal", async () => {
+      let answer = (): unknown => rejection("cancelled", "The operator declined.");
+      await archived({ worktree_remove: () => answer() });
+      buttonByText(offerBar(), "Remove worktree").click();
+      await settle();
+      expect(offerBar().querySelector(".error")).toBeNull();
+      expect(buttonByText(offerBar(), "Remove worktree").disabled).toBe(false);
+
+      answer = () => rejection("git_worktree_dirty", "The worktree has uncommitted changes.");
+      buttonByText(offerBar(), "Remove worktree").click();
+      await settle();
+      expect(offerBar().querySelector(".error")?.textContent).toBe(
+        "The worktree has uncommitted changes. (git_worktree_dirty)",
+      );
+      expect(buttonByText(offerBar(), "Remove worktree").disabled).toBe(false);
+    });
+
+    it("asks for no offer when the archive failed", async () => {
+      await archived({ session_archive: () => rejection("busy", "A turn is running.") });
+      expect(ipc.callsTo("worktree_offer")).toHaveLength(0);
+      expect(offerBar().hidden).toBe(true);
+    });
   });
 
   it("restores an archived session from an icon button named in its tooltip", async () => {
@@ -1145,6 +1234,7 @@ describe("approvals segment and new session", () => {
             read: "allow",
             write: "prompt",
             execute: "deny",
+            parent_workspace_id: null,
           },
         ],
       }),
@@ -1205,6 +1295,9 @@ describe("approvals segment and new session", () => {
       workspace_id: "w1",
       title: "Fresh",
       setup: { setup_id: "setup-ollama", model: "qwen", reasoning_effort: "high" },
+      // A session worktree is on by default; fetching first is off (ADR-0163).
+      worktree: true,
+      fetch: false,
     });
     expect(root.querySelector(".pane-header")?.textContent).toContain("Fresh");
   });
