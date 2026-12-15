@@ -101,6 +101,14 @@ pub struct SessionCreateRequest {
     pub title: String,
     /// Initial provider, model, and effort from the new-session dialog.
     pub setup: Option<SessionSetupChoice>,
+    /// Create a Git worktree for the session on a new branch from the main
+    /// branch, and run the session in it (ADR-0163). Off when absent.
+    #[serde(default)]
+    pub worktree: bool,
+    /// With `worktree`, run `git fetch origin` in the workspace first, which
+    /// needs task networking and a Git toolchain profile.
+    #[serde(default)]
+    pub fetch: bool,
 }
 
 /// The provider the new-session dialog is asking to use.
@@ -805,6 +813,9 @@ pub struct WorkspaceChoice {
     pub write: Access,
     /// The execute preference: `deny`, `prompt`, or `allow`.
     pub execute: Access,
+    /// For a session worktree, the workspace it was made from, whose
+    /// settings it follows (ADR-0163); `None` for an ordinary workspace.
+    pub parent_workspace_id: Option<Uuid>,
 }
 
 /// The `workspace_list` response.
@@ -1187,6 +1198,11 @@ pub struct SessionSkills {
 pub struct WorkspaceSettingsView {
     /// The workspace identifier.
     pub workspace_id: Uuid,
+    /// For a session worktree, the workspace whose settings it follows
+    /// (ADR-0163); its own settings cannot be changed.
+    pub parent_workspace_id: Option<Uuid>,
+    /// For a session worktree, its branch, display-safe.
+    pub worktree_branch: Option<String>,
     /// Display-safe folder text.
     pub folder_display: String,
     /// The model-tools preference.
@@ -2148,6 +2164,12 @@ pub struct SettingsOverview {
     pub revision: u64,
     /// Display-safe development root, if one is set.
     pub development_root: Option<String>,
+    /// Display-safe worktree root the operator chose or the first worktree
+    /// recorded, if any (ADR-0163).
+    pub worktree_root: Option<String>,
+    /// Display-safe default worktree root, `<development root>/.worktrees`,
+    /// used when none is recorded; `None` without a development root.
+    pub worktree_root_default: Option<String>,
     /// Registered workspaces.
     pub workspaces: Vec<WorkspaceSettingsView>,
     /// This process's model connection.

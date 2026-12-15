@@ -427,6 +427,7 @@ fn workspace_and_approval_responses_have_exactly_the_declared_keys() {
             read: Access::Allow,
             write: Access::Deny,
             execute: Access::Prompt,
+            parent_workspace_id: None,
         }],
     });
     assert_shape(
@@ -442,6 +443,7 @@ fn workspace_and_approval_responses_have_exactly_the_declared_keys() {
             ("read", "string"),
             ("write", "string"),
             ("execute", "string"),
+            ("parent_workspace_id", "string|null"),
         ],
     );
     assert_shape(
@@ -749,6 +751,7 @@ fn every_serialized_interface_has_exactly_the_fields_types_ts_declares() {
             read: Access::Deny,
             write: Access::Deny,
             execute: Access::Deny,
+            parent_workspace_id: Some(id()),
         }],
     });
     let detail = json_of(&ApprovalDetail {
@@ -1264,7 +1267,15 @@ fn a_session_create_request_has_no_way_to_carry_a_path() {
         workspace_id: _,
         title: _,
         setup: _,
+        worktree,
+        fetch,
     } = wire(json!({"workspace_id": Uuid::new_v4(), "title": "t"}));
+    // An older caller that names neither creates no worktree.
+    assert!(!worktree && !fetch);
+    let request: SessionCreateRequest = wire(json!({
+        "workspace_id": Uuid::new_v4(), "title": "t", "worktree": true, "fetch": true
+    }));
+    assert!(request.worktree && request.fetch);
 }
 
 #[test]

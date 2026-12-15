@@ -865,6 +865,7 @@ impl DesktopError {
             ControlError::WebHost(refusal) => Self::new(refusal.as_str(), refusal.to_string()),
             ControlError::ReviewClosed => Self::review_closed(),
             ControlError::ReviewRefused(reason) => Self::new("review_refused", *reason),
+            ControlError::Worktree(refusal) => Self::new(refusal.code(), refusal.message()),
             ControlError::Io(_)
             | ControlError::Container(_)
             | ControlError::ProfileRemoval(_)

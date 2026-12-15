@@ -131,6 +131,7 @@ mod wire;
 mod workspace_entries;
 mod workspace_file;
 mod workspaces;
+mod worktrees;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -219,6 +220,7 @@ pub use self::workspace_file::{
     DiffRunKind, DiffRunView, FileDiffState, FileDiffView, FileHandlerView, FileHandlers, FileView,
     FileViewState, WorkspaceFileRequest, WorkspaceOpenWithRequest,
 };
+pub use self::worktrees::{WorktreeOffer, WorktreeRemoval, WorktreeRemoveRequest};
 use crate::credential_source::resolve_connection_and_kind;
 use crate::{
     AppError, ErrorKind, LmToken, LocalConnection, LocalEndpoint, TokenSource,

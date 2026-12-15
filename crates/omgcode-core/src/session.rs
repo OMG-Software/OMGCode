@@ -1558,7 +1558,11 @@ struct ManifestPayload {
 struct EmptyPayload {}
 
 /// Bound retained titles and refuse titles with no visible text.
-fn validate_title(title: &str) -> Result<(), SessionError> {
+///
+/// # Errors
+///
+/// The error a session creation with this title would return.
+pub fn validate_title(title: &str) -> Result<(), SessionError> {
     if title.trim().is_empty() || title.len() > MAX_TITLE_BYTES {
         return Err(SessionError::InvalidValue(
             "title must be 1 to 256 UTF-8 bytes",

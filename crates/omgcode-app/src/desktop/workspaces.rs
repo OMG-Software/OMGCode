@@ -43,6 +43,9 @@ impl DesktopService {
                     read: permissions.read,
                     write: permissions.write,
                     execute: permissions.execute,
+                    parent_workspace_id: store
+                        .worktree(workspace.id())
+                        .map(|record| *record.parent_id().as_uuid()),
                 }
             })
             .collect();
@@ -98,6 +101,9 @@ impl DesktopService {
             }
             Some((id, Some(path))) => (id, path),
         };
+        if request.worktree {
+            return self.session_create_in_worktree(workspace_id, request);
+        }
         let journal = match request.setup {
             None => create_session(&inner.data_root, &path, &request.title)
                 .map_err(|error| DesktopError::from_create(&error))?,
