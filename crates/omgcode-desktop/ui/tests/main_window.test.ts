@@ -337,6 +337,67 @@ describe("search", () => {
     const found = root.querySelector('.highlight[data-seq="4"]') as HTMLElement;
     expect(found.textContent).toContain("needle a");
   });
+
+  const reply = (seq: number, text: string): TranscriptEntry => ({
+    seq,
+    timestamp: "2026-01-02T10:00:00Z",
+    kind: "message",
+    role: "assistant",
+    source: "provider",
+    text,
+    call_id: null,
+  });
+
+  async function openHitAt(seq: number, handler: Handler): Promise<void> {
+    const found: SearchResult = {
+      truncated: false,
+      hits: [{ ...(hit.hits[0] as SearchResult["hits"][number]), seq }],
+    };
+    await start({ session_search: () => found, session_transcript: handler });
+    type(root.querySelector('input[type="search"]') as HTMLInputElement, "need");
+    await settle(250);
+    (root.querySelector(".hit") as HTMLButtonElement).click();
+    await settle();
+  }
+
+  it("reads pages until a hit beyond the first page is loaded and highlights it", async () => {
+    const s = hit.hits[0]?.session as SessionSummary;
+    const pages = new Map<number | null, TranscriptEntry[]>([
+      [null, [reply(1, "unrelated reply"), userMessage(2, "one")]],
+      [2, [reply(3, "another reply"), userMessage(4, "three")]],
+      [4, [userMessage(5, "needle"), userMessage(6, "last")]],
+    ]);
+    const next = new Map<number | null, number | null>([
+      [null, 2],
+      [2, 4],
+      [4, null],
+    ]);
+    await openHitAt(5, (args) =>
+      page(s, pages.get(args.after_seq as number | null) ?? [], {
+        next_after_seq: next.get(args.after_seq as number | null) ?? null,
+      }),
+    );
+    const marked = root.querySelectorAll(".highlight");
+    expect(marked).toHaveLength(1);
+    expect((marked[0] as HTMLElement).dataset.seq).toBe("5");
+  });
+
+  it("highlights the joined reply that holds a hit on one of its later parts", async () => {
+    const s = hit.hits[0]?.session as SessionSummary;
+    await openHitAt(3, () =>
+      page(s, [userMessage(1, "q"), reply(2, "one "), reply(3, "needle "), reply(4, "end")]),
+    );
+    const marked = root.querySelectorAll(".highlight");
+    expect(marked).toHaveLength(1);
+    expect((marked[0] as HTMLElement).dataset.seq).toBe("2");
+    expect(marked[0]?.classList.contains("bubble-assistant")).toBe(true);
+  });
+
+  it("highlights nothing when the hit is not in the transcript, not an earlier reply", async () => {
+    const s = hit.hits[0]?.session as SessionSummary;
+    await openHitAt(500, () => page(s, [userMessage(1, "q"), reply(2, "unrelated reply")]));
+    expect(root.querySelector(".highlight")).toBeNull();
+  });
 });
 
 describe("session rows", () => {
@@ -606,6 +667,84 @@ describe("conversation", () => {
     restore.click();
     await settle();
     expect(ipc.callsTo("session_restore")[0]?.args).toEqual({ session_id: "s-arch" });
+  });
+
+  describe("when another session is opened first", () => {
+    const a = session({ session_id: "s-a", title: "Session A" });
+    const b = session({ session_id: "s-b", title: "Session B" });
+    const byId = (id: unknown): SessionSummary => (id === "s-a" ? a : b);
+
+    it("keeps the pane on the newer session when a slow action of the earlier one finishes", async () => {
+      let finish: (value: SessionSummary) => void = () => undefined;
+      await start({
+        session_tree: treeOf(a, b),
+        session_transcript: (args) => page(byId(args.session_id), [userMessage(1, "hi")]),
+        session_archive: () =>
+          new Promise<SessionSummary>((resolve) => {
+            finish = resolve;
+          }),
+      });
+      itemFor("s-a").click();
+      await settle();
+      buttonByLabel(root.querySelector(".pane-header") as HTMLElement, "Archive").click();
+      await settle();
+      itemFor("s-b").click();
+      await settle();
+      const treeCalls = ipc.callsTo("session_tree").length;
+      finish({ ...a, archived: true });
+      await settle();
+      const header = root.querySelector(".pane-header") as HTMLElement;
+      expect(header.textContent).toContain("Session B");
+      expect(header.textContent).not.toContain("Session A");
+      expect(ipc.callsTo("session_tree").length).toBeGreaterThan(treeCalls);
+      expect(ipc.callsTo("session_transcript").at(-1)?.args).toMatchObject({ session_id: "s-b" });
+    });
+
+    it("shows no error of an earlier session's failed action on the newer one", async () => {
+      let fail: (reason: unknown) => void = () => undefined;
+      await start({
+        session_tree: treeOf(a, b),
+        session_transcript: (args) => page(byId(args.session_id), [userMessage(1, "hi")]),
+        session_archive: () =>
+          new Promise<SessionSummary>((_resolve, reject) => {
+            fail = reject;
+          }),
+      });
+      itemFor("s-a").click();
+      await settle();
+      buttonByLabel(root.querySelector(".pane-header") as HTMLElement, "Archive").click();
+      await settle();
+      itemFor("s-b").click();
+      await settle();
+      fail({ code: "journal_busy", message: "Session A is busy." });
+      await settle();
+      expect(root.textContent).not.toContain("Session A is busy.");
+      expect((root.querySelector(".pane-header") as HTMLElement).textContent).toContain(
+        "Session B",
+      );
+    });
+
+    it("shows no send error of an earlier session on the newer one", async () => {
+      let fail: (reason: unknown) => void = () => undefined;
+      await start({
+        session_tree: treeOf(a, b),
+        session_transcript: (args) => page(byId(args.session_id), [userMessage(1, "hi")]),
+        chat_send: () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      });
+      itemFor("s-a").click();
+      await settle();
+      type(root.querySelector(".message-box") as HTMLTextAreaElement, "hello");
+      buttonByText(root, "Send").click();
+      await settle();
+      itemFor("s-b").click();
+      await settle();
+      fail({ code: "provider_failed", message: "Session A send failed." });
+      await settle();
+      expect(root.textContent).not.toContain("Session A send failed.");
+    });
   });
 });
 

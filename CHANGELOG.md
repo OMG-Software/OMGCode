@@ -6,6 +6,17 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.101.6: a search hit beyond the first loaded transcript page no
+  longer highlights an unrelated reply, and a session action, send, or cancel
+  that finishes after the operator opened another session no longer redraws or
+  reports into the open one. Opening a hit now reads pages until its entry is
+  loaded, within the 50-page bound, and the joined-reply fallback applies only
+  to a reply whose loaded parts include the hit. A slow action of the earlier
+  session now only refreshes the tree, and its errors are not shown on the new
+  session. Regression tests in `ui/tests/main_window.test.ts` failed on the
+  unfixed code: the page-loading hit, the unloaded hit, and the three
+  session-switch cases (action result, action error, send error). Not run in
+  the real desktop application; Vitest against the fake transport only.
 - Version 0.101.2: context compaction works after a long turn, and its
   summary request asks for a summary
   ([ADR-0157](docs/adr/0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md)).

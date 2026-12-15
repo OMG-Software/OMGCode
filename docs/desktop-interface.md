@@ -939,7 +939,11 @@ Reading a transcript uses the lock-free inspection path:
   live preview after it, and a notice that the saved messages appear when the
   turn ends; a session it never loaded shows the failure. Opening a session
   without a search hit reads pages to the end, up to 50, and follows its end
-  (ADR-0130).
+  (ADR-0130). Opening a search hit reads pages until the hit's entry is loaded,
+  within the same 50; a hit on a later part of a joined reply highlights that
+  reply, and a hit that is not loaded highlights nothing. A session action,
+  send, or cancel that fails or finishes after the operator opened another
+  session changes nothing in the open pane and only refreshes the tree.
 - A journal that fails validation reports `invalid_journal` with a stable code.
 
 Transcript text, tool arguments, and snippets are returned as recorded. The
