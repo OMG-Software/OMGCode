@@ -2919,7 +2919,9 @@ installed application
   each data folder gets a fair share of the directory entries read. Hidden,
   `NoDisplay`, `Terminal`, and other-desktop entries,
   and entries whose program is missing or whose `Exec` line cannot be parsed,
-  are left out. On Windows it asks the shell for the extension's recommended
+  are left out, as is an entry that puts `%f`, `%F`, `%u`, or `%U` inside a
+  quoted argument or after a shell, interpreter, or launcher such as `sh -c`
+  or `env` (ADR-0159). On Windows it asks the shell for the extension's recommended
   handlers, one call at a time on a COM thread with a 10-second wait; a busy
   shell or a late answer is an error, not an empty list. At most 24 are
   listed. Each is a display-safe name, an identifier, and a default flag. A

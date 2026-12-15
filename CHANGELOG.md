@@ -6,6 +6,18 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.101.7: **Open with** no longer offers an installed application
+  whose `Exec` line would put the file's path into shell code
+  ([ADR-0159](docs/adr/0159-refuse-desktop-entries-that-put-the-file-path-into-shell-code.md)).
+  `Exec=sh -c "editor %f"` expanded to a script holding the raw path, so a
+  workspace file named like `a$(touch x).txt` ran code as the operator outside
+  the sandbox once they confirmed that application. An entry is now left out
+  when a file code is inside a quoted argument or follows a shell, interpreter,
+  or launcher such as `env`; `editor --file=%f`, `editor %f`, and a quoted
+  program path still work. The new test listing entries failed on the unfixed
+  code (it offered all nine hostile entries). Only fixture entries on Linux
+  were tested; no real application or Windows was.
+
 - Version 0.101.2: context compaction works after a long turn, and its
   summary request asks for a summary
   ([ADR-0157](docs/adr/0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md)).
