@@ -939,7 +939,17 @@ Reading a transcript uses the lock-free inspection path:
   live preview after it, and a notice that the saved messages appear when the
   turn ends; a session it never loaded shows the failure. Opening a session
   without a search hit reads pages to the end, up to 50, and follows its end
-  (ADR-0130).
+  (ADR-0130). Opening a search hit reads pages until the hit's entry is loaded,
+  within the same 50; when the last page read ends inside a stored reply, up to
+  four more pages are read to finish it, so a hit in those pages also loads. A
+  hit on a later part of a joined reply highlights that reply, and a hit that
+  is not loaded highlights nothing. A session action, send, or cancel that
+  fails or finishes after the operator opened another session changes nothing
+  in that session's pane. An action that succeeds then refreshes the tree, and
+  if the operator has since returned to its session, the pane reads that
+  session again. A late failure refreshes nothing, and a late send or cancel
+  does not refresh the tree itself; the tree is refreshed when the turn's
+  settled chat status arrives.
 - A journal that fails validation reports `invalid_journal` with a stable code.
 
 Transcript text, tool arguments, and snippets are returned as recorded. The
@@ -2919,7 +2929,9 @@ installed application
   each data folder gets a fair share of the directory entries read. Hidden,
   `NoDisplay`, `Terminal`, and other-desktop entries,
   and entries whose program is missing or whose `Exec` line cannot be parsed,
-  are left out. On Windows it asks the shell for the extension's recommended
+  are left out, as is an entry that puts `%f`, `%F`, `%u`, or `%U` inside a
+  quoted argument or after a shell, interpreter, or launcher such as `sh -c`
+  or `env` (ADR-0159). On Windows it asks the shell for the extension's recommended
   handlers, one call at a time on a COM thread with a 10-second wait; a busy
   shell or a late answer is an error, not an empty list. At most 24 are
   listed. Each is a display-safe name, an identifier, and a default flag. A

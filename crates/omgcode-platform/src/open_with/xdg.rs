@@ -17,6 +17,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
+use std::fs;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -614,14 +615,18 @@ fn parse_entry(dirs: &Dirs, id: &str, path: &Path, text: &str) -> Option<Entry> 
     if exec.is_empty() {
         return None;
     }
-    let program_name = exec.remove(0);
+    let (program_name, _) = exec.remove(0);
     if program_name.contains('%') {
         return None;
     }
     let program = resolve_program(dirs, &program_name)?;
+    if file_code_reaches_code(&program_name, &program, &exec) {
+        return None;
+    }
+    let arguments: Vec<String> = exec.into_iter().map(|(text, _)| text).collect();
     let launch = Launch {
         program,
-        arguments: exec,
+        arguments,
         icon: keys.get("Icon").filter(|icon| !icon.is_empty()).cloned(),
         name: name.clone(),
         entry_file: path.to_path_buf(),
@@ -643,22 +648,25 @@ fn parse_entry(dirs: &Dirs, id: &str, path: &Path, text: &str) -> Option<Entry> 
 /// Split an `Exec` value into arguments under the specification's quoting
 /// rules: an argument in double quotes may hold spaces, and inside it a
 /// backslash escapes `"`, `` ` ``, `$`, and `\`. `None` for an unterminated
-/// quote.
-fn split_exec(value: &str) -> Option<Vec<String>> {
+/// quote. Each argument comes with whether any part of it was quoted.
+fn split_exec(value: &str) -> Option<Vec<(String, bool)>> {
     let mut arguments = Vec::new();
     let mut current = String::new();
     let mut in_argument = false;
+    let mut quoted = false;
     let mut chars = value.chars();
     while let Some(c) = chars.next() {
         match c {
             ' ' | '\t' | '\n' => {
                 if in_argument {
-                    arguments.push(std::mem::take(&mut current));
+                    arguments.push((std::mem::take(&mut current), quoted));
                     in_argument = false;
+                    quoted = false;
                 }
             }
             '"' => {
                 in_argument = true;
+                quoted = true;
                 loop {
                     match chars.next()? {
                         '"' => break,
@@ -680,9 +688,63 @@ fn split_exec(value: &str) -> Option<Vec<String>> {
         }
     }
     if in_argument {
-        arguments.push(current);
+        arguments.push((current, quoted));
     }
     Some(arguments)
+}
+
+/// Whether a file field code (`%f`, `%F`, `%u`, `%U`) would put the file's
+/// name where a program reads code or a command line (ADR-0159). Two shapes:
+/// the code is inside an argument that was quoted in the entry, where the
+/// specification leaves field codes undefined and a wrapper such as
+/// `sh -c "editor %f"` splices the raw path into a script; or the program, or
+/// an argument before the code, is a shell, an interpreter, or a launcher
+/// such as `env`, which reads an argument as code (`sh -c editor%f`).
+/// A name may hold `$(...)`, `;`, or backquotes, so neither entry is offered.
+fn file_code_reaches_code(
+    program_name: &str,
+    program: &Path,
+    arguments: &[(String, bool)],
+) -> bool {
+    let mut interpreter = is_interpreter(program_name)
+        || program
+            .file_name()
+            .is_some_and(|name| is_interpreter(&name.to_string_lossy()))
+        || fs::canonicalize(program).is_ok_and(|real| {
+            real.file_name()
+                .is_some_and(|name| is_interpreter(&name.to_string_lossy()))
+        });
+    for (text, quoted) in arguments {
+        if has_file_code(text) && (*quoted || interpreter) {
+            return true;
+        }
+        interpreter = interpreter || is_interpreter(text);
+    }
+    false
+}
+
+/// Whether `text` holds `%f`, `%F`, `%u`, or `%U`; `%%` is a literal percent.
+fn has_file_code(text: &str) -> bool {
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' && matches!(chars.next(), Some('f' | 'F' | 'u' | 'U')) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a program name, by its last path component, is a shell, a script
+/// interpreter, or a launcher that runs another program from its arguments.
+fn is_interpreter(name: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "sh", "bash", "dash", "zsh", "ksh", "mksh", "ash", "csh", "tcsh", "fish", "busybox", "env",
+        "node", "nodejs", "deno", "bun", "lua", "luajit", "php", "pwsh", "xargs", "nohup",
+        "setsid", "nice", "timeout", "script", "eval", "exec", "command", "flock", "stdbuf",
+    ];
+    const PREFIX: &[&str] = &["python", "perl", "ruby", "pypy", "tclsh", "wish", "guile"];
+    let base = name.rsplit('/').next().unwrap_or(name);
+    EXACT.contains(&base) || PREFIX.iter().any(|prefix| base.starts_with(prefix))
 }
 
 /// The arguments after the program, with field codes expanded for `file`.

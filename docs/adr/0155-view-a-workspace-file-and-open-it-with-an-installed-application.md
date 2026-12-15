@@ -125,8 +125,10 @@ The operator chose three things:
      rules. The file's absolute path replaces `%f` or `%F` as one argument,
      and its percent-encoded `file:` URI replaces `%u` or `%U`; the path is
      appended when there is no file code. An empty argument in the entry
-     stays an empty argument. The program runs directly, never
-     through a shell:
+     stays an empty argument. An entry that would put a file code inside a
+     quoted argument or after a shell or interpreter is not offered
+     ([ADR-0159](0159-refuse-desktop-entries-that-put-the-file-path-into-shell-code.md)).
+     The program runs directly, never through a shell:
      - in a new process group;
      - in the entry's `Path` folder, or else the workspace folder;
      - with null standard streams;
@@ -216,6 +218,7 @@ The operator chose three things:
 - [ADR-0101](0101-make-every-section-divider-movable.md)
 - [ADR-0124](0124-add-an-operator-terminal-to-the-desktop-terminal-tab.md)
 - [ADR-0144](0144-fetch-reviews-from-github-into-isolated-review-folders-and-run-review-sessions.md)
+- [ADR-0159](0159-refuse-desktop-entries-that-put-the-file-path-into-shell-code.md)
 - [ADR-0153](0153-prepare-the-linux-desktops-cgroup-before-it-starts-any-child.md)
 - [Desktop interface](../desktop-interface.md)
 - [Desktop Entry Specification](https://specifications.freedesktop.org/desktop-entry-spec/latest/)
