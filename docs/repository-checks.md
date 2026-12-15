@@ -370,9 +370,10 @@ distributions do not share `target/release`.
 Limits:
 
 - Only the start-up checks run on these distributions, in containers without
-  a display. The workspace tests do not, no window has been opened from an
-  installed package, and the desktop entry's association with the running
-  window is unverified.
+  a display. The workspace tests do not, and no window has been opened from
+  an installed package in CI. The desktop entry's association with the
+  running window was observed only on Fedora 45 under KDE Plasma 6.8.4 on
+  Wayland (ADR-0163).
 - The packages are unsigned. openSUSE's `zypper` needs `--allow-unsigned-rpm`.
 - No package was checked with `lintian` or `rpmlint`, and the `.deb` names no
   maintainer email.
