@@ -19,7 +19,7 @@ use omgcode_app::{
     ChatHooks, ChatSettings, ChatStreamEvent, ChatTurnInput, ChatTurnOutput, ModelClient,
     compact_journal, create_session, run_chat_turn,
 };
-use omgcode_core::context::ContextBudget;
+use omgcode_core::context::{ContextBudget, Cutoff};
 use omgcode_core::control::ControlStore;
 use omgcode_core::policy::{Access, PermissionSet, WriteToolAccess};
 use omgcode_core::provider::{LocalModelClient, LocalModelConfig, ReasoningEffort};
@@ -1405,6 +1405,196 @@ fn compacting(endpoint: &str) -> ChatSettings {
     chat
 }
 
+/// Settings whose trigger is 40,000 tokens and that compact automatically.
+fn compacting_at_40k(endpoint: &str) -> ChatSettings {
+    let mut chat = settings(endpoint);
+    chat.compact_threshold = 40_000;
+    chat.auto_compact = true;
+    chat
+}
+
+/// Record one completed turn: `request`, then `replies` assistant messages
+/// of `bytes` bytes each, as a long agentic turn leaves its interim replies.
+fn long_turn(journal: &mut SessionJournal, request: &str, replies: usize, bytes: usize) {
+    let request_id = journal.start_turn().expect("turn");
+    journal
+        .record_message(MessageRole::User, request)
+        .expect("user message");
+    for index in 0..replies {
+        journal
+            .record_message(
+                MessageRole::Assistant,
+                &format!("step {index}: {}", "w".repeat(bytes)),
+            )
+            .expect("assistant message");
+    }
+    journal.complete_turn(request_id).expect("complete turn");
+}
+
+/// The role and content of each message of a recorded chat request.
+fn sent_messages(body: &str) -> Vec<(String, String)> {
+    let body: Value = serde_json::from_str(body).expect("request body");
+    body["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .map(|message| {
+            (
+                message["role"].as_str().expect("role").to_owned(),
+                message["content"].as_str().expect("content").to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The compaction record's message boundary, from the journal events.
+fn compacted_boundary(events: &[Value]) -> Option<u64> {
+    events
+        .iter()
+        .rev()
+        .find(|event| event["type"] == "context.compacted")
+        .and_then(|event| event["payload"]["compacted_messages"].as_u64())
+}
+
+#[test]
+fn a_session_of_one_long_turn_compacts_that_turn_before_the_next() {
+    // Given a session whose only turn is one request and a long run of
+    // replies, over the 40,000-token trigger.
+    let fixture = Fixture::new(false);
+    let mut journal = fixture.journal();
+    long_turn(&mut journal, "do the whole task", 6, 12_000);
+    let recorded = 7;
+    let server = common::MockServer::start(vec![
+        common::Step::reply(text("The task was done in six steps.")),
+        common::Step::reply(text("next answer")),
+    ]);
+
+    // When the next turn runs with auto-compaction.
+    let output = turn(
+        &mut journal,
+        &fixture.data,
+        &compacting_at_40k(&server.endpoint),
+        None,
+        "what next?",
+        &mut ChatHooks::default(),
+    )
+    .expect("the long turn is compacted and the next turn runs");
+
+    // Then the whole earlier turn was summarized, because the next request
+    // was not yet recorded, and the turn ran under the trigger.
+    let (served, requests) = server.finish_recorded();
+    assert_eq!(served, 2);
+    assert_eq!(output.reply(), "next answer");
+    let events = close_and_read(journal);
+    assert_eq!(compacted_boundary(&events), Some(recorded));
+    let sent = sent_messages(&requests[1].body);
+    assert!(sent.iter().all(|(_, content)| !content.contains("step 0")));
+    assert_eq!(
+        sent.last().map(|(_, content)| content.as_str()),
+        Some("what next?")
+    );
+}
+
+#[test]
+fn a_long_latest_turn_after_a_short_one_is_compacted_with_it() {
+    // Given a short exchange followed by a long turn, over the trigger.
+    let fixture = Fixture::new(false);
+    let mut journal = fixture.journal();
+    long_turn(&mut journal, "first question", 1, 10);
+    long_turn(&mut journal, "do the whole task", 6, 12_000);
+    let server = common::MockServer::start(vec![
+        common::Step::reply(text("Two turns: a question and a task.")),
+        common::Step::reply(text("next answer")),
+    ]);
+
+    // When the next turn runs with auto-compaction.
+    let output = turn(
+        &mut journal,
+        &fixture.data,
+        &compacting_at_40k(&server.endpoint),
+        None,
+        "what next?",
+        &mut ChatHooks::default(),
+    )
+    .expect("keeping the long turn would leave the context over the trigger");
+
+    // Then both turns were summarized, not only the short one.
+    assert_eq!(server.finish(), 2);
+    assert_eq!(output.reply(), "next answer");
+    assert_eq!(compacted_boundary(&close_and_read(journal)), Some(9));
+}
+
+#[test]
+fn a_short_latest_turn_is_kept_verbatim_when_it_fits_the_target() {
+    // Given long older turns and a short latest exchange, over the trigger.
+    let fixture = Fixture::new(false);
+    let mut journal = fixture.journal();
+    long_turn(&mut journal, "older task", 4, 12_000);
+    long_turn(&mut journal, "latest question", 1, 10);
+    let server = common::MockServer::start(vec![
+        common::Step::reply(text("An older task ran in four steps.")),
+        common::Step::reply(text("next answer")),
+    ]);
+
+    // When the next turn runs with auto-compaction.
+    turn(
+        &mut journal,
+        &fixture.data,
+        &compacting_at_40k(&server.endpoint),
+        None,
+        "what next?",
+        &mut ChatHooks::default(),
+    )
+    .expect("compacting turn");
+
+    // Then the latest exchange stays verbatim after the summary.
+    let (_, requests) = server.finish_recorded();
+    assert_eq!(compacted_boundary(&close_and_read(journal)), Some(5));
+    let sent = sent_messages(&requests[1].body);
+    assert!(sent.iter().any(|(_, content)| content == "latest question"));
+}
+
+#[test]
+fn the_summary_request_ends_with_the_compaction_instructions() {
+    // Given a session over the trigger whose last older message is a reply.
+    let fixture = Fixture::new(false);
+    let mut journal = fixture.journal();
+    long_turn(&mut journal, "older task", 4, 12_000);
+    long_turn(&mut journal, "latest question", 1, 10);
+    let server = common::MockServer::start(vec![
+        common::Step::reply(text("summary")),
+        common::Step::reply(text("next answer")),
+    ]);
+
+    // When the next turn compacts first.
+    turn(
+        &mut journal,
+        &fixture.data,
+        &compacting_at_40k(&server.endpoint),
+        None,
+        "what next?",
+        &mut ChatHooks::default(),
+    )
+    .expect("compacting turn");
+
+    // Then the summarizer is asked, last, to summarize what came before, and
+    // the instructions are not presented as the operator's saved preferences.
+    let (_, requests) = server.finish_recorded();
+    let sent = sent_messages(&requests[0].body);
+    let (role, content) = sent.last().expect("a last message");
+    assert_eq!(role, "user");
+    assert_eq!(content, omgcode_core::context::COMPACTION_INSTRUCTIONS);
+    assert!(
+        sent.iter()
+            .all(|(_, content)| !content.starts_with("Saved user preferences")),
+        "{sent:?}"
+    );
+    assert_eq!(sent[1].1, "older task", "{sent:?}");
+    let (role, reply) = &sent[sent.len() - 2];
+    assert_eq!(role, "assistant");
+    assert!(reply.starts_with("step 3: "), "{reply}");
+}
+
 #[test]
 fn cancelling_the_compaction_before_a_turn_records_nothing() {
     // Given a session over the compaction trigger with auto-compaction, and a
@@ -1517,6 +1707,7 @@ fn a_cancelled_compaction_through_the_command_path_records_nothing() {
             context_tokens: 131_072,
             max_output_tokens: 256,
         },
+        Cutoff::LatestUserTurn,
         &cancel,
     )
     .expect_err("the cancelled compaction fails");

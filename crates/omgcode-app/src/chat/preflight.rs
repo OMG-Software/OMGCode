@@ -3,7 +3,8 @@
 use std::path::Path;
 
 use omgcode_core::context::{
-    ContextBudget, MESSAGE_OVERHEAD, estimate_history_input_tokens, estimate_history_parts,
+    ContextBudget, Cutoff, MAX_SUMMARY_MESSAGE_BYTES, MESSAGE_OVERHEAD, compaction_boundary,
+    estimate_history_input_tokens, estimate_history_parts,
 };
 use omgcode_core::prompt::{self, BASE_PROMPT, ConversationMessage, ConversationRole, PromptError};
 use omgcode_core::provider::{ReasoningEffort, effort_field_bytes};
@@ -20,8 +21,9 @@ use crate::tool_mode::{TOOL_SCHEMA_ESTIMATE_BYTES, tool_replay_allowed};
 ///
 /// A zero threshold is a `configuration` error. Reaching the trigger without
 /// auto-compaction is a `context` error that names the operator's options.
-/// With auto-compaction, the summary client compacts the journal and the
-/// estimate is recomputed from live settings. No control store is held across
+/// With auto-compaction, the summary client compacts the journal, keeping the
+/// latest recorded exchange only when [`pre_turn_cutoff`] finds room for it,
+/// and the estimate is recomputed from live settings. No control store is held across
 /// the summarizer requests. The turn's cancel token stops a summarizer
 /// request; a cancelled compaction is `cancelled` and records nothing.
 pub(super) fn preflight_context(
@@ -70,12 +72,14 @@ pub(super) fn preflight_context(
                 format!("{reason}. Use session compact or rerun chat with --auto-compact."),
             ));
         }
+        let cutoff = pre_turn_cutoff(journal, turn, budget, fixed_extra_bytes, tools_enabled)?;
         let outcome = compact_journal(
             journal,
             data_root,
             summary_client,
             token,
             summary_budget,
+            cutoff,
             turn.cancel,
         )?;
         summarizer_calls = Some(outcome.calls);
@@ -106,6 +110,46 @@ pub(super) fn preflight_context(
         estimate,
         summarizer_calls,
     ))
+}
+
+/// What pre-turn compaction keeps verbatim (ADR-0157).
+///
+/// The turn's request is not recorded yet, so [`Cutoff::Everything`] still
+/// sends it verbatim after the summary. The latest recorded exchange is kept,
+/// as [`Cutoff::LatestUserTurn`], only when the turn would then estimate under
+/// the [compaction target](ContextBudget::compaction_target) and pass the
+/// assembly limits with a summary of the largest accepted size. A long tool
+/// turn, which is how a session usually reaches the trigger, does not fit and
+/// is summarized with the rest. So is a session whose latest request already
+/// follows the prior summary, which would otherwise have nothing to compact.
+fn pre_turn_cutoff(
+    journal: &SessionJournal,
+    turn: &Turn<'_>,
+    budget: ContextBudget,
+    fixed_extra_bytes: usize,
+    tools_enabled: bool,
+) -> Result<Cutoff, AppError> {
+    let Some(boundary) = compaction_boundary(journal, Cutoff::LatestUserTurn) else {
+        return Ok(Cutoff::Everything);
+    };
+    // One history entry per active message, so the boundary indexes both.
+    let history = active_history(journal, turn.data_root, tools_enabled);
+    let kept = history.get(boundary..).unwrap_or_default();
+    let mut projected = Vec::with_capacity(kept.len().saturating_add(2));
+    projected.push(ConversationMessage {
+        role: ConversationRole::User,
+        content: "s".repeat(MAX_SUMMARY_MESSAGE_BYTES),
+    });
+    projected.extend_from_slice(kept);
+    let (estimate, assembly_error) =
+        estimate_request(turn, projected, fixed_extra_bytes, tools_enabled)?;
+    Ok(
+        if assembly_error.is_none() && estimate < budget.compaction_target() {
+            Cutoff::LatestUserTurn
+        } else {
+            Cutoff::Everything
+        },
+    )
 }
 
 /// Whether the next request may replay saved tool results, read from live
@@ -254,7 +298,17 @@ fn estimate_with_user(
     fixed_extra_bytes: usize,
     tools_enabled: bool,
 ) -> Result<(u64, Option<PromptError>), AppError> {
-    let mut history = active_history(journal, turn.data_root, tools_enabled);
+    let history = active_history(journal, turn.data_root, tools_enabled);
+    estimate_request(turn, history, fixed_extra_bytes, tools_enabled)
+}
+
+/// As [`estimate_with_user`], for `history` instead of the active journal.
+fn estimate_request(
+    turn: &Turn<'_>,
+    mut history: Vec<ConversationMessage>,
+    fixed_extra_bytes: usize,
+    tools_enabled: bool,
+) -> Result<(u64, Option<PromptError>), AppError> {
     history.push(ConversationMessage {
         role: ConversationRole::User,
         content: turn.message.to_owned(),

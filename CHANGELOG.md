@@ -6,6 +6,35 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.101.2: context compaction works after a long turn, and its
+  summary request asks for a summary
+  ([ADR-0157](docs/adr/0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md)).
+  Both faults affected every platform and connection.
+  - Pre-turn compaction kept the previous turn whole, because the new
+    request is recorded only after compaction. A session that filled its
+    context through one long tool turn failed with `there is nothing to
+    compact`. After a short exchange and then a long turn, compaction
+    recorded a summary of the short exchange only, the turn failed with
+    `Compaction did not reduce the context below the trigger and assembly
+    limits`, and every later turn found nothing to compact. Now the latest
+    exchange is kept only when the turn would then estimate under 60% of the
+    trigger with the largest accepted summary, and otherwise everything is
+    summarized. A session already stuck this way recovers on its next turn.
+    `session compact` summarizes everything when only the latest exchange
+    follows the prior summary.
+  - Each summarizer request sent the compaction instructions first, as the
+    operator's `Saved user preferences:`, followed by a history that usually
+    ended with a reply. A Claude Code connection also told the model to
+    answer the conversation's last user message. Now the instructions are the
+    request's last user message and say not to continue the conversation.
+  - Core adds `Cutoff`, `compaction_boundary`, `summary_request`, and
+    `ContextBudget::compaction_target`. Summarizer chunks are 256 bytes
+    smaller. The journal format is unchanged.
+  - Tests cover both faults; the cutoff and request tests failed on the
+    unfixed code. Two CLI auto-compaction tests whose triggers are too small
+    to keep the latest exchange beside an 8 KiB summary now expect it
+    summarized. No real model or Windows run was repeated, and the error
+    from the operator's Windows test was not seen.
 - Version 0.101.1: on an SELinux host, the model's edit, multi-edit, and
   delete tools, and trusted CLI apply and restore, can change a file again
   ([ADR-0156](docs/adr/0156-keep-a-files-selinux-label-through-checkpointed-apply.md)).

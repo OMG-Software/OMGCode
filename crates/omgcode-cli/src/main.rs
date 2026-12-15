@@ -22,7 +22,9 @@ use omgcode_app::{
     create_session, data_root, read_lm_token, redact_known_secret, resolve_claude_code,
     resolve_local_connection, run_chat_turn_with_clients,
 };
-use omgcode_core::context::{ContextBudget, DEFAULT_COMPACT_THRESHOLD};
+use omgcode_core::context::{
+    ContextBudget, Cutoff, DEFAULT_COMPACT_THRESHOLD, compaction_boundary,
+};
 use omgcode_core::control::{ClaudeCodePaths, ProviderKind};
 use omgcode_core::prompt::{self, BASE_PROMPT, BASE_PROMPT_VERSION};
 use omgcode_core::provider::claude_code::{
@@ -747,6 +749,15 @@ fn compact_session(
     // compaction records nothing.
     let cancel = CancelToken::new();
     let interrupts = cancel_on_interrupt(&cancel)?;
+    // The latest exchange stays verbatim when there is older history to
+    // summarize. When its request already follows the prior summary, as after
+    // a compaction that kept a long turn, everything is summarized, so the
+    // session is never left with nothing to compact (ADR-0157).
+    let cutoff = if compaction_boundary(&journal, Cutoff::LatestUserTurn).is_some() {
+        Cutoff::LatestUserTurn
+    } else {
+        Cutoff::Everything
+    };
     // Live settings decide whether saved tool results may reach the summarizer.
     let outcome = compact_journal(
         &mut journal,
@@ -758,6 +769,7 @@ fn compact_session(
             context_tokens,
             max_output_tokens: summary_tokens,
         },
+        cutoff,
         &cancel,
     );
     stop_interrupts(interrupts);

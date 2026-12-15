@@ -1,6 +1,9 @@
 # 0041: Compact active context with readable summaries
 
-- Status: Accepted
+- Status: Accepted; amended by
+  [ADR-0157](0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md),
+  which lets pre-turn compaction summarize the latest turn and sends the
+  compaction instructions as the request's last message
 - Date: 2026-11-15
 
 ## Context
