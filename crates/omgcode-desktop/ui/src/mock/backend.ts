@@ -2925,7 +2925,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       title
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
+        .replace(/^-|-$/g, "") // runs are already one dash
         .slice(0, 40) || "session";
     const suffix = (0xa00000 + settings.workspaces.length).toString(16).slice(-6);
     const parentName = parent.folder_display.split(/[\\/]/).pop() ?? "workspace";
