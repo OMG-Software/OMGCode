@@ -544,18 +544,31 @@ impl ControlStore {
     /// Translate a request that names a file-layer scope into the request the
     /// policy evaluator understands, which names the owning workspace, with
     /// the preferences that apply to the scope.
+    ///
+    /// `bound` is the workspace the session is bound to. A session worktree
+    /// has its parent's granted folders (ADR-0163), so a folder of the parent
+    /// used from the worktree is judged as the worktree's own, with the same
+    /// preferences, which the worktree shares with its parent.
     pub(crate) fn scope_request(
         &self,
         request: &PolicyRequest,
+        bound: WorkspaceId,
     ) -> (PolicyRequest, Option<PermissionSet>) {
         match self.scope_permissions(request.workspace_id) {
-            Some((owner, permissions)) => (
-                PolicyRequest {
-                    workspace_id: owner,
-                    ..*request
-                },
-                Some(permissions),
-            ),
+            Some((owner, permissions)) => {
+                let inherited = owner != bound
+                    && self.granted_folder(request.workspace_id).is_some()
+                    && self
+                        .worktree(bound)
+                        .is_some_and(|worktree| worktree.parent_id() == owner);
+                (
+                    PolicyRequest {
+                        workspace_id: if inherited { bound } else { owner },
+                        ..*request
+                    },
+                    Some(permissions),
+                )
+            }
             None => (*request, None),
         }
     }

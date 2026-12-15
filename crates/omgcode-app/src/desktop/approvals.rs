@@ -317,12 +317,20 @@ impl DesktopService {
                 )?
                 .ok_or_else(DesktopError::allow_host_unavailable)?;
             check_host_offer(&store, &status, &host)?;
+            // A worktree workspace's hosts are its parent's, so the
+            // confirmation names the parent and how many worktrees share
+            // them (ADR-0163).
+            let owner = store.settings_owner(status.workspace_id);
             let folder = folder_of_directory(
                 store
-                    .workspace(status.workspace_id)
+                    .workspace(owner)
                     .and_then(WorkspaceRegistration::directory_path),
             );
-            let confirmation = allow_host_confirmation(&folder, host.pattern());
+            let sharing = store
+                .worktrees()
+                .filter(|worktree| worktree.parent_id() == owner)
+                .count();
+            let confirmation = allow_host_confirmation(&folder, sharing, host.pattern());
             (host, confirmation)
         };
         confirm(prompt, &confirmation)?;
@@ -394,13 +402,23 @@ fn allow_host_view(
 }
 
 /// The native confirmation for Allow host. It names the exact host and the
-/// workspace folder, and says that a listed host covers every URL on it.
-fn allow_host_confirmation(workspace_folder: &str, host: &WebHostPattern) -> Confirmation {
+/// workspace folder that owns the list, says how many session worktrees
+/// share that list, and says that a listed host covers every URL on it.
+fn allow_host_confirmation(
+    workspace_folder: &str,
+    worktrees: usize,
+    host: &WebHostPattern,
+) -> Confirmation {
     let host = display_safe_line(host.as_str());
+    let shared = match worktrees {
+        0 => String::new(),
+        1 => "\n\nThe list is shared with the workspace's 1 session worktree.".to_owned(),
+        count => format!("\n\nThe list is shared with the workspace's {count} session worktrees."),
+    };
     Confirmation {
         title: "Allow a web host",
         message: format!(
-            "Approve this fetch and add the host {host} to the allowed web hosts of the workspace\n{workspace_folder}?\n\nWhile web fetch is allow, the model's later fetches from {host} run without asking you, whatever their path or query. Its subdomains are not included. Other pending approvals go out of date, because the settings change.\n\nRemove the host in Settings to be asked again."
+            "Approve this fetch and add the host {host} to the allowed web hosts of the workspace\n{workspace_folder}?{shared}\n\nWhile web fetch is allow, the model's later fetches from {host} run without asking you, whatever their path or query. Its subdomains are not included. Other pending approvals go out of date, because the settings change.\n\nRemove the host in Settings to be asked again."
         ),
     }
 }

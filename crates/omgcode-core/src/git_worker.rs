@@ -509,6 +509,7 @@ pub fn apply_in_worker(
 /// [`GitWorkerError`] as for a read.
 pub(crate) fn add_worktree_in_worker(
     scope: &GitWorkerScope,
+    parent_git: &DirectoryRecord,
     branch: &str,
     destination: &DirectoryRecord,
     identity: Option<&GitIdentity>,
@@ -516,6 +517,7 @@ pub(crate) fn add_worktree_in_worker(
 ) -> Result<WorktreeAdded, GitWorkerError> {
     crate::git_write::validate_branch_name(branch).map_err(GitWorkerError::Write)?;
     let action = Action::WorktreeAdd {
+        parent_git,
         branch,
         destination,
         identity,
@@ -546,6 +548,7 @@ pub(crate) fn add_worktree_in_worker(
 /// As [`add_worktree_in_worker`].
 pub(crate) fn remove_worktree_in_worker(
     scope: &GitWorkerScope,
+    parent_git: &DirectoryRecord,
     worktree: &DirectoryRecord,
     delete_branch: Option<&str>,
     identity: Option<&GitIdentity>,
@@ -555,6 +558,7 @@ pub(crate) fn remove_worktree_in_worker(
         crate::git_write::validate_branch_name(branch).map_err(GitWorkerError::Write)?;
     }
     let action = Action::WorktreeRemove {
+        parent_git,
         worktree,
         delete_branch,
         identity,
@@ -584,12 +588,16 @@ enum Action<'a> {
         expectations: &'a Expectations,
         identity: Option<&'a GitIdentity>,
     },
+    /// `parent_git` is the parent's `.git` the worktree was recorded with;
+    /// the run is refused when the repository's Git folder is another.
     WorktreeAdd {
+        parent_git: &'a DirectoryRecord,
         branch: &'a str,
         destination: &'a DirectoryRecord,
         identity: Option<&'a GitIdentity>,
     },
     WorktreeRemove {
+        parent_git: &'a DirectoryRecord,
         worktree: &'a DirectoryRecord,
         delete_branch: Option<&'a str>,
         identity: Option<&'a GitIdentity>,
@@ -680,6 +688,7 @@ fn stage_run(scope: &GitWorkerScope, action: &Action<'_>) -> Result<StagedRun, G
             Vec::new(),
         ),
         Action::WorktreeAdd {
+            parent_git,
             branch,
             destination,
             identity,
@@ -689,12 +698,14 @@ fn stage_run(scope: &GitWorkerScope, action: &Action<'_>) -> Result<StagedRun, G
             }
             let path = current_path(destination)?;
             let mut writable = write_folders(&workspace, None)?;
+            require_recorded_git(&writable, parent_git)?;
             writable.push(path.clone());
             let wire = WireRequest::worktree_add(&workspace, branch, &path, *identity)?;
             extra.push((path, *destination));
             (wire, writable, Vec::new())
         }
         Action::WorktreeRemove {
+            parent_git,
             worktree,
             delete_branch,
             identity,
@@ -704,6 +715,7 @@ fn stage_run(scope: &GitWorkerScope, action: &Action<'_>) -> Result<StagedRun, G
             }
             let path = current_path(worktree)?;
             let mut writable = write_folders(&workspace, None)?;
+            require_recorded_git(&writable, parent_git)?;
             writable.push(path.clone());
             let wire = WireRequest::worktree_remove(&workspace, &path, *delete_branch, *identity)?;
             extra.push((path, *worktree));
@@ -722,6 +734,22 @@ fn stage_run(scope: &GitWorkerScope, action: &Action<'_>) -> Result<StagedRun, G
         readable,
         checked,
     })
+}
+
+/// Refuse a worktree add or remove whose repository Git folder, found in the
+/// parent workspace, is not the `.git` the worktree was recorded with: a
+/// `.git` replaced since staging must not get the branch or lose its entry
+/// (ADR-0163). The sandbox then binds the folder found to its identity.
+fn require_recorded_git(
+    writable: &[PathBuf],
+    parent_git: &DirectoryRecord,
+) -> Result<(), GitWorkerError> {
+    let recorded = current_path(parent_git)?;
+    if writable.contains(&recorded) {
+        Ok(())
+    } else {
+        Err(GitWorkerError::Write(GitWriteError::Refused))
+    }
 }
 
 /// The live path of a recorded folder, refused when the folder at its path

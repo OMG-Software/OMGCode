@@ -53,8 +53,8 @@ mod tree;
 mod worktree;
 
 pub use worktree::{
-    BranchOutcome, WorktreeAddRequest, WorktreeAdded, WorktreeRemoveRequest, WorktreeRemoved,
-    add_worktree, remove_worktree,
+    BranchOutcome, MAX_BASE_BYTES, WorktreeAddRequest, WorktreeAdded, WorktreeRemoveRequest,
+    WorktreeRemoved, add_worktree, remove_worktree,
 };
 
 #[cfg(test)]
@@ -237,6 +237,12 @@ pub enum GitWriteError {
     #[error("the worktree is locked")]
     #[serde(rename = "git_worktree_locked")]
     WorktreeLocked,
+    /// Checking out the new worktree left files out, such as two names that
+    /// differ only by case on a case-insensitive volume. The worktree and its
+    /// branch were taken back.
+    #[error("the worktree could not check out every file")]
+    #[serde(rename = "git_worktree_checkout_incomplete")]
+    WorktreeCheckoutIncomplete,
 }
 
 impl GitWriteError {
@@ -268,6 +274,7 @@ impl GitWriteError {
             Self::WorktreeMissing => "git_worktree_missing",
             Self::WorktreeDirty => "git_worktree_dirty",
             Self::WorktreeLocked => "git_worktree_locked",
+            Self::WorktreeCheckoutIncomplete => "git_worktree_checkout_incomplete",
         }
     }
 }

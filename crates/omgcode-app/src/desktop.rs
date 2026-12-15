@@ -405,6 +405,13 @@ struct Inner {
     /// Serializes the read-modify-write cycles of the per-session choices file
     /// (ADR-0071). Held for file input and output only.
     session_choices: Mutex<()>,
+    /// The worktree workspaces being removed (ADR-0163). A removal reserves
+    /// its workspace here before its last checks; a restore, a session
+    /// creation, or a turn start in a reserved workspace is refused, and each
+    /// holds this lock from its check until its change is recorded. Lock
+    /// order: this before the turn table and the index; nothing is locked
+    /// inside a removal's reservation.
+    worktree_removals: Mutex<std::collections::HashSet<Uuid>>,
     /// The single, short-lived provider setup for the new-session dialog.
     session_setup: Mutex<Option<session_setup::PreparedSession>>,
     /// Serializes the read-modify-write cycles of the chat preferences file
@@ -510,6 +517,7 @@ impl DesktopService {
                 settings_change: AtomicBool::new(false),
                 settings_scope: Mutex::new(None),
                 session_choices: Mutex::new(()),
+                worktree_removals: Mutex::default(),
                 session_setup: Mutex::new(None),
                 preferences: Mutex::new(()),
                 setup: Mutex::new(None),

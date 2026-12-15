@@ -46,6 +46,9 @@ const WORKTREE_MEMORY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const WORKTREE_PROCESSES: u32 = 64;
 /// CPU-time limit of a worktree run.
 const WORKTREE_CPU_TIME: Duration = Duration::from_secs(540);
+/// Net disk growth a worktree run may cause in its writable folders: a
+/// checkout writes a whole tree, which its input does not bound.
+const WORKTREE_DISK_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 
 /// The time and memory one run may use.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,6 +57,7 @@ pub(super) struct Budget {
     memory: u64,
     cpu: Duration,
     processes: u32,
+    disk: Option<u64>,
 }
 
 impl Budget {
@@ -63,13 +67,16 @@ impl Budget {
         memory: MEMORY_BYTES,
         cpu: CPU_TIME,
         processes: PROCESSES,
+        disk: None,
     };
-    /// Adding or removing a session worktree: 10 minutes, 2 GiB.
+    /// Adding or removing a session worktree: 10 minutes, 2 GiB of memory,
+    /// and 16 GiB of disk growth.
     pub(super) const WORKTREE: Self = Self {
         deadline: WORKTREE_DEADLINE,
         memory: WORKTREE_MEMORY_BYTES,
         cpu: WORKTREE_CPU_TIME,
         processes: WORKTREE_PROCESSES,
+        disk: Some(WORKTREE_DISK_BYTES),
     };
 }
 /// Standard error kept for the supervisor's record. It is never returned.
@@ -157,14 +164,15 @@ fn plan(
         max_stdout_bytes: cap,
         max_stderr_bytes: STDERR_BYTES,
         cleanup_timeout: CLEANUP,
-        // No disk limit is set. A read run has no writable folder, and the
-        // disk monitor measures writable roots. A write run's growth is
-        // bounded by its input (64 paths, 128 MiB of file content).
+        // A tool run has no disk limit. A read run has no writable folder,
+        // and the disk monitor measures writable roots. A write run's growth
+        // is bounded by its input (64 paths, 128 MiB of file content). A
+        // worktree run's checkout is not, so it has one.
         tree: Some(TreeLimits {
             max_memory_bytes: setup.budget.memory,
             max_processes: setup.budget.processes,
             max_cpu_time: setup.budget.cpu,
-            max_disk_bytes: None,
+            max_disk_bytes: setup.budget.disk,
         }),
     };
     Ok((body, cap, spec, confinement, limits))

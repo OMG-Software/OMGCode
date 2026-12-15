@@ -558,8 +558,11 @@ impl WireReply {
                 Self::Applied(applied)
             }
             Self::WorktreeAdded(added) => {
+                // The base is any reference the parent names, such as the
+                // target of `origin/HEAD`, so it has its own bound.
                 if !(valid_reference(&added.branch)
-                    && valid_reference(&added.base)
+                    && added.base.len() <= crate::git_write::MAX_BASE_BYTES
+                    && added.base.starts_with("refs/")
                     && !added.base.chars().any(char::is_control)
                     && valid_id(&added.commit))
                 {

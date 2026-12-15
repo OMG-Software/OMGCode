@@ -18,7 +18,7 @@ export interface NewSessionDialog {
 
 /** The help under **Fetch origin first** (ADR-0163). */
 export const FETCH_HELP =
-  "Runs git fetch origin before branching from the main branch. Needs network access: task networking on for the workspace, a Git toolchain profile assigned to it, and a source control account for a private remote. Without it, the branch starts from origin/main as last fetched (or the local main branch).";
+  "Runs git fetch origin through the trusted runner before the worktree is created. It needs the workspace's execute, read, write, and task networking preferences set to Allow or Ask, a Git toolchain profile assigned to the workspace, and a source control account for a private remote. A worktree without a fetch needs none of these. The new branch starts from the branch that origin/HEAD points to, or else the first of origin/main, origin/master, main, and master that exists. Without a fetch, origin's branches are as last fetched.";
 
 /** The workspace's preferences, using the same labels as Settings. */
 function permissionText(choice: WorkspaceChoice): string {

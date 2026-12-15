@@ -250,10 +250,18 @@ fn body_of_a_session_worktree_is_created_used_and_removed() {
     assert!(created.path.join("scratch.txt").exists());
     fs::remove_file(created.path.join("scratch.txt")).expect("remove");
 
-    // A clean worktree is removed; its unmerged branch is kept.
+    // A clean worktree is removed; its unmerged branch is kept, still at the
+    // commit made in the worktree.
+    let session_commit = branch_tip(&scene.workspace, &created.branch).expect("branch");
+    assert_ne!(session_commit, commit);
     let removed = remove(&scene, created.workspace_id).expect("removed");
     assert_eq!(removed.branch, BranchOutcome::KeptNotMerged);
     assert!(!created.path.exists());
+    assert_eq!(
+        branch_tip(&scene.workspace, &created.branch),
+        Some(session_commit)
+    );
+    assert!(!git_lists(&scene.workspace, &created.path));
     let control = ControlStore::open_existing(&scene.data)
         .expect("open")
         .expect("settings");
@@ -264,10 +272,66 @@ fn body_of_a_session_worktree_is_created_used_and_removed() {
     // A second worktree with no commits of its own is merged, so its branch
     // goes with it.
     let second = create(&scene, parent, "Second");
+    assert!(branch_tip(&scene.workspace, &second.branch).is_some());
     let removed = remove(&scene, second.workspace_id).expect("removed");
     assert_eq!(removed.branch, BranchOutcome::Deleted);
     assert!(!second.path.exists());
+    assert_eq!(branch_tip(&scene.workspace, &second.branch), None);
+
+    // A removal that deleted the files and the `.git` link but not Git's
+    // entry is finished by the next one.
+    let third = create(&scene, parent, "Third");
+    assert!(git_lists(&scene.workspace, &third.path));
+    for entry in fs::read_dir(&third.path).expect("folder") {
+        let path = entry.expect("entry").path();
+        if path.is_dir() {
+            fs::remove_dir_all(&path).expect("remove");
+        } else {
+            fs::remove_file(&path).expect("remove");
+        }
+    }
+    let removed = remove(&scene, third.workspace_id).expect("finished");
+    assert_eq!(removed.branch, BranchOutcome::Deleted);
+    assert!(!third.path.exists());
+    assert!(!git_lists(&scene.workspace, &third.path));
+    assert!(registered(&scene, third.workspace_id).is_none());
+
+    // A worktree whose folder is gone is unregistered, and its branch kept.
+    let fourth = create(&scene, parent, "Fourth");
+    fs::remove_dir_all(&fourth.path).expect("remove");
+    let removed = remove(&scene, fourth.workspace_id).expect("finished");
+    assert_eq!(removed.branch, BranchOutcome::Kept);
+    assert!(registered(&scene, fourth.workspace_id).is_none());
+    assert!(branch_tip(&scene.workspace, &fourth.branch).is_some());
     scene.close();
+}
+
+/// The commit `branch` points to in the repository at `repository`, if it
+/// exists.
+fn branch_tip(repository: &Path, branch: &str) -> Option<gix::ObjectId> {
+    let repo = gix::open_opts(repository, gix::open::Options::isolated()).expect("open");
+    repo.try_find_reference(format!("refs/heads/{branch}").as_str())
+        .expect("reference")
+        .map(|mut reference| reference.peel_to_id().expect("id").detach())
+}
+
+/// Whether the repository at `repository` lists a linked worktree at `folder`.
+fn git_lists(repository: &Path, folder: &Path) -> bool {
+    let repo = gix::open_opts(repository, gix::open::Options::isolated()).expect("open");
+    let wanted = folder.file_name().expect("name");
+    repo.worktrees().expect("worktrees").iter().any(|proxy| {
+        proxy
+            .base()
+            .is_ok_and(|base| base.file_name() == Some(wanted))
+    })
+}
+
+/// The workspace `id` if it is still registered.
+fn registered(scene: &Scene, id: WorkspaceId) -> Option<WorkspaceId> {
+    let control = ControlStore::open_existing(&scene.data)
+        .expect("open")
+        .expect("settings");
+    control.workspace(id).map(|workspace| workspace.id())
 }
 
 /// The branch, the Git status, and a diff of `a.txt` of a worktree

@@ -1325,13 +1325,24 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       case "session_create": {
         const id = `00000000-0000-4000-8000-${String(100 + sessions.length).padStart(12, "0")}`;
         // Like core (ADR-0163): the worktree is made before the session, and a failure leaves
-        // neither. The mock records the child workspace only; no folder or branch exists.
-        const workspaceId =
+        // neither. The mock records the child workspace only; no folder or branch exists. Core
+        // redeems the setup when it creates the journal and removes the new worktree when that
+        // fails, so an expired setup leaves no child workspace here either.
+        const child =
           args.worktree === true
             ? createMockWorktree(str(args, "workspace_id"), str(args, "title"), args.fetch === true)
-            : str(args, "workspace_id");
+            : null;
+        const workspaceId = child ?? str(args, "workspace_id");
         if (args.setup !== undefined && args.setup !== null) {
-          sessionChoices.set(id, redeemSetup(args.setup as SessionSetupChoice));
+          try {
+            sessionChoices.set(id, redeemSetup(args.setup as SessionSetupChoice));
+          } catch (reason) {
+            if (child !== null) {
+              settings.workspaces = settings.workspaces.filter((w) => w.workspace_id !== child);
+              settings.revision += 1;
+            }
+            throw reason;
+          }
         }
         const created: FixtureSession = {
           summary: {

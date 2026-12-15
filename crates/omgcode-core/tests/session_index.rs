@@ -1591,3 +1591,47 @@ fn report_symlink(result: std::io::Result<()>) -> bool {
         }
     }
 }
+
+/// Every session of one workspace is listed, archived or not, and no other
+/// workspace's sessions, however many there are (ADR-0163).
+#[test]
+fn a_workspaces_sessions_are_listed_whatever_their_view() {
+    let (_temp, root, workspace) = setup();
+    let ours = WorkspaceId::from_str(&Uuid::new_v4().to_string()).expect("id");
+    let theirs = WorkspaceId::from_str(&Uuid::new_v4().to_string()).expect("id");
+    let create = |id: WorkspaceId, title: &str| {
+        SessionJournal::create_with_workspace_id(&root, &workspace, title, id).expect("create")
+    };
+    let active = create(ours, "Active").snapshot().session_id;
+    let mut journal = create(ours, "Archived");
+    journal.archive().expect("archive");
+    let archived = journal.snapshot().session_id;
+    drop(journal);
+    let other = create(theirs, "Other").snapshot().session_id;
+    let mut index = SessionIndex::open(&root).expect("open index");
+    index.refresh(100).expect("refresh");
+
+    let mut listed: Vec<(Uuid, bool)> = index
+        .workspace_sessions(*ours.as_uuid())
+        .expect("sessions")
+        .into_iter()
+        .map(|session| (session.session_id, session.archived))
+        .collect();
+    listed.sort();
+    let mut expected = vec![(active, false), (archived, true)];
+    expected.sort();
+    assert_eq!(listed, expected);
+    let theirs: Vec<Uuid> = index
+        .workspace_sessions(*theirs.as_uuid())
+        .expect("sessions")
+        .into_iter()
+        .map(|session| session.session_id)
+        .collect();
+    assert_eq!(theirs, vec![other]);
+    assert!(
+        index
+            .workspace_sessions(Uuid::new_v4())
+            .expect("none")
+            .is_empty()
+    );
+}

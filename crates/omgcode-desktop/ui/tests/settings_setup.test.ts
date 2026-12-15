@@ -250,9 +250,11 @@ describe("the first-run setup guide (ADR-0152)", () => {
     expect(card.textContent).toContain("/home/dev/.worktrees (default)");
     expect(root.textContent).toContain(WORKTREE_NOTE);
     for (const need of [
-      "task networking",
+      "execute, read, write, and task networking preferences set to Allow or Ask",
       "Git toolchain profile",
       "source control account for a private remote",
+      "A worktree without a fetch needs none of these.",
+      "the branch that origin/HEAD points to, or else the first of origin/main, origin/master, main, and master",
     ]) {
       expect(WORKTREE_NOTE).toContain(need);
     }

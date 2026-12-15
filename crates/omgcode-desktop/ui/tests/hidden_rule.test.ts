@@ -27,24 +27,31 @@ describe("the hidden attribute in each window stylesheet", () => {
   // have equal specificity, so the later `display: flex` won. Check the computed style instead.
   // The settings sidebar, and the collapsible Workspaces group inside it, whose list sets
   // `display: flex` and is hidden when the group is collapsed.
+  // The main window's new-session worktree choices, hidden for a worktree workspace (ADR-0163),
+  // and the offer to remove an archived session's worktree.
   it.each([
-    ["nav", "settings-nav"],
-    ["div", "nav-children"],
-  ] as const)("hides a settings %s.%s when it has the hidden attribute", (tag, className) => {
-    const style = document.createElement("style");
-    style.textContent = sheet("settings.css").replace(/@import[^;]*;/g, "");
-    document.head.appendChild(style);
-    const node = document.createElement(tag);
-    node.className = className;
-    node.hidden = true;
-    document.body.appendChild(node);
-    try {
-      expect(getComputedStyle(node).display).toBe("none");
-      node.hidden = false;
-      expect(getComputedStyle(node).display).toBe("flex");
-    } finally {
-      node.remove();
-      style.remove();
-    }
-  });
+    ["settings.css", "nav", "settings-nav", "flex"],
+    ["settings.css", "div", "nav-children", "flex"],
+    ["main.css", "div", "worktree-fields", "grid"],
+    ["main.css", "div", "worktree-offer", "flex"],
+  ] as const)(
+    "%s hides a %s.%s when it has the hidden attribute",
+    (name, tag, className, shown) => {
+      const style = document.createElement("style");
+      style.textContent = sheet(name).replace(/@import[^;]*;/g, "");
+      document.head.appendChild(style);
+      const node = document.createElement(tag);
+      node.className = className;
+      node.hidden = true;
+      document.body.appendChild(node);
+      try {
+        expect(getComputedStyle(node).display).toBe("none");
+        node.hidden = false;
+        expect(getComputedStyle(node).display).toBe(shown);
+      } finally {
+        node.remove();
+        style.remove();
+      }
+    },
+  );
 });

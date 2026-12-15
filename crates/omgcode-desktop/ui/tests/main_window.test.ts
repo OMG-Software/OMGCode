@@ -637,10 +637,14 @@ describe("conversation", () => {
   });
 
   it("archives an idle session", async () => {
+    let current = s;
     await start({
       session_tree: treeOf(s),
-      session_transcript: () => page(s, []),
-      session_archive: () => ({ ...s, archived: true }),
+      session_transcript: () => page(current, []),
+      session_archive: () => {
+        current = { ...s, archived: true };
+        return current;
+      },
       worktree_offer: () => null,
     });
     itemFor("s-one").click();
@@ -667,11 +671,18 @@ describe("conversation", () => {
       return root.querySelector(".worktree-offer") as HTMLElement;
     }
 
+    // The session as core reports it: archived once the archive succeeded.
+    let current = s;
+
     async function archived(more: Record<string, Handler> = {}): Promise<void> {
+      current = s;
       await start({
-        session_tree: treeOf(s),
-        session_transcript: () => page(s, []),
-        session_archive: () => ({ ...s, archived: true }),
+        session_tree: (args) => treeOf(current)(args),
+        session_transcript: () => page(current, []),
+        session_archive: () => {
+          current = { ...s, archived: true };
+          return current;
+        },
         worktree_offer: () => OFFER,
         ...more,
       });
@@ -732,6 +743,69 @@ describe("conversation", () => {
         "The worktree has uncommitted changes. (git_worktree_dirty)",
       );
       expect(buttonByText(offerBar(), "Remove worktree").disabled).toBe(false);
+    });
+
+    it("shows no offer when Restore is clicked before the archive's reload finishes", async () => {
+      let finishReload: (value: unknown) => void = () => undefined;
+      let reads = 0;
+      current = s;
+      await start({
+        session_tree: (args) => treeOf(current)(args),
+        session_transcript: () => {
+          reads += 1;
+          if (reads === 1) {
+            return page(current, []);
+          }
+          if (reads === 2) {
+            // The reload after the archive waits until the test lets it finish.
+            return new Promise((resolve) => {
+              finishReload = resolve;
+            });
+          }
+          return page(current, []);
+        },
+        session_archive: () => {
+          current = { ...s, archived: true };
+          return current;
+        },
+        session_restore: () => {
+          current = s;
+          return current;
+        },
+        worktree_offer: () => OFFER,
+      });
+      itemFor("s-one").click();
+      await settle();
+      buttonByLabel(root.querySelector(".pane-header") as HTMLElement, "Archive").click();
+      await settle();
+      // The archive answered and the header offers Restore while the reload is still pending.
+      buttonByLabel(root.querySelector(".pane-header") as HTMLElement, "Restore").click();
+      await settle();
+      finishReload(page({ ...s, archived: true }, []));
+      await settle();
+      expect(ipc.callsTo("session_restore")[0]?.args).toEqual({ session_id: "s-one" });
+      expect(ipc.callsTo("worktree_offer")).toHaveLength(0);
+      expect(offerBar().hidden).toBe(true);
+      expect(offerBar().childNodes).toHaveLength(0);
+      const header = root.querySelector(".pane-header") as HTMLElement;
+      expect(buttonByLabel(header, "Archive")).toBeTruthy();
+    });
+
+    it("removes the offer when the open session is shown again as not archived", async () => {
+      await archived();
+      expect(offerBar().hidden).toBe(false);
+      // The session stays archived: showing it again keeps the offer.
+      itemFor("s-one").click();
+      await settle();
+      expect(offerBar().hidden).toBe(false);
+      expect(buttonByText(offerBar(), "Remove worktree")).toBeTruthy();
+      // Restored elsewhere, such as through the CLI: the next read reports it not archived.
+      current = s;
+      itemFor("s-one").click();
+      await settle();
+      expect(offerBar().hidden).toBe(true);
+      expect(offerBar().childNodes).toHaveLength(0);
+      expect(ipc.callsTo("worktree_offer")).toHaveLength(1);
     });
 
     it("asks for no offer when the archive failed", async () => {

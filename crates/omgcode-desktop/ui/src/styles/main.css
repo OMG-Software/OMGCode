@@ -2326,6 +2326,10 @@ mark {
   gap: 4px;
 }
 
+.worktree-fields[hidden] {
+  display: none;
+}
+
 .worktree-help {
   margin: 0;
 }

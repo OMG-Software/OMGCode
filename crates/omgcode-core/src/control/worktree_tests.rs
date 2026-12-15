@@ -220,10 +220,14 @@ fn a_worktree_follows_its_parent_and_blocks_its_unregistration() {
         refusal(scene.store.set_permissions(child, permissions, revision)),
         WorktreeRefusal::FollowsParent
     );
-    // A web host added for the child lands on the parent.
+    // The child's allowlist is its parent's, changed only on the parent.
+    assert_eq!(
+        refusal(scene.store.add_web_fetch_host(child, "docs.rs", revision)),
+        WorktreeRefusal::FollowsParent
+    );
     scene
         .store
-        .add_web_fetch_host(child, "docs.rs", revision)
+        .add_web_fetch_host(parent, "docs.rs", revision)
         .expect("host");
     let parent_hosts = scene.store.web_fetch_hosts(parent).len();
     assert_eq!(parent_hosts, 1);
@@ -359,4 +363,79 @@ fn a_worktree_must_lie_in_the_prepared_root_and_keep_its_common_folder() {
         WorktreeRefusal::InvalidBranch
     );
     let _: &DirectoryRecord = &common;
+}
+
+/// A worktree session uses its parent's granted folders as its own, and only
+/// through a folder: the parent workspace itself stays another workspace.
+#[test]
+fn a_worktree_session_uses_its_parents_granted_folders() {
+    use crate::policy::{DecisionReason, Operation, PolicyRequest};
+    let mut scene = scene();
+    let (parent, _) = scene.register("app", true);
+    let (other, _) = scene.register("other", false);
+    let child = scene.worktree(parent, "app-topic").expect("worktree");
+    let tools = scene.outside.join("tools");
+    fs::create_dir(&tools).expect("tools");
+    let revision = scene.store.revision();
+    let folder = scene
+        .store
+        .add_granted_folder(
+            parent,
+            &tools,
+            None,
+            super::FolderAccess::new(true, false, false),
+            revision,
+        )
+        .expect("granted");
+    let decide = |store: &mut ControlStore, bound: WorkspaceId, target: WorkspaceId| {
+        let session = uuid::Uuid::new_v4();
+        let binding = store.bind_session(session, bound).expect("binding");
+        store
+            .evaluate(
+                &binding,
+                &PolicyRequest {
+                    session_id: session,
+                    workspace_id: target,
+                    operation: Operation::Read,
+                },
+            )
+            .expect("decision")
+            .reason()
+    };
+    assert_eq!(
+        decide(&mut scene.store, child, folder.id()),
+        DecisionReason::Enabled
+    );
+    assert_eq!(
+        decide(&mut scene.store, parent, folder.id()),
+        DecisionReason::Enabled
+    );
+    assert_eq!(
+        decide(&mut scene.store, child, parent),
+        DecisionReason::WorkspaceMismatch
+    );
+    assert_eq!(
+        decide(&mut scene.store, other, folder.id()),
+        DecisionReason::WorkspaceMismatch
+    );
+}
+
+/// Unregistering a parent with worktrees is refused before any of its
+/// grants is revoked.
+#[test]
+fn a_parent_with_worktrees_is_refused_before_its_grants_are_revoked() {
+    let mut scene = scene();
+    let (parent, _) = scene.register("app", true);
+    scene.worktree(parent, "app-topic").expect("worktree");
+    let revision = scene.store.revision();
+    assert_eq!(
+        refusal(
+            scene
+                .store
+                .unregister_workspace_with_access(parent, revision)
+        ),
+        WorktreeRefusal::HasWorktrees
+    );
+    assert_eq!(scene.store.revision(), revision);
+    assert!(scene.store.workspace(parent).is_some());
 }

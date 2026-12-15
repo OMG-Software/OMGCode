@@ -5,7 +5,6 @@ use std::sync::atomic::AtomicBool;
 
 use omgcode_core::policy::WorkspaceId;
 use omgcode_core::session::SessionJournal;
-use omgcode_core::session_index::{ArchiveView, SessionQuery, SessionSort};
 use omgcode_core::session_worktree::{
     SessionWorktreeError, WorktreeCreateRequest, create_session_worktree, remove_session_worktree,
 };
@@ -18,9 +17,6 @@ use super::sessions::refreshed_summary;
 use super::settings_changes::{ChangeGuard, Confirmation, SettingsPrompt, confirm};
 use super::wire::{SessionCreateRequest, SessionSummary};
 use omgcode_core::git_write::BranchOutcome;
-
-/// The most sessions read to find the other sessions of a worktree.
-const SESSION_SCAN_LIMIT: usize = 5000;
 
 /// An archived session's worktree the `main` window may offer to remove.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -126,21 +122,59 @@ impl DesktopService {
         let journal = match journal {
             Ok(journal) => journal,
             Err(error) => {
-                // The worktree is new and clean, and its branch is at the
-                // main branch, so this removes both.
-                let _ = remove_session_worktree(
-                    &inner.data_root,
-                    created.workspace_id,
-                    &program,
-                    true,
-                    &AtomicBool::new(false),
-                );
-                return Err(error);
+                return Err(self.undo_worktree(created.workspace_id, &program, error));
             }
         };
         let session_id = journal.snapshot().session_id;
         drop(journal);
         refreshed_summary(inner, session_id)
+    }
+
+    /// Take back the worktree of a session whose journal could not be
+    /// created, and return `error` with what was left. A journal can exist
+    /// even though its creation failed, such as when its folder could not be
+    /// synced: then the worktree is kept for that session.
+    fn undo_worktree(
+        &self,
+        workspace: WorkspaceId,
+        program: &std::path::Path,
+        error: DesktopError,
+    ) -> DesktopError {
+        let inner = &self.inner;
+        let journal_left = inner.with_index(|state| {
+            if !state.refresh_complete()? {
+                return Ok(true);
+            }
+            state
+                .index
+                .workspace_sessions(*workspace.as_uuid())
+                .map(|sessions| !sessions.is_empty())
+                .map_err(|error| DesktopError::from_index(&error))
+        });
+        if !matches!(journal_left, Ok(false)) {
+            return error.with_note(&format!(
+                "The new worktree, workspace {workspace}, was kept because a session may use it."
+            ));
+        }
+        // The worktree is new and clean, and its branch is at the main
+        // branch, so this removes both when a Git identity is set.
+        match remove_session_worktree(
+            &inner.data_root,
+            workspace,
+            program,
+            true,
+            &AtomicBool::new(false),
+        ) {
+            Ok(removed) if removed.branch == BranchOutcome::Deleted => error,
+            Ok(_) => error.with_note(
+                "The new worktree was removed, but its branch was kept because it could not be \
+                 deleted.",
+            ),
+            Err(_) => error.with_note(&format!(
+                "The new worktree, workspace {workspace}, could not be removed; remove it with \
+                 `omgcode workspace remove-worktree {workspace}`."
+            )),
+        }
     }
 
     /// `main` only. The worktree of an archived session that no other active
@@ -204,7 +238,14 @@ impl DesktopService {
             },
         )?;
         let _guard = ChangeGuard::take(&self.inner.settings_change)?;
-        // The confirmation can stay open, so the checks run again.
+        // Reserved before the checks run again, since the confirmation can
+        // stay open: from here no restore, new session, or turn makes the
+        // worktree active until the removal ends.
+        let recorded = self
+            .inner
+            .session_workspace(request.session_id)?
+            .ok_or_else(|| DesktopError::invalid_request("The worktree is no longer removable."))?;
+        let _reservation = Reservation::take(&self.inner, recorded)?;
         let workspace = self
             .removable_worktree(request.session_id)?
             .ok_or_else(|| DesktopError::invalid_request("The worktree is no longer removable."))?;
@@ -228,14 +269,16 @@ impl DesktopService {
     }
 
     /// The worktree workspace of `session_id` when the session is archived,
-    /// no turn runs in the worktree, and no active session records it.
+    /// no turn runs in the worktree, and no active session records it. The
+    /// sessions are read from their journals, so a restore through the CLI
+    /// counts at once.
     fn removable_worktree(&self, session_id: Uuid) -> Result<Option<WorkspaceId>, DesktopError> {
         let inner = &self.inner;
         let session = inner
             .with_index(|state| {
                 state
                     .index
-                    .session(session_id)
+                    .refresh_session(session_id)
                     .map_err(|error| DesktopError::from_index(&error))
             })?
             .ok_or_else(|| DesktopError::not_found("session"))?;
@@ -257,25 +300,57 @@ impl DesktopService {
         };
         drop(store);
         self.refuse_running_turns(recorded)?;
-        let active = inner.with_index(|state| {
+        // Every journal is read first, so a session created or restored
+        // elsewhere is seen; an index that could not be brought up to date
+        // keeps the worktree.
+        let others = inner.with_index(|state| {
+            if !state.refresh_complete()? {
+                return Ok(None);
+            }
             state
                 .index
-                .sessions(&SessionQuery {
-                    view: ArchiveView::Active,
-                    sort: SessionSort::Updated,
-                    descending: true,
-                    limit: SESSION_SCAN_LIMIT,
-                })
+                .workspace_sessions(recorded)
+                .map(Some)
                 .map_err(|error| DesktopError::from_index(&error))
         })?;
-        if active
-            .sessions
+        let Some(others) = others else {
+            return Ok(None);
+        };
+        if others
             .iter()
-            .any(|other| other.session_id != session_id && other.workspace_id == Some(recorded))
+            .any(|other| other.session_id != session_id && !other.archived)
         {
             return Ok(None);
         }
         Ok(Some(workspace))
+    }
+}
+
+/// A worktree workspace reserved for its removal, released when dropped.
+struct Reservation<'a> {
+    inner: &'a super::Inner,
+    workspace: Uuid,
+}
+
+impl<'a> Reservation<'a> {
+    fn take(inner: &'a super::Inner, workspace: Uuid) -> Result<Self, DesktopError> {
+        if !inner.lock_worktree_removals()?.insert(workspace) {
+            return Err(DesktopError::worktree_removing());
+        }
+        Ok(Self { inner, workspace })
+    }
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        // A poisoned lock is recovered: leaving the reservation would refuse
+        // the workspace's sessions until the application restarts.
+        let mut removals = self
+            .inner
+            .worktree_removals
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        removals.remove(&self.workspace);
     }
 }
 
@@ -314,6 +389,74 @@ mod tests {
     fn every_branch_outcome_has_a_name() {
         assert_eq!(branch_name(BranchOutcome::Deleted), "deleted");
         assert_eq!(branch_name(BranchOutcome::KeptNotMerged), "kept_not_merged");
+    }
+
+    /// A workspace reserved for its worktree's removal is not restored or
+    /// given a new session until the reservation ends, and is reserved once.
+    #[test]
+    fn a_reserved_workspace_is_not_restored_or_given_a_session() {
+        use super::super::wire::SessionRequest;
+        use super::super::{ClaudeCodeHost, DesktopConfig};
+        use omgcode_core::control::ControlStore;
+
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let data = directory.path().join("data");
+        crate::test_support::private_data_root(&data);
+        let root = directory.path().join("projects");
+        let folder = root.join("app");
+        std::fs::create_dir_all(&folder).expect("workspace");
+        let mut store = ControlStore::open(&data).expect("store");
+        store.set_development_root(&root, 0).expect("root");
+        let revision = store.revision();
+        let workspace = store
+            .register_workspace(&folder, revision)
+            .expect("workspace")
+            .id();
+        drop(store);
+        let mut journal =
+            SessionJournal::create_with_workspace_id(&data, &folder, "Archived", workspace)
+                .expect("session");
+        journal.archive().expect("archived");
+        let session_id = journal.snapshot().session_id;
+        drop(journal);
+        let service = DesktopService::open(DesktopConfig {
+            data_root: data,
+            endpoint: "http://127.0.0.1:9/v1".into(),
+            token_source: crate::TokenSource::Active,
+            stream: false,
+            claude_code: ClaudeCodeHost::default(),
+        })
+        .expect("service");
+        let restore = || {
+            service.session_restore(
+                serde_json::from_value::<SessionRequest>(
+                    serde_json::json!({ "session_id": session_id }),
+                )
+                .expect("request"),
+            )
+        };
+        let create = || {
+            service.session_create(SessionCreateRequest {
+                workspace_id: *workspace.as_uuid(),
+                title: "New".to_owned(),
+                setup: None,
+                worktree: false,
+                fetch: false,
+            })
+        };
+
+        let reservation = Reservation::take(&service.inner, *workspace.as_uuid()).expect("taken");
+        assert_eq!(
+            Reservation::take(&service.inner, *workspace.as_uuid())
+                .err()
+                .map(|error| error.code()),
+            Some("worktree_removing")
+        );
+        assert_eq!(restore().expect_err("refused").code(), "worktree_removing");
+        assert_eq!(create().expect_err("refused").code(), "worktree_removing");
+        drop(reservation);
+        assert!(!restore().expect("restored").archived);
+        create().expect("created");
     }
 
     #[test]

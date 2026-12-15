@@ -324,6 +324,32 @@ impl SessionIndex {
             .transpose()
     }
 
+    /// Every indexed session, active or archived, whose journal records
+    /// `workspace_id`, with no limit. A session worktree is removed only when
+    /// none but its own session is active (ADR-0163).
+    ///
+    /// # Errors
+    ///
+    /// Returns database failures and [`IndexError::InvalidIndexEntry`].
+    pub fn workspace_sessions(
+        &self,
+        workspace_id: Uuid,
+    ) -> Result<Vec<IndexedSession>, IndexError> {
+        let key = workspace_id.as_hyphenated().to_string();
+        let mut statement = self.connection.prepare(concat!(
+            "SELECT ",
+            session_columns!(),
+            " FROM journal j WHERE j.workspace_id = ?1 ORDER BY j.session_id"
+        ))?;
+        statement
+            .query_map([key], RawSession::read)?
+            .map(|row| {
+                row.map_err(IndexError::from)
+                    .and_then(RawSession::into_session)
+            })
+            .collect()
+    }
+
     /// Resolve a session UUID to its journal path for a later writer open.
     ///
     /// The database is a cache and could have been altered, so the stored

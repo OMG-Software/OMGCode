@@ -754,6 +754,11 @@ impl ControlStore {
         if self.workspace(id).is_none() {
             return Err(ControlError::UnknownWorkspace);
         }
+        // Refused before any grant is revoked, so a parent with worktrees
+        // keeps its access (ADR-0163).
+        if self.worktrees().any(|record| record.parent_id() == id) {
+            return Err(ControlError::Worktree(super::WorktreeRefusal::HasWorktrees));
+        }
         let grants: Vec<Uuid> = self
             .container_grants()
             .iter()

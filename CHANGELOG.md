@@ -379,25 +379,42 @@ Changes are recorded here before a release version is assigned.
     `main`, or `master`, and checks it out in process with `gix`, with no
     program, hook, or filter. **Fetch origin first** (off by default) runs
     one confined `git fetch origin` in the workspace through the trusted
-    runner, with the workspace's source control accounts; it needs task
-    networking and an assigned profile that provides `git`. A failure
-    undoes what was recorded.
+    runner, with the workspace's source control accounts. It needs the
+    workspace's `execute`, `read`, `write`, and task networking preferences
+    at Allow or Ask and an assigned profile with `git` on its `PATH`, and
+    Git's message is shown escaped. A checkout that could not write every
+    file is taken back with its branch
+    (`git_worktree_checkout_incomplete`). A failure undoes what was
+    recorded as far as it can; a worktree workspace that stays registered
+    is reported as `worktree_cleanup_incomplete` with its identifier, and a
+    session journal left by a failed creation keeps its worktree.
   - **Worktree workspaces follow their parent.** Preferences, tool limits,
     web hosts, toolchain profiles, granted folders, source control accounts,
     skill overrides, and custom instructions come from the parent; changing
     them on the worktree is refused with `worktree_follows_parent`, and a
-    parent with worktrees cannot be unregistered. On Linux a command run
-    and a Git write in a worktree may change the parent's `.git`; on Windows
-    the worktree runs in the parent's AppContainer with its own read-write
-    grant. The Git status tab, the status bar's branch, the diff viewer,
+    parent with worktrees cannot be unregistered, which is refused before
+    any grant is revoked. **Allow host** in a worktree session adds the host
+    to the parent's list and its confirmation says so, and a worktree
+    session uses the parent's granted folders as its own. On Linux a
+    command run and a Git write in a worktree may change the parent's
+    `.git`; on Windows the worktree runs in the parent's AppContainer with
+    its own read-write grant, the only grant it may have, a folder is
+    granted once per container, and a command run checks and measures the
+    parent's folder. The Git status tab, the status bar's branch, the diff viewer,
     and the credentialed-run configuration check read a worktree through
     the parent's recorded `.git`.
   - **Removal.** After a session is archived, the `main` window offers to
     remove its worktree when no other active session uses it. After a
-    native confirmation the worker removes a clean worktree (one with
-    changes or untracked files is kept), core removes the empty folder and
-    unregisters it, and the branch is deleted only when merged. The trusted
-    CLI `workspace remove-worktree <id> [--keep-branch]` does the same.
+    native confirmation the desktop reserves the worktree, refusing a
+    restore, a new session, or a turn in it (`worktree_removing`), and
+    checks every session that records it from the journals. The worker
+    removes a clean worktree (one with changes or untracked files is kept),
+    core unregisters it and then removes the empty folder, and the branch is
+    deleted only when merged. A removal that stopped part way is finished
+    by the next one. The trusted CLI
+    `workspace remove-worktree <id> [--keep-branch]` does the same without
+    the session checks. The worker's add and remove runs have a 16 GiB
+    disk-growth limit.
   - The `omgcode` program now links with an 8 MiB main-thread stack on
     Windows, the size Linux gives: a debug build's command-line parser no
     longer fit the 1 MiB Windows default once these commands were added.

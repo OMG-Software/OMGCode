@@ -527,6 +527,16 @@ describe("new session dialog: worktree (ADR-0163)", () => {
     expect(fetch.checked).toBe(false);
     expect(fetch.disabled).toBe(false);
     expect(dialog.element.textContent).toContain(FETCH_HELP);
+    // What core checks before the fetch, and where the branch starts (ADR-0163).
+    for (const fact of [
+      "execute, read, write, and task networking preferences set to Allow or Ask",
+      "a Git toolchain profile assigned to the workspace",
+      "a source control account for a private remote",
+      "A worktree without a fetch needs none of these.",
+      "the branch that origin/HEAD points to, or else the first of origin/main, origin/master, main, and master",
+    ]) {
+      expect(FETCH_HELP).toContain(fact);
+    }
     expect(await create()).toMatchObject({ worktree: true, fetch: false });
   });
 

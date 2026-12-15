@@ -1468,6 +1468,21 @@ fn resolve_program(
 
 /// Search the profile's `PATH` entries, never the caller's. On Windows a
 /// name without an extension also matches `<name>.exe`.
+/// Whether a bare `program` is on `profile`'s current `PATH` entries, as the
+/// runner searches them. Entries moved or replaced since they were recorded
+/// are skipped. The runner repeats every check, the root check included, when
+/// it runs.
+pub(crate) fn profile_finds(profile: &crate::control::ToolchainProfile, program: &Path) -> bool {
+    let entries: Vec<PathBuf> = profile
+        .path_entries()
+        .iter()
+        .filter(|entry| entry.is_current().unwrap_or(false))
+        .filter_map(|entry| entry.live_path().ok())
+        .filter_map(|path| native_form(path).ok())
+        .collect();
+    search(program, &entries).is_some()
+}
+
 fn search(name: &Path, path_entries: &[PathBuf]) -> Option<PathBuf> {
     for entry in path_entries {
         let mut names = vec![entry.join(name)];
@@ -1652,9 +1667,29 @@ fn platform_setup(
         read_only.push(cache.clone());
         environment.push(("OMGCODE_PACKAGE_CACHE".into(), cache.as_os_str().to_owned()));
     }
+    let mut read_write = vec![workspace.to_path_buf()];
+    // A worktree's Git folder lies in its parent's `.git`, which a commit in
+    // the worktree writes. The parent's folder, which the shared container
+    // already holds read-write, joins the writable roots so that its access
+    // is checked and its growth measured (ADR-0163).
+    if let Some(record) = control.worktree(request.workspace_id) {
+        let parent = control
+            .workspace(record.parent_id())
+            .ok_or(RunError::Refused(
+                "the worktree's parent workspace is not registered",
+            ))?
+            .directory_record();
+        if !parent.is_current()? {
+            return Err(RunError::Refused(
+                "the parent workspace's folder was moved, replaced, or removed",
+            ));
+        }
+        workspace_access(control, record.parent_id(), parent, false).map_err(RunError::Refused)?;
+        read_write.push(native_form(parent.live_path()?)?);
+    }
     let confinement = Confinement {
         read_only,
-        read_write: vec![workspace.to_path_buf()],
+        read_write,
         unix_sockets: UnixSocketAccess::PairsOnly,
         network: network_access(request),
         container: Some(name),

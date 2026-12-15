@@ -652,6 +652,15 @@ impl DesktopError {
         )
     }
 
+    /// The session's worktree is being removed, so it is not restored, given
+    /// a new session, or sent a turn (ADR-0163).
+    pub(crate) fn worktree_removing() -> Self {
+        Self::new(
+            "worktree_removing",
+            "This session's worktree is being removed. Try again when the removal has finished.",
+        )
+    }
+
     /// A chat turn is running in a session of the workspace the operator is
     /// removing, so nothing is removed (ADR-0081).
     pub(crate) fn workspace_turn_running() -> Self {

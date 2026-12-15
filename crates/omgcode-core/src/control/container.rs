@@ -548,6 +548,32 @@ impl ControlStore {
         }
         let directory = DirectoryRecord::capture(path)?;
         self.check_storage_overlap(&directory)?;
+        // A worktree workspace runs in its parent's container and follows
+        // its parent's grants. Its one grant of its own is read-write on its
+        // folder, which creating it records (ADR-0163).
+        if let Some(worktree) = self.worktree(workspace_id)
+            && !(kind == GrantKind::Ordinary
+                && access == ContainerGrantAccess::ReadWrite
+                && worktree.directory().same_directory(&directory))
+        {
+            return Err(ControlError::Worktree(
+                super::WorktreeRefusal::FollowsParent,
+            ));
+        }
+        // Workspaces that share a container share its access entries, so a
+        // folder is granted once per container: revoking one record must not
+        // remove access another still relies on.
+        let owner = self.settings_owner(workspace_id);
+        if self.snapshot.container_grants.iter().any(|status| {
+            status.grant.workspace_id != workspace_id
+                && self.settings_owner(status.grant.workspace_id) == owner
+                && status.grant.directory.same_directory(&directory)
+        }) {
+            return Err(ControlError::GrantRefused(
+                "this directory already has a grant in the workspace's container, through its \
+                 parent or one of its worktrees; revoke it first",
+            ));
+        }
         if kind == GrantKind::Ordinary {
             self.check_grant_scope(&workspace.directory, &directory, access)?;
             if self

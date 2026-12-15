@@ -1026,13 +1026,21 @@ worktree** is on
 ([ADR-0163](adr/0163-create-a-git-worktree-for-each-session-under-a-worktree-root.md);
 [contract](workspace-permissions.md#worktree-workspaces)). Both are hidden
 for a worktree workspace, which cannot have worktrees of its own. Help text
-under **Fetch origin first** says it needs network access: task networking
-for the workspace, a Git toolchain profile assigned to it, and a source
-control account for a private remote; without it the branch starts from
-`origin/main` as last fetched, or from the local main branch. With the box on,
-`session_create` creates the worktree and its workspace before the session,
-and on any failure creates no session and undoes the worktree; the dialog
-shows the error code.
+under **Fetch origin first** says that the fetch runs through the trusted
+runner and needs the workspace's `execute`, `read`, `write`, and task
+networking preferences set to Allow or Ask, a Git toolchain profile assigned
+to it, and a source control account for a private remote, and that a
+worktree without a fetch needs none of these. It also gives the base order:
+the branch that `origin/HEAD` points to, or else the first of `origin/main`,
+`origin/master`, `main`, and `master` that exists, with origin's branches as
+last fetched when there is no fetch. With the box on, `session_create`
+creates the worktree and its workspace before the session, and on a failure
+creates no session and undoes the worktree as far as it can. When the undo
+is incomplete, the error says what was left: a workspace that is still
+registered (`worktree_cleanup_incomplete`, with the CLI command that removes
+it), a branch kept because no Git identity is set, or a worktree kept
+because a journal of the failed session exists. The dialog shows the error
+code.
 
 After **Archive** succeeds, the `main` window calls `worktree_offer`. When it
 names a worktree, a notice above the transcript shows its folder and branch
@@ -1041,7 +1049,12 @@ with **Remove worktree** and **Keep**. **Remove worktree** calls
 removes a clean worktree, and deletes the branch only when it is merged. The
 notice then says what became of the branch. A declined confirmation leaves the
 offer; a refusal, such as `git_worktree_dirty`, is shown in the notice.
-Restoring the session, opening another, or **Keep** hides it.
+Restoring the session, opening another, **Keep**, or any summary of the open
+session that is no longer archived hides it, and an archive whose reload
+finishes after a Restore asks for no offer. From the confirmation until the
+removal ends, Rust reserves the worktree: a restore, a new session, or a
+turn in it is refused with `worktree_removing`. The checks read the
+sessions' journals, so a restore through the CLI before the removal counts.
 
 A turn takes the model name, the context size, the output reserve, optional
 user instructions, and the compaction settings. The composer starts from the
@@ -1976,9 +1989,12 @@ waits. The window shows:
   A session worktree's line reads "Worktree, branch <name>", and its page
   names the workspace it came from and its branch, says it follows that
   workspace's settings, and shows its preferences as text with no control
-  that changes them. Unregistering it there keeps its folder and its Git
-  worktree, as for any workspace; `worktree_remove` or the CLI
-  `workspace remove-worktree` removes both.
+  that changes them. Remove a worktree with `worktree_remove` or the CLI
+  `workspace remove-worktree` before unregistering it. Unregistering it
+  there keeps its folder and its Git worktree, as for any workspace, and
+  after that neither command knows it: the operator removes it with their
+  own `git worktree remove`, or deletes the folder and runs
+  `git worktree prune`.
 - **System.** Four groups, each with controls (ADR-0082, ADR-0088), on three
   pages since ADR-0136: **Toolchains** holds the toolchain and
   package-network profiles, **Skills** the skills with **Import skill…** in

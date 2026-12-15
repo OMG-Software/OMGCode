@@ -661,6 +661,25 @@ describe("mock backend", () => {
     expect(await invoke("worktree_offer", { session_id: created.session_id })).toBeNull();
   });
 
+  it("leaves no worktree workspace when a worktree session's setup has expired (ADR-0163)", async () => {
+    const { invoke } = createMockBackend();
+    const before = (await invoke("workspace_list", {})) as WorkspaceList;
+    const parent = before.workspaces[0]?.workspace_id;
+    await expect(
+      invoke("session_create", {
+        workspace_id: parent,
+        title: "Fix the build",
+        setup: { setup_id: "mock-setup-expired", model: "m", reasoning_effort: null },
+        worktree: true,
+        fetch: false,
+      }),
+    ).rejects.toMatchObject({
+      code: "invalid_request",
+      message: "Provider setup expired. Choose the provider again.",
+    });
+    expect(await invoke("workspace_list", {})).toEqual(before);
+  });
+
   it("refuses a fetch without task networking and chooses and resets the worktree root", async () => {
     const { invoke } = createMockBackend();
     const overview = (await invoke("settings_overview", {})) as SettingsOverview;

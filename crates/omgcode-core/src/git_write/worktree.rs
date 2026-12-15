@@ -30,6 +30,9 @@ const BASE_CANDIDATES: [&str; 4] = [
 ];
 /// The symbolic reference that names the remote's default branch.
 const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
+/// The longest full name of the reference a worktree may start from, which
+/// the worker's reply carries back.
+pub const MAX_BASE_BYTES: usize = 1024;
 
 /// A new linked worktree on a new branch.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -179,6 +182,10 @@ pub fn add_worktree(
     let opened = open_parent(repository, identity)?;
     let repo = opened.repository();
     let (base, commit) = resolve_base(repo)?;
+    // Refused before anything changes, so the reply can always carry it.
+    if base.as_bstr().len() > MAX_BASE_BYTES {
+        return Err(GitWriteError::WorktreeBaseMissing);
+    }
     let name = full_name(&request.branch)?;
     refuse_taken(repo, &name, opened.settings.ignorecase())?;
     let message = format!("branch: Created from {}", base.as_bstr());
@@ -203,11 +210,24 @@ pub fn add_worktree(
         should_interrupt,
     );
     match added {
-        Ok((worktree, _checkout)) => {
+        Ok((worktree, checkout)) => {
+            drop(worktree);
+            // `gix` reports a file it could not write, such as one of two
+            // names differing only by case on a case-insensitive volume, in
+            // the outcome rather than as an error. An incomplete checkout is
+            // taken back whole.
+            if !checkout.collisions.is_empty() || !checkout.errors.is_empty() {
+                discard_worktree(repo, &request.destination);
+                take_back_branch(repo, name, commit, identity);
+                return Err(GitWriteError::WorktreeCheckoutIncomplete);
+            }
             // Checked on every platform so it always compiles; only Windows
             // has extended-length paths.
             if cfg!(windows) {
-                ordinary_links(&request.destination, worktree.git_dir())?;
+                let git_dir = find_worktree(repo, &resolved_destination(&request.destination)?)?
+                    .map(|proxy| proxy.git_dir().to_path_buf())
+                    .ok_or(GitWriteError::Unreadable)?;
+                ordinary_links(&request.destination, &git_dir)?;
             }
             Ok(WorktreeAdded {
                 branch: name.as_bstr().to_string(),
@@ -216,21 +236,55 @@ pub fn add_worktree(
             })
         }
         Err(_) => {
-            // `gix` rolled back what it created. Take the branch back too,
-            // only if it is still where it was put.
-            let undo = RefEdit {
-                change: Change::Delete {
-                    expected: PreviousValue::MustExistAndMatch(Target::Object(commit)),
-                    log: RefLog::AndReference,
-                },
-                name,
-                deref: false,
-            };
-            // The add failed either way; a branch that cannot be deleted is
-            // left for the operator, who sees the add fail.
-            let _ = edit_reference(repo, undo, identity);
+            // `gix` rolled back what it created. Take the branch back too.
+            take_back_branch(repo, name, commit, identity);
             Err(GitWriteError::Unreadable)
         }
+    }
+}
+
+/// The destination as `gix` and the worktree list name it.
+fn resolved_destination(destination: &Path) -> Result<std::path::PathBuf, GitWriteError> {
+    Ok(crate::git_read::layout::resolved(destination)?)
+}
+
+/// Delete the new branch `name` again, only if it still points at `commit`.
+/// The add failed either way; a branch that cannot be deleted is left for the
+/// operator, who sees the add fail.
+fn take_back_branch(
+    repo: &gix::Repository,
+    name: FullName,
+    commit: ObjectId,
+    identity: Option<&GitIdentity>,
+) {
+    let undo = RefEdit {
+        change: Change::Delete {
+            expected: PreviousValue::MustExistAndMatch(Target::Object(commit)),
+            log: RefLog::AndReference,
+        },
+        name,
+        deref: false,
+    };
+    let _ = edit_reference(repo, undo, identity);
+}
+
+/// Remove a worktree that was just added, with whatever it checked out, and
+/// Git's entry for it. Best effort: on Linux the sandbox keeps the folder,
+/// which core removes when it is empty.
+fn discard_worktree(repo: &gix::Repository, destination: &Path) {
+    let Ok(destination) = resolved_destination(destination) else {
+        return;
+    };
+    if let Ok(removal) = repo.prepare_remove_worktree(&destination) {
+        let _ = removal
+            .options(gix::worktree::remove::Options {
+                thread_limit: Some(1),
+                ..gix::worktree::remove::Options::default()
+            })
+            .remove(
+                gix::worktree::remove::Force::DiscardChanges,
+                gix::progress::Discard,
+            );
     }
 }
 
@@ -297,6 +351,21 @@ pub fn remove_worktree(
     if proxy.is_locked() {
         return Err(GitWriteError::WorktreeLocked);
     }
+    // An earlier removal deleted the files, the `.git` link among them, but
+    // not Git's entry, which still names this folder. `gix` needs the link
+    // to remove the entry, so the entry is removed here; the empty folder
+    // holds nothing to lose.
+    if is_empty_folder(&wanted) {
+        std::fs::remove_dir_all(proxy.git_dir()).map_err(|_| GitWriteError::Unreadable)?;
+        let branch = match &request.delete_branch {
+            None => BranchOutcome::Kept,
+            Some(branch) => delete_merged_branch(&opened, branch, identity),
+        };
+        return Ok(WorktreeRemoved {
+            files_removed: true,
+            branch,
+        });
+    }
     let removal = repo
         .prepare_remove_worktree(&wanted)
         .map_err(|_| GitWriteError::WorktreeMissing)?
@@ -330,6 +399,11 @@ pub fn remove_worktree(
         files_removed,
         branch,
     })
+}
+
+/// Whether `folder` is an existing, empty folder.
+fn is_empty_folder(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
 }
 
 /// The registration of the linked worktree at `wanted`, if any.

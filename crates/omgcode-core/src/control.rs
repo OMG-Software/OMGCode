@@ -355,6 +355,12 @@ impl WorkspaceRegistration {
         self.directory.path.to_path_buf().ok()
     }
 
+    /// The recorded directory, with its identity.
+    #[cfg_attr(not(windows), expect(dead_code))]
+    pub(crate) const fn directory_record(&self) -> &DirectoryRecord {
+        &self.directory
+    }
+
     /// The recorded directory as display text.
     ///
     /// The text is lossy and has control, invisible, and bidirectional
@@ -1700,7 +1706,7 @@ impl ControlStore {
         let decision = self.check_file_policy(binding, request)?;
         // The decision was made for the scope's owner (ADR-0118, ADR-0144), so
         // that is the target the audit records.
-        let (scoped, _) = self.scope_request(request);
+        let (scoped, _) = self.scope_request(request, binding.workspace_id());
         self.append(
             Action::PolicyChecked {
                 binding_store_id: binding.store_id(),
@@ -1734,7 +1740,7 @@ impl ControlStore {
         // A granted folder's scope is judged by its owning workspace's
         // preferences, with the operations the folder lacks denied (ADR-0118).
         let scope = request.workspace_id;
-        let (request, permissions) = self.scope_request(request);
+        let (request, permissions) = self.scope_request(request, binding.workspace_id());
         let permissions = permissions.filter(|_| self.check_scope_directory(scope).is_ok());
         let decision = policy::evaluate(
             self.snapshot.store_id,

@@ -91,7 +91,7 @@ export const SETUP_STEPS: ReadonlyArray<StepInfo> = SETUP_ORDER.map((id) => ({
  * first** in the New session dialog needs, since a fetch reaches the network.
  */
 export const WORKTREE_NOTE =
-  "Each new session can get its own Git worktree on a new branch, in the worktree root: by default the .worktrees folder in the workspace root. Fetch origin first, in the New session dialog, needs the network: the workspace's task networking preference, a Git toolchain profile assigned to the workspace, and a source control account for a private remote. Without a fetch, the branch starts from origin/main as last fetched, or from the local main branch.";
+  "Each new session can get its own Git worktree on a new branch, in the worktree root: by default the .worktrees folder in the workspace root. The branch starts from the branch that origin/HEAD points to, or else the first of origin/main, origin/master, main, and master that exists. Fetch origin first, in the New session dialog, runs git fetch origin through the trusted runner before the worktree is created. It needs the workspace's execute, read, write, and task networking preferences set to Allow or Ask, a Git toolchain profile assigned to the workspace, and a source control account for a private remote. A worktree without a fetch needs none of these. Without a fetch, origin's branches are as last fetched.";
 
 /** The help line for a step whose page needs the root first. */
 export const ROOT_FIRST = "Choose a workspace root first: a workspace must be a folder inside it.";

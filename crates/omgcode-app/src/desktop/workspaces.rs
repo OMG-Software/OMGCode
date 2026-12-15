@@ -104,6 +104,12 @@ impl DesktopService {
         if request.worktree {
             return self.session_create_in_worktree(workspace_id, request);
         }
+        // A worktree being removed gets no new session; the lock is held until
+        // the journal exists (ADR-0163).
+        let removals = inner.lock_worktree_removals()?;
+        if removals.contains(workspace_id.as_uuid()) {
+            return Err(DesktopError::worktree_removing());
+        }
         let journal = match request.setup {
             None => create_session(&inner.data_root, &path, &request.title)
                 .map_err(|error| DesktopError::from_create(&error))?,
@@ -127,6 +133,7 @@ impl DesktopService {
                 },
             )?,
         };
+        drop(removals);
         let session_id = journal.snapshot().session_id;
         drop(journal);
         refreshed_summary(inner, session_id)

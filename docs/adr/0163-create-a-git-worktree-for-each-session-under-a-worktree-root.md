@@ -91,7 +91,13 @@ Constraints found in the code:
    re-derives after every event, so a change to the parent reaches every
    child with no extra event. Granted folders, source control accounts,
    skill overrides, and custom instructions are read through the parent.
-   Changing any of these on the child is refused with `worktree_follows_parent`.
+   Changing any of these on the child is refused with `worktree_follows_parent`,
+   the `web_fetch` allowlist included. **Allow host** in a worktree session
+   adds the host to the parent's list, and its native confirmation names the
+   parent's folder and how many session worktrees share the list. A file
+   tool call from a worktree session that names one of the parent's granted
+   folders is judged as the worktree's own, with the shared preferences; the
+   parent workspace itself stays another workspace to that session.
    A package cache root is not inherited.
 7. **Scope.** A worktree workspace must still be its recorded folder, its
    parent must be registered and in scope, and the folder must not overlap
@@ -112,11 +118,24 @@ Constraints found in the code:
    - On Windows the child runs in its **parent's AppContainer**. The
      parent's grants (its folder, which holds `.git`, and its profile roots)
      cover it, and the child adds one read-write grant on its own folder.
-     A container profile is deleted only with the last grant of any
-     workspace that uses it.
+     Any other container grant on a child is refused with
+     `worktree_follows_parent`, and a folder is granted once per container,
+     so revoking one record never removes access another still relies on.
+     A command run in the child lists the parent's folder among its
+     writable roots, so the container's access to it is checked before the
+     run and its growth counts against the disk limit. A container profile
+     is deleted only with the last grant of any workspace that uses it.
+   - The Git worker's worktree actions name the parent's `.git` as core
+     recorded it, and the worker refuses one that is not among its writable
+     folders.
 9. **Unregistering.** A parent with worktree children cannot be
-   unregistered (`workspace_has_worktrees`). Unregistering a child revokes
-   its own grant first, as for any workspace.
+   unregistered (`workspace_has_worktrees`), and the refusal comes before
+   any of its grants is revoked. Unregistering a child revokes its own
+   grant first, as for any workspace, and leaves its folder and its Git
+   worktree: after that neither **Remove worktree** nor
+   `workspace remove-worktree` knows it, and the operator removes it with
+   their own `git worktree remove`, or deletes the folder and runs
+   `git worktree prune`. Remove a worktree before unregistering it.
 
 ### Creating a session worktree
 
@@ -160,12 +179,30 @@ Constraints found in the code:
        repository reached through an extended-length link as possibly not
        local.
     4. The session journal is created in the child workspace.
-    A failure after step 1 unregisters the child, revokes its grant, and
-    removes the folder when it is empty; the code names the failed step. A
-    session journal that cannot be created removes the new worktree and its
-    branch again.
+    The checkout reports a file it could not write, such as one of two names
+    that differ only by case on a case-insensitive volume, in its outcome
+    rather than as an error. A checkout with any such file is taken back
+    whole, the worktree and its branch, and fails with
+    `git_worktree_checkout_incomplete`. A base whose full name is longer than
+    1,024 bytes is refused as `git_worktree_base_missing` before anything
+    changes.
+    A failure after step 1 unregisters the child, which revokes its grant
+    first, and then removes the folder when it is empty; the code names the
+    failed step. Cleanup is best effort. When the child cannot be
+    unregistered, the failure is `worktree_cleanup_incomplete`, which names
+    the workspace and `omgcode workspace remove-worktree <id>`, and the
+    folder stays while its registration needs it. A worker whose stop could
+    not be confirmed may still be writing, so nothing is undone then either.
+    A session journal that cannot be created removes the new worktree
+    again, unless a journal recording the child exists anyway (its file was
+    written but its folder could not be synced), in which case the worktree
+    is kept for that session and the error says so. Its branch is deleted
+    with it only when a Git identity is set; otherwise the branch stays and
+    the error says so.
 15. **Worker limits.** The add and remove actions get a 10-minute deadline,
-    540 seconds of CPU time, 2 GiB of memory, and 64 processes and threads.
+    540 seconds of CPU time, 2 GiB of memory, 64 processes and threads, and
+    16 GiB of net disk growth in their writable folders, since a checkout's
+    size is not bounded by its input.
     The checkout is asked for one worker (`checkout.workers=1`) and the
     removal for one thread, because the tree limit counts threads.
 16. **No program runs** except the optional `git fetch`. No hook, filter,
@@ -177,15 +214,27 @@ Constraints found in the code:
     offers **Remove worktree** in the main window (`worktree_offer`,
     `worktree_remove`). The offer appears only while the session is
     archived, no turn runs in the worktree, and no other active session
-    records it; `worktree_remove` checks all three again after a native
-    confirmation that names the folder and branch. The worker refuses a
-    worktree with changes or untracked files (`git_worktree_dirty`) or a
-    locked one (`git_worktree_locked`). Otherwise it removes the files and
-    the `.git/worktrees/<id>` entry; on Linux the sandbox does not let it
-    remove the folder itself, so core removes the empty folder, then
-    revokes the grant and unregisters the child. The trusted CLI
-    `workspace remove-worktree <id> [--keep-branch]` does the same without
-    the session checks.
+    records it. Session state comes from the journals, read again for the
+    check, and every session that records the worktree counts, however many
+    sessions there are; an index that cannot be brought up to date in time
+    keeps the worktree. After a native confirmation that names the folder
+    and branch, `worktree_remove` reserves the worktree and checks all three
+    again. Until the removal ends, a restore, a new session, or a turn in
+    that worktree from the desktop is refused with `worktree_removing`.
+    The worker refuses a worktree with changes or untracked files
+    (`git_worktree_dirty`) or a locked one (`git_worktree_locked`).
+    Otherwise it removes the files and the `.git/worktrees/<id>` entry; on
+    Linux the sandbox does not let it remove the folder itself. Core then
+    unregisters the child, which on Windows revokes its grant on the folder,
+    and only then removes the empty folder, if it is still the recorded one.
+    A removal that stopped part way is finished by the next one: a folder
+    that is gone is unregistered and its branch kept; a folder that is empty
+    while Git still lists it has its Git entry removed; and a folder that is
+    empty and that Git no longer lists is removed and unregistered. The
+    trusted CLI `workspace remove-worktree <id> [--keep-branch]` does the
+    same without the session checks or the reservation, so the operator
+    stops the worktree's turns and makes sure no active session uses it
+    first.
 18. **The branch.** The confirmation can also delete the branch. Core deletes
     it only when its tip is reachable from the parent's `HEAD`, as
     `git branch -d` does, and otherwise keeps it and says so. Removal never

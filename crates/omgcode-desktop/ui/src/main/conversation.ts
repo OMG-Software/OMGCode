@@ -158,6 +158,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
   const noticeLine = el("p", { class: "notice", attrs: { role: "status" } });
   // After an archive, the offer to remove the session's worktree (ADR-0163).
   const worktreeOffer = createWorktreeOffer({ onRemoved: () => deps.onTreeChanged() });
+  // Moves on Restore, on opening another session, and on dispose, so an archive whose transcript
+  // reload was still pending then asks for no offer when it finishes.
+  let offerToken = 0;
   const empty = el(
     "div",
     { class: "pane-empty" },
@@ -210,6 +213,11 @@ export function createConversation(deps: ConversationDeps): Conversation {
       return;
     }
     const current = session;
+    if (!current.archived) {
+      // The offer is for an archived session only. A summary or transcript that says the open
+      // session is not archived, restored here or elsewhere such as the CLI, removes it.
+      worktreeOffer.clear();
+    }
     const actions = sessionActions(current, chatActive());
     const label = statusLabel(current.status);
     const buttons = el("div", { class: "actions" });
@@ -223,7 +231,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       append(
         buttons,
         iconButton("restore", "Restore", () => {
-          worktreeOffer.clear();
+          clearOffer();
           void runAction(() => api.sessionRestore(current.session_id));
         }),
       );
@@ -681,13 +689,27 @@ export function createConversation(deps: ConversationDeps): Conversation {
     }
   }
 
+  /** Hides the worktree offer and stops an archive still on its way from asking for one. */
+  function clearOffer(): void {
+    offerToken += 1;
+    worktreeOffer.clear();
+  }
+
   /**
-   * Archives the session and, when that succeeded and the session is still shown, offers to remove
-   * its worktree if it has one that no other active session uses (ADR-0163).
+   * Archives the session and, when that succeeded and the session is still shown as archived,
+   * offers to remove its worktree if it has one that no other active session uses (ADR-0163).
+   * A Restore, another session opened, or dispose while the archive or its reload is pending
+   * moves `offerToken`, so no offer is asked for.
    */
   async function archive(id: string): Promise<void> {
+    const token = offerToken;
     const archived = await runAction(() => api.sessionArchive(id));
-    if (archived?.archived === true && session?.session_id === id) {
+    if (
+      archived?.archived === true &&
+      token === offerToken &&
+      session?.session_id === id &&
+      session.archived
+    ) {
       await worktreeOffer.check(id);
     }
   }
@@ -802,7 +824,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       opening += 1;
       entries = [];
       setNotice(null);
-      worktreeOffer.clear();
+      clearOffer();
       chatState = runner.isActive(next.session_id) ? "running" : "idle";
       composer.setSkills([]);
       void loadSkills(next.session_id, opening);
@@ -840,7 +862,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       resizeObserver?.disconnect();
       messageSplitter.dispose();
       reviewHeader.dispose();
-      worktreeOffer.clear();
+      clearOffer();
       runner.dispose();
       composer.dispose();
     },

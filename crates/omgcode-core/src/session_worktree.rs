@@ -23,11 +23,11 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use crate::control::{ControlError, ControlStore, ProfilePlatform, ProfileStatus};
+use crate::control::{ControlError, ControlStore, ProfilePlatform, ProfileStatus, WorktreeRecord};
 use crate::git_worker::{
     GitWorkerError, GitWorkerScope, add_worktree_in_worker, remove_worktree_in_worker,
 };
-use crate::git_write::BranchOutcome;
+use crate::git_write::{BranchOutcome, GitWriteError, WorktreeRemoved};
 use crate::policy::WorkspaceId;
 use crate::run::{CancelSignal, ProcessLimits, RunRequest, TreeLimits};
 use crate::run_journal::RunResult;
@@ -72,6 +72,18 @@ pub enum SessionWorktreeError {
     /// could not be.
     #[error("the worktree was removed, but {0}")]
     Incomplete(&'static str),
+    /// Creating failed, and what it recorded could not all be undone: the
+    /// worktree workspace is still registered.
+    #[error(
+        "{failure}. The new worktree workspace {workspace} could not be removed again; remove \
+         it with `omgcode workspace remove-worktree {workspace}` or unregister it in settings"
+    )]
+    CleanupIncomplete {
+        /// Why creating failed.
+        failure: Box<SessionWorktreeError>,
+        /// The worktree workspace that stays registered.
+        workspace: WorkspaceId,
+    },
     /// A folder could not be created or removed.
     #[error("the worktree folder could not be changed: {0}")]
     Io(#[from] std::io::Error),
@@ -84,14 +96,17 @@ impl SessionWorktreeError {
         match self {
             Self::Control(ControlError::Worktree(refusal)) => refusal.code(),
             Self::Control(_) => "control",
-            Self::Worker(GitWorkerError::Write(error)) => error.code(),
-            Self::Worker(GitWorkerError::NotGranted) => "git_worker_not_granted",
-            Self::Worker(GitWorkerError::NoProgram) => "git_worker_unavailable",
-            Self::Worker(_) => "git_worker_failed",
+            Self::Worker(error) => match error.reason() {
+                GitWorkerError::Write(error) => error.code(),
+                GitWorkerError::NotGranted => "git_worker_not_granted",
+                GitWorkerError::NoProgram => "git_worker_unavailable",
+                _ => "git_worker_failed",
+            },
             Self::Fetch(_) => "worktree_fetch_failed",
             Self::Cancelled => "cancelled",
             Self::NotWorktree => "not_a_worktree",
             Self::Incomplete(_) => "worktree_removal_incomplete",
+            Self::CleanupIncomplete { .. } => "worktree_cleanup_incomplete",
             Self::Io(_) => "worktree_folder",
         }
     }
@@ -99,9 +114,11 @@ impl SessionWorktreeError {
 
 impl From<GitWorkerError> for SessionWorktreeError {
     fn from(error: GitWorkerError) -> Self {
-        match error {
-            GitWorkerError::Cancelled => Self::Cancelled,
-            other => Self::Worker(other),
+        // A cancellation seen before the worker started is still one.
+        if matches!(error.reason(), GitWorkerError::Cancelled) {
+            Self::Cancelled
+        } else {
+            Self::Worker(error)
         }
     }
 }
@@ -162,6 +179,7 @@ pub fn create_session_worktree(
     let staged = stage_worktree(data_root, request)?;
     let added = add_worktree_in_worker(
         &staged.scope,
+        &staged.parent_git,
         &staged.branch,
         &staged.destination,
         staged.identity.as_ref(),
@@ -175,16 +193,23 @@ pub fn create_session_worktree(
             base: added.base,
             commit: added.commit,
         }),
-        Err(error) => {
-            undo(data_root, staged.child, &staged.path);
-            Err(error.into())
+        // A worker whose stop was not confirmed may still be writing: what
+        // was recorded stays, for the operator to remove.
+        Err(error) if matches!(error.reason(), GitWorkerError::CleanupUnconfirmed) => {
+            Err(SessionWorktreeError::CleanupIncomplete {
+                failure: Box::new(error.into()),
+                workspace: staged.child,
+            })
         }
+        Err(error) => Err(undone(data_root, staged.child, &staged.path, error.into())),
     }
 }
 
 /// What [`stage_worktree`] recorded and captured for the worker.
 struct Staged {
     scope: GitWorkerScope,
+    /// The parent's `.git`, as the worktree was recorded with it.
+    parent_git: DirectoryRecord,
     child: WorkspaceId,
     path: PathBuf,
     branch: String,
@@ -214,7 +239,7 @@ fn stage_worktree(
     let root_path = root.live_path()?;
     let title_slug = slug(request.title, "session");
     let parent_slug = slug(&parent_name, "workspace");
-    let (path, branch) = create_folder(&root_path, &parent_slug, &title_slug)?;
+    let (path, branch) = create_folder(&root_path, &parent_slug, &title_slug, suffix)?;
     let registration = match control.register_worktree(
         request.parent,
         &root,
@@ -238,25 +263,28 @@ fn stage_worktree(
         control.revision(),
     ) {
         drop(control);
-        undo(data_root, child, &path);
-        return Err(error.into());
+        return Err(undone(data_root, child, &path, error.into()));
     }
-    let destination = match DirectoryRecord::capture(&path) {
-        Ok(destination) => destination,
-        Err(error) => {
-            drop(control);
-            undo(data_root, child, &path);
-            return Err(error.into());
-        }
+    // The checkout goes into the folder the registration recorded, by its
+    // identity; a folder put in its place since is refused.
+    let Some(record) = control.worktree(child).cloned() else {
+        drop(control);
+        return Err(undone(
+            data_root,
+            child,
+            &path,
+            ControlError::Invalid("a recorded worktree is missing").into(),
+        ));
     };
     let identity = control.git_identity();
     drop(control);
     Ok(Staged {
         scope,
+        parent_git: record.common_git().clone(),
+        destination: record.directory().clone(),
         child,
         path,
         branch,
-        destination,
         identity,
     })
 }
@@ -266,6 +294,7 @@ fn create_folder(
     root: &Path,
     parent_slug: &str,
     title_slug: &str,
+    mut suffix: impl FnMut() -> String,
 ) -> Result<(PathBuf, String), SessionWorktreeError> {
     let mut last = None;
     for _ in 0..NAME_ATTEMPTS {
@@ -282,17 +311,41 @@ fn create_folder(
         .into())
 }
 
-/// Undo a creation that failed: unregister the worktree workspace, which
-/// revokes its grant first, and remove its folder when it is empty. Best
-/// effort: the failure that called this is what the caller reports.
-fn undo(data_root: &Path, child: WorkspaceId, path: &Path) {
-    if let Ok(mut control) = open_control(data_root) {
-        let revision = control.revision();
-        let _ = control.unregister_workspace_with_access(child, revision);
+/// Undo a creation that failed with `failure`, and return what to report:
+/// `failure` itself when the worktree workspace was unregistered, or
+/// [`SessionWorktreeError::CleanupIncomplete`] naming the workspace that
+/// stays registered.
+fn undone(
+    data_root: &Path,
+    child: WorkspaceId,
+    path: &Path,
+    failure: SessionWorktreeError,
+) -> SessionWorktreeError {
+    if undo(data_root, child, path) {
+        failure
+    } else {
+        SessionWorktreeError::CleanupIncomplete {
+            failure: Box::new(failure),
+            workspace: child,
+        }
     }
-    if fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none()) {
+}
+
+/// Unregister the worktree workspace of a failed creation, which revokes its
+/// grant first, then remove its folder when it is empty. The folder stays
+/// while the registration, and on Windows its grant, still need it. Whether
+/// the workspace was unregistered.
+fn undo(data_root: &Path, child: WorkspaceId, path: &Path) -> bool {
+    let unregistered = open_control(data_root).is_ok_and(|mut control| {
+        let revision = control.revision();
+        control
+            .unregister_workspace_with_access(child, revision)
+            .is_ok_and(|unregistration| unregistration.unregistered())
+    });
+    if unregistered && fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none()) {
         let _ = fs::remove_dir(path);
     }
+    unregistered
 }
 
 /// Remove the session worktree `workspace`. A worktree with changes or
@@ -318,34 +371,61 @@ pub fn remove_session_worktree(
         .worktree(workspace)
         .cloned()
         .ok_or(SessionWorktreeError::NotWorktree)?;
+    let path = record.directory().live_path()?;
+    // An earlier removal whose files and Git entry went, but whose folder or
+    // registration did not, finishes here. A folder that is gone holds
+    // nothing to lose; the branch is kept.
+    if !path.try_exists()? {
+        drop(control);
+        return finish_removal(data_root, workspace, &record, &path, BranchOutcome::Kept);
+    }
     control.check_worktree_scope(&record)?;
     let scope = GitWorkerScope::capture(&control, record.parent_id(), program)?;
     let identity = control.git_identity();
-    let path = record.directory().live_path()?;
     drop(control);
-    let removed = remove_worktree_in_worker(
+    let removed = match remove_worktree_in_worker(
         &scope,
+        record.common_git(),
         record.directory(),
         delete_branch.then(|| record.branch()),
         identity.as_ref(),
         cancel,
-    )?;
+    ) {
+        Ok(removed) => removed,
+        // Git no longer lists the worktree and its recorded folder is empty:
+        // an earlier removal got that far. Removing an empty folder loses
+        // nothing; the branch is kept.
+        Err(error)
+            if matches!(
+                error.reason(),
+                GitWorkerError::Write(GitWriteError::WorktreeMissing)
+            ) && empty_recorded_folder(record.directory(), &path) =>
+        {
+            WorktreeRemoved {
+                files_removed: true,
+                branch: BranchOutcome::Kept,
+            }
+        }
+        Err(error) => return Err(error.into()),
+    };
     if !removed.files_removed {
         return Err(SessionWorktreeError::Incomplete(
             "files are left in its folder, which was kept",
         ));
     }
-    if record.directory().is_current().unwrap_or(false) {
-        match fs::remove_dir(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => {
-                return Err(SessionWorktreeError::Incomplete(
-                    "its empty folder could not be removed",
-                ));
-            }
-        }
-    }
+    finish_removal(data_root, workspace, &record, &path, removed.branch)
+}
+
+/// Unregister the worktree workspace, which on Windows revokes its grant on
+/// the folder and so needs the folder, then remove the empty folder if it is
+/// still the recorded one.
+fn finish_removal(
+    data_root: &Path,
+    workspace: WorkspaceId,
+    record: &WorktreeRecord,
+    path: &Path,
+    branch: BranchOutcome,
+) -> Result<RemovedWorktree, SessionWorktreeError> {
     let mut control = open_control(data_root)?;
     let revision = control.revision();
     let unregistration = control.unregister_workspace_with_access(workspace, revision)?;
@@ -354,9 +434,34 @@ pub fn remove_session_worktree(
             "its workspace registration could not be removed",
         ));
     }
-    Ok(RemovedWorktree {
-        branch: removed.branch,
-    })
+    drop(control);
+    match record.directory().is_current() {
+        Ok(true) => match fs::remove_dir(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => {
+                return Err(SessionWorktreeError::Incomplete(
+                    "its empty folder could not be removed and is left in the worktree root",
+                ));
+            }
+        },
+        // Gone already.
+        Ok(false) if !path.try_exists().unwrap_or(true) => {}
+        // Another folder, or one that could not be checked, is left alone.
+        Ok(false) | Err(_) => {
+            return Err(SessionWorktreeError::Incomplete(
+                "the folder at its path is not the recorded one, or could not be checked, and \
+                 was left",
+            ));
+        }
+    }
+    Ok(RemovedWorktree { branch })
+}
+
+/// Whether `directory` is still the recorded folder and is empty.
+fn empty_recorded_folder(directory: &DirectoryRecord, path: &Path) -> bool {
+    directory.is_current().unwrap_or(false)
+        && fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
 }
 
 fn open_control(data_root: &Path) -> Result<ControlStore, SessionWorktreeError> {
@@ -378,9 +483,9 @@ fn fetch_origin(
     control.check_not_worktree(parent)?;
     let profile = git_profile(&control, parent).ok_or_else(|| {
         SessionWorktreeError::Fetch(
-            "No toolchain profile is assigned to this workspace, so git cannot fetch. Assign \
-             the Git profile to the workspace in settings, or start the session without \
-             fetching."
+            "No toolchain profile assigned to this workspace has git on its PATH, so git cannot \
+             fetch. Assign the Git profile to the workspace in settings, or start the session \
+             without fetching."
                 .to_owned(),
         )
     })?;
@@ -461,10 +566,9 @@ fn run_fetch(
         RunResult::Exited { code: 0 } => Ok(()),
         RunResult::Cancelled => Err(SessionWorktreeError::Cancelled),
         result => {
-            let detail: String = crate::git_worker::wire::clean(&report.stderr.text, false)
-                .chars()
-                .take(FETCH_ERROR_CHARS)
-                .collect();
+            // Shown beside the new-session controls: escaped for display.
+            let shown: String = report.stderr.text.chars().take(FETCH_ERROR_CHARS).collect();
+            let detail = crate::turn::display_safe_line(shown.trim());
             Err(SessionWorktreeError::Fetch(format!(
                 "git fetch origin did not succeed ({}): {detail}",
                 describe(&result)
@@ -481,8 +585,9 @@ fn describe(result: &RunResult) -> String {
     }
 }
 
-/// The toolchain profile a fetch uses: an assigned profile of this platform
-/// whose name mentions Git, or else the first assigned one.
+/// The toolchain profile a fetch uses: of the assigned profiles of this
+/// platform whose `PATH` has `git`, one whose name mentions Git, or else the
+/// first.
 fn git_profile(control: &ControlStore, workspace: WorkspaceId) -> Option<String> {
     let platform = ProfilePlatform::current()?;
     let names: Vec<String> = control
@@ -490,7 +595,9 @@ fn git_profile(control: &ControlStore, workspace: WorkspaceId) -> Option<String>
         .iter()
         .map(ProfileStatus::profile)
         .filter(|profile| {
-            profile.platform() == platform && control.profile_assigned(workspace, profile.id())
+            profile.platform() == platform
+                && control.profile_assigned(workspace, profile.id())
+                && crate::run::profile_finds(profile, Path::new("git"))
         })
         .map(|profile| profile.name().to_owned())
         .collect();

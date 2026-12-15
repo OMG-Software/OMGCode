@@ -582,6 +582,17 @@ fn a_worktree_reply_must_name_references_and_a_commit() {
         WireReply::decode(&encode(&good), WRITE_REPLY_BYTES).expect("decode"),
         good
     );
+    // A remote default branch longer than any session branch is still a
+    // base the reply carries.
+    let long = WireReply::WorktreeAdded(crate::git_write::WorktreeAdded {
+        branch: "refs/heads/omgcode/topic".to_owned(),
+        base: format!("refs/remotes/origin/{}", "d".repeat(300)),
+        commit: id.clone(),
+    });
+    assert_eq!(
+        WireReply::decode(&encode(&long), WRITE_REPLY_BYTES).expect("decode"),
+        long
+    );
     for (branch, base, commit) in [
         ("omgcode/topic", "refs/heads/main", id.as_str()),
         (

@@ -89,6 +89,16 @@ impl IndexState {
     /// refresh that stops at the deadline is partial; the next call continues.
     /// Unless `force` is set, a completed refresh less than a second old is
     /// reused.
+    /// Bring the index fully up to date now, within the time bound, and say
+    /// whether it got there.
+    pub(super) fn refresh_complete(&mut self) -> Result<bool, DesktopError> {
+        let started = Instant::now();
+        self.refresh_bounded(true)?;
+        Ok(self
+            .last_refresh
+            .is_some_and(|finished| finished >= started))
+    }
+
     pub(super) fn refresh_bounded(&mut self, force: bool) -> Result<(), DesktopError> {
         if !force
             && self
@@ -144,6 +154,29 @@ impl Inner {
 
     pub(super) fn lock_reviews(&self) -> Result<MutexGuard<'_, ReviewTokens>, DesktopError> {
         self.reviews.lock().map_err(|_| DesktopError::poisoned())
+    }
+
+    /// The worktree workspaces being removed (ADR-0163). Lock this before
+    /// the turn table or the index, never after.
+    pub(super) fn lock_worktree_removals(
+        &self,
+    ) -> Result<MutexGuard<'_, HashSet<Uuid>>, DesktopError> {
+        self.worktree_removals
+            .lock()
+            .map_err(|_| DesktopError::poisoned())
+    }
+
+    /// The workspace the journal of `session_id` records, if any, read from
+    /// the journal so a session the index has not seen yet still has one.
+    pub(super) fn session_workspace(&self, session_id: Uuid) -> Result<Option<Uuid>, DesktopError> {
+        Ok(self
+            .with_index(|state| {
+                state
+                    .index
+                    .refresh_session(session_id)
+                    .map_err(|error| DesktopError::from_index(&error))
+            })?
+            .and_then(|session| session.workspace_id))
     }
 
     /// Run `action` with the index locked. Keep `action` short.
