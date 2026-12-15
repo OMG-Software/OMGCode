@@ -468,7 +468,8 @@ trusted per-call approvals. A request records a session, workspace, operation,
 exact request digest, summary, settings revision, and expiry. The events
 `approval_requested`, `approval_decided`, and `approval_consumed` preserve the
 settings revision. A decision or consumption is refused after expiry,
-mismatch, reuse, or any settings change. The `workspace_run_command` model tool
+mismatch, or reuse, and an approval or consumption is refused after any
+settings change; a denial after a settings change is still recorded. The `workspace_run_command` model tool
 consumes an approval; the CLI consume command marks a record used but executes
 nothing. Since 0.43.0 a `prompt` model read records a `file_read` approval,
 which needs no writers-stopped acknowledgement, and the desktop shell waits

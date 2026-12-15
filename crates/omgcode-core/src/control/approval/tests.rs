@@ -209,6 +209,52 @@ fn binding_and_settings_changes_refuse_consumption() {
     ));
 }
 
+/// Approving a record requested under earlier settings is refused, as its
+/// consumption is; a denial grants nothing and stays possible.
+#[test]
+fn approving_after_a_settings_change_is_refused() {
+    let (_directory, _data, workspace_id, mut store) = scene();
+    let session_id = Uuid::new_v4();
+    let plain = store
+        .request_approval(&declaration(workspace_id, session_id), NOW)
+        .expect("request");
+    let write = store
+        .request_approval(
+            &ApprovalDeclaration {
+                operation: ApprovalOperation::FileWrite,
+                ..declaration(workspace_id, session_id)
+            },
+            NOW,
+        )
+        .expect("write request");
+    let denied = store
+        .request_approval(&declaration(workspace_id, session_id), NOW)
+        .expect("request");
+    store
+        .add_provider_profile(
+            &ProviderProfileDeclaration {
+                name: "work".into(),
+                kind: "openai".into(),
+                auth: "api_key".into(),
+                endpoint: None,
+            },
+            store.revision(),
+        )
+        .expect("settings change");
+
+    assert!(matches!(
+        store.decide_approval(plain.id, true, NOW + 1),
+        Err(ControlError::ApprovalRefused(reason)) if reason.contains("settings changed")
+    ));
+    assert!(matches!(
+        store.approve_with_writers_stopped(write.id, NOW + 1),
+        Err(ControlError::ApprovalRefused(reason)) if reason.contains("settings changed")
+    ));
+    store
+        .decide_approval(denied.id, false, NOW + 1)
+        .expect("a stale request can still be denied");
+}
+
 #[test]
 fn approvals_survive_replay_and_refuse_invalid_requests() {
     let (_directory, data, workspace_id, mut store) = scene();

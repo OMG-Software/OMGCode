@@ -910,6 +910,7 @@ impl ControlStore {
                 let directory = grant.directory();
                 grant.workspace_id() == workspace_id
                     && grant.access() == ContainerGrantAccess::ReadExecute
+                    && !grant.is_folder_owned()
                     && roots
                         .iter()
                         .any(|root| root.same_directory(directory) || holds(directory, root))
