@@ -808,6 +808,20 @@ describe("conversation", () => {
       expect(ipc.callsTo("worktree_offer")).toHaveLength(1);
     });
 
+    it("offers removal again when an archived session is opened later", async () => {
+      const archivedSession = { ...s, archived: true };
+      await start({
+        session_tree: treeOf(archivedSession),
+        session_transcript: () => page(archivedSession, []),
+        worktree_offer: () => OFFER,
+      });
+      itemFor("s-one").click();
+      await settle();
+      expect(ipc.callsTo("worktree_offer")[0]?.args).toEqual({ session_id: "s-one" });
+      expect(offerBar().hidden).toBe(false);
+      expect(buttonByText(offerBar(), "Remove worktree")).toBeTruthy();
+    });
+
     it("asks for no offer when the archive failed", async () => {
       await archived({ session_archive: () => rejection("busy", "A turn is running.") });
       expect(ipc.callsTo("worktree_offer")).toHaveLength(0);

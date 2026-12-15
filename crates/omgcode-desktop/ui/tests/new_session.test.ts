@@ -589,4 +589,35 @@ describe("new session dialog: worktree (ADR-0164)", () => {
     expect(created).toEqual([]);
     expect(dialog.element.open).toBe(true);
   });
+
+  it("opens a worktree session with its worktree's folder, not the chosen workspace's", async () => {
+    const made = session({ session_id: "s-new", title: "Fresh" });
+    await show({
+      session_tree: () => ({
+        groups: [
+          { group_id: "w1", folder_display: WORKSPACE.folder_display, sessions: [] },
+          { group_id: "w9", folder_display: WORKTREE.folder_display, sessions: [made] },
+        ],
+        reviews: [],
+        indexed_sessions: 1,
+        skipped_entries: 0,
+      }),
+    });
+    await create();
+    expect(created).toEqual([{ session: made, folder: WORKTREE.folder_display }]);
+  });
+
+  it("falls back to the chosen workspace's folder when the tree cannot be read", async () => {
+    await show({ session_tree: () => rejection("index", "The index is unavailable.") });
+    await create();
+    expect(created[0]?.folder).toBe(WORKSPACE.folder_display);
+  });
+
+  it("asks for no tree without a worktree", async () => {
+    await show();
+    toggle(check("Create a worktree"));
+    await create();
+    expect(ipc.callsTo("session_tree")).toHaveLength(0);
+    expect(created[0]?.folder).toBe(WORKSPACE.folder_display);
+  });
 });

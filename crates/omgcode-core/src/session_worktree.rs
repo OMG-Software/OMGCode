@@ -27,10 +27,11 @@ use crate::control::{ControlError, ControlStore, ProfilePlatform, ProfileStatus,
 use crate::git_worker::{
     GitWorkerError, GitWorkerScope, add_worktree_in_worker, remove_worktree_in_worker,
 };
-use crate::git_write::{BranchOutcome, GitWriteError, WorktreeRemoved};
+use crate::git_write::BranchOutcome;
 use crate::policy::WorkspaceId;
 use crate::run::{CancelSignal, ProcessLimits, RunRequest, TreeLimits};
 use crate::run_journal::RunResult;
+use crate::session_index::{IndexError, IndexedSession, IndexedState, SessionIndex};
 use crate::turn::CancelToken;
 use crate::turn::command_accounts::{command_accounts, fetch_logins};
 use crate::workspace::DirectoryRecord;
@@ -76,7 +77,7 @@ pub enum SessionWorktreeError {
     /// worktree workspace is still registered.
     #[error(
         "{failure}. The new worktree workspace {workspace} could not be removed again; remove \
-         it with `omgcode workspace remove-worktree {workspace}` or unregister it in settings"
+         it with `omgcode workspace remove-worktree {workspace}`"
     )]
     CleanupIncomplete {
         /// Why creating failed.
@@ -84,6 +85,16 @@ pub enum SessionWorktreeError {
         /// The worktree workspace that stays registered.
         workspace: WorkspaceId,
     },
+    /// A session that records the worktree is not archived, or its journal,
+    /// or one whose workspace is unknown, is held by a writer.
+    #[error(
+        "a session that uses the worktree is not archived or is in use; archive it and stop its \
+         turns first"
+    )]
+    InUse,
+    /// The session index could not be read.
+    #[error("the sessions could not be read: {0}")]
+    Index(#[from] IndexError),
     /// A folder could not be created or removed.
     #[error("the worktree folder could not be changed: {0}")]
     Io(#[from] std::io::Error),
@@ -107,6 +118,8 @@ impl SessionWorktreeError {
             Self::NotWorktree => "not_a_worktree",
             Self::Incomplete(_) => "worktree_removal_incomplete",
             Self::CleanupIncomplete { .. } => "worktree_cleanup_incomplete",
+            Self::InUse => "worktree_in_use",
+            Self::Index(_) => "index",
             Self::Io(_) => "worktree_folder",
         }
     }
@@ -170,6 +183,10 @@ pub fn create_session_worktree(
     request: &WorktreeCreateRequest<'_>,
     cancel: &AtomicBool,
 ) -> Result<CreatedWorktree, SessionWorktreeError> {
+    // Nothing starts, not even the fetch, for a request already cancelled.
+    if cancel.load(Ordering::Acquire) {
+        return Err(SessionWorktreeError::Cancelled);
+    }
     if request.fetch {
         fetch_origin(data_root, request.parent, cancel)?;
     }
@@ -331,21 +348,73 @@ fn undone(
     }
 }
 
-/// Unregister the worktree workspace of a failed creation, which revokes its
-/// grant first, then remove its folder when it is empty. The folder stays
-/// while the registration, and on Windows its grant, still need it. Whether
-/// the workspace was unregistered.
+/// Take back a failed creation of the worktree workspace `child` at `path`,
+/// as a removal would: only when its folder is empty or gone and Git does
+/// not list it, so files or a Git entry the worker could not take back keep
+/// the registration for `omgcode workspace remove-worktree`. Whether the
+/// workspace was unregistered.
 fn undo(data_root: &Path, child: WorkspaceId, path: &Path) -> bool {
-    let unregistered = open_control(data_root).is_ok_and(|mut control| {
-        let revision = control.revision();
-        control
-            .unregister_workspace_with_access(child, revision)
-            .is_ok_and(|unregistration| unregistration.unregistered())
-    });
-    if unregistered && fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none()) {
-        let _ = fs::remove_dir(path);
+    let Some(record) = open_control(data_root)
+        .ok()
+        .and_then(|control| control.worktree(child).cloned())
+    else {
+        return false;
+    };
+    let clean = matches!(
+        folder_state(&record, path),
+        Ok(FolderState::Empty | FolderState::Gone)
+    ) && matches!(git_lists(record.common_git(), path), Ok(false));
+    clean && settle(data_root, child, &record, path).is_ok()
+}
+
+/// Whether the sessions read from the journals let the worktree whose
+/// sessions are `sessions` be removed. Every session of the worktree must
+/// have been read now (`ok`), since a busy journal's row keeps an older
+/// archive state; every one except `archived_now`, the session being
+/// archived by the caller, must be archived; and no journal whose workspace
+/// is unknown may be held by a writer, since it may be one of them
+/// ([`SessionIndex::unidentified_sessions`]).
+#[must_use]
+pub fn sessions_allow_removal(
+    archived_now: Option<uuid::Uuid>,
+    sessions: &[IndexedSession],
+    unknown: &[IndexedSession],
+) -> bool {
+    archived_now.is_none_or(|id| sessions.iter().any(|session| session.session_id == id))
+        && sessions.iter().all(|session| {
+            session.state == IndexedState::Ok
+                && (Some(session.session_id) == archived_now || session.archived)
+        })
+        && !unknown
+            .iter()
+            .any(|session| session.state == IndexedState::Busy)
+}
+
+/// The most journals the removal check reads, in chunks.
+const REMOVAL_CHECK_CHUNK: usize = 1000;
+
+/// Read every session journal under `data_root` and refuse when a session of
+/// the worktree `workspace` is not archived, or one may be in use, by
+/// [`sessions_allow_removal`]. For a caller, such as the trusted CLI, that
+/// has no session being archived and no turns of its own to stop.
+///
+/// # Errors
+///
+/// [`SessionWorktreeError::InUse`] when a session could use the worktree,
+/// or an index failure as [`SessionWorktreeError::Index`].
+pub fn check_sessions_settled(
+    data_root: &Path,
+    workspace: WorkspaceId,
+) -> Result<(), SessionWorktreeError> {
+    let mut index = SessionIndex::open(data_root)?;
+    while index.refresh(REMOVAL_CHECK_CHUNK)?.remaining > 0 {}
+    let sessions = index.workspace_sessions(*workspace.as_uuid())?;
+    let unknown = index.unidentified_sessions()?;
+    if sessions_allow_removal(None, &sessions, &unknown) {
+        Ok(())
+    } else {
+        Err(SessionWorktreeError::InUse)
     }
-    unregistered
 }
 
 /// Remove the session worktree `workspace`. A worktree with changes or
@@ -372,60 +441,170 @@ pub fn remove_session_worktree(
         .cloned()
         .ok_or(SessionWorktreeError::NotWorktree)?;
     let path = record.directory().live_path()?;
-    // An earlier removal whose files and Git entry went, but whose folder or
-    // registration did not, finishes here. A folder that is gone holds
-    // nothing to lose; the branch is kept.
-    if !path.try_exists()? {
-        drop(control);
-        return finish_removal(data_root, workspace, &record, &path, BranchOutcome::Kept);
-    }
-    control.check_worktree_scope(&record)?;
-    let scope = GitWorkerScope::capture(&control, record.parent_id(), program)?;
-    let identity = control.git_identity();
-    drop(control);
-    let removed = match remove_worktree_in_worker(
-        &scope,
-        record.common_git(),
-        record.directory(),
-        delete_branch.then(|| record.branch()),
-        identity.as_ref(),
-        cancel,
-    ) {
-        Ok(removed) => removed,
-        // Git no longer lists the worktree and its recorded folder is empty:
-        // an earlier removal got that far. Removing an empty folder loses
-        // nothing; the branch is kept.
-        Err(error)
-            if matches!(
-                error.reason(),
-                GitWorkerError::Write(GitWriteError::WorktreeMissing)
-            ) && empty_recorded_folder(record.directory(), &path) =>
-        {
-            WorktreeRemoved {
-                files_removed: true,
-                branch: BranchOutcome::Kept,
+    let state = folder_state(&record, &path)?;
+    let listed = git_lists(record.common_git(), &path)?;
+    let branch = match (state, listed) {
+        // Files to remove, or Git's entry for an emptied folder: the worker
+        // removes them.
+        (FolderState::Files, _) | (FolderState::Empty, true) => {
+            control.check_worktree_scope(&record)?;
+            let scope = GitWorkerScope::capture(&control, record.parent_id(), program)?;
+            let identity = control.git_identity();
+            drop(control);
+            let removed = remove_worktree_in_worker(
+                &scope,
+                record.common_git(),
+                record.directory(),
+                delete_branch.then(|| record.branch()),
+                identity.as_ref(),
+                cancel,
+            )?;
+            if !removed.files_removed {
+                return Err(SessionWorktreeError::Incomplete(
+                    "files are left in its folder, which was kept",
+                ));
             }
+            removed.branch
         }
-        Err(error) => return Err(error.into()),
+        // Git still lists a worktree whose folder is gone: its entry is left
+        // for the operator, since nothing shows what happened to the files.
+        (FolderState::Gone, true) => {
+            return Err(SessionWorktreeError::Incomplete(
+                "its folder is gone but Git still lists it; run `git worktree prune` in the \
+                 parent repository and remove it again",
+            ));
+        }
+        // An earlier removal finished in Git; only the folder or the
+        // registration is left. The branch is kept.
+        (FolderState::Empty | FolderState::Gone, false) => {
+            drop(control);
+            BranchOutcome::Kept
+        }
     };
-    if !removed.files_removed {
-        return Err(SessionWorktreeError::Incomplete(
-            "files are left in its folder, which was kept",
-        ));
-    }
-    finish_removal(data_root, workspace, &record, &path, removed.branch)
+    settle(data_root, workspace, &record, &path)?;
+    Ok(RemovedWorktree { branch })
 }
 
-/// Unregister the worktree workspace, which on Windows revokes its grant on
-/// the folder and so needs the folder, then remove the empty folder if it is
-/// still the recorded one.
-fn finish_removal(
+/// What is at a worktree's recorded path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FolderState {
+    /// The recorded folder, with entries in it.
+    Files,
+    /// The recorded folder, empty.
+    Empty,
+    /// Nothing.
+    Gone,
+}
+
+/// What is at `path`, refused as incomplete when it is not the recorded
+/// folder or cannot be checked, so the registration stays for a retry.
+fn folder_state(record: &WorktreeRecord, path: &Path) -> Result<FolderState, SessionWorktreeError> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(FolderState::Gone),
+        Err(_) => {
+            return Err(SessionWorktreeError::Incomplete(
+                "its folder could not be checked, and was left",
+            ));
+        }
+        Ok(_) => {}
+    }
+    if !record.directory().is_current().unwrap_or(false) {
+        return Err(SessionWorktreeError::Incomplete(
+            "the folder at its path is not the recorded one, or could not be checked, and was \
+             left",
+        ));
+    }
+    let mut entries = fs::read_dir(path).map_err(|_| {
+        SessionWorktreeError::Incomplete("its folder could not be read, and was left")
+    })?;
+    Ok(if entries.next().is_some() {
+        FolderState::Files
+    } else {
+        FolderState::Empty
+    })
+}
+
+/// The most bytes read from a `gitdir` link in the parent's `.git`.
+const GITDIR_LINK_BYTES: u64 = 4096;
+
+/// Whether the parent repository whose `.git` is `common` still lists a
+/// linked worktree at `folder`: an entry under `worktrees` whose `gitdir`
+/// link names `<folder>/.git`. The links are read as data and only compared;
+/// no program runs and no configuration is read.
+fn git_lists(common: &DirectoryRecord, folder: &Path) -> Result<bool, SessionWorktreeError> {
+    use std::io::Read as _;
+    if !common.is_current().unwrap_or(false) {
+        return Err(SessionWorktreeError::Incomplete(
+            "the parent repository's .git folder was moved, replaced, or removed",
+        ));
+    }
+    let entries = match fs::read_dir(common.live_path()?.join("worktrees")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    // Git writes the link in the ordinary path form; a recorded Windows path
+    // may be in the extended form, so both are compared.
+    let wanted = folder.join(".git");
+    let ordinary = crate::run::native_form(wanted.clone()).unwrap_or_else(|_| wanted.clone());
+    for entry in entries {
+        let link = entry?.path().join("gitdir");
+        let mut text = String::new();
+        match fs::File::open(&link) {
+            Ok(file) => {
+                if file
+                    .take(GITDIR_LINK_BYTES)
+                    .read_to_string(&mut text)
+                    .is_err()
+                {
+                    continue;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        }
+        let named = Path::new(text.trim_end_matches(['\r', '\n']));
+        if named == wanted || named == ordinary {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Revoke the worktree workspace's own container grants, remove its folder
+/// if it is still the recorded, empty one, and only then unregister it.
+/// Each step leaves the registration until the last, so a failure can be
+/// retried with [`remove_session_worktree`].
+fn settle(
     data_root: &Path,
     workspace: WorkspaceId,
     record: &WorktreeRecord,
     path: &Path,
-    branch: BranchOutcome,
-) -> Result<RemovedWorktree, SessionWorktreeError> {
+) -> Result<(), SessionWorktreeError> {
+    let mut control = open_control(data_root)?;
+    let grants: Vec<uuid::Uuid> = control
+        .container_grants()
+        .iter()
+        .filter(|status| status.grant().workspace_id() == workspace)
+        .map(|status| status.grant().id())
+        .collect();
+    for grant in grants {
+        control.revoke_container_grant(grant).map_err(|_| {
+            SessionWorktreeError::Incomplete(
+                "its container grant could not be revoked, so its folder and registration were \
+                 kept",
+            )
+        })?;
+    }
+    drop(control);
+    if folder_state(record, path)? != FolderState::Gone {
+        fs::remove_dir(path).map_err(|_| {
+            SessionWorktreeError::Incomplete(
+                "its folder is not empty or could not be removed, and was kept with its \
+                 registration",
+            )
+        })?;
+    }
     let mut control = open_control(data_root)?;
     let revision = control.revision();
     let unregistration = control.unregister_workspace_with_access(workspace, revision)?;
@@ -434,34 +613,7 @@ fn finish_removal(
             "its workspace registration could not be removed",
         ));
     }
-    drop(control);
-    match record.directory().is_current() {
-        Ok(true) => match fs::remove_dir(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => {
-                return Err(SessionWorktreeError::Incomplete(
-                    "its empty folder could not be removed and is left in the worktree root",
-                ));
-            }
-        },
-        // Gone already.
-        Ok(false) if !path.try_exists().unwrap_or(true) => {}
-        // Another folder, or one that could not be checked, is left alone.
-        Ok(false) | Err(_) => {
-            return Err(SessionWorktreeError::Incomplete(
-                "the folder at its path is not the recorded one, or could not be checked, and \
-                 was left",
-            ));
-        }
-    }
-    Ok(RemovedWorktree { branch })
-}
-
-/// Whether `directory` is still the recorded folder and is empty.
-fn empty_recorded_folder(directory: &DirectoryRecord, path: &Path) -> bool {
-    directory.is_current().unwrap_or(false)
-        && fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
+    Ok(())
 }
 
 fn open_control(data_root: &Path) -> Result<ControlStore, SessionWorktreeError> {

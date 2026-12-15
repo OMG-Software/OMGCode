@@ -277,6 +277,7 @@ fn body_of_a_session_worktree_is_created_used_and_removed() {
     assert_eq!(removed.branch, BranchOutcome::Deleted);
     assert!(!second.path.exists());
     assert_eq!(branch_tip(&scene.workspace, &second.branch), None);
+    assert!(!git_lists(&scene.workspace, &second.path));
 
     // A removal that deleted the files and the `.git` link but not Git's
     // entry is finished by the next one.
@@ -296,9 +297,27 @@ fn body_of_a_session_worktree_is_created_used_and_removed() {
     assert!(!git_lists(&scene.workspace, &third.path));
     assert!(registered(&scene, third.workspace_id).is_none());
 
-    // A worktree whose folder is gone is unregistered, and its branch kept.
+    // A folder deleted while Git still lists the worktree is not taken as a
+    // finished removal: the registration stays until Git's entry is pruned.
     let fourth = create(&scene, parent, "Fourth");
     fs::remove_dir_all(&fourth.path).expect("remove");
+    match remove(&scene, fourth.workspace_id) {
+        Err(SessionWorktreeError::Incomplete(_)) => {}
+        other => panic!("expected an incomplete removal: {other:?}"),
+    }
+    assert!(registered(&scene, fourth.workspace_id).is_some());
+    assert!(git_lists(&scene.workspace, &fourth.path));
+    let entries = scene.workspace.join(".git").join("worktrees");
+    for entry in fs::read_dir(&entries).expect("entries") {
+        let entry = entry.expect("entry").path();
+        if fs::read_to_string(entry.join("gitdir")).is_ok_and(|link| {
+            link.trim_end()
+                .ends_with(&format!("{}/.git", fourth.path.display()))
+        }) {
+            fs::remove_dir_all(entry).expect("prune");
+        }
+    }
+    assert!(!git_lists(&scene.workspace, &fourth.path));
     let removed = remove(&scene, fourth.workspace_id).expect("finished");
     assert_eq!(removed.branch, BranchOutcome::Kept);
     assert!(registered(&scene, fourth.workspace_id).is_none());

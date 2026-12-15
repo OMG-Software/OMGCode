@@ -664,6 +664,10 @@ fn stage_run(scope: &GitWorkerScope, action: &Action<'_>) -> Result<StagedRun, G
     let workspace = native_form(opened.workspace_path.clone())?;
     let common = scope.common.as_ref().map(current_path).transpose()?;
     let mut extra: Vec<(PathBuf, &DirectoryRecord)> = Vec::new();
+    // The parent's `.git` of a worktree action, which the sandbox must bind
+    // to the identity core recorded, not to whatever folder is there when
+    // the sandbox is set up.
+    let mut recorded_git: Option<(PathBuf, &DirectoryRecord)> = None;
     let (wire, writable, readable) = match action {
         Action::Read { request, max_bytes } => (
             WireRequest::new(&workspace, &workspace, request, *max_bytes)?
@@ -698,7 +702,7 @@ fn stage_run(scope: &GitWorkerScope, action: &Action<'_>) -> Result<StagedRun, G
             }
             let path = current_path(destination)?;
             let mut writable = write_folders(&workspace, None)?;
-            require_recorded_git(&writable, parent_git)?;
+            recorded_git = Some((require_recorded_git(&writable, parent_git)?, *parent_git));
             writable.push(path.clone());
             let wire = WireRequest::worktree_add(&workspace, branch, &path, *identity)?;
             extra.push((path, *destination));
@@ -715,7 +719,7 @@ fn stage_run(scope: &GitWorkerScope, action: &Action<'_>) -> Result<StagedRun, G
             }
             let path = current_path(worktree)?;
             let mut writable = write_folders(&workspace, None)?;
-            require_recorded_git(&writable, parent_git)?;
+            recorded_git = Some((require_recorded_git(&writable, parent_git)?, *parent_git));
             writable.push(path.clone());
             let wire = WireRequest::worktree_remove(&workspace, &path, *delete_branch, *identity)?;
             extra.push((path, *worktree));
@@ -723,6 +727,9 @@ fn stage_run(scope: &GitWorkerScope, action: &Action<'_>) -> Result<StagedRun, G
         }
     };
     let mut checked = checked_folders(scope, &opened, &workspace, &writable)?;
+    if let Some((path, record)) = &recorded_git {
+        bind_recorded_git(&mut checked, record, path)?;
+    }
     add_checked(&mut checked, scope.common.as_ref(), common.as_deref())?;
     for (path, record) in &extra {
         add_checked(&mut checked, Some(record), Some(path))?;
@@ -743,13 +750,41 @@ fn stage_run(scope: &GitWorkerScope, action: &Action<'_>) -> Result<StagedRun, G
 fn require_recorded_git(
     writable: &[PathBuf],
     parent_git: &DirectoryRecord,
-) -> Result<(), GitWorkerError> {
+) -> Result<PathBuf, GitWorkerError> {
     let recorded = current_path(parent_git)?;
     if writable.contains(&recorded) {
-        Ok(())
+        Ok(recorded)
     } else {
         Err(GitWorkerError::Write(GitWriteError::Refused))
     }
+}
+
+/// Require the sandbox's entry for the parent's `.git` at `path` to be the
+/// folder `record` names. The entry was opened when the sandbox was set up,
+/// after [`require_recorded_git`] checked the path, so a folder put in its
+/// place in between is refused here rather than granted. Windows lists no
+/// entries: its access comes from the container's recorded grants.
+fn bind_recorded_git(
+    checked: &mut [CheckedFolder],
+    record: &DirectoryRecord,
+    path: &Path,
+) -> Result<(), GitWorkerError> {
+    #[cfg(target_os = "linux")]
+    {
+        let expected = record
+            .checked_folder(path.to_path_buf())
+            .map_err(|_| GitWorkerError::Write(GitWriteError::Unreadable))?;
+        let entry = checked
+            .iter()
+            .find(|entry| entry.path == path)
+            .ok_or(GitWorkerError::Write(GitWriteError::Refused))?;
+        if *entry != expected {
+            return Err(GitWorkerError::Write(GitWriteError::Refused));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (checked, record, path);
+    Ok(())
 }
 
 /// The live path of a recorded folder, refused when the folder at its path

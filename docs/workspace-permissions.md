@@ -1170,10 +1170,13 @@ A session can run in its own Git worktree
   and the branch has no upstream. A checkout that could not write every file,
   such as two names that differ only by case on a case-insensitive volume,
   is taken back with its branch (`git_worktree_checkout_incomplete`). A
-  failure undoes what was recorded as far as it can. When the worktree
-  workspace cannot be unregistered again, the failure is
-  `worktree_cleanup_incomplete`, which names the workspace; inspect it and
-  remove it with `workspace remove-worktree <id>`.
+  failure is taken back only when the folder is empty or gone and Git does
+  not list it. Otherwise, or when a cleanup step fails, the worktree
+  workspace stays registered and the failure is
+  `worktree_cleanup_incomplete`, which names it: a `.git/worktrees/<id>`
+  entry or files may remain, and `workspace remove-worktree <id>` removes
+  them. A branch the worker created before it failed may remain without a
+  worktree; delete it with your own Git if you do not want it.
 - **Fetching first.** **Fetch origin first** (off by default) first runs one
   confined `git fetch origin` in the parent workspace through the trusted
   runner, with the network and the parent's selected source control
@@ -1200,24 +1203,32 @@ A session can run in its own Git worktree
   the worktree runs in the parent's AppContainer, whose grants cover the
   parent's `.git` and profile roots, plus its own read-write grant, the only
   container grant a worktree workspace may have. A folder is granted once
-  per container. A command run in the worktree checks the container's access
-  to the parent's folder and counts its growth against the disk limit.
+  per container. Because the container is shared, a command run in the
+  parent or any of its worktrees can write all of their folders: worktrees
+  are not isolated from each other or from their parent on Windows. A
+  command run checks the container's access to each of those folders and
+  counts their growth against the disk limit.
 - **Removing one.** After a session is archived, the `main` window offers to
   remove its worktree when no other active session uses it and no turn
   runs in it. After a native confirmation the desktop reserves the worktree
   until the removal ends, refusing a restore, a new session, or a turn in it
   (`worktree_removing`), and checks again from the sessions' journals. The
   confined worker removes a clean worktree (one with changes or untracked
-  files is kept, `git_worktree_dirty`); core then unregisters the worktree
-  workspace, which revokes its grant, and removes the empty folder if it is
-  still the recorded one. Its branch is deleted only when it is merged into
-  the parent's `HEAD`. A removal that stopped part way is finished by the
-  next one. The trusted CLI `workspace remove-worktree <id> [--keep-branch]`
-  does the same, but without the session checks or the reservation: stop
-  the worktree's turns and make sure no active session uses it first.
-  Remove a worktree before unregistering it; unregistering leaves its folder
-  and Git worktree, which the operator then removes with their own
-  `git worktree remove`.
+  files is kept, `git_worktree_dirty`); core then revokes the worktree
+  workspace's grant, removes the empty folder if it is still the recorded
+  one, and only then unregisters it. Its branch is deleted only when it is
+  merged into the parent's `HEAD`. A session journal held by a writer keeps
+  the worktree. A removal that stopped part way is finished by the next
+  one; a folder deleted while Git still lists it is refused until
+  `git worktree prune` runs in the parent. The trusted CLI
+  `workspace remove-worktree <id> [--keep-branch]` does the same. It refuses
+  with `worktree_in_use` unless every session of the worktree is archived
+  and none is held by a writer, but takes no desktop reservation: close the
+  worktree's sessions in the desktop first. The `settings` window does not
+  unregister a worktree (`worktree_remove_instead`). The CLI
+  `workspace unregister` still can, but leaves its folder and Git worktree,
+  which the operator then removes with their own `git worktree remove`, so
+  remove a worktree instead.
 
 ## Session compatibility
 

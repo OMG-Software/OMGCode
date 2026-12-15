@@ -652,6 +652,17 @@ impl DesktopError {
         )
     }
 
+    /// The settings window does not unregister a session worktree, which
+    /// would leave its Git worktree and branch behind (ADR-0164).
+    pub(crate) fn worktree_not_unregistered() -> Self {
+        Self::new(
+            "worktree_remove_instead",
+            "A session worktree is removed, not unregistered, so that its Git worktree goes with \
+             it. Archive its sessions and choose Remove worktree in the main window, or run \
+             `omgcode workspace remove-worktree` with its identifier.",
+        )
+    }
+
     /// The session's worktree is being removed, so it is not restored, given
     /// a new session, or sent a turn (ADR-0164).
     pub(crate) fn worktree_removing() -> Self {

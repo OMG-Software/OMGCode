@@ -700,6 +700,10 @@ pub(crate) fn run(action: WorkspaceCommand, data_root: &Path) -> Result<(), CliE
                     "The omgcode executable cannot be found",
                 )
             })?;
+            // Every session of the worktree must be archived and none in use,
+            // as the desktop's removal requires (ADR-0164).
+            omgcode_core::session_worktree::check_sessions_settled(data_root, workspace_id)
+                .map_err(|error| CliError::new(error.code(), error.to_string()))?;
             let removed = omgcode_core::session_worktree::remove_session_worktree(
                 data_root,
                 workspace_id,

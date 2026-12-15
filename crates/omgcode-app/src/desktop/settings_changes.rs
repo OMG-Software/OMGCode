@@ -842,6 +842,9 @@ impl DesktopService {
             let workspace = store
                 .registered_workspace(request.workspace_id)
                 .ok_or_else(DesktopError::unknown_workspace)?;
+            if store.worktree(workspace.id()).is_some() {
+                return Err(DesktopError::worktree_not_unregistered());
+            }
             let grants = store
                 .container_grants()
                 .iter()

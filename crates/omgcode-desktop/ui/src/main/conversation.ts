@@ -704,12 +704,17 @@ export function createConversation(deps: ConversationDeps): Conversation {
   async function archive(id: string): Promise<void> {
     const token = offerToken;
     const archived = await runAction(() => api.sessionArchive(id));
-    if (
-      archived?.archived === true &&
-      token === offerToken &&
-      session?.session_id === id &&
-      session.archived
-    ) {
+    if (archived?.archived === true) {
+      await offerIfArchived(id, token);
+    }
+  }
+
+  /**
+   * Asks for the worktree offer of the open session `id` while it is archived and `token` is
+   * still current: after an archive, and when an archived session is opened again.
+   */
+  async function offerIfArchived(id: string, token: number): Promise<void> {
+    if (token === offerToken && session?.session_id === id && session.archived) {
       await worktreeOffer.check(id);
     }
   }
@@ -825,6 +830,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
       entries = [];
       setNotice(null);
       clearOffer();
+      // An archived session opened again offers its worktree's removal, as the archive did.
+      void offerIfArchived(next.session_id, offerToken);
       chatState = runner.isActive(next.session_id) ? "running" : "idle";
       composer.setSkills([]);
       void loadSkills(next.session_id, opening);

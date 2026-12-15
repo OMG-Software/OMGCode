@@ -5,8 +5,10 @@ use std::sync::atomic::AtomicBool;
 
 use omgcode_core::policy::WorkspaceId;
 use omgcode_core::session::SessionJournal;
+use omgcode_core::session_index::{IndexedSession, IndexedState};
 use omgcode_core::session_worktree::{
-    SessionWorktreeError, WorktreeCreateRequest, create_session_worktree, remove_session_worktree,
+    self, SessionWorktreeError, WorktreeCreateRequest, create_session_worktree,
+    remove_session_worktree,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -141,15 +143,21 @@ impl DesktopService {
         error: DesktopError,
     ) -> DesktopError {
         let inner = &self.inner;
+        // A journal whose workspace cannot be read, busy or unreadable, may
+        // be the failed one, so it keeps the worktree too.
         let journal_left = inner.with_index(|state| {
             if !state.refresh_complete()? {
                 return Ok(true);
             }
-            state
+            let ours = state
                 .index
                 .workspace_sessions(*workspace.as_uuid())
-                .map(|sessions| !sessions.is_empty())
-                .map_err(|error| DesktopError::from_index(&error))
+                .map_err(|error| DesktopError::from_index(&error))?;
+            let unknown = state
+                .index
+                .unidentified_sessions()
+                .map_err(|error| DesktopError::from_index(&error))?;
+            Ok(!ours.is_empty() || !unknown.is_empty())
         });
         if !matches!(journal_left, Ok(false)) {
             return error.with_note(&format!(
@@ -285,7 +293,8 @@ impl DesktopService {
         let Some(recorded) = session.workspace_id else {
             return Ok(None);
         };
-        if !session.archived {
+        // A busy journal's row keeps an older archive state.
+        if !session.archived || session.state != IndexedState::Ok {
             return Ok(None);
         }
         let Some(store) = inner.open_control()? else {
@@ -303,27 +312,35 @@ impl DesktopService {
         // Every journal is read first, so a session created or restored
         // elsewhere is seen; an index that could not be brought up to date
         // keeps the worktree.
-        let others = inner.with_index(|state| {
+        let found = inner.with_index(|state| {
             if !state.refresh_complete()? {
                 return Ok(None);
             }
-            state
+            let sessions = state
                 .index
                 .workspace_sessions(recorded)
-                .map(Some)
-                .map_err(|error| DesktopError::from_index(&error))
+                .map_err(|error| DesktopError::from_index(&error))?;
+            let unknown = state
+                .index
+                .unidentified_sessions()
+                .map_err(|error| DesktopError::from_index(&error))?;
+            Ok(Some((sessions, unknown)))
         })?;
-        let Some(others) = others else {
+        let Some((sessions, unknown)) = found else {
             return Ok(None);
         };
-        if others
-            .iter()
-            .any(|other| other.session_id != session_id && !other.archived)
-        {
-            return Ok(None);
-        }
-        Ok(Some(workspace))
+        Ok(removal_allowed(session_id, &sessions, &unknown).then_some(workspace))
     }
+}
+
+/// [`session_worktree::sessions_allow_removal`] for the session being
+/// archived.
+fn removal_allowed(
+    session_id: Uuid,
+    sessions: &[IndexedSession],
+    unknown: &[IndexedSession],
+) -> bool {
+    session_worktree::sessions_allow_removal(Some(session_id), sessions, unknown)
 }
 
 /// A worktree workspace reserved for its removal, released when dropped.
@@ -457,6 +474,80 @@ mod tests {
         drop(reservation);
         assert!(!restore().expect("restored").archived);
         create().expect("created");
+    }
+
+    /// A busy journal of the worktree, or a busy one whose workspace is not
+    /// known, keeps the worktree, since its archive state may be stale.
+    #[test]
+    fn a_busy_or_active_journal_keeps_the_worktree() {
+        use omgcode_core::session_index::SessionIndex;
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let data = directory.path().join("data");
+        let folder = directory.path().join("worktree");
+        std::fs::create_dir_all(&folder).expect("folder");
+        let workspace: WorkspaceId = Uuid::new_v4().to_string().parse().expect("id");
+        let archived = |title: &str| {
+            let mut journal =
+                SessionJournal::create_with_workspace_id(&data, &folder, title, workspace)
+                    .expect("session");
+            journal.archive().expect("archived");
+            journal
+        };
+        let target = archived("Target").snapshot().session_id;
+        let other = archived("Other");
+        let other_id = other.snapshot().session_id;
+        drop(other);
+        let mut index = SessionIndex::open(&data).expect("index");
+        let read = |index: &mut SessionIndex| {
+            index.refresh(1000).expect("refresh");
+            (
+                index
+                    .workspace_sessions(*workspace.as_uuid())
+                    .expect("sessions"),
+                index.unidentified_sessions().expect("unknown"),
+            )
+        };
+        let (sessions, unknown) = read(&mut index);
+        assert!(removal_allowed(target, &sessions, &unknown));
+
+        // A busy row, of the worktree or of a journal whose workspace is not
+        // known, keeps it: its archive state may be stale.
+        let mut busy = sessions.clone();
+        for session in &mut busy {
+            if session.session_id == other_id {
+                session.state = IndexedState::Busy;
+            }
+        }
+        assert!(!removal_allowed(target, &busy, &unknown));
+        let mut stranger = sessions[0].clone();
+        stranger.session_id = Uuid::new_v4();
+        stranger.workspace_id = None;
+        stranger.state = IndexedState::Busy;
+        assert!(!removal_allowed(target, &sessions, &[stranger.clone()]));
+        stranger.state = IndexedState::Invalid;
+        assert!(removal_allowed(target, &sessions, &[stranger]));
+
+        // On Windows a journal held by its writer is read as busy, so a
+        // restore it has not released yet is not missed.
+        let path = index
+            .journal_path(other_id)
+            .expect("path")
+            .expect("indexed");
+        let mut writer = SessionJournal::open(&path).expect("writer");
+        writer.restore().expect("restored");
+        #[cfg(windows)]
+        {
+            let (sessions, unknown) = read(&mut index);
+            assert!(
+                sessions
+                    .iter()
+                    .any(|session| session.state == IndexedState::Busy)
+            );
+            assert!(!removal_allowed(target, &sessions, &unknown));
+        }
+        drop(writer);
+        let (sessions, unknown) = read(&mut index);
+        assert!(!removal_allowed(target, &sessions, &unknown), "now active");
     }
 
     #[test]

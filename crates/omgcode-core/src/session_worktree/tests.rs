@@ -24,19 +24,28 @@ fn a_new_folder_and_branch_share_a_suffix_and_a_clash_is_retried() {
     assert!(path.is_dir());
     assert!(crate::git_write::validate_branch_name(&branch).is_ok());
 
-    // A folder that already exists is never reused: the next suffix is
-    // tried, and the branch takes the folder's suffix.
-    std::fs::create_dir(temp.path().join("repo-topic-aaaaaa")).expect("taken");
+    // A folder that already exists is never reused or changed: the next
+    // suffix is tried, and the branch takes the folder's suffix. A root of
+    // its own keeps the random suffix above out of the way.
+    let clash = tempfile::tempdir().expect("temp");
+    let taken = clash.path().join("repo-topic-aaaaaa");
+    std::fs::create_dir(&taken).expect("taken");
+    std::fs::write(taken.join("marker"), b"keep").expect("marker");
     let mut offered = ["aaaaaa", "bbbbbb"].into_iter().map(str::to_owned);
-    let (path, branch) = create_folder(temp.path(), "repo", "topic", || {
+    let (path, branch) = create_folder(clash.path(), "repo", "topic", || {
         offered.next().expect("a suffix")
     })
     .expect("retried");
-    assert_eq!(path, temp.path().join("repo-topic-bbbbbb"));
+    assert_eq!(path, clash.path().join("repo-topic-bbbbbb"));
     assert_eq!(branch, "omgcode/topic-bbbbbb");
+    assert_eq!(
+        std::fs::read(taken.join("marker")).expect("marker"),
+        b"keep"
+    );
+    assert_eq!(std::fs::read_dir(&taken).expect("taken").count(), 1);
 
     // Every suffix taken is refused.
-    assert!(create_folder(temp.path(), "repo", "topic", || "aaaaaa".to_owned()).is_err());
+    assert!(create_folder(clash.path(), "repo", "topic", || "aaaaaa".to_owned()).is_err());
 }
 
 #[test]
@@ -82,4 +91,133 @@ fn an_error_code_names_the_refusal() {
         .code(),
         "worktree_cleanup_incomplete"
     );
+}
+
+/// A failed creation is taken back only when the worker left nothing: files
+/// in the folder or Git's entry for it keep the registration, which the
+/// failure then names, for `omgcode workspace remove-worktree`.
+#[test]
+fn a_failed_creation_keeps_its_registration_while_anything_is_left() {
+    let temp = tempfile::tempdir().expect("temp");
+    let data = temp.path().join("data");
+    let root = temp.path().join("projects");
+    let parent_folder = root.join("app");
+    std::fs::create_dir_all(parent_folder.join(".git")).expect("parent");
+    let mut control = ControlStore::open(&data).expect("store");
+    control.set_development_root(&root, 0).expect("root");
+    let revision = control.revision();
+    let parent = control
+        .register_workspace(&parent_folder, revision)
+        .expect("parent")
+        .id();
+    let worktree_root = control.prepare_worktree_root().expect("worktree root");
+    let folder = worktree_root
+        .live_path()
+        .expect("root path")
+        .join("app-topic");
+    std::fs::create_dir(&folder).expect("folder");
+    let common = control.parent_common_git(parent).expect("common");
+    let revision = control.revision();
+    let child = control
+        .register_worktree(
+            parent,
+            &worktree_root,
+            &folder,
+            &common,
+            "omgcode/topic",
+            revision,
+        )
+        .expect("worktree")
+        .id();
+    drop(control);
+    let registered = |id| {
+        ControlStore::open(&data)
+            .expect("store")
+            .worktree(id)
+            .is_some()
+    };
+    let failure = || SessionWorktreeError::Incomplete("the add failed");
+
+    // A file the worker left keeps the registration and the folder.
+    std::fs::write(folder.join("left.txt"), b"x").expect("file");
+    match undone(&data, child, &folder, failure()) {
+        SessionWorktreeError::CleanupIncomplete { workspace, .. } => assert_eq!(workspace, child),
+        other => panic!("expected an incomplete cleanup: {other:?}"),
+    }
+    assert!(registered(child));
+    std::fs::remove_file(folder.join("left.txt")).expect("remove");
+
+    // So does Git's entry for the worktree.
+    let entry = parent_folder
+        .join(".git")
+        .join("worktrees")
+        .join("app-topic");
+    std::fs::create_dir_all(&entry).expect("entry");
+    std::fs::write(
+        entry.join("gitdir"),
+        format!("{}\n", folder.join(".git").display()),
+    )
+    .expect("link");
+    assert!(matches!(
+        undone(&data, child, &folder, failure()),
+        SessionWorktreeError::CleanupIncomplete { .. }
+    ));
+    assert!(registered(child));
+    std::fs::remove_dir_all(&entry).expect("prune");
+
+    // Nothing left: the failure is reported as it was, the folder is removed,
+    // and the workspace unregistered.
+    assert!(matches!(
+        undone(&data, child, &folder, failure()),
+        SessionWorktreeError::Incomplete("the add failed")
+    ));
+    assert!(!folder.exists());
+    assert!(!registered(child));
+}
+
+/// The trusted CLI's removal needs every session of the worktree archived,
+/// as the desktop's does; sessions of other workspaces do not count.
+#[test]
+fn removal_needs_every_session_of_the_worktree_archived() {
+    use crate::session::SessionJournal;
+    let temp = tempfile::tempdir().expect("temp");
+    let data = temp.path().join("data");
+    let folder = temp.path().join("worktree");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let worktree: WorkspaceId = uuid::Uuid::new_v4().to_string().parse().expect("id");
+    let other: WorkspaceId = uuid::Uuid::new_v4().to_string().parse().expect("id");
+    check_sessions_settled(&data, worktree).expect("no sessions");
+
+    let _elsewhere = SessionJournal::create_with_workspace_id(&data, &folder, "Elsewhere", other)
+        .expect("other");
+    let mut journal =
+        SessionJournal::create_with_workspace_id(&data, &folder, "Mine", worktree).expect("mine");
+    let id = journal.snapshot().session_id;
+    match check_sessions_settled(&data, worktree) {
+        Err(error @ SessionWorktreeError::InUse) => assert_eq!(error.code(), "worktree_in_use"),
+        other => panic!("expected in use: {other:?}"),
+    }
+    journal.archive().expect("archive");
+    drop(journal);
+    check_sessions_settled(&data, worktree).expect("archived");
+
+    // The rule itself: the session being archived counts as archived, and a
+    // busy journal of unknown workspace keeps the worktree.
+    let mut index = SessionIndex::open(&data).expect("index");
+    index.refresh(100).expect("refresh");
+    let mut sessions = index
+        .workspace_sessions(*worktree.as_uuid())
+        .expect("sessions");
+    sessions[0].archived = false;
+    assert!(!sessions_allow_removal(None, &sessions, &[]));
+    assert!(sessions_allow_removal(Some(id), &sessions, &[]));
+    assert!(!sessions_allow_removal(
+        Some(uuid::Uuid::new_v4()),
+        &sessions,
+        &[]
+    ));
+    let mut busy = sessions[0].clone();
+    busy.workspace_id = None;
+    busy.state = IndexedState::Busy;
+    assert!(!sessions_allow_removal(Some(id), &sessions, &[busy]));
 }

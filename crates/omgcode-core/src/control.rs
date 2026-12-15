@@ -356,7 +356,7 @@ impl WorkspaceRegistration {
     }
 
     /// The recorded directory, with its identity.
-    #[cfg_attr(not(windows), expect(dead_code))]
+    #[cfg_attr(all(not(windows), not(test)), expect(dead_code))]
     pub(crate) const fn directory_record(&self) -> &DirectoryRecord {
         &self.directory
     }

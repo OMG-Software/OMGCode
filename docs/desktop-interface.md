@@ -1993,12 +1993,13 @@ waits. The window shows:
   A session worktree's line reads "Worktree, branch <name>", and its page
   names the workspace it came from and its branch, says it follows that
   workspace's settings, and shows its preferences as text with no control
-  that changes them. Remove a worktree with `worktree_remove` or the CLI
-  `workspace remove-worktree` before unregistering it. Unregistering it
-  there keeps its folder and its Git worktree, as for any workspace, and
-  after that neither command knows it: the operator removes it with their
-  own `git worktree remove`, or deletes the folder and runs
-  `git worktree prune`.
+  that changes them. It has no **Remove workspace** card: a card says to
+  archive its sessions and remove it with **Remove worktree** or the CLI
+  `workspace remove-worktree`, which remove its Git worktree too, and
+  `settings_unregister_workspace` refuses a worktree with
+  `worktree_remove_instead`. A worktree session opens with the worktree's
+  folder in the status bar, and opening an archived worktree session again
+  asks for the removal offer, as archiving it did.
 - **System.** Four groups, each with controls (ADR-0082, ADR-0088), on three
   pages since ADR-0136: **Toolchains** holds the toolchain and
   package-network profiles, **Skills** the skills with **Import skill…** in

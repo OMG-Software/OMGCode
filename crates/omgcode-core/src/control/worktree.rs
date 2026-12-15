@@ -572,6 +572,11 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                     "invalid or duplicate worktree registration",
                 ));
             }
+            if !recorded_in_place(state, parent, worktree) {
+                return Err(ControlError::Invalid(
+                    "a worktree registration outside its recorded places",
+                ));
+            }
             let registration = WorkspaceRegistration {
                 id: worktree.id,
                 directory: worktree.directory.clone(),
@@ -585,6 +590,31 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
         _ => return Err(ControlError::Invalid("not a worktree event")),
     }
     Ok(())
+}
+
+/// Whether a replayed worktree lies where registration puts one, by the
+/// recorded canonical paths alone: its folder directly in the worktree root
+/// recorded at the time, and its common folder inside the parent's folder.
+/// Live identity, storage overlap, and scope are checked again on every use
+/// ([`ControlStore::check_worktree_scope`]), since a folder may be gone when
+/// the journal is replayed.
+fn recorded_in_place(
+    state: &ControlSnapshot,
+    parent: &WorkspaceRegistration,
+    worktree: &WorktreeRecord,
+) -> bool {
+    let Some(root) = state.worktree_root.as_ref() else {
+        return false;
+    };
+    let (Ok(root), Ok(folder), Ok(common), Ok(parent)) = (
+        root.live_path(),
+        worktree.directory.live_path(),
+        worktree.common_git.live_path(),
+        parent.directory.live_path(),
+    ) else {
+        return false;
+    };
+    folder.parent() == Some(root.as_path()) && common.starts_with(&parent) && common != parent
 }
 
 /// Refuse to unregister a workspace that still has worktree workspaces, and

@@ -245,11 +245,18 @@ fn open_worktree(
         }
     }
     let (common_path, handle) = open_recorded(common).map_err(WorkspaceStatus::Unavailable)?;
-    let Ok(repository) = gix::open_opts(workspace_path, open_options()) else {
+    // The pointer files are checked to stay within the worktree and the
+    // recorded common folder before `gix` reads anything they name.
+    let bounds = crate::git_read::layout::Bounds {
+        folder: workspace_path,
+        common: Some(&common_path),
+    };
+    let Ok(contained) = crate::git_read::layout::open_contained_in(workspace_path, bounds) else {
         return Err(WorkspaceStatus::Unavailable(
             "the repository cannot be read",
         ));
     };
+    let repository = contained.repository;
     if !is_worktree_of(&repository, workspace_path, &common_path) {
         return Err(WorkspaceStatus::Unavailable(
             "the worktree is not linked to the parent repository",

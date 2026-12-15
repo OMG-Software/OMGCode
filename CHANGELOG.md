@@ -405,10 +405,12 @@ Changes are recorded here before a release version is assigned.
     at Allow or Ask and an assigned profile with `git` on its `PATH`, and
     Git's message is shown escaped. A checkout that could not write every
     file is taken back with its branch
-    (`git_worktree_checkout_incomplete`). A failure undoes what was
-    recorded as far as it can; a worktree workspace that stays registered
-    is reported as `worktree_cleanup_incomplete` with its identifier, and a
-    session journal left by a failed creation keeps its worktree.
+    (`git_worktree_checkout_incomplete`). A failure is taken back only when
+    the worker left no file and no Git entry; otherwise the worktree
+    workspace stays registered and is reported as
+    `worktree_cleanup_incomplete` with its identifier. A session journal
+    left by a failed creation, or one that could not be read, keeps its
+    worktree.
   - **Worktree workspaces follow their parent.** Preferences, tool limits,
     web hosts, toolchain profiles, granted folders, source control accounts,
     skill overrides, and custom instructions come from the parent; changing
@@ -421,7 +423,8 @@ Changes are recorded here before a release version is assigned.
     `.git`; on Windows the worktree runs in the parent's AppContainer with
     its own read-write grant, the only grant it may have, a folder is
     granted once per container, and a command run checks and measures the
-    parent's folder. The Git status tab, the status bar's branch, the diff viewer,
+    folders of the parent and every sibling worktree, which the shared
+    container can write: worktrees are not isolated from each other there. The Git status tab, the status bar's branch, the diff viewer,
     and the credentialed-run configuration check read a worktree through
     the parent's recorded `.git`.
   - **Removal.** After a session is archived, the `main` window offers to
@@ -430,11 +433,20 @@ Changes are recorded here before a release version is assigned.
     restore, a new session, or a turn in it (`worktree_removing`), and
     checks every session that records it from the journals. The worker
     removes a clean worktree (one with changes or untracked files is kept),
-    core unregisters it and then removes the empty folder, and the branch is
-    deleted only when merged. A removal that stopped part way is finished
-    by the next one. The trusted CLI
-    `workspace remove-worktree <id> [--keep-branch]` does the same without
-    the session checks. The worker's add and remove runs have a 16 GiB
+    core revokes its grant, removes the empty folder, and only then
+    unregisters it, and the branch is deleted only when merged. A busy
+    journal keeps the worktree. A removal that stopped part way is finished
+    by the next one; a folder deleted while Git still lists it is refused
+    until `git worktree prune` runs. The trusted CLI
+    `workspace remove-worktree <id> [--keep-branch]` does the same, and
+    refuses with `worktree_in_use` unless every session of the worktree is
+    archived and none is in use. The `settings` window does not unregister a
+    worktree (`worktree_remove_instead`) and says how to remove it. A
+    worktree session opens with its worktree's folder in the status bar, and
+    an archived one opened again offers removal. The Git status tab opens a
+    worktree only after checking its pointer files stay within it and the
+    parent's `.git`, and replay refuses a worktree registration outside its
+    recorded root or parent. The worker's add and remove runs have a 16 GiB
     disk-growth limit.
   - The `omgcode` program now links with an 8 MiB main-thread stack on
     Windows, the size Linux gives: a debug build's command-line parser no

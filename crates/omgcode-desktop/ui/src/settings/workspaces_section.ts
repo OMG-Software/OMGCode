@@ -375,7 +375,8 @@ function parentFolder(workspace: WorkspaceSettingsView, ctx: SectionContext): st
 /**
  * A session worktree's page (ADR-0164): which workspace it came from and its branch, its
  * preferences read-only, and no control that changes them, since core refuses every change with
- * `worktree_follows_parent`. Unregistering stays, as for any workspace.
+ * `worktree_follows_parent`. It is removed from the main window or the trusted CLI, never
+ * unregistered here, which would leave its Git worktree and branch behind.
  */
 function worktreeBlock(
   workspace: WorkspaceSettingsView,
@@ -416,9 +417,15 @@ function worktreeBlock(
       "Permissions (from its workspace)",
       facts(PERMISSION_LABELS.map(([key, label]) => [label, accessLabel(workspace[key])])),
     ),
-    removable ? removeWorkspace(workspace, ctx) : null,
+    removable
+      ? card("Remove this worktree", el("p", { class: "help", text: WORKTREE_REMOVAL_HELP }))
+      : null,
   );
 }
+
+/** How a session worktree is removed, since this page does not unregister one (ADR-0164). */
+export const WORKTREE_REMOVAL_HELP =
+  "Archive its sessions, then choose Remove worktree in the main window, or run omgcode workspace remove-worktree with its identifier. Either removes the Git worktree with it.";
 
 /** Every permission row, each followed by the controls that narrow or extend it. */
 function permissionsCard(workspace: WorkspaceSettingsView, ctx: SectionContext): HTMLElement {

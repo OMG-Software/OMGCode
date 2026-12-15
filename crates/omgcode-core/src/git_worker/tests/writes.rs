@@ -610,3 +610,31 @@ fn a_worktree_reply_must_name_references_and_a_commit() {
         assert!(WireReply::decode(&encode(&bad), WRITE_REPLY_BYTES).is_err());
     }
 }
+
+/// The sandbox entry for a worktree action's parent `.git` must be the folder
+/// core recorded: one put in its place after the path check is refused.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_parent_git_folder_replaced_before_the_sandbox_is_bound_is_refused() {
+    use crate::workspace::DirectoryRecord;
+    let temp = tempfile::tempdir().expect("temp");
+    let git = temp.path().join(".git");
+    fs::create_dir(&git).expect("git");
+    let recorded = DirectoryRecord::capture(&git).expect("record");
+    let path = recorded.live_path().expect("path");
+    let mut same = vec![recorded.checked_folder(path.clone()).expect("entry")];
+    super::super::bind_recorded_git(&mut same, &recorded, &path).expect("the recorded folder");
+
+    fs::rename(&git, temp.path().join("old")).expect("move away");
+    fs::create_dir(&git).expect("replacement");
+    let replacement = DirectoryRecord::capture(&git).expect("replacement record");
+    let mut replaced = vec![replacement.checked_folder(path.clone()).expect("entry")];
+    assert!(matches!(
+        super::super::bind_recorded_git(&mut replaced, &recorded, &path),
+        Err(GitWorkerError::Write(GitWriteError::Refused))
+    ));
+    assert!(matches!(
+        super::super::bind_recorded_git(&mut [], &recorded, &path),
+        Err(GitWorkerError::Write(GitWriteError::Refused))
+    ));
+}

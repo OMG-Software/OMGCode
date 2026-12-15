@@ -179,6 +179,8 @@ pub fn add_worktree(
 ) -> Result<WorktreeAdded, GitWriteError> {
     validate_name(&request.branch)?;
     check_empty_destination(&request.destination)?;
+    // The folder outlives a failed add, so core can revoke its grant.
+    let _pin = pin_folder(&request.destination)?;
     let opened = open_parent(repository, identity)?;
     let repo = opened.repository();
     let (base, commit) = resolve_base(repo)?;
@@ -224,10 +226,21 @@ pub fn add_worktree(
             // Checked on every platform so it always compiles; only Windows
             // has extended-length paths.
             if cfg!(windows) {
-                let git_dir = find_worktree(repo, &resolved_destination(&request.destination)?)?
-                    .map(|proxy| proxy.git_dir().to_path_buf())
-                    .ok_or(GitWriteError::Unreadable)?;
-                ordinary_links(&request.destination, &git_dir)?;
+                // A rewrite that fails takes the worktree back too, since Git
+                // for Windows could not use it.
+                let rewritten = resolved_destination(&request.destination)
+                    .and_then(|destination| find_worktree(repo, &destination))
+                    .and_then(|proxy| {
+                        let git_dir = proxy
+                            .map(|proxy| proxy.git_dir().to_path_buf())
+                            .ok_or(GitWriteError::Unreadable)?;
+                        ordinary_links(&request.destination, &git_dir)
+                    });
+                if let Err(error) = rewritten {
+                    discard_worktree(repo, &request.destination);
+                    take_back_branch(repo, name, commit, identity);
+                    return Err(error);
+                }
             }
             Ok(WorktreeAdded {
                 branch: name.as_bstr().to_string(),
@@ -351,6 +364,10 @@ pub fn remove_worktree(
     if proxy.is_locked() {
         return Err(GitWriteError::WorktreeLocked);
     }
+    // `gix` removes the folder itself too where it may. The folder stays for
+    // core, which on Windows revokes the container's grant on it first and
+    // then removes it (ADR-0164).
+    let _pin = pin_folder(&wanted)?;
     // An earlier removal deleted the files, the `.git` link among them, but
     // not Git's entry, which still names this folder. `gix` needs the link
     // to remove the entry, so the entry is removed here; the empty folder
@@ -399,6 +416,36 @@ pub fn remove_worktree(
         files_removed,
         branch,
     })
+}
+
+/// A folder held open so that it cannot be deleted while this lives. On
+/// Windows the handle does not share delete access; elsewhere the sandbox
+/// grants no change to the worktree root, so nothing is held.
+struct FolderPin {
+    #[cfg(windows)]
+    _handle: std::fs::File,
+}
+
+#[cfg(windows)]
+fn pin_folder(folder: &Path) -> Result<FolderPin, GitWriteError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_SHARE_WRITE: u32 = 0x2;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let handle = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(folder)
+        .map_err(|_| GitWriteError::Unreadable)?;
+    Ok(FolderPin { _handle: handle })
+}
+
+#[cfg(not(windows))]
+#[allow(clippy::unnecessary_wraps)]
+const fn pin_folder(_folder: &Path) -> Result<FolderPin, GitWriteError> {
+    Ok(FolderPin {})
 }
 
 /// Whether `folder` is an existing, empty folder.

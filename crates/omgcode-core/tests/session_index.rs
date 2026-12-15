@@ -1635,3 +1635,23 @@ fn a_workspaces_sessions_are_listed_whatever_their_view() {
             .is_empty()
     );
 }
+
+/// A journal that was never read successfully has no known workspace and is
+/// listed as unidentified; a readable one is not.
+#[test]
+fn a_journal_never_read_has_no_known_workspace() {
+    let (_temp, root, workspace) = setup();
+    let (good, _) = session(&root, &workspace, "Readable", &["hello"]);
+    let (bad, path) = session(&root, &workspace, "Broken", &["hello"]);
+    fs::write(&path, b"not a journal\n").expect("corrupt");
+    let mut index = SessionIndex::open(&root).expect("open index");
+    index.refresh(100).expect("refresh");
+    let unknown: Vec<(Uuid, IndexedState)> = index
+        .unidentified_sessions()
+        .expect("unknown")
+        .into_iter()
+        .map(|session| (session.session_id, session.state))
+        .collect();
+    assert_eq!(unknown, vec![(bad, IndexedState::Invalid)]);
+    assert_ne!(good, bad);
+}

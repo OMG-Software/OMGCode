@@ -31,6 +31,20 @@ function permissionText(choice: WorkspaceChoice): string {
  * Builds the new-session dialog. `onCreated` receives the new summary and the folder
  * label of the chosen workspace.
  */
+/**
+ * The folder of the workspace group that holds the new session `id`, or `fallback` when the tree
+ * cannot be read or does not list it yet.
+ */
+async function createdFolder(id: string, fallback: string): Promise<string> {
+  try {
+    const tree = await api.sessionTree("active", "updated", true);
+    const group = tree.groups.find((g) => g.sessions.some((s) => s.session_id === id));
+    return group?.folder_display ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function createNewSessionDialog(
   onCreated: (session: SessionSummary, folder: string) => void,
 ): NewSessionDialog {
@@ -190,10 +204,14 @@ export function createNewSessionDialog(
           inWorktree,
           inWorktree && fetchFirst.checked,
         )
-        .then((session) => {
+        .then(async (session) => {
+          // A worktree session runs in its new worktree, not the chosen workspace.
+          const folder = inWorktree
+            ? await createdFolder(session.session_id, choice.folder_display)
+            : choice.folder_display;
           creating = false;
           close();
-          onCreated(session, choice.folder_display);
+          onCreated(session, folder);
         })
         .catch((reason: unknown) => {
           const failure = toIpcError(reason);

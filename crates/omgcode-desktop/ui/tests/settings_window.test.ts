@@ -47,7 +47,11 @@ import {
   STORAGE_BANNER_TITLE,
 } from "../src/settings/storage_banner";
 import { SKILLS_HELP } from "../src/settings/system_section";
-import { WORKTREE_FOLLOWS_PARENT, WORKTREE_ROOT_HELP } from "../src/settings/workspaces_section";
+import {
+  WORKTREE_FOLLOWS_PARENT,
+  WORKTREE_REMOVAL_HELP,
+  WORKTREE_ROOT_HELP,
+} from "../src/settings/workspaces_section";
 import {
   buttonByLabel,
   buttonByText,
@@ -2194,6 +2198,11 @@ describe("session worktrees in the settings window (ADR-0164)", () => {
     expect(root.querySelector("[role=radiogroup]")).toBeNull();
     expect(root.querySelector("#workspace-model-tools")).toBeNull();
     expect(root.textContent).toContain("Model tools on");
+    // A worktree is removed with its Git worktree, never unregistered here.
+    expect(root.textContent).toContain(WORKTREE_REMOVAL_HELP);
+    expect(
+      Array.from(root.querySelectorAll("button")).some((b) => b.textContent === "Remove workspace"),
+    ).toBe(false);
 
     buttonByText(root, "Open its workspace").click();
     expect(root.querySelector(".workspace-title")?.textContent).toBe("/home/dev/project");
