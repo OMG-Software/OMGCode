@@ -92,9 +92,12 @@ native confinement remain the authority and the only process path.
   successful confined command through the trusted runner on both Linux and
   Windows. It needs a delegated cgroup on Linux and a workspace container grant
   on Windows; a host without them fails the case rather than skipping it.
-- A model command can return up to 4 KiB per stream; the turn's result and
-  aggregate limits still apply, and a larger result is replaced with a
-  controlled `output_too_large` result.
+- A model command can return up to 4 KiB per stream. A command that ran is
+  reported as having run: when JSON escaping (a control byte becomes six) makes
+  the result larger than the message limit, the longer stream is cut on a
+  character boundary and marked `stdout_truncated` or `stderr_truncated` until
+  it fits, and the exit status stays. Only a limit below the fixed fields
+  yields `output_too_large`, after the run.
 
 ## References
 
