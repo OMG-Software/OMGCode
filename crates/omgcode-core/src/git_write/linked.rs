@@ -360,18 +360,13 @@ fn remove_link(path: &Path) -> io::Result<()> {
     })
 }
 
-/// Delete a file. On Windows a read-only file is made writable first, as Git
-/// checks out no read-only files but a build may leave them.
+/// Delete a file. On Windows a file with the read-only attribute, which Git
+/// checks out on no file but a build may leave, has the attribute cleared
+/// first; no permission changes.
 fn remove_file(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied => {
-            let mut permissions = fs::symlink_metadata(path)?.permissions();
-            if !permissions.readonly() {
-                return Err(error);
-            }
-            #[allow(clippy::permissions_set_readonly_false)]
-            permissions.set_readonly(false);
-            fs::set_permissions(path, permissions)?;
+            omgcode_platform::clear_readonly_attribute(path)?;
             fs::remove_file(path)
         }
         other => other,

@@ -548,19 +548,24 @@ fn a_taken_git_folder_name_gets_a_number_and_the_links_name_each_other() {
         &AtomicBool::new(false),
     )
     .expect("added");
-    let git_dir = crate::git_read::layout::resolved(&work.join(".git/worktrees/work-topic1"))
-        .expect("git folder");
+    let resolved = |path: &Path| crate::git_read::layout::resolved(path).expect("resolved");
+    let git_dir = resolved(&work.join(".git/worktrees/work-topic1"));
+    // Each link is in the ordinary form Git writes: `/` separators and no
+    // Windows extended-length prefix, naming the other end.
     let link = fs::read_to_string(destination.join(".git")).expect("link");
-    assert_eq!(
-        link.trim_end().strip_prefix("gitdir: ").map(Path::new),
-        Some(git_dir.as_path())
-    );
+    let link = link
+        .trim_end()
+        .strip_prefix("gitdir: ")
+        .expect("gitdir prefix");
     let back = fs::read_to_string(git_dir.join("gitdir")).expect("gitdir");
+    let back = back.trim_end();
+    for text in [link, back] {
+        assert!(!text.contains('\\') && !text.starts_with("//?/"), "{text}");
+    }
+    assert_eq!(resolved(Path::new(link)), git_dir);
     assert_eq!(
-        Path::new(back.trim_end()),
-        crate::git_read::layout::resolved(&destination)
-            .expect("destination")
-            .join(".git")
+        resolved(Path::new(back)),
+        resolved(&destination.join(".git"))
     );
     assert_eq!(
         fs::read(git_dir.join("commondir")).expect("commondir"),

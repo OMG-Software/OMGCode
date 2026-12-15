@@ -472,7 +472,9 @@ Changes are recorded here before a release version is assigned.
     worker writes the worktree's Git folder and link files and deletes a
     worktree's files itself, following no link, because `gix`'s own add
     and removal resolve paths with `std::fs::canonicalize`, which failed
-    inside the Windows container on CI.
+    inside the Windows container on CI. On Windows a file with the read-only
+    attribute has only that attribute cleared before it is deleted, through
+    a new `omgcode-platform` call; no permission changes.
   - Four commands were added: `worktree_offer` and `worktree_remove` in
     `main`, and `settings_choose_worktree_root` and
     `settings_reset_worktree_root` in `settings`; `session_create` takes
