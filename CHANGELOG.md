@@ -6,6 +6,34 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.101.9: three control-store faults. Two affect every platform and
+  one is Windows behaviour whose selection logic is platform-neutral.
+  - Unassigning or removing a toolchain profile selected a granted folder's
+    own read-execute container grant when the folder equalled or held a
+    profile root, and revoked it, so the folder's `execute` access lost its
+    native grant (ADR-0118 says a folder change revokes only the grant it
+    owns). Folder-owned grants are no longer selected. The new test
+    `a_granted_folders_grant_is_not_released_with_a_profile` failed before
+    the change on Linux, where grant records are made without ACL changes;
+    no real Windows ACL revocation was run.
+  - `ControlStore::evaluate` (the CLI `check`) audited the unscoped request
+    workspace while deciding on the scope's owner, so a review scope or a
+    granted-folder target returned `inconsistent enabled policy audit`
+    instead of its decision. The audit now records the owning workspace or
+    review, and replay accepts an open review as a target; existing journals
+    replay unchanged. The new review and folder tests failed before the
+    change. `an_open_review_keeps_a_closing_slot_in_a_full_journal` filled
+    nothing because its first audit failed; it now asserts the first audit
+    succeeds and that filling stops at `LimitReached`.
+  - Approving a pending approval, with or without the writers-stopped
+    acknowledgement, after a settings change was accepted although
+    consuming it was refused, against `docs/workspace-permissions.md`. It is
+    now refused with the consumption's error; a denial stays possible so a
+    stale request can be cleared. The new test
+    `approving_after_a_settings_change_is_refused` failed before the change.
+  - Not verified: Windows, the desktop UI, and clippy beyond the commands
+    listed in the pull request.
+
 - Version 0.101.8: Linux binary trust refuses a group-writable object, and
   the browser launcher no longer receives a terminal Ctrl-C.
   - The Linux administrator-protection check accepted a root-owned file or
