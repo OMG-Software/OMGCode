@@ -2066,3 +2066,91 @@ fn shutdown_with_no_start_reports_none() {
     let report = fixture.service.shutdown(Duration::from_millis(50));
     assert_eq!(report.review_starts_still_running, 0);
 }
+
+// --- A closed review runs no turn ---------------------------------------------
+
+/// Run one chat turn of `session_id` against `endpoint`.
+fn chat_turn_of(
+    fixture: &Fixture,
+    session_id: Uuid,
+    endpoint: &str,
+) -> Result<crate::ChatTurnOutput, crate::AppError> {
+    let path = fixture
+        .inner()
+        .resolve_path(session_id)
+        .expect("journal path");
+    let mut journal = SessionJournal::open(&path).expect("journal");
+    let mut settings = crate::ChatSettings::new(endpoint, "fixture", 131_072);
+    settings.max_output_tokens = 64;
+    crate::run_chat_turn(
+        &mut journal,
+        &fixture.data,
+        &crate::ChatTurnInput {
+            message: "look",
+            settings: &settings,
+            token: None,
+            skills: &[],
+            git_worker: None,
+        },
+        &mut crate::ChatHooks::default(),
+    )
+}
+
+fn listener() -> (std::net::TcpListener, String) {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let endpoint = format!("http://{}/v1", listener.local_addr().expect("address"));
+    (listener, endpoint)
+}
+
+#[test]
+fn a_review_closed_in_the_store_only_runs_no_turn_and_sends_no_request() {
+    let fixture = Fixture::new();
+    let review = fixture.review("acme/widgets", "context");
+    // The store closes the review; the journal never records review.closed.
+    fixture.close_in_store(&review, ReviewCloseReason::Removed);
+    assert_eq!(fixture.closed_in_journal(review.session_id), None);
+    let (listener, endpoint) = listener();
+
+    let error = chat_turn_of(&fixture, review.session_id, &endpoint).expect_err("closed review");
+
+    assert_eq!(error.code(), "review_closed");
+    assert!(
+        matches!(listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "no provider request was made"
+    );
+    assert_eq!(fixture.closed_in_journal(review.session_id), None);
+}
+
+/// The check a turn repeats before its first request sees a review closed
+/// after the turn was admitted, and passes an open one.
+#[test]
+fn the_check_before_the_first_request_sees_a_review_closed_meanwhile() {
+    let fixture = Fixture::new();
+    let review = fixture.review("acme/widgets", "context");
+    let path = fixture
+        .inner()
+        .resolve_path(review.session_id)
+        .expect("journal path");
+    let journal = SessionJournal::open(&path).expect("journal");
+    assert!(crate::tool_mode::refuse_closed_review(&fixture.data, &journal).is_ok());
+
+    fixture.close_in_store(&review, ReviewCloseReason::Removed);
+
+    let error =
+        crate::tool_mode::refuse_closed_review(&fixture.data, &journal).expect_err("closed review");
+    assert_eq!(error.code(), "review_closed");
+}
+
+#[test]
+fn an_open_review_is_not_refused_as_closed() {
+    let fixture = Fixture::new();
+    let review = fixture.review("acme/widgets", "context");
+    let (_listener, endpoint) = listener();
+
+    // The fixture's bound skill is not installed, so the turn stops at the
+    // skill check, after the review check and before any request.
+    let error = chat_turn_of(&fixture, review.session_id, &endpoint).expect_err("no skill");
+
+    assert_eq!(error.code(), "skill_withdrawn");
+}

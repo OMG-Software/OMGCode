@@ -39,6 +39,7 @@ import {
   joinReplyParts,
   type LiveEntry,
   renderEntries,
+  replyStartSeq,
 } from "./transcript";
 
 const MAX_PAGES_PER_LOAD = 50;
@@ -83,7 +84,7 @@ export interface ConversationDeps {
 
 export interface Conversation {
   element: HTMLElement;
-  /** Opens a session and, when `seq` is on a loaded page, scrolls to that entry. */
+  /** Opens a session and, when `seq` is on a loaded page, scrolls to that entry. It reads pages until `seq` is loaded, within the page bound. */
   open(session: SessionSummary, folder: string, seq: number | null): Promise<void>;
   currentId(): string | null;
   dispose(): void;
@@ -433,14 +434,17 @@ export function createConversation(deps: ConversationDeps): Conversation {
   function scrollToSeq(seq: number): void {
     const marked = Array.from(transcript.querySelectorAll<HTMLElement>("[data-seq]"));
     // A hit on a later part of a long reply has no card of its own: the joined reply carries its
-    // first part's `seq`, so the nearest earlier assistant card is the one that holds it.
+    // first part's `seq`. Only a loaded part of a reply finds it, so a hit that is not loaded
+    // highlights nothing instead of an unrelated earlier reply.
+    const start = replyStartSeq(entries, seq);
     const target =
       marked.find((node) => node.dataset.seq === String(seq)) ??
-      marked
-        .filter(
-          (node) => node.classList.contains("bubble-assistant") && Number(node.dataset.seq) < seq,
-        )
-        .pop();
+      (start === null
+        ? undefined
+        : marked.find(
+            (node) =>
+              node.classList.contains("bubble-assistant") && node.dataset.seq === String(start),
+          ));
     if (target !== undefined) {
       // A hit inside a collapsed tool card would scroll to nothing, so open the cards around it,
       // and the hit itself when it is a call's card.
@@ -459,7 +463,11 @@ export function createConversation(deps: ConversationDeps): Conversation {
     }
   }
 
-  async function fetchPages(minEntries: number, toEnd: boolean): Promise<TranscriptPage | null> {
+  async function fetchPages(
+    minEntries: number,
+    toEnd: boolean,
+    untilSeq: number | null = null,
+  ): Promise<TranscriptPage | null> {
     const token = ++loadToken;
     const id = session?.session_id;
     if (id === undefined) {
@@ -482,7 +490,12 @@ export function createConversation(deps: ConversationDeps): Conversation {
         pages += 1;
         if (after === null) {
           more = false;
-        } else if ((toEnd || collected.length < minEntries) && pages < MAX_PAGES_PER_LOAD) {
+        } else if (
+          (toEnd ||
+            collected.length < minEntries ||
+            (untilSeq !== null && (collected[collected.length - 1]?.seq ?? 0) < untilSeq)) &&
+          pages < MAX_PAGES_PER_LOAD
+        ) {
           more = true;
         } else if (tailPages < REPLY_TAIL_PAGES && endsInReplyPart(collected)) {
           // The load reached its normal stopping point inside a stored reply, which would show it
@@ -623,15 +636,44 @@ export function createConversation(deps: ConversationDeps): Conversation {
     }
   }
 
+  /**
+   * Whether the pane still shows the session an operation started on. Opening another session
+   * moves `opening`, so a slow answer for the earlier one must not draw over the pane.
+   */
+  function stillOn(id: string, token: number): boolean {
+    return opening === token && session?.session_id === id;
+  }
+
   async function runAction(action: () => Promise<SessionSummary>): Promise<void> {
+    if (session === null) {
+      return;
+    }
     confirmInterrupt = false;
+    const id = session.session_id;
+    const token = opening;
     try {
-      session = await action();
+      const updated = await action();
+      if (!stillOn(id, token)) {
+        // The operator opened another session meanwhile; the action still happened, so the tree
+        // is refreshed.
+        deps.onTreeChanged();
+        if (session?.session_id === id) {
+          // The operator came back to this session before the action finished, so the reopen may
+          // have read it before the change. Read it again as the reopen did, keeping any search
+          // hit it has not shown yet; another session's pane is left alone.
+          await open(updated, folder, highlightSeq);
+        }
+        return;
+      }
+      session = updated;
       setNotice(null);
       renderHeader();
       deps.onTreeChanged();
       await reload(false);
     } catch (reason) {
+      if (!stillOn(id, token)) {
+        return;
+      }
       const error = toIpcError(reason);
       setNotice({ text: `${error.message} (${error.code})`, error: true });
       renderHeader();
@@ -646,14 +688,18 @@ export function createConversation(deps: ConversationDeps): Conversation {
     // Sending shows the end and follows it until the operator scrolls up.
     pinned = true;
     scrollToEnd();
+    const id = session.session_id;
     const submitted = opening;
-    sentModels.set(session.session_id, settings.model);
+    sentModels.set(id, settings.model);
     try {
-      await runner.send(session.session_id, message, settings, skills);
+      await runner.send(id, message, settings, skills);
       if (opening === submitted) {
         composer.clearSent(message, skills);
       }
     } catch (reason) {
+      if (!stillOn(id, submitted)) {
+        return;
+      }
       const error = toIpcError(reason);
       setNotice({ text: `${error.message} (${error.code})`, error: true });
       if (error.code === CONNECTION_CHANGED_CODE || error.code === SESSION_CONNECTION_STALE_CODE) {
@@ -669,9 +715,14 @@ export function createConversation(deps: ConversationDeps): Conversation {
     if (session === null) {
       return;
     }
+    const id = session.session_id;
+    const token = opening;
     try {
-      await runner.cancel(session.session_id);
+      await runner.cancel(id);
     } catch (reason) {
+      if (!stillOn(id, token)) {
+        return;
+      }
       const error = toIpcError(reason);
       setNotice({ text: `${error.message} (${error.code})`, error: true });
     }
@@ -750,7 +801,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
     composer.setSession(next.session_id);
     // Without a hit to show, read to the end (bounded by `MAX_PAGES_PER_LOAD`) so the view can
     // join the session at its most recent message.
-    const page = await fetchPages(1, seq === null);
+    // A search hit's page is read too, within the same bound.
+    const page = await fetchPages(1, seq === null, seq);
     if (page !== null) {
       renderHeader();
       renderBody();

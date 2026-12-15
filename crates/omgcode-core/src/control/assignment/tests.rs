@@ -451,6 +451,106 @@ fn only_grants_no_remaining_profile_needs_are_unneeded() {
     );
 }
 
+/// A granted folder's own read-execute grant is the folder's to revoke
+/// (ADR-0118): unassigning or removing a profile whose root the folder equals
+/// or lies inside never selects it, while the profile's own grant is still
+/// released.
+#[test]
+fn a_granted_folders_grant_is_not_released_with_a_profile() {
+    let mut scene = scene();
+    let app = scene.register("app");
+    scene.profile("rust", &["rust/bin"]);
+    scene.profile("node", &["node"]);
+    let execute = crate::control::FolderAccess::new(true, false, true);
+    let grant_folder = |scene: &mut Scene, name: &str| {
+        let revision = scene.store.revision();
+        scene
+            .store
+            .add_granted_folder(app, &scene.outside.join(name), None, execute, revision)
+            .expect("granted folder")
+            .id()
+    };
+    let holding_folder = grant_folder(&mut scene, "rust");
+    let equal_folder = grant_folder(&mut scene, "node");
+    scene.assign(app, "rust").expect("assign rust");
+    scene.assign(app, "node").expect("assign node");
+    let read = ContainerGrantAccess::ReadExecute;
+    // One folder grant holds the profile's root, one equals it. Where
+    // container grants exist (Windows), adding the folder already recorded
+    // its own grant; elsewhere the test records one.
+    let folder_grant = |scene: &mut Scene, name: &str, folder: WorkspaceId| {
+        let existing = scene
+            .store
+            .container_grants()
+            .iter()
+            .find(|status| {
+                status.grant().workspace_id() == app && status.grant().belongs_to_folder(folder)
+            })
+            .map(|status| status.grant().id());
+        existing.unwrap_or_else(|| {
+            let path = scene.outside.join(name);
+            scene
+                .store
+                .test_record_folder_grant(app, &path, read, folder)
+        })
+    };
+    let holding = folder_grant(&mut scene, "rust", holding_folder);
+    let equal = folder_grant(&mut scene, "node", equal_folder);
+    let own = scene
+        .store
+        .test_record_grant(app, &scene.outside.join("rust/bin"), read);
+
+    assert_eq!(
+        scene
+            .store
+            .grants_released_by_unassignment(app, "rust")
+            .expect("preview"),
+        [own]
+    );
+    assert_eq!(
+        scene
+            .store
+            .grants_released_by_unassignment(app, "node")
+            .expect("preview"),
+        Vec::<Uuid>::new()
+    );
+    assert_eq!(
+        scene
+            .store
+            .grants_released_by_removal("rust")
+            .expect("removal preview"),
+        [(app, vec![own])]
+    );
+    assert!(
+        scene
+            .store
+            .grants_released_by_removal("node")
+            .expect("removal preview")
+            .iter()
+            .all(|(_, grants)| grants.is_empty())
+    );
+    let revision = scene.store.revision();
+    let (_, revocations) = scene
+        .store
+        .remove_profile_with_access("node", revision)
+        .expect("remove node");
+    for grant in [holding, equal] {
+        assert!(
+            revocations
+                .revoked
+                .iter()
+                .all(|done| done.grant_id != grant)
+        );
+        assert!(
+            scene
+                .store
+                .container_grants()
+                .iter()
+                .any(|status| status.grant().id() == grant)
+        );
+    }
+}
+
 /// A revocation attempts every grant, names the workspace of each, once and in
 /// order, whether or not the grant was revoked, and keeps only those
 /// workspaces' runs to wait for. On Windows the recorded grants have no real

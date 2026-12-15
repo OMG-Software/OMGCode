@@ -100,6 +100,16 @@ impl AppError {
         }
     }
 
+    /// A review session whose review workspace record is no longer active
+    /// runs no turn. The stable code is `review_closed`.
+    pub fn review_closed() -> Self {
+        Self {
+            kind: ErrorKind::Session,
+            detail: Some("review_closed"),
+            message: "The review is closed.".to_owned(),
+        }
+    }
+
     /// Map a session journal failure to the `session` category.
     pub fn session(error: SessionError) -> Self {
         Self::new(ErrorKind::Session, error.to_string())

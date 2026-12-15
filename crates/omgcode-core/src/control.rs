@@ -1655,13 +1655,16 @@ impl ControlStore {
         request: &PolicyRequest,
     ) -> Result<PolicyDecision, ControlError> {
         let decision = self.check_file_policy(binding, request)?;
+        // The decision was made for the scope's owner (ADR-0118, ADR-0144), so
+        // that is the target the audit records.
+        let (scoped, _) = self.scope_request(request);
         self.append(
             Action::PolicyChecked {
                 binding_store_id: binding.store_id(),
                 binding_session_id: binding.session_id(),
                 request_session_id: request.session_id,
                 binding_workspace_id: binding.workspace_id(),
-                target_workspace_id: request.workspace_id,
+                target_workspace_id: scoped.workspace_id,
                 binding_revision: binding.revision(),
                 operation: request.operation,
                 reason: decision.reason(),
@@ -2084,10 +2087,14 @@ impl ControlStore {
                         || binding_session_id != request_session_id
                         || binding_workspace_id != target_workspace_id
                         || *binding_revision != state.revision
-                        || !state.workspaces.iter().any(|workspace| {
+                        || !(state.workspaces.iter().any(|workspace| {
                             workspace.id == *target_workspace_id
                                 && workspace.permissions.allows(*operation)
-                        }))
+                        }) || state.review_workspaces.iter().any(|review| {
+                            review.id() == *target_workspace_id
+                                && review.is_active()
+                                && PermissionSet::review_workspace().allows(*operation)
+                        })))
                 {
                     return Err(ControlError::Invalid("inconsistent enabled policy audit"));
                 }

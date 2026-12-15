@@ -173,4 +173,5 @@ meaningful alternative does not need an ADR.
 | [0156: Keep a file's SELinux label through checkpointed apply](0156-keep-a-files-selinux-label-through-checkpointed-apply.md) | Accepted | 2026-12-14 |
 | [0157: Compact the latest turn before a turn and ask for the summary last](0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md) | Accepted | 2026-12-15 |
 | [0158: Check every repository Git could use for a credentialed run](0158-check-every-repository-git-could-use-for-a-credentialed-run.md) | Accepted | 2026-12-15 |
+| [0159: Refuse desktop entries that put the file path into shell code](0159-refuse-desktop-entries-that-put-the-file-path-into-shell-code.md) | Accepted | 2026-12-15 |
 | [0160: Read the Secret Service before opening a session](0160-read-the-secret-service-before-opening-a-session.md) | Accepted | 2026-12-15 |

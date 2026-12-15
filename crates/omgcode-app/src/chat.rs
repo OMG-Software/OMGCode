@@ -459,6 +459,16 @@ pub fn run_chat_turn_with_clients(
         hook(cancel.clone());
     }
     let mode = select(data_root, journal)?;
+    // A closed review runs no turn, even when its journal never recorded the
+    // close, so no compaction or provider request follows.
+    if matches!(
+        mode,
+        ToolMode::Disabled {
+            reason: "review_closed"
+        }
+    ) {
+        return Err(AppError::review_closed());
+    }
     // A bound `gh` (ADR-0147) or a review's own fetch may load a GitHub
     // sign-in's token during a tool turn, so the sign-ins this workspace can
     // use are refreshed now, outside every settings lock (ADR-0148). A turn
@@ -497,11 +507,14 @@ pub fn run_chat_turn_with_clients(
         .saturating_add(preflight::effort_extra_bytes(
             clients.chat.reasoning_effort(),
         ));
+    // A review closed since `select` sends no compaction request.
+    crate::tool_mode::refuse_closed_review(data_root, journal)?;
     let meter =
         preflight::preflight_context(journal, &turn, &clients.summary, fixed_extra, tools_enabled)?;
-    // Compaction requests can take long; a selection withdrawn meanwhile
-    // stops the turn before its first request.
+    // Compaction requests can take long; a selection withdrawn or a review
+    // closed meanwhile stops the turn before its first request.
     skills::recheck(data_root, journal, &loaded_skills)?;
+    crate::tool_mode::refuse_closed_review(data_root, journal)?;
     let manifest = RequestManifest {
         project_instructions: None,
         base_prompt: BASE_PROMPT.to_owned(),
