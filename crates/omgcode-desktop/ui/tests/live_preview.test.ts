@@ -190,7 +190,7 @@ describe("live assistant preview", () => {
     const notice = root.querySelector(".notice") as HTMLElement;
     expect(notice.textContent).toBe("Turn cancelled.");
     expect(notice.classList.contains("error")).toBe(false);
-    expect((root.querySelector(".composer .running") as HTMLElement).hidden).toBe(true);
+    expect((root.querySelector(".composer .turn-activity") as HTMLElement).hidden).toBe(true);
   });
 
   it("removes the live entry when the turn settles and shows the recorded messages", async () => {

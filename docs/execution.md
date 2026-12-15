@@ -1287,7 +1287,7 @@ a settings change.
 
 ### Session worktrees in the Git worker
 
-Version 0.104.0 adds session worktrees
+Version 0.105.0 adds session worktrees
 ([ADR-0164](adr/0164-create-a-git-worktree-for-each-session-under-a-worktree-root.md);
 [contract](workspace-permissions.md#worktree-workspaces)). The worker's wire
 protocol is version 3:

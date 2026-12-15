@@ -39,6 +39,16 @@ export const SET_CONTEXT_IN_SETTINGS =
 /** The tooltip and accessible name of the workspace settings icon button. */
 export const WORKSPACE_SETTINGS_LABEL = "Workspace settings";
 
+/**
+ * The open session's turn as the composer shows it: no turn, a turn that runs, or a turn whose
+ * cancellation was requested and has not ended yet.
+ */
+export type TurnActivity = "idle" | "running" | "cancelling";
+
+/** The text beside the turn activity indicator above the message box. */
+export const TURN_RUNNING_TEXT = "Working…";
+export const TURN_CANCELLING_TEXT = "Cancelling…";
+
 /** The counter appears once the message uses more than this share of the byte limit. */
 export const COUNTER_SHOW_RATIO = 0.8;
 
@@ -80,8 +90,11 @@ export interface Composer {
   element: HTMLElement;
   /** The message box, whose height the conversation's splitter sets (ADR-0101). */
   readonly messageBox: HTMLTextAreaElement;
-  /** `running` shows the Running state and Cancel button. */
-  update(state: ComposerState, running: boolean): void;
+  /**
+   * `activity` other than `idle` shows the turn activity indicator above the message box and the
+   * Cancel button in place of Send.
+   */
+  update(state: ComposerState, activity: TurnActivity): void;
   /** Names the open session for the Workspace settings button; `null` disables it. */
   setSession(id: string | null): void;
   /**
@@ -130,13 +143,28 @@ export function createComposer(
   });
   const counter = el("span", { class: "counter" });
   counter.hidden = true;
+  // Why Send is disabled, such as a running turn; it sits in the toolbar just before Send.
   const reason = el("p", { class: "note composer-note" });
   const problem = el("p", { class: "error composer-error" });
   const sendButton = button("Send", submit, { class: "primary" });
   const cancelButton = button("Cancel", handlers.onCancel);
   cancelButton.hidden = true;
-  const runningLabel = el("span", { class: "running", text: "Running…" });
-  runningLabel.hidden = true;
+  // The turn activity indicator: three pulsing dots and a short text, above the message box. The
+  // dots are decoration; the text is a polite live region, so a screen reader hears the change.
+  const activityText = el("span", { class: "turn-activity-text" });
+  const activityIndicator = el(
+    "div",
+    { class: "turn-activity", attrs: { role: "status" } },
+    el(
+      "span",
+      { class: "turn-activity-dots", attrs: { "aria-hidden": "true" } },
+      el("span", { class: "turn-activity-dot" }),
+      el("span", { class: "turn-activity-dot" }),
+      el("span", { class: "turn-activity-dot" }),
+    ),
+    activityText,
+  );
+  activityIndicator.hidden = true;
 
   // The open session, for the Workspace settings button (ADR-0071). Rust resolves its workspace.
   let sessionId: string | null = null;
@@ -262,6 +290,7 @@ export function createComposer(
   let sentSkillsAt = 0;
 
   let state: ComposerState = { visible: false, enabled: false, reason: null };
+  let activity: TurnActivity = "idle";
   let running = false;
   /** Set while a send re-reads the defaults, so a second click does not send twice. */
   let sending = false;
@@ -438,7 +467,14 @@ export function createComposer(
     sendButton.disabled = !state.enabled || sending || unread || issue !== null;
     sendButton.hidden = running;
     cancelButton.hidden = !running;
-    runningLabel.hidden = !running;
+    activityIndicator.hidden = !running;
+    activityIndicator.classList.toggle("cancelling", activity === "cancelling");
+    const activityLabel = activity === "cancelling" ? TURN_CANCELLING_TEXT : TURN_RUNNING_TEXT;
+    const shownActivity = running ? activityLabel : "";
+    // Only a changed text is written, so the live region announces each change once.
+    if (activityText.textContent !== shownActivity) {
+      replaceChildren(activityText, shownActivity);
+    }
     replaceChildren(reason, state.reason ?? "");
     reason.hidden = state.reason === null;
     const shown = defaultsError ?? workspaceError;
@@ -562,6 +598,7 @@ export function createComposer(
   const element = el(
     "section",
     { class: "composer", attrs: { "aria-label": "Compose a message" } },
+    activityIndicator,
     box,
     el(
       "div",
@@ -570,15 +607,14 @@ export function createComposer(
         "div",
         { class: "composer-send" },
         counter,
-        runningLabel,
         skillsMenu.element,
         settingsMenu.element,
         workspaceButton,
+        reason,
         cancelButton,
         sendButton,
       ),
     ),
-    reason,
     problem,
   );
   element.hidden = true;
@@ -591,9 +627,10 @@ export function createComposer(
   return {
     element,
     messageBox: box,
-    update(next, isRunning) {
+    update(next, nextActivity) {
       state = next;
-      running = isRunning;
+      activity = nextActivity;
+      running = nextActivity !== "idle";
       refresh();
     },
     setSession(id) {

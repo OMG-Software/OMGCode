@@ -381,7 +381,7 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
-- Version 0.104.0: a desktop session can run in its own Git worktree
+- Version 0.105.0: a desktop session can run in its own Git worktree
   ([ADR-0164](docs/adr/0164-create-a-git-worktree-for-each-session-under-a-worktree-root.md)).
   - **Worktree root.** A **Worktree root** card beside **Development root**
     on the `settings` window's **All workspaces** page, and the trusted CLI
@@ -475,6 +475,26 @@ Changes are recorded here before a release version is assigned.
       from the running desktop, and the `omgcode-desktop` crate's build,
       clippy, and tests, which need GTK development packages this host lacks.
 
+- Version 0.104.0: the desktop `main` window shows a turn activity indicator
+  just above the message box while the open session's turn runs. Three dots
+  pulse in turn beside "Working…". After a cancel request the dots turn grey
+  and the text is "Cancelling…" until the turn ends. The indicator replaces
+  the "Running…" text in the composer's toolbar.
+  - The reason **Send** is disabled, such as "A turn is running.", moves from
+    under the toolbar into it, just before **Cancel** and **Send**. A long
+    reason wraps.
+  - The indicator is a `role="status"` live region, and its dots are hidden
+    from assistive technology. The dots stay still when the system asks for
+    reduced motion.
+  - The dots use the text colour, not the orange accent, which means
+    "waiting for you".
+  - It shows only that the turn has not ended. It cannot tell a model
+    request from a tool call or an approval wait, because the `main` window
+    gets no such signal.
+  - Vitest checks its text, its cancelling state, its place above the
+    message box, that it hides when the turn ends, and the reason's place
+    before **Cancel**. The animation was not
+    observed in the running desktop application.
 - Version 0.103.0: the desktop can check GitHub for a newer OMGCode and save
   its package for the operator to install
   ([ADR-0162](docs/adr/0162-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)).

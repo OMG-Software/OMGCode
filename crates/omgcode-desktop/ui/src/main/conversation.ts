@@ -19,7 +19,7 @@ import { tile } from "../ui/cards";
 import { iconButton } from "../ui/icons";
 import { createSplitter, type SplitAxis } from "../ui/splitter";
 import { type ChatPreview, createChatRunner } from "./chat_runner";
-import { createComposer } from "./composer";
+import { createComposer, type TurnActivity } from "./composer";
 import type { ConnectionModel } from "./connection_state";
 import {
   composerState,
@@ -200,6 +200,14 @@ export function createConversation(deps: ConversationDeps): Conversation {
 
   function chatActive(): boolean {
     return chatState === "running" || chatState === "cancelling";
+  }
+
+  /** The open session's turn as the composer's activity indicator shows it. */
+  function turnActivity(): TurnActivity {
+    if (chatState === "running" || chatState === "cancelling") {
+      return chatState;
+    }
+    return "idle";
   }
 
   function setNotice(next: Notice | null): void {
@@ -435,7 +443,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
 
   function renderComposer(): void {
     composer.setSession(session?.session_id ?? null);
-    composer.update(composerState(session, chatActive(), failure), chatActive());
+    composer.update(composerState(session, chatActive(), failure), turnActivity());
   }
 
   function scrollToSeq(seq: number): void {
