@@ -475,17 +475,27 @@ fn a_granted_folders_grant_is_not_released_with_a_profile() {
     scene.assign(app, "rust").expect("assign rust");
     scene.assign(app, "node").expect("assign node");
     let read = ContainerGrantAccess::ReadExecute;
-    // One folder grant holds the profile's root, one equals it.
-    let holding = scene.store.test_record_folder_grant(
-        app,
-        &scene.outside.join("rust"),
-        read,
-        holding_folder,
-    );
-    let equal =
-        scene
+    // One folder grant holds the profile's root, one equals it. Where
+    // container grants exist (Windows), adding the folder already recorded
+    // its own grant; elsewhere the test records one.
+    let folder_grant = |scene: &mut Scene, name: &str, folder: WorkspaceId| {
+        let existing = scene
             .store
-            .test_record_folder_grant(app, &scene.outside.join("node"), read, equal_folder);
+            .container_grants()
+            .iter()
+            .find(|status| {
+                status.grant().workspace_id() == app && status.grant().belongs_to_folder(folder)
+            })
+            .map(|status| status.grant().id());
+        existing.unwrap_or_else(|| {
+            let path = scene.outside.join(name);
+            scene
+                .store
+                .test_record_folder_grant(app, &path, read, folder)
+        })
+    };
+    let holding = folder_grant(&mut scene, "rust", holding_folder);
+    let equal = folder_grant(&mut scene, "node", equal_folder);
     let own = scene
         .store
         .test_record_grant(app, &scene.outside.join("rust/bin"), read);
