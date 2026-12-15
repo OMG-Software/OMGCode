@@ -6,6 +6,35 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.101.12: a Linux credential operation no longer makes
+  gnome-keyring abort
+  ([ADR-0160](docs/adr/0160-read-the-secret-service-before-opening-a-session.md)).
+  The fault affected Linux only.
+  - Each operation opened a new bus connection whose first call to the
+    Secret Service was a DH `OpenSession`. gnome-keyring creates the
+    caller's record from a high-priority idle and expects it to run before
+    the call. GLib can run the call first. The daemon then failed
+    `gkd_secret_service_get_pkcs11_session: assertion 'client' failed` and
+    died with `SIGTRAP`. Parallel credential tests did this in four CI runs
+    on 2026-12-15. After that, the packaged daemon with a locked collection
+    took over, and 36 to 85 tests failed.
+  - Now each connection first reads the service's `Collections` property,
+    which needs no record, and opens the session after the reply.
+  - CI starts the daemon through a transient D-Bus activation file. After a
+    daemon ends, the next call starts an unlocked one, not the packaged
+    locked one. The start script kills its first daemon and requires an
+    unlocked replacement. The diagnostics step runs after every Linux job and
+    warns, after a success, when a daemon ended during the tests.
+  - Tests:
+    - A new mock-service test requires the property read before
+      `OpenSession`. It failed on the unfixed code.
+    - Locally, with gnome-keyring 51.1 and the credential unit tests of both
+      crates run together in a loop, the unfixed code crashed the daemon in
+      rounds 1 and 10. The fixed code ran three runs of 40 rounds without a
+      crash.
+    - A daemon killed with `SIGTRAP` during those tests was replaced 2.5 ms
+      later; only the calls in flight failed.
+    - No CI run has yet shown a crash and its replacement.
 - Version 0.101.3: a credentialed `git` or `gh` run checks the
   configuration of every repository Git could use, not only the nearest
   `.git`

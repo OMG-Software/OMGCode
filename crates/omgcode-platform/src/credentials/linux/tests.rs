@@ -8,6 +8,7 @@ use crate::credentials::tests::{exercise_contract, fresh_id, sentinel_secret};
 use crate::credentials::{CredentialStore, CredentialStoreStatus};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 fn open() -> CredentialStore {
@@ -62,7 +63,7 @@ fn stored_items_have_exactly_the_specified_shape() {
     let secret = sentinel_secret();
     store.store(&id, &secret).expect("store");
 
-    let service = SecretService::connect(EncryptionType::Dh).expect("connect");
+    let (_connection, service) = connect().expect("connect");
     let collection = service
         .get_default_collection()
         .expect("default collection");
@@ -97,7 +98,7 @@ fn duplicate_items_for_one_identifier_are_corrupt() {
     // Create a second item with the same attributes directly through the
     // crate, as another client could.
     {
-        let service = SecretService::connect(EncryptionType::Dh).expect("connect");
+        let (_connection, service) = connect().expect("connect");
         let collection = service
             .get_default_collection()
             .expect("default collection");
@@ -136,7 +137,7 @@ fn an_item_from_another_application_is_not_matched() {
     let store = open();
     let id = fresh_id();
     {
-        let service = SecretService::connect(EncryptionType::Dh).expect("connect");
+        let (_connection, service) = connect().expect("connect");
         let collection = service
             .get_default_collection()
             .expect("default collection");
@@ -207,6 +208,14 @@ struct Record {
     /// Set by a test: `CreateItem` answers with an item and a prompt.
     item_with_prompt: AtomicBool,
     deleted: AtomicBool,
+    /// The service calls in the order they arrived.
+    service_calls: Mutex<Vec<String>>,
+}
+
+impl Record {
+    fn note(&self, call: String) {
+        self.service_calls.lock().expect("call record").push(call);
+    }
 }
 
 const MOCK_COLLECTION: &str = "/org/freedesktop/secrets/collection/mock";
@@ -217,7 +226,7 @@ fn path(text: &'static str) -> OwnedObjectPath {
     ObjectPath::from_static_str_unchecked(text).into()
 }
 
-struct MockService;
+struct MockService(Arc<Record>);
 
 #[zbus::interface(name = "org.freedesktop.Secret.Service")]
 impl MockService {
@@ -226,11 +235,18 @@ impl MockService {
         algorithm: &str,
         _input: Value<'_>,
     ) -> zbus::fdo::Result<(Value<'static>, OwnedObjectPath)> {
+        self.0.note(format!("OpenSession {algorithm}"));
         if algorithm == "plain" {
             Ok((Value::from(""), path(MOCK_SESSION)))
         } else {
             Err(zbus::fdo::Error::NotSupported(algorithm.to_owned()))
         }
+    }
+
+    #[zbus(property)]
+    fn collections(&self) -> Vec<OwnedObjectPath> {
+        self.0.note("Get Collections".to_owned());
+        vec![path(MOCK_COLLECTION)]
     }
 }
 
@@ -311,7 +327,7 @@ fn mock() -> Mock {
             .server(zbus::Guid::generate())
             .expect("server GUID")
             .p2p()
-            .serve_at(SERVICE_PATH, MockService)
+            .serve_at(SERVICE_PATH, MockService(Arc::clone(&record)))
             .expect("service")
             .serve_at(MOCK_SESSION, MockSession(Arc::clone(&record)))
             .expect("session")
@@ -396,5 +412,26 @@ fn a_delete_prompt_is_refused_without_being_run() {
     assert!(
         !mock.record.prompted.load(Ordering::SeqCst),
         "Prompt was called"
+    );
+}
+
+/// The encrypted session is opened only after a completed read of the
+/// service's `Collections` property on the same connection, so that
+/// gnome-keyring has recorded the caller before `OpenSession` needs it. The
+/// mock refuses DH sessions, so the open itself fails after both calls.
+#[test]
+fn the_service_answers_a_call_before_the_session_is_opened() {
+    let mock = mock();
+    let result = open_service(&mock.client, None);
+    assert!(
+        matches!(result, Err(CredentialError::Unavailable(_))),
+        "the mock refuses a DH session"
+    );
+    assert_eq!(
+        *mock.record.service_calls.lock().expect("call record"),
+        [
+            "Get Collections",
+            "OpenSession dh-ietf1024-sha256-aes128-cbc-pkcs7"
+        ]
     );
 }

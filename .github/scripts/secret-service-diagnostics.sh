@@ -1,14 +1,35 @@
 #!/usr/bin/env bash
-# After a Linux job fails, print what is known about the Secret Service that
-# start-secret-service.sh started, so a gnome-keyring-daemon that crashed or
-# left the session bus leaves evidence. It only reads state and logs, never
-# calls org.freedesktop.secrets (which could start another daemon), and runs
-# every section even when one fails.
+# Print what is known about the Secret Service that start-secret-service.sh
+# started, so a gnome-keyring-daemon that crashed or left the session bus
+# leaves evidence. It only reads state and logs, never calls
+# org.freedesktop.secrets (which could start another daemon), and runs every
+# section even when one fails.
+#
+# $1 is the job's status. After a successful job it prints only a line, unless
+# a daemon ended after start-secret-service.sh reported it ready: the bus then
+# started an unlocked replacement, which this reports as a warning with the
+# full evidence.
 set -uo pipefail
 
 state_dir="${RUNNER_TEMP:?}/secret-service"
+job_status=${1:-failure}
 
-echo "::group::Daemon started by this job"
+# Exits after the "ready:" line. The start script's own replacement check
+# kills one daemon before that line.
+ended=0
+if [[ -f "$state_dir/daemon.log" ]]; then
+  ended=$(awk '/ ready: /{ready = 1; next} ready && / exited with /{n++} END{print n + 0}' \
+    "$state_dir/daemon.log")
+fi
+if [[ "$job_status" = "success" ]]; then
+  if [[ "$ended" -eq 0 ]]; then
+    echo "No gnome-keyring-daemon ended during the tests."
+    exit 0
+  fi
+  echo "::warning::gnome-keyring-daemon ended $ended time(s) during the tests; the session bus started an unlocked replacement each time."
+fi
+
+echo "::group::Daemons started by this job"
 if [[ -f "$state_dir/daemon.log" ]]; then
   cat "$state_dir/daemon.log"
 else
@@ -17,12 +38,15 @@ fi
 if [[ -f "$state_dir/daemon.pid" ]]; then
   pid=$(cat "$state_dir/daemon.pid")
   if ps -p "$pid" >/dev/null; then
-    echo "PID $pid is still running:"
+    echo "PID $pid, ready when the tests started, is still running:"
     ps -ww -o pid,ppid,lstart,etime,rss,stat,args -p "$pid"
   else
-    echo "PID $pid is no longer running."
+    echo "PID $pid, ready when the tests started, is no longer running."
   fi
 fi
+activation_file="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/dbus-1/services/org.freedesktop.secrets.service"
+echo "--- $activation_file"
+cat "$activation_file" || true
 echo "::endgroup::"
 
 echo "::group::gnome-keyring processes and the org.freedesktop.secrets owner now"
