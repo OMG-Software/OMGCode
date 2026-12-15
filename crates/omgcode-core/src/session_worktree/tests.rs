@@ -141,6 +141,12 @@ fn an_error_code_names_the_refusal() {
         .code(),
         "worktree_cleanup_incomplete"
     );
+    let kept = SessionWorktreeError::BranchKept {
+        failure: Box::new(SessionWorktreeError::Cancelled),
+        branch: "omgcode/topic-a1b2c3".to_owned(),
+    };
+    assert_eq!(kept.code(), "worktree_branch_kept");
+    assert!(kept.to_string().contains("omgcode/topic-a1b2c3"), "{kept}");
 }
 
 /// A failed creation is taken back only when the worker left nothing: files

@@ -201,7 +201,7 @@ pub fn add_worktree(
             // taken back whole.
             if !checkout.collisions.is_empty() || !checkout.errors.is_empty() {
                 discard_worktree(repo, &request.destination);
-                take_back_branch(repo, name, commit, identity);
+                let _ = take_back_branch(repo, name, commit, identity);
                 return Err(GitWriteError::WorktreeCheckoutIncomplete);
             }
             // Checked on every platform so it always compiles; only Windows
@@ -219,7 +219,7 @@ pub fn add_worktree(
                     });
                 if let Err(error) = rewritten {
                     discard_worktree(repo, &request.destination);
-                    take_back_branch(repo, name, commit, identity);
+                    let _ = take_back_branch(repo, name, commit, identity);
                     return Err(error);
                 }
             }
@@ -231,7 +231,7 @@ pub fn add_worktree(
         }
         Err(_) => {
             // `gix` rolled back what it created. Take the branch back too.
-            take_back_branch(repo, name, commit, identity);
+            let _ = take_back_branch(repo, name, commit, identity);
             Err(GitWriteError::Unreadable)
         }
     }
@@ -274,7 +274,12 @@ fn create_branch_at_base(
         if resolve_base(repo).is_ok_and(|now| now == (base.clone(), commit)) {
             return Ok((base, commit));
         }
-        take_back_branch(repo, name.clone(), commit, identity);
+        // A branch that cannot be taken back, because another writer changed
+        // it, ends the attempts: retrying would only find it taken. Core's
+        // cleanup takes back a branch with no commit of its own.
+        if !take_back_branch(repo, name.clone(), commit, identity) {
+            return Err(GitWriteError::Changed);
+        }
     }
     Err(GitWriteError::Changed)
 }
@@ -284,15 +289,15 @@ fn resolved_destination(destination: &Path) -> Result<std::path::PathBuf, GitWri
     Ok(crate::git_read::layout::resolved(destination)?)
 }
 
-/// Delete the new branch `name` again, only if it still points at `commit`.
-/// The add failed either way; a branch that cannot be deleted is left for the
-/// operator, who sees the add fail.
+/// Delete the new branch `name` again, only if it still points at `commit`,
+/// and say whether it was deleted. The add failed either way; a branch that
+/// cannot be deleted is left for the operator, who sees the add fail.
 fn take_back_branch(
     repo: &gix::Repository,
     name: FullName,
     commit: ObjectId,
     identity: Option<&GitIdentity>,
-) {
+) -> bool {
     let undo = RefEdit {
         change: Change::Delete {
             expected: PreviousValue::MustExistAndMatch(Target::Object(commit)),
@@ -301,7 +306,7 @@ fn take_back_branch(
         name,
         deref: false,
     };
-    let _ = edit_reference(repo, undo, identity);
+    edit_reference(repo, undo, identity).is_ok()
 }
 
 /// Remove a worktree that was just added, with whatever it checked out, and
@@ -389,10 +394,12 @@ pub fn remove_worktree(
         // entry. An empty folder holds nothing to lose; its branch is taken
         // back when it has no commit of its own.
         return match &request.delete_branch {
-            Some(branch) if is_empty_folder(&wanted) => Ok(WorktreeRemoved {
-                files_removed: true,
-                branch: take_back_unused_branch(&opened, branch, identity),
-            }),
+            Some(branch) if is_empty_folder(&wanted) && names_its_folder(branch, &wanted) => {
+                Ok(WorktreeRemoved {
+                    files_removed: true,
+                    branch: take_back_unused_branch(&opened, branch, identity),
+                })
+            }
             _ => Err(GitWriteError::WorktreeMissing),
         };
     };
@@ -531,6 +538,27 @@ fn delete_merged_branch(
         Err(GitWriteError::BranchNotMerged) => BranchOutcome::KeptNotMerged,
         _ => BranchOutcome::KeptUnavailable,
     }
+}
+
+/// Whether `branch` is the one core named with the worktree folder `folder`:
+/// `omgcode/<slug>-<hex>`, whose six-digit suffix ends the folder's name as
+/// `-<hex>`. Core creates the folder exclusively and records both together
+/// (ADR-0164), so a branch that matches is that worktree's own.
+fn names_its_folder(branch: &str, folder: &Path) -> bool {
+    let Some((_, suffix)) = branch
+        .strip_prefix("omgcode/")
+        .and_then(|rest| rest.rsplit_once('-'))
+    else {
+        return false;
+    };
+    suffix.len() == 6
+        && suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        && folder
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(&format!("-{suffix}")))
 }
 
 /// Delete `branch` when it has no commit of its own, which nothing else

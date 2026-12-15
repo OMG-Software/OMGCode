@@ -183,7 +183,10 @@ Constraints found in the code:
        to be absent, then adds the linked worktree with `gix` and checks out
        the base commit. The base is read again once the branch exists; if it
        moved in between, the branch is taken back and the creation retried,
-       and after three attempts the add fails with `git_changed`. Reflog entries use OMGCode's Git identity when one
+       and after three attempts the add fails with `git_changed`. A branch
+       that cannot be taken back, because another writer changed it, ends
+       the attempts with `git_changed` at once, and core's cleanup decides
+       whether it stays. Reflog entries use OMGCode's Git identity when one
        is set, and no reflog is written otherwise. On Windows the worker
        then rewrites the worktree's two link files (`.git` and
        `gitdir`) from the extended-length form `gix` writes (`//?/C:/...`)
@@ -201,10 +204,12 @@ Constraints found in the code:
     changes.
     A failure after step 1 is taken back by the removal of item 17, with
     its branch, which nothing interrupts: a clean checkout and Git's entry
-    go, a branch the worker created goes when it has no commit of its own,
-    and then the child's grant is revoked, the folder removed, and the child
-    unregistered, in that order. When this cleanup succeeds, the creation
-    fails with the code of the failed step. Only when a cleanup step fails
+    go, a branch the worker created goes when it is the folder's own (the
+    branch's `-<hex>` suffix ends the folder's name) and has no commit of its
+    own, and then the child's grant is revoked, the folder removed, and the
+    child unregistered, in that order. When this cleanup succeeds, the
+    creation fails with the code of the failed step, or with
+    `worktree_branch_kept`, naming the branch, when the branch stays. Only when a cleanup step fails
     (files that are not a clean checkout, a folder Git lists but that is
     gone, a worker that cannot run, or a grant or journal failure) is the
     failure `worktree_cleanup_incomplete`, which names the workspace and
@@ -217,9 +222,10 @@ Constraints found in the code:
     A session journal that cannot be created removes the new worktree
     again, unless a journal recording the child exists anyway (its file was
     written but its folder could not be synced), in which case the worktree
-    is kept for that session and the error says so. Its branch is deleted
-    with it only when a Git identity is set; otherwise the branch stays and
-    the error says so.
+    is kept for that session and the error, under its own code, says so. Its
+    branch is deleted with it only when a Git identity is set; otherwise the
+    branch stays and the error is `worktree_branch_kept`. A cleanup that
+    fails here is `worktree_cleanup_incomplete`, as above.
 15. **Worker limits.** The add and remove actions get a 10-minute deadline,
     540 seconds of CPU time, 2 GiB of memory, 64 processes and threads, and
     16 GiB of net disk growth in their writable folders, since a checkout's

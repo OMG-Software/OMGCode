@@ -1051,9 +1051,10 @@ creates the worktree and its workspace before the session, and on a failure
 creates no session and undoes the worktree as far as it can. When the undo
 is incomplete, the error says what was left: a workspace that is still
 registered (`worktree_cleanup_incomplete`, with the CLI command that removes
-it), a branch kept because no Git identity is set, or a worktree kept
-because a journal of the failed session exists. The dialog shows the error
-code.
+it), a branch kept because it could not be deleted, such as when no Git
+identity is set (`worktree_branch_kept`), or a worktree kept because a
+journal of the failed session exists, under the failure's own code. The
+dialog shows the error code.
 
 After **Archive** succeeds, the `main` window calls `worktree_offer`. When it
 names a worktree, a notice above the transcript shows its folder and branch

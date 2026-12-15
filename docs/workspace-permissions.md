@@ -1170,14 +1170,22 @@ A session can run in its own Git worktree
   and the branch has no upstream. A checkout that could not write every file,
   such as two names that differ only by case on a case-insensitive volume,
   is taken back with its branch (`git_worktree_checkout_incomplete`). Any
-  other failure is taken back as a removal would: a clean checkout, Git's
-  entry, and a new branch with no commit of its own go, then the folder and
-  the registration. When that cleanup succeeds the creation reports only
-  its own failure. Only when a cleanup step fails does the worktree
-  workspace stay registered, with the failure
+  other failure is taken back as a removal would: a clean checkout and
+  Git's entry go, then the folder and the registration. The new branch goes
+  too when it is the folder's own (its `-<6 hex>` suffix ends the folder's
+  name), is checked out nowhere, and has no commit of its own: its tip is
+  reachable from the parent's `HEAD` or from the base, so a base that is
+  ahead of `HEAD` still counts. When that cleanup succeeds the creation
+  reports only its own failure, or `worktree_branch_kept`, naming the
+  branch, when the branch had to stay. When a cleanup step fails, the
+  worktree workspace stays registered, with the failure
   `worktree_cleanup_incomplete`, which names it: files, a
   `.git/worktrees/<id>` entry, or the branch may remain, and
-  `workspace remove-worktree <id>` finishes the work.
+  `workspace remove-worktree <id>` finishes the work. The registration also
+  stays, under the failure's own code and a note, when a session journal
+  that records the worktree exists after its creation failed, or a journal
+  whose workspace cannot be read may be that one: the worktree is then kept
+  for that session, and archiving the session offers its removal.
 - **Fetching first.** **Fetch origin first** (off by default) first runs one
   confined `git fetch origin` in the parent workspace through the trusted
   runner, with the network and the parent's selected source control
@@ -1218,7 +1226,9 @@ A session can run in its own Git worktree
   files is kept, `git_worktree_dirty`); core then revokes the worktree
   workspace's grant, removes the empty folder if it is still the recorded
   one, and only then unregisters it. Its branch is deleted only when it is
-  merged into the parent's `HEAD`. A session journal held by a writer keeps
+  merged into the parent's `HEAD`, or, for an empty folder that Git no
+  longer lists, when it is the folder's own branch with no commit of its
+  own, reachable from `HEAD` or the base. A session journal held by a writer keeps
   the worktree. A removal that stopped part way is finished by the next
   one; a folder deleted while Git still lists it is refused until
   `git worktree prune` runs in the parent. The trusted CLI

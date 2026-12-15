@@ -85,6 +85,18 @@ pub enum SessionWorktreeError {
         /// The worktree workspace that stays registered.
         workspace: WorkspaceId,
     },
+    /// Creating failed and its worktree was taken back, but the new branch
+    /// could not be: it is checked out elsewhere or has a commit of its own.
+    #[error(
+        "{failure}. The new worktree was removed, but its branch {branch} was kept; delete it \
+         with your own Git if you do not want it"
+    )]
+    BranchKept {
+        /// Why creating failed.
+        failure: Box<SessionWorktreeError>,
+        /// The branch that stays.
+        branch: String,
+    },
     /// A session that records the worktree is not archived, or its journal,
     /// or one whose workspace is unknown, is held by a writer.
     #[error(
@@ -118,6 +130,7 @@ impl SessionWorktreeError {
             Self::NotWorktree => "not_a_worktree",
             Self::Incomplete(_) => "worktree_removal_incomplete",
             Self::CleanupIncomplete { .. } => "worktree_cleanup_incomplete",
+            Self::BranchKept { .. } => "worktree_branch_kept",
             Self::InUse => "worktree_in_use",
             Self::Index(_) => "index",
             Self::Io(_) => "worktree_folder",
@@ -342,7 +355,8 @@ fn create_folder(
 }
 
 /// Undo a creation that failed with `failure`, and return what to report:
-/// `failure` itself when the worktree workspace was unregistered, or
+/// `failure` itself when everything was taken back,
+/// [`SessionWorktreeError::BranchKept`] naming a branch that stays, or
 /// [`SessionWorktreeError::CleanupIncomplete`] naming the workspace that
 /// stays registered.
 fn undone(
@@ -351,24 +365,49 @@ fn undone(
     child: WorkspaceId,
     failure: SessionWorktreeError,
 ) -> SessionWorktreeError {
-    if undo(data_root, program, child) {
-        failure
-    } else {
-        SessionWorktreeError::CleanupIncomplete {
+    match undo(data_root, program, child) {
+        Undone::All => failure,
+        Undone::BranchKept(branch) => SessionWorktreeError::BranchKept {
+            failure: Box::new(failure),
+            branch,
+        },
+        Undone::Incomplete => SessionWorktreeError::CleanupIncomplete {
             failure: Box::new(failure),
             workspace: child,
-        }
+        },
     }
+}
+
+/// How far a failed creation was taken back.
+enum Undone {
+    /// The worktree, its branch, and its registration are gone.
+    All,
+    /// The worktree and its registration are gone; the branch stays.
+    BranchKept(String),
+    /// The registration stays, for `omgcode workspace remove-worktree`.
+    Incomplete,
 }
 
 /// Take back a failed creation of the worktree workspace `child` as a
 /// removal would ([`remove_session_worktree`], with its branch): a clean
 /// checkout, Git's entry, and a branch with no commit of its own go, and
 /// anything it cannot take back keeps the registration for
-/// `omgcode workspace remove-worktree`. Nothing interrupts it. Whether the
-/// workspace was unregistered.
-fn undo(data_root: &Path, program: &Path, child: WorkspaceId) -> bool {
-    remove_session_worktree(data_root, child, program, true, &AtomicBool::new(false)).is_ok()
+/// `omgcode workspace remove-worktree`. Nothing interrupts it. A branch that
+/// survives a cleanup that otherwise finished is named.
+fn undo(data_root: &Path, program: &Path, child: WorkspaceId) -> Undone {
+    let Some(record) = open_control(data_root)
+        .ok()
+        .and_then(|control| control.worktree(child).cloned())
+    else {
+        return Undone::Incomplete;
+    };
+    match remove_session_worktree(data_root, child, program, true, &AtomicBool::new(false)) {
+        Ok(_) if branch_exists(record.common_git(), record.branch()) => {
+            Undone::BranchKept(record.branch().to_owned())
+        }
+        Ok(_) => Undone::All,
+        Err(_) => Undone::Incomplete,
+    }
 }
 
 /// Whether the sessions read from the journals let the worktree whose

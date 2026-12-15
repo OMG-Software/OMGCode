@@ -406,9 +406,11 @@ Changes are recorded here before a release version is assigned.
     Git's message is shown escaped. A checkout that could not write every
     file is taken back with its branch
     (`git_worktree_checkout_incomplete`). Any other failure is taken back
-    as a removal would, including a new branch with no commit of its own;
-    only when that cleanup fails does the worktree workspace stay registered,
-    reported as `worktree_cleanup_incomplete` with its identifier. A new
+    as a removal would, including the folder's own new branch when it has no
+    commit of its own; a branch that has to stay is reported as
+    `worktree_branch_kept`. When that cleanup fails, the worktree workspace
+    stays registered, reported as `worktree_cleanup_incomplete` with its
+    identifier, in the desktop's session creation too. A new
     worktree name skips a suffix whose branch exists. A session journal
     left by a failed creation, or one that could not be read, keeps its
     worktree.

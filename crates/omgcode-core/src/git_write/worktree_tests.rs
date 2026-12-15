@@ -322,13 +322,15 @@ fn a_dirty_worktree_is_kept_and_an_unmerged_branch_survives_removal() {
 /// own; without a branch asked for, it is refused as before.
 #[test]
 fn a_branch_left_by_a_stopped_creation_is_taken_back_when_unused() {
-    let (_temp, work, destination) = scene();
+    let (temp, work, _) = scene();
+    let destination = temp.path().join("worktrees").join("work-topic-a1b2c3");
+    fs::create_dir_all(&destination).expect("destination");
     super::test_support::run(
         &work,
-        &super::test_support::create_request("omgcode/topic", None),
+        &super::test_support::create_request("omgcode/topic-a1b2c3", None),
     )
     .expect("branch");
-    assert!(work.join(".git/refs/heads/omgcode/topic").is_file());
+    assert!(work.join(".git/refs/heads/omgcode/topic-a1b2c3").is_file());
     let request = |branch: Option<&str>| WorktreeRemoveRequest {
         worktree: destination.clone(),
         delete_branch: branch.map(str::to_owned),
@@ -337,10 +339,26 @@ fn a_branch_left_by_a_stopped_creation_is_taken_back_when_unused() {
         remove_worktree(&work, &request(None), None),
         Err(GitWriteError::WorktreeMissing)
     );
-    let removed = remove_worktree(&work, &request(Some("omgcode/topic")), None).expect("removed");
+    // A branch that is not this folder's own is never touched, however
+    // unused: its name must end in the folder's suffix.
+    super::test_support::run(
+        &work,
+        &super::test_support::create_request("omgcode/other-ffffff", None),
+    )
+    .expect("other");
+    for unrelated in ["omgcode/other-ffffff", "main", "omgcode/topic"] {
+        assert_eq!(
+            remove_worktree(&work, &request(Some(unrelated)), None),
+            Err(GitWriteError::WorktreeMissing),
+            "{unrelated}"
+        );
+    }
+    assert!(work.join(".git/refs/heads/omgcode/other-ffffff").is_file());
+    let removed =
+        remove_worktree(&work, &request(Some("omgcode/topic-a1b2c3")), None).expect("removed");
     assert!(removed.files_removed);
     assert_eq!(removed.branch, BranchOutcome::Deleted);
-    assert!(!work.join(".git/refs/heads/omgcode/topic").exists());
+    assert!(!work.join(".git/refs/heads/omgcode/topic-a1b2c3").exists());
     assert!(destination.is_dir(), "the folder is left for core");
 
     // A branch with a commit of its own is kept.
@@ -361,11 +379,15 @@ fn a_branch_left_by_a_stopped_creation_is_taken_back_when_unused() {
                 "own work",
             ],
         );
-        git(&work, &["update-ref", "refs/heads/omgcode/own", own.trim()]);
-        let removed = remove_worktree(&work, &request(Some("omgcode/own")), None).expect("removed");
+        git(
+            &work,
+            &["update-ref", "refs/heads/omgcode/own-a1b2c3", own.trim()],
+        );
+        let removed =
+            remove_worktree(&work, &request(Some("omgcode/own-a1b2c3")), None).expect("removed");
         assert_eq!(removed.branch, BranchOutcome::KeptNotMerged);
         assert_eq!(
-            git(&work, &["rev-parse", "refs/heads/omgcode/own"]).trim(),
+            git(&work, &["rev-parse", "refs/heads/omgcode/own-a1b2c3"]).trim(),
             own.trim()
         );
     }
@@ -373,7 +395,7 @@ fn a_branch_left_by_a_stopped_creation_is_taken_back_when_unused() {
     // A folder with files that Git does not list is not touched.
     write(&destination, "left.txt", b"x");
     assert_eq!(
-        remove_worktree(&work, &request(Some("omgcode/topic")), None),
+        remove_worktree(&work, &request(Some("omgcode/topic-a1b2c3")), None),
         Err(GitWriteError::WorktreeMissing)
     );
 }

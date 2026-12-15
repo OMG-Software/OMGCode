@@ -174,14 +174,19 @@ impl DesktopService {
             &AtomicBool::new(false),
         ) {
             Ok(removed) if removed.branch == BranchOutcome::Deleted => error,
-            Ok(_) => error.with_note(
+            Ok(_) => error.recoded(
+                "worktree_branch_kept",
                 "The new worktree was removed, but its branch was kept because it could not be \
                  deleted.",
             ),
-            Err(_) => error.with_note(&format!(
-                "The new worktree, workspace {workspace}, could not be removed; remove it with \
-                 `omgcode workspace remove-worktree {workspace}`."
-            )),
+            // The same code a failed creation's cleanup reports in core.
+            Err(_) => error.recoded(
+                "worktree_cleanup_incomplete",
+                &format!(
+                    "The new worktree, workspace {workspace}, could not be removed; remove it \
+                     with `omgcode workspace remove-worktree {workspace}`."
+                ),
+            ),
         }
     }
 
