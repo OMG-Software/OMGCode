@@ -327,6 +327,52 @@ fn a_check_that_ends_after_the_switch_went_off_records_nothing() {
     assert_eq!(CHECKS.get(), 2);
 }
 
+/// A save dialog during which the operator turns the check off.
+struct SwitchingOffPrompt {
+    service: DesktopService,
+    answer: PathBuf,
+}
+
+impl SettingsPrompt for SwitchingOffPrompt {
+    fn pick_folder(&self, _: FolderPurpose, _: Option<&Path>) -> Option<PathBuf> {
+        None
+    }
+
+    fn pick_save_file(&self, _: &str, _: Option<&Path>) -> Option<PathBuf> {
+        self.service
+            .settings_set_update_check(UpdateCheckSetRequest { enabled: false })
+            .expect("switched off");
+        Some(self.answer.clone())
+    }
+
+    fn confirm(&self, _: &Confirmation) -> bool {
+        false
+    }
+}
+
+#[test]
+fn turning_the_check_off_during_the_save_dialog_downloads_nothing() {
+    let fixture = Fixture::new();
+    let service = turned_on(&fixture, backend(newer));
+    service.update_check().expect("checked");
+    let prompt = SwitchingOffPrompt {
+        service: DesktopService {
+            inner: Arc::clone(&service.inner),
+        },
+        answer: fixture.data.join("x"),
+    };
+    let error = service
+        .update_download(
+            &UpdateDownloadRequest {
+                name: FEDORA_RPM.to_owned(),
+            },
+            &prompt,
+        )
+        .expect_err("off");
+    assert_eq!(error.code(), "update_check_off");
+    DOWNLOADS.with_borrow(|calls| assert!(calls.is_empty()));
+}
+
 #[test]
 fn a_host_of_another_architecture_is_offered_nothing() {
     let fixture = Fixture::new();

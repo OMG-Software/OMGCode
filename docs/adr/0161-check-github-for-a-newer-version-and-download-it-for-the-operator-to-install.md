@@ -81,8 +81,9 @@ choose a host, a URL, or a path. The packages are unsigned.
      recommended package is the Windows archive on Windows, and on Linux the
      package manager's package named for the release (such as `fedora45-`),
      else that release's archive. Without a match nothing is recommended and
-     the operator chooses. Every package is built for x86-64, so a build on
-     another architecture is offered none, and none can be downloaded.
+     the operator chooses. Every package is built for x86-64, named by an
+     exact `x86_64` or `amd64` part, so a build on another architecture is
+     offered none, and none can be downloaded.
 3. **The service.** `omgcode_app::desktop::updates`:
    - The switch and one dismissed version are kept in
      `<data_root>/desktop-v1/updates.json`, beside the chat preferences,
@@ -99,7 +100,9 @@ choose a host, a URL, or a path. The packages are unsigned.
      dropped, so turning the check off and on again before it ends shows no
      result from it.
    - A download needs the check on and a name that the last check offered
-     for this platform from a newer release. The save dialog offers the
+     for this platform from a newer release, both read before the save
+     dialog and again after it closes. A transfer already running is not
+     stopped by turning the check off. The save dialog offers the
      release's file name in the operator's Downloads folder.
 4. **Six commands.**
 

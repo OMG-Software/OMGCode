@@ -402,12 +402,19 @@ impl DesktopService {
             return Err(DesktopError::update_check_off());
         }
         let _busy = BusyGuard::take(&self.inner.update_busy)?;
-        let release = self.offered_release(&request.name)?;
+        // Checked before the dialog, so a name never offered opens none.
+        self.offered_release(&request.name)?;
         let start = directories::UserDirs::new()
             .and_then(|folders| folders.download_dir().map(Path::to_path_buf));
         let Some(destination) = prompt.pick_save_file(&request.name, start.as_deref()) else {
             return Err(DesktopError::cancelled());
         };
+        // The operator may have turned the check off, or a new check may have
+        // replaced the release, while the dialog was open.
+        if !load(&self.inner.data_root).check_for_updates {
+            return Err(DesktopError::update_check_off());
+        }
+        let release = self.offered_release(&request.name)?;
         let report = (self.inner.update_backend.download)(&release, &request.name, &destination)
             .map_err(|error| DesktopError::update(&error))?;
         Ok(UpdateDownloadResult {

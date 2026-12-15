@@ -403,7 +403,8 @@ jobs:
         run: |
           set -euo pipefail
           versions=$(for asset in omgcode-*; do
-            if [[ ! "$asset" =~ ^omgcode-((0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5}))-[a-z0-9][a-z0-9._-]*$ ]]; then
+            # The update check's name grammar: also no ".." in the suffix.
+            if [[ ! "$asset" =~ ^omgcode-((0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5}))-[a-z0-9][a-z0-9._-]*$ || "$asset" == *..* ]]; then
               echo "::error::${asset} is not named omgcode-<version>-<suffix>." >&2
               exit 1
             fi

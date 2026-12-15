@@ -150,9 +150,13 @@ impl ReleasePackage {
         split_name(&self.name).map_or("", |(_, suffix)| suffix)
     }
 
+    /// Whether the name's architecture, the last `-` part up to its first
+    /// `.`, is exactly `x86_64` or `amd64`, as in `fedora45-x86_64.rpm` or
+    /// `ubuntu24.04-amd64.deb`.
     fn for_x86_64(&self) -> bool {
-        let suffix = self.suffix();
-        suffix.contains("x86_64") || suffix.contains("amd64")
+        let last = self.suffix().rsplit('-').next().unwrap_or("");
+        let architecture = last.split('.').next().unwrap_or("");
+        matches!(architecture, "x86_64" | "amd64")
     }
 }
 

@@ -339,6 +339,11 @@ fn only_a_hosts_platform_and_architecture_are_offered() {
         "fedora45-x86_64.rpm",
         "fedora45-aarch64.rpm",
         "ubuntu24.04-amd64.deb",
+        // Only an exact architecture part counts.
+        "windows-notamd64.zip",
+        "fedora45-armamd64.rpm",
+        "fedora45-x86_64x.rpm",
+        "x86_64-fedora45-arm64.rpm",
     ];
     let assets: Vec<String> = names
         .iter()
