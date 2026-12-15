@@ -18,6 +18,19 @@ Changes are recorded here before a release version is assigned.
   code (it offered all nine hostile entries). Only fixture entries on Linux
   were tested; no real application or Windows was.
 
+- Version 0.101.6: a search hit beyond the first loaded transcript page no
+  longer highlights an unrelated reply, and a session action, send, or cancel
+  that finishes after the operator opened another session no longer redraws or
+  reports into the open one. Opening a hit now reads pages until its entry is
+  loaded, within the 50-page bound plus up to four pages that finish a stored
+  reply, and the joined-reply fallback applies only to a reply whose loaded
+  parts include the hit. A slow action of the earlier session now refreshes
+  the tree and, if the operator has returned to that session, reads its pane
+  again; its errors are not shown on the new session. Regression tests in
+  `ui/tests/main_window.test.ts` failed on the unfixed code: the page-loading
+  hit, the unloaded hit, and the four session-switch cases (action result,
+  return before the action finished, action error, send error). Not run in
+  the real desktop application; Vitest against the fake transport only.
 - Version 0.101.4: A command that ran could be reported as failed
   `output_too_large` when JSON escaping of control bytes (4 KiB of NUL is
   24 KiB) pushed its result over the message limit; the command's outcome was

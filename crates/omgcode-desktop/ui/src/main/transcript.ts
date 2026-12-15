@@ -157,6 +157,24 @@ export function joinReplyParts(entries: readonly TranscriptEntry[]): TranscriptE
 }
 
 /**
+ * The `seq` of the joined reply card that holds the stored part `seq`: the first part of the run
+ * of consecutive reply parts that includes it. Null when `seq` is not a reply part of `entries`,
+ * so a hit that is not loaded matches no card (ADR-0131).
+ */
+export function replyStartSeq(entries: readonly TranscriptEntry[], seq: number): number | null {
+  const at = entries.findIndex((entry) => entry.seq === seq);
+  const hit = entries[at];
+  if (hit === undefined || !isReplyPart(hit)) {
+    return null;
+  }
+  let start = at;
+  while (start > 0 && isReplyPart(entries[start - 1] as TranscriptEntry)) {
+    start -= 1;
+  }
+  return (entries[start] as TranscriptEntry).seq;
+}
+
+/**
  * Whether the last entry is a stored reply part. When more entries follow, the next one may be the
  * reply's next part, so a load that stops here would show one reply as two cards (ADR-0131).
  */
