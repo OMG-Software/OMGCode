@@ -6,6 +6,40 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.101.8: Linux binary trust refuses a group-writable object, and
+  the browser launcher no longer receives a terminal Ctrl-C.
+  - The Linux administrator-protection check accepted a root-owned file or
+    folder with the group-write bit when its group was root (gid 0), so a
+    `0775 root:root` Git, `gh`, install folder, ancestor, or `PATH` folder was
+    trusted although the documented rule is root-owned and writable by no one
+    else. Any group write is now refused. A new unit test of the owner and
+    mode rule (`0o775` and `0o770` refused, `0o755` accepted) is new; it could
+    not run against the unfixed code because the rule had no testable
+    function. The check was not run against a real `0775 root:root` folder
+    (tests cannot chown to root).
+  - The Linux `xdg-open` launch did not start a process group of its own, so
+    Ctrl-C during a CLI sign-in reached `xdg-open` and any browser it started
+    in the terminal's foreground group. It now uses `process_group(0)`, and
+    its reaper thread is started with a builder that tolerates a failed
+    start instead of panicking; when no thread can start, the launch waits up
+    to two seconds for the launcher, so one that exits is not left as a
+    zombie, and leaves one still running alone rather than killing it (it may
+    be the browser), holding it so that a later launch reaps it once it has
+    exited and the next reaper thread that starts waits for it. At most four
+    are held or reserved: a launch reserves its slot under the same lock as
+    the check, so concurrent launches cannot exceed it, and past that a
+    launch is refused with `Busy` before it starts anything. When no thread can start and no launch follows, an exited held
+    launcher stays a zombie until OMGCode exits, an accepted cost. New tests check that a harmless program spawned through
+    the same command builder leads its own group, that a launcher is reaped
+    when the reaper thread cannot start (which failed without that wait), and
+    that one that keeps running neither holds the launch nor is killed, and
+    that a held launcher is reaped by a later sweep once it exits, that a full
+    held list refuses the launch, that admission reserves its slot
+    atomically, and that a later reaper thread adopts the
+    held launchers. The
+    real
+    `xdg-open` and a real Ctrl-C were not exercised.
+
 - Version 0.101.7: **Open with** no longer offers an installed application
   whose `Exec` line would put the file's path into shell code
   ([ADR-0159](docs/adr/0159-refuse-desktop-entries-that-put-the-file-path-into-shell-code.md)).
