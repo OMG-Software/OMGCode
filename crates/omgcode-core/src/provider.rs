@@ -379,8 +379,9 @@ pub enum ProviderError {
         .0.as_str()
     )]
     EffortRefused(ReasoningEffort),
-    /// The server response exceeds the byte limit.
-    #[error("local model response exceeds 1 MiB")]
+    /// The server response exceeds the byte limit of the read that received
+    /// it: 1 MiB for a chat body, 8 MiB for a stream, 4 MiB for a model list.
+    #[error("model response exceeds its size limit")]
     ResponseTooLarge,
     /// The server response does not match the supported response schema.
     #[error("invalid local model response")]
@@ -1791,6 +1792,17 @@ pub(crate) const REFUSED_ENDPOINTS: &[&str] = &[
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    /// One variant reports a chat body over 1 MiB, a stream over 8 MiB, a
+    /// model list over 4 MiB, and a Claude Code line or reply over its own
+    /// bound, so its text names no single size.
+    #[test]
+    fn the_response_size_error_names_no_fixed_limit() {
+        let text = ProviderError::ResponseTooLarge.to_string();
+        assert!(!text.contains("MiB"), "{text}");
+        assert!(!text.contains("local"), "{text}");
+        assert!(text.contains("size limit"), "{text}");
+    }
 
     /// The client refuses every listed destination; the profile record tests
     /// run the same list through `validate_base_url`'s other caller.
