@@ -42,13 +42,14 @@ fn repository(directory: &Path, entries: &[(&str, EntryKind, &[u8])]) -> gix::Re
 /// The broker's anchored handle on `directory`, as a registered workspace
 /// would have it.
 fn anchored(directory: &Path) -> Workspace {
-    let identity = omgcode_platform::directory_identity(&fs::File::open(directory).expect("open"))
-        .expect("identity");
+    let folder = crate::workspace::open_directory(directory).expect("open");
+    let identity = omgcode_platform::directory_identity(&folder).expect("identity");
     let empty = RelativePath::new(Path::new("")).expect("empty");
     Workspace::open(directory, identity, &empty, identity).expect("workspace")
 }
 
 /// The loose object path of the blob at `path` in `HEAD`.
+#[cfg(unix)]
 fn loose_object(directory: &Path, repo: &gix::Repository, path: &str) -> std::path::PathBuf {
     let id = repo
         .rev_parse_single(format!("HEAD:{path}").as_str())
