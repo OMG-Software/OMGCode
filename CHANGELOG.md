@@ -14,12 +14,13 @@ Changes are recorded here before a release version is assigned.
   consumes an approved command record before starting the run: it ends as
   `cancelled` and the record stays. A tool call identifier with a zero-width,
   bidirectional or other format character is now refused when the reply is
-  parsed and by the session journal, as the action journal already did, so the
+  parsed and when the session journal appends it, as the action journal already
+  did (replay keeps the earlier rule, so a journal that already holds such an
+  identifier still opens), so the
   turn ends as `invalid_tool_call` and not as `audit_unavailable` after an
   approval. The cancelled-approval unit test failed on the unfixed code
   (`command_failed` instead of `cancelled`); the other new tests were not run
-  against the unfixed code. A real command with escaped output was not run, and
-  a session journal that already holds such an identifier now fails to replay.
+  against the unfixed code. A real command with escaped output was not run.
 - Version 0.101.2: context compaction works after a long turn, and its
   summary request asks for a summary
   ([ADR-0157](docs/adr/0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md)).
