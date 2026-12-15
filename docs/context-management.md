@@ -31,10 +31,18 @@ omgcode session compact <journal> --endpoint URL --model MODEL \
   configured tool call. Without `--auto-compact`, chat refuses an over-budget
   turn before the provider call and suggests manual compaction. Lowering the
   tool-call limit also reduces the history reserve.
-- `session compact` requires an idle, unarchived session. It summarizes active
-  messages before the latest user message, retains the latest user message and
-  all later assistant/tool messages, and records a schema-v3
-  `context.compacted` event. The original journal messages remain.
+- Compaction requires an idle, unarchived session and records a schema-v3
+  `context.compacted` event. The original journal messages remain. It either
+  keeps the latest recorded user message and every later message verbatim, or
+  summarizes every active message
+  ([ADR-0157](adr/0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md)).
+  Before a turn, the turn's own request is not recorded yet, so summarizing
+  everything still sends it verbatim. Pre-turn compaction keeps the latest
+  exchange only when the turn would then estimate under 60% of the effective
+  trigger and pass the assembly limits, with a summary of the largest accepted
+  size counted in its place. A long tool turn does not fit and is summarized
+  with the older history. `session compact` keeps the latest exchange when
+  there is older history to summarize, and otherwise summarizes everything.
 - Saved tool results reach the summarizer only under live `model_tools` and
   `read`; otherwise they are withheld placeholders. The record states whether
   tool results were included, and such a summary is withheld from any later
@@ -47,8 +55,12 @@ omgcode session compact <journal> --endpoint URL --model MODEL \
   the summary request's own output reserve, after deducting the compiled base
   prompt, the compaction instructions, and their message overhead. A chunk,
   including one in a combination round, holds at most 128 history messages.
-  Many short messages are split into several bounded chunks. The instructions
-  ask for a summary under 900 words. A summary over 8 KiB is sent back once,
+  Many short messages are split into several bounded chunks. Each summarizer
+  request is the compiled base prompt, the chunk's messages in their own
+  roles, and the compaction instructions as the last user message, so the
+  model answers the instructions, not the conversation's own last message;
+  no saved preferences, project instructions, or skills are sent. The
+  instructions ask for a summary under 900 words. A summary over 8 KiB is sent back once,
   alone and labelled as untrusted, for a shorter version, so a chunk costs at
   most two requests
   ([ADR-0132](adr/0132-shorten-an-over-long-compaction-summary-once-and-name-each-compaction-failure.md)).

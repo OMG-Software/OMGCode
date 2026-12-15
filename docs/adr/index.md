@@ -55,7 +55,7 @@ meaningful alternative does not need an ADR.
 | [0038: Record provider profiles without credentials](0038-record-provider-profiles-without-credentials.md) | Accepted | 2026-11-14 |
 | [0039: Gate future model tools with bound, single-use approval records](0039-gate-future-model-tools-with-bound-single-use-approval-records.md) | Accepted; amended by ADR-0140 | 2026-11-14 |
 | [0040: Gate the model command tool with approvals and the trusted runner](0040-gate-the-model-command-tool-with-approvals-and-the-trusted-runner.md) | Accepted | 2026-11-14 |
-| [0041: Compact active context with readable summaries](0041-compact-active-context-with-readable-summaries.md) | Accepted | 2026-11-15 |
+| [0041: Compact active context with readable summaries](0041-compact-active-context-with-readable-summaries.md) | Accepted; amended by ADR-0157 | 2026-11-15 |
 | [0042: Store provider credentials in protected OS storage](0042-store-provider-credentials-in-protected-os-storage.md) | Accepted | 2026-11-15 |
 | [0043: Gate the model file edit tool with approvals and checkpointed apply](0043-gate-the-model-file-edit-tool-with-approvals-and-checkpointed-apply.md) | Accepted; amended by ADR-0099 | 2026-11-16 |
 | [0044: Observe journals without the writer lock and index them in SQLite](0044-observe-journals-without-the-writer-lock-and-index-them-in-sqlite.md) | Accepted | 2026-11-16 |
@@ -171,3 +171,4 @@ meaningful alternative does not need an ADR.
 | [0154: Propose a Rust installed without rustup](0154-propose-a-rust-installed-without-rustup.md) | Accepted | 2026-12-14 |
 | [0155: View a workspace file and open it with an installed application](0155-view-a-workspace-file-and-open-it-with-an-installed-application.md) | Accepted | 2026-12-14 |
 | [0156: Keep a file's SELinux label through checkpointed apply](0156-keep-a-files-selinux-label-through-checkpointed-apply.md) | Accepted | 2026-12-14 |
+| [0157: Compact the latest turn before a turn and ask for the summary last](0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md) | Accepted | 2026-12-15 |

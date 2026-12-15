@@ -955,9 +955,13 @@ fn auto_compaction_runs_before_the_model_turn() {
     assert_eq!(result["context"]["compaction"]["summarizer_calls"], 1);
     assert_eq!(result["context"]["auto_compaction"], true);
     assert_eq!(requests.len(), 2, "one summary and one chat request");
+    // Keeping the latest exchange beside an 8 KiB summary would not fit 60%
+    // of the 20,000-token trigger, so it is summarized too (ADR-0157).
+    assert_eq!(result["context"]["compaction"]["compacted_messages"], 4);
     let chat = user_texts(&requests[1]).join("\n");
     assert!(chat.contains("Auto summary of earlier work."), "{chat}");
-    assert!(chat.contains("latest request"), "{chat}");
+    assert!(chat.contains("third request"), "{chat}");
+    assert!(!chat.contains("latest request"), "{chat}");
     assert!(
         !chat.contains(&large_request),
         "the compacted request is not resent"
@@ -1475,7 +1479,8 @@ fn auto_compaction_sizes_summary_chunks_from_the_summary_reserve_not_the_chat_re
     let journal = fixture.session();
     // A 16 KiB context with an 8 KiB chat reserve leaves about 2 KB of chunk
     // room after the fixed summarizer prompt; the 2048-token summary reserve
-    // leaves about 8 KB. One 3 KB exchange fits only the second allowance.
+    // leaves about 7 KB. One 3 KB exchange fits only the second allowance. It
+    // is the whole session, so pre-turn compaction summarizes all of it.
     without_child_spawns(|| {
         let mut session =
             omgcode_core::session::SessionJournal::open(&journal).expect("open journal");
@@ -1484,14 +1489,6 @@ fn auto_compaction_sizes_summary_chunks_from_the_summary_reserve_not_the_chat_re
             (
                 omgcode_core::session::MessageRole::Assistant,
                 "d".repeat(3_000),
-            ),
-            (
-                omgcode_core::session::MessageRole::User,
-                "latest request".to_owned(),
-            ),
-            (
-                omgcode_core::session::MessageRole::Assistant,
-                "latest reply".to_owned(),
             ),
         ] {
             session.record_message(role, &content).expect("message");

@@ -8,10 +8,10 @@
 use std::path::Path;
 
 use omgcode_core::context::{
-    COMPACTION_INSTRUCTIONS, CompactionLimits, CompactionOutcome, ContextBudget, ContextError,
-    MAX_SUMMARY_BYTES, SummaryReply, TEMPLATE_HEADROOM_TOKENS, compact,
+    CompactionLimits, CompactionOutcome, ContextBudget, ContextError, Cutoff, MAX_SUMMARY_BYTES,
+    SummaryReply, TEMPLATE_HEADROOM_TOKENS, compact, summary_request,
 };
-use omgcode_core::prompt::{self, ConversationMessage};
+use omgcode_core::prompt::ConversationMessage;
 use omgcode_core::provider::ProviderError;
 use omgcode_core::session::SessionJournal;
 use omgcode_core::turn::{CancelToken, saved_result_folders};
@@ -73,7 +73,9 @@ fn context_limit_note(budget: ContextBudget) -> String {
 
 /// Compact the active context with the selected model connection.
 ///
-/// `summary_budget` sizes the summarizer chunks; its `max_output_tokens` must
+/// `cutoff` decides what stays verbatim after the summary. Each summarizer
+/// request is [`summary_request`]: the chunk, then the compaction
+/// instructions as its last message (ADR-0157). `summary_budget` sizes the summarizer chunks; its `max_output_tokens` must
 /// be the summary client's output reserve. Live `model_tools` and `read`
 /// settings for the session's workspace are read before the summarizer input
 /// is built and again before each request that carries tool-derived content;
@@ -90,6 +92,7 @@ pub fn compact_journal(
     client: &ModelClient,
     token: Option<&str>,
     summary_budget: ContextBudget,
+    cutoff: Cutoff,
     cancel: &CancelToken,
 ) -> Result<CompactionOutcome, AppError> {
     let model = client.model().to_owned();
@@ -105,6 +108,7 @@ pub fn compact_journal(
             max_summary_bytes: MAX_SUMMARY_BYTES,
         },
         model,
+        cutoff,
         // Unreadable settings fail closed: no tool data reaches the summarizer.
         || {
             tool_replay_allowed_for(data_root, workspace, schema_version, &saved_folders)
@@ -118,8 +122,7 @@ pub fn compact_journal(
                     content: redact_known_secret(&message.content, token),
                 })
                 .collect();
-            let messages = prompt::assemble(COMPACTION_INSTRUCTIONS, &redacted)
-                .map_err(|_| ContextError::TooLarge)?;
+            let messages = summary_request(&redacted).map_err(|_| ContextError::TooLarge)?;
             let reply = client
                 .complete(&messages, cancel)
                 .map_err(ContextError::Provider)?;
