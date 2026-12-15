@@ -401,7 +401,11 @@ Changes are recorded here before a release version is assigned.
   - The Git worker's wire protocol is version 3. `gix` gains the
     `worktree-mutation` feature and seven packages (see the development
     guide).
-  - Commands: COMMANDS_PLACEHOLDER
+  - Four commands were added: `worktree_offer` and `worktree_remove` in
+    `main`, and `settings_choose_worktree_root` and
+    `settings_reset_worktree_root` in `settings`; `session_create` takes
+    `worktree` and `fetch`. The shell now has 116 commands. None takes a
+    folder or branch from the webview.
   - Tests:
     - Core tests add and remove worktrees against the `git` oracle (base
       order, an existing branch, a used folder, no identity, a dirty
@@ -412,8 +416,11 @@ Changes are recorded here before a release version is assigned.
       session worktree through the real confined worker in a delegated
       cgroup, and reads its branch, status, and diff. A CLI test covers the
       worktree root commands.
-    - Not run: Windows, a fetch against a real remote, and a worktree
-      created from the running desktop.
+    - Vitest covers the new-session boxes, the worktree root card, a
+      worktree's read-only page, the setup note, and the removal offer.
+    - Not run: Windows, a fetch against a real remote, a worktree created
+      from the running desktop, and the `omgcode-desktop` crate's build,
+      clippy, and tests, which need GTK development packages this host lacks.
 
 - Version 0.103.0: the desktop can check GitHub for a newer OMGCode and save
   its package for the operator to install

@@ -357,7 +357,7 @@ there is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 112 commands (50 in `main`, 3 in `approvals`, and 59 in `settings`). No other command exists.
+The shell has three webview windows and 116 commands (52 in `main`, 3 in `approvals`, and 61 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -372,7 +372,7 @@ their registered identifier, and approvals by identifier.
 | `session_interrupt` | main | Close a session's unfinished turn as `operator_interrupted` |
 | `workspace_list` | main | List the registered workspaces a session can be created in |
 | `session_setup` | main | Prepare a recorded provider choice and obtain its models and supported effort values for a new session |
-| `session_create` | main | Create a session in a registered workspace and save its initial model choices |
+| `session_create` | main | Create a session in a registered workspace and save its initial model choices; with `worktree`, first create a Git worktree of the workspace and create the session there, and with `fetch`, run one confined `git fetch origin` before that (ADR-0163) |
 | `chat_defaults` | main | Return the endpoint the next turn uses and the saved or built-in chat preferences |
 | `chat_models` | main | List the model ids a session's connection reports, for the composer's model choice; takes the session id |
 | `chat_preferences_save` | main | Save the composer's own chat defaults: compaction threshold, auto-compact, and the send key (ADR-0080) |
@@ -424,8 +424,12 @@ their registered identifier, and approvals by identifier.
 | `update_check` | main | The update check's result, after a request to GitHub when the check is on and the last one started six hours ago or more (ADR-0162) |
 | `update_download` | main | Save one package of a newer release where a native save dialog says, after its size and SHA-256 check out; takes the package name from the last result, never a URL or path, and answers with the file name and digest only (ADR-0162) |
 | `update_dismiss` | main | Hide the notice for the version the check found; takes that version (ADR-0162) |
+| `worktree_offer` | main | The folder and branch of an archived session's worktree that may be removed, or `null`; read-only, no dialog (ADR-0163) |
+| `worktree_remove` | main | Remove an archived session's worktree after a native confirmation that names its folder and branch; takes the session id and `delete_branch`, never a path, and answers with what became of the branch (ADR-0163) |
 | `settings_set_workspace_instructions` | settings | Replace one registered workspace's custom instructions; empty removes them; no dialog (ADR-0080) |
 | `settings_choose_root` | settings | Choose the development root in a native folder dialog, after a native confirmation |
+| `settings_choose_worktree_root` | settings | Choose the folder that holds session worktrees in a native folder dialog, after a native confirmation (ADR-0163) |
+| `settings_reset_worktree_root` | settings | Forget the chosen worktree root, so new worktrees use `<development root>/.worktrees`; no dialog (ADR-0163) |
 | `settings_register_workspace` | settings | Register a folder below the root, chosen in a native dialog, after a native confirmation; on Windows the confirmation also says the workspace's sandbox gets read and write on the folder, which registering grants (ADR-0107) |
 | `settings_set_permissions` | settings | Set one workspace's preferences and per-tool write limits; no confirmation, in either direction (ADR-0115) |
 | `settings_choose_package_cache` | settings | Choose one workspace's package cache root in a native dialog, after a native confirmation |
@@ -1015,6 +1019,29 @@ create the session and select its model later. `session_create` checks the
 registered workspace and the prepared provider again, then saves the selected
 model and effort with the initial connection. It consumes the prepared choice
 once (ADR-0120).
+
+Since 0.104.0 the dialog also has **Create a worktree**, on by default, and
+**Fetch origin first**, off by default and enabled only while **Create a
+worktree** is on
+([ADR-0163](adr/0163-create-a-git-worktree-for-each-session-under-a-worktree-root.md);
+[contract](workspace-permissions.md#worktree-workspaces)). Both are hidden
+for a worktree workspace, which cannot have worktrees of its own. Help text
+under **Fetch origin first** says it needs network access: task networking
+for the workspace, a Git toolchain profile assigned to it, and a source
+control account for a private remote; without it the branch starts from
+`origin/main` as last fetched, or from the local main branch. With the box on,
+`session_create` creates the worktree and its workspace before the session,
+and on any failure creates no session and undoes the worktree; the dialog
+shows the error code.
+
+After **Archive** succeeds, the `main` window calls `worktree_offer`. When it
+names a worktree, a notice above the transcript shows its folder and branch
+with **Remove worktree** and **Keep**. **Remove worktree** calls
+`worktree_remove` with `delete_branch` on; Rust shows a native confirmation,
+removes a clean worktree, and deletes the branch only when it is merged. The
+notice then says what became of the branch. A declined confirmation leaves the
+offer; a refusal, such as `git_worktree_dirty`, is shown in the notice.
+Restoring the session, opening another, or **Keep** hides it.
 
 A turn takes the model name, the context size, the output reserve, optional
 user instructions, and the compaction settings. The composer starts from the
@@ -1755,7 +1782,10 @@ waits. The window shows:
   succeeds.
 - **Workspaces.** **All workspaces** has **Register workspace…** in its
   header, disabled until a root is set; a **Development root** card with
-  **Choose folder…** or **Change…**; and a **Registered workspaces** card
+  **Choose folder…** or **Change…**; a **Worktree root** card (ADR-0163)
+  that shows the chosen root, or the default `<development root>/.worktrees`
+  marked "(default)", with **Choose…**, disabled until a development root is
+  set, and **Use default** while a root is chosen; and a **Registered workspaces** card
   with one line per workspace, showing whether its model tools are on, that
   opens its page, or a line saying when no workspace is registered. Each
   line's accessible name is its folder and that state, such as
@@ -1943,6 +1973,12 @@ waits. The window shows:
   starts in the instant after that loses its tools, because every tool call
   reads the live settings. A `settings` window opened for the removed
   workspace shows the full view with the existing notice.
+  A session worktree's line reads "Worktree, branch <name>", and its page
+  names the workspace it came from and its branch, says it follows that
+  workspace's settings, and shows its preferences as text with no control
+  that changes them. Unregistering it there keeps its folder and its Git
+  worktree, as for any workspace; `worktree_remove` or the CLI
+  `workspace remove-worktree` removes both.
 - **System.** Four groups, each with controls (ADR-0082, ADR-0088), on three
   pages since ADR-0136: **Toolchains** holds the toolchain and
   package-network profiles, **Skills** the skills with **Import skill…** in
@@ -2231,7 +2267,10 @@ Each step shows cards the window's pages already have, wired to the same
 actions, so every control sends the same command with the same arguments and
 Rust opens the same native dialogs and confirmations as on its page:
 
-1. **Workspace root**: the **Development root** card from **All workspaces**.
+1. **Workspace root**: the **Development root** and **Worktree root** cards
+   from **All workspaces**, and a note on what **Fetch origin first** needs:
+   task networking, a Git toolchain profile, and a source control account
+   for a private remote (ADR-0163).
 2. **Toolchains**: the **Toolchain profiles** card, discovery first
    (ADR-0103).
 3. **Source control**: **Add account…**, the account cards (ADR-0149), and the
@@ -2872,7 +2911,9 @@ when a turn settles, so the status run never starts for a hidden tab; see
   repository.", not an error. When `.git/HEAD` cannot be read, the anchored
   handle names what `.git` is, and nothing is followed: a `.git` file (a
   linked worktree or submodule pointer) shows "Git status unavailable: the
-  .git entry is a file, so linked worktrees and submodules are not shown"; a
+  .git entry is a file, so linked worktrees and submodules are not shown",
+  except in a session worktree's workspace, whose status is read through the
+  parent's recorded `.git` (ADR-0163); a
   `.git` folder without a readable `HEAD`, and a `.git` link or special entry,
   each show their own reason.
 - **No program runs.** The repository is read in process with the `gix` crate,
