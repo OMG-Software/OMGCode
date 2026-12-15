@@ -28,9 +28,12 @@ use omgcode_core::session_worktree::{
 };
 
 use support::run_scene::Scene;
-use support::{assert_success, run_cli, run_with_deadline, spawn_gate};
+#[cfg(target_os = "linux")]
+use support::run_with_deadline;
+use support::{assert_success, run_cli, spawn_gate};
 
 const SIGNATURE: &str = "Test <test@example.invalid> 1700000000 +0000";
+#[cfg(target_os = "linux")]
 const SUBPROCESS_DEADLINE: std::time::Duration = std::time::Duration::from_secs(180);
 #[cfg(target_os = "linux")]
 const DELEGATED_ENV: &str = "OMGCODE_DELEGATED_TEST";
