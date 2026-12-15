@@ -534,3 +534,113 @@ fn an_extended_length_link_is_written_in_its_ordinary_form() {
     assert_eq!(ordinary_link(b"/home/w/.git/worktrees/topic\n"), None);
     assert_eq!(ordinary_link(b"//?/Volume{1234}/w/.git\n"), None);
 }
+
+/// The worktree's Git folder is named after its folder, with a number added
+/// when that name is taken, and the links Git follows name each other.
+#[test]
+fn a_taken_git_folder_name_gets_a_number_and_the_links_name_each_other() {
+    let (_temp, work, destination) = scene();
+    fs::create_dir_all(work.join(".git/worktrees/work-topic")).expect("taken");
+    add_worktree(
+        &work,
+        &add_request("omgcode/topic", &destination),
+        Some(&identity()),
+        &AtomicBool::new(false),
+    )
+    .expect("added");
+    let git_dir = crate::git_read::layout::resolved(&work.join(".git/worktrees/work-topic1"))
+        .expect("git folder");
+    let link = fs::read_to_string(destination.join(".git")).expect("link");
+    assert_eq!(
+        link.trim_end().strip_prefix("gitdir: ").map(Path::new),
+        Some(git_dir.as_path())
+    );
+    let back = fs::read_to_string(git_dir.join("gitdir")).expect("gitdir");
+    assert_eq!(
+        Path::new(back.trim_end()),
+        crate::git_read::layout::resolved(&destination)
+            .expect("destination")
+            .join(".git")
+    );
+    assert_eq!(
+        fs::read(git_dir.join("commondir")).expect("commondir"),
+        b"../..\n"
+    );
+    assert!(
+        !git_dir.join("locked").exists(),
+        "a complete add is unlocked"
+    );
+    assert!(git_dir.join("index").is_file());
+    if git_available() {
+        assert_eq!(git(&destination, &["status", "--porcelain"]), "");
+    }
+}
+
+/// An add that is stopped deletes what it wrote and takes its branch back.
+#[test]
+fn a_stopped_add_leaves_no_git_folder_files_or_branch() {
+    let (_temp, work, destination) = scene();
+    assert_eq!(
+        add_worktree(
+            &work,
+            &add_request("omgcode/topic", &destination),
+            Some(&identity()),
+            &AtomicBool::new(true),
+        ),
+        Err(GitWriteError::Unreadable)
+    );
+    let left: Vec<_> = fs::read_dir(work.join(".git/worktrees"))
+        .expect("worktrees")
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(fs::read_dir(&destination).expect("folder").next().is_none());
+    assert!(!work.join(".git/refs/heads/omgcode/topic").exists());
+}
+
+#[test]
+fn a_git_folder_name_keeps_only_plain_characters() {
+    assert_eq!(
+        super::linked::git_dir_name("fix-login-a1b2c3"),
+        "fix-login-a1b2c3"
+    );
+    assert_eq!(super::linked::git_dir_name("a b.c/d\u{e9}"), "a-b-c-d-");
+}
+
+/// Removal deletes a link in the worktree, never what it points at.
+#[cfg(unix)]
+#[test]
+fn removal_deletes_a_link_and_not_what_it_points_at() {
+    let (temp, work, destination) = scene();
+    let identity = identity();
+    add_worktree(
+        &work,
+        &add_request("omgcode/topic", &destination),
+        Some(&identity),
+        &AtomicBool::new(false),
+    )
+    .expect("added");
+    let outside = temp.path().join("outside");
+    fs::create_dir(&outside).expect("outside");
+    fs::write(outside.join("keep.txt"), b"keep").expect("keep");
+    fs::create_dir(destination.join("nested")).expect("nested");
+    std::os::unix::fs::symlink(&outside, destination.join("nested/link")).expect("link");
+    // A stopped add's lock skips the check for untracked files, so the link
+    // is removed with the rest.
+    fs::write(
+        work.join(".git/worktrees/work-topic/locked"),
+        b"initializing\n",
+    )
+    .expect("lock");
+    let removed = remove_worktree(
+        &work,
+        &WorktreeRemoveRequest {
+            worktree: destination.clone(),
+            delete_branch: None,
+        },
+        Some(&identity),
+    )
+    .expect("removed");
+    assert!(removed.files_removed);
+    assert!(outside.join("keep.txt").is_file());
+    assert!(fs::read_dir(&destination).expect("folder").next().is_none());
+}

@@ -1,5 +1,6 @@
-//! Create and remove a session's linked worktree in process with `gix`
-//! (ADR-0164). No program runs: no hook, no filter, no `git`.
+//! Create and remove a session's linked worktree in process (ADR-0164),
+//! with `gix` and the steps in [`super::linked`]. No program runs: no hook,
+//! no filter, no `git`.
 //!
 //! Both run in the confined Git worker. The host gives the worker the parent
 //! repository's folders and the new worktree folder, which core created empty
@@ -17,6 +18,7 @@ use crate::git_read::layout::Bounds;
 
 use super::branch::{full_name, refuse_taken, validate_name};
 use super::commit::signature;
+use super::linked;
 use super::open::{Opened, open_with};
 use super::{Applied, Expectations, GitIdentity, GitWriteError, unreadable};
 
@@ -186,60 +188,32 @@ pub fn add_worktree(
     let name = full_name(&request.branch)?;
     refuse_taken(repo, &name, opened.settings.ignorecase())?;
     let (base, commit) = create_branch_at_base(repo, &name, identity)?;
-    let added = repo.add_worktree(
-        &request.destination,
-        gix::worktree::add::Head::Attached(name.clone()),
-        gix::progress::Discard,
-        should_interrupt,
-    );
-    match added {
-        Ok((worktree, checkout)) => {
-            drop(worktree);
-            // `gix` reports a file it could not write, such as one of two
-            // names differing only by case on a case-insensitive volume, in
-            // the outcome rather than as an error. An incomplete checkout is
-            // taken back whole.
-            if !checkout.collisions.is_empty() || !checkout.errors.is_empty() {
-                discard_worktree(repo, &request.destination);
-                let _ = take_back_branch(repo, name, commit, identity);
-                return Err(GitWriteError::WorktreeCheckoutIncomplete);
-            }
-            // Checked on every platform so it always compiles; only Windows
-            // has extended-length paths.
-            if cfg!(windows) {
-                // A rewrite that fails takes the worktree back too, since Git
-                // for Windows could not use it.
-                let rewritten = resolved_destination(&request.destination)
-                    .and_then(|destination| find_worktree(repo, &destination))
-                    .and_then(|proxy| {
-                        let git_dir = proxy
-                            .map(|proxy| proxy.git_dir().to_path_buf())
-                            .ok_or(GitWriteError::Unreadable)?;
-                        ordinary_links(&request.destination, &git_dir)
-                    });
-                if let Err(error) = rewritten {
-                    discard_worktree(repo, &request.destination);
-                    let _ = take_back_branch(repo, name, commit, identity);
-                    return Err(error);
-                }
-            }
-            Ok(WorktreeAdded {
-                branch: name.as_bstr().to_string(),
-                base: base.as_bstr().to_string(),
-                commit: commit.to_string(),
-            })
-        }
-        Err(_) => {
-            // `gix` rolled back what it created. Take the branch back too.
-            let _ = take_back_branch(repo, name, commit, identity);
-            Err(GitWriteError::Unreadable)
-        }
+    let tree = repo
+        .find_commit(commit)
+        .and_then(|found| found.tree_id())
+        .map_err(super::unreadable)
+        .map(gix::Id::detach);
+    let added = tree.and_then(|tree| {
+        linked::add(
+            repo,
+            &opened.contained.common_dir,
+            &request.destination,
+            &name,
+            tree,
+            should_interrupt,
+        )
+    });
+    if let Err(error) = added {
+        // What the add wrote is already deleted. Take the branch back too.
+        let _ = take_back_branch(repo, name, commit, identity);
+        return Err(error);
     }
+    Ok(WorktreeAdded {
+        branch: name.as_bstr().to_string(),
+        base: base.as_bstr().to_string(),
+        commit: commit.to_string(),
+    })
 }
-
-/// The lock reason `gix` writes while it adds a worktree, which it removes
-/// once the add is complete.
-const INTERRUPTED_ADD_LOCK: &str = "initializing";
 
 /// Attempts at creating the branch while the base stays where it was read.
 const BASE_ATTEMPTS: usize = 3;
@@ -288,11 +262,6 @@ fn create_branch_at_base(
     Err(GitWriteError::Changed)
 }
 
-/// The destination as `gix` and the worktree list name it.
-fn resolved_destination(destination: &Path) -> Result<std::path::PathBuf, GitWriteError> {
-    Ok(crate::git_read::layout::resolved(destination)?)
-}
-
 /// Delete the new branch `name` again, only if it still points at `commit`,
 /// and say whether it was deleted. The add failed either way; a branch that
 /// cannot be deleted is left for the operator, who sees the add fail.
@@ -311,42 +280,6 @@ fn take_back_branch(
         deref: false,
     };
     edit_reference(repo, undo, identity).is_ok()
-}
-
-/// Remove a worktree that was just added, with whatever it checked out, and
-/// Git's entry for it. Best effort: on Linux the sandbox keeps the folder,
-/// which core removes when it is empty.
-fn discard_worktree(repo: &gix::Repository, destination: &Path) {
-    let Ok(destination) = resolved_destination(destination) else {
-        return;
-    };
-    if let Ok(removal) = repo.prepare_remove_worktree(&destination) {
-        let _ = removal
-            .options(gix::worktree::remove::Options {
-                thread_limit: Some(1),
-                ..gix::worktree::remove::Options::default()
-            })
-            .remove(
-                gix::worktree::remove::Force::DiscardChanges,
-                gix::progress::Discard,
-            );
-    }
-}
-
-/// Rewrite the two links between a new worktree and its Git folder in the
-/// ordinary form Git writes, on Windows. `gix` names the parent's Git folder
-/// as it was opened, an extended-length path (`//?/C:/...`), and Git for
-/// Windows refuses a repository reached through such a link as possibly not
-/// local ("dubious ownership"), so the operator's own `git` in the worktree
-/// would fail.
-fn ordinary_links(destination: &Path, git_dir: &Path) -> Result<(), GitWriteError> {
-    for link in [destination.join(".git"), git_dir.join("gitdir")] {
-        let text = std::fs::read(&link).map_err(|_| GitWriteError::Unreadable)?;
-        if let Some(ordinary) = ordinary_link(&text) {
-            std::fs::write(&link, ordinary).map_err(|_| GitWriteError::Unreadable)?;
-        }
-    }
-    Ok(())
 }
 
 /// The link file `text` with an extended-length path in its ordinary form:
@@ -407,28 +340,27 @@ pub fn remove_worktree(
             _ => Err(GitWriteError::WorktreeMissing),
         };
     };
-    // `gix` locks a worktree as `initializing` while it adds it and unlocks
-    // it once the checkout is complete, so that lock is left only by an add
+    // A worktree is locked as `initializing` while it is added, and unlocked
+    // once the checkout is complete, so that lock is left only by an add
     // that was stopped: a worker that was killed, timed out, or crashed. No
     // session ever used such a worktree (core creates its session only
     // after the add), so it is removed with whatever the add checked out.
     // Any other lock is the operator's and refuses.
     let interrupted_add = proxy
         .lock_reason()
-        .is_some_and(|reason| reason == INTERRUPTED_ADD_LOCK);
+        .is_some_and(|reason| reason == linked::ADD_LOCK);
     if proxy.is_locked() && !interrupted_add {
         return Err(GitWriteError::WorktreeLocked);
     }
-    // `gix` removes the folder itself too where it may. The folder stays for
-    // core, which on Windows revokes the container's grant on it first and
-    // then removes it (ADR-0164).
+    let git_dir = crate::git_read::layout::resolved(proxy.git_dir())?;
+    // The folder stays for core, which on Windows revokes the container's
+    // grant on it first and then removes it (ADR-0164).
     let _pin = pin_folder(&wanted)?;
     // An earlier removal deleted the files, the `.git` link among them, but
-    // not Git's entry, which still names this folder. `gix` needs the link
-    // to remove the entry, so the entry is removed here; the empty folder
-    // holds nothing to lose.
+    // not Git's entry, which still names this folder. The empty folder holds
+    // nothing to lose.
     if is_empty_folder(&wanted) {
-        std::fs::remove_dir_all(proxy.git_dir()).map_err(|_| GitWriteError::Unreadable)?;
+        linked::remove(&wanted, &git_dir).map_err(super::unreadable)?;
         let branch = match &request.delete_branch {
             None => BranchOutcome::Kept,
             Some(branch) => delete_branch_after(&opened, branch, &wanted, identity),
@@ -438,21 +370,25 @@ pub fn remove_worktree(
             branch,
         });
     }
-    let removal = repo
-        .prepare_remove_worktree(&wanted)
-        .map_err(|_| GitWriteError::WorktreeMissing)?
-        .options(gix::worktree::remove::Options {
-            thread_limit: Some(1),
-            ..gix::worktree::remove::Options::default()
-        })
-        .remove(
-            if interrupted_add {
-                gix::worktree::remove::Force::OverrideLock
-            } else {
-                gix::worktree::remove::Force::Never
-            },
-            gix::progress::Discard,
-        );
+    // The folder's `.git` link must name the Git folder that names it, which
+    // the contained open proves, before anything in it is deleted.
+    let worktree = open_with(
+        &wanted,
+        Bounds {
+            folder: &wanted,
+            common: Some(&opened.contained.common_dir),
+        },
+        identity_overrides(identity),
+    )
+    .map_err(|_| GitWriteError::WorktreeMissing)?;
+    if worktree.contained.git_dir != git_dir {
+        return Err(GitWriteError::WorktreeMissing);
+    }
+    if !interrupted_add {
+        linked::refuse_changes(&worktree)?;
+    }
+    drop(worktree);
+    let removal = linked::remove(&wanted, &git_dir);
     // The folder itself cannot be removed inside the sandbox on Linux, which
     // grants no change to the worktree root, so the files are checked here
     // and core removes the empty folder. A removal that failed counts only
@@ -461,13 +397,8 @@ pub fn remove_worktree(
         Ok(mut entries) => entries.next().is_none(),
         Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     };
-    if let Err(error) = removal {
-        if let Some(refusal) = removal_refusal(&error) {
-            return Err(refusal);
-        }
-        if !files_removed || still_registered(repo, &wanted)? {
-            return Err(GitWriteError::Unreadable);
-        }
+    if removal.is_err() && (!files_removed || still_registered(repo, &wanted)?) {
+        return Err(GitWriteError::Unreadable);
     }
     let branch = match &request.delete_branch {
         None => BranchOutcome::Kept,
@@ -653,18 +584,6 @@ fn take_back_unused_branch(
         Ok(()) => BranchOutcome::Deleted,
         Err(_) => BranchOutcome::KeptUnavailable,
     }
-}
-
-/// The refusal a failed `gix` removal reports, or `None` when it failed
-/// for another reason, such as the folder itself not being removable.
-fn removal_refusal(error: &gix::Error) -> Option<GitWriteError> {
-    let refusal = error.downcast_any_ref::<gix::worktree::remove::Error>()?;
-    Some(match refusal {
-        gix::worktree::remove::Error::Dirty { .. }
-        | gix::worktree::remove::Error::ContainsSubmodule { .. } => GitWriteError::WorktreeDirty,
-        gix::worktree::remove::Error::Locked { .. } => GitWriteError::WorktreeLocked,
-        _ => GitWriteError::WorktreeMissing,
-    })
 }
 
 /// Refuse a destination that is not an existing, empty folder reached

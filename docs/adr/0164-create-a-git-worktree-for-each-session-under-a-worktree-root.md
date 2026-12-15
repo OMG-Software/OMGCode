@@ -49,7 +49,10 @@ Constraints found in the code:
 5. `gix` 0.91 creates and removes linked worktrees
    (`Repository::add_worktree`, `remove_worktree`) behind its
    `worktree-mutation` feature. It runs no hook and, with the isolated open
-   of ADR-0085, no filter driver. It does not set upstream tracking.
+   of ADR-0085, no filter driver. It does not set upstream tracking. Both
+   resolve paths with `std::fs::canonicalize` and fail when it fails, and
+   it fails inside the Windows Server 2025 AppContainer (ADR-0133): a
+   confined add on Windows CI failed with `git_unreadable`.
 6. `gix` has no fetch without its network transport features. A confined,
    credentialed `git fetch` already exists for model commands (ADR-0149).
 
@@ -191,20 +194,27 @@ Constraints found in the code:
        grant.
     3. The Git worker, confined to the parent's Git folders and the new
        folder, creates the branch with a compare-and-swap that requires it
-       to be absent, then adds the linked worktree with `gix` and checks out
-       the base commit. The base is read again once the branch exists; if it
+       to be absent, then adds the linked worktree and checks out the base
+       commit. The worker writes the worktree's Git folder
+       `<common>/worktrees/<id>` (`id` is the folder's name, with a number
+       added when it is taken) and its files itself: `locked`
+       (`initializing`), `gitdir`, `commondir` (`../..`), `HEAD`, and the
+       worktree's `.git` link, each path resolved with the platform's
+       resolution (ADR-0133) and written in the ordinary form Git writes,
+       with `/` separators and never the Windows extended-length prefix
+       (`//?/C:/...`), which Git for Windows refuses as possibly not local.
+       `gix` builds the index from the base commit's tree and checks the
+       files out, as its own add does; the worker then writes the index and
+       removes the lock. A failure deletes the Git folder and the files
+       checked out, and takes the branch back. `gix`'s own add is not used,
+       because it resolves the destination with `std::fs::canonicalize`. The base is read again once the branch exists; if it
        moved in between, the branch is taken back and the creation retried,
        and after three attempts the add fails with `git_changed`. A branch
        that cannot be taken back, because another writer changed it, ends
        the attempts with `git_changed` at once and stays with that writer's
        change; a later name skips it. Reflog entries use OMGCode's Git identity when one
-       is set, and no reflog is written otherwise. On Windows the worker
-       then rewrites the worktree's two link files (`.git` and
-       `gitdir`) from the extended-length form `gix` writes (`//?/C:/...`)
-       to the ordinary form Git writes, because Git for Windows refuses a
-       repository reached through an extended-length link as possibly not
-       local. A rewrite that fails takes the worktree and its branch back.
-       A request already cancelled starts nothing, not even the fetch.
+       is set, and no reflog is written otherwise. The worktree's own
+       `HEAD` gets no reflog. A request already cancelled starts nothing, not even the fetch.
     4. The session journal is created in the child workspace.
     The checkout reports a file it could not write, such as one of two names
     that differ only by case on a case-insensitive volume, in its outcome
@@ -223,8 +233,8 @@ Constraints found in the code:
     (`git_branch_exists`), never started, or was never reached created none.
     A branch that an answering worker could not take back is named with
     `worktree_branch_kept`, not deleted. A worker stopped during the
-    checkout leaves the worktree locked as `initializing`, the lock `gix`
-    holds while it adds one; removal treats exactly that lock as an
+    checkout leaves the worktree locked as `initializing`, the lock the
+    worker holds while it adds one, as Git and `gix` do; removal treats exactly that lock as an
     interrupted add and removes the worktree despite it. Core recorded the branch name, absent
     then, in the control journal before the worker ran, so that branch is
     this creation's own. Even then it goes only when it is the folder's own
@@ -264,7 +274,8 @@ Constraints found in the code:
     16 GiB of net disk growth in their writable folders, since a checkout's
     size is not bounded by its input.
     The checkout is asked for one worker (`checkout.workers=1`) and the
-    removal for one thread, because the tree limit counts threads.
+    removal's status check for one thread, because the tree limit counts
+    threads; the removal's deletion runs on the worker's own thread.
 16. **No program runs** except the optional `git fetch`. No hook, filter,
     or upstream tracking is set; the branch has no upstream.
 
@@ -289,7 +300,15 @@ Constraints found in the code:
     (`git_worktree_dirty`) or one locked for any reason but an interrupted
     add (`git_worktree_locked`); a worktree still locked as `initializing`
     is removed with whatever its add checked out, since no session used it.
-    Otherwise it removes the files and the `.git/worktrees/<id>` entry; it
+    Before it deletes anything, the worker opens the worktree through the
+    contained open, which proves that its `.git` link names the Git folder
+    that names it, and, unless the add was interrupted, checks status with
+    untracked files and refuses an initialized submodule, as
+    `git worktree remove` does. It then deletes the files itself, never
+    following a link and never entering a folder on another device on
+    Linux, with the `.git` link last, and then the
+    `.git/worktrees/<id>` entry; `gix`'s own removal is not used, because it
+    resolves both folders with `std::fs::canonicalize`. It
     never removes the folder itself (on Linux the sandbox does not allow it,
     and on Windows the worker holds the folder open without delete sharing
     while it works). Core then revokes the child's own container grant,
@@ -347,7 +366,11 @@ Constraints found in the code:
 
 ## Consequences
 
-- `gix` gains the `worktree-mutation` feature, which adds
+- The worker carries its own code for the parts of `git worktree add` and
+  `remove` that `gix` does with `std::fs::canonicalize`: the Git folder's
+  files and a deletion that follows no link. A later `gix` that resolves
+  paths without it could take them back.
+- `gix` gains the `worktree-mutation` feature, for the checkout, which adds
   `gix-worktree-state`, `dua-core`, `io-close`, and `crossbeam` crates (see
   the dependency table in the development guide).
 - A worktree session sees its own checkout: its own `AGENTS.md`, status,
@@ -360,10 +383,10 @@ Constraints found in the code:
 - On Linux a test creates, reads, writes, and removes a session worktree
   through the real confined worker, and reads its branch, status, and diff.
   A smaller test adds and removes one through the confined worker on Linux
-  and Windows. `gix` resolves the destination and the removal roots with
-  `std::fs::canonicalize`, which the project records as failing inside the
-  Windows Server 2025 AppContainer (ADR-0133); that test is what shows
-  whether a confined add works on Windows. The other Windows paths (shared
+  and Windows. That test first failed on Windows with `git_unreadable`,
+  since `gix`'s own add resolves paths with `std::fs::canonicalize`, so the
+  worker now writes the Git folder and deletes the files itself and keeps
+  `gix` for the checkout and the status check. The other Windows paths (shared
   container, child grant) are covered by the cross-platform unit tests of
   the recorded state only. No fetch has run against a real remote, and no worktree was
   created from the running desktop.

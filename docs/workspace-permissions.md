@@ -1166,7 +1166,12 @@ A session can run in its own Git worktree
   container read and write on it. The confined Git worker then creates the
   branch `omgcode/<title slug>-<6 hex>` at the main branch, which is the
   target of `origin/HEAD`, else `origin/main`, `origin/master`, `main`, or
-  `master`, and checks it out with `gix`. No program, hook, or filter runs,
+  `master`, and checks it out with `gix`. The worker writes the worktree's
+  `.git/worktrees/<id>` folder and link files itself, in the ordinary form
+  Git writes, and deletes a worktree's files itself on removal without
+  following a link, because `gix`'s own add and removal resolve paths with
+  `std::fs::canonicalize`, which fails inside the Windows container. No
+  program, hook, or filter runs,
   and the branch has no upstream. A checkout that could not write every file,
   such as two names that differ only by case on a case-insensitive volume,
   is taken back with its branch (`git_worktree_checkout_incomplete`). Any

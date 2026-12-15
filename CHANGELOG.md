@@ -468,7 +468,11 @@ Changes are recorded here before a release version is assigned.
     longer fit the 1 MiB Windows default once these commands were added.
   - The Git worker's wire protocol is version 3. `gix` gains the
     `worktree-mutation` feature and seven packages (see the development
-    guide).
+    guide), used for the checkout and the removal's status check. The
+    worker writes the worktree's Git folder and link files and deletes a
+    worktree's files itself, following no link, because `gix`'s own add
+    and removal resolve paths with `std::fs::canonicalize`, which failed
+    inside the Windows container on CI.
   - Four commands were added: `worktree_offer` and `worktree_remove` in
     `main`, and `settings_choose_worktree_root` and
     `settings_reset_worktree_root` in `settings`; `session_create` takes
@@ -486,7 +490,11 @@ Changes are recorded here before a release version is assigned.
       worktree root commands.
     - Vitest covers the new-session boxes, the worktree root card, a
       worktree's read-only page, the setup note, and the removal offer.
-    - Not run: Windows, a fetch against a real remote, a worktree created
+    - Core tests also cover a taken Git folder name, the links naming each
+      other, a stopped add that leaves nothing behind, and a removal that
+      deletes a link and not what it points at. A CLI test adds and removes
+      a worktree through the confined worker on Linux and Windows.
+    - Not run: Windows locally, a fetch against a real remote, a worktree created
       from the running desktop, and the `omgcode-desktop` crate's build,
       clippy, and tests, which need GTK development packages this host lacks.
 

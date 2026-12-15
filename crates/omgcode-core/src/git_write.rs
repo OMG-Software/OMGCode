@@ -46,6 +46,7 @@
 
 mod branch;
 mod commit;
+mod linked;
 mod open;
 mod paths;
 mod stage;
