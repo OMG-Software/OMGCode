@@ -236,114 +236,192 @@ fn unhardened_git(home: &Path, directory: &Path) -> std::process::Command {
 #[cfg(unix)]
 const GIT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long each cleanup step may take.
+#[cfg(unix)]
+const CLEANUP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Run `command` in a process group of its own and return its output, or
 /// fail the test when it has not finished within [`GIT_DEADLINE`].
 #[cfg(unix)]
 fn bounded(command: std::process::Command, what: &str) -> std::process::Output {
     bounded_within(command, what, GIT_DEADLINE)
+        .unwrap_or_else(|error| panic!("start {what}: {error}"))
 }
 
-/// As [`bounded`], with the deadline given. The child is polled, not handed
-/// to a waiting thread, so on timeout it can be killed and reaped here.
+/// As [`bounded`], with the deadline given, and a start failure returned.
+///
+/// Output goes to files, not pipes, so a process the command leaves behind
+/// cannot hold the test open. Whether the command finished or not, its whole
+/// group is then killed, the command is reaped, and the group must be empty
+/// (an `ext::` command runs in it); every wait is bounded.
 #[cfg(unix)]
 fn bounded_within(
     mut command: std::process::Command,
     what: &str,
     deadline: std::time::Duration,
-) -> std::process::Output {
+) -> std::io::Result<std::process::Output> {
     use std::os::unix::process::CommandExt;
+    let folder = tempfile::tempdir()?;
+    let stdout = folder.path().join("stdout");
+    let stderr = folder.path().join("stderr");
     let mut child = command
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+        .stdout(fs::File::create(&stdout)?)
+        .stderr(fs::File::create(&stderr)?)
         .process_group(0)
-        .spawn()
-        .unwrap_or_else(|error| panic!("start {what}: {error}"));
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
+        .spawn()?;
+    let status = wait_within(&mut child, deadline);
+    let cleaned = clean_up(&mut child);
+    let Some(status) = status else {
+        panic!("{what} did not finish within {deadline:?}; cleanup: {cleaned:?}");
+    };
+    if let Err(problem) = cleaned {
+        panic!("{what} finished, but cleanup failed: {problem}");
+    }
+    Ok(std::process::Output {
+        status,
+        stdout: fs::read(&stdout)?,
+        stderr: fs::read(&stderr)?,
+    })
+}
+
+/// The child's exit status, or `None` when it has not exited within
+/// `deadline` or cannot be polled.
+#[cfg(unix)]
+fn wait_within(
+    child: &mut std::process::Child,
+    deadline: std::time::Duration,
+) -> Option<std::process::ExitStatus> {
     let end = std::time::Instant::now() + deadline;
-    let status = loop {
+    loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => return Some(status),
             Ok(None) if std::time::Instant::now() < end => {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            Ok(None) => stop(&mut child, what, "did not finish within the deadline"),
-            Err(_) => stop(&mut child, what, "could not be polled"),
+            Ok(None) | Err(_) => return None,
         }
-    };
-    // The pipes close once the group has exited; a descendant that kept one
-    // open fails the test rather than holding it.
-    let grace = std::time::Duration::from_secs(5);
-    let collect = |pipe: std::sync::mpsc::Receiver<Vec<u8>>, name: &str| {
-        pipe.recv_timeout(grace)
-            .unwrap_or_else(|_| panic!("{what}: its {name} stayed open after it exited"))
-    };
-    std::process::Output {
-        status,
-        stdout: collect(stdout, "stdout"),
-        stderr: collect(stderr, "stderr"),
     }
 }
 
-/// Read a child's pipe to its end on a thread of its own.
+/// Run the system `kill` with `arguments`, bounded, and report whether it
+/// succeeded. `omgcode-core` forbids unsafe code, so `killpg` is not used.
 #[cfg(unix)]
-fn drain<R: std::io::Read + Send + 'static>(pipe: Option<R>) -> std::sync::mpsc::Receiver<Vec<u8>> {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let _reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(mut pipe) = pipe {
-            let _read = pipe.read_to_end(&mut bytes);
-        }
-        let _sent = sender.send(bytes);
-    });
-    receiver
-}
-
-/// Kill and reap a child that overran, and fail the test with what each
-/// step reported. `Child::kill` needs no external program and stops `git`
-/// itself; the system `kill`, bounded too, also ends the rest of its group
-/// (an `ext::` command), since `omgcode-core` forbids the unsafe `killpg`.
-#[cfg(unix)]
-fn stop(child: &mut std::process::Child, what: &str, why: &str) -> ! {
-    let group = format!("-{}", child.id());
-    let group_kill = std::process::Command::new("kill")
-        .args(["-KILL", "--", &group])
+fn signal(arguments: &[&str]) -> Result<bool, String> {
+    let mut kill = std::process::Command::new("kill")
+        .args(arguments)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map_err(|error| error.to_string())
-        .and_then(|mut kill| {
-            let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            loop {
-                match kill.try_wait() {
-                    Ok(Some(status)) => return Ok(status),
-                    Ok(None) if std::time::Instant::now() < end => {
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                    Ok(None) => {
-                        let _killed = kill.kill();
-                        let _reaped = kill.wait();
-                        return Err("kill did not finish".to_owned());
-                    }
-                    Err(error) => return Err(error.to_string()),
-                }
-            }
-        });
-    let killed = child.kill();
-    let reaped = child.wait();
-    panic!("{what} {why}; group kill: {group_kill:?}, child kill: {killed:?}, reap: {reaped:?}");
+        .map_err(|error| format!("kill could not start: {error}"))?;
+    if let Some(status) = wait_within(&mut kill, CLEANUP_DEADLINE) {
+        return Ok(status.success());
+    }
+    let killed = kill.kill();
+    let reaped = wait_within(&mut kill, CLEANUP_DEADLINE).is_some();
+    Err(format!(
+        "kill did not finish (kill: {killed:?}, reaped: {reaped})"
+    ))
 }
 
-/// An overrunning child fails the test promptly instead of holding it.
+/// Kill the child's whole process group, reap the child, and confirm that
+/// no process of the group is left. Each failure is reported.
+#[cfg(unix)]
+fn clean_up(child: &mut std::process::Child) -> Result<(), String> {
+    let group = format!("-{}", child.id());
+    let mut problems = Vec::new();
+    // `false` here only means no process of the group was left to signal.
+    if let Err(problem) = signal(&["-KILL", "--", &group]) {
+        problems.push(format!("group kill: {problem}"));
+    }
+    // The child itself, also when the system `kill` could not run.
+    if matches!(child.try_wait(), Ok(None)) {
+        if let Err(error) = child.kill() {
+            problems.push(format!("child kill: {error}"));
+        }
+        if wait_within(child, CLEANUP_DEADLINE).is_none() {
+            problems.push("the child was not reaped".to_owned());
+        }
+    }
+    // Once the child is reaped, signal 0 to the group fails only when none of
+    // its processes is left; orphans are reaped by init.
+    let end = std::time::Instant::now() + CLEANUP_DEADLINE;
+    loop {
+        match signal(&["-0", "--", &group]) {
+            Ok(false) => break,
+            Ok(true) if std::time::Instant::now() < end => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Ok(true) => {
+                problems.push("a process of the group survived".to_owned());
+                break;
+            }
+            Err(problem) => {
+                problems.push(format!("group check: {problem}"));
+                break;
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("; "))
+    }
+}
+
+/// Whether the `git` the oracle would start runs and is 2.31 or later, the
+/// first that reads `GIT_CONFIG_COUNT`, as credentialed runs require.
+#[cfg(unix)]
+fn git_oracle_available() -> bool {
+    let mut version = std::process::Command::new("git");
+    version.arg("--version");
+    let Ok(output) = bounded_within(version, "git --version", GIT_DEADLINE) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut numbers = text
+        .trim()
+        .strip_prefix("git version ")
+        .unwrap_or_default()
+        .split('.')
+        .map(|part| part.parse::<u32>().ok());
+    let (Some(Some(major)), Some(Some(minor))) = (numbers.next(), numbers.next()) else {
+        return false;
+    };
+    output.status.success() && (major, minor) >= (2, 31)
+}
+
+/// An overrunning command fails the test promptly, and the process it left
+/// running in its group is ended as well.
 #[cfg(unix)]
 #[test]
-#[should_panic(expected = "did not finish within the deadline")]
-fn an_overrunning_oracle_command_fails_the_test() {
-    let mut sleeper = std::process::Command::new("sleep");
-    sleeper.arg("30");
-    let _output = bounded_within(sleeper, "sleep", std::time::Duration::from_millis(200));
+fn an_overrunning_oracle_command_fails_and_leaves_nothing_running() {
+    let folder = tempfile::tempdir().expect("folder");
+    let recorded = folder.path().join("pid");
+    let mut command = std::process::Command::new("sh");
+    command
+        .arg("-c")
+        .arg("sleep 30 & echo $! > \"$1\"; wait")
+        .arg("sh")
+        .arg(&recorded);
+    let deadline = std::time::Duration::from_millis(500);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        bounded_within(command, "sh", deadline)
+    }));
+    let payload = result.expect_err("an overrun must fail the test");
+    let message = payload
+        .downcast_ref::<String>()
+        .cloned()
+        .unwrap_or_default();
+    assert!(message.contains("did not finish"), "{message}");
+    assert!(message.contains("cleanup: Ok(())"), "{message}");
+    let descendant = fs::read_to_string(&recorded).expect("recorded pid");
+    assert_eq!(
+        signal(&["-0", descendant.trim()]),
+        Ok(false),
+        "the background process survived"
+    );
 }
 
 /// With only the run's hardening in force, the real `git` neither uses a
@@ -354,14 +432,8 @@ fn an_overrunning_oracle_command_fails_the_test() {
 #[cfg(unix)]
 #[test]
 fn the_real_git_runs_no_planted_ext_remote() {
-    // Found on `PATH` without starting anything, so the check needs no deadline.
-    let installed = std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|folder| folder.join("git").is_file())
-    });
-    let mut version = std::process::Command::new("git");
-    version.arg("--version");
-    if !installed || !bounded(version, "git --version").status.success() {
-        eprintln!("SKIPPED: git is not installed");
+    if !git_oracle_available() {
+        eprintln!("SKIPPED: no runnable git 2.31 or later");
         return;
     }
     let root = tempfile::tempdir().expect("root");
