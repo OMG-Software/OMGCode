@@ -6,6 +6,24 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.101.10: the web fetch text clean-up and host rules now match their
+  documented contract ([ADR-0098](docs/adr/0098-add-a-model-web-fetch-tool-behind-a-host-allowlist.md)).
+  - `sanitize_text` kept U+061C (Arabic letter mark) and other invisible
+    format characters; it now removes every character `is_hidden_format`
+    lists, the one predicate the model-text checks use, and keeps `\n` and
+    `\t`. U+2028, U+2029, the soft hyphen, variation selectors and tag
+    characters are therefore removed from fetched text too.
+  - `https://localhost../`, `https://printer.local../`, `https://intranet../`
+    and `https://127.0.0.1../` passed the URL policy, because only one
+    trailing dot was removed and the URL parser keeps the empty label inside
+    a domain. A name with any other empty label is now refused (`IpLiteral`
+    when its last label is digits, otherwise `LocalName`). The resolver's
+    global-address pin already blocked these.
+  - The bare `home.arpa` (and `local`, `internal` and the other listed
+    suffixes) passed because only `.suffix` endings were matched; it is now
+    refused, as the host allowlist already did.
+  - The new tests for the sanitiser, the `..` forms and `home.arpa` failed on
+    the unfixed code. Not verified: a fetch against a live host.
 - Version 0.101.2: context compaction works after a long turn, and its
   summary request asks for a summary
   ([ADR-0157](docs/adr/0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md)).

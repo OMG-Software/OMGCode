@@ -6207,7 +6207,7 @@ fn shorten_label(mut label: String, budget: usize) -> String {
 ///
 /// This list does not cover look-alike letters, mixed scripts, or ordinary
 /// spaces.
-const fn is_hidden_format(character: char) -> bool {
+pub(crate) const fn is_hidden_format(character: char) -> bool {
     matches!(
         character,
         '\u{00ad}'

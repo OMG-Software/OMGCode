@@ -120,10 +120,21 @@ fn local_looking_names_are_refused() {
         "https://host.localdomain/",
         "https://hidden.onion/",
         "https://intranet./",
+        "https://localhost../",
+        "https://printer.local../",
+        "https://intranet../",
+        "https://home.arpa/",
+        "https://home.arpa./",
+        "https://HOME.ARPA/",
+        "https://local/",
+        "https://a..example.com/",
     ] {
         assert_eq!(refusal(input), UrlRefusal::LocalName, "{input}");
     }
+    assert_eq!(refusal("https://127.0.0.1../"), UrlRefusal::IpLiteral);
+    assert!(FetchUrl::parse("https://example.com./").is_ok());
     assert!(FetchUrl::parse("https://notlocal.example/").is_ok());
+    assert!(FetchUrl::parse("https://myhome.arpa.example/").is_ok());
     assert!(FetchUrl::parse("https://example.com/path.local").is_ok());
 }
 
@@ -205,13 +216,19 @@ fn control_and_invisible_characters_are_removed() {
     assert_eq!(sanitize_text(invisible, 1024).0, "xyzwvu");
     // The neighbours of those ranges stay.
     assert_eq!(
-        sanitize_text(
-            "\u{200a}\u{2010}\u{2029}\u{202f}\u{205f}\u{2065}\u{206a}",
-            1024
-        )
-        .0,
-        "\u{200a}\u{2010}\u{2029}\u{202f}\u{205f}\u{2065}\u{206a}"
+        sanitize_text("\u{200a}\u{2010}\u{202f}\u{205f}\u{206a}", 1024).0,
+        "\u{200a}\u{2010}\u{202f}\u{205f}\u{206a}"
     );
+}
+
+#[test]
+fn every_hidden_format_character_is_removed_and_ordinary_text_stays() {
+    // The Arabic letter mark is a bidirectional control; the rest are the
+    // other characters the model-text predicate treats as invisible.
+    let hidden = "a\u{61c}b\u{ad}c\u{34f}d\u{180e}e\u{2028}f\u{3164}g\u{fe0f}h\u{fff9}i\u{e0041}j";
+    assert_eq!(sanitize_text(hidden, 1024).0, "abcdefghij");
+    let arabic = "\u{645}\u{631}\u{62d}\u{628}\u{627} \u{4e16}\u{754c} caf\u{e9}\n\tok";
+    assert_eq!(sanitize_text(arabic, 1024), (arabic.to_owned(), false));
 }
 
 #[test]
