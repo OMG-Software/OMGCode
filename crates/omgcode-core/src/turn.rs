@@ -984,7 +984,9 @@ impl ToolCall {
             .ok_or(ToolCallError::InvalidCallId)?;
         if call_id.is_empty()
             || call_id.len() > MAX_TOOL_CALL_ID_BYTES
-            || call_id.chars().any(char::is_control)
+            || call_id
+                .chars()
+                .any(crate::action_journal::is_display_unsafe)
         {
             return Err(ToolCallError::InvalidCallId);
         }
@@ -4948,6 +4950,20 @@ impl WorkspaceToolDispatcher<'_> {
             })
         };
         if let Some(approved) = matching(ApprovalState::Approved) {
+            // A cancelled turn must not spend an approval or start a run: the
+            // record stays for a later turn.
+            if self.cancel.is_cancelled() {
+                return ToolExecution {
+                    outcome: ToolOutcome::Failed,
+                    code: Some("cancelled"),
+                    text: labelled_error(call, "cancelled"),
+                    terminal: Some(TerminalToolError::Cancelled),
+                    approval_id: None,
+                    waited: Duration::ZERO,
+                    operation_id: None,
+                    audited: false,
+                };
+            }
             let binding = ApprovalBinding {
                 session_id: self.session_id,
                 workspace_id: self.workspace_id,
@@ -5103,23 +5119,19 @@ impl WorkspaceToolDispatcher<'_> {
         let _unreportable = watcher.join();
         match result {
             Ok(report) => {
-                let body = json!({
-                    "tool": call.name.as_str(),
-                    "status": "executed",
-                    "result": report.finish.result,
-                    "elapsed_ms": report.finish.elapsed_ms,
-                    "stdout": report.stdout.text,
-                    "stderr": report.stderr.text,
-                    "stdout_truncated": report.stdout.truncated,
-                    "stderr_truncated": report.stderr.truncated,
-                    "command_folder_ids": report.granted_folder_ids,
-                });
-                let message = labelled_result(call, &body.to_string());
                 let run_id = Some(report.start.run_id);
-                if message.len() > max_result_bytes.min(MAX_MESSAGE_BYTES) {
+                let Some(message) = command_result_message(
+                    call,
+                    json!(report.finish.result),
+                    json!(report.finish.elapsed_ms),
+                    report.stdout,
+                    report.stderr,
+                    json!(report.granted_folder_ids),
+                    max_result_bytes.min(MAX_MESSAGE_BYTES),
+                ) else {
                     return ToolExecution::recoverable("output_too_large", call)
                         .with_operation(run_id);
-                }
+                };
                 ToolExecution::success(message).with_operation(run_id)
             }
             Err(crate::run::RunError::SourceControl(reason)) => status_result(
@@ -5141,6 +5153,63 @@ impl WorkspaceToolDispatcher<'_> {
                 max_result_bytes,
             ),
         }
+    }
+}
+
+/// Render an executed command's result so that it fits one tool message.
+///
+/// A command that ran is reported as having run. When the labelled body is
+/// over `limit`, which control characters can cause because JSON escapes each
+/// to six bytes, the longer of the two streams is cut on a character boundary
+/// and marked truncated until the message fits, as a read returns a shorter
+/// slice (ADR-0114). `None` only when the message cannot fit with both streams
+/// empty, a limit below the fixed fields.
+fn command_result_message(
+    call: &ToolCall,
+    result: Value,
+    elapsed_ms: Value,
+    mut stdout: crate::run::CapturedText,
+    mut stderr: crate::run::CapturedText,
+    folder_ids: Value,
+    limit: usize,
+) -> Option<String> {
+    loop {
+        let body = json!({
+            "tool": call.name.as_str(),
+            "status": "executed",
+            "result": result,
+            "elapsed_ms": elapsed_ms,
+            "stdout": stdout.text,
+            "stderr": stderr.text,
+            "stdout_truncated": stdout.truncated,
+            "stderr_truncated": stderr.truncated,
+            "command_folder_ids": folder_ids,
+        });
+        let message = labelled_result(call, &body.to_string());
+        if message.len() <= limit {
+            return Some(message);
+        }
+        let longer = if stdout.text.len() >= stderr.text.len() {
+            &mut stdout
+        } else {
+            &mut stderr
+        };
+        if longer.text.is_empty() {
+            return None;
+        }
+        // An escaped byte is at most six bytes, so this removes at least the
+        // excess when every byte is escaped and makes progress otherwise.
+        // At most half of the stream goes in one step, so one stream does not
+        // lose all its text to an excess that both share.
+        let cut = (message.len() - limit)
+            .div_ceil(6)
+            .clamp(1, longer.text.len().div_ceil(2));
+        let mut keep = longer.text.len().saturating_sub(cut);
+        while !longer.text.is_char_boundary(keep) {
+            keep -= 1;
+        }
+        longer.text.truncate(keep);
+        longer.truncated = true;
     }
 }
 
@@ -6562,6 +6631,8 @@ fn validate_relative_path(path: &str, allow_empty: bool) -> Result<(), ToolCallE
     Ok(())
 }
 
+#[cfg(test)]
+mod command_tests;
 #[cfg(test)]
 mod skill_dispatch_tests;
 

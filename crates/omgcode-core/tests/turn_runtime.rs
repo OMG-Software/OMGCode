@@ -1323,6 +1323,21 @@ fn calls_without_a_usable_shape_or_identifier_fail_the_turn_before_dispatch() {
             json!({"id": 7, "type": "function", "function": {"name": "workspace_list_directory", "arguments": "{}"}}),
             ToolCallError::InvalidCallId,
         ),
+        // Invisible and bidirectional characters are refused with the same
+        // set the action journal refuses, so the turn ends as an invalid call
+        // before any approval and not later as an audit failure.
+        (
+            json!({"id": "a\u{200B}b", "type": "function", "function": {"name": "workspace_list_directory", "arguments": "{}"}}),
+            ToolCallError::InvalidCallId,
+        ),
+        (
+            json!({"id": "a\u{202E}b", "type": "function", "function": {"name": "workspace_list_directory", "arguments": "{}"}}),
+            ToolCallError::InvalidCallId,
+        ),
+        (
+            json!({"id": "\u{FEFF}a", "type": "function", "function": {"name": "workspace_list_directory", "arguments": "{}"}}),
+            ToolCallError::InvalidCallId,
+        ),
     ];
 
     for (value, expected) in cases {

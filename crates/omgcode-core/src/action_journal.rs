@@ -1282,8 +1282,9 @@ fn validate_reason(reason: &RefusalReason) -> Result<(), ActionJournalError> {
     }
 }
 
-/// True for characters that can hide or reorder text in a terminal.
-fn is_display_unsafe(character: char) -> bool {
+/// True for characters that can hide or reorder text in a terminal. A tool
+/// call identifier is held to it in the turn, the session journal, and here.
+pub(crate) fn is_display_unsafe(character: char) -> bool {
     character.is_control()
         || matches!(
             character,
