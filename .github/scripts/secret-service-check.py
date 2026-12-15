@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check the Secret Service for start-secret-service.sh over one connection.
 
-The calls go in the order OMGCode's own credential code uses (ADR-0160).
+The calls go in the order OMGCode's own credential code uses (ADR-0161).
 First comes the service's `Collections` property, which gnome-keyring answers
 without the caller's record. Then come `ReadAlias("default")` and the default
 collection's `Locked` property, which need that record. busctl opens a new

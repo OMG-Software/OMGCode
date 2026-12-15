@@ -31,9 +31,18 @@ function menuItem(text: string, onChoose: () => void, extraClass = ""): HTMLButt
   return item;
 }
 
+/** What a file row's menu offers besides **View** and **Open with**. */
+export interface FileMenuOptions {
+  /**
+   * Offer **Diff**, which compares the file with its version in the last commit (ADR-0160). The
+   * Git tab sets it; a file the Git tab lists is one Git tracks or could track.
+   */
+  diff?: boolean;
+}
+
 /**
- * Opens the file menu for `target` under `anchor` (ADR-0155): **View**, then the applications
- * Rust lists under **Open with**. Choosing one asks Rust to open the file, which shows a native
+ * Opens the file menu for `target` under `anchor` (ADR-0155): **View**, **Diff** when `options`
+ * asks for it (ADR-0160), then the applications Rust lists under **Open with**. Choosing one asks Rust to open the file, which shows a native
  * confirmation first; the webview names the application only by the identifier Rust gave.
  * Application names are display text. The menu is placed by its stylesheet under the row it
  * belongs to, so no position is written as a style. Escape, Tab, or a click elsewhere closes it.
@@ -43,6 +52,7 @@ export function openFileMenu(
   target: FileTarget,
   viewer: FileViewer,
   returnFocus: HTMLElement,
+  options: FileMenuOptions = {},
 ): void {
   current?.close(false);
   let closed = false;
@@ -54,6 +64,13 @@ export function openFileMenu(
     close(true);
     viewer.show(target);
   });
+  const diff =
+    options.diff === true
+      ? menuItem("Diff", () => {
+          close(true);
+          viewer.showDiff(target);
+        })
+      : null;
   const label = el("p", {
     class: "file-menu-label",
     text: "Open with",
@@ -64,6 +81,7 @@ export function openFileMenu(
     "div",
     { class: "file-menu", attrs: { role: "menu", "aria-label": "File actions" } },
     view,
+    diff,
     el("hr", { class: "file-menu-separator", attrs: { role: "separator" } }),
     label,
     handlersBox,
@@ -206,6 +224,7 @@ export function attachFileMenu(
   anchor: HTMLElement,
   target: () => FileTarget | null,
   viewer: FileViewer,
+  options: FileMenuOptions = {},
 ): void {
   if (row.tabIndex < 0) {
     row.tabIndex = 0;
@@ -217,7 +236,7 @@ export function attachFileMenu(
   const open = (): void => {
     const chosen = target();
     if (chosen !== null) {
-      openFileMenu(anchor, chosen, viewer, row);
+      openFileMenu(anchor, chosen, viewer, row, options);
     }
   };
   row.addEventListener("contextmenu", (event) => {

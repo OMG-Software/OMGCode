@@ -3666,10 +3666,11 @@ dependencies = [
 
 [[package]]
 name = "omgcode-app"
-version = "0.101.14"
+version = "0.102.1"
 dependencies = [
  "base64 0.23.1",
  "directories",
+ "gix",
  "omgcode-core",
  "omgcode-platform",
  "portable-pty",
@@ -3685,7 +3686,7 @@ dependencies = [
 
 [[package]]
 name = "omgcode-cli"
-version = "0.101.14"
+version = "0.102.1"
 dependencies = [
  "clap",
  "gix",
@@ -3699,7 +3700,7 @@ dependencies = [
 
 [[package]]
 name = "omgcode-core"
-version = "0.101.14"
+version = "0.102.1"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -3723,7 +3724,7 @@ dependencies = [
 
 [[package]]
 name = "omgcode-desktop"
-version = "0.101.14"
+version = "0.102.1"
 dependencies = [
  "omgcode-app",
  "omgcode-platform",
@@ -3737,7 +3738,7 @@ dependencies = [
 
 [[package]]
 name = "omgcode-platform"
-version = "0.101.14"
+version = "0.102.1"
 dependencies = [
  "libc",
  "rustix",

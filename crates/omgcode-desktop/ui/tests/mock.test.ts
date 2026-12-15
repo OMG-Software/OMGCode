@@ -3,9 +3,11 @@ import type {
   ChatDefaults,
   ChatEvent,
   ContainerGrantView,
+  FileDiffView,
   SettingsOverview,
   WorkspaceList,
 } from "../src/ipc/types";
+import { changeCounts, diffRows } from "../src/main/diff_rows";
 import {
   createMockBackend,
   endpointTakesEffort,
@@ -1485,6 +1487,31 @@ describe("mock workspace files (ADR-0155)", () => {
     await expect(
       invoke("workspace_file_view", { session_id: "nope", path: ["README.md"] }),
     ).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("compares a file with HEAD in runs that add up to both texts (ADR-0160)", async () => {
+    const { invoke } = createMockBackend();
+    for (const path of [["src", "main.rs"], ["README.md"]]) {
+      const view = (await invoke("workspace_file_diff", { session_id, path })) as FileDiffView;
+      expect(view.state).toBe("text");
+      expect(view.in_head).toBe(true);
+      const rows = diffRows(view);
+      expect(rows).not.toBeNull();
+      const counts = changeCounts(rows ?? []);
+      expect(counts.added).toBeGreaterThan(0);
+      expect(counts.removed).toBeGreaterThan(0);
+    }
+    await expect(
+      invoke("workspace_file_diff", { session_id, path: ["missing.txt"] }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(invoke("workspace_file_diff", { session_id, path: [".."] })).rejects.toMatchObject(
+      { code: "invalid_request" },
+    );
+    const large = (await invoke("workspace_file_diff", {
+      session_id,
+      path: ["Cargo.toml"],
+    })) as FileDiffView;
+    expect(large.state).toBe("too_large");
   });
 
   it("lists two applications and opens only a listed one", async () => {

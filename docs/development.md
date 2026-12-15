@@ -421,7 +421,7 @@ backend and its state. A control journal written by 0.27.0 cannot be read by
   Each operation reads the service's `Collections` property before it opens
   the encrypted session, because gnome-keyring can abort on an
   `OpenSession` that is a connection's first call
-  ([ADR-0160](adr/0160-read-the-secret-service-before-opening-a-session.md)).
+  ([ADR-0161](adr/0161-read-the-secret-service-before-opening-a-session.md)).
   No bus, service, or default collection is `credential_unavailable`. Nothing
   falls back to a plaintext file.
 

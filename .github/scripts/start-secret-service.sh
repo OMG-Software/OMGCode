@@ -100,7 +100,7 @@ start_daemon() {
     not_our_daemon "$daemon_pid" "a child of $daemon_script"
   fi
   # One connection, reading Collections before any call that needs the
-  # caller's record, as OMGCode's credential code does (ADR-0160). The helper
+  # caller's record, as OMGCode's credential code does (ADR-0161). The helper
   # reports its own error.
   local collection
   collection=$(python3 -I "$script_dir/secret-service-check.py")

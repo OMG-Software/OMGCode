@@ -1,4 +1,4 @@
-# 0160: Read the Secret Service before opening a session
+# 0161: Read the Secret Service before opening a session
 
 - Status: Accepted
 - Date: 2026-12-15

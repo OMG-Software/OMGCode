@@ -378,6 +378,28 @@ describe("resizing with the pointer", () => {
     expect(width("right")).toBe(`${RIGHT_PANEL.initial + 100}px`);
   });
 
+  it("grows the side panel past 720 pixels, as far as the conversation's minimum allows", async () => {
+    await start();
+    shellWidth(2400);
+    byLabel("Show terminal panel").click();
+    pointer(separator("right"), "pointerdown", 2000);
+    pointer(document, "pointermove", 1000);
+    expect(width("right")).toBe(`${RIGHT_PANEL.initial + 1000}px`);
+    // Further than the room left: the conversation keeps its minimum and the sessions panel its
+    // width, then the sessions panel narrows to its own minimum.
+    pointer(document, "pointermove", -2000);
+    pointer(document, "pointerup", -2000);
+    expect(width("right")).toBe(
+      `${2400 - CENTER_MIN_WIDTH - LEFT_PANEL.min - 2 * SEPARATOR_WIDTH}px`,
+    );
+    expect(width("left")).toBe(`${LEFT_PANEL.min}px`);
+
+    // With the sessions panel collapsed to its rail, the side panel takes that room as well.
+    byLabel("Collapse sessions panel").click();
+    key(separator("right"), "End");
+    expect(width("right")).toBe(`${2400 - CENTER_MIN_WIDTH - RAIL_WIDTH - 2 * SEPARATOR_WIDTH}px`);
+  });
+
   it("collapses a panel dragged well below its minimum, and expands it when dragged back", async () => {
     await start();
     const start_x = LEFT_PANEL.initial;

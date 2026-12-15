@@ -137,7 +137,7 @@ credential code does; `busctl` would open a new connection for each call. It the
 tests, a call made after a daemon ends starts an unlocked replacement rather
 than the packaged daemon, whose login collection is locked; calls in flight
 still fail
-([ADR-0160](adr/0160-read-the-secret-service-before-opening-a-session.md)).
+([ADR-0161](adr/0161-read-the-secret-service-before-opening-a-session.md)).
 The start script keeps any activation file that was there before.
 `.github/scripts/stop-secret-service.sh` runs when that setup fails and as the
 last step of every Linux job. It puts the earlier file back, or removes the
@@ -166,7 +166,7 @@ with `SIGTRAP` 0.4 to 7 seconds into the core or platform unit tests. D-Bus
 then activated the packaged daemon, and 36 to 85 credential tests failed with
 `NoReply` or `Locked`. The cause was a race in gnome-keyring that a connection
 whose first call is `OpenSession` can lose; OMGCode now reads a property
-first (ADR-0160). In the second attempt of run 46051772270, before the
+first (ADR-0161). In the second attempt of run 46051772270, before the
 daemon's output was kept, the daemon left the bus partway through the core
 tests and 28 credential tests failed with `Locked`; that cause was not
 recorded. No test is retried or serialised.

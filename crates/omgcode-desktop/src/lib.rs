@@ -242,6 +242,7 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::files::workspace_file_view,
             commands::files::workspace_file_handlers,
             commands::files::workspace_file_open_with,
+            commands::files::workspace_file_diff,
             commands::chat::connection_status,
             commands::chat::connection_select,
             commands::chat::session_model_select,

@@ -356,17 +356,22 @@ button.files-row:hover {
   border-top: 1px solid var(--border);
 }
 
-/* The read-only file viewer (ADR-0155). The UA sheet hides a closed dialog; only an open one is
-   laid out as a grid. Both classes name the width, so it wins over the generic `.dialog` width
-   whatever the order of the rules. */
+/* The read-only file viewer (ADR-0155) and diff view (ADR-0160). The UA sheet hides a closed
+   dialog; only an open one is laid out as a grid. Both classes name the width, so it wins over
+   the generic `.dialog` width whatever the order of the rules. */
 .dialog.file-viewer {
   width: min(960px, 94vw);
   max-height: 88vh;
 }
 
+/* Side by side needs room for two columns of code. */
+.dialog.file-viewer.file-viewer-diff {
+  width: min(1600px, 96vw);
+}
+
 .file-viewer[open] {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -374,8 +379,21 @@ button.files-row:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   min-width: 0;
+}
+
+.file-viewer-heading {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.file-viewer-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .file-viewer-title {
@@ -386,28 +404,214 @@ button.files-row:hover {
   overflow-wrap: anywhere;
 }
 
-.file-viewer-status {
+.file-viewer-kind {
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.file-viewer-summary {
   margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.diff-count-added {
+  color: var(--diff-added);
+}
+
+.diff-count-removed {
+  color: var(--diff-removed);
+}
+
+.file-viewer-wrap[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+}
+
+.file-viewer-status,
+.file-viewer-note {
+  margin: 0;
+}
+
+.file-viewer-notes {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .file-viewer-error {
   color: var(--danger);
 }
 
+/* The scrolling code area. `--code-line` is one visual row; the wrap marks are measured
+   against it, so a code line has no vertical padding. */
 .file-viewer-text {
+  --code-line: 18px;
   min-height: 0;
   max-height: 72vh;
   margin: 0;
-  padding: 12px;
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: var(--inset-radius);
   background: var(--surface-2);
   font-family: var(--mono);
   font-size: 12px;
-  line-height: 1.45;
+  line-height: var(--code-line);
   tab-size: 4;
+}
+
+.code-plain {
+  margin: 0;
+  padding: 8px 12px;
+  font: inherit;
   white-space: pre;
+}
+
+.file-viewer-text.wrap .code-plain {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Without wrapping the table is as wide as its longest line and the area scrolls sideways; with
+   wrapping it fits the area and the text columns share what the number columns leave. */
+.code-table {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+}
+
+.file-viewer-text.wrap .code-table {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.code-table td {
+  padding: 0;
+  vertical-align: top;
+}
+
+.num-col {
+  width: calc(var(--digits, 4) * 1ch + 20px);
+}
+
+.sign-col {
+  width: calc(1ch + 12px);
+}
+
+.digits-1 {
+  --digits: 1;
+}
+
+.digits-2 {
+  --digits: 2;
+}
+
+.digits-3 {
+  --digits: 3;
+}
+
+.digits-4 {
+  --digits: 4;
+}
+
+.digits-5 {
+  --digits: 5;
+}
+
+.digits-6 {
+  --digits: 6;
+}
+
+.digits-7 {
+  --digits: 7;
+}
+
+.code-num {
+  padding: 0 8px 0 12px;
+  color: var(--muted);
+  text-align: right;
+  white-space: pre;
+  user-select: none;
+}
+
+.code-sign {
+  padding: 0 6px 0 4px;
+  text-align: center;
+  white-space: pre;
+  font-weight: 700;
+  user-select: none;
+}
+
+.code-line {
+  position: relative;
+  min-height: var(--code-line);
+  padding: 0 12px 0 4px;
+  white-space: pre;
+}
+
+.file-viewer-text.wrap .code-line {
+  padding-right: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The marks sit in the line's right padding, one per visual row the line continues past. */
+.wrap-mark {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  color: var(--muted);
+  white-space: pre;
+  pointer-events: none;
+  user-select: none;
+}
+
+.file-viewer-text:not(.wrap) .wrap-mark {
+  display: none;
+}
+
+/* Added and removed lines: a tinted background, a coloured sign, and a bar at the line's start,
+   so the change does not rest on hue alone. */
+.diff-added .code-sign,
+.code-sign.diff-added {
+  color: var(--diff-added);
+}
+
+.diff-removed .code-sign,
+.code-sign.diff-removed {
+  color: var(--diff-removed);
+}
+
+tr.diff-added,
+td.diff-added {
+  background: var(--diff-added-bg);
+}
+
+tr.diff-removed,
+td.diff-removed {
+  background: var(--diff-removed-bg);
+}
+
+tr.diff-added > .code-num:first-child,
+td.code-num.diff-added {
+  box-shadow: inset 3px 0 0 var(--diff-added);
+}
+
+tr.diff-removed > .code-num:first-child,
+td.code-num.diff-removed {
+  box-shadow: inset 3px 0 0 var(--diff-removed);
+}
+
+.diff-empty {
+  background: var(--surface);
+}
+
+/* The right half of side by side starts with a divider. */
+.diff-split td:nth-child(4) {
+  border-left: 1px solid var(--border);
 }
 
 /* The header, rows, and footer follow the settings navigation's spacing (ADR-0137). */

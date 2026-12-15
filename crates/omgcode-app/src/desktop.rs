@@ -209,8 +209,8 @@ pub use self::wire::{
 };
 pub use self::workspace_entries::WorkspaceEntriesRequest;
 pub use self::workspace_file::{
-    FileHandlerView, FileHandlers, FileView, FileViewState, WorkspaceFileRequest,
-    WorkspaceOpenWithRequest,
+    DiffRunKind, DiffRunView, FileDiffState, FileDiffView, FileHandlerView, FileHandlers, FileView,
+    FileViewState, WorkspaceFileRequest, WorkspaceOpenWithRequest,
 };
 use crate::credential_source::resolve_connection_and_kind;
 use crate::{

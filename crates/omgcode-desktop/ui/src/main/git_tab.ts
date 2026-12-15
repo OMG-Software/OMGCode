@@ -71,8 +71,9 @@ export function groupPaths(paths: readonly GitPathView[]): Group[] {
  * read-only. Rust reads the repository in process with no program run and resolves the
  * workspace from the session's record; this view sends only the session id. Every name is
  * shown as a text node. Tooltips hold fixed text only, never a path. A path Rust marks openable
- * has the Files tab's menu to view it or open it with another application (ADR-0155); it is
- * sent back split at `/`, and Rust checks it again.
+ * has the Files tab's menu to view it or open it with another application (ADR-0155), plus
+ * **Diff**, which compares it with its version in the last commit (ADR-0160); it is sent back
+ * split at `/`, and Rust checks it again.
  */
 export function createGitTab(viewer: FileViewer): PanelView {
   const branch = el("span", { class: "git-branch" });
@@ -124,6 +125,7 @@ export function createGitTab(viewer: FileViewer): PanelView {
         item,
         () => (id === null || id !== sessionId ? null : { sessionId: id, path }),
         viewer,
+        { diff: true },
       );
     }
     return item;

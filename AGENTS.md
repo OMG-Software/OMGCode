@@ -19,7 +19,9 @@ elements and text nodes; links and images stay inert text, and a code block's
 Its sessions panel and a right-hand panel resize and collapse to rails of
 icons, and the transcript follows its end after a send until the operator
 scrolls up
-([ADR-0072](docs/adr/0072-resize-and-collapse-the-main-window-panels-and-follow-the-transcript-end.md)).
+([ADR-0072](docs/adr/0072-resize-and-collapse-the-main-window-panels-and-follow-the-transcript-end.md));
+the right-hand panel has no width limit beyond the conversation's minimum
+(ADR-0160).
 Every other section divider in the three windows moves without collapsing,
 and one module writes the frontend's only style, a listed size property
 ([ADR-0101](docs/adr/0101-make-every-section-divider-movable.md)).
@@ -46,6 +48,13 @@ applications Rust finds (XDG desktop entries on Linux, the shell's recommended
 handlers on Windows) and starts one, unconfined, after a native confirmation
 that names it, with no shell. The Windows path has not run
 ([ADR-0155](docs/adr/0155-view-a-workspace-file-and-open-it-with-an-installed-application.md)).
+A Git row's menu adds **Diff**: Rust reads the file through the broker and
+its `HEAD` version in process with `gix`, running no program and reading only
+objects whose files lie in the workspace's `.git/objects`, and the viewer
+shows the lines stacked or side by side in a colour-blind-checked green and
+red with `+` and `−` signs. Both views can wrap lines, marking each wrapped
+row with `↩`. No diff was opened in the running desktop
+([ADR-0160](docs/adr/0160-diff-a-changed-file-against-head-wrap-viewer-lines-and-widen-the-side-panel.md)).
 The remaining tabs: the session's model command-tool calls, read-only
 ([ADR-0086](docs/adr/0086-show-the-sessions-subprocesses-in-the-main-window.md));
 the session's web fetches and every model action after its first fetched web
@@ -380,7 +389,7 @@ profile has not passed a confined acceptance run.
 Other credentials, apart from ChatGPT sign-in and sign-out, still change, and packages are fetched and programs run,
 apart from a Claude Code turn's `claude`, the sign-in a Claude Code Add
 starts, and a source control login, only through the trusted CLI, and the operator's own terminal and **Open with** in the desktop. The
-desktop shell has no diff view, Windows installer, or recovery interface. Its terminal has run only
+desktop shell has no Windows installer or recovery interface. Its terminal has run only
 through Rust tests against a real shell on Windows and Linux and in the browser mock, not in
 the running desktop application. CI publishes unsigned archives of the newest tested merge to
 `main` under the rolling `latest` tag ([ADR-0052](docs/adr/0052-publish-rolling-testing-builds-from-main.md)),

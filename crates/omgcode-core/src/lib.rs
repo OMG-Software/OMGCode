@@ -35,5 +35,6 @@ pub mod toolchain_discovery;
 pub mod turn;
 pub mod web_fetch;
 mod workspace;
+pub mod workspace_diff;
 pub mod workspace_entries;
 pub mod workspace_file;
