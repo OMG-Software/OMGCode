@@ -6,6 +6,22 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.101.5: a closed review session runs no text-only turn, and the
+  CLI's JSON output escapes C1 controls, DEL, and bidirectional or zero-width
+  characters. A turn of a review whose control record was closed, but whose
+  journal never recorded `review.closed` (host removed in the trusted CLI, a
+  `HostChanged` close, a skipped desktop write), ran as a text-only turn,
+  including pre-turn compaction and a provider request. It now fails with
+  `review_closed` before either, on the desktop and CLI paths, which share
+  `run_chat_turn_with_clients`. `print_json` and the CLI error path used plain
+  `serde_json`, which escapes only U+0000 to U+001F, so U+009B and similar
+  reached the terminal raw despite the documented guarantee; they now use a
+  formatter that escapes every control and core's hidden-format characters.
+  New tests: `a_review_closed_in_the_store_only_runs_no_turn_and_sends_no_request`
+  (failed before the fix: the turn went on to `skill_withdrawn`), the CLI
+  formatter unit test, and `skill_text_with_c1_del_bidi_and_zero_width_characters_is_escaped_in_stdout`
+  (failed before the fix with a raw U+009B on stdout).
+  The Windows path and a real provider were not run.
 - Version 0.101.2: context compaction works after a long turn, and its
   summary request asks for a summary
   ([ADR-0157](docs/adr/0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md)).

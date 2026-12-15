@@ -941,7 +941,10 @@ omgcode --data-dir C:\omgcode-data chat --journal <journal-path> --model google/
 ```
 
 Output is JSON so untrusted control characters are escaped rather than written
-as terminal instructions.
+as terminal instructions. The CLI's own JSON writer escapes every control
+character (C0, DEL, and C1 such as U+009B) and every invisible or
+bidirectional formatting character (such as U+200B and U+202E) as a `\uXXXX`
+escape, so the output stays valid JSON that parses back to the original text.
 
 `chat --stream` sends streamed model requests and writes the provisional reply
 text to standard error as it arrives, one line per model request that produced

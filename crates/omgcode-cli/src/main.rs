@@ -8,6 +8,7 @@ mod control_cli;
 mod credential_cli;
 mod file_cli;
 mod git_identity_cli;
+mod json_output;
 mod packages_cli;
 mod review_host_cli;
 mod run_cli;
@@ -396,7 +397,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             // A closed error stream cannot be repaired by recursively printing.
-            if serde_json::to_writer(io::stderr().lock(), &json!({"error": error})).is_err() {
+            if json_output::to_writer(io::stderr().lock(), &json!({"error": error})).is_err() {
                 return ExitCode::FAILURE;
             }
             ExitCode::FAILURE
@@ -915,7 +916,7 @@ fn resolve_journal(path: Option<PathBuf>, native: Option<String>) -> Result<Path
 /// Serialize untrusted strings as escaped JSON and propagate broken output errors.
 fn print_json(value: &impl Serialize) -> Result<(), CliError> {
     let mut output = io::stdout().lock();
-    serde_json::to_writer(&mut output, value)
+    json_output::to_writer(&mut output, value)
         .map_err(|_| CliError::new("output", "Could not write JSON output"))?;
     output
         .write_all(b"\n")

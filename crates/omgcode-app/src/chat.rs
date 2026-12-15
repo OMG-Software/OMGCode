@@ -459,6 +459,16 @@ pub fn run_chat_turn_with_clients(
         hook(cancel.clone());
     }
     let mode = select(data_root, journal)?;
+    // A closed review runs no turn, even when its journal never recorded the
+    // close, so no compaction or provider request follows.
+    if matches!(
+        mode,
+        ToolMode::Disabled {
+            reason: "review_closed"
+        }
+    ) {
+        return Err(AppError::review_closed());
+    }
     // A bound `gh` (ADR-0147) or a review's own fetch may load a GitHub
     // sign-in's token during a tool turn, so the sign-ins this workspace can
     // use are refreshed now, outside every settings lock (ADR-0148). A turn
