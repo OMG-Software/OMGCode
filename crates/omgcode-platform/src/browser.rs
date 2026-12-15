@@ -531,8 +531,11 @@ mod tests {
                 .spawn()
                 .expect("spawn a program that waits for its release")
         };
-        let release = child.stdin.take().expect("the child's stdin");
         let pid = child.id() as libc::pid_t;
+        let release = Release {
+            pipe: child.stdin.take(),
+            pid,
+        };
         reap(
             child,
             |_reaper| Err(std::io::Error::other("no thread")),
@@ -552,6 +555,34 @@ mod tests {
             held_reaped_within(pid, Duration::from_secs(5)),
             "the launcher was not reaped once it exited"
         );
+    }
+
+    /// The release of a held test child that waits on its stdin. Dropping it,
+    /// also when an assertion fails, closes the pipe so the child exits, then
+    /// sweeps [`HELD`] for at most five seconds until the child is reaped.
+    #[cfg(not(windows))]
+    struct Release {
+        pipe: Option<std::process::ChildStdin>,
+        pid: libc::pid_t,
+    }
+
+    #[cfg(not(windows))]
+    impl Drop for Release {
+        fn drop(&mut self) {
+            drop(self.pipe.take());
+            let end = std::time::Instant::now() + Duration::from_secs(5);
+            while std::time::Instant::now() < end {
+                reap_held();
+                let still_held = held()
+                    .children
+                    .iter()
+                    .any(|child| child.id() as libc::pid_t == self.pid);
+                if !still_held {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
     }
 
     /// Hold a running `sleep 30` as a launcher no thread could reap.
