@@ -153,7 +153,12 @@ Constraints found in the code:
        folder, creates the branch with a compare-and-swap that requires it
        to be absent, then adds the linked worktree with `gix` and checks out
        the base commit. Reflog entries use OMGCode's Git identity when one
-       is set, and no reflog is written otherwise.
+       is set, and no reflog is written otherwise. On Windows the worker
+       then rewrites the worktree's two link files (`.git` and
+       `gitdir`) from the extended-length form `gix` writes (`//?/C:/...`)
+       to the ordinary form Git writes, because Git for Windows refuses a
+       repository reached through an extended-length link as possibly not
+       local.
     4. The session journal is created in the child workspace.
     A failure after step 1 unregisters the child, revokes its grant, and
     removes the folder when it is empty; the code names the failed step. A

@@ -203,11 +203,17 @@ pub fn add_worktree(
         should_interrupt,
     );
     match added {
-        Ok(_) => Ok(WorktreeAdded {
-            branch: name.as_bstr().to_string(),
-            base: base.as_bstr().to_string(),
-            commit: commit.to_string(),
-        }),
+        Ok(worktree) => {
+            #[cfg(windows)]
+            ordinary_links(&request.destination, worktree.git_dir())?;
+            #[cfg(not(windows))]
+            drop(worktree);
+            Ok(WorktreeAdded {
+                branch: name.as_bstr().to_string(),
+                base: base.as_bstr().to_string(),
+                commit: commit.to_string(),
+            })
+        }
         Err(_) => {
             // `gix` rolled back what it created. Take the branch back too,
             // only if it is still where it was put.
@@ -225,6 +231,46 @@ pub fn add_worktree(
             Err(GitWriteError::Unreadable)
         }
     }
+}
+
+/// Rewrite the two links between a new worktree and its Git folder in the
+/// ordinary form Git writes, on Windows. `gix` names the parent's Git folder
+/// as it was opened, an extended-length path (`//?/C:/...`), and Git for
+/// Windows refuses a repository reached through such a link as possibly not
+/// local ("dubious ownership"), so the operator's own `git` in the worktree
+/// would fail.
+#[cfg(windows)]
+fn ordinary_links(destination: &Path, git_dir: &Path) -> Result<(), GitWriteError> {
+    for link in [destination.join(".git"), git_dir.join("gitdir")] {
+        let text = std::fs::read(&link).map_err(|_| GitWriteError::Unreadable)?;
+        if let Some(ordinary) = ordinary_link(&text) {
+            std::fs::write(&link, ordinary).map_err(|_| GitWriteError::Unreadable)?;
+        }
+    }
+    Ok(())
+}
+
+/// The link file `text` with an extended-length path in its ordinary form:
+/// `//?/C:/x` becomes `C:/x` and `//?/UNC/server/share/x` becomes
+/// `//server/share/x`, after an optional `gitdir: ` prefix. `None` when the
+/// path has no such prefix, or another kind (`//?/Volume{...}`), which is
+/// left alone.
+#[cfg(any(windows, test))]
+pub(super) fn ordinary_link(text: &[u8]) -> Option<Vec<u8>> {
+    const VERBATIM: &[u8] = b"//?/";
+    let (prefix, path) = match text.strip_prefix(b"gitdir: ") {
+        Some(path) => (&b"gitdir: "[..], path),
+        None => (&b""[..], text),
+    };
+    let rest = path.strip_prefix(VERBATIM)?;
+    let ordinary: Vec<u8> = if let Some(unc) = rest.strip_prefix(b"UNC/") {
+        [&b"//"[..], unc].concat()
+    } else if rest.len() >= 3 && rest[0].is_ascii_alphabetic() && &rest[1..3] == b":/" {
+        rest.to_vec()
+    } else {
+        return None;
+    };
+    Some([prefix, &ordinary[..]].concat())
 }
 
 /// Remove the linked worktree at `request.worktree`, refusing one with

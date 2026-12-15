@@ -333,3 +333,26 @@ fn a_folder_that_is_not_a_worktree_of_the_repository_is_refused() {
         Err(GitWriteError::WorktreeMissing)
     );
 }
+
+/// Git for Windows refuses a worktree whose links name an extended-length
+/// path, so the links are rewritten in the form Git itself writes.
+#[test]
+fn an_extended_length_link_is_written_in_its_ordinary_form() {
+    use super::worktree::ordinary_link;
+    assert_eq!(
+        ordinary_link(b"gitdir: //?/R:/tmp/work/.git/worktrees/topic\n").as_deref(),
+        Some(&b"gitdir: R:/tmp/work/.git/worktrees/topic\n"[..])
+    );
+    assert_eq!(
+        ordinary_link(b"//?/C:/w/topic/.git\n").as_deref(),
+        Some(&b"C:/w/topic/.git\n"[..])
+    );
+    assert_eq!(
+        ordinary_link(b"gitdir: //?/UNC/server/share/work/.git/worktrees/topic\n").as_deref(),
+        Some(&b"gitdir: //server/share/work/.git/worktrees/topic\n"[..])
+    );
+    // An ordinary link, and a volume path that has no ordinary form, stay.
+    assert_eq!(ordinary_link(b"gitdir: C:/w/.git/worktrees/topic\n"), None);
+    assert_eq!(ordinary_link(b"/home/w/.git/worktrees/topic\n"), None);
+    assert_eq!(ordinary_link(b"//?/Volume{1234}/w/.git\n"), None);
+}
