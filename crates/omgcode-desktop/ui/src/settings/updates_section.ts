@@ -83,9 +83,19 @@ export function createUpdatesPage(): UpdatesPage {
       return;
     }
     // Disabling the focused control during the request moves focus to the page body, so the
-    // control gets it back afterwards unless the operator has moved it elsewhere meanwhile.
+    // control gets it back afterwards unless the operator moved focus anywhere else meanwhile,
+    // even if it has since fallen back to the body.
     const active = document.activeElement;
     const focused = active === checkNow ? checkNow : active === input ? input : null;
+    let moved = false;
+    const noteMove = (event: FocusEvent): void => {
+      if (event.target !== focused) {
+        moved = true;
+      }
+    };
+    if (focused !== null) {
+      document.addEventListener("focusin", noteMove);
+    }
     busy = true;
     error = null;
     draw();
@@ -94,11 +104,13 @@ export function createUpdatesPage(): UpdatesPage {
     } catch (reason) {
       const failure = toIpcError(reason);
       error = `${failure.message} (${failure.code})`;
+    } finally {
+      document.removeEventListener("focusin", noteMove);
     }
     busy = false;
     draw();
     const now = document.activeElement;
-    if (focused !== null && (now === null || now === document.body || now === focused)) {
+    if (focused !== null && !moved && (now === null || now === document.body || now === focused)) {
       focused.focus();
     }
   }

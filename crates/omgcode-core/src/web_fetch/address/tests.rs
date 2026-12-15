@@ -285,6 +285,65 @@ fn a_bounded_lookup_gives_its_permit_back_when_the_system_call_returns() {
 }
 
 #[test]
+fn lookups_that_outlive_their_deadlines_keep_their_slots_until_they_return() {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let limit = Arc::new(LookupLimit::new(2));
+    let mut releases = Vec::new();
+    // Two requests in a row time out on a resolver that never answers. Each
+    // request's runtime is shut down without waiting, as the update check's is.
+    for _ in 0..2 {
+        let (release, wait) = mpsc::channel::<()>();
+        releases.push(release);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let lookup = bounded_lookup_with("stalled.invalid".to_owned(), &limit, move |_| {
+            let _ = wait.recv();
+            Ok(Vec::new())
+        });
+        let outcome = runtime
+            .block_on(async { tokio::time::timeout(Duration::from_millis(20), lookup).await });
+        assert!(outcome.is_err(), "the request gives up at its deadline");
+        runtime.shutdown_background();
+    }
+    // Both abandoned lookups still hold their slots, so a third request starts
+    // no lookup at all.
+    assert_eq!(limit.running(), 2);
+    let refused = block_on(bounded_lookup_with(
+        "stalled.invalid".to_owned(),
+        &limit,
+        |_| -> io::Result<Vec<SocketAddr>> { panic!("no lookup may start at the limit") },
+    ));
+    assert!(refused.is_err());
+    assert_eq!(limit.running(), 2);
+    // When one stalled lookup returns, its slot frees and a new lookup runs.
+    drop(releases.remove(0));
+    let started = Instant::now();
+    while limit.running() > 1 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the slot was not freed"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let found = block_on(bounded_lookup("127.0.0.1".to_owned(), &limit));
+    assert!(found.is_ok(), "the freed slot is reusable");
+    assert_eq!(limit.running(), 1);
+    drop(releases);
+    let started = Instant::now();
+    while limit.running() > 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the slot was not freed"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
 fn a_bounded_lookup_at_its_limit_fails_without_starting_a_lookup() {
     let limit = Arc::new(LookupLimit::new(1));
     let held = limit.try_start().expect("permit");

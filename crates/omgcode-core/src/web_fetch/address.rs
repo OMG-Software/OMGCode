@@ -347,14 +347,27 @@ pub(crate) async fn bounded_lookup(
     host: String,
     limit: &Arc<LookupLimit>,
 ) -> io::Result<Vec<SocketAddr>> {
+    bounded_lookup_with(host, limit, |host| {
+        // Port 0 lets `reqwest` apply the URL's port.
+        (host, 0_u16)
+            .to_socket_addrs()
+            .map(Iterator::collect::<Vec<_>>)
+    })
+    .await
+}
+
+/// [`bounded_lookup`] with the blocking lookup given, so a test can hold one
+/// open past its caller's deadline.
+async fn bounded_lookup_with(
+    host: String,
+    limit: &Arc<LookupLimit>,
+    lookup: impl FnOnce(&str) -> io::Result<Vec<SocketAddr>> + Send + 'static,
+) -> io::Result<Vec<SocketAddr>> {
     let permit = limit
         .try_start()
         .ok_or_else(|| io::Error::other("too many name lookups are still running"))?;
     tokio::task::spawn_blocking(move || {
-        // Port 0 lets `reqwest` apply the URL's port.
-        let found = (host.as_str(), 0_u16)
-            .to_socket_addrs()
-            .map(Iterator::collect::<Vec<_>>);
+        let found = lookup(host.as_str());
         drop(permit);
         found
     })

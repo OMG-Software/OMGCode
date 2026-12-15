@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { el } from "../src/dom";
 import { api, setInvoker } from "../src/ipc/client";
 import { settingsApi } from "../src/ipc/settings_client";
 import type { UpdateView } from "../src/ipc/types";
@@ -340,6 +341,105 @@ describe("the Updates settings page (ADR-0162)", () => {
     checkNow.blur();
     await settle();
     expect(document.activeElement).toBe(checkNow);
+  });
+
+  /** An Updates page whose Check now and switch requests wait until `answer` is called. */
+  async function pendingPage(): Promise<{
+    page: ReturnType<typeof createUpdatesPage>;
+    checkNow: HTMLButtonElement;
+    toggle: HTMLInputElement;
+    answer: () => void;
+    answered: () => boolean;
+  }> {
+    let pending: (() => void) | null = null;
+    let done = false;
+    const wait = (view: UpdateView): Promise<UpdateView> =>
+      new Promise<UpdateView>((resolve) => {
+        pending = () => {
+          done = true;
+          resolve(view);
+        };
+      });
+    installFakeIpc({
+      settings_updates: () => updateView({ enabled: true, state: "not_checked" }),
+      settings_check_for_updates: () => wait(available()),
+      settings_set_update_check: (args) =>
+        wait(updateView({ enabled: args.enabled === true, state: "not_checked" })),
+    });
+    const page = createUpdatesPage();
+    document.body.append(page.element);
+    page.refresh();
+    await settle();
+    const toggle = page.element.querySelector<HTMLInputElement>(
+      `input[aria-label="${UPDATE_SWITCH_LABEL}"]`,
+    );
+    if (toggle === null) {
+      throw new Error("no switch");
+    }
+    return {
+      page,
+      checkNow: buttonByText(page.element, CHECK_NOW_LABEL),
+      toggle,
+      answer: () => {
+        if (pending === null) {
+          throw new Error("no request is waiting");
+        }
+        pending();
+      },
+      answered: () => done,
+    };
+  }
+
+  it("gives the switch its focus back after the change", async () => {
+    const { toggle, answer, answered } = await pendingPage();
+    toggle.focus();
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event("change"));
+    // A browser moves focus off a control that becomes disabled.
+    toggle.blur();
+    // The request reaches Rust before it is answered.
+    await settle();
+    expect(answered()).toBe(false);
+    answer();
+    await settle();
+    expect(answered()).toBe(true);
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("leaves focus where the operator moved it during a check", async () => {
+    const { checkNow, answer, answered } = await pendingPage();
+    const elsewhere = el("button", { text: "Elsewhere" });
+    document.body.append(elsewhere);
+    checkNow.focus();
+    checkNow.click();
+    checkNow.blur();
+    elsewhere.focus();
+    // The request reaches Rust before it is answered.
+    await settle();
+    expect(answered()).toBe(false);
+    answer();
+    await settle();
+    expect(answered()).toBe(true);
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("does not take focus back after it moved away and fell back to the body", async () => {
+    const { checkNow, answer, answered } = await pendingPage();
+    const elsewhere = el("button", { text: "Elsewhere" });
+    document.body.append(elsewhere);
+    checkNow.focus();
+    checkNow.click();
+    checkNow.blur();
+    elsewhere.focus();
+    // A click on something that takes no focus leaves the body active.
+    elsewhere.blur();
+    // The request reaches Rust before it is answered.
+    await settle();
+    expect(answered()).toBe(false);
+    answer();
+    await settle();
+    expect(answered()).toBe(true);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("shows a refused change", async () => {
