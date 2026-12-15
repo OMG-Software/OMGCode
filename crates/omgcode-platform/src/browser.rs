@@ -45,6 +45,7 @@ pub enum BrowserError {
     LaunchFailed,
     /// An earlier Windows hand-off is still inside the shell call, so a URL
     /// handler appears to be hung. Only one hand-off thread runs at a time.
+    /// Elsewhere, four launchers that no thread could reap are still running.
     Busy,
 }
 
@@ -242,6 +243,7 @@ fn launcher_command(program: &str, address: &str) -> std::process::Command {
 
 #[cfg(not(windows))]
 fn launch(address: &str, _stop: &dyn Fn() -> bool) -> Result<Handoff, BrowserError> {
+    admit_launch()?;
     let child = launcher_command("/usr/bin/xdg-open", address)
         .spawn()
         .map_err(|_| BrowserError::LaunchFailed)?;
@@ -264,18 +266,37 @@ fn launch(address: &str, _stop: &dyn Fn() -> bool) -> Result<Handoff, BrowserErr
 const LAUNCHER_GRACE: Duration = Duration::from_secs(2);
 
 /// Launchers that no reaper thread holds: those that had not exited within
-/// the grace period of a launch that could start no thread.
+/// the grace period of a launch that could start no thread. At most
+/// [`MAX_HELD`].
 #[cfg(not(windows))]
 static HELD: std::sync::Mutex<Vec<std::process::Child>> = std::sync::Mutex::new(Vec::new());
+
+/// How many unreaped launchers may be held before a launch is refused.
+#[cfg(not(windows))]
+const MAX_HELD: usize = 4;
+
+#[cfg(not(windows))]
+fn held() -> std::sync::MutexGuard<'static, Vec<std::process::Child>> {
+    HELD.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// Reap every held launcher that has exited, without waiting. One still
 /// running, or whose state cannot be read now, stays held for the next sweep.
 #[cfg(not(windows))]
 fn reap_held() {
-    let mut held = HELD
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    held.retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
+    held().retain_mut(|child| !matches!(child.try_wait(), Ok(Some(_))));
+}
+
+/// Refuse a launch with `Busy` while [`MAX_HELD`] launchers are still held,
+/// so repeated launches under thread exhaustion cannot accumulate them.
+#[cfg(not(windows))]
+fn admit_launch() -> Result<(), BrowserError> {
+    reap_held();
+    if held().len() >= MAX_HELD {
+        return Err(BrowserError::Busy);
+    }
+    Ok(())
 }
 
 /// Reap the launcher so it does not linger as a zombie. Its exit status is
@@ -286,8 +307,13 @@ fn reap_held() {
 /// at most `grace`, so the launch never waits without bound. A launcher that
 /// has not exited by then, or whose state cannot be read, is left running
 /// rather than killed (where `xdg-open` executes the browser in its own
-/// process, killing it would close the browser) and is kept in [`HELD`]:
-/// each later launch and each reaper thread reaps those that have exited.
+/// process, killing it would close the browser) and is kept in [`HELD`].
+/// Each later launch reaps the held launchers that have exited, and the next
+/// reaper thread that starts takes the rest and waits for them too. When no
+/// thread can start and no launch follows, nothing in OMGCode can wait for a
+/// held launcher, so one that exits stays a zombie until OMGCode exits: an
+/// accepted cost, bounded by [`MAX_HELD`], of neither blocking the launch nor
+/// killing what may be the browser.
 #[cfg(not(windows))]
 fn reap(
     child: std::process::Child,
@@ -297,13 +323,18 @@ fn reap(
     use std::sync::{Arc, Mutex, PoisonError};
     reap_held();
     let slot = Arc::new(Mutex::new(Some(child)));
-    let held = Arc::clone(&slot);
+    let own = Arc::clone(&slot);
     let reaper: Box<dyn FnOnce() + Send> = Box::new(move || {
-        let taken = held.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let taken = own.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(mut child) = taken {
             let _status = child.wait();
         }
-        reap_held();
+        // Adopt the launchers no earlier thread could wait for. They are
+        // taken out first, so the lock is not held while waiting.
+        let adopted = std::mem::take(&mut *held());
+        for mut child in adopted {
+            let _status = child.wait();
+        }
     });
     if start(reaper).is_err() {
         let taken = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -318,9 +349,7 @@ fn reap(
                     Ok(None) | Err(_) => break,
                 }
             }
-            HELD.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(child);
+            held().push(child);
         }
     }
 }
@@ -328,6 +357,17 @@ fn reap(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Serializes the tests that use the process-wide [`HELD`] list.
+    #[cfg(not(windows))]
+    static HELD_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(not(windows))]
+    fn held_tests() -> std::sync::MutexGuard<'static, ()> {
+        HELD_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 
     #[cfg(not(windows))]
     #[test]
@@ -352,6 +392,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code)]
     fn the_launcher_is_reaped_when_no_reaper_thread_can_start() {
+        let _serial = held_tests();
         let child = launcher_command("/bin/true", "unused")
             .spawn()
             .expect("spawn a harmless program");
@@ -372,6 +413,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code)]
     fn a_launcher_that_keeps_running_does_not_hold_the_launch() {
+        let _serial = held_tests();
         let mut command = launcher_command("/bin/sleep", "30");
         let child = command.spawn().expect("spawn a long-running program");
         let pid = child.id() as libc::pid_t;
@@ -402,11 +444,7 @@ mod tests {
         let end = std::time::Instant::now() + limit;
         while std::time::Instant::now() < end {
             reap_held();
-            let still_held = HELD
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .iter()
-                .any(|child| child.id() as libc::pid_t == pid);
+            let still_held = held().iter().any(|child| child.id() as libc::pid_t == pid);
             // SAFETY: signal 0 only checks whether the process exists; a
             // zombie still does.
             if !still_held && unsafe { libc::kill(pid, 0) } != 0 {
@@ -423,6 +461,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code)]
     fn a_launcher_left_running_is_reaped_by_a_later_sweep() {
+        let _serial = held_tests();
         let child = launcher_command("/bin/sleep", "0.3")
             .spawn()
             .expect("spawn a short-running program");
@@ -433,15 +472,94 @@ mod tests {
             Duration::from_millis(20),
         );
         assert!(
-            HELD.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .iter()
-                .any(|child| child.id() as libc::pid_t == pid),
+            held().iter().any(|child| child.id() as libc::pid_t == pid),
             "the running launcher was not held"
         );
         assert!(
             held_reaped_within(pid, Duration::from_secs(5)),
             "the launcher was not reaped once it exited"
+        );
+    }
+
+    /// Hold a running `sleep 30` as a launcher no thread could reap.
+    #[cfg(not(windows))]
+    fn hold_a_running_launcher() -> libc::pid_t {
+        let child = launcher_command("/bin/sleep", "30")
+            .spawn()
+            .expect("spawn a long-running program");
+        let pid = child.id() as libc::pid_t;
+        reap(
+            child,
+            |_reaper| Err(std::io::Error::other("no thread")),
+            Duration::ZERO,
+        );
+        pid
+    }
+
+    /// Whether `pid` no longer exists, not even as a zombie, within `limit`,
+    /// without sweeping [`HELD`] itself.
+    #[cfg(not(windows))]
+    #[allow(unsafe_code)]
+    fn gone_within(pid: libc::pid_t, limit: Duration) -> bool {
+        let end = std::time::Instant::now() + limit;
+        while std::time::Instant::now() < end {
+            // SAFETY: signal 0 only checks whether the process exists.
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    /// Once `MAX_HELD` launchers are held, a launch is refused before it
+    /// starts anything, and is admitted again when they have been reaped.
+    #[cfg(not(windows))]
+    #[test]
+    #[allow(unsafe_code)]
+    fn a_full_held_list_refuses_the_launch() {
+        let _serial = held_tests();
+        let pids: Vec<_> = (0..MAX_HELD).map(|_| hold_a_running_launcher()).collect();
+
+        assert!(matches!(admit_launch(), Err(BrowserError::Busy)));
+
+        for pid in &pids {
+            // SAFETY: this ends the test's own children, which `reap` held.
+            let _killed = unsafe { libc::kill(*pid, libc::SIGKILL) };
+        }
+        for pid in pids {
+            assert!(held_reaped_within(pid, Duration::from_secs(5)));
+        }
+        assert!(admit_launch().is_ok());
+    }
+
+    /// A reaper thread that starts later takes the held launchers and waits
+    /// for them, so one that exits is reaped with no further launch.
+    #[cfg(not(windows))]
+    #[test]
+    #[allow(unsafe_code)]
+    fn a_later_reaper_thread_adopts_the_held_launchers() {
+        let _serial = held_tests();
+        let pid = hold_a_running_launcher();
+        let launcher = launcher_command("/bin/true", "unused")
+            .spawn()
+            .expect("spawn a harmless program");
+        reap(
+            launcher,
+            |reaper| std::thread::Builder::new().spawn(reaper).map(|_| ()),
+            LAUNCHER_GRACE,
+        );
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !held().is_empty() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(held().is_empty(), "the reaper thread did not adopt it");
+
+        // SAFETY: this ends the test's own child, which the thread now waits for.
+        let _killed = unsafe { libc::kill(pid, libc::SIGKILL) };
+        assert!(
+            gone_within(pid, Duration::from_secs(5)),
+            "the adopted launcher was not reaped"
         );
     }
 

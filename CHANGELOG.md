@@ -24,12 +24,17 @@ Changes are recorded here before a release version is assigned.
     start instead of panicking; when no thread can start, the launch waits up
     to two seconds for the launcher, so one that exits is not left as a
     zombie, and leaves one still running alone rather than killing it (it may
-    be the browser), holding it so that a later launch or reaper thread reaps
-    it once it has exited. New tests check that a harmless program spawned through
+    be the browser), holding it so that a later launch reaps it once it has
+    exited and the next reaper thread that starts waits for it. At most four
+    are held; past that a launch is refused with `Busy` before it starts
+    anything. When no thread can start and no launch follows, an exited held
+    launcher stays a zombie until OMGCode exits, an accepted cost. New tests check that a harmless program spawned through
     the same command builder leads its own group, that a launcher is reaped
     when the reaper thread cannot start (which failed without that wait), and
     that one that keeps running neither holds the launch nor is killed, and
-    that a held launcher is reaped by a later sweep once it exits. The
+    that a held launcher is reaped by a later sweep once it exits, that a full
+    held list refuses the launch, and that a later reaper thread adopts the
+    held launchers. The
     real
     `xdg-open` and a real Ctrl-C were not exercised.
 
