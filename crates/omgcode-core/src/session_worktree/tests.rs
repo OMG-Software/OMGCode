@@ -13,7 +13,8 @@ fn a_slug_keeps_ascii_letters_and_digits() {
 #[test]
 fn a_new_folder_and_branch_share_a_suffix_and_a_clash_is_retried() {
     let temp = tempfile::tempdir().expect("temp");
-    let (path, branch) = create_folder(temp.path(), "repo", "topic", suffix).expect("folder");
+    let (path, branch) =
+        create_folder(temp.path(), "repo", "topic", |_| false, suffix).expect("folder");
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -32,9 +33,13 @@ fn a_new_folder_and_branch_share_a_suffix_and_a_clash_is_retried() {
     std::fs::create_dir(&taken).expect("taken");
     std::fs::write(taken.join("marker"), b"keep").expect("marker");
     let mut offered = ["aaaaaa", "bbbbbb"].into_iter().map(str::to_owned);
-    let (path, branch) = create_folder(clash.path(), "repo", "topic", || {
-        offered.next().expect("a suffix")
-    })
+    let (path, branch) = create_folder(
+        clash.path(),
+        "repo",
+        "topic",
+        |_| false,
+        || offered.next().expect("a suffix"),
+    )
     .expect("retried");
     assert_eq!(path, clash.path().join("repo-topic-bbbbbb"));
     assert_eq!(branch, "omgcode/topic-bbbbbb");
@@ -44,8 +49,53 @@ fn a_new_folder_and_branch_share_a_suffix_and_a_clash_is_retried() {
     );
     assert_eq!(std::fs::read_dir(&taken).expect("taken").count(), 1);
 
+    // A suffix whose branch exists is skipped too, and creates no folder.
+    let mut offered = ["cccccc", "dddddd"].into_iter().map(str::to_owned);
+    let (path, branch) = create_folder(
+        clash.path(),
+        "repo",
+        "topic",
+        |branch| branch == "omgcode/topic-cccccc",
+        || offered.next().expect("a suffix"),
+    )
+    .expect("retried");
+    assert_eq!(branch, "omgcode/topic-dddddd");
+    assert_eq!(path, clash.path().join("repo-topic-dddddd"));
+    assert!(!clash.path().join("repo-topic-cccccc").exists());
+
     // Every suffix taken is refused.
-    assert!(create_folder(clash.path(), "repo", "topic", || "aaaaaa".to_owned()).is_err());
+    assert!(
+        create_folder(
+            clash.path(),
+            "repo",
+            "topic",
+            |_| false,
+            || "aaaaaa".to_owned()
+        )
+        .is_err()
+    );
+}
+
+/// A branch is found as a loose reference or a `packed-refs` line, and a
+/// name that is only a prefix of another is not.
+#[test]
+fn a_branch_is_found_loose_or_packed() {
+    let temp = tempfile::tempdir().expect("temp");
+    let git = temp.path().join(".git");
+    std::fs::create_dir_all(git.join("refs/heads/omgcode")).expect("refs");
+    let common = DirectoryRecord::capture(&git).expect("record");
+    assert!(!branch_exists(&common, "omgcode/topic-aaaaaa"));
+    std::fs::write(git.join("refs/heads/omgcode/topic-aaaaaa"), b"0\n").expect("loose");
+    assert!(branch_exists(&common, "omgcode/topic-aaaaaa"));
+    std::fs::write(
+        git.join("packed-refs"),
+        b"# pack-refs with: peeled fully-peeled sorted\r\n\
+          1111111111111111111111111111111111111111 refs/heads/omgcode/topic-bbbbbb\r\n",
+    )
+    .expect("packed");
+    assert!(branch_exists(&common, "omgcode/topic-bbbbbb"));
+    assert!(!branch_exists(&common, "omgcode/topic-bbb"));
+    assert!(!branch_exists(&common, "topic-bbbbbb"));
 }
 
 #[test]
@@ -140,7 +190,7 @@ fn a_failed_creation_keeps_its_registration_while_anything_is_left() {
 
     // A file the worker left keeps the registration and the folder.
     std::fs::write(folder.join("left.txt"), b"x").expect("file");
-    match undone(&data, child, &folder, failure()) {
+    match undone(&data, Path::new("/nonexistent/omgcode"), child, failure()) {
         SessionWorktreeError::CleanupIncomplete { workspace, .. } => assert_eq!(workspace, child),
         other => panic!("expected an incomplete cleanup: {other:?}"),
     }
@@ -159,7 +209,7 @@ fn a_failed_creation_keeps_its_registration_while_anything_is_left() {
     )
     .expect("link");
     assert!(matches!(
-        undone(&data, child, &folder, failure()),
+        undone(&data, Path::new("/nonexistent/omgcode"), child, failure()),
         SessionWorktreeError::CleanupIncomplete { .. }
     ));
     assert!(registered(child));
@@ -168,7 +218,7 @@ fn a_failed_creation_keeps_its_registration_while_anything_is_left() {
     // Nothing left: the failure is reported as it was, the folder is removed,
     // and the workspace unregistered.
     assert!(matches!(
-        undone(&data, child, &folder, failure()),
+        undone(&data, Path::new("/nonexistent/omgcode"), child, failure()),
         SessionWorktreeError::Incomplete("the add failed")
     ));
     assert!(!folder.exists());
@@ -188,8 +238,12 @@ fn removal_needs_every_session_of_the_worktree_archived() {
     let other: WorkspaceId = uuid::Uuid::new_v4().to_string().parse().expect("id");
     check_sessions_settled(&data, worktree).expect("no sessions");
 
-    let _elsewhere = SessionJournal::create_with_workspace_id(&data, &folder, "Elsewhere", other)
-        .expect("other");
+    // Closed at once: on Windows a journal held open by its writer reads as
+    // busy, and a busy journal of unknown workspace keeps every worktree.
+    drop(
+        SessionJournal::create_with_workspace_id(&data, &folder, "Elsewhere", other)
+            .expect("other"),
+    );
     let mut journal =
         SessionJournal::create_with_workspace_id(&data, &folder, "Mine", worktree).expect("mine");
     let id = journal.snapshot().session_id;

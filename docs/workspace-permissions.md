@@ -1169,14 +1169,15 @@ A session can run in its own Git worktree
   `master`, and checks it out with `gix`. No program, hook, or filter runs,
   and the branch has no upstream. A checkout that could not write every file,
   such as two names that differ only by case on a case-insensitive volume,
-  is taken back with its branch (`git_worktree_checkout_incomplete`). A
-  failure is taken back only when the folder is empty or gone and Git does
-  not list it. Otherwise, or when a cleanup step fails, the worktree
-  workspace stays registered and the failure is
-  `worktree_cleanup_incomplete`, which names it: a `.git/worktrees/<id>`
-  entry or files may remain, and `workspace remove-worktree <id>` removes
-  them. A branch the worker created before it failed may remain without a
-  worktree; delete it with your own Git if you do not want it.
+  is taken back with its branch (`git_worktree_checkout_incomplete`). Any
+  other failure is taken back as a removal would: a clean checkout, Git's
+  entry, and a new branch with no commit of its own go, then the folder and
+  the registration. When that cleanup succeeds the creation reports only
+  its own failure. Only when a cleanup step fails does the worktree
+  workspace stay registered, with the failure
+  `worktree_cleanup_incomplete`, which names it: files, a
+  `.git/worktrees/<id>` entry, or the branch may remain, and
+  `workspace remove-worktree <id>` finishes the work.
 - **Fetching first.** **Fetch origin first** (off by default) first runs one
   confined `git fetch origin` in the parent workspace through the trusted
   runner, with the network and the parent's selected source control

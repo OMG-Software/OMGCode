@@ -405,10 +405,11 @@ Changes are recorded here before a release version is assigned.
     at Allow or Ask and an assigned profile with `git` on its `PATH`, and
     Git's message is shown escaped. A checkout that could not write every
     file is taken back with its branch
-    (`git_worktree_checkout_incomplete`). A failure is taken back only when
-    the worker left no file and no Git entry; otherwise the worktree
-    workspace stays registered and is reported as
-    `worktree_cleanup_incomplete` with its identifier. A session journal
+    (`git_worktree_checkout_incomplete`). Any other failure is taken back
+    as a removal would, including a new branch with no commit of its own;
+    only when that cleanup fails does the worktree workspace stay registered,
+    reported as `worktree_cleanup_incomplete` with its identifier. A new
+    worktree name skips a suffix whose branch exists. A session journal
     left by a failed creation, or one that could not be read, keeps its
     worktree.
   - **Worktree workspaces follow their parent.** Preferences, tool limits,

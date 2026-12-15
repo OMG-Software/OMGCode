@@ -316,6 +316,68 @@ fn a_dirty_worktree_is_kept_and_an_unmerged_branch_survives_removal() {
     assert!(work.join(".git/refs/heads/omgcode/topic").is_file());
 }
 
+/// A creation that stopped after its branch and before Git listed the
+/// worktree leaves an empty folder and the branch. Removing it takes the
+/// branch back, with or without an identity, while it has no commit of its
+/// own; without a branch asked for, it is refused as before.
+#[test]
+fn a_branch_left_by_a_stopped_creation_is_taken_back_when_unused() {
+    let (_temp, work, destination) = scene();
+    super::test_support::run(
+        &work,
+        &super::test_support::create_request("omgcode/topic", None),
+    )
+    .expect("branch");
+    assert!(work.join(".git/refs/heads/omgcode/topic").is_file());
+    let request = |branch: Option<&str>| WorktreeRemoveRequest {
+        worktree: destination.clone(),
+        delete_branch: branch.map(str::to_owned),
+    };
+    assert_eq!(
+        remove_worktree(&work, &request(None), None),
+        Err(GitWriteError::WorktreeMissing)
+    );
+    let removed = remove_worktree(&work, &request(Some("omgcode/topic")), None).expect("removed");
+    assert!(removed.files_removed);
+    assert_eq!(removed.branch, BranchOutcome::Deleted);
+    assert!(!work.join(".git/refs/heads/omgcode/topic").exists());
+    assert!(destination.is_dir(), "the folder is left for core");
+
+    // A branch with a commit of its own is kept.
+    if git_available() {
+        let tree = git(&work, &["rev-parse", "HEAD^{tree}"]);
+        let own = git(
+            &work,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit-tree",
+                tree.trim(),
+                "-p",
+                "HEAD",
+                "-m",
+                "own work",
+            ],
+        );
+        git(&work, &["update-ref", "refs/heads/omgcode/own", own.trim()]);
+        let removed = remove_worktree(&work, &request(Some("omgcode/own")), None).expect("removed");
+        assert_eq!(removed.branch, BranchOutcome::KeptNotMerged);
+        assert_eq!(
+            git(&work, &["rev-parse", "refs/heads/omgcode/own"]).trim(),
+            own.trim()
+        );
+    }
+
+    // A folder with files that Git does not list is not touched.
+    write(&destination, "left.txt", b"x");
+    assert_eq!(
+        remove_worktree(&work, &request(Some("omgcode/topic")), None),
+        Err(GitWriteError::WorktreeMissing)
+    );
+}
+
 #[test]
 fn a_folder_that_is_not_a_worktree_of_the_repository_is_refused() {
     let (temp, work, _destination) = scene();

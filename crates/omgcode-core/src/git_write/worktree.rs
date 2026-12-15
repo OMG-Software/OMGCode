@@ -183,28 +183,9 @@ pub fn add_worktree(
     let _pin = pin_folder(&request.destination)?;
     let opened = open_parent(repository, identity)?;
     let repo = opened.repository();
-    let (base, commit) = resolve_base(repo)?;
-    // Refused before anything changes, so the reply can always carry it.
-    if base.as_bstr().len() > MAX_BASE_BYTES {
-        return Err(GitWriteError::WorktreeBaseMissing);
-    }
     let name = full_name(&request.branch)?;
     refuse_taken(repo, &name, opened.settings.ignorecase())?;
-    let message = format!("branch: Created from {}", base.as_bstr());
-    let edit = RefEdit {
-        change: Change::Update {
-            log: LogChange {
-                mode: RefLog::AndReference,
-                force_create_reflog: false,
-                message: message.into(),
-            },
-            expected: PreviousValue::MustNotExist,
-            new: Target::Object(commit),
-        },
-        name: name.clone(),
-        deref: false,
-    };
-    edit_reference(repo, edit, identity)?;
+    let (base, commit) = create_branch_at_base(repo, &name, identity)?;
     let added = repo.add_worktree(
         &request.destination,
         gix::worktree::add::Head::Attached(name.clone()),
@@ -254,6 +235,48 @@ pub fn add_worktree(
             Err(GitWriteError::Unreadable)
         }
     }
+}
+
+/// Attempts at creating the branch while the base stays where it was read.
+const BASE_ATTEMPTS: usize = 3;
+
+/// Create the branch `name` at the base's commit, and return the base and
+/// the commit. The base is read again after the branch is created: when it
+/// still names the same commit, the branch was created at the base's tip as
+/// it stood at that moment. When it moved in between, the branch is taken
+/// back and the creation retried, and after [`BASE_ATTEMPTS`] the add is
+/// refused as [`GitWriteError::Changed`].
+fn create_branch_at_base(
+    repo: &gix::Repository,
+    name: &FullName,
+    identity: Option<&GitIdentity>,
+) -> Result<(FullName, ObjectId), GitWriteError> {
+    for _ in 0..BASE_ATTEMPTS {
+        let (base, commit) = resolve_base(repo)?;
+        // Refused before anything changes, so the reply can always carry it.
+        if base.as_bstr().len() > MAX_BASE_BYTES {
+            return Err(GitWriteError::WorktreeBaseMissing);
+        }
+        let edit = RefEdit {
+            change: Change::Update {
+                log: LogChange {
+                    mode: RefLog::AndReference,
+                    force_create_reflog: false,
+                    message: format!("branch: Created from {}", base.as_bstr()).into(),
+                },
+                expected: PreviousValue::MustNotExist,
+                new: Target::Object(commit),
+            },
+            name: name.clone(),
+            deref: false,
+        };
+        edit_reference(repo, edit, identity)?;
+        if resolve_base(repo).is_ok_and(|now| now == (base.clone(), commit)) {
+            return Ok((base, commit));
+        }
+        take_back_branch(repo, name.clone(), commit, identity);
+    }
+    Err(GitWriteError::Changed)
 }
 
 /// The destination as `gix` and the worktree list name it.
@@ -360,7 +383,19 @@ pub fn remove_worktree(
     let opened = open_parent(repository, identity)?;
     let repo = opened.repository();
     let wanted = crate::git_read::layout::resolved(&request.worktree)?;
-    let proxy = find_worktree(repo, &wanted)?.ok_or(GitWriteError::WorktreeMissing)?;
+    let Some(proxy) = find_worktree(repo, &wanted)? else {
+        // Git no longer lists the worktree, or never did: a creation that
+        // stopped after its branch, or a removal that stopped after Git's
+        // entry. An empty folder holds nothing to lose; its branch is taken
+        // back when it has no commit of its own.
+        return match &request.delete_branch {
+            Some(branch) if is_empty_folder(&wanted) => Ok(WorktreeRemoved {
+                files_removed: true,
+                branch: take_back_unused_branch(&opened, branch, identity),
+            }),
+            _ => Err(GitWriteError::WorktreeMissing),
+        };
+    };
     if proxy.is_locked() {
         return Err(GitWriteError::WorktreeLocked);
     }
@@ -495,6 +530,60 @@ fn delete_merged_branch(
         Ok(Applied::Branch { .. }) => BranchOutcome::Deleted,
         Err(GitWriteError::BranchNotMerged) => BranchOutcome::KeptNotMerged,
         _ => BranchOutcome::KeptUnavailable,
+    }
+}
+
+/// Delete `branch` when it has no commit of its own, which nothing else
+/// holds: its tip is reachable from `HEAD` or from the base a new worktree
+/// starts at, and no worktree has it checked out. Unlike
+/// [`delete_merged_branch`] it needs no identity, as the take-back of a
+/// failed add does not; the reflog is written only with one.
+fn take_back_unused_branch(
+    opened: &Opened,
+    branch: &str,
+    identity: Option<&GitIdentity>,
+) -> BranchOutcome {
+    let repo = opened.repository();
+    let Ok(name) = full_name(branch) else {
+        return BranchOutcome::KeptUnavailable;
+    };
+    let tip = match super::branch::reference_id(repo, &name) {
+        Ok(Some(tip)) => tip,
+        // Already gone: nothing is left to take back.
+        Ok(None) => return BranchOutcome::Deleted,
+        Err(_) => return BranchOutcome::KeptUnavailable,
+    };
+    let fold = opened.settings.ignorecase();
+    if !matches!(
+        super::branch::checked_out_elsewhere(&opened.contained.common_dir, &name, fold),
+        Ok(false)
+    ) {
+        return BranchOutcome::KeptUnavailable;
+    }
+    let head = repo.head_id().ok().map(gix::Id::detach);
+    let base = resolve_base(repo).ok().map(|(_, commit)| commit);
+    let reachable = |from: ObjectId| {
+        from == tip
+            || repo
+                .merge_base(tip, from)
+                .ok()
+                .flatten()
+                .is_some_and(|merge| merge.detach() == tip)
+    };
+    if !head.into_iter().chain(base).any(reachable) {
+        return BranchOutcome::KeptNotMerged;
+    }
+    let undo = RefEdit {
+        change: Change::Delete {
+            expected: PreviousValue::MustExistAndMatch(Target::Object(tip)),
+            log: RefLog::AndReference,
+        },
+        name,
+        deref: false,
+    };
+    match edit_reference(repo, undo, identity) {
+        Ok(()) => BranchOutcome::Deleted,
+        Err(_) => BranchOutcome::KeptUnavailable,
     }
 }
 

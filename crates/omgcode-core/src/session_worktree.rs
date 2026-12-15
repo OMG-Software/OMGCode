@@ -218,7 +218,12 @@ pub fn create_session_worktree(
                 workspace: staged.child,
             })
         }
-        Err(error) => Err(undone(data_root, staged.child, &staged.path, error.into())),
+        Err(error) => Err(undone(
+            data_root,
+            request.program,
+            staged.child,
+            error.into(),
+        )),
     }
 }
 
@@ -256,7 +261,9 @@ fn stage_worktree(
     let root_path = root.live_path()?;
     let title_slug = slug(request.title, "session");
     let parent_slug = slug(&parent_name, "workspace");
-    let (path, branch) = create_folder(&root_path, &parent_slug, &title_slug, suffix)?;
+    // A branch left by an earlier attempt is not reused either.
+    let taken = |branch: &str| branch_exists(&common, branch);
+    let (path, branch) = create_folder(&root_path, &parent_slug, &title_slug, taken, suffix)?;
     let registration = match control.register_worktree(
         request.parent,
         &root,
@@ -280,7 +287,7 @@ fn stage_worktree(
         control.revision(),
     ) {
         drop(control);
-        return Err(undone(data_root, child, &path, error.into()));
+        return Err(undone(data_root, request.program, child, error.into()));
     }
     // The checkout goes into the folder the registration recorded, by its
     // identity; a folder put in its place since is refused.
@@ -288,8 +295,8 @@ fn stage_worktree(
         drop(control);
         return Err(undone(
             data_root,
+            request.program,
             child,
-            &path,
             ControlError::Invalid("a recorded worktree is missing").into(),
         ));
     };
@@ -311,14 +318,20 @@ fn create_folder(
     root: &Path,
     parent_slug: &str,
     title_slug: &str,
+    branch_taken: impl Fn(&str) -> bool,
     mut suffix: impl FnMut() -> String,
 ) -> Result<(PathBuf, String), SessionWorktreeError> {
     let mut last = None;
     for _ in 0..NAME_ATTEMPTS {
         let suffix = suffix();
+        let branch = format!("{BRANCH_PREFIX}{title_slug}-{suffix}");
+        if branch_taken(&branch) {
+            last = Some(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+            continue;
+        }
         let path = root.join(format!("{parent_slug}-{title_slug}-{suffix}"));
         match fs::create_dir(&path) {
-            Ok(()) => return Ok((path, format!("{BRANCH_PREFIX}{title_slug}-{suffix}"))),
+            Ok(()) => return Ok((path, branch)),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => last = Some(error),
             Err(error) => return Err(error.into()),
         }
@@ -334,11 +347,11 @@ fn create_folder(
 /// stays registered.
 fn undone(
     data_root: &Path,
+    program: &Path,
     child: WorkspaceId,
-    path: &Path,
     failure: SessionWorktreeError,
 ) -> SessionWorktreeError {
-    if undo(data_root, child, path) {
+    if undo(data_root, program, child) {
         failure
     } else {
         SessionWorktreeError::CleanupIncomplete {
@@ -348,23 +361,14 @@ fn undone(
     }
 }
 
-/// Take back a failed creation of the worktree workspace `child` at `path`,
-/// as a removal would: only when its folder is empty or gone and Git does
-/// not list it, so files or a Git entry the worker could not take back keep
-/// the registration for `omgcode workspace remove-worktree`. Whether the
+/// Take back a failed creation of the worktree workspace `child` as a
+/// removal would ([`remove_session_worktree`], with its branch): a clean
+/// checkout, Git's entry, and a branch with no commit of its own go, and
+/// anything it cannot take back keeps the registration for
+/// `omgcode workspace remove-worktree`. Nothing interrupts it. Whether the
 /// workspace was unregistered.
-fn undo(data_root: &Path, child: WorkspaceId, path: &Path) -> bool {
-    let Some(record) = open_control(data_root)
-        .ok()
-        .and_then(|control| control.worktree(child).cloned())
-    else {
-        return false;
-    };
-    let clean = matches!(
-        folder_state(&record, path),
-        Ok(FolderState::Empty | FolderState::Gone)
-    ) && matches!(git_lists(record.common_git(), path), Ok(false));
-    clean && settle(data_root, child, &record, path).is_ok()
+fn undo(data_root: &Path, program: &Path, child: WorkspaceId) -> bool {
+    remove_session_worktree(data_root, child, program, true, &AtomicBool::new(false)).is_ok()
 }
 
 /// Whether the sessions read from the journals let the worktree whose
@@ -474,8 +478,28 @@ pub fn remove_session_worktree(
                  parent repository and remove it again",
             ));
         }
-        // An earlier removal finished in Git; only the folder or the
-        // registration is left. The branch is kept.
+        // Git does not list the worktree: an earlier removal finished in
+        // Git, or a creation stopped after its branch. With the folder still
+        // there and the branch asked for, the worker takes the branch back
+        // when it has no commit of its own.
+        (FolderState::Empty, false)
+            if delete_branch && branch_exists(record.common_git(), record.branch()) =>
+        {
+            control.check_worktree_scope(&record)?;
+            let scope = GitWorkerScope::capture(&control, record.parent_id(), program)?;
+            let identity = control.git_identity();
+            drop(control);
+            remove_worktree_in_worker(
+                &scope,
+                record.common_git(),
+                record.directory(),
+                Some(record.branch()),
+                identity.as_ref(),
+                cancel,
+            )?
+            .branch
+        }
+        // Only the folder or the registration is left. The branch is kept.
         (FolderState::Empty | FolderState::Gone, false) => {
             drop(control);
             BranchOutcome::Kept
@@ -521,6 +545,43 @@ fn folder_state(record: &WorktreeRecord, path: &Path) -> Result<FolderState, Ses
         FolderState::Files
     } else {
         FolderState::Empty
+    })
+}
+
+/// The most bytes of `packed-refs` read for [`branch_exists`].
+const PACKED_REFS_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Whether the repository whose `.git` is `common` may have the local branch
+/// `branch`: a loose reference file, or a line of `packed-refs`, read as data
+/// and only compared. Anything that cannot be read counts as present, so a
+/// name is never reused and a branch never missed.
+fn branch_exists(common: &DirectoryRecord, branch: &str) -> bool {
+    use std::io::Read as _;
+    let Ok(git) = common.live_path() else {
+        return true;
+    };
+    match fs::symlink_metadata(git.join("refs").join("heads").join(branch)) {
+        Ok(_) => return true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return true,
+    }
+    let packed = git.join("packed-refs");
+    match fs::symlink_metadata(&packed) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+        Ok(metadata) if metadata.is_file() => {}
+        _ => return true,
+    }
+    let mut text = Vec::new();
+    let read = fs::File::open(&packed)
+        .and_then(|file| file.take(PACKED_REFS_BYTES + 1).read_to_end(&mut text));
+    if read.is_err() || text.len() as u64 > PACKED_REFS_BYTES {
+        return true;
+    }
+    let wanted = format!(" refs/heads/{branch}");
+    text.split(|byte| *byte == b'\n').any(|line| {
+        line.strip_suffix(b"\r")
+            .unwrap_or(line)
+            .ends_with(wanted.as_bytes())
     })
 }
 

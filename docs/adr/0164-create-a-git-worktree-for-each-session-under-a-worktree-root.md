@@ -181,7 +181,9 @@ Constraints found in the code:
     3. The Git worker, confined to the parent's Git folders and the new
        folder, creates the branch with a compare-and-swap that requires it
        to be absent, then adds the linked worktree with `gix` and checks out
-       the base commit. Reflog entries use OMGCode's Git identity when one
+       the base commit. The base is read again once the branch exists; if it
+       moved in between, the branch is taken back and the creation retried,
+       and after three attempts the add fails with `git_changed`. Reflog entries use OMGCode's Git identity when one
        is set, and no reflog is written otherwise. On Windows the worker
        then rewrites the worktree's two link files (`.git` and
        `gitdir`) from the extended-length form `gix` writes (`//?/C:/...`)
@@ -197,13 +199,18 @@ Constraints found in the code:
     `git_worktree_checkout_incomplete`. A base whose full name is longer than
     1,024 bytes is refused as `git_worktree_base_missing` before anything
     changes.
-    A failure after step 1 is taken back as a removal is (item 17): only
-    when the folder is empty or gone and Git does not list it, the child's
-    grant is revoked, the folder removed, and the child unregistered, in
-    that order; the code names the failed step. Otherwise, or when a step
-    fails, the failure is `worktree_cleanup_incomplete`, which names the
-    workspace and `omgcode workspace remove-worktree <id>`, and the
-    registration stays so that removal can finish the work. The worker's
+    A failure after step 1 is taken back by the removal of item 17, with
+    its branch, which nothing interrupts: a clean checkout and Git's entry
+    go, a branch the worker created goes when it has no commit of its own,
+    and then the child's grant is revoked, the folder removed, and the child
+    unregistered, in that order. When this cleanup succeeds, the creation
+    fails with the code of the failed step. Only when a cleanup step fails
+    (files that are not a clean checkout, a folder Git lists but that is
+    gone, a worker that cannot run, or a grant or journal failure) is the
+    failure `worktree_cleanup_incomplete`, which names the workspace and
+    `omgcode workspace remove-worktree <id>`, and the registration stays so
+    that removal can finish the work. A new name also skips a suffix whose
+    branch exists, so a branch left behind is never reused. The worker's
     own take-back of a checkout that was incomplete is best effort for this
     reason: what it leaves is seen here. A worker whose stop could
     not be confirmed may still be writing, so nothing is undone then either.
@@ -250,8 +257,12 @@ Constraints found in the code:
     a retry. A removal that stopped part way is finished by the next one,
     which reads Git's `worktrees/*/gitdir` links in process to see whether
     Git still lists the folder: a folder that is empty, or gone, and that
-    Git no longer lists is removed and unregistered and its branch kept; an
-    empty one that Git still lists has its Git entry removed by the worker.
+    Git no longer lists is removed and unregistered. Its branch is kept,
+    except that, for an empty folder and a removal that asks for the branch,
+    the worker deletes a branch with no commit of its own (its tip reachable
+    from `HEAD` or the base, and checked out nowhere), which is what a
+    creation that stopped after its branch leaves. An empty folder that Git
+    still lists has its Git entry removed by the worker.
     A folder that is gone while Git still lists it is refused as
     incomplete, since nothing shows what happened to its files, and the
     error asks for `git worktree prune` in the parent. The
