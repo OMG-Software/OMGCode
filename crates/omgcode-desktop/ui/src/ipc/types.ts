@@ -1157,6 +1157,33 @@ export interface FileView {
   max_bytes: number;
 }
 
+/** Consecutive lines that differ the same way between `HEAD` and the working file (ADR-0160). */
+export interface DiffRunView {
+  kind: "same" | "removed" | "added";
+  /** At least one. */
+  lines: number;
+}
+
+/**
+ * A workspace file compared with its version in `HEAD` (ADR-0160). A line ends after each `\n`,
+ * and a last line without one is still a line; the `same` and `removed` runs count the lines of
+ * `old_text`, and the `same` and `added` runs those of `new_text`. Both texts are untrusted.
+ */
+export interface FileDiffView {
+  state: "text" | "binary" | "too_large" | "not_repository" | "unavailable";
+  /** A fixed reason when `state` is `unavailable`. */
+  note: string | null;
+  /** Whether `HEAD` holds the file; when it does not, every line is added. */
+  in_head: boolean;
+  old_text: string;
+  new_text: string;
+  runs: DiffRunView[];
+  /** The working file's CRLF endings were compared as LF. */
+  line_endings_normalized: boolean;
+  /** The largest side compared, in bytes. */
+  max_bytes: number;
+}
+
 /** One application that can open a file (ADR-0155). The name is display text. */
 export interface FileHandlerView {
   /** Sent back unchanged to `workspace_file_open_with`; Rust looks it up again. */

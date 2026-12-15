@@ -19,6 +19,7 @@ import type {
   ContextBreakdown,
   ContextPart,
   ContextPartId,
+  FileDiffView,
   FileHandlerView,
   FileView,
   FixedHostedKind,
@@ -319,6 +320,56 @@ function mockFileView(path: unknown): FileView {
   }
   const text = `// ${parts.join("/")}\n// A mock file. <script>alert(1)</script> stays text.\n\nfn main() {\n    println!("hello");\n}\n`;
   return { state: "text", text, max_bytes };
+}
+
+/**
+ * A fixed comparison with `HEAD` (ADR-0160) for every text file: a changed line, a long line for
+ * Wrap lines, and a removed and an added block. The untracked file is new; the tree's
+ * markup-named entry and `Cargo.toml` stand in for a binary and a large side.
+ */
+function mockFileDiff(path: unknown): FileDiffView {
+  const parts = mockWorkspaceFile(path);
+  const name = parts[parts.length - 1] ?? "";
+  const max_bytes = 1024 * 1024;
+  const empty: FileDiffView = {
+    state: "text",
+    note: null,
+    in_head: true,
+    old_text: "",
+    new_text: "",
+    runs: [],
+    line_endings_normalized: false,
+    max_bytes,
+  };
+  if (name === HOSTILE.img) {
+    return { ...empty, state: "binary" };
+  }
+  if (name === "Cargo.toml") {
+    return { ...empty, state: "too_large" };
+  }
+  const header = `// ${parts.join("/")}\n`;
+  if (parts[0] === "notes") {
+    return {
+      ...empty,
+      in_head: false,
+      new_text: `${header}A new note. <script>alert(1)</script> stays text.\n`,
+      runs: [{ kind: "added", lines: 2 }],
+    };
+  }
+  const long =
+    'let message = "A long line that wraps when Wrap lines is on, so the end of each visual row it continues past shows a mark";';
+  return {
+    ...empty,
+    old_text: `${header}fn main() {\n    println!("hello");\n    let old = 1;\n    let gone = 2;\n}\n`,
+    new_text: `${header}fn main() {\n    println!("hello, world");\n    ${long}\n}\n\nfn added() {}\n`,
+    runs: [
+      { kind: "same", lines: 2 },
+      { kind: "removed", lines: 3 },
+      { kind: "added", lines: 2 },
+      { kind: "same", lines: 1 },
+      { kind: "added", lines: 2 },
+    ],
+  };
 }
 
 function snippet(text: string, query: string): SnippetPart[] | null {
@@ -1597,6 +1648,14 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         session(id);
         reviews.requireOpen(id);
         return mockFileView(args.path);
+      }
+      case "workspace_file_diff": {
+        const id = str(args, "session_id");
+        session(id);
+        if (reviews.isReview(id)) {
+          fail("unknown_workspace", "The session's workspace is not registered here.");
+        }
+        return mockFileDiff(args.path);
       }
       case "workspace_file_handlers": {
         const id = str(args, "session_id");

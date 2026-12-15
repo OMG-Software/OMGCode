@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setInvoker } from "../src/ipc/client";
 import type {
+  FileDiffView,
   FileHandlers,
   FileView,
   GitPathView,
@@ -10,9 +11,17 @@ import type {
 import { attachFileMenu, closeFileMenu, MENU_NONE, MENU_WAITING } from "../src/main/file_menu";
 import {
   createFileViewer,
+  DIFF_BINARY,
+  DIFF_INVALID,
+  DIFF_NEW_FILE,
+  DIFF_NO_CHANGES,
+  DIFF_NORMALIZED,
+  DIFF_NOT_REPOSITORY,
   type FileViewer,
+  MAX_ROWS,
   VIEWER_BINARY,
   VIEWER_LOADING,
+  WRAP_MARK,
 } from "../src/main/file_viewer";
 import { createFilesTab } from "../src/main/files_tab";
 import { createGitTab } from "../src/main/git_tab";
@@ -85,6 +94,18 @@ function fileRow(name: string): HTMLElement {
     throw new Error(`No row ${name}`);
   }
   return found;
+}
+
+/** The viewer's scrolling code area. */
+function codeArea(): HTMLElement {
+  return viewer.element.querySelector(".file-viewer-text") as HTMLElement;
+}
+
+/** The text of each drawn line, without its wrap marks. */
+function shownLines(): string[] {
+  return Array.from(viewer.element.querySelectorAll(".code-line")).map(
+    (line) => line.firstChild?.textContent ?? "",
+  );
 }
 
 function menu(): HTMLElement | null {
@@ -177,7 +198,7 @@ describe("the file menu in the Files tab", () => {
     expect(document.querySelectorAll(".file-menu")).toHaveLength(1);
   });
 
-  it("views the file read-only, with its text as one text node", async () => {
+  it("views the file read-only, each line a numbered text node", async () => {
     await filesTab({
       workspace_file_view: () => text('<img src=x onerror="alert(1)">\n\tindented'),
     });
@@ -197,9 +218,14 @@ describe("the file menu in the Files tab", () => {
     expect(ipc.callsTo("workspace_file_view")).toEqual([
       { command: "workspace_file_view", args: { session_id: "s-1", path: ["main.rs"] } },
     ]);
-    const body = viewer.element.querySelector("pre") as HTMLElement;
-    expect(body.textContent).toBe('<img src=x onerror="alert(1)">\n\tindented');
-    expect(body.querySelector("img")).toBeNull();
+    expect(shownLines()).toEqual(['<img src=x onerror="alert(1)">', "\tindented"]);
+    expect(
+      Array.from(viewer.element.querySelectorAll(".code-num")).map((cell) => cell.textContent),
+    ).toEqual(["1", "2"]);
+    for (const line of viewer.element.querySelectorAll(".code-line")) {
+      expect(line.firstChild?.nodeType).toBe(Node.TEXT_NODE);
+    }
+    expect(codeArea().querySelector("img")).toBeNull();
     expect(viewer.element.querySelector("h2")?.textContent).toBe("main.rs");
     expect(viewer.element.querySelector("textarea, input, [contenteditable]")).toBeNull();
   });
@@ -305,7 +331,8 @@ describe("the file viewer", () => {
   it("says a binary or too large file is not shown, and shows no text", async () => {
     const element = await shown({ state: "binary", text: "", max_bytes: 1024 * 1024 });
     expect(element.textContent).toContain(VIEWER_BINARY);
-    expect((element.querySelector("pre") as HTMLElement).hidden).toBe(true);
+    expect(codeArea().hidden).toBe(true);
+    expect(shownLines()).toEqual([]);
     viewer.show({ sessionId: "s-1", path: ["big.log"] });
     ipc.on("workspace_file_view", () => ({ state: "too_large", text: "", max_bytes: 1024 * 1024 }));
     viewer.show({ sessionId: "s-1", path: ["big.log"] });
@@ -329,10 +356,10 @@ describe("the file viewer", () => {
     await settle();
     pending[0]?.(text("first"));
     await settle();
-    expect(viewer.element.querySelector("pre")?.textContent).toBe("second");
+    expect(shownLines()).toEqual(["second"]);
     viewer.close();
     expect(viewer.element.hasAttribute("open")).toBe(false);
-    expect(viewer.element.querySelector("pre")?.textContent).toBe("");
+    expect(codeArea().textContent).toBe("");
   });
 });
 
@@ -384,6 +411,306 @@ describe("the file menu in the Git tab", () => {
       path: ["src", "lib.rs"],
     });
     tab.dispose();
+  });
+});
+
+/** A comparison: `src/lib.rs` with one changed line and one added at the end. */
+function compared(overrides: Partial<FileDiffView> = {}): FileDiffView {
+  return {
+    state: "text",
+    note: null,
+    in_head: true,
+    old_text: "keep\n<b>old</b>\ntail\n",
+    new_text: "keep\nnew\ntail\nmore\n",
+    runs: [
+      { kind: "same", lines: 1 },
+      { kind: "removed", lines: 1 },
+      { kind: "added", lines: 1 },
+      { kind: "same", lines: 1 },
+      { kind: "added", lines: 1 },
+    ],
+    line_endings_normalized: false,
+    max_bytes: 1024 * 1024,
+    ...overrides,
+  };
+}
+
+function cells(row: Element): string[] {
+  return Array.from(row.querySelectorAll("td")).map(
+    (cell) => cell.querySelector(".code-line")?.firstChild?.textContent ?? cell.textContent ?? "",
+  );
+}
+
+function tableRows(): Element[] {
+  return Array.from(viewer.element.querySelectorAll(".code-table tr"));
+}
+
+function control(label: string): HTMLButtonElement {
+  const found = Array.from(viewer.element.querySelectorAll<HTMLButtonElement>("button")).find(
+    (b) => b.textContent === label,
+  );
+  if (found === undefined) {
+    throw new Error(`No control ${label}`);
+  }
+  return found;
+}
+
+describe("the diff view (ADR-0160)", () => {
+  async function gitTab(diff: FileDiffView | (() => unknown) = compared()) {
+    ipc = installFakeIpc({
+      workspace_git_status: () => ({
+        branch: { state: "branch", name: "main", note: null },
+        state: "ready",
+        note: null,
+        paths: [{ path: "src/lib.rs", index: null, worktree: "modified", openable: true }],
+        truncated: false,
+      }),
+      workspace_file_handlers: () => HANDLERS,
+      workspace_file_view: () => text("x"),
+      workspace_file_diff: typeof diff === "function" ? diff : () => diff,
+    });
+    const tab = createGitTab(viewer);
+    document.body.append(tab.element, viewer.element);
+    tab.showSession("s-1");
+    await settle();
+    return tab;
+  }
+
+  async function openDiff(diff: FileDiffView | (() => unknown) = compared()) {
+    const tab = await gitTab(diff);
+    rightClick(document.querySelector(".git-row") as HTMLElement);
+    await settle();
+    item("Diff").click();
+    await settle();
+    return tab;
+  }
+
+  it("offers Diff in the Git tab's menu, after View, and not in the Files tab's", async () => {
+    const tab = await gitTab();
+    rightClick(document.querySelector(".git-row") as HTMLElement);
+    await settle();
+    expect(menuItems()).toEqual(["View", "Diff", "Editor (default)", "<b>Viewer</b>"]);
+    key(document.activeElement as HTMLElement, "ArrowDown");
+    expect(document.activeElement?.textContent).toBe("Diff");
+    tab.dispose();
+
+    closeFileMenu();
+    document.body.replaceChildren();
+    await filesTab();
+    rightClick(fileRow("main.rs"));
+    await settle();
+    expect(menuItems()).toEqual(["View", "Editor (default)", "<b>Viewer</b>"]);
+  });
+
+  it("asks Rust for the comparison by path and draws it stacked, signs and numbers per side", async () => {
+    const tab = await openDiff();
+    expect(menu()).toBeNull();
+    expect(ipc.callsTo("workspace_file_diff")).toEqual([
+      { command: "workspace_file_diff", args: { session_id: "s-1", path: ["src", "lib.rs"] } },
+    ]);
+    expect(viewer.element.hasAttribute("open")).toBe(true);
+    expect(viewer.element.classList.contains("file-viewer-diff")).toBe(true);
+    expect(viewer.element.querySelector("h2")?.textContent).toContain("src/lib.rs");
+    const rows = tableRows();
+    expect(rows.map((row) => row.className)).toEqual([
+      "code-row diff-same",
+      "code-row diff-removed",
+      "code-row diff-added",
+      "code-row diff-same",
+      "code-row diff-added",
+    ]);
+    expect(rows.map(cells)).toEqual([
+      ["1", "1", " ", "keep"],
+      ["2", "", "−", "<b>old</b>"],
+      ["", "2", "+", "new"],
+      ["3", "3", " ", "tail"],
+      ["", "4", "+", "more"],
+    ]);
+    // Untrusted text stays text, and a screen reader hears what changed.
+    expect(viewer.element.querySelector(".code-table b")).toBeNull();
+    expect(rows[1]?.querySelector(".visually-hidden")?.textContent).toBe("Removed: ");
+    expect(rows[2]?.querySelector(".visually-hidden")?.textContent).toBe("Added: ");
+    expect(viewer.element.querySelector(".file-viewer-summary")?.textContent).toContain("+2 −1");
+    expect(viewer.element.querySelector("textarea, input, [contenteditable]")).toBeNull();
+    tab.dispose();
+  });
+
+  it("switches to side by side and back without reading again, keeping the choice", async () => {
+    const tab = await openDiff();
+    const layout = viewer.element.querySelector('[role="radiogroup"]') as HTMLElement;
+    expect(layout.getAttribute("aria-label")).toBe("Diff layout");
+    control("Side by side").click();
+    expect(viewer.element.querySelector(".diff-split")).not.toBeNull();
+    expect(tableRows().map(cells)).toEqual([
+      ["1", " ", "keep", "1", " ", "keep"],
+      ["2", "−", "<b>old</b>", "2", "+", "new"],
+      ["3", " ", "tail", "3", " ", "tail"],
+      ["", "", "", "4", "+", "more"],
+    ]);
+    expect(tableRows()[3]?.querySelectorAll(".diff-empty")).toHaveLength(3);
+    expect(ipc.callsTo("workspace_file_diff")).toHaveLength(1);
+    expect(viewer.element.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe(
+      "Side by side",
+    );
+
+    // Closing the viewer keeps the choice for the next diff.
+    viewer.close();
+    viewer.showDiff({ sessionId: "s-1", path: ["src", "lib.rs"] });
+    await settle();
+    expect(viewer.element.querySelector(".diff-split")).not.toBeNull();
+    control("Stacked").click();
+    expect(viewer.element.querySelector(".diff-stacked")).not.toBeNull();
+    tab.dispose();
+  });
+
+  it("names a new file, converted line endings, and no changes", async () => {
+    const tab = await openDiff(
+      compared({
+        in_head: false,
+        old_text: "",
+        new_text: "a\n",
+        runs: [{ kind: "added", lines: 1 }],
+      }),
+    );
+    expect(viewer.element.textContent).toContain(DIFF_NEW_FILE);
+    tab.dispose();
+
+    ipc.on("workspace_file_diff", () =>
+      compared({
+        old_text: "a\n",
+        new_text: "a\n",
+        runs: [{ kind: "same", lines: 1 }],
+        line_endings_normalized: true,
+      }),
+    );
+    viewer.showDiff({ sessionId: "s-1", path: ["a"] });
+    await settle();
+    expect(viewer.element.textContent).toContain(DIFF_NORMALIZED);
+    expect(viewer.element.textContent).toContain(DIFF_NO_CHANGES);
+    expect(viewer.element.textContent).not.toContain(DIFF_NEW_FILE);
+  });
+
+  it.each([
+    [{ state: "binary" }, DIFF_BINARY],
+    [{ state: "too_large" }, "larger than 1 MiB"],
+    [{ state: "not_repository" }, DIFF_NOT_REPOSITORY],
+    [{ state: "unavailable", note: "HEAD cannot be read" }, "HEAD cannot be read"],
+  ] as const)("says why nothing is compared for %o", async (overrides, expected) => {
+    await openDiff(
+      compared({ ...overrides, old_text: "", new_text: "", runs: [] } as Partial<FileDiffView>),
+    );
+    expect(viewer.element.textContent).toContain(expected);
+    expect(tableRows()).toHaveLength(0);
+    expect(codeArea().hidden).toBe(true);
+  });
+
+  it("refuses an answer whose runs do not match its texts, and reports a failure", async () => {
+    await openDiff(compared({ runs: [{ kind: "same", lines: 1 }] }));
+    expect(viewer.element.querySelector('[role="alert"]')?.textContent).toBe(DIFF_INVALID);
+    expect(tableRows()).toHaveLength(0);
+
+    ipc.on("workspace_file_diff", () => rejection("unknown_workspace", "not registered"));
+    viewer.showDiff({ sessionId: "s-1", path: ["a"] });
+    await settle();
+    expect(viewer.element.querySelector('[role="alert"]')?.textContent).toBe(
+      "The comparison could not be shown: not registered",
+    );
+  });
+
+  it("draws only the first rows of a very long comparison and says so", async () => {
+    const count = MAX_ROWS + 5;
+    await openDiff(
+      compared({
+        in_head: false,
+        old_text: "",
+        new_text: "x\n".repeat(count),
+        runs: [{ kind: "added", lines: count }],
+      }),
+    );
+    expect(tableRows()).toHaveLength(MAX_ROWS);
+    expect(viewer.element.textContent).toContain(
+      `Showing the first ${MAX_ROWS.toLocaleString("en")} of ${count.toLocaleString("en")} lines`,
+    );
+  });
+});
+
+describe("wrapping lines", () => {
+  /** Pretend layout: each line is `rows[text]` rows of 18 pixels tall. */
+  function fakeLayout(rows: Record<string, number>): void {
+    vi.spyOn(window, "getComputedStyle").mockImplementation(
+      () => ({ lineHeight: "18px" }) as CSSStyleDeclaration,
+    );
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const height = 18 * (rows[this.firstChild?.textContent ?? ""] ?? 1);
+      return { height } as DOMRect;
+    });
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function viewing(body: string) {
+    ipc = installFakeIpc({ workspace_file_view: () => text(body) });
+    document.body.append(viewer.element);
+    viewer.show({ sessionId: "s-1", path: ["a.txt"] });
+    await settle();
+    vi.runAllTimers();
+  }
+
+  function marks(): string[] {
+    return Array.from(viewer.element.querySelectorAll(".wrap-mark")).map(
+      (mark) => mark.textContent ?? "",
+    );
+  }
+
+  it("toggles wrapping and marks each visual row a wrapped line continues past", async () => {
+    fakeLayout({ short: 1, long: 3, middle: 2 });
+    await viewing("short\nlong\nmiddle\n");
+    const wrap = control("Wrap lines");
+    expect(wrap.getAttribute("aria-pressed")).toBe("false");
+    expect(codeArea().classList.contains("wrap")).toBe(false);
+    expect(marks()).toEqual(["", "", ""]);
+
+    wrap.click();
+    vi.runAllTimers();
+    expect(wrap.getAttribute("aria-pressed")).toBe("true");
+    expect(codeArea().classList.contains("wrap")).toBe(true);
+    expect(marks()).toEqual(["", `${WRAP_MARK}\n${WRAP_MARK}`, WRAP_MARK]);
+    const lines = Array.from(viewer.element.querySelectorAll(".code-line"));
+    expect(lines.map((line) => line.classList.contains("wrapped"))).toEqual([false, true, true]);
+    // The marks are decoration: hidden from assistive technology.
+    for (const mark of viewer.element.querySelectorAll(".wrap-mark")) {
+      expect(mark.getAttribute("aria-hidden")).toBe("true");
+    }
+
+    wrap.click();
+    vi.runAllTimers();
+    expect(lines.map((line) => line.classList.contains("wrapped"))).toEqual([false, false, false]);
+  });
+
+  it("keeps the wrap choice for the next file and for the diff view, after closing", async () => {
+    fakeLayout({ long: 2 });
+    await viewing("long\n");
+    control("Wrap lines").click();
+    vi.runAllTimers();
+    viewer.close();
+
+    ipc.on("workspace_file_diff", () =>
+      compared({
+        old_text: "",
+        new_text: "long\n",
+        in_head: false,
+        runs: [{ kind: "added", lines: 1 }],
+      }),
+    );
+    viewer.showDiff({ sessionId: "s-1", path: ["a.txt"] });
+    await settle();
+    vi.runAllTimers();
+    expect(control("Wrap lines").getAttribute("aria-pressed")).toBe("true");
+    expect(marks()).toEqual([WRAP_MARK]);
   });
 });
 
@@ -540,7 +867,7 @@ describe("the file viewer's edges", () => {
     expect(viewer.element.textContent).toContain(VIEWER_LOADING);
     await settle();
     expect(viewer.element.textContent).toContain("This file is empty.");
-    expect((viewer.element.querySelector("pre") as HTMLElement).hidden).toBe(true);
+    expect(codeArea().hidden).toBe(true);
 
     ipc.on("workspace_file_view", () => {
       throw new Error("transport");
@@ -554,8 +881,9 @@ describe("the file viewer's edges", () => {
     ipc.on("workspace_file_view", () => text("kept"));
     viewer.show({ sessionId: "s-1", path: ["x.txt"] });
     await settle();
+    expect(shownLines()).toEqual(["kept"]);
     viewer.element.dispatchEvent(new Event("close"));
-    expect(viewer.element.querySelector("pre")?.textContent).toBe("");
+    expect(codeArea().textContent).toBe("");
   });
 });
 

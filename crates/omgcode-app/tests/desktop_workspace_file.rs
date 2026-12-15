@@ -2,7 +2,8 @@
 //! application (ADR-0155): the file is named by relative components, read
 //! through the broker without the `read` preference, and an application is
 //! started only after a native confirmation, chosen by an identifier Rust
-//! looked up.
+//! looked up. The diff view (ADR-0160) compares the file with its version in
+//! `HEAD`, read in process with no Git program.
 
 mod common;
 
@@ -10,8 +11,8 @@ use std::fs;
 use std::sync::Mutex;
 
 use omgcode_app::desktop::{
-    Confirmation, DesktopError, DesktopService, FileHandlers, FileView, FolderPurpose,
-    SettingsPrompt,
+    Confirmation, DesktopError, DesktopService, FileDiffView, FileHandlers, FileView,
+    FolderPurpose, SettingsPrompt,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -29,6 +30,47 @@ fn new_session(service: &DesktopService, workspace: &Workspace) -> Uuid {
 
 fn view(service: &DesktopService, session: Uuid, path: &[&str]) -> Result<FileView, DesktopError> {
     service.workspace_file_view(wire(json!({"session_id": session, "path": path})))
+}
+
+fn diff(
+    service: &DesktopService,
+    session: Uuid,
+    path: &[&str],
+) -> Result<FileDiffView, DesktopError> {
+    service.workspace_file_diff(wire(json!({"session_id": session, "path": path})))
+}
+
+const SIGNATURE: &str = "Test <test@example.invalid> 1700000000 +0000";
+
+/// Make `directory` a repository whose one commit holds `files`, with `gix`
+/// alone, so no Git program runs.
+fn commit(directory: &std::path::Path, files: &[(&str, &str)]) {
+    let repo = gix::ThreadSafeRepository::init_opts(
+        directory,
+        gix::create::Kind::WithWorktree,
+        gix::create::Options::default(),
+        gix::open::Options::isolated(),
+    )
+    .expect("init")
+    .to_thread_local();
+    let mut editor = repo.empty_tree().edit().expect("editor");
+    for (name, text) in files {
+        let id = repo.write_blob(text.as_bytes()).expect("blob").detach();
+        editor
+            .upsert(*name, gix::object::tree::EntryKind::Blob, id)
+            .expect("upsert");
+    }
+    let tree = editor.write().expect("tree").detach();
+    let signature = gix::actor::SignatureRef::from_bytes(SIGNATURE.as_bytes()).expect("sig");
+    repo.commit_as(
+        signature,
+        signature,
+        "HEAD",
+        "first",
+        tree,
+        std::iter::empty::<gix::ObjectId>(),
+    )
+    .expect("commit");
 }
 
 fn handlers(
@@ -420,5 +462,93 @@ mod linux_launch {
             recorded.lines().collect::<Vec<_>>(),
             ["--open", file.to_str().expect("unicode")]
         );
+    }
+}
+
+/// The diff view compares the working file with its `HEAD` blob without the
+/// `read` preference, says when a file is new, and returns runs that count
+/// both sides' lines.
+#[test]
+fn diffs_a_file_with_its_head_version() {
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("project", text_only());
+    commit(
+        &workspace.path,
+        &[("src/lib.rs", "one\ntwo\nthree\n"), ("same.txt", "x\n")],
+    );
+    fs::create_dir(workspace.path.join("src")).expect("src");
+    fs::write(
+        workspace.path.join("src").join("lib.rs"),
+        "one\nTWO\nthree\nfour\n",
+    )
+    .expect("file");
+    fs::write(workspace.path.join("same.txt"), "x\n").expect("file");
+    fs::write(workspace.path.join("new.txt"), "a\nb\n").expect("file");
+    let service = fixture.service("http://127.0.0.1:1234/v1");
+    let session = new_session(&service, &workspace);
+
+    let changed = json_of(&diff(&service, session, &["src", "lib.rs"]).expect("diff"));
+    assert_eq!(
+        changed,
+        json!({
+            "state": "text",
+            "note": null,
+            "in_head": true,
+            "old_text": "one\ntwo\nthree\n",
+            "new_text": "one\nTWO\nthree\nfour\n",
+            "runs": [
+                {"kind": "same", "lines": 1},
+                {"kind": "removed", "lines": 1},
+                {"kind": "added", "lines": 1},
+                {"kind": "same", "lines": 1},
+                {"kind": "added", "lines": 1},
+            ],
+            "line_endings_normalized": false,
+            "max_bytes": 1_048_576,
+        })
+    );
+    let same = json_of(&diff(&service, session, &["same.txt"]).expect("same"));
+    assert_eq!(same["runs"], json!([{"kind": "same", "lines": 1}]));
+    let new = json_of(&diff(&service, session, &["new.txt"]).expect("new"));
+    assert_eq!(new["in_head"], false);
+    assert_eq!(new["old_text"], "");
+    assert_eq!(new["runs"], json!([{"kind": "added", "lines": 2}]));
+}
+
+/// A folder that is not a repository, a binary side, and a missing file are
+/// states or controlled errors; a link is not followed.
+#[test]
+fn diff_names_states_and_refuses_what_view_refuses() {
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("project", text_only());
+    fs::write(workspace.path.join("plain.txt"), "x\n").expect("file");
+    let service = fixture.service("http://127.0.0.1:1234/v1");
+    let session = new_session(&service, &workspace);
+
+    let plain = json_of(&diff(&service, session, &["plain.txt"]).expect("no repository"));
+    assert_eq!(plain["state"], "not_repository");
+    assert_eq!(plain["new_text"], "");
+
+    commit(&workspace.path, &[("bin.dat", "a\u{0}b")]);
+    fs::write(workspace.path.join("bin.dat"), "text now\n").expect("file");
+    let binary = json_of(&diff(&service, session, &["bin.dat"]).expect("binary"));
+    assert_eq!(binary["state"], "binary");
+    assert_eq!(binary["old_text"], "");
+    assert_eq!(binary["new_text"], "");
+
+    let missing = diff(&service, session, &["missing.txt"]).expect_err("missing");
+    assert_eq!(missing.code(), "not_found");
+    let store = diff(&service, session, &[".OMGCode", "ledger"]).expect_err("store");
+    assert_eq!(store.code(), "invalid_request");
+    let empty = diff(&service, session, &[]).expect_err("empty");
+    assert_eq!(empty.code(), "invalid_request");
+    let unknown = diff(&service, Uuid::new_v4(), &["plain.txt"]).expect_err("unknown");
+    assert_eq!(unknown.code(), "not_found");
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("plain.txt", workspace.path.join("link.txt")).expect("link");
+        let link = diff(&service, session, &["link.txt"]).expect_err("link");
+        assert_eq!(link.code(), "invalid_request");
     }
 }
