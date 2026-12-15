@@ -34,7 +34,7 @@ function menuItem(text: string, onChoose: () => void, extraClass = ""): HTMLButt
 /** What a file row's menu offers besides **View** and **Open with**. */
 export interface FileMenuOptions {
   /**
-   * Offer **Diff**, which compares the file with its version in the last commit (ADR-0159). The
+   * Offer **Diff**, which compares the file with its version in the last commit (ADR-0160). The
    * Git tab sets it; a file the Git tab lists is one Git tracks or could track.
    */
   diff?: boolean;
@@ -42,7 +42,7 @@ export interface FileMenuOptions {
 
 /**
  * Opens the file menu for `target` under `anchor` (ADR-0155): **View**, **Diff** when `options`
- * asks for it (ADR-0159), then the applications Rust lists under **Open with**. Choosing one asks Rust to open the file, which shows a native
+ * asks for it (ADR-0160), then the applications Rust lists under **Open with**. Choosing one asks Rust to open the file, which shows a native
  * confirmation first; the webview names the application only by the identifier Rust gave.
  * Application names are display text. The menu is placed by its stylesheet under the row it
  * belongs to, so no position is written as a style. Escape, Tab, or a click elsewhere closes it.

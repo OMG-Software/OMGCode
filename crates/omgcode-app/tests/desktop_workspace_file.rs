@@ -2,7 +2,7 @@
 //! application (ADR-0155): the file is named by relative components, read
 //! through the broker without the `read` preference, and an application is
 //! started only after a native confirmation, chosen by an identifier Rust
-//! looked up. The diff view (ADR-0159) compares the file with its version in
+//! looked up. The diff view (ADR-0160) compares the file with its version in
 //! `HEAD`, read in process with no Git program.
 
 mod common;

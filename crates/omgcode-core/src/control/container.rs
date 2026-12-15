@@ -164,6 +164,12 @@ impl ContainerGrant {
         self.access
     }
 
+    /// Whether a granted folder owns this grant. Only that folder's changes
+    /// revoke it (ADR-0118), never a profile's unassignment or removal.
+    pub(super) const fn is_folder_owned(&self) -> bool {
+        self.folder_id.is_some()
+    }
+
     pub(super) fn belongs_to_folder(&self, folder_id: WorkspaceId) -> bool {
         self.folder_id.as_ref() == Some(folder_id.as_uuid())
     }
@@ -258,6 +264,24 @@ impl ControlStore {
         access: ContainerGrantAccess,
     ) -> Uuid {
         let id = self.test_record_pending_grant(workspace_id, path, access);
+        self.test_apply_grant(id)
+    }
+
+    /// As [`Self::test_record_grant`], owned by the granted folder `folder`.
+    #[cfg(test)]
+    pub(crate) fn test_record_folder_grant(
+        &mut self,
+        workspace_id: WorkspaceId,
+        path: &Path,
+        access: ContainerGrantAccess,
+        folder: WorkspaceId,
+    ) -> Uuid {
+        let id = self.test_record_grant_request(workspace_id, path, access, Some(folder));
+        self.test_apply_grant(id)
+    }
+
+    #[cfg(test)]
+    fn test_apply_grant(&mut self, id: Uuid) -> Uuid {
         self.append(
             Action::ContainerGrantApplied { grant_id: id },
             self.revision(),
@@ -275,6 +299,17 @@ impl ControlStore {
         path: &Path,
         access: ContainerGrantAccess,
     ) -> Uuid {
+        self.test_record_grant_request(workspace_id, path, access, None)
+    }
+
+    #[cfg(test)]
+    fn test_record_grant_request(
+        &mut self,
+        workspace_id: WorkspaceId,
+        path: &Path,
+        access: ContainerGrantAccess,
+        folder: Option<WorkspaceId>,
+    ) -> Uuid {
         let grant = ContainerGrant {
             id: Uuid::new_v4(),
             workspace_id,
@@ -285,7 +320,7 @@ impl ControlStore {
             sid: "S-1-15-2-1-2-3-4-5-6-7".to_owned(),
             directory: DirectoryRecord::capture(path).expect("directory"),
             access,
-            folder_id: None,
+            folder_id: folder.map(|id| *id.as_uuid()),
         };
         let id = grant.id;
         let revision = self.next_revision().expect("revision");

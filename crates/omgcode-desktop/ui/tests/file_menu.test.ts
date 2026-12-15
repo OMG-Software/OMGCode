@@ -455,7 +455,7 @@ function control(label: string): HTMLButtonElement {
   return found;
 }
 
-describe("the diff view (ADR-0159)", () => {
+describe("the diff view (ADR-0160)", () => {
   async function gitTab(diff: FileDiffView | (() => unknown) = compared()) {
     ipc = installFakeIpc({
       workspace_git_status: () => ({

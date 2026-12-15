@@ -108,7 +108,7 @@ merged to `main` at the time of writing):
   for the file through `workspace_file_handlers` and opens it in one, after a
   native confirmation, through `workspace_file_open_with`. See
   [viewing and opening a file](#viewing-and-opening-a-file).
-- Since version 0.102.0 (ADR-0159), the Git tab's menu adds **Diff**, which
+- Since version 0.102.0 (ADR-0160), the Git tab's menu adds **Diff**, which
   compares the file with its version in `HEAD` through
   `workspace_file_diff` and shows it stacked or side by side, the viewer and
   the diff view have **Wrap lines**, which marks each wrapped row with `↩`,
@@ -382,7 +382,7 @@ their registered identifier, and approvals by identifier.
 | `workspace_entries` | main | List the names and kinds in one directory of a session's registered workspace, for the Files tab; takes the session id and relative name components; for a review session it lists the review's folder the same way and refuses a closed review with `review_closed` (ADR-0083, ADR-0144) |
 | `workspace_file_view` | main | Return one file of a session's workspace or open review folder as text, at most 1 MiB, or say it is binary or too large; takes the session id and relative name components (ADR-0155) |
 | `workspace_file_handlers` | main | List the installed applications that can open one file of a session's workspace, as names and identifiers; starts nothing, and a review folder gets none and a note (ADR-0155) |
-| `workspace_file_diff` | main | Compare one file of a session's registered workspace, by line, with its version in the workspace's `HEAD` commit, read in process by `gix` with no program run; returns both texts, at most 1 MiB each, and runs of same, removed, and added lines, or a state; takes the session id and relative name components (ADR-0159) |
+| `workspace_file_diff` | main | Compare one file of a session's registered workspace, by line, with its version in the workspace's `HEAD` commit, read in process by `gix` with no program run; returns both texts, at most 1 MiB each, and runs of same, removed, and added lines, or a state; takes the session id and relative name components (ADR-0160) |
 | `workspace_file_open_with` | main | Open one file of a session's workspace in one listed application after a native confirmation that names the application, its program, and the file; takes the session id, the name components, and the handler identifier, never a program (ADR-0155) |
 | `session_processes` | main | List a session's model command-tool calls, newest first, at most 100, read-only (ADR-0086) |
 | `session_web_audit` | main | List a session's `web_fetch` calls and every model action marked `after_web_content`, newest first, at most 100, read-only (ADR-0098) |
@@ -543,7 +543,7 @@ The `main` window is laid out as follows.
   collapse or expand its panel. Dragging a panel more than 80 pixels below
   its minimum collapses it. The sessions panel is 200 to 480 pixels and opens
   at 260; the right-hand panel is at least 240, opens at 360, and starts
-  collapsed. Since ADR-0159 it has no maximum of its own: only the
+  collapsed. Since ADR-0160 it has no maximum of its own: only the
   conversation's minimum and the sessions panel's width, or its rail, bound
   it. Neither may take the conversation below 360 pixels: when the
   window narrows the terminal panel gives way first. A panel dragged or keyed
@@ -2910,11 +2910,11 @@ when a turn settles, so the status run never starts for a hidden tab; see
 look at a file, compare it with its version in `HEAD`, or open it in an
 installed application
 ([ADR-0155](adr/0155-view-a-workspace-file-and-open-it-with-an-installed-application.md),
-[ADR-0159](adr/0159-diff-a-changed-file-against-head-wrap-viewer-lines-and-widen-the-side-panel.md)).
+[ADR-0160](adr/0160-diff-a-changed-file-against-head-wrap-viewer-lines-and-widen-the-side-panel.md)).
 
 - **Menu.** A right-click, the context-menu key, or Shift+F10 on an openable
   file row in the Files or Git tab opens a menu anchored to the row: **View**,
-  **Diff** in the Git tab only (ADR-0159), then **Open with** and the applications Rust lists, the default first and
+  **Diff** in the Git tab only (ADR-0160), then **Open with** and the applications Rust lists, the default first and
   marked "(default)". Enter or a double-click on the row views the file. One
   menu is open at a time; Escape, a click outside, or changing the session
   closes it. While a confirmation is open every item is disabled. A declined
@@ -2936,7 +2936,7 @@ installed application
   that draws each line as its own text node in a numbered row; it renders
   nothing. A file over 20,000 lines is one text node in a `<pre>` with no
   numbers or marks. A newer read replaces an older answer.
-- **Diff** (ADR-0159). `workspace_file_diff` reads the working file as
+- **Diff** (ADR-0160). `workspace_file_diff` reads the working file as
   **View** does and the `HEAD` version in process with `gix`, from the
   repository the Git tab opens, with no program, filter, attribute, or diff
   driver; a `HEAD` entry that is not a regular file is `unavailable`, and no
@@ -2953,7 +2953,7 @@ installed application
   screen readers. The tints and signs stay apart under simulated
   deuteranopia and protanopia, which `tests/tokens.test.ts` checks. At most
   20,000 rows are drawn. A review session is refused.
-- **Wrap lines** (ADR-0159). A toggle in both views. Off, a long line scrolls
+- **Wrap lines** (ADR-0160). A toggle in both views. Off, a long line scrolls
   sideways; on, it wraps, and a `↩` mark, hidden from screen readers and not
   selectable, sits at the end of each visual row the line continues past.
   The marks are measured after layout and redrawn when the width changes.
@@ -2964,7 +2964,9 @@ installed application
   each data folder gets a fair share of the directory entries read. Hidden,
   `NoDisplay`, `Terminal`, and other-desktop entries,
   and entries whose program is missing or whose `Exec` line cannot be parsed,
-  are left out. On Windows it asks the shell for the extension's recommended
+  are left out, as is an entry that puts `%f`, `%F`, `%u`, or `%U` inside a
+  quoted argument or after a shell, interpreter, or launcher such as `sh -c`
+  or `env` (ADR-0159). On Windows it asks the shell for the extension's recommended
   handlers, one call at a time on a COM thread with a 10-second wait; a busy
   shell or a late answer is an error, not an empty list. At most 24 are
   listed. Each is a display-safe name, an identifier, and a default flag. A
@@ -3033,7 +3035,7 @@ What the design does:
   broker rules (ADR-0155). `workspace_file_diff` returns the same file's text
   and its `HEAD` version's, each at most 1 MiB, when the operator chooses
   **Diff**; the `HEAD` version is read in process with no program run
-  (ADR-0159).
+  (ADR-0160).
 - **No host paths.** No command accepts a host path; `workspace_entries` and the four
   file commands take only relative name components that Rust validates and resolves below the
   session's workspace. The service returns no journal

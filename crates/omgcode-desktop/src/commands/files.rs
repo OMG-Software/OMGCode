@@ -1,5 +1,5 @@
 //! `main`-window handlers for viewing a workspace file, comparing it with its
-//! `HEAD` version (ADR-0159), and opening it in another application
+//! `HEAD` version (ADR-0160), and opening it in another application
 //! (ADR-0155).
 //!
 //! The webview names a session, a file as relative components (as the file
@@ -41,7 +41,7 @@ pub async fn workspace_file_view(
 
 /// `main` only. One file of the session's registered workspace compared, by
 /// line, with its version in the workspace's `HEAD` commit, which Rust reads in
-/// process with no program run (ADR-0159). Read-only, not a model action, not
+/// process with no program run (ADR-0160). Read-only, not a model action, not
 /// journaled, and it grants nothing.
 ///
 /// # Errors

@@ -21,7 +21,7 @@ icons, and the transcript follows its end after a send until the operator
 scrolls up
 ([ADR-0072](docs/adr/0072-resize-and-collapse-the-main-window-panels-and-follow-the-transcript-end.md));
 the right-hand panel has no width limit beyond the conversation's minimum
-(ADR-0159).
+(ADR-0160).
 Every other section divider in the three windows moves without collapsing,
 and one module writes the frontend's only style, a listed size property
 ([ADR-0101](docs/adr/0101-make-every-section-divider-movable.md)).
@@ -53,7 +53,7 @@ its `HEAD` version in process with `gix`, running no program, and the viewer
 shows the lines stacked or side by side in a colour-blind-checked green and
 red with `+` and `−` signs. Both views can wrap lines, marking each wrapped
 row with `↩`. No diff was opened in the running desktop
-([ADR-0159](docs/adr/0159-diff-a-changed-file-against-head-wrap-viewer-lines-and-widen-the-side-panel.md)).
+([ADR-0160](docs/adr/0160-diff-a-changed-file-against-head-wrap-viewer-lines-and-widen-the-side-panel.md)).
 The remaining tabs: the session's model command-tool calls, read-only
 ([ADR-0086](docs/adr/0086-show-the-sessions-subprocesses-in-the-main-window.md));
 the session's web fetches and every model action after its first fetched web

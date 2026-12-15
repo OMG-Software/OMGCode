@@ -6,6 +6,110 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.101.11: two stale limit texts are corrected.
+  - The context and instruction contracts said prompt assembly allows 640
+    history messages. The limit has been 2,384 since ADR-0129: 384 plus two
+    for each of the 1,000 tool calls a turn may be allowed. A turn at the
+    500-call default (ADR-0150) keeps 1,384 for history. They now say 2,384.
+  - A provider response over its read's byte limit failed with "local model
+    response exceeds 1 MiB". The same error also covers an 8 MiB stream, a
+    4 MiB model list, a Claude Code reply, and hosted connections. It now
+    says "model response exceeds its size limit". Error codes such as
+    `response_too_large` are unchanged.
+  - A unit test that the message names no fixed size failed on the unfixed
+    code.
+- Version 0.101.10: the web fetch text clean-up and host rules now match their
+  documented contract ([ADR-0098](docs/adr/0098-add-a-model-web-fetch-tool-behind-a-host-allowlist.md)).
+  - `sanitize_text` kept U+061C (Arabic letter mark) and other invisible
+    format characters; it now removes every character `is_hidden_format`
+    lists, the one predicate the model-text checks use, and keeps `\n` and
+    `\t`. U+2028, U+2029, the soft hyphen, variation selectors and tag
+    characters are therefore removed from fetched text too.
+  - `https://localhost../`, `https://printer.local../`, `https://intranet../`
+    and `https://127.0.0.1../` passed the URL policy, because only one
+    trailing dot was removed and the URL parser keeps the empty label inside
+    a domain. A name with any other empty label is now refused (`IpLiteral`
+    when its last label is digits, otherwise `LocalName`). The resolver's
+    global-address pin already blocked these.
+  - The bare `home.arpa` (and `local`, `internal` and the other listed
+    suffixes) passed because only `.suffix` endings were matched; it is now
+    refused, as the host allowlist already did.
+  - The new tests for the sanitiser, the `..` forms and `home.arpa` failed on
+    the unfixed code. Not verified: a fetch against a live host.
+- Version 0.101.9: three control-store faults. Two affect every platform and
+  one is Windows behaviour whose selection logic is platform-neutral.
+  - Unassigning or removing a toolchain profile selected a granted folder's
+    own read-execute container grant when the folder equalled or held a
+    profile root, and revoked it, so the folder's `execute` access lost its
+    native grant (ADR-0118 says a folder change revokes only the grant it
+    owns). Folder-owned grants are no longer selected. The new test
+    `a_granted_folders_grant_is_not_released_with_a_profile` failed before
+    the change on Linux, where grant records are made without ACL changes;
+    no real Windows ACL revocation was run.
+  - `ControlStore::evaluate` (the CLI `check`) audited the unscoped request
+    workspace while deciding on the scope's owner, so a review scope or a
+    granted-folder target returned `inconsistent enabled policy audit`
+    instead of its decision. The audit now records the owning workspace or
+    review, and replay accepts an open review as a target; existing journals
+    replay unchanged. The new review and folder tests failed before the
+    change. `an_open_review_keeps_a_closing_slot_in_a_full_journal` filled
+    nothing because its first audit failed; it now asserts the first audit
+    succeeds and that filling stops at `LimitReached`.
+  - Approving a pending approval, with or without the writers-stopped
+    acknowledgement, after a settings change was accepted although
+    consuming it was refused, against `docs/workspace-permissions.md`. It is
+    now refused with the consumption's error; a denial stays possible so a
+    stale request can be cleared. The new test
+    `approving_after_a_settings_change_is_refused` failed before the change.
+  - Not verified: Windows, the desktop UI, and clippy beyond the commands
+    listed in the pull request.
+
+- Version 0.101.8: Linux binary trust refuses a group-writable object, and
+  the browser launcher no longer receives a terminal Ctrl-C.
+  - The Linux administrator-protection check accepted a root-owned file or
+    folder with the group-write bit when its group was root (gid 0), so a
+    `0775 root:root` Git, `gh`, install folder, ancestor, or `PATH` folder was
+    trusted although the documented rule is root-owned and writable by no one
+    else. Any group write is now refused. A new unit test of the owner and
+    mode rule (`0o775` and `0o770` refused, `0o755` accepted) is new; it could
+    not run against the unfixed code because the rule had no testable
+    function. The check was not run against a real `0775 root:root` folder
+    (tests cannot chown to root).
+  - The Linux `xdg-open` launch did not start a process group of its own, so
+    Ctrl-C during a CLI sign-in reached `xdg-open` and any browser it started
+    in the terminal's foreground group. It now uses `process_group(0)`, and
+    its reaper thread is started with a builder that tolerates a failed
+    start instead of panicking; when no thread can start, the launch waits up
+    to two seconds for the launcher, so one that exits is not left as a
+    zombie, and leaves one still running alone rather than killing it (it may
+    be the browser), holding it so that a later launch reaps it once it has
+    exited and the next reaper thread that starts waits for it. At most four
+    are held or reserved: a launch reserves its slot under the same lock as
+    the check, so concurrent launches cannot exceed it, and past that a
+    launch is refused with `Busy` before it starts anything. When no thread can start and no launch follows, an exited held
+    launcher stays a zombie until OMGCode exits, an accepted cost. New tests check that a harmless program spawned through
+    the same command builder leads its own group, that a launcher is reaped
+    when the reaper thread cannot start (which failed without that wait), and
+    that one that keeps running neither holds the launch nor is killed, and
+    that a held launcher is reaped by a later sweep once it exits, that a full
+    held list refuses the launch, that admission reserves its slot
+    atomically, and that a later reaper thread adopts the
+    held launchers. The
+    real
+    `xdg-open` and a real Ctrl-C were not exercised.
+
+- Version 0.101.7: **Open with** no longer offers an installed application
+  whose `Exec` line would put the file's path into shell code
+  ([ADR-0159](docs/adr/0159-refuse-desktop-entries-that-put-the-file-path-into-shell-code.md)).
+  `Exec=sh -c "editor %f"` expanded to a script holding the raw path, so a
+  workspace file named like `a$(touch x).txt` ran code as the operator outside
+  the sandbox once they confirmed that application. An entry is now left out
+  when a file code is inside a quoted argument or follows a shell, interpreter,
+  or launcher such as `env`; `editor --file=%f`, `editor %f`, and a quoted
+  program path still work. The new test listing entries failed on the unfixed
+  code (it offered all nine hostile entries). Only fixture entries on Linux
+  were tested; no real application or Windows was.
+
 - Version 0.101.6: a search hit beyond the first loaded transcript page no
   longer highlights an unrelated reply, and a session action, send, or cancel
   that finishes after the operator opened another session no longer redraws or
@@ -185,7 +289,7 @@ Changes are recorded here before a release version is assigned.
 - Version 0.102.0: the desktop's Git tab compares a changed file with its
   last commit, the file viewer wraps lines, and the right-hand panel can be
   widened as far as the window allows
-  ([ADR-0159](docs/adr/0159-diff-a-changed-file-against-head-wrap-viewer-lines-and-widen-the-side-panel.md)).
+  ([ADR-0160](docs/adr/0160-diff-a-changed-file-against-head-wrap-viewer-lines-and-widen-the-side-panel.md)).
   - A Git row's menu adds **Diff** after **View**. The new `main` command
     `workspace_file_diff` reads the working file through the broker, as
     **View** does, and its `HEAD` version in process with `gix` from the

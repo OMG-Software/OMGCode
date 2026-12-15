@@ -1,4 +1,4 @@
-# 0159: Diff a changed file against HEAD, wrap viewer lines, and widen the side panel
+# 0160: Diff a changed file against HEAD, wrap viewer lines, and widen the side panel
 
 - Status: Accepted
 - Date: 2026-12-15

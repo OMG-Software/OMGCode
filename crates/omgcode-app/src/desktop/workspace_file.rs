@@ -13,7 +13,7 @@
 //!
 //! [`DesktopService::workspace_file_diff`] compares the file with its version
 //! in the workspace's `HEAD` commit, read in process by `gix` as the Git tab
-//! reads the status (ADR-0085, ADR-0159).
+//! reads the status (ADR-0085, ADR-0160).
 //!
 //! None of these is a model action. They do not need the workspace's `read`
 //! preference, are not journaled, and grant nothing. A started application
@@ -219,7 +219,7 @@ impl DesktopService {
     }
 
     /// One file of the session's registered workspace compared, by line, with
-    /// its version in the workspace's `HEAD` commit (ADR-0159).
+    /// its version in the workspace's `HEAD` commit (ADR-0160).
     ///
     /// The working file is read through the broker as
     /// [`Self::workspace_file_view`] reads it. The `HEAD` version is read in

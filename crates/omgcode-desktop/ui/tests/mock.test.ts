@@ -1489,7 +1489,7 @@ describe("mock workspace files (ADR-0155)", () => {
     ).rejects.toMatchObject({ code: "not_found" });
   });
 
-  it("compares a file with HEAD in runs that add up to both texts (ADR-0159)", async () => {
+  it("compares a file with HEAD in runs that add up to both texts (ADR-0160)", async () => {
     const { invoke } = createMockBackend();
     for (const path of [["src", "main.rs"], ["README.md"]]) {
       const view = (await invoke("workspace_file_diff", { session_id, path })) as FileDiffView;

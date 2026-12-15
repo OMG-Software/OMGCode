@@ -62,7 +62,7 @@ const PAIRS: Array<[string, string]> = [
   ["warn", "warn-bg"],
   ["text", "mark"],
   ["bg", "text"],
-  // The diff view (ADR-0159): code on a changed line, and each sign on its own line's tint.
+  // The diff view (ADR-0160): code on a changed line, and each sign on its own line's tint.
   ["text", "diff-added-bg"],
   ["text", "diff-removed-bg"],
   ["diff-added", "diff-added-bg"],
@@ -138,7 +138,7 @@ describe("theme tokens", () => {
     expect(contrast(token("accent"), token(bg))).toBeGreaterThanOrEqual(3);
   });
 
-  // Added and removed lines must stay apart for red-green colour blindness (ADR-0159). A CIE76
+  // Added and removed lines must stay apart for red-green colour blindness (ADR-0160). A CIE76
   // difference above about 10 is plainly visible side by side; the signs and the line tints are
   // held well above it. The + and − signs carry the change without colour as well.
   it.each(Object.keys(DEFICIENCIES))("added and removed stay distinct under %s", (deficiency) => {

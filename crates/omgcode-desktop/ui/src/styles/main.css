@@ -356,7 +356,7 @@ button.files-row:hover {
   border-top: 1px solid var(--border);
 }
 
-/* The read-only file viewer (ADR-0155) and diff view (ADR-0159). The UA sheet hides a closed
+/* The read-only file viewer (ADR-0155) and diff view (ADR-0160). The UA sheet hides a closed
    dialog; only an open one is laid out as a grid. Both classes name the width, so it wins over
    the generic `.dialog` width whatever the order of the rules. */
 .dialog.file-viewer {

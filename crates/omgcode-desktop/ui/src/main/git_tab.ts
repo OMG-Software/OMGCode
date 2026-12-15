@@ -72,7 +72,7 @@ export function groupPaths(paths: readonly GitPathView[]): Group[] {
  * workspace from the session's record; this view sends only the session id. Every name is
  * shown as a text node. Tooltips hold fixed text only, never a path. A path Rust marks openable
  * has the Files tab's menu to view it or open it with another application (ADR-0155), plus
- * **Diff**, which compares it with its version in the last commit (ADR-0159); it is sent back
+ * **Diff**, which compares it with its version in the last commit (ADR-0160); it is sent back
  * split at `/`, and Rust checks it again.
  */
 export function createGitTab(viewer: FileViewer): PanelView {

@@ -1,7 +1,7 @@
 import type { DiffRunView, FileDiffView } from "../ipc/types";
 
 /**
- * Turns Rust's comparison of a file with its `HEAD` version (ADR-0159) into rows to draw. Rust
+ * Turns Rust's comparison of a file with its `HEAD` version (ADR-0160) into rows to draw. Rust
  * sends both texts and the runs that align them; this module only splits and pairs lines, so
  * nothing here decides what changed.
  */

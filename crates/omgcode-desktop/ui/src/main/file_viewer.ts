@@ -63,7 +63,7 @@ export interface FileViewer {
   element: HTMLDialogElement;
   /** Opens the viewer on `target` and reads it; a later call replaces an earlier one. */
   show(target: FileTarget): void;
-  /** Opens the viewer on `target` compared with its `HEAD` version (ADR-0159). */
+  /** Opens the viewer on `target` compared with its `HEAD` version (ADR-0160). */
   showDiff(target: FileTarget): void;
   close(): void;
 }
@@ -175,7 +175,7 @@ function splitTable(rows: readonly DiffRow[], largest: number): HTMLElement {
 
 /**
  * A read-only viewer for one workspace file (ADR-0155) that can also compare it with its `HEAD`
- * version (ADR-0159). Rust returns at most 1 MiB of text per side, or says a side is binary or
+ * version (ADR-0160). Rust returns at most 1 MiB of text per side, or says a side is binary or
  * too large. Every line is untrusted and goes into its own text node, so nothing in it is markup,
  * a link, or a style. Nothing can be edited or saved, and nothing is sent back.
  *
@@ -347,7 +347,7 @@ export function createFileViewer(): FileViewer {
     setStatus(null);
     body.hidden = false;
     if (lines.length > MAX_ROWS) {
-      // One text node, as before ADR-0159: no numbers or marks, but the wrap choice still holds.
+      // One text node, as before ADR-0160: no numbers or marks, but the wrap choice still holds.
       setNotes(
         `This file has more than ${MAX_ROWS.toLocaleString("en")} lines, so it is shown without line numbers or wrap marks.`,
       );

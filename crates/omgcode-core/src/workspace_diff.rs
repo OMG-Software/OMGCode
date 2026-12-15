@@ -1,5 +1,5 @@
 //! Compare one file of a registered workspace with its version in `HEAD`, for
-//! the operator's diff view (ADR-0159).
+//! the operator's diff view (ADR-0160).
 //!
 //! Like the view of a file (ADR-0155) this is not a model action and not a
 //! policy decision: it does not need the workspace's `read` preference, writes

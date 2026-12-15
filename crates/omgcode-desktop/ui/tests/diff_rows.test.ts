@@ -6,7 +6,7 @@ function compared(old_text: string, new_text: string, runs: DiffRunView[]) {
   return diffRows({ old_text, new_text, runs });
 }
 
-describe("splitting lines as Rust counts them (ADR-0159)", () => {
+describe("splitting lines as Rust counts them (ADR-0160)", () => {
   it("ends a line after each newline and keeps a last line without one", () => {
     expect(splitLines("")).toEqual([]);
     expect(splitLines("a")).toEqual(["a"]);

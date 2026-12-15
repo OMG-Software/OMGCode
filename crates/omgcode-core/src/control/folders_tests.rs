@@ -141,6 +141,45 @@ fn a_grant_records_the_folder_with_a_derived_name() {
     );
 }
 
+/// An audit of a granted folder's scope records the owning workspace, so the
+/// decision returns and the event replays.
+#[test]
+fn evaluating_a_granted_folder_returns_the_decision_and_replays() {
+    use crate::policy::{DecisionReason, Operation, PolicyRequest};
+    let mut scene = scene();
+    let folder = scene.outside("tools");
+    let granted = scene.grant(&folder, None, READ).expect("grant");
+    let session = uuid::Uuid::new_v4();
+    let binding = scene
+        .store
+        .bind_session(session, scene.workspace_id)
+        .expect("binding");
+
+    let decision = scene
+        .store
+        .evaluate(
+            &binding,
+            &PolicyRequest {
+                session_id: session,
+                workspace_id: granted.id(),
+                operation: Operation::Read,
+            },
+        )
+        .expect("the folder is audited");
+
+    assert_eq!(decision.reason(), DecisionReason::Enabled);
+    let Scene {
+        store,
+        data,
+        _directory,
+        ..
+    } = scene;
+    let revision = store.revision();
+    drop(store);
+    let reopened = ControlStore::open(&data).expect("the audit replays");
+    assert_eq!(reopened.revision(), revision);
+}
+
 /// The journal replays a grant, a change, and a removal in order.
 #[test]
 fn replay_restores_grants_changes_and_removals() {

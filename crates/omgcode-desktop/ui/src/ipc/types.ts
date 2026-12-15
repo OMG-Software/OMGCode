@@ -1157,7 +1157,7 @@ export interface FileView {
   max_bytes: number;
 }
 
-/** Consecutive lines that differ the same way between `HEAD` and the working file (ADR-0159). */
+/** Consecutive lines that differ the same way between `HEAD` and the working file (ADR-0160). */
 export interface DiffRunView {
   kind: "same" | "removed" | "added";
   /** At least one. */
@@ -1165,7 +1165,7 @@ export interface DiffRunView {
 }
 
 /**
- * A workspace file compared with its version in `HEAD` (ADR-0159). A line ends after each `\n`,
+ * A workspace file compared with its version in `HEAD` (ADR-0160). A line ends after each `\n`,
  * and a last line without one is still a line; the `same` and `removed` runs count the lines of
  * `old_text`, and the `same` and `added` runs those of `new_text`. Both texts are untrusted.
  */

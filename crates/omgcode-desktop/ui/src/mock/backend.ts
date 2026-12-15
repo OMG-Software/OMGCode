@@ -323,7 +323,7 @@ function mockFileView(path: unknown): FileView {
 }
 
 /**
- * A fixed comparison with `HEAD` (ADR-0159) for every text file: a changed line, a long line for
+ * A fixed comparison with `HEAD` (ADR-0160) for every text file: a changed line, a long line for
  * Wrap lines, and a removed and an added block. The untracked file is new; the tree's
  * markup-named entry and `Cargo.toml` stand in for a binary and a large side.
  */

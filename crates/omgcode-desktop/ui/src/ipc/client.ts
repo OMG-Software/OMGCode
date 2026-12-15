@@ -179,7 +179,7 @@ export const api = {
     invokeCommand<FileView>("workspace_file_view", { session_id: sessionId, path }),
   /**
    * One workspace file compared by line with its version in `HEAD`, which Rust reads in process
-   * with no program run (ADR-0159). Read-only.
+   * with no program run (ADR-0160). Read-only.
    */
   workspaceFileDiff: (sessionId: string, path: string[]) =>
     invokeCommand<FileDiffView>("workspace_file_diff", { session_id: sessionId, path }),
