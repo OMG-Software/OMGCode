@@ -1,0 +1,363 @@
+//! Create and remove a session's linked worktree in process with `gix`
+//! (ADR-0163). No program runs: no hook, no filter, no `git`.
+//!
+//! Both run in the confined Git worker. The host gives the worker the parent
+//! repository's folders and the new worktree folder, which core created empty
+//! in the worktree root, as the only writable places.
+
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
+use gix::ObjectId;
+use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
+use gix::refs::{FullName, Target};
+use serde::{Deserialize, Serialize};
+
+use crate::git_read::layout::Bounds;
+
+use super::branch::{full_name, refuse_taken, validate_name};
+use super::commit::signature;
+use super::open::{Opened, open_with};
+use super::{Applied, Expectations, GitIdentity, GitWriteError, unreadable};
+
+/// The references a new worktree may start from, in order of preference,
+/// after the target of `refs/remotes/origin/HEAD`.
+const BASE_CANDIDATES: [&str; 4] = [
+    "refs/remotes/origin/main",
+    "refs/remotes/origin/master",
+    "refs/heads/main",
+    "refs/heads/master",
+];
+/// The symbolic reference that names the remote's default branch.
+const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
+
+/// A new linked worktree on a new branch.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorktreeAddRequest {
+    /// The new branch, without `refs/heads/`.
+    pub branch: String,
+    /// The empty folder core created for the worktree.
+    pub destination: std::path::PathBuf,
+}
+
+/// A worktree that was added.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorktreeAdded {
+    /// The new branch's full name.
+    pub branch: String,
+    /// The full name of the reference the branch started from.
+    pub base: String,
+    /// The commit the branch and the checkout are at, as hex.
+    pub commit: String,
+}
+
+/// A linked worktree to remove.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorktreeRemoveRequest {
+    /// The worktree folder.
+    pub worktree: std::path::PathBuf,
+    /// The branch the worktree was made on, without `refs/heads/`, to delete
+    /// when it is merged into the parent's `HEAD`; `None` keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete_branch: Option<String>,
+}
+
+/// What a removal did with the branch.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchOutcome {
+    /// Not asked to delete it.
+    Kept,
+    /// Deleted.
+    Deleted,
+    /// Kept because its tip is not reachable from the parent's `HEAD`.
+    KeptNotMerged,
+    /// Kept because no commit identity is recorded to sign its deletion.
+    KeptNoIdentity,
+    /// Kept because it no longer exists or could not be checked.
+    KeptUnavailable,
+}
+
+/// A worktree that was removed.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorktreeRemoved {
+    /// Whether every file of the worktree folder was deleted. The folder
+    /// itself may remain empty: the worker cannot delete it on Linux, where
+    /// its parent is not writable, so core removes it.
+    pub files_removed: bool,
+    /// What happened to the branch.
+    pub branch: BranchOutcome,
+}
+
+/// Overrides that give `gix` a reference-log identity, or turn the reference
+/// log off when there is none, so a write never takes an identity from the
+/// repository's own configuration (which the isolated open drops).
+fn identity_overrides(identity: Option<&GitIdentity>) -> Vec<String> {
+    match identity {
+        Some(identity) => vec![
+            format!("user.name={}", identity.name()),
+            format!("user.email={}", identity.email()),
+            format!("committer.name={}", identity.name()),
+            format!("committer.email={}", identity.email()),
+        ],
+        None => vec![String::from("core.logAllRefUpdates=false")],
+    }
+}
+
+/// The reference a new worktree starts from and its commit.
+fn resolve_base(repository: &gix::Repository) -> Result<(FullName, ObjectId), GitWriteError> {
+    let mut candidates: Vec<FullName> = Vec::new();
+    if let Some(head) = repository
+        .try_find_reference(ORIGIN_HEAD)
+        .map_err(unreadable)?
+        && let Target::Symbolic(target) = &head.inner().target
+        && target.as_bstr().starts_with(b"refs/remotes/origin/")
+    {
+        candidates.push(target.clone());
+    }
+    for name in BASE_CANDIDATES {
+        candidates.push(FullName::try_from(name).map_err(unreadable)?);
+    }
+    for name in candidates {
+        let Some(mut reference) = repository
+            .try_find_reference(name.as_ref())
+            .map_err(unreadable)?
+        else {
+            continue;
+        };
+        let commit = reference
+            .peel_to_commit()
+            .map_err(|_| GitWriteError::UnknownRevision)?;
+        return Ok((name, commit.id));
+    }
+    Err(GitWriteError::WorktreeBaseMissing)
+}
+
+/// Open the parent repository, which must be a plain `<folder>/.git`.
+fn open_parent(repository: &Path, identity: Option<&GitIdentity>) -> Result<Opened, GitWriteError> {
+    let opened = open_with(
+        repository,
+        Bounds::folder(repository),
+        identity_overrides(identity),
+    )?;
+    if opened.contained.git_dir != opened.contained.common_dir {
+        // A worktree is made from an ordinary workspace only.
+        return Err(GitWriteError::Refused);
+    }
+    Ok(opened)
+}
+
+/// Create `request.branch` at the tip of the main branch and add a linked
+/// worktree on it at `request.destination`, an empty folder.
+///
+/// The branch is created with a compare-and-swap that requires it to be
+/// absent. When the worktree cannot be added, the branch is deleted again if
+/// it still points where it was created.
+///
+/// # Errors
+///
+/// [`GitWriteError::WorktreeBaseMissing`] when no main branch is found,
+/// [`GitWriteError::BranchExists`], [`GitWriteError::WorktreeDestination`]
+/// for a destination that is not an empty folder, and any other
+/// [`GitWriteError`].
+pub fn add_worktree(
+    repository: &Path,
+    request: &WorktreeAddRequest,
+    identity: Option<&GitIdentity>,
+    should_interrupt: &AtomicBool,
+) -> Result<WorktreeAdded, GitWriteError> {
+    validate_name(&request.branch)?;
+    check_empty_destination(&request.destination)?;
+    let opened = open_parent(repository, identity)?;
+    let repo = opened.repository();
+    let (base, commit) = resolve_base(repo)?;
+    let name = full_name(&request.branch)?;
+    refuse_taken(repo, &name, opened.settings.ignorecase())?;
+    let message = format!("branch: Created from {}", base.as_bstr());
+    let edit = RefEdit {
+        change: Change::Update {
+            log: LogChange {
+                mode: RefLog::AndReference,
+                force_create_reflog: false,
+                message: message.into(),
+            },
+            expected: PreviousValue::MustNotExist,
+            new: Target::Object(commit),
+        },
+        name: name.clone(),
+        deref: false,
+    };
+    edit_reference(repo, edit, identity)?;
+    let added = repo.add_worktree(
+        &request.destination,
+        gix::worktree::add::Head::Attached(name.clone()),
+        gix::progress::Discard,
+        should_interrupt,
+    );
+    match added {
+        Ok(_) => Ok(WorktreeAdded {
+            branch: name.as_bstr().to_string(),
+            base: base.as_bstr().to_string(),
+            commit: commit.to_string(),
+        }),
+        Err(_) => {
+            // `gix` rolled back what it created. Take the branch back too,
+            // only if it is still where it was put.
+            let undo = RefEdit {
+                change: Change::Delete {
+                    expected: PreviousValue::MustExistAndMatch(Target::Object(commit)),
+                    log: RefLog::AndReference,
+                },
+                name,
+                deref: false,
+            };
+            // The add failed either way; a branch that cannot be deleted is
+            // left for the operator, who sees the add fail.
+            let _ = edit_reference(repo, undo, identity);
+            Err(GitWriteError::Unreadable)
+        }
+    }
+}
+
+/// Remove the linked worktree at `request.worktree`, refusing one with
+/// modified or untracked files, an initialized submodule, or a lock, and
+/// then delete the branch when asked and when it is merged into the parent's
+/// `HEAD`.
+///
+/// # Errors
+///
+/// [`GitWriteError::WorktreeMissing`] when the folder is not a linked
+/// worktree of the repository, [`GitWriteError::WorktreeDirty`],
+/// [`GitWriteError::WorktreeLocked`], and any other [`GitWriteError`].
+pub fn remove_worktree(
+    repository: &Path,
+    request: &WorktreeRemoveRequest,
+    identity: Option<&GitIdentity>,
+) -> Result<WorktreeRemoved, GitWriteError> {
+    if let Some(branch) = &request.delete_branch {
+        validate_name(branch)?;
+    }
+    let opened = open_parent(repository, identity)?;
+    let repo = opened.repository();
+    let wanted = crate::git_read::layout::resolved(&request.worktree)?;
+    let mut found = None;
+    for proxy in repo.worktrees().map_err(unreadable)? {
+        let Ok(base) = proxy.base() else {
+            continue;
+        };
+        if crate::git_read::layout::resolved(&base).ok().as_ref() == Some(&wanted) {
+            found = Some(proxy);
+            break;
+        }
+    }
+    let proxy = found.ok_or(GitWriteError::WorktreeMissing)?;
+    if proxy.is_locked() {
+        return Err(GitWriteError::WorktreeLocked);
+    }
+    let removal = repo
+        .prepare_remove_worktree(&wanted)
+        .map_err(|_| GitWriteError::WorktreeMissing)?
+        .options(gix::worktree::remove::Options {
+            thread_limit: Some(1),
+            ..gix::worktree::remove::Options::default()
+        })
+        .remove(gix::worktree::remove::Force::Never, gix::progress::Discard);
+    if let Err(error) = removal {
+        return Err(removal_refusal(&error).unwrap_or(GitWriteError::Unreadable));
+    }
+    // The folder itself cannot be removed inside the sandbox on Linux, so
+    // the files are checked here and core removes the empty folder.
+    let files_removed = match std::fs::read_dir(&wanted) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    };
+    let branch = match &request.delete_branch {
+        None => BranchOutcome::Kept,
+        Some(_) if !files_removed => BranchOutcome::Kept,
+        Some(branch) => delete_merged_branch(&opened, branch, identity),
+    };
+    Ok(WorktreeRemoved {
+        files_removed,
+        branch,
+    })
+}
+
+/// Delete `branch` if it is merged into `HEAD`, as `git branch -d` would.
+fn delete_merged_branch(
+    opened: &Opened,
+    branch: &str,
+    identity: Option<&GitIdentity>,
+) -> BranchOutcome {
+    let Some(identity) = identity else {
+        return BranchOutcome::KeptNoIdentity;
+    };
+    let tip = match super::branch::prepare_delete(opened, branch) {
+        Ok(super::Prepared {
+            expectations: Expectations::BranchDelete { tip },
+            ..
+        }) => tip,
+        Err(GitWriteError::BranchNotMerged) => return BranchOutcome::KeptNotMerged,
+        _ => return BranchOutcome::KeptUnavailable,
+    };
+    match super::branch::apply_delete(opened, branch, &tip, identity) {
+        Ok(Applied::Branch { .. }) => BranchOutcome::Deleted,
+        Err(GitWriteError::BranchNotMerged) => BranchOutcome::KeptNotMerged,
+        _ => BranchOutcome::KeptUnavailable,
+    }
+}
+
+/// The refusal a failed `gix` removal reports, or `None` when it failed
+/// for another reason, such as the folder itself not being removable.
+fn removal_refusal(error: &gix::Error) -> Option<GitWriteError> {
+    let refusal = error.downcast_any_ref::<gix::worktree::remove::Error>()?;
+    Some(match refusal {
+        gix::worktree::remove::Error::Dirty { .. }
+        | gix::worktree::remove::Error::ContainsSubmodule { .. } => GitWriteError::WorktreeDirty,
+        gix::worktree::remove::Error::Locked { .. } => GitWriteError::WorktreeLocked,
+        _ => GitWriteError::WorktreeMissing,
+    })
+}
+
+/// Refuse a destination that is not an existing, empty folder reached
+/// without a link.
+fn check_empty_destination(destination: &Path) -> Result<(), GitWriteError> {
+    let metadata =
+        std::fs::symlink_metadata(destination).map_err(|_| GitWriteError::WorktreeDestination)?;
+    if !metadata.file_type().is_dir() {
+        return Err(GitWriteError::WorktreeDestination);
+    }
+    let mut entries =
+        std::fs::read_dir(destination).map_err(|_| GitWriteError::WorktreeDestination)?;
+    if entries.next().is_some() {
+        return Err(GitWriteError::WorktreeDestination);
+    }
+    Ok(())
+}
+
+/// Apply one reference edit, with `identity` in its log, or with no log when
+/// there is no identity.
+fn edit_reference(
+    repository: &gix::Repository,
+    edit: RefEdit,
+    identity: Option<&GitIdentity>,
+) -> Result<(), GitWriteError> {
+    let signature = identity.map(signature);
+    let mut buffer = gix::date::parse::TimeBuf::default();
+    let committer = signature
+        .as_ref()
+        .map(|signature| signature.to_ref(&mut buffer));
+    repository
+        .edit_references_as([edit], committer)
+        .map(|_| ())
+        .map_err(|error| {
+            if error.is_conflict() {
+                GitWriteError::BranchExists
+            } else {
+                GitWriteError::Unreadable
+            }
+        })
+}

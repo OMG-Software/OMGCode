@@ -93,7 +93,14 @@ fn the_default_root_is_created_and_recorded_with_the_first_worktree() {
     let mut scene = scene();
     assert!(!scene.store.has_worktree_root());
     let expected = scene.root.join(DEFAULT_WORKTREE_FOLDER);
-    assert_eq!(scene.store.worktree_root_path(), Some(fs::canonicalize(&scene.root).expect("root").join(DEFAULT_WORKTREE_FOLDER)));
+    assert_eq!(
+        scene.store.worktree_root_path(),
+        Some(
+            fs::canonicalize(&scene.root)
+                .expect("root")
+                .join(DEFAULT_WORKTREE_FOLDER)
+        )
+    );
     assert!(!expected.exists());
 
     let revision = scene.store.revision();
@@ -126,7 +133,10 @@ fn the_operator_chooses_a_root_outside_the_development_root_and_resets_it() {
     let mut scene = scene();
     let revision = scene.store.revision();
     let outside = scene.outside.clone();
-    scene.store.set_worktree_root(&outside, revision).expect("set");
+    scene
+        .store
+        .set_worktree_root(&outside, revision)
+        .expect("set");
     assert!(scene.store.has_worktree_root());
     assert!(same(
         &scene.store.worktree_root_path().expect("path"),
@@ -134,7 +144,10 @@ fn the_operator_chooses_a_root_outside_the_development_root_and_resets_it() {
     ));
     // Choosing it again records nothing.
     let revision = scene.store.revision();
-    scene.store.set_worktree_root(&outside, revision).expect("same");
+    scene
+        .store
+        .set_worktree_root(&outside, revision)
+        .expect("same");
     assert_eq!(scene.store.revision(), revision);
 
     scene.store.reset_worktree_root(revision).expect("reset");
@@ -175,8 +188,14 @@ fn a_worktree_follows_its_parent_and_blocks_its_unregistration() {
     let (parent, _) = scene.register("app", true);
     let child = scene.worktree(parent, "app-topic").expect("worktree");
     assert_eq!(scene.store.settings_owner(child), parent);
-    assert_eq!(scene.store.worktree(child).expect("record").parent_id(), parent);
-    assert_eq!(scene.store.worktree(child).expect("record").branch(), "omgcode/topic");
+    assert_eq!(
+        scene.store.worktree(child).expect("record").parent_id(),
+        parent
+    );
+    assert_eq!(
+        scene.store.worktree(child).expect("record").branch(),
+        "omgcode/topic"
+    );
     scene
         .store
         .validate_registered_workspace(child)
@@ -208,10 +227,7 @@ fn a_worktree_follows_its_parent_and_blocks_its_unregistration() {
         .expect("host");
     let parent_hosts = scene.store.web_fetch_hosts(parent).len();
     assert_eq!(parent_hosts, 1);
-    assert_eq!(
-        scene.store.web_fetch_hosts(child).len(),
-        1
-    );
+    assert_eq!(scene.store.web_fetch_hosts(child).len(), 1);
 
     // The parent stays registered while it has a worktree.
     let revision = scene.store.revision();
@@ -259,7 +275,10 @@ fn a_worktree_outside_the_development_root_is_in_scope() {
     let (parent, _) = scene.register("app", true);
     let revision = scene.store.revision();
     let outside = scene.outside.clone();
-    scene.store.set_worktree_root(&outside, revision).expect("root");
+    scene
+        .store
+        .set_worktree_root(&outside, revision)
+        .expect("root");
     let child = scene.worktree(parent, "app-topic").expect("worktree");
     scene
         .store

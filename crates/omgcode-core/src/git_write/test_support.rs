@@ -70,14 +70,14 @@ pub(super) fn delete_request(branch: &str) -> GitWriteRequest {
     }
 }
 
-pub(super) fn prepare_in(
+pub(super) fn prepare_here(
     directory: &Path,
     request: &GitWriteRequest,
 ) -> Result<Prepared, GitWriteError> {
     prepare(directory, directory, request)
 }
 
-pub(super) fn apply_in(
+pub(super) fn apply_here(
     directory: &Path,
     request: &GitWriteRequest,
     prepared: &Prepared,
@@ -93,8 +93,8 @@ pub(super) fn apply_in(
 
 /// Prepare and apply in one step.
 pub(super) fn run(directory: &Path, request: &GitWriteRequest) -> Result<Applied, GitWriteError> {
-    let prepared = prepare_in(directory, request)?;
-    apply_in(directory, request, &prepared)
+    let prepared = prepare_here(directory, request)?;
+    apply_here(directory, request, &prepared)
 }
 
 pub(super) fn stage(directory: &Path, paths: &[&str]) -> Applied {

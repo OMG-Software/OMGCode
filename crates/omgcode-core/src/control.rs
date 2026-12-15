@@ -117,10 +117,10 @@ pub use web_hosts::{
     MAX_WEB_FETCH_HOSTS, MAX_WEB_HOST_BYTES, ReviewedHost, WebHostPattern, WebHostRefusal,
 };
 
+pub use subscription::{SubscriptionConnection, SubscriptionRegistration, SubscriptionSignOut};
 pub use worktree::{
     DEFAULT_WORKTREE_FOLDER, MAX_WORKTREE_BRANCH_BYTES, WorktreeRecord, WorktreeRefusal,
 };
-pub use subscription::{SubscriptionConnection, SubscriptionRegistration, SubscriptionSignOut};
 
 pub use skill::{
     MAX_SKILL_ALLOWED_TOOLS, MAX_SKILL_ALLOWED_TOOLS_BYTES, MAX_SKILL_COMPATIBILITY_CHARS,

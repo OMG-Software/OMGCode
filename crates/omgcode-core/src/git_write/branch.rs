@@ -60,7 +60,7 @@ fn matches_id(id: ObjectId, text: &str) -> bool {
     ObjectId::from_hex(text.as_bytes()).is_ok_and(|parsed| parsed == id)
 }
 
-fn full_name(branch: &str) -> Result<FullName, GitWriteError> {
+pub(super) fn full_name(branch: &str) -> Result<FullName, GitWriteError> {
     FullName::try_from(format!("refs/heads/{branch}").as_str())
         .map_err(|_| GitWriteError::InvalidArgument)
 }
@@ -131,7 +131,7 @@ fn same_branch(one: &str, other: &str, fold: bool) -> bool {
 /// existing reference would make impossible. With `fold`, a branch whose name
 /// differs only by case also clashes: its loose file is the same file, and a
 /// new loose file would shadow a packed one.
-fn refuse_taken(
+pub(super) fn refuse_taken(
     repository: &gix::Repository,
     name: &FullName,
     fold: bool,

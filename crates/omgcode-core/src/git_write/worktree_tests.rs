@@ -1,0 +1,335 @@
+//! Session worktrees (ADR-0163): adding a linked worktree on a new branch
+//! from the main branch, removing it, and reading and writing inside it with
+//! the parent's `.git` as the recorded common folder. The `git` oracle checks
+//! what the engine wrote when it is installed.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+use super::test_support::{commit, git, git_available, identity, stage, with_commit, write};
+use super::*;
+
+fn add_request(branch: &str, destination: &Path) -> WorktreeAddRequest {
+    WorktreeAddRequest {
+        branch: branch.to_owned(),
+        destination: destination.to_path_buf(),
+    }
+}
+
+/// A parent repository with one commit and an empty destination folder.
+fn scene() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let (temp, work) = with_commit();
+    let destination = temp.path().join("worktrees").join("work-topic");
+    fs::create_dir_all(&destination).expect("destination");
+    (temp, work, destination)
+}
+
+fn head_id(work: &Path, reference: &str) -> String {
+    let repository = gix::open_opts(work, gix::open::Options::isolated()).expect("open");
+    repository
+        .find_reference(reference)
+        .expect("reference")
+        .peel_to_commit()
+        .expect("commit")
+        .id
+        .to_string()
+}
+
+#[test]
+fn a_worktree_is_added_on_a_new_branch_from_the_main_branch() {
+    let (_temp, work, destination) = scene();
+    let identity = identity();
+    let added = add_worktree(
+        &work,
+        &add_request("omgcode/topic", &destination),
+        Some(&identity),
+        &AtomicBool::new(false),
+    )
+    .expect("added");
+    assert_eq!(added.branch, "refs/heads/omgcode/topic");
+    assert_eq!(added.base, "refs/heads/main");
+    assert_eq!(added.commit, head_id(&work, "refs/heads/main"));
+    assert_eq!(
+        fs::read(destination.join("a.txt")).expect("checked out"),
+        b"one\ntwo\n"
+    );
+    assert!(destination.join(".git").is_file());
+    if git_available() {
+        assert_eq!(git(&destination, &["status", "--porcelain"]), "");
+        assert_eq!(
+            git(&destination, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(),
+            "omgcode/topic"
+        );
+        let list = git(&work, &["worktree", "list", "--porcelain"]);
+        assert!(list.contains("branch refs/heads/omgcode/topic"), "{list}");
+    }
+}
+
+#[test]
+fn origin_head_is_preferred_over_the_local_main_branch() {
+    let (_temp, work, destination) = scene();
+    let first = head_id(&work, "refs/heads/main");
+    write(&work, "b.txt", b"later\n");
+    stage(&work, &["b.txt"]);
+    commit(&work, "second");
+    // The remote's default branch is still at the first commit.
+    let remotes = work.join(".git/refs/remotes/origin");
+    fs::create_dir_all(&remotes).expect("remotes");
+    fs::write(remotes.join("trunk"), format!("{first}\n")).expect("origin/trunk");
+    fs::write(remotes.join("HEAD"), "ref: refs/remotes/origin/trunk\n").expect("origin/HEAD");
+    let added = add_worktree(
+        &work,
+        &add_request("omgcode/topic", &destination),
+        None,
+        &AtomicBool::new(false),
+    )
+    .expect("added");
+    assert_eq!(added.base, "refs/remotes/origin/trunk");
+    assert_eq!(added.commit, first);
+    assert!(!destination.join("b.txt").exists());
+}
+
+#[test]
+fn a_worktree_is_added_without_an_identity_and_writes_no_branch_log() {
+    let (_temp, work, destination) = scene();
+    add_worktree(
+        &work,
+        &add_request("omgcode/topic", &destination),
+        None,
+        &AtomicBool::new(false),
+    )
+    .expect("added");
+    assert!(!work.join(".git/logs/refs/heads/omgcode/topic").exists());
+    assert!(destination.join("a.txt").is_file());
+}
+
+#[test]
+fn an_existing_branch_or_a_used_folder_is_refused_and_nothing_changes() {
+    let (_temp, work, destination) = scene();
+    let interrupt = AtomicBool::new(false);
+    assert_eq!(
+        add_worktree(&work, &add_request("main", &destination), None, &interrupt),
+        Err(GitWriteError::BranchExists)
+    );
+    assert_eq!(fs::read_dir(&destination).expect("dir").count(), 0);
+    write(&destination, "stray.txt", b"x");
+    assert_eq!(
+        add_worktree(
+            &work,
+            &add_request("omgcode/topic", &destination),
+            None,
+            &interrupt
+        ),
+        Err(GitWriteError::WorktreeDestination)
+    );
+    assert!(!work.join(".git/refs/heads/omgcode").exists());
+    assert_eq!(
+        add_worktree(&work, &add_request("-bad", &destination), None, &interrupt),
+        Err(GitWriteError::InvalidArgument)
+    );
+}
+
+#[test]
+fn a_repository_without_a_main_branch_is_refused() {
+    let (_temp, work, destination) = scene();
+    let heads = work.join(".git/refs/heads");
+    fs::rename(heads.join("main"), heads.join("trunk")).expect("rename");
+    fs::write(work.join(".git/HEAD"), "ref: refs/heads/trunk\n").expect("HEAD");
+    assert_eq!(
+        add_worktree(
+            &work,
+            &add_request("omgcode/topic", &destination),
+            None,
+            &AtomicBool::new(false)
+        ),
+        Err(GitWriteError::WorktreeBaseMissing)
+    );
+}
+
+#[test]
+fn reads_and_writes_inside_a_worktree_need_the_recorded_common_folder() {
+    let (_temp, work, destination) = scene();
+    let identity = identity();
+    add_worktree(
+        &work,
+        &add_request("omgcode/topic", &destination),
+        Some(&identity),
+        &AtomicBool::new(false),
+    )
+    .expect("added");
+    let common = work.join(".git");
+    let status = crate::git_read::GitReadRequest {
+        operation: crate::git_read::GitReadOperation::Status,
+        revision: None,
+        path: None,
+        staged: false,
+        limit: None,
+    };
+    // Without the parent's `.git` the layout is outside the boundary.
+    assert!(matches!(
+        crate::git_read::read_repository(
+            &destination,
+            &destination,
+            &status,
+            4096,
+            &AtomicBool::new(false)
+        ),
+        Err(crate::git_read::GitReadError::Refused(_))
+    ));
+    crate::git_read::read_repository_in(
+        &destination,
+        &destination,
+        Some(&common),
+        &status,
+        4096,
+        &AtomicBool::new(false),
+    )
+    .expect("status with the common folder");
+    // A different common folder is refused.
+    let other = tempfile::tempdir().expect("other");
+    assert!(
+        crate::git_read::read_repository_in(
+            &destination,
+            &destination,
+            Some(other.path()),
+            &status,
+            4096,
+            &AtomicBool::new(false),
+        )
+        .is_err()
+    );
+
+    // Stage and commit inside the worktree.
+    write(&destination, "c.txt", b"new\n");
+    let request = GitWriteRequest::Stage {
+        paths: vec!["c.txt".to_owned()],
+    };
+    let prepared =
+        prepare_in(&destination, &destination, Some(&common), &request).expect("prepare");
+    apply_in(
+        &destination,
+        &destination,
+        Some(&common),
+        &request,
+        &prepared.expectations,
+        None,
+    )
+    .expect("stage");
+    let request = GitWriteRequest::Commit {
+        message: "work".to_owned(),
+    };
+    let prepared =
+        prepare_in(&destination, &destination, Some(&common), &request).expect("prepare");
+    apply_in(
+        &destination,
+        &destination,
+        Some(&common),
+        &request,
+        &prepared.expectations,
+        Some(&identity),
+    )
+    .expect("commit");
+    assert_ne!(
+        head_id(&work, "refs/heads/omgcode/topic"),
+        head_id(&work, "refs/heads/main")
+    );
+}
+
+#[test]
+fn a_clean_worktree_is_removed_and_a_merged_branch_deleted() {
+    let (_temp, work, destination) = scene();
+    let identity = identity();
+    add_worktree(
+        &work,
+        &add_request("omgcode/topic", &destination),
+        Some(&identity),
+        &AtomicBool::new(false),
+    )
+    .expect("added");
+    let removed = remove_worktree(
+        &work,
+        &WorktreeRemoveRequest {
+            worktree: destination.clone(),
+            delete_branch: Some("omgcode/topic".to_owned()),
+        },
+        Some(&identity),
+    )
+    .expect("removed");
+    assert!(removed.files_removed);
+    assert_eq!(removed.branch, BranchOutcome::Deleted);
+    assert!(!work.join(".git/worktrees/work-topic").exists());
+    if git_available() {
+        let list = git(&work, &["worktree", "list", "--porcelain"]);
+        assert!(!list.contains("omgcode/topic"), "{list}");
+        assert_eq!(git(&work, &["branch", "--list", "omgcode/topic"]), "");
+    }
+}
+
+#[test]
+fn a_dirty_worktree_is_kept_and_an_unmerged_branch_survives_removal() {
+    let (_temp, work, destination) = scene();
+    let identity = identity();
+    add_worktree(
+        &work,
+        &add_request("omgcode/topic", &destination),
+        Some(&identity),
+        &AtomicBool::new(false),
+    )
+    .expect("added");
+    write(&destination, "untracked.txt", b"work in progress\n");
+    let request = WorktreeRemoveRequest {
+        worktree: destination.clone(),
+        delete_branch: Some("omgcode/topic".to_owned()),
+    };
+    assert_eq!(
+        remove_worktree(&work, &request, Some(&identity)),
+        Err(GitWriteError::WorktreeDirty)
+    );
+    assert!(destination.join("untracked.txt").is_file());
+
+    // Commit it on the branch: the worktree is clean, the branch unmerged.
+    let common = work.join(".git");
+    for request in [
+        GitWriteRequest::Stage {
+            paths: vec!["untracked.txt".to_owned()],
+        },
+        GitWriteRequest::Commit {
+            message: "keep".to_owned(),
+        },
+    ] {
+        let prepared =
+            prepare_in(&destination, &destination, Some(&common), &request).expect("prepare");
+        apply_in(
+            &destination,
+            &destination,
+            Some(&common),
+            &request,
+            &prepared.expectations,
+            Some(&identity),
+        )
+        .expect("apply");
+    }
+    let removed = remove_worktree(&work, &request, Some(&identity)).expect("removed");
+    assert!(removed.files_removed);
+    assert_eq!(removed.branch, BranchOutcome::KeptNotMerged);
+    assert!(work.join(".git/refs/heads/omgcode/topic").is_file());
+}
+
+#[test]
+fn a_folder_that_is_not_a_worktree_of_the_repository_is_refused() {
+    let (temp, work, _destination) = scene();
+    let stray = temp.path().join("stray");
+    fs::create_dir(&stray).expect("stray");
+    assert_eq!(
+        remove_worktree(
+            &work,
+            &WorktreeRemoveRequest {
+                worktree: stray,
+                delete_branch: None,
+            },
+            None
+        ),
+        Err(GitWriteError::WorktreeMissing)
+    );
+}

@@ -243,9 +243,38 @@ pub fn read_repository(
     max_bytes: usize,
     should_interrupt: &AtomicBool,
 ) -> Result<GitReadOutput, GitReadError> {
+    read_repository_in(
+        worktree,
+        boundary,
+        None,
+        request,
+        max_bytes,
+        should_interrupt,
+    )
+}
+
+/// [`read_repository`] for a worktree workspace, whose Git common folder is
+/// `common`, the parent repository's `.git` outside `boundary` (ADR-0163).
+/// With `None` it is [`read_repository`].
+///
+/// # Errors
+///
+/// A [`GitReadError`]; nothing is partly returned.
+pub fn read_repository_in(
+    worktree: &Path,
+    boundary: &Path,
+    common: Option<&Path>,
+    request: &GitReadRequest,
+    max_bytes: usize,
+    should_interrupt: &AtomicBool,
+) -> Result<GitReadOutput, GitReadError> {
     request.validate()?;
     check(should_interrupt)?;
-    let contained = layout::open_contained(worktree, boundary)?;
+    let bounds = layout::Bounds {
+        folder: boundary,
+        common,
+    };
+    let contained = layout::open_contained_in(worktree, bounds)?;
     check(should_interrupt)?;
     let context = Context {
         repository: &contained.repository,

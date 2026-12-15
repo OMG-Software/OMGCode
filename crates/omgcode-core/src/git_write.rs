@@ -50,6 +50,12 @@ mod open;
 mod paths;
 mod stage;
 mod tree;
+mod worktree;
+
+pub use worktree::{
+    BranchOutcome, WorktreeAddRequest, WorktreeAdded, WorktreeRemoveRequest, WorktreeRemoved,
+    add_worktree, remove_worktree,
+};
 
 #[cfg(test)]
 mod index_tests;
@@ -57,6 +63,8 @@ mod index_tests;
 mod test_support;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod worktree_tests;
 
 use std::path::Path;
 
@@ -65,6 +73,7 @@ use thiserror::Error;
 
 pub use crate::control::GitIdentity;
 use crate::git_read::GitReadError;
+use crate::git_read::layout::Bounds;
 
 pub use open::MAX_CONFIG_BYTES;
 
@@ -199,6 +208,26 @@ pub enum GitWriteError {
     #[error("no commit identity is recorded")]
     #[serde(rename = "git_identity_missing")]
     IdentityMissing,
+    /// No main branch was found to start a worktree from (ADR-0163).
+    #[error("no main branch was found to start the worktree from")]
+    #[serde(rename = "git_worktree_base_missing")]
+    WorktreeBaseMissing,
+    /// The worktree folder is not an empty folder.
+    #[error("the worktree folder is not an empty folder")]
+    #[serde(rename = "git_worktree_destination")]
+    WorktreeDestination,
+    /// The folder is not a linked worktree of the repository.
+    #[error("the folder is not a linked worktree of the repository")]
+    #[serde(rename = "git_worktree_missing")]
+    WorktreeMissing,
+    /// The worktree has modified or untracked files or a submodule.
+    #[error("the worktree has modified or untracked files")]
+    #[serde(rename = "git_worktree_dirty")]
+    WorktreeDirty,
+    /// The worktree is locked.
+    #[error("the worktree is locked")]
+    #[serde(rename = "git_worktree_locked")]
+    WorktreeLocked,
 }
 
 impl GitWriteError {
@@ -225,6 +254,11 @@ impl GitWriteError {
             Self::NothingToCommit => "git_nothing_to_commit",
             Self::TooLarge => "git_too_large",
             Self::IdentityMissing => "git_identity_missing",
+            Self::WorktreeBaseMissing => "git_worktree_base_missing",
+            Self::WorktreeDestination => "git_worktree_destination",
+            Self::WorktreeMissing => "git_worktree_missing",
+            Self::WorktreeDirty => "git_worktree_dirty",
+            Self::WorktreeLocked => "git_worktree_locked",
         }
     }
 }
@@ -463,8 +497,29 @@ pub fn prepare(
     boundary: &Path,
     request: &GitWriteRequest,
 ) -> Result<Prepared, GitWriteError> {
+    prepare_in(worktree, boundary, None, request)
+}
+
+/// [`prepare`] for a worktree workspace, whose Git common folder is
+/// `common`, the parent repository's `.git` outside `boundary` (ADR-0163).
+///
+/// # Errors
+///
+/// A [`GitWriteError`]; nothing is partly returned.
+pub fn prepare_in(
+    worktree: &Path,
+    boundary: &Path,
+    common: Option<&Path>,
+    request: &GitWriteRequest,
+) -> Result<Prepared, GitWriteError> {
     request.validate()?;
-    let opened = open::open(worktree, boundary)?;
+    let opened = open::open(
+        worktree,
+        Bounds {
+            folder: boundary,
+            common,
+        },
+    )?;
     match request {
         GitWriteRequest::Stage { paths } => stage::prepare_stage(&opened, paths),
         GitWriteRequest::Unstage { paths } => stage::prepare_unstage(&opened, paths),
@@ -496,8 +551,31 @@ pub fn apply(
     expectations: &Expectations,
     identity: Option<&GitIdentity>,
 ) -> Result<Applied, GitWriteError> {
+    apply_in(worktree, boundary, None, request, expectations, identity)
+}
+
+/// [`apply`] for a worktree workspace, whose Git common folder is `common`,
+/// the parent repository's `.git` outside `boundary` (ADR-0163).
+///
+/// # Errors
+///
+/// As [`apply`].
+pub fn apply_in(
+    worktree: &Path,
+    boundary: &Path,
+    common: Option<&Path>,
+    request: &GitWriteRequest,
+    expectations: &Expectations,
+    identity: Option<&GitIdentity>,
+) -> Result<Applied, GitWriteError> {
     request.validate()?;
-    let opened = open::open(worktree, boundary)?;
+    let opened = open::open(
+        worktree,
+        Bounds {
+            folder: boundary,
+            common,
+        },
+    )?;
     match (request, expectations) {
         (GitWriteRequest::Stage { paths }, Expectations::Stage { paths: expected }) => {
             stage::apply_stage(&opened, paths, expected)

@@ -93,9 +93,7 @@ impl WorktreeRefusal {
             Self::FollowsParent => {
                 "a worktree workspace follows its parent workspace's settings; change them on the parent"
             }
-            Self::HasWorktrees => {
-                "the workspace still has worktree workspaces; remove them first"
-            }
+            Self::HasWorktrees => "the workspace still has worktree workspaces; remove them first",
             Self::ParentIsWorktree => "a worktree cannot be made from a worktree workspace",
             Self::ParentNotRepository => "the workspace folder has no .git folder",
             Self::RootContainsDevelopmentRoot => {
@@ -197,7 +195,10 @@ impl ControlStore {
 
     /// The record of one worktree workspace.
     pub fn worktree(&self, id: WorkspaceId) -> Option<&WorktreeRecord> {
-        self.snapshot.worktrees.iter().find(|record| record.id == id)
+        self.snapshot
+            .worktrees
+            .iter()
+            .find(|record| record.id == id)
     }
 
     /// The workspace whose settings apply to `id`: the parent of a worktree
@@ -315,9 +316,7 @@ impl ControlStore {
         match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_dir() => {}
             Ok(_) => {
-                return Err(ControlError::Worktree(
-                    WorktreeRefusal::DefaultRootUnusable,
-                ));
+                return Err(ControlError::Worktree(WorktreeRefusal::DefaultRootUnusable));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 match std::fs::create_dir(&path) {
@@ -330,9 +329,7 @@ impl ControlStore {
         }
         let directory = DirectoryRecord::capture(&path)?;
         if !development.contains(&directory)? {
-            return Err(ControlError::Worktree(
-                WorktreeRefusal::DefaultRootUnusable,
-            ));
+            return Err(ControlError::Worktree(WorktreeRefusal::DefaultRootUnusable));
         }
         self.check_worktree_root(&directory)?;
         self.append(
@@ -386,14 +383,10 @@ impl ControlStore {
         match std::fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.file_type().is_dir() => {}
             Ok(_) => {
-                return Err(ControlError::Worktree(
-                    WorktreeRefusal::ParentNotRepository,
-                ));
+                return Err(ControlError::Worktree(WorktreeRefusal::ParentNotRepository));
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(ControlError::Worktree(
-                    WorktreeRefusal::ParentNotRepository,
-                ));
+                return Err(ControlError::Worktree(WorktreeRefusal::ParentNotRepository));
             }
             Err(error) => return Err(error.into()),
         }
@@ -490,9 +483,7 @@ impl ControlStore {
     ) -> Result<FileScope, ControlError> {
         self.check_worktree_scope(record)?;
         let path = record.directory.live_path()?;
-        let parent = path
-            .parent()
-            .ok_or(ControlError::DirectoryChanged)?;
+        let parent = path.parent().ok_or(ControlError::DirectoryChanged)?;
         Ok(FileScope {
             root: DirectoryRecord::capture(parent)?,
             workspace: record.directory.clone(),
@@ -551,7 +542,9 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
         }
         Action::WorktreeRootCleared => {
             if state.worktree_root.take().is_none() {
-                return Err(ControlError::Invalid("clearing an unrecorded worktree root"));
+                return Err(ControlError::Invalid(
+                    "clearing an unrecorded worktree root",
+                ));
             }
         }
         Action::WorktreeRegistered { worktree } => {
