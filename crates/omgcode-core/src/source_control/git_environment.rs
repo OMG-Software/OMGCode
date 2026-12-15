@@ -4,16 +4,18 @@
 //! `GIT_CONFIG_KEY_<n>`, and `GIT_CONFIG_VALUE_<n>`, which outranks every
 //! file. A credentialed `git` run, and every `git` a credentialed `gh` run
 //! starts, gets entries that run no credential helper, no hook, and no
-//! file-system monitor, allow only the `https` transport, and turn off
-//! submodule recursion and automatic maintenance. A `git` run then gets one
+//! file-system monitor, allow only the `https` transport (pinning each other
+//! transport Git names, so a repository's `protocol.<name>.allow` loses),
+//! use no bare repository Git finds by searching, and turn off submodule
+//! recursion and automatic maintenance. A `git` run then gets one
 //! `http.<root>/.extraHeader` per web root of each selected account, which
 //! Git sends only to addresses under that root, after any rewriting.
 //!
 //! `GIT_CONFIG_GLOBAL` names a file that cannot exist (beneath the checked
 //! program file, which only administrators can change), because the
 //! sandbox's home folder is writable by every run, and `GIT_CEILING_DIRECTORIES` stops
-//! Git's repository search at the workspace, whose configuration the runner
-//! checked ([`super::git_config`]). The profile's variables that could
+//! Git's repository search at the workspace; the runner checked every
+//! repository that search could reach ([`super::git_config`]). The profile's variables that could
 //! redirect Git, its transport, or the loader are left out
 //! ([`replaced_variable`]).
 
@@ -94,8 +96,20 @@ fn hardening(beneath: &Path) -> Vec<(String, Zeroizing<String>)> {
         ("core.hooksPath", no_hooks),
         ("core.fsmonitor", "false".to_owned()),
         ("core.askPass", String::new()),
+        // A command-scope `protocol.<name>.allow` outranks the repository's,
+        // while `protocol.allow` is read only for a transport that has no
+        // key of its own anywhere, so each transport is pinned (ADR-0158).
         ("protocol.allow", "never".to_owned()),
+        ("protocol.ext.allow", "never".to_owned()),
+        ("protocol.fd.allow", "never".to_owned()),
+        ("protocol.file.allow", "never".to_owned()),
+        ("protocol.git.allow", "never".to_owned()),
+        ("protocol.ssh.allow", "never".to_owned()),
+        ("protocol.http.allow", "never".to_owned()),
         ("protocol.https.allow", "always".to_owned()),
+        // Git takes a bare repository only when it is named, never one it
+        // finds by searching upwards.
+        ("safe.bareRepository", "explicit".to_owned()),
         ("fetch.recurseSubmodules", "false".to_owned()),
         ("push.recurseSubmodules", "no".to_owned()),
         ("submodule.recurse", "false".to_owned()),
