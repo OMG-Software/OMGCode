@@ -1003,12 +1003,19 @@ the arguments again, then:
   start, must then report version 2.31 or later, the first that reads the
   `GIT_CONFIG_COUNT` variables; the runner starts it with `--version`, an
   empty environment, and a 10-second deadline.
-- **Repository configuration.** The repository's `config` and
-  `config.worktree`, and a linked worktree's common folder's, must parse and
-  hold only allowlisted keys: the `core` keys that set file handling, and
-  `remote.*`, `branch.*`, `user.*`, `init.*`, `push.*`, `pull.*`, `fetch.*`,
-  `extensions.*`, `color.*`, and `advice.*` keys that start no program and
-  change no transport.
+- **Repository configuration.** Every repository Git could use for the
+  run is checked, from the working folder up to the workspace
+  ([ADR-0158](adr/0158-check-every-repository-git-could-use-for-a-credentialed-run.md)):
+  - each `.git` folder, valid or not;
+  - each folder that could itself be a bare repository (it holds `HEAD` and
+    any of `objects`, `refs`, or `commondir`);
+  - the folder a `.git` file names, where the search stops.
+
+  Each one's `config` and `config.worktree`, and a linked worktree's common
+  folder's, must parse and hold only allowlisted keys: the `core` keys that
+  set file handling, and `remote.*`, `branch.*`, `user.*`, `init.*`,
+  `push.*`, `pull.*`, `fetch.*`, `extensions.*`, `color.*`, and `advice.*`
+  keys that start no program and change no transport.
 - **`gh` configuration.** `gh` must lie in a read-only profile root outside
   the workspace and every writable granted folder, and its folder holds no
   `config.yml`, `hosts.yml`, or `state.yml`.
@@ -1028,7 +1035,10 @@ without regard to case. A `git` run then gets `GIT_CONFIG_GLOBAL` naming a
 file that cannot exist, `GIT_TERMINAL_PROMPT=0`, and command-scope
 configuration (`GIT_CONFIG_COUNT`): an empty `credential.helper`, a
 `core.hooksPath` that cannot exist, `core.fsmonitor=false`,
-`protocol.allow=never` with `protocol.https.allow=always`,
+`protocol.allow=never` with `protocol.https.allow=always` and
+`protocol.<name>.allow=never` for `ext`, `fd`, `file`, `git`, `ssh`, and
+`http`, so a repository's own per-transport key loses,
+`safe.bareRepository=explicit`,
 `submodule.recurse=false`, `maintenance.auto=false`, and for each account and
 each of its web roots `http.<root>/.extraHeader` holding `Authorization: Basic
 base64(username:token)`. Git matches the header against the final URL, so a
