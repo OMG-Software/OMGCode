@@ -1776,3 +1776,59 @@ fn the_git_identity_is_set_shown_validated_and_cleared() {
     );
     assert_control_error(&again);
 }
+
+/// The worktree root is chosen outside the development root, refused when
+/// it contains the development root, and reset to the default (ADR-0163).
+#[test]
+fn the_worktree_root_is_chosen_refused_and_reset() {
+    let temporary = TempDir::new().expect("temporary directory");
+    let data_root = temporary.path().join("application-data");
+    let outer = temporary.path().join("outer");
+    let development = outer.join("development");
+    let worktrees = temporary.path().join("worktrees");
+    fs::create_dir_all(&development).expect("development");
+    fs::create_dir_all(&worktrees).expect("worktrees");
+    set_root(&data_root, &development);
+
+    let reset = run_cli(
+        &data_root,
+        &["workspace", "reset-worktree-root", "--revision", "1"],
+    );
+    assert_error_code(&reset, "worktree_root_not_recorded");
+    let broad = run_cli(
+        &data_root,
+        &[
+            "workspace",
+            "set-worktree-root",
+            outer.to_str().expect("utf-8"),
+            "--revision",
+            "1",
+        ],
+    );
+    assert_error_code(&broad, "worktree_root_contains_development_root");
+
+    let set = run_cli(
+        &data_root,
+        &[
+            "workspace",
+            "set-worktree-root",
+            worktrees.to_str().expect("utf-8"),
+            "--revision",
+            "1",
+        ],
+    );
+    assert_success(&set);
+    let set = json_output(&set);
+    assert_eq!(set["revision"], 2);
+    assert!(set["worktree_root"].is_object(), "{set}");
+
+    let reset = run_cli(
+        &data_root,
+        &["workspace", "reset-worktree-root", "--revision", "2"],
+    );
+    assert_success(&reset);
+    let reset = json_output(&reset);
+    assert_eq!(reset["revision"], 3);
+    assert!(reset.get("worktree_root").is_none(), "{reset}");
+    assert!(worktrees.is_dir());
+}
