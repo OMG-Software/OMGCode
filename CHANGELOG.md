@@ -360,6 +360,61 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.104.0: a desktop session can run in its own Git worktree
+  ([ADR-0163](docs/adr/0163-create-a-git-worktree-for-each-session-under-a-worktree-root.md)).
+  - **Worktree root.** A **Worktree root** card beside **Development root**
+    on the `settings` window's **All workspaces** page, and the trusted CLI
+    `workspace set-worktree-root` and `reset-worktree-root`, choose where
+    worktrees go, after a native folder dialog and confirmation. The default
+    is `<development root>/.worktrees`, created and recorded with the first
+    worktree. A root that overlaps application storage or a Claude Code
+    sign-in folder, contains the development root, or is a drive root or
+    the home folder or its ancestor is refused. The setup guide shows the
+    card and says what **Fetch origin first** needs.
+  - **New session.** **Create a worktree** (on by default, hidden for a
+    worktree workspace) creates a folder `<workspace>-<slug>-<hex>` in the
+    root and registers it as a worktree workspace of the session's
+    workspace. The confined Git worker creates branch `omgcode/<slug>-<hex>`
+    at the target of `origin/HEAD`, else `origin/main`, `origin/master`,
+    `main`, or `master`, and checks it out in process with `gix`, with no
+    program, hook, or filter. **Fetch origin first** (off by default) runs
+    one confined `git fetch origin` in the workspace through the trusted
+    runner, with the workspace's source control accounts; it needs task
+    networking and an assigned profile that provides `git`. A failure
+    undoes what was recorded.
+  - **Worktree workspaces follow their parent.** Preferences, tool limits,
+    web hosts, toolchain profiles, granted folders, source control accounts,
+    skill overrides, and custom instructions come from the parent; changing
+    them on the worktree is refused with `worktree_follows_parent`, and a
+    parent with worktrees cannot be unregistered. On Linux a command run
+    and a Git write in a worktree may change the parent's `.git`; on Windows
+    the worktree runs in the parent's AppContainer with its own read-write
+    grant. The Git status tab, the status bar's branch, the diff viewer,
+    and the credentialed-run configuration check read a worktree through
+    the parent's recorded `.git`.
+  - **Removal.** After a session is archived, the `main` window offers to
+    remove its worktree when no other active session uses it. After a
+    native confirmation the worker removes a clean worktree (one with
+    changes or untracked files is kept), core removes the empty folder and
+    unregisters it, and the branch is deleted only when merged. The trusted
+    CLI `workspace remove-worktree <id> [--keep-branch]` does the same.
+  - The Git worker's wire protocol is version 3. `gix` gains the
+    `worktree-mutation` feature and seven packages (see the development
+    guide).
+  - Commands: COMMANDS_PLACEHOLDER
+  - Tests:
+    - Core tests add and remove worktrees against the `git` oracle (base
+      order, an existing branch, a used folder, no identity, a dirty
+      worktree, merged and unmerged branches) and read and write inside a
+      worktree only with its recorded common folder; control-store tests
+      cover the root, child registration, inheritance, replay, and scope.
+    - A Linux CLI test creates, reads, stages, commits in, and removes a
+      session worktree through the real confined worker in a delegated
+      cgroup, and reads its branch, status, and diff. A CLI test covers the
+      worktree root commands.
+    - Not run: Windows, a fetch against a real remote, and a worktree
+      created from the running desktop.
+
 - Version 0.103.0: the desktop can check GitHub for a newer OMGCode and save
   its package for the operator to install
   ([ADR-0162](docs/adr/0162-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)).

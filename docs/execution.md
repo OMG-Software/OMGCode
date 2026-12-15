@@ -1218,7 +1218,9 @@ leases admitted under an earlier revision, and fails as not stopped while one
 is held. A worker whose cleanup was unconfirmed holds its lease until the
 process exits. Inside the
 worker, the isolated `gix` open of ADR-0085 applies, only a plain `.git`
-folder or a linked worktree whose folders lie in the workspace is read,
+folder or a linked worktree whose folders lie in the workspace is read (or,
+for a session worktree, whose common folder is the parent's recorded `.git`,
+below),
 alternates and links at key Git entries are refused, and output text is
 sanitised. These checks are defence in depth; the sandbox is the boundary.
 
@@ -1282,6 +1284,48 @@ repository before it retries. One that failed before its worker process
 started, including every refusal the confined runner reports as starting
 nothing, is `failed`. Not yet observed: a write run stopped mid-run by
 a settings change.
+
+### Session worktrees in the Git worker
+
+Version 0.104.0 adds session worktrees
+([ADR-0163](adr/0163-create-a-git-worktree-for-each-session-under-a-worktree-root.md);
+[contract](workspace-permissions.md#worktree-workspaces)). The worker's wire
+protocol is version 3:
+
+- **A worktree workspace's reads and writes.** A request may carry the
+  recorded common folder, the parent workspace's `.git`, which the layout
+  checks accept as the one folder outside the workspace that a linked
+  worktree may name. Core rechecks the folder's identity before each run.
+  A read run gets it read-only. A write run gets it as its only writable
+  folder (the worktree's own Git folder is inside it); on Linux it is bound
+  to its recorded identity. On Windows the worktree runs in its parent's
+  AppContainer, whose read-write grant on the parent folder covers the
+  `.git`, and the worktree has its own read-write grant.
+- **Adding and removing a worktree.** Two actions run on the parent
+  repository, with its Git folders and the worktree folder writable and
+  bound to their identities: `worktree_add` creates the branch with a
+  compare-and-swap and checks out the base commit into the empty folder
+  core created, and `worktree_remove` removes a clean worktree and its
+  `.git/worktrees/<id>` entry and deletes a merged branch. Neither runs a
+  program. They get a 10-minute deadline, 540 seconds of CPU time, 2 GiB of
+  memory, and 64 processes and threads; the checkout uses one worker. On
+  Linux the worker cannot remove the worktree folder itself, so core
+  removes the empty folder after the run.
+- **The optional fetch.** **Fetch origin first** runs `git fetch origin` in
+  the parent workspace through the trusted runner, not the worker: the
+  parent's sandbox, `network` on, the parent's selected source control
+  accounts, and every check of a credentialed run (ADR-0149). It uses the
+  first assigned profile whose name contains `git`, or the first assigned
+  one, a 300-second deadline, 2 GiB of memory, 64 processes, and a 4 GiB
+  disk-growth limit. It is not a model action and has no approval.
+- **Command runs in a worktree.** On Linux a command run in a worktree
+  workspace also gets the parent's `.git` read-write, bound to its identity,
+  and the credentialed configuration check accepts and checks that folder's
+  `config`.
+
+On Linux a test creates a session worktree, reads its status, stages and
+commits in it, has a dirty removal refused, and removes it, all through the
+real confined worker. Untested: Windows, and a fetch against a real remote.
 
 ### Claude Code connection process
 

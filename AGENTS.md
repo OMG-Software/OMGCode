@@ -168,8 +168,18 @@ commit, and create or delete a branch, in that worker, which can write
 only the Git folders on Linux and the workspace on Windows. A call
 prepares, then applies only if the state its approval bound is unchanged.
 Commits use OMGCode's own identity, set in `settings` or by `git-identity`.
-No switch, worktree, or network Git operation exists, and no real model used either tool
-([ADR-0134](docs/adr/0134-write-git-changes-for-the-model-behind-a-git-preference.md)). Chat offers tools only for a
+The model has no switch, worktree, or network Git operation, and no real model used either tool
+([ADR-0134](docs/adr/0134-write-git-changes-for-the-model-behind-a-git-preference.md)).
+A new desktop session can get its own Git worktree (**Create a worktree**, on
+by default): core creates a folder in the worktree root (chosen beside the
+development root, `<development root>/.worktrees` by default), registers it
+as a worktree workspace that follows its parent's settings, and the confined
+worker creates branch `omgcode/<slug>-<hex>` at the main branch with `gix`,
+running no program. **Fetch origin first** runs one confined, credentialed
+`git fetch origin` first and needs task networking. After archive the
+`main` window offers to remove a clean worktree. Only Linux was tested,
+through the real worker; no worktree was created from the running desktop
+([ADR-0163](docs/adr/0163-create-a-git-worktree-for-each-session-under-a-worktree-root.md)). Chat offers tools only for a
 workspace whose `model_tools` preference is enabled. A model write or command
 runs without a per-call approval when its effective state is `allow`.
 There are no other provider adapters than the OpenAI-compatible one and the
