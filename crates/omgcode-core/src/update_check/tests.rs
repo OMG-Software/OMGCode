@@ -344,6 +344,8 @@ fn only_a_hosts_platform_and_architecture_are_offered() {
         "fedora45-armamd64.rpm",
         "fedora45-x86_64x.rpm",
         "x86_64-fedora45-arm64.rpm",
+        "fedora45-x86_64.debug.rpm",
+        "windows-x86_64.exe.zip",
     ];
     let assets: Vec<String> = names
         .iter()

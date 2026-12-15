@@ -104,15 +104,23 @@ impl PackageKind {
                 .filter(|target| !target.is_empty())
                 .map(|_| Self::WindowsArchive);
         }
-        [
-            (".tar.gz", Self::LinuxArchive),
-            (".rpm", Self::Rpm),
-            (".deb", Self::Deb),
-            (".pkg.tar.zst", Self::ArchPackage),
-        ]
-        .into_iter()
-        .find(|(extension, _)| suffix.len() > extension.len() && suffix.ends_with(extension))
-        .map(|(_, kind)| kind)
+        [Self::LinuxArchive, Self::Rpm, Self::Deb, Self::ArchPackage]
+            .into_iter()
+            .find(|kind| {
+                let extension = kind.extension();
+                suffix.len() > extension.len() && suffix.ends_with(extension)
+            })
+    }
+
+    /// The whole file extension of this kind, such as `.pkg.tar.zst`.
+    const fn extension(self) -> &'static str {
+        match self {
+            Self::WindowsArchive => ".zip",
+            Self::LinuxArchive => ".tar.gz",
+            Self::Rpm => ".rpm",
+            Self::Deb => ".deb",
+            Self::ArchPackage => ".pkg.tar.zst",
+        }
     }
 
     /// The platform that installs this kind.
@@ -150,13 +158,15 @@ impl ReleasePackage {
         split_name(&self.name).map_or("", |(_, suffix)| suffix)
     }
 
-    /// Whether the name's architecture, the last `-` part up to its first
-    /// `.`, is exactly `x86_64` or `amd64`, as in `fedora45-x86_64.rpm` or
-    /// `ubuntu24.04-amd64.deb`.
+    /// Whether the name's architecture, the last `-` part once its kind's
+    /// whole extension is removed, is exactly `x86_64` or `amd64`, as in
+    /// `fedora45-x86_64.rpm` or `ubuntu24.04-amd64.deb`. A name that does not
+    /// end in its kind's extension has none.
     fn for_x86_64(&self) -> bool {
-        let last = self.suffix().rsplit('-').next().unwrap_or("");
-        let architecture = last.split('.').next().unwrap_or("");
-        matches!(architecture, "x86_64" | "amd64")
+        self.suffix()
+            .strip_suffix(self.kind.extension())
+            .and_then(|target| target.rsplit('-').next())
+            .is_some_and(|architecture| matches!(architecture, "x86_64" | "amd64"))
     }
 }
 
