@@ -11,25 +11,35 @@
 # after a daemon of this job ends, the next Secret Service call starts an
 # unlocked one instead. Calls in flight when a daemon ends still fail.
 # After a failure, secret-service-diagnostics.sh prints the record.
+#
+# The file that was there before is kept in $RUNNER_TEMP/secret-service.
+# stop-secret-service.sh puts it back and stops the job's daemons. This script
+# runs it when its setup fails, and the workflow runs it last in every Linux
+# job.
 set -euo pipefail
 
 state_dir="${RUNNER_TEMP:?}/secret-service"
 log="$state_dir/daemon.log"
 services_dir="${XDG_RUNTIME_DIR:?}/dbus-1/services"
+activation_file="$services_dir/org.freedesktop.secrets.service"
+script_dir="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$state_dir" "$services_dir"
 
-bash "$(dirname "$0")/apt-install-ubuntu.sh" gnome-keyring
+bash "$script_dir/apt-install-ubuntu.sh" gnome-keyring
 
 now() { date -u +%Y-%m-%dT%H:%M:%S.%NZ; }
 on_exit() {
   if [[ $? -ne 0 ]]; then
     echo "--- $log" >&2
-    cat "$log" >&2
+    cat "$log" >&2 || true
+    # A failed setup leaves the activation file as it was and no daemon of
+    # this job owning the name.
+    bash "$script_dir/stop-secret-service.sh" >&2 || true
   fi
 }
 trap on_exit EXIT
 
-daemon_script="$(cd "$(dirname "$0")" && pwd)/secret-service-daemon.sh"
+daemon_script="$script_dir/secret-service-daemon.sh"
 # The bus splits an Exec line at spaces and gives quotes, backslashes, and
 # percent signs a meaning, so neither path may contain one.
 for path in "$daemon_script" "$state_dir"; do
@@ -40,12 +50,19 @@ for path in "$daemon_script" "$state_dir"; do
       ;;
   esac
 done
-cat >"$services_dir/org.freedesktop.secrets.service" <<EOF
+# Keep the file that was there, for stop-secret-service.sh to put back, and a
+# copy of the one written here, so that script replaces only this one.
+rm -f "$state_dir/activation.orig" "$state_dir/activation.ours"
+if [[ -e "$activation_file" ]]; then
+  cp "$activation_file" "$state_dir/activation.orig"
+fi
+cat >"$state_dir/activation.ours" <<EOF
 [D-BUS Service]
 Name=org.freedesktop.secrets
 Exec=/bin/bash $daemon_script $state_dir
 EOF
-echo "$(now) wrote $services_dir/org.freedesktop.secrets.service" >"$log"
+cp "$state_dir/activation.ours" "$activation_file"
+echo "$(now) wrote $activation_file" >"$log"
 
 bus_driver() {
   busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus "$@"

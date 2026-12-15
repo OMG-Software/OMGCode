@@ -64,6 +64,13 @@ disconnecting.
    path.
 4. The diagnostics step runs after every Linux job. After a success it warns
    when a daemon ended after the start script reported it ready.
+5. `.github/scripts/stop-secret-service.sh` undoes the start script when its
+   setup fails and as the last step of every Linux job. It puts back the
+   activation file that was there before, or removes the job's file, unless
+   another process changed it since. It then reloads the bus and stops each
+   daemon the job's file started: `SIGTERM`, then `SIGKILL` after 5 seconds.
+   A reused runner therefore keeps no override pointing at a removed
+   checkout and no daemon owning the name.
 
 ## Alternatives considered
 

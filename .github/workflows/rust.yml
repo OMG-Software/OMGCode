@@ -86,6 +86,10 @@ jobs:
         env:
           JOB_STATUS: ${{ job.status }}
         run: bash .github/scripts/secret-service-diagnostics.sh "$JOB_STATUS"
+      # Last, so the diagnostics above still see the daemon and the file.
+      - name: Stop the Secret Service and restore its activation file
+        if: always() && runner.os == 'Linux'
+        run: bash .github/scripts/stop-secret-service.sh
 
   # ADR-0069: rerun the file-access suites with the temporary directory, and so
   # every fixture's data root and workspace, on each accepted filesystem. The
@@ -210,3 +214,7 @@ jobs:
         env:
           JOB_STATUS: ${{ job.status }}
         run: bash .github/scripts/secret-service-diagnostics.sh "$JOB_STATUS"
+      # Last, so the diagnostics above still see the daemon and the file.
+      - name: Stop the Secret Service and restore its activation file
+        if: always() && runner.os == 'Linux'
+        run: bash .github/scripts/stop-secret-service.sh

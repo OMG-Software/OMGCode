@@ -135,6 +135,12 @@ tests, a call made after a daemon ends starts an unlocked replacement rather
 than the packaged daemon, whose login collection is locked; calls in flight
 still fail
 ([ADR-0160](adr/0160-read-the-secret-service-before-opening-a-session.md)).
+The start script keeps any activation file that was there before.
+`.github/scripts/stop-secret-service.sh` runs when that setup fails and as the
+last step of every Linux job. It puts the earlier file back, or removes the
+job's file, but leaves a file that another process changed since, with a
+warning. It then reloads the bus and stops each daemon the job's file
+started, by its recorded PID: `SIGTERM`, then `SIGKILL` after 5 seconds.
 `.github/scripts/secret-service-diagnostics.sh` runs after every Linux job.
 After a success it prints one line, or a warning and the evidence below when a
 daemon ended after the start script reported it ready. After a failure it
