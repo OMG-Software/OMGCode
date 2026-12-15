@@ -1210,6 +1210,7 @@ fn prepare(
     };
     // Folders granted to the workspace with `execute` join the sandbox after
     // every other entry, so the profile roots keep their positions (ADR-0118).
+    #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
     let mut granted = granted_folder_roots(control, request.workspace_id)?;
     confinement.read_only.extend(granted.read_only);
     confinement.read_write.extend(granted.read_write);
