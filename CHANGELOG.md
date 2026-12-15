@@ -6,6 +6,20 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.101.4: A command that ran could be reported as failed
+  `output_too_large` when JSON escaping of control bytes (4 KiB of NUL is
+  24 KiB) pushed its result over the message limit; the command's outcome was
+  then lost. The result now cuts the longer stream on a character boundary and
+  sets its `*_truncated` flag until it fits. A cancelled turn also no longer
+  consumes an approved command record before starting the run: it ends as
+  `cancelled` and the record stays. A tool call identifier with a zero-width,
+  bidirectional or other format character is now refused when the reply is
+  parsed and by the session journal, as the action journal already did, so the
+  turn ends as `invalid_tool_call` and not as `audit_unavailable` after an
+  approval. The cancelled-approval unit test failed on the unfixed code
+  (`command_failed` instead of `cancelled`); the other new tests were not run
+  against the unfixed code. A real command with escaped output was not run, and
+  a session journal that already holds such an identifier now fails to replay.
 - Version 0.101.2: context compaction works after a long turn, and its
   summary request asks for a summary
   ([ADR-0157](docs/adr/0157-compact-the-latest-turn-before-a-turn-and-ask-for-the-summary-last.md)).
