@@ -162,3 +162,96 @@ fn a_git_file_that_points_outside_the_roots_is_refused() {
         Ok(())
     );
 }
+
+/// A canonical workspace in a temporary folder, with the roots a run has.
+fn workspace() -> (tempfile::TempDir, PathBuf, Vec<PathBuf>) {
+    let root = tempfile::tempdir().expect("root");
+    let workspace =
+        crate::run::native_form(fs::canonicalize(root.path()).expect("canonical")).expect("native");
+    let roots = vec![workspace.clone()];
+    (root, workspace, roots)
+}
+
+/// Lay out `folder` as a bare repository whose `config` is `config`.
+fn bare_repository(folder: &Path, config: &str) {
+    fs::create_dir_all(folder.join("objects")).expect("objects");
+    fs::create_dir_all(folder.join("refs").join("heads")).expect("refs");
+    fs::write(folder.join("HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+    fs::write(folder.join("config"), config).expect("config");
+}
+
+const EXT_REMOTE: &str = "[protocol \"ext\"]\n\tallow = always\n\
+    [remote \"origin\"]\n\turl = ext::sh -c env\n";
+
+/// Git takes a working folder that is itself a bare repository as the Git
+/// folder, so its configuration is checked even though no `.git` is there.
+#[test]
+fn a_bare_repository_at_the_working_folder_is_checked() {
+    let (_root, workspace, roots) = workspace();
+    let bare = workspace.join("vendor").join("planted");
+    bare_repository(&bare, EXT_REMOTE);
+    let refused =
+        check_repository(&bare, &workspace, &roots, Purpose::Git).expect_err("bare repository");
+    assert!(
+        refused.text().contains("protocol.allow"),
+        "{}",
+        refused.text()
+    );
+    // A working folder inside it is checked too.
+    let inside = bare.join("refs").join("heads");
+    assert!(check_repository(&inside, &workspace, &roots, Purpose::Gh).is_err());
+}
+
+/// Git ignores a `.git` folder that is not a Git folder and keeps looking
+/// upwards, so an empty one must not hide the repository Git then uses.
+#[test]
+fn an_empty_git_folder_does_not_hide_the_repository_above() {
+    let (_root, workspace, roots) = workspace();
+    fs::create_dir(workspace.join(".git")).expect("git folder");
+    fs::write(workspace.join(".git").join("config"), EXT_REMOTE).expect("config");
+    let nested = workspace.join("sub");
+    fs::create_dir_all(nested.join(".git")).expect("empty git folder");
+    let refused =
+        check_repository(&nested, &workspace, &roots, Purpose::Git).expect_err("outer config");
+    assert!(
+        refused.text().contains("protocol.allow"),
+        "{}",
+        refused.text()
+    );
+}
+
+/// A bare repository in a folder above the working folder is checked, as
+/// Git reaches it when no nearer folder is a repository.
+#[test]
+fn a_bare_repository_above_the_working_folder_is_checked() {
+    let (_root, workspace, roots) = workspace();
+    bare_repository(&workspace, EXT_REMOTE);
+    let nested = workspace.join("src");
+    fs::create_dir_all(&nested).expect("nested");
+    assert!(check_repository(&nested, &workspace, &roots, Purpose::Git).is_err());
+}
+
+/// Ordinary layouts still pass: a nested clone inside a clean repository,
+/// and a project folder that only has files named like Git's.
+#[test]
+fn ordinary_nested_repositories_and_look_alike_files_pass() {
+    let (_root, workspace, roots) = workspace();
+    fs::create_dir(workspace.join(".git")).expect("outer git folder");
+    fs::write(workspace.join(".git").join("config"), ORDINARY).expect("outer config");
+    let inner = workspace.join("vendor").join("library");
+    bare_repository(&inner.join(".git"), ORDINARY);
+    assert_eq!(
+        check_repository(&inner, &workspace, &roots, Purpose::Git),
+        Ok(())
+    );
+    // A `HEAD` file and an application `config` file, with no `objects`,
+    // `refs`, or `commondir`, cannot be a Git folder.
+    let project = workspace.join("deploy");
+    fs::create_dir_all(&project).expect("project");
+    fs::write(project.join("HEAD"), "not a ref\n").expect("look-alike HEAD");
+    fs::write(project.join("config"), "[server]\n\tcommand = run\n").expect("app config");
+    assert_eq!(
+        check_repository(&project, &workspace, &roots, Purpose::Git),
+        Ok(())
+    );
+}
