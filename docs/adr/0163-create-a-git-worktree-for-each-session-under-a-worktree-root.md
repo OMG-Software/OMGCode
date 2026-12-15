@@ -99,12 +99,16 @@ Constraints found in the code:
    itself, a case the broker already supports), so it need not lie in the
    development root.
 8. **Sandboxes.** The child's Git common folder is the parent's `.git`.
-   - The Git worker, the Git status tab, the diff viewer, and the
-     credentialed-run configuration check accept a linked worktree whose
-     Git folder is `<parent>/.git/worktrees/<id>` and whose common folder is
-     the recorded parent `.git`, rechecked by identity.
+   - The Git worker, the Git status tab, the status bar's branch, the diff
+     viewer, and the credentialed-run configuration check accept a linked
+     worktree whose Git folder is `<parent>/.git/worktrees/<id>` and whose
+     common folder is the recorded parent `.git`, rechecked by identity. The
+     tab, the branch, and the diff read that folder through its own anchored
+     handle; the diff checks object files in its `objects`. The worker's
+     wire protocol becomes version 3, which carries the common folder.
    - On Linux a command run and a Git write run in the child also get the
-     parent's `.git` read-write.
+     parent's `.git` read-write, bound to its recorded identity, and a read
+     run gets it read-only.
    - On Windows the child runs in its **parent's AppContainer**. The
      parent's grants (its folder, which holds `.git`, and its profile roots)
      cover it, and the child adds one read-write grant on its own folder.
@@ -125,14 +129,17 @@ Constraints found in the code:
     workspace through the trusted runner, with the workspace's selected
     accounts, under all of ADR-0149's binary, argument, and configuration
     checks. This amends ADR-0149 item 7: the operator's own checked fetch at
-    session start is the one non-model `git` run that gets credentials. It
-    needs `execute`, `read`, `write`, and `task_network` to permit it and an
-    assigned profile whose `PATH` has `git`. A failed fetch fails the
-    session start with `worktree_fetch_failed`, and nothing is created.
+    session start is the one non-model `git` run that gets credentials. As
+    a trusted run it needs the parent's `execute` and `task_network`
+    preferences to permit it (`prompt` counts: the operator asked) and an
+    assigned profile of this platform whose `PATH` has `git`; it uses the
+    first assigned profile whose name contains `git`, or else the first
+    assigned one. A failed fetch fails the session start with
+    `worktree_fetch_failed`, and nothing is created.
 12. **Base.** The worker resolves, in order, the target of
     `refs/remotes/origin/HEAD`, then `refs/remotes/origin/main`,
     `refs/remotes/origin/master`, `refs/heads/main`, and `refs/heads/master`.
-    None gives `worktree_base_missing`.
+    None gives `git_worktree_base_missing`.
 13. **Branch and folder.** The branch is `omgcode/<slug>-<6 hex>` and the
     folder `<parent folder name>-<slug>-<6 hex>` in the worktree root, where
     the slug comes from the title (lower-case ASCII letters, digits, and
@@ -149,21 +156,31 @@ Constraints found in the code:
        is set, and no reflog is written otherwise.
     4. The session journal is created in the child workspace.
     A failure after step 1 unregisters the child, revokes its grant, and
-    removes the folder when it is empty; the code names the failed step.
-15. **Worker limits.** The add and remove actions get a 10-minute deadline
-    and 2 GiB of memory, and `gix` runs single-threaded.
+    removes the folder when it is empty; the code names the failed step. A
+    session journal that cannot be created removes the new worktree and its
+    branch again.
+15. **Worker limits.** The add and remove actions get a 10-minute deadline,
+    540 seconds of CPU time, 2 GiB of memory, and 64 processes and threads.
+    The checkout is asked for one worker (`checkout.workers=1`) and the
+    removal for one thread, because the tree limit counts threads.
 16. **No program runs** except the optional `git fetch`. No hook, filter,
     or upstream tracking is set; the branch has no upstream.
 
 ### Removing a worktree
 
 17. **After archive.** Archiving a session whose workspace is a worktree
-    offers **Remove worktree…** in the main window. After a native
-    confirmation that names the folder and branch, core refuses when a
-    turn runs, when another active session uses the worktree, or when the
-    worktree has changes (`worktree_dirty`) or is locked. The worker
-    removes the files and the `.git/worktrees/<id>` entry, then core removes
-    the empty folder, revokes the grant, and unregisters the child.
+    offers **Remove worktree** in the main window (`worktree_offer`,
+    `worktree_remove`). The offer appears only while the session is
+    archived, no turn runs in the worktree, and no other active session
+    records it; `worktree_remove` checks all three again after a native
+    confirmation that names the folder and branch. The worker refuses a
+    worktree with changes or untracked files (`git_worktree_dirty`) or a
+    locked one (`git_worktree_locked`). Otherwise it removes the files and
+    the `.git/worktrees/<id>` entry; on Linux the sandbox does not let it
+    remove the folder itself, so core removes the empty folder, then
+    revokes the grant and unregisters the child. The trusted CLI
+    `workspace remove-worktree <id> [--keep-branch]` does the same without
+    the session checks.
 18. **The branch.** The confirmation can also delete the branch. Core deletes
     it only when its tip is reachable from the parent's `HEAD`, as
     `git branch -d` does, and otherwise keeps it and says so. Removal never
@@ -200,9 +217,14 @@ Constraints found in the code:
 - A session start with **Create a worktree** takes as long as a checkout of
   the base commit and, with a fetch, the fetch. Neither can be cancelled
   from the dialog in this record.
-- The Windows paths (shared container, child grant) compile and are covered
+- On Linux a test creates, reads, writes, and removes a session worktree
+  through the real confined worker, and reads its branch, status, and diff.
+  The Windows paths (shared container, child grant) compile and are covered
   by the cross-platform unit tests of the recorded state, but have not run
-  on Windows. No fetch has reached a real remote.
+  on Windows. No fetch has run against a real remote, and no worktree was
+  created from the running desktop.
+- A worktree left by a failed add may keep its `.git/worktrees/<id>` entry
+  until `git worktree prune`.
 
 ## References
 

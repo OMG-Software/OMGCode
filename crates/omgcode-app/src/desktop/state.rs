@@ -202,12 +202,23 @@ impl Inner {
         retry_busy(|| ControlStore::open_existing(&self.data_root))
     }
 
-    /// Whether current settings register this workspace identifier. An absent
-    /// store registers none.
-    pub(super) fn workspace_registered(&self, workspace: Uuid) -> Result<bool, DesktopError> {
-        Ok(self
-            .open_control()?
-            .is_some_and(|store| store.registered_workspace(workspace).is_some()))
+    /// The registered workspace whose custom instructions `workspace`'s
+    /// turns send: its parent for a session worktree (ADR-0163), itself
+    /// otherwise, and `None` when it is not registered.
+    ///
+    /// # Errors
+    ///
+    /// `busy` when the settings store stays held, `control` when it is
+    /// invalid.
+    pub(super) fn instructions_workspace(
+        &self,
+        workspace: Uuid,
+    ) -> Result<Option<Uuid>, DesktopError> {
+        Ok(self.open_control()?.and_then(|store| {
+            store
+                .registered_workspace(workspace)
+                .map(|registration| *store.settings_owner(registration.id()).as_uuid())
+        }))
     }
 
     /// Read which workspaces are review workspaces, when `needed`.

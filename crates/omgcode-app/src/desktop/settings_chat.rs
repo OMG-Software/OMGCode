@@ -101,9 +101,17 @@ impl DesktopService {
             // recreate the file of a workspace removed meanwhile.
             {
                 let store = self.inner.open_or_create_control()?;
-                store
+                let workspace = store
                     .registered_workspace(request.workspace_id)
                     .ok_or_else(DesktopError::unknown_workspace)?;
+                // A session worktree sends its parent's text (ADR-0163).
+                if store.worktree(workspace.id()).is_some() {
+                    return Err(DesktopError::from_control(
+                        &omgcode_core::control::ControlError::Worktree(
+                            omgcode_core::control::WorktreeRefusal::FollowsParent,
+                        ),
+                    ));
+                }
             }
             // A turn sends the saved global text with these. Removing them
             // needs no room.

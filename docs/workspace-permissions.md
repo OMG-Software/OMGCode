@@ -901,7 +901,9 @@ arguments are optional: `revision` (for `log` and `show`; at most 256 bytes,
 no control characters, not starting with `-`), `path` (a repository-relative
 filter of at most 1,024 bytes that is never opened), `staged` (for `diff`,
 compare the index with `HEAD`), and `limit` (for `log`, 1 to 100 commits,
-default 20). No worktree or network Git operation exists. The `git`
+default 20). The model has no worktree or network Git operation; the
+operator's session worktrees are described under
+[Worktree workspaces](#worktree-workspaces). The `git`
 preference ([below](#git-preference-and-commit-identity-adr-0134)) never
 changes this tool: it follows `read`.
 
@@ -1015,7 +1017,7 @@ It changes the repository without a shell and without a `git` process. Its
   worktree and whose tip is reachable from `HEAD`, like `git branch -d`.
 
 There is no switch, checkout, reset, merge, rebase, tag, stash, worktree, or
-network operation. The tool's arguments are limited to 32 KiB of JSON in all
+network operation for the model. The tool's arguments are limited to 32 KiB of JSON in all
 (the session journal's cap, which a 4,000-character message fits; 64 paths of
 the longest length do not), and a call with
 malformed arguments or an unknown field is answered with the recoverable
@@ -1141,6 +1143,60 @@ Not yet observed: a real model's write calls, and any write run stopped
 mid-run by a settings change. The chat tests that change a real repository
 through the confined worker were not yet observed on Linux, and the test that
 checks every offer condition runs on Linux only.
+
+## Worktree workspaces
+
+A session can run in its own Git worktree
+([ADR-0163](adr/0163-create-a-git-worktree-for-each-session-under-a-worktree-root.md)).
+
+- **Worktree root.** Session worktrees are created in the worktree root:
+  the folder the operator chose with `workspace set-worktree-root <path>
+  --revision <n>` or the **Worktree root** card in the `settings` window,
+  or, when none is recorded, `<development root>/.worktrees`, which the
+  first worktree creates and records. `workspace reset-worktree-root`
+  (**Use default**) forgets the choice; existing worktrees stay where they
+  are. The root may lie outside the development root. Core refuses one that
+  overlaps application storage or a Claude Code sign-in folder, contains the
+  development root, or is a drive root, the home folder, or an ancestor of
+  it. The root itself gets no grant.
+- **Creating one.** With **Create a worktree** on in the new-session dialog
+  (the default for an ordinary workspace), core creates an empty folder
+  `<workspace folder name>-<title slug>-<6 hex>` in the root, records it as a
+  worktree workspace of the parent, and on Windows grants the parent's
+  container read and write on it. The confined Git worker then creates the
+  branch `omgcode/<title slug>-<6 hex>` at the main branch, which is the
+  target of `origin/HEAD`, else `origin/main`, `origin/master`, `main`, or
+  `master`, and checks it out with `gix`. No program, hook, or filter runs,
+  and the branch has no upstream. A failure removes what was recorded.
+- **Fetching first.** **Fetch origin first** (off by default) first runs one
+  confined `git fetch origin` in the parent workspace through the trusted
+  runner, with the network and the parent's selected source control
+  accounts, under every source control check. It needs `execute` and
+  `task_network` (not `deny`) and an assigned toolchain profile that
+  provides `git`. A failed fetch creates nothing (`worktree_fetch_failed`).
+  Without it, the branch starts from `origin/main` as last fetched, or from
+  the local main branch.
+- **Settings follow the parent.** A worktree workspace has the parent's
+  preferences, tool limits, `web_fetch` allowlist, toolchain profile
+  assignments, granted folders, source control accounts, skill overrides,
+  and instructions, read from the parent whenever they are used. Changing
+  any of them on the worktree workspace is refused with
+  `worktree_follows_parent`; change the parent. A package cache root is not
+  inherited. A parent with worktrees cannot be unregistered
+  (`workspace_has_worktrees`).
+- **Sandboxes.** The worktree's Git folder lies in the parent's `.git`,
+  recorded by identity. On Linux a command run and a Git write in the
+  worktree may change that folder, and a Git read may read it. On Windows
+  the worktree runs in the parent's AppContainer, whose grants cover the
+  parent's `.git` and profile roots, plus its own read-write grant.
+- **Removing one.** After a session is archived, the `main` window offers to
+  remove its worktree when no other active session uses it and no turn
+  runs in it. After a native confirmation the confined worker removes a
+  clean worktree (one with changes or untracked files is kept,
+  `git_worktree_dirty`), core removes the empty folder, revokes the grant,
+  and unregisters the worktree workspace. Its branch is deleted only when it
+  is merged into the parent's `HEAD`. The trusted CLI
+  `workspace remove-worktree <id> [--keep-branch]` does the same.
 
 ## Session compatibility
 

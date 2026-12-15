@@ -234,11 +234,10 @@ impl DesktopService {
                     .preferences
                     .lock()
                     .map_err(|_| DesktopError::poisoned())?;
-                if inner.workspace_registered(workspace)? {
-                    instructions::load(&inner.data_root, workspace)
-                        .map_err(|_| DesktopError::instructions_unreadable())?
-                } else {
-                    String::new()
+                match inner.instructions_workspace(workspace)? {
+                    Some(owner) => instructions::load(&inner.data_root, owner)
+                        .map_err(|_| DesktopError::instructions_unreadable())?,
+                    None => String::new(),
                 }
             }
             None => String::new(),
