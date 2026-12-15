@@ -6,6 +6,27 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.101.13: a closed review session runs no text-only turn, and the
+  CLI's JSON output escapes C1 controls, DEL, and bidirectional or zero-width
+  characters. A turn of a review whose control record was closed, but whose
+  journal never recorded `review.closed` (host removed in the trusted CLI, a
+  `HostChanged` close, a skipped desktop write), ran as a text-only turn,
+  including pre-turn compaction and a provider request. It now fails with
+  `review_closed` before either, on the desktop and CLI paths, which share
+  `run_chat_turn_with_clients`. The check runs before the platform's
+  tool-support test, so it also holds where model tools are unsupported, and
+  again just before and after pre-turn compaction, since a review can close
+  after the tool mode was chosen; closing then cancels and joins the turn.
+  `print_json` and the CLI error path used plain
+  `serde_json`, which escapes only U+0000 to U+001F, so U+009B and similar
+  reached the terminal raw despite the documented guarantee; they now use a
+  formatter that escapes every control and core's hidden-format characters.
+  New tests: `a_review_closed_in_the_store_only_runs_no_turn_and_sends_no_request`
+  (failed before the fix: the turn went on to `skill_withdrawn`),
+  `the_check_before_the_first_request_sees_a_review_closed_meanwhile`, the CLI
+  formatter unit test, and `skill_text_with_c1_del_bidi_and_zero_width_characters_is_escaped_in_stdout`
+  (failed before the fix with a raw U+009B on stdout).
+  The Windows path and a real provider were not run.
 - Version 0.101.11: two stale limit texts are corrected.
   - The context and instruction contracts said prompt assembly allows 640
     history messages. The limit has been 2,384 since ADR-0129: 384 plus two

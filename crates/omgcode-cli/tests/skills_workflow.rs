@@ -447,6 +447,37 @@ fn skill_text_with_markup_and_control_characters_round_trips_as_json_data() {
 }
 
 #[test]
+fn skill_text_with_c1_del_bidi_and_zero_width_characters_is_escaped_in_stdout() {
+    // Given a skill body holding characters a terminal acts on or hides.
+    let mut scene = scene();
+    let body = "a\u{9b}31m b\u{9d}0;x\u{9c} c\u{7f} d\u{202e}e f\u{200b}g\n";
+    let skill_md = format!("---\nname: odd-skill\ndescription: Odd text.\n---\n{body}");
+    let folder = write_skill(&scene.sources, "odd-skill", &skill_md);
+    scene.add(&folder);
+
+    // When it is shown, none reaches stdout raw, each is a \u escape, and
+    // parsing returns the original text.
+    let output = run_cli(&scene.data, &["skills", "show", "odd-skill"]);
+    assert_success(&output);
+    let stdout = String::from_utf8(output.stdout.clone()).expect("ASCII-safe stdout");
+    for raw in [
+        '\u{9b}', '\u{9d}', '\u{9c}', '\u{7f}', '\u{202e}', '\u{200b}',
+    ] {
+        assert!(
+            !stdout.contains(raw),
+            "raw U+{:04X} reached stdout",
+            raw as u32
+        );
+    }
+    for escaped in [
+        "\\u009b", "\\u009d", "\\u009c", "\\u007f", "\\u202e", "\\u200b",
+    ] {
+        assert!(stdout.contains(escaped), "{escaped} missing");
+    }
+    assert_eq!(json_output(&output)["skill"]["body"], body);
+}
+
+#[test]
 fn capabilities_report_skill_import_and_registry_without_scripts() {
     // Given a data directory that capabilities does not open.
     let temporary = tempfile::tempdir().expect("temporary directory");
