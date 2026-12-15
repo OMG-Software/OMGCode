@@ -8,9 +8,9 @@ Changes are recorded here before a release version is assigned.
 
 - Version 0.101.11: two stale limit texts are corrected.
   - The context and instruction contracts said prompt assembly allows 640
-    history messages. The limit has been 2,384 since ADR-0129 made the
-    default tool-call count the maximum: 384 plus two per allowed call. They
-    now say 2,384.
+    history messages. The limit has been 2,384 since ADR-0129: 384 plus two
+    for each of the 1,000 tool calls a turn may be allowed. A turn at the
+    500-call default (ADR-0150) keeps 1,384 for history. They now say 2,384.
   - A provider response over its read's byte limit failed with "local model
     response exceeds 1 MiB". The same error also covers an 8 MiB stream, a
     4 MiB model list, a Claude Code reply, and hosted connections. It now
