@@ -517,13 +517,22 @@ mod tests {
     #[allow(unsafe_code)]
     fn a_launcher_left_running_is_reaped_by_a_later_sweep() {
         let _serial = held_tests();
-        // The child runs until the test releases it, so no scheduling pause
-        // can let it exit before `reap` polls it.
-        let child = launcher_command("/bin/sleep", "30")
-            .spawn()
-            .expect("spawn a long-running program");
+        // The child blocks reading its stdin, so it runs until the test
+        // closes the pipe: no timer can let it exit before `reap` polls it,
+        // and a failed assertion drops the pipe, which ends it as well.
+        let mut child = {
+            use std::os::unix::process::CommandExt;
+            std::process::Command::new("/bin/sh")
+                .args(["-c", "read line"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .process_group(0)
+                .spawn()
+                .expect("spawn a program that waits for its release")
+        };
+        let release = child.stdin.take().expect("the child's stdin");
         let pid = child.id() as libc::pid_t;
-        let _cleanup = KillOnDrop(pid);
         reap(
             child,
             |_reaper| Err(std::io::Error::other("no thread")),
@@ -538,28 +547,11 @@ mod tests {
             "the running launcher was not held"
         );
 
-        // SAFETY: this releases the test's own child, which `reap` held.
-        let _released = unsafe { libc::kill(pid, libc::SIGTERM) };
+        drop(release);
         assert!(
             held_reaped_within(pid, Duration::from_secs(5)),
             "the launcher was not reaped once it exited"
         );
-    }
-
-    /// Kills the test's child `pid` when dropped, so a failed assertion
-    /// leaves no process running, and sweeps it from [`HELD`].
-    #[cfg(not(windows))]
-    struct KillOnDrop(libc::pid_t);
-
-    #[cfg(not(windows))]
-    impl Drop for KillOnDrop {
-        #[allow(unsafe_code)]
-        fn drop(&mut self) {
-            // SAFETY: signals the test's own child; once it has been reaped
-            // the call fails with ESRCH and does nothing.
-            let _killed = unsafe { libc::kill(self.0, libc::SIGKILL) };
-            reap_held();
-        }
     }
 
     /// Hold a running `sleep 30` as a launcher no thread could reap.
