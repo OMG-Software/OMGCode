@@ -465,6 +465,19 @@ fn a_download_is_checked_and_saved_at_the_destination() {
     assert_eq!(report.bytes, u64::try_from(body.len()).expect("fits"));
     assert_eq!(report.sha256, digest(&body));
     assert_eq!(fs::read(&destination).expect("saved"), body);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&destination)
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o777,
+            0o600,
+            "only the operator can read the package"
+        );
+    }
     let left: Vec<_> = fs::read_dir(folder.path()).expect("list").collect();
     assert_eq!(left.len(), 1, "no temporary file is left");
     let paths: Vec<String> = fixture

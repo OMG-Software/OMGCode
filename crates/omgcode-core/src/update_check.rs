@@ -38,6 +38,7 @@ use reqwest::redirect::Policy;
 use reqwest::{Client, Response, StatusCode, Url};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use tokio::runtime::Runtime;
 use uuid::Uuid;
 
 mod release;
@@ -332,14 +333,21 @@ pub fn download_package(
     let sums_url = source.package_url(SUMS_NAME)?;
     let package_url = source.package_url(&package.name)?;
     let temporary = folder.join(format!(".omgcode-update-{}.part", Uuid::new_v4()));
-    let outcome = run(async {
-        let client = source.client(source.download_timeout)?;
-        let sums = get(&client, source, &sums_url, deadline, true).await?;
-        let sums = read_bounded(sums, MAX_SUMS_BYTES, deadline).await?;
-        let expected = checksum_for(&sums, &package.name).ok_or(UpdateError::ChecksumMissing)?;
-        let response = get(&client, source, &package_url, deadline, true).await?;
+    let runtime = runtime()?;
+    // The network steps run on the runtime one at a time; every file
+    // operation runs here, outside it, on this blocking thread.
+    let outcome = (|| {
+        let (expected, response) = runtime.block_on(async {
+            let client = source.client(source.download_timeout)?;
+            let sums = get(&client, source, &sums_url, deadline, true).await?;
+            let sums = read_bounded(sums, MAX_SUMS_BYTES, deadline).await?;
+            let expected =
+                checksum_for(&sums, &package.name).ok_or(UpdateError::ChecksumMissing)?;
+            let response = get(&client, source, &package_url, deadline, true).await?;
+            Ok::<_, UpdateError>((expected, response))
+        })?;
         let mut file = create_new(&temporary)?;
-        let written = write_body(response, &mut file, package.size, deadline).await;
+        let written = write_body(&runtime, response, &mut file, package.size, deadline);
         drop(file);
         let (bytes, sha256) = written?;
         if bytes != package.size {
@@ -349,7 +357,7 @@ pub fn download_package(
             return Err(UpdateError::ChecksumMismatch);
         }
         Ok(DownloadReport { bytes, sha256 })
-    });
+    })();
     let report = match outcome {
         Ok(report) => report,
         Err(error) => {
@@ -366,12 +374,16 @@ pub fn download_package(
 
 /// Run one request future on a runtime of its own.
 fn run<T>(work: impl Future<Output = Result<T, UpdateError>>) -> Result<T, UpdateError> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
+    runtime()?.block_on(work)
+}
+
+/// A single-threaded runtime for this call's requests only.
+fn runtime() -> Result<Runtime, UpdateError> {
+    tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
         .build()
-        .map_err(|_| UpdateError::Runtime)?;
-    runtime.block_on(work)
+        .map_err(|_| UpdateError::Runtime)
 }
 
 /// Send one `GET`, following redirects to the download hosts when
@@ -494,8 +506,10 @@ async fn read_bounded(
 }
 
 /// Stream a body of at most `limit` bytes into `file`, flushed to disk, and
-/// return its length and SHA-256.
-async fn write_body(
+/// return its length and SHA-256. Each chunk is read on `runtime`; the file
+/// is written outside it, on the calling blocking thread.
+fn write_body(
+    runtime: &Runtime,
     mut response: Response,
     file: &mut File,
     limit: u64,
@@ -506,15 +520,13 @@ async fn write_body(
     }
     let mut hasher = Sha256::new();
     let mut bytes = 0_u64;
-    while let Some(chunk) = next_chunk(&mut response, deadline).await? {
+    while let Some(chunk) = runtime.block_on(next_chunk(&mut response, deadline))? {
         bytes = u64::try_from(chunk.len())
             .ok()
             .and_then(|length| bytes.checked_add(length))
             .filter(|total| *total <= limit)
             .ok_or(UpdateError::SizeMismatch)?;
         hasher.update(&chunk);
-        // A blocking write on this single-threaded runtime: the call already
-        // runs on a blocking thread, and nothing else shares the runtime.
         file.write_all(&chunk).map_err(UpdateError::Write)?;
     }
     file.sync_all().map_err(UpdateError::Write)?;
@@ -522,13 +534,15 @@ async fn write_body(
 }
 
 /// Create the temporary download file, failing if anything is at its name.
+/// On Unix only the operator can read or write it, and the rename keeps that
+/// mode; on Windows it inherits the chosen folder's permissions.
 fn create_new(path: &Path) -> Result<File, UpdateError> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o644);
+        options.mode(0o600);
     }
     options.open(path).map_err(UpdateError::Write)
 }

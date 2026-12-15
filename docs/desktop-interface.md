@@ -2997,8 +2997,8 @@ where the operator says. The operator installs it
   `https://github.com/OMG-Software/OMGCode/releases/download/latest/`,
   following HTTPS redirects only to `github.com`,
   `objects.githubusercontent.com`, or `release-assets.githubusercontent.com`,
-  and renames a hidden `.part` file onto the chosen name only when the size
-  and SHA-256 match. The notice then says the file name and digest. Nothing
+  and renames a hidden `.part` file, which only the operator can read on
+  Linux, onto the chosen name only when the size and SHA-256 match. The notice then says the file name and digest. Nothing
   is opened, unpacked, or installed.
 - **Limits.** The packages are unsigned, and `SHA256SUMS` comes from the
   same release, so the check finds a damaged or swapped download, not a

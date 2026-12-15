@@ -325,8 +325,9 @@ Changes are recorded here before a release version is assigned.
   - **Download…** sends only the package name. Rust opens a native save
     dialog and fetches `SHA256SUMS` and the package from the release's
     download folder, following HTTPS redirects only to GitHub's three
-    release hosts. A hidden `.part` file is renamed onto the chosen name only
-    when its size and SHA-256 match. Nothing is opened, unpacked, or
+    release hosts. A hidden `.part` file, which only the operator can read on
+    Linux, is renamed onto the chosen name only when its size and SHA-256
+    match. Nothing is opened, unpacked, or
     installed.
   - The `main` window's title shows the running version after **OMGCode**,
     in smaller, muted text.

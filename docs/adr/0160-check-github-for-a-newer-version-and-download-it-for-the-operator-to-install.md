@@ -63,7 +63,8 @@ choose a host, a URL, or a path. The packages are unsigned.
      `github.com`, `objects.githubusercontent.com`, or
      `release-assets.githubusercontent.com`, within 15 minutes.
    - It writes to a new hidden `.omgcode-update-<uuid>.part` file beside the
-     destination, flushes it, and renames it onto the destination only when
+     destination, readable and writable by the operator only on Linux (mode
+     `0600`; on Windows the folder's permissions apply), flushes it, and renames it onto the destination only when
      its size equals the size the release reported and its SHA-256 equals the
      line `SHA256SUMS` gives. Every failure it sees removes the file. The
      download is never opened, unpacked, or run.
