@@ -311,6 +311,9 @@ impl ControlStore {
         now_unix: u64,
     ) -> Result<(), ControlError> {
         let record = self.decidable_record(approval_id, now_unix)?;
+        if approved {
+            self.check_settings_unchanged(record)?;
+        }
         if approved && record.request.operation == ApprovalOperation::FileWrite {
             return Err(ControlError::ApprovalRefused(
                 "approving a file_write request requires the writers-stopped acknowledgement",
@@ -342,6 +345,7 @@ impl ControlStore {
         now_unix: u64,
     ) -> Result<(), ControlError> {
         let record = self.decidable_record(approval_id, now_unix)?;
+        self.check_settings_unchanged(record)?;
         if record.request.operation != ApprovalOperation::FileWrite {
             return Err(ControlError::ApprovalRefused(
                 "the writers-stopped acknowledgement applies only to file_write requests",
@@ -424,6 +428,18 @@ impl ControlStore {
         )?;
         self.add_web_fetch_host(workspace_id, host.pattern().as_str(), revision)
             .map(|_| ())
+    }
+
+    /// Refuse an approval of a record requested under earlier settings, as
+    /// consuming it would. A denial grants nothing and stays possible, so the
+    /// operator can clear a stale request.
+    fn check_settings_unchanged(&self, record: &ApprovalRecord) -> Result<(), ControlError> {
+        if record.request.settings_revision != self.revision() {
+            return Err(ControlError::ApprovalRefused(
+                "the settings changed after the approval was requested",
+            ));
+        }
+        Ok(())
     }
 
     /// The undecided, unexpired record a decision may target.

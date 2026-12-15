@@ -18,8 +18,9 @@ const MAX_HISTORY_MESSAGE_BYTES: usize = 16 * 1024;
 /// and interim assistant replies. The assembled byte limit applies separately.
 ///
 /// The slack was 128 while a default turn held half the call maximum, which left
-/// a default turn 384 messages of history. The default is now the maximum
-/// (ADR-0129), so the slack is 384 to leave the same room.
+/// a default turn 384 messages of history. ADR-0129 made the default the
+/// maximum and raised the slack to 384 to leave the same room. The default is
+/// now 500 calls again (ADR-0150), so a default turn keeps 1,384 messages.
 pub(crate) const MAX_HISTORY_MESSAGES: usize = 384 + 2 * crate::turn::MAX_TOOL_CALLS;
 /// Largest assembled prompt text. 4 MiB leaves a 1M-token window (ADR-0099).
 const MAX_ASSEMBLED_BYTES: usize = 4 * 1024 * 1024;

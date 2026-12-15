@@ -117,7 +117,11 @@ impl Session {
 }
 
 fn args(value: &str) -> Vec<String> {
-    split_exec(value).expect("parses")
+    split_exec(value)
+        .expect("parses")
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect()
 }
 
 #[test]
@@ -131,6 +135,13 @@ fn exec_values_split_on_spaces_and_keep_quoted_spaces_and_escapes() {
     assert_eq!(args("\"\""), [""]);
     assert!(split_exec("app \"unterminated").is_none());
     assert!(split_exec("app \"trailing\\").is_none());
+}
+
+#[test]
+fn exec_arguments_remember_whether_a_token_was_quoted() {
+    let marked = split_exec(r#"a "b %f" c%f "" d"e""#).expect("parses");
+    let flags: Vec<bool> = marked.iter().map(|(_, quoted)| *quoted).collect();
+    assert_eq!(flags, [false, true, false, true, true]);
 }
 
 #[test]
@@ -357,6 +368,62 @@ fn removed_associations_hidden_terminal_and_missing_programs_are_not_offered() {
     );
     session.mimeapps("[Removed Associations]\ntext/plain=removed.desktop;\n");
     assert_eq!(session.ids("/ws/notes.txt", true), ["good.desktop"]);
+}
+
+#[test]
+fn an_entry_that_would_put_the_path_into_shell_code_is_not_offered() {
+    let session = Session::new();
+    for program in ["editor", "sh", "bash", "python3.12", "env"] {
+        session.program(program);
+    }
+    let plain = "MimeType=text/plain;\n";
+    let entries = [
+        ("shq", "sh -c \"editor %f\""),
+        ("bashq", "bash -c 'x %F'"),
+        ("quoted", "editor \"--file=%f\""),
+        ("quotedu", "editor \"--url=%u\""),
+        ("quotedwhole", "editor \"%U\""),
+        ("shunq", "sh -c editor%f"),
+        ("shwhole", "sh -c %f"),
+        ("py", "python3.12 -c %f"),
+        ("env", "env sh -c %f"),
+    ];
+    for (id, exec) in entries {
+        session.app(
+            &format!("{id}.desktop"),
+            &format!("Type=Application\nName={id}\nExec={exec}\n{plain}"),
+        );
+    }
+    for (id, exec) in [
+        ("embedded", "editor --file=%f"),
+        ("plain", "editor %f"),
+        ("uri", "editor %U"),
+        ("shnofile", "sh -c \"editor\""),
+    ] {
+        session.app(
+            &format!("{id}.desktop"),
+            &format!("Type=Application\nName={id}\nExec={exec}\n{plain}"),
+        );
+    }
+    let mut ids = session.ids("/ws/notes.txt", true);
+    ids.sort();
+    assert_eq!(
+        ids,
+        [
+            "embedded.desktop",
+            "plain.desktop",
+            "shnofile.desktop",
+            "uri.desktop"
+        ]
+    );
+}
+
+#[test]
+fn a_quoted_program_path_with_spaces_still_parses() {
+    let dirs = Session::new().dirs;
+    let text = "[Desktop Entry]\nType=Application\nName=App\nExec=\"/bin/true\" %U\n";
+    let entry = parse_entry(&dirs, "a.desktop", Path::new("/a.desktop"), text).expect("offered");
+    assert_eq!(entry.launch.arguments, ["%U"]);
 }
 
 #[test]

@@ -29,10 +29,15 @@ pub(super) fn administrator_protected(path: &Path, _scope: ChangeScope) -> io::R
     // The same rule serves both scopes: anyone else who can write a folder
     // can rename or replace the entries in it, unless the folder is sticky,
     // and a sticky folder that others can write is refused as well.
-    let mode = metadata.mode();
-    let others_write = mode & 0o002 != 0;
-    let group_write = mode & 0o020 != 0 && metadata.gid() != 0;
-    Ok(metadata.uid() == 0 && !others_write && !group_write && !has_access_acl(path)?)
+    Ok(owner_and_mode_protected(metadata.uid(), metadata.mode()) && !has_access_acl(path)?)
+}
+
+/// Whether the owner and mode bits alone leave the object writable by root
+/// only. Any group write is refused, including a group-write bit on a
+/// root-owned object whose group is root: another member of that group could
+/// still write it.
+fn owner_and_mode_protected(uid: u32, mode: u32) -> bool {
+    uid == 0 && mode & 0o022 == 0
 }
 
 /// Whether the object carries a POSIX access ACL, which could grant another
@@ -90,6 +95,16 @@ mod tests {
         assert!(
             !administrator_protected(Path::new("/tmp"), ChangeScope::Entry).expect("read /tmp")
         );
+    }
+
+    #[test]
+    fn mode_rule_refuses_any_group_or_other_write() {
+        assert!(owner_and_mode_protected(0, 0o755));
+        assert!(owner_and_mode_protected(0, 0o555));
+        assert!(!owner_and_mode_protected(0, 0o775));
+        assert!(!owner_and_mode_protected(0, 0o770));
+        assert!(!owner_and_mode_protected(0, 0o757));
+        assert!(!owner_and_mode_protected(1000, 0o755));
     }
 
     #[test]

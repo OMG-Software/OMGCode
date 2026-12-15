@@ -423,3 +423,10 @@ fn the_entity_decoder_is_exposed_to_the_attribute_path_too() {
         "[x](https://example.com/p?a=1&b=2)"
     );
 }
+
+#[test]
+fn an_arabic_letter_mark_entity_is_decoded_for_the_caller_to_remove() {
+    let text = convert("<p>a&#x61C;b</p>");
+    assert!(text.contains('\u{61c}'));
+    assert_eq!(crate::web_fetch::sanitize_text(&text, 1024).0.trim(), "ab");
+}
