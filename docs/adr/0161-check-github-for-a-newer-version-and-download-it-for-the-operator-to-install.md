@@ -91,8 +91,10 @@ choose a host, a URL, or a path. The packages are unsigned.
      file means off. They grant nothing, so they take no settings revision,
      audit event, or confirmation.
    - The automatic check contacts GitHub at most once every six hours,
-     counted from the start of the last attempt, failed or not. **Check
-     now** asks at once and clears the dismissed version. One check or
+     counted from the start of the last attempt, failed or not, including an
+     attempt made before the check was turned off and on again. **Check
+     now** asks at once and clears the dismissed version; a request refused as
+     `busy` or with the check off clears nothing. One check or
      download runs at a time; a second is refused with `busy`, and the
      automatic check answers with the last result instead.
    - The last result is kept in memory only. Turning the check off forgets
@@ -176,6 +178,14 @@ choose a host, a URL, or a path. The packages are unsigned.
   so a network that requires one cannot check.
 - A process that ends during a download leaves its `.part` file in the
   chosen folder.
+- The `.part` file is renamed by name after it is checked. Another account
+  that can write the chosen folder could swap it in between; such an account
+  can as well replace the finished file afterwards, so OMGCode does not use
+  an unnamed temporary file or directory handles, which would need platform
+  code, and the operator should save to a folder only they can write.
+- A DNS lookup still running at the deadline is left to end by itself: each
+  request's runtime shuts down without waiting for it, so neither a check
+  nor a download, nor the one-at-a-time flag, outlasts its deadline.
 - The six-hour interval and one-at-a-time flag bound OMGCode's own requests
   far below GitHub's unauthenticated limit of 60 an hour.
 - Verification: core tests drive the check and download against a loopback

@@ -20,6 +20,22 @@ export interface UpdateNotice {
   element: HTMLElement;
   /** Shows the notice for an available, undismissed version, and hides it otherwise. */
   show(view: UpdateView): void;
+  /**
+   * Asks Rust for the update check's result and shows it, unless a dismissal started meanwhile:
+   * an answer to a request made before the dismissal could still name the dismissed version.
+   */
+  poll(): Promise<void>;
+}
+
+/** Whether `view` is one the notice shows. */
+function offers(view: UpdateView): boolean {
+  return (
+    view.enabled &&
+    view.state === "available" &&
+    !view.dismissed &&
+    view.latest_version !== null &&
+    view.packages.length > 0
+  );
 }
 
 /** A size in MiB with one decimal, for the package list. */
@@ -60,6 +76,10 @@ export function createUpdateNotice(): UpdateNotice {
   /** What is shown, so a poll that finds the same result keeps a message the operator reads. */
   let shownKey: string | null = null;
   let downloading = false;
+  /** The last result received, kept while a download runs and applied when it ends. */
+  let latest: UpdateView | null = null;
+  /** Counts dismissals, so a poll that overlapped one is dropped. */
+  let dismissals = 0;
 
   function hide(): void {
     replaceChildren(element);
@@ -117,10 +137,18 @@ export function createUpdateNotice(): UpdateNotice {
           : `The download failed: ${error.message} (${error.code})`;
     }
     downloading = false;
-    render(view, message);
+    // A result that arrived during the download decides what is shown now: the notice is hidden
+    // if it no longer offers an update, and otherwise drawn from it with this message.
+    const current = latest ?? view;
+    if (offers(current)) {
+      render(current, message);
+    } else {
+      hide();
+    }
   }
 
   async function hideVersion(version: string): Promise<void> {
+    dismissals += 1;
     try {
       show(await api.updateDismiss(version));
     } catch {
@@ -129,13 +157,8 @@ export function createUpdateNotice(): UpdateNotice {
   }
 
   function show(view: UpdateView): void {
-    const visible =
-      view.enabled &&
-      view.state === "available" &&
-      !view.dismissed &&
-      view.latest_version !== null &&
-      view.packages.length > 0;
-    if (!visible) {
+    latest = view;
+    if (!offers(view)) {
       if (!downloading) {
         hide();
       }
@@ -148,5 +171,13 @@ export function createUpdateNotice(): UpdateNotice {
     }
   }
 
-  return { element, show };
+  async function poll(): Promise<void> {
+    const seen = dismissals;
+    const view = await api.updateCheck();
+    if (seen === dismissals) {
+      show(view);
+    }
+  }
+
+  return { element, show, poll };
 }

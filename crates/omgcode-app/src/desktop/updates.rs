@@ -259,7 +259,9 @@ impl DesktopService {
     }
 
     /// `settings` only. Turn **Check for updates** on or off. It grants
-    /// nothing and contacts nothing; turning it off forgets the last result.
+    /// nothing and contacts nothing; turning it off forgets the last result
+    /// but keeps when the last check started, so turning it off and on again
+    /// does not bring the next automatic check forward.
     ///
     /// # Errors
     ///
@@ -281,6 +283,7 @@ impl DesktopService {
             if !request.enabled {
                 *memory = UpdateMemory {
                     generation: memory.generation.wrapping_add(1),
+                    last_attempt: memory.last_attempt,
                     ..UpdateMemory::default()
                 };
             }
@@ -298,6 +301,8 @@ impl DesktopService {
     /// `internal` for a poisoned lock. A failed check is not an error: the
     /// view reports it.
     pub fn settings_check_for_updates(&self) -> Result<UpdateView, DesktopError> {
+        // Taken first, so a refused request leaves the dismissal as it was.
+        let _busy = BusyGuard::take(&self.inner.update_busy)?;
         {
             let _memory = self
                 .inner
@@ -312,8 +317,7 @@ impl DesktopService {
                 save(&self.inner.data_root, &choices).map_err(|_| DesktopError::preferences())?;
             }
         }
-        let _busy = BusyGuard::take(&self.inner.update_busy)?;
-        self.run_check()?;
+        self.run_check(false)?;
         Ok(self.update_view())
     }
 
@@ -327,19 +331,10 @@ impl DesktopService {
     ///
     /// `internal` for a poisoned lock.
     pub fn update_check(&self) -> Result<UpdateView, DesktopError> {
-        let due = {
-            let memory = self
-                .inner
-                .updates
-                .lock()
-                .map_err(|_| DesktopError::poisoned())?;
-            load(&self.inner.data_root).check_for_updates
-                && memory
-                    .last_attempt
-                    .is_none_or(|started| started.elapsed() >= AUTOMATIC_INTERVAL)
-        };
-        if due && let Ok(_busy) = BusyGuard::take(&self.inner.update_busy) {
-            self.run_check()?;
+        // The busy flag first: whether the interval has passed is decided
+        // only by the one caller that may start a check.
+        if let Ok(_busy) = BusyGuard::take(&self.inner.update_busy) {
+            self.run_check(true)?;
         }
         Ok(self.update_view())
     }
@@ -453,16 +448,25 @@ impl DesktopService {
         }
     }
 
-    /// Run one check and record its result, unless the check was turned off
-    /// while it ran: its request is not cancelled, but its result is dropped.
-    /// The caller holds the busy flag.
-    fn run_check(&self) -> Result<(), DesktopError> {
+    /// Run one check and record its result. In one locked step it decides
+    /// whether to start, with the check on and, when `automatic`, the
+    /// interval passed, records the attempt, and notes the generation; a
+    /// check turned off while it ran is not cancelled, but its result is
+    /// dropped. The caller holds the busy flag.
+    fn run_check(&self, automatic: bool) -> Result<(), DesktopError> {
         let generation = {
             let mut memory = self
                 .inner
                 .updates
                 .lock()
                 .map_err(|_| DesktopError::poisoned())?;
+            let waiting = automatic
+                && memory
+                    .last_attempt
+                    .is_some_and(|started| started.elapsed() < AUTOMATIC_INTERVAL);
+            if waiting || !load(&self.inner.data_root).check_for_updates {
+                return Ok(());
+            }
             memory.last_attempt = Some(Instant::now());
             memory.generation
         };

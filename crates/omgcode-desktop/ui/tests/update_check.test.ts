@@ -134,6 +134,47 @@ describe("the update notice (ADR-0161)", () => {
     );
   });
 
+  it("drops a poll that overlapped a dismissal", async () => {
+    let answer: (view: UpdateView) => void = () => undefined;
+    installFakeIpc({
+      update_check: () =>
+        new Promise<UpdateView>((resolve) => {
+          answer = resolve;
+        }),
+      update_dismiss: () => available({ dismissed: true }),
+    });
+    const notice = createUpdateNotice();
+    notice.show(available());
+    const polled = notice.poll();
+    buttonByText(notice.element, DISMISS_LABEL).click();
+    await settle();
+    expect(notice.element.hidden).toBe(true);
+    // The poll was answered from before the dismissal; it does not bring the notice back.
+    answer(available());
+    await polled;
+    expect(notice.element.hidden).toBe(true);
+  });
+
+  it("applies a result that arrived during a download when it ends", async () => {
+    let finish: () => void = () => undefined;
+    installFakeIpc({
+      update_download: (args) =>
+        new Promise((resolve) => {
+          finish = () => resolve({ file_name: args.name, sha256: "a".repeat(64), bytes: 1 });
+        }),
+    });
+    const notice = createUpdateNotice();
+    notice.show(available());
+    buttonByText(notice.element, DOWNLOAD_LABEL).click();
+    await settle();
+    // The check was turned off while the download ran.
+    notice.show(updateView());
+    expect(notice.element.hidden).toBe(false);
+    finish();
+    await settle();
+    expect(notice.element.hidden).toBe(true);
+  });
+
   it("dismisses the version it shows", async () => {
     const ipc = installFakeIpc({
       update_dismiss: () => available({ dismissed: true }),
@@ -195,6 +236,9 @@ describe("the Updates settings page (ADR-0161)", () => {
     ).toBe("OMGCode 1.2.3 is the newest version.");
     expect(describeUpdate(available())).toContain("Download it from the notice");
     expect(describeUpdate(available({ dismissed: true }))).toContain("Check now shows it again");
+    expect(describeUpdate(available({ packages: [], dismissed: true }))).toBe(
+      "OMGCode 2.0.0 is available, but it has no package for this system.",
+    );
     expect(
       describeUpdate(
         updateView({
@@ -242,8 +286,18 @@ describe("the Updates settings page (ADR-0161)", () => {
     checkNow.click();
     await settle();
     expect(ipc.callsTo("settings_check_for_updates")).toHaveLength(1);
-    expect(page.element.textContent).toContain("OMGCode 2.0.0 is available.");
+    expect(page.element.querySelector('[role="status"]')?.textContent).toContain(
+      "OMGCode 2.0.0 is available.",
+    );
     expect(page.element.textContent).toContain("1.2.3");
+    // The controls are kept, so the button the operator pressed keeps the focus.
+    expect(buttonByText(page.element, CHECK_NOW_LABEL)).toBe(checkNow);
+    checkNow.focus();
+    checkNow.click();
+    // A browser moves focus off a control that becomes disabled.
+    checkNow.blur();
+    await settle();
+    expect(document.activeElement).toBe(checkNow);
   });
 
   it("shows a refused change", async () => {

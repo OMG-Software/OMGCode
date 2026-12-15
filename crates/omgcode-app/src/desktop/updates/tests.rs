@@ -298,6 +298,12 @@ fn turning_the_check_off_forgets_its_result() {
         .settings_set_update_check(UpdateCheckSetRequest { enabled: true })
         .expect("on");
     assert_eq!(view.state, UpdateState::NotChecked);
+    // It keeps the interval: the automatic check does not ask again yet.
+    assert_eq!(
+        service.update_check().expect("not due").state,
+        UpdateState::NotChecked
+    );
+    assert_eq!(CHECKS.get(), 1);
 }
 
 #[test]
@@ -319,12 +325,43 @@ fn a_check_that_ends_after_the_switch_went_off_records_nothing() {
     assert_eq!(CHECKS.get(), 1);
     assert_eq!(view.state, UpdateState::NotChecked);
     assert!(view.checked_at.is_none());
-    // Nothing recent was recorded, so the next check runs at once.
+    // The attempt still counts: switching off and on does not bring the
+    // next automatic check forward, but Check now asks at once.
     assert_eq!(
-        service.update_check().expect("checked again").state,
+        service.update_check().expect("not due").state,
+        UpdateState::NotChecked
+    );
+    assert_eq!(CHECKS.get(), 1);
+    assert_eq!(
+        service
+            .settings_check_for_updates()
+            .expect("checked now")
+            .state,
         UpdateState::Available
     );
     assert_eq!(CHECKS.get(), 2);
+}
+
+#[test]
+fn a_refused_check_now_keeps_the_dismissal() {
+    let fixture = Fixture::new();
+    let service = turned_on(&fixture, backend(newer));
+    service.update_check().expect("checked");
+    service
+        .update_dismiss(&UpdateDismissRequest {
+            version: "999.0.0".to_owned(),
+        })
+        .expect("dismissed");
+    service.inner.update_busy.store(true, Ordering::Release);
+    assert_eq!(
+        service
+            .settings_check_for_updates()
+            .expect_err("busy")
+            .code(),
+        "busy"
+    );
+    service.inner.update_busy.store(false, Ordering::Release);
+    assert!(service.update_check().expect("view").dismissed);
 }
 
 /// A save dialog during which the operator turns the check off.

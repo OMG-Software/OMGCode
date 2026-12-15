@@ -472,12 +472,7 @@ export function startSettings(root: HTMLElement): SettingsApp {
       view.workspacesExpanded = !view.workspacesExpanded;
       draw();
     },
-    onRefresh: () => {
-      void refresh();
-      if (view.section === "updates") {
-        updatesPage.refresh();
-      }
-    },
+    onRefresh: () => void refresh(),
     onSetup: () => showStep("root"),
   });
   const navSplitter = createSplitter({
@@ -804,6 +799,11 @@ export function startSettings(root: HTMLElement): SettingsApp {
   }
 
   async function refresh(): Promise<void> {
+    // The Updates page keeps its own state, read whenever the window reads again while it is shown,
+    // such as on regaining focus, whether or not the overview changed.
+    if (view.section === "updates") {
+      updatesPage.refresh();
+    }
     if (working) {
       readAgain = true;
       return;

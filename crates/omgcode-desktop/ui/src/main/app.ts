@@ -223,9 +223,7 @@ export function startMain(root: HTMLElement): MainApp {
     footer.setPending(pending);
   }, APPROVALS_POLL_MS);
 
-  const updatePoller = createPoller(async () => {
-    updateNotice.show(await api.updateCheck());
-  }, UPDATE_POLL_MS);
+  const updatePoller = createPoller(() => updateNotice.poll(), UPDATE_POLL_MS);
 
   void sidebar.refresh();
   void approvalsPoller.tick();

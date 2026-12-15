@@ -371,6 +371,9 @@ pub fn download_package(
         }
         Ok(DownloadReport { bytes, sha256 })
     })();
+    // A DNS lookup still running on the blocking pool after the deadline is
+    // left to end by itself instead of holding this call open.
+    runtime.shutdown_background();
     let report = match outcome {
         Ok(report) => report,
         Err(error) => {
@@ -385,9 +388,13 @@ pub fn download_package(
     Ok(report)
 }
 
-/// Run one request future on a runtime of its own.
+/// Run one request future on a runtime of its own, and shut the runtime
+/// down without waiting for a DNS lookup that outlived the deadline.
 fn run<T>(work: impl Future<Output = Result<T, UpdateError>>) -> Result<T, UpdateError> {
-    runtime()?.block_on(work)
+    let runtime = runtime()?;
+    let result = runtime.block_on(work);
+    runtime.shutdown_background();
+    result
 }
 
 /// A single-threaded runtime for this call's requests only.

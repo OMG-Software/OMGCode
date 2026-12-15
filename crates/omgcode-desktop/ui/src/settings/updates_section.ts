@@ -20,6 +20,9 @@ export function describeUpdate(view: UpdateView): string {
     case "up_to_date":
       return `OMGCode ${view.latest_version ?? view.current_version} is the newest version.`;
     case "available": {
+      if (view.packages.length === 0) {
+        return `OMGCode ${view.latest_version ?? ""} is available, but it has no package for this system.`;
+      }
       const where = view.dismissed
         ? "You dismissed its notice; Check now shows it again."
         : "Download it from the notice in the main window.";
@@ -41,18 +44,48 @@ export interface UpdatesPage {
 /**
  * The Updates page under System (ADR-0161): the switch, which is off until the operator turns it
  * on, this build's version, the last result, and Check now. The page keeps its own state, which
- * is not part of the settings overview, and sends no package name, address, or path.
+ * is not part of the settings overview, and sends no package name, address, or path. Its controls
+ * are built once, so keyboard focus stays where it was across a request, and the status line is a
+ * polite live region that announces what a check found.
  */
 export function createUpdatesPage(): UpdatesPage {
-  const element = el("div", { class: "updates-page" });
   let view: UpdateView | null = null;
   let busy = false;
   let error: string | null = null;
+
+  const checkNow = button(CHECK_NOW_LABEL, () => void run(settingsApi.checkForUpdates), {
+    class: "primary",
+  });
+  const input = el("input", {
+    attrs: { type: "checkbox", id: SWITCH_ID, "aria-label": UPDATE_SWITCH_LABEL },
+  });
+  input.addEventListener("change", () => {
+    const enabled = input.checked;
+    void run(() => settingsApi.setUpdateCheck(enabled));
+  });
+  const problem = el("p", { class: "error", attrs: { role: "alert" } });
+  const status = el("p", { class: "update-status", attrs: { role: "status" } });
+  const facts = el("dl", { class: "facts" });
+  const element = el(
+    "div",
+    { class: "updates-page" },
+    pageHead("System", "Updates", UPDATES_HELP, checkNow),
+    card(
+      "Check for updates",
+      el("label", { class: "switch-row" }, input, UPDATE_SWITCH_LABEL),
+      problem,
+    ),
+    card("Status", status, facts),
+  );
 
   async function run(work: () => Promise<UpdateView>): Promise<void> {
     if (busy) {
       return;
     }
+    // Disabling the focused control during the request moves focus to the page body, so the
+    // control gets it back afterwards unless the operator has moved it elsewhere meanwhile.
+    const active = document.activeElement;
+    const focused = active === checkNow ? checkNow : active === input ? input : null;
     busy = true;
     error = null;
     draw();
@@ -64,50 +97,31 @@ export function createUpdatesPage(): UpdatesPage {
     }
     busy = false;
     draw();
+    const now = document.activeElement;
+    if (focused !== null && (now === null || now === document.body || now === focused)) {
+      focused.focus();
+    }
   }
 
+  /** Updates the controls in place; only the facts list is rebuilt. */
   function draw(): void {
-    const checkNow = button(CHECK_NOW_LABEL, () => void run(settingsApi.checkForUpdates), {
-      class: "primary",
-    });
     checkNow.disabled = busy || view === null || !view.enabled;
-    const input = el("input", {
-      attrs: { type: "checkbox", id: SWITCH_ID, "aria-label": UPDATE_SWITCH_LABEL },
-    });
     input.checked = view?.enabled ?? false;
     input.disabled = busy || view === null;
-    input.addEventListener("change", () => {
-      const enabled = input.checked;
-      void run(() => settingsApi.setUpdateCheck(enabled));
-    });
-    const facts = el("dl", { class: "facts" });
+    const text = view === null ? "" : busy ? "Checking…" : describeUpdate(view);
+    if (status.textContent !== text) {
+      status.textContent = text;
+    }
+    const rows: HTMLElement[] = [];
     if (view !== null) {
-      facts.append(
-        el("dt", { text: "This version" }),
-        el("dd", { text: view.current_version }),
-        el("dt", { text: "Status" }),
-        el("dd", { text: busy ? "Checking…" : describeUpdate(view) }),
-      );
+      rows.push(el("dt", { text: "This version" }), el("dd", { text: view.current_version }));
       if (view.checked_at !== null) {
-        facts.append(el("dt", { text: "Last checked" }), el("dd", { text: view.checked_at }));
+        rows.push(el("dt", { text: "Last checked" }), el("dd", { text: view.checked_at }));
       }
     }
-    const problem = el("p", { class: "error", attrs: { role: "alert" }, text: error ?? "" });
+    replaceChildren(facts, ...rows);
+    problem.textContent = error ?? "";
     problem.hidden = error === null;
-    const focused = document.activeElement?.id;
-    replaceChildren(
-      element,
-      pageHead("System", "Updates", UPDATES_HELP, checkNow),
-      card(
-        "Check for updates",
-        el("label", { class: "switch-row" }, input, UPDATE_SWITCH_LABEL),
-        problem,
-      ),
-      card("Status", facts),
-    );
-    if (focused === SWITCH_ID) {
-      input.focus();
-    }
   }
 
   draw();
