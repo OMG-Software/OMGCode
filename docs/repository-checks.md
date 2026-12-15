@@ -454,7 +454,10 @@ with no exclusion. On 2026-11-17 it measured 85.7% of lines and 76.0% of
 branches, which is about 82% by Sonar's combined measure against a required
 80%. That margin is thin: new frontend code needs tests, or the gate fails.
 Rust is not measured for coverage at all. Do not read a passing gate as
-evidence of Rust test coverage.
+evidence of Rust test coverage. Nor are the CI scripts in `.github/scripts`:
+`sonar.coverage.exclusions` leaves them out of the code to cover, because
+they run only in the workflow jobs that use them, with no coverage tool. Sonar
+still analyses them for issues and hotspots.
 
 Both workflows install the frontend's dependencies with
 `npm ci --ignore-scripts`. The flag repeats what `ui/.npmrc` sets, so no

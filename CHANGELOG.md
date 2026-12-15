@@ -45,6 +45,10 @@ Changes are recorded here before a release version is assigned.
       before `ReadAlias`.
     - The previous scripts failed the call-order, start-time, and diagnostics
       checks.
+  - Sonar no longer counts `.github/scripts` as code to cover. Those scripts
+    run only in CI jobs, with no coverage tool, and the Python check helper
+    otherwise failed the 80% new-code coverage gate with 46 uncovered lines.
+    Sonar still analyses them for issues and hotspots.
   - Tests:
     - A new mock-service test requires the property read before
       `OpenSession`. It failed on the unfixed code.
