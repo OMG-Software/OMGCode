@@ -54,6 +54,15 @@ quoted arguments undefined.
 - Some applications that wrap a launcher script (`sh -c "app %f"`) are no
   longer offered. The operator opens such a file through a different
   application or the terminal.
+- The interpreter rule also refuses entries that would be safe, because it
+  cannot tell code from data in an interpreter's arguments:
+  `python3 /usr/share/app/app.py %F` and `env VAR=1 app %f`, where the path is
+  only an argument, and `sh -c 'app "$1"' sh %f`, which passes it as a
+  positional parameter. Narrowing the rule to code-taking flags such as `-c`
+  and `-e`, and following `env` to the program it starts, would bring those
+  back, but each interpreter's flags would have to be modelled. That is left
+  for a later change, if an application the operator needs is missing from
+  the list.
 - The interpreter list is a deny list. A script or launcher with another name
   that passes the path to a shell is not caught; the confirmation still names
   the program and path.
