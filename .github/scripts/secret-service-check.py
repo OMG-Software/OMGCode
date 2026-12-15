@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Check the Secret Service for start-secret-service.sh over one connection.
 
-The calls go in the order OMGCode's own credential code uses (ADR-0161).
-First comes the service's `Collections` property, which gnome-keyring answers
-without the caller's record. Then come `ReadAlias("default")` and the default
-collection's `Locked` property, which need that record. busctl opens a new
-connection for every call, so each of those calls would be a connection's
-first call, which can crash the daemon.
+This is a readiness check, not a test of the credential code. Like that code
+(ADR-0161), it first reads the service's `Collections` property, which
+gnome-keyring answers without the caller's record. It then calls
+`ReadAlias("default")` and reads the default collection's `Locked` property,
+which need that record. busctl opens a new connection for every call, so each
+of those calls would be a connection's first call, which can crash the daemon.
+
+It opens no DH session. The credential code's own order, `Collections` and
+then `OpenSession`, is tested by the mock-service test in
+`crates/omgcode-platform/src/credentials/linux/tests.rs` and exercised by the
+credential tests that run after this check.
 
 On success it prints the default collection's path and exits 0. If there is no
 default collection within 10 seconds, the collection is locked, or a call
