@@ -4,7 +4,7 @@ import { toIpcError } from "../ipc/errors";
 import type { UpdatePackageView, UpdateView } from "../ipc/types";
 
 /**
- * How often the main window asks Rust for the update check's result (ADR-0160). Rust contacts
+ * How often the main window asks Rust for the update check's result (ADR-0161). Rust contacts
  * GitHub at most once every six hours and otherwise answers from memory, so this only bounds how
  * soon a result from Check now in Settings reaches the notice.
  */
@@ -33,7 +33,7 @@ function packageLabel(item: UpdatePackageView): string {
 }
 
 /**
- * The notice above the status bar that a newer OMGCode exists (ADR-0160). It names the version,
+ * The notice above the status bar that a newer OMGCode exists (ADR-0161). It names the version,
  * offers this platform's packages with the recommended one chosen, and downloads the chosen one
  * where a native save dialog says. The webview sends only the package name; Rust builds the
  * address and checks the file. Dismiss hides this version's notice until a check finds another or

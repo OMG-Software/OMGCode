@@ -40,7 +40,7 @@ export interface Sidebar {
   setPending(count: number): void;
   /** Shows the rail of icons instead of the full panel, or the full panel again. */
   setCollapsed(collapsed: boolean): void;
-  /** Shows this build's version after the title, in smaller, softer text (ADR-0160). */
+  /** Shows this build's version after the title, in smaller, softer text (ADR-0161). */
   setVersion(version: string): void;
   dispose(): void;
 }

@@ -225,7 +225,7 @@ before anything is deleted.
 
 Every asset except `SHA256SUMS` is named `omgcode-<version>-<platform>`,
 so the desktop update check can read the version
-([ADR-0160](adr/0160-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)):
+([ADR-0161](adr/0161-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)):
 `https://github.com/OMG-Software/OMGCode/releases/download/latest/omgcode-<version>-windows-x86_64.zip`,
 `.../omgcode-<version>-ubuntu-x86_64.tar.gz`,
 `.../omgcode-<version>-fedora44-x86_64.tar.gz`, the

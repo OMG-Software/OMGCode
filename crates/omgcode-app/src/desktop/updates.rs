@@ -1,4 +1,4 @@
-//! **Check for updates** (ADR-0160).
+//! **Check for updates** (ADR-0161).
 //!
 //! The operator turns the check on in the `settings` window; it is off until
 //! they do. While it is on, the `main` window asks at start and every few

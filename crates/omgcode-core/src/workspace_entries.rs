@@ -273,6 +273,11 @@ impl EntriesScope {
     pub(crate) const fn target(&self) -> &RelativePath {
         &self.target
     }
+
+    /// The validated components of that path.
+    pub(crate) fn components(&self) -> &[String] {
+        &self.components
+    }
 }
 
 /// Hide the store, name each entry, and sort directories first, then by name

@@ -69,6 +69,7 @@ pub enum Command {
     WorkspaceFileView,
     WorkspaceFileHandlers,
     WorkspaceFileOpenWith,
+    WorkspaceFileDiff,
     ConnectionStatus,
     ConnectionSelect,
     SessionModelSelect,
@@ -154,7 +155,7 @@ pub enum Command {
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 111] = [
+    pub const ALL: [Self; 112] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -185,6 +186,7 @@ impl Command {
         Self::WorkspaceFileView,
         Self::WorkspaceFileHandlers,
         Self::WorkspaceFileOpenWith,
+        Self::WorkspaceFileDiff,
         Self::ConnectionStatus,
         Self::ConnectionSelect,
         Self::SessionModelSelect,
@@ -302,6 +304,7 @@ impl Command {
             Self::WorkspaceFileView => "workspace_file_view",
             Self::WorkspaceFileHandlers => "workspace_file_handlers",
             Self::WorkspaceFileOpenWith => "workspace_file_open_with",
+            Self::WorkspaceFileDiff => "workspace_file_diff",
             Self::ConnectionStatus => "connection_status",
             Self::ConnectionSelect => "connection_select",
             Self::SessionModelSelect => "session_model_select",
@@ -481,6 +484,7 @@ impl Command {
             | Self::WorkspaceFileView
             | Self::WorkspaceFileHandlers
             | Self::WorkspaceFileOpenWith
+            | Self::WorkspaceFileDiff
             | Self::ConnectionStatus
             | Self::ConnectionSelect
             | Self::SessionModelSelect
@@ -540,8 +544,8 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 111);
-        assert_eq!(with_window(WindowLabel::Main).len(), 49);
+        assert_eq!(Command::ALL.len(), 112);
+        assert_eq!(with_window(WindowLabel::Main).len(), 50);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
         assert_eq!(with_window(WindowLabel::Settings).len(), 59);
     }
@@ -649,6 +653,7 @@ mod tests {
             Command::WorkspaceFileView,
             Command::WorkspaceFileHandlers,
             Command::WorkspaceFileOpenWith,
+            Command::WorkspaceFileDiff,
         ] {
             assert_eq!(command.window(), WindowLabel::Main);
             assert_eq!(authorize(command, "main"), Ok(()));
@@ -665,7 +670,7 @@ mod tests {
 
     #[test]
     fn update_commands_keep_to_their_windows() {
-        // ADR-0160: the switch and Check now in settings; the notice in main.
+        // ADR-0161: the switch and Check now in settings; the notice in main.
         for (command, window) in [
             (Command::SettingsUpdates, WindowLabel::Settings),
             (Command::SettingsSetUpdateCheck, WindowLabel::Settings),
@@ -735,8 +740,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 111);
-        assert_eq!(shared.len(), 111);
+        assert_eq!(COMMAND_NAMES.len(), 112);
+        assert_eq!(shared.len(), 112);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

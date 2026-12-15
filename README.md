@@ -176,7 +176,7 @@ chat that runs the same turn as `omgcode chat`, and an approvals window that
 shows an exact reviewed request before it lets the operator decide. The webview
 gets no authority: the Rust side authorizes every command, and no command
 accepts a host path. The webview is still not a trusted computing base. It has
-no Windows installer, working terminal, diff view, or recovery interface, and it has not
+no Windows installer, working terminal, or recovery interface, and it has not
 been run on Linux. A separate `settings` window shows and changes the trusted
 configuration through native dialogs and confirmations; packages are fetched and
 trusted runs start only through the CLI. Chat streams the local model's

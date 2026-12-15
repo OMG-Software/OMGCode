@@ -38,7 +38,7 @@
 //! | `pending_cache` | an atomic copy of the last pending-approval count read |
 //! | `approval_wait_observer` | the shell's one approval-wait observer (ADR-0105) |
 //! | `session_choices` | the read-modify-write of `session-connections.json` (ADR-0071) |
-//! | `updates` | the last update check's result and `updates.json` (ADR-0160) |
+//! | `updates` | the last update check's result and `updates.json` (ADR-0161) |
 //!
 //! **Lock order** when two are ever needed: `turns`, then `index`, then
 //! `reviews`. The code takes one at a time. The `events` lock is never held
@@ -216,8 +216,8 @@ pub use self::wire::{
 };
 pub use self::workspace_entries::WorkspaceEntriesRequest;
 pub use self::workspace_file::{
-    FileHandlerView, FileHandlers, FileView, FileViewState, WorkspaceFileRequest,
-    WorkspaceOpenWithRequest,
+    DiffRunKind, DiffRunView, FileDiffState, FileDiffView, FileHandlerView, FileHandlers, FileView,
+    FileViewState, WorkspaceFileRequest, WorkspaceOpenWithRequest,
 };
 use crate::credential_source::resolve_connection_and_kind;
 use crate::{
@@ -441,11 +441,11 @@ struct Inner {
     /// [`DesktopService::shutdown`]; each owns its threads.
     terminals: TerminalHub,
     /// The last update check's result and the read-modify-write cycles of
-    /// `updates.json` (ADR-0160). Held for bookkeeping and that file only,
+    /// `updates.json` (ADR-0161). Held for bookkeeping and that file only,
     /// never across a request, a dialog, or a download, and never with
     /// another service lock.
     updates: Mutex<updates::UpdateMemory>,
-    /// Set while one update check or download runs (ADR-0160).
+    /// Set while one update check or download runs (ADR-0161).
     update_busy: AtomicBool,
     /// GitHub and the running system. Tests replace it.
     update_backend: updates::UpdateBackend,

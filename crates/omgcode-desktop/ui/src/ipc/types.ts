@@ -259,7 +259,7 @@ export interface AppInfo {
   model_tools_supported: boolean;
 }
 
-/** The state of the update check (ADR-0160). */
+/** The state of the update check (ADR-0161). */
 export type UpdateState = "off" | "not_checked" | "up_to_date" | "available" | "failed";
 
 /** One package a newer release offers for this platform. The name is the release's file name. */
@@ -270,7 +270,7 @@ export interface UpdatePackageView {
 }
 
 /**
- * The update check's switch, this build's version, and the last result (ADR-0160). Every text
+ * The update check's switch, this build's version, and the last result (ADR-0161). Every text
  * field is from Rust; package names and versions passed the release name grammar.
  */
 export interface UpdateView {
@@ -1189,6 +1189,33 @@ export interface FileView {
   /** The whole file when `state` is `text`, else empty. */
   text: string;
   /** The largest file shown, in bytes. */
+  max_bytes: number;
+}
+
+/** Consecutive lines that differ the same way between `HEAD` and the working file (ADR-0160). */
+export interface DiffRunView {
+  kind: "same" | "removed" | "added";
+  /** At least one. */
+  lines: number;
+}
+
+/**
+ * A workspace file compared with its version in `HEAD` (ADR-0160). A line ends after each `\n`,
+ * and a last line without one is still a line; the `same` and `removed` runs count the lines of
+ * `old_text`, and the `same` and `added` runs those of `new_text`. Both texts are untrusted.
+ */
+export interface FileDiffView {
+  state: "text" | "binary" | "too_large" | "not_repository" | "unavailable";
+  /** A fixed reason when `state` is `unavailable`. */
+  note: string | null;
+  /** Whether `HEAD` holds the file; when it does not, every line is added. */
+  in_head: boolean;
+  old_text: string;
+  new_text: string;
+  runs: DiffRunView[];
+  /** The working file's CRLF endings were compared as LF. */
+  line_endings_normalized: boolean;
+  /** The largest side compared, in bytes. */
   max_bytes: number;
 }
 

@@ -307,9 +307,9 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
-- Version 0.102.0: the desktop can check GitHub for a newer OMGCode and save
+- Version 0.103.0: the desktop can check GitHub for a newer OMGCode and save
   its package for the operator to install
-  ([ADR-0160](docs/adr/0160-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)).
+  ([ADR-0161](docs/adr/0161-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)).
   - **Check for updates** is a switch on a new **Updates** page under System
     in the `settings` window. It is off until the operator turns it on. The
     page also shows this version, the last result, and **Check now**. The
@@ -332,13 +332,13 @@ Changes are recorded here before a release version is assigned.
   - The `main` window's title shows the running version after **OMGCode**,
     in smaller, muted text.
   - Every release asset is now named `omgcode-<version>-<platform>`, such as
-    `omgcode-0.102.0-fedora45-x86_64.rpm`. The publish job refuses assets
+    `omgcode-0.103.0-fedora45-x86_64.rpm`. The publish job refuses assets
     named otherwise or naming more than one version, and
     `packaging/linux/build.sh` refuses a name whose version differs from the
     built binary's. Links to the old fixed names no longer work.
   - Six commands were added: `settings_updates`, `settings_set_update_check`,
     and `settings_check_for_updates` in `settings`, and `update_check`,
-    `update_download`, and `update_dismiss` in `main`. The shell now has 111
+    `update_download`, and `update_dismiss` in `main`. The shell now has 112
     commands. None takes a URL, host, or path.
   - Tests:
     - Core tests drive the check and the download against a loopback
@@ -353,6 +353,36 @@ Changes are recorded here before a release version is assigned.
     - The desktop crate was built and tested in a Fedora 45 container. No
       request reached GitHub, no native save dialog was opened, and the
       workflow changes have not run on GitHub.
+- Version 0.102.0: the desktop's Git tab compares a changed file with its
+  last commit, the file viewer wraps lines, and the right-hand panel can be
+  widened as far as the window allows
+  ([ADR-0160](docs/adr/0160-diff-a-changed-file-against-head-wrap-viewer-lines-and-widen-the-side-panel.md)).
+  - A Git row's menu adds **Diff** after **View**. The new `main` command
+    `workspace_file_diff` reads the working file through the broker, as
+    **View** does, and its `HEAD` version in process with `gix` from the
+    repository the Git tab opens, with no program, filter, or diff driver.
+    The blob is read only from the workspace's own `.git/objects`: an
+    alternate object store, or a linked or hard-linked object file or
+    folder, makes the diff unavailable. Each side is at most 1 MiB. Lines
+    are compared with `gix`'s histogram diff; CRLF in the working file is
+    compared as LF when `HEAD` has no CR, and the view says so. A file not
+    in `HEAD` shows every line added.
+  - The diff view shows **Stacked** rows with both line numbers, or **Side by
+    side**, `HEAD` on the left. A changed line has a bluish-green or
+    vermilion-red tint, a `+` or `−` sign, a bar at its start, and a hidden
+    "Added" or "Removed" for screen readers. A token test simulates
+    deuteranopia and protanopia and keeps the two colours apart.
+  - The viewer draws each line as its own numbered text node. **Wrap lines**
+    in both views wraps long lines and puts a `↩` mark at the end of each
+    visual row a line continues past. At most 20,000 rows are drawn.
+  - The right-hand panel's 720-pixel maximum is gone; only the conversation's
+    360-pixel minimum and the sessions panel bound it.
+  - The shell has 106 commands, 47 in `main`.
+  - Tests: core tests for the line runs and the `HEAD` read, app tests
+    through `DesktopService` against repositories made with `gix`, and
+    frontend tests for the menu, both layouts, the states, wrap marks, the
+    panel width, the colours, and the mock. The desktop crate's tests were
+    not run locally, and no diff was opened in the running desktop.
 - Version 0.101.0: the Files and Git tabs of the desktop's right-hand panel
   open a file. A right-click, the context-menu key, or Shift+F10 on a file
   row shows **View** and **Open with**

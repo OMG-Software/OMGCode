@@ -1,4 +1,4 @@
-# 0160: Check GitHub for a newer version and download it for the operator to install
+# 0161: Check GitHub for a newer version and download it for the operator to install
 
 - Status: Accepted
 - Date: 2026-12-15
@@ -28,8 +28,8 @@ choose a host, a URL, or a path. The packages are unsigned.
 
 1. **Version in every asset name.** Each asset of the `latest` release is
    named `omgcode-<version>-<platform>`, such as
-   `omgcode-0.102.0-windows-x86_64.zip` and
-   `omgcode-0.102.0-fedora45-x86_64.rpm`. The archive's top folder carries the
+   `omgcode-0.103.0-windows-x86_64.zip` and
+   `omgcode-0.103.0-fedora45-x86_64.rpm`. The archive's top folder carries the
    same name.
    - The archive jobs read the version from `omgcode --version` after the
      build and refuse output other than `omgcode MAJOR.MINOR.PATCH`.

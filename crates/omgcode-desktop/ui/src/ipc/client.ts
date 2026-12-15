@@ -9,6 +9,7 @@ import type {
   ComposerPreferences,
   ConnectionStatus,
   ContextBreakdown,
+  FileDiffView,
   FileHandlers,
   FileView,
   GitStatusView,
@@ -114,7 +115,7 @@ function terminalChannel(onMessage: (value: unknown) => void): unknown {
 export const api = {
   appInfo: () => invokeCommand<AppInfo>("app_info", {}),
   /**
-   * The update check's result (ADR-0160). Rust asks GitHub only while the check is on and at most
+   * The update check's result (ADR-0161). Rust asks GitHub only while the check is on and at most
    * once every six hours; otherwise it answers with the last result.
    */
   updateCheck: () => invokeCommand<UpdateView>("update_check", {}),
@@ -191,6 +192,12 @@ export const api = {
   /** The whole text of one workspace file, up to 1 MiB, read-only (ADR-0155). */
   workspaceFileView: (sessionId: string, path: string[]) =>
     invokeCommand<FileView>("workspace_file_view", { session_id: sessionId, path }),
+  /**
+   * One workspace file compared by line with its version in `HEAD`, which Rust reads in process
+   * with no program run (ADR-0160). Read-only.
+   */
+  workspaceFileDiff: (sessionId: string, path: string[]) =>
+    invokeCommand<FileDiffView>("workspace_file_diff", { session_id: sessionId, path }),
   /** The applications that can open one workspace file. Starts nothing (ADR-0155). */
   workspaceFileHandlers: (sessionId: string, path: string[]) =>
     invokeCommand<FileHandlers>("workspace_file_handlers", { session_id: sessionId, path }),

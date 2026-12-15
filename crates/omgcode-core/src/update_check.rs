@@ -1,4 +1,4 @@
-//! Check GitHub for a newer OMGCode and download one package (ADR-0160).
+//! Check GitHub for a newer OMGCode and download one package (ADR-0161).
 //!
 //! Only the desktop shell calls this, and only while the operator has turned
 //! **Check for updates** on. It is never a model tool, and nothing it reads

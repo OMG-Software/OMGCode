@@ -108,6 +108,13 @@ merged to `main` at the time of writing):
   for the file through `workspace_file_handlers` and opens it in one, after a
   native confirmation, through `workspace_file_open_with`. See
   [viewing and opening a file](#viewing-and-opening-a-file).
+- Since version 0.102.0 (ADR-0160), the Git tab's menu adds **Diff**, which
+  compares the file with its version in `HEAD` through
+  `workspace_file_diff` and shows it stacked or side by side, the viewer and
+  the diff view have **Wrap lines**, which marks each wrapped row with `↩`,
+  and the right-hand panel has no width limit of its own. See
+  [viewing and opening a file](#viewing-and-opening-a-file) and
+  [appearance](#appearance).
 - Since version 0.64.0 (ADR-0098), the right-hand panel has a **Web** tab
   that lists the open session's `web_fetch` calls and every model action
   made after its first fetched web content, through `session_web_audit`.
@@ -205,8 +212,8 @@ Not implemented:
   **View** (ADR-0155), with no search or editing. The
   Terminal tab is the operator's own shell (ADR-0124); it is not confined and
   has no mouse reporting.
-- Git actions (the Git tab only reads the status: no diff, staging, commit,
-  or branch change), MCP, and memory interfaces. The `main` window
+- Git actions (the Git tab reads the status and compares one file with
+  `HEAD`: no staging, commit, or branch change), MCP, and memory interfaces. The `main` window
   can only select an already enabled skill for one turn; the `settings`
   window manages skills (ADR-0082). Skill updates, Git sources, and the
   per-skill description and body view are not implemented.
@@ -350,7 +357,7 @@ there is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 111 commands (49 in `main`, 3 in `approvals`, and 59 in `settings`). No other command exists.
+The shell has three webview windows and 112 commands (50 in `main`, 3 in `approvals`, and 59 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -375,6 +382,7 @@ their registered identifier, and approvals by identifier.
 | `workspace_entries` | main | List the names and kinds in one directory of a session's registered workspace, for the Files tab; takes the session id and relative name components; for a review session it lists the review's folder the same way and refuses a closed review with `review_closed` (ADR-0083, ADR-0144) |
 | `workspace_file_view` | main | Return one file of a session's workspace or open review folder as text, at most 1 MiB, or say it is binary or too large; takes the session id and relative name components (ADR-0155) |
 | `workspace_file_handlers` | main | List the installed applications that can open one file of a session's workspace, as names and identifiers; starts nothing, and a review folder gets none and a note (ADR-0155) |
+| `workspace_file_diff` | main | Compare one file of a session's registered workspace, by line, with its version in the workspace's `HEAD` commit, read in process by `gix` with no program run; returns both texts, at most 1 MiB each, and runs of same, removed, and added lines, or a state; takes the session id and relative name components (ADR-0160) |
 | `workspace_file_open_with` | main | Open one file of a session's workspace in one listed application after a native confirmation that names the application, its program, and the file; takes the session id, the name components, and the handler identifier, never a program (ADR-0155) |
 | `session_processes` | main | List a session's model command-tool calls, newest first, at most 100, read-only (ADR-0086) |
 | `session_web_audit` | main | List a session's `web_fetch` calls and every model action marked `after_web_content`, newest first, at most 100, read-only (ADR-0098) |
@@ -410,12 +418,12 @@ their registered identifier, and approvals by identifier.
 | `settings_set_git_identity` | settings | Record the application's Git commit identity, a name and an email that core validates, with the revision the window read; no dialog, because it grants nothing (ADR-0134) |
 | `settings_clear_git_identity` | settings | Remove the Git commit identity; no dialog (ADR-0134) |
 | `settings_finish_setup` | settings | Record that the first-run setup guide is finished or skipped; no arguments and no dialog, because it grants nothing (ADR-0152) |
-| `settings_updates` | settings | The update check's switch and last result; contacts nothing ([Updates](#updates), ADR-0160) |
-| `settings_set_update_check` | settings | Turn **Check for updates** on or off; takes `enabled`, opens no dialog, and contacts nothing (ADR-0160) |
-| `settings_check_for_updates` | settings | **Check now**: ask GitHub at once and show a dismissed notice again; `update_check_off` while the check is off, `busy` while a check or download runs (ADR-0160) |
-| `update_check` | main | The update check's result, after a request to GitHub when the check is on and the last one started six hours ago or more (ADR-0160) |
-| `update_download` | main | Save one package of a newer release where a native save dialog says, after its size and SHA-256 check out; takes the package name from the last result, never a URL or path, and answers with the file name and digest only (ADR-0160) |
-| `update_dismiss` | main | Hide the notice for the version the check found; takes that version (ADR-0160) |
+| `settings_updates` | settings | The update check's switch and last result; contacts nothing ([Updates](#updates), ADR-0161) |
+| `settings_set_update_check` | settings | Turn **Check for updates** on or off; takes `enabled`, opens no dialog, and contacts nothing (ADR-0161) |
+| `settings_check_for_updates` | settings | **Check now**: ask GitHub at once and show a dismissed notice again; `update_check_off` while the check is off, `busy` while a check or download runs (ADR-0161) |
+| `update_check` | main | The update check's result, after a request to GitHub when the check is on and the last one started six hours ago or more (ADR-0161) |
+| `update_download` | main | Save one package of a newer release where a native save dialog says, after its size and SHA-256 check out; takes the package name from the last result, never a URL or path, and answers with the file name and digest only (ADR-0161) |
+| `update_dismiss` | main | Hide the notice for the version the check found; takes that version (ADR-0161) |
 | `settings_set_workspace_instructions` | settings | Replace one registered workspace's custom instructions; empty removes them; no dialog (ADR-0080) |
 | `settings_choose_root` | settings | Choose the development root in a native folder dialog, after a native confirmation |
 | `settings_register_workspace` | settings | Register a folder below the root, chosen in a native dialog, after a native confirmation; on Windows the confirmation also says the workspace's sandbox gets read and write on the folder, which registering grants (ADR-0107) |
@@ -540,8 +548,10 @@ The `main` window is laid out as follows.
   with Shift), Home and End for the limits, and Enter or a double click to
   collapse or expand its panel. Dragging a panel more than 80 pixels below
   its minimum collapses it. The sessions panel is 200 to 480 pixels and opens
-  at 260; the terminal panel is 240 to 720, opens at 360, and starts
-  collapsed. Neither may take the conversation below 360 pixels: when the
+  at 260; the right-hand panel is at least 240, opens at 360, and starts
+  collapsed. Since ADR-0160 it has no maximum of its own: only the
+  conversation's minimum and the sessions panel's width, or its rail, bound
+  it. Neither may take the conversation below 360 pixels: when the
   window narrows the terminal panel gives way first. A panel dragged or keyed
   wider grows into the other, which narrows down to its minimum; a panel
   expanding from its rail takes the free room first. When both minimums do not fit,
@@ -2900,15 +2910,17 @@ when a turn settles, so the status run never starts for a hidden tab; see
 
 ## Viewing and opening a file
 
-`workspace_file_view`, `workspace_file_handlers`, and
-`workspace_file_open_with`, with `ui/src/main/file_menu.ts` and
-`ui/src/main/file_viewer.ts`, let the operator look at a file or open it in an
+`workspace_file_view`, `workspace_file_diff`, `workspace_file_handlers`, and
+`workspace_file_open_with`, with `ui/src/main/file_menu.ts`,
+`ui/src/main/file_viewer.ts`, and `ui/src/main/diff_rows.ts`, let the operator
+look at a file, compare it with its version in `HEAD`, or open it in an
 installed application
-([ADR-0155](adr/0155-view-a-workspace-file-and-open-it-with-an-installed-application.md)).
+([ADR-0155](adr/0155-view-a-workspace-file-and-open-it-with-an-installed-application.md),
+[ADR-0160](adr/0160-diff-a-changed-file-against-head-wrap-viewer-lines-and-widen-the-side-panel.md)).
 
 - **Menu.** A right-click, the context-menu key, or Shift+F10 on an openable
   file row in the Files or Git tab opens a menu anchored to the row: **View**,
-  then **Open with** and the applications Rust lists, the default first and
+  **Diff** in the Git tab only (ADR-0160), then **Open with** and the applications Rust lists, the default first and
   marked "(default)". Enter or a double-click on the row views the file. One
   menu is open at a time; Escape, a click outside, or changing the session
   closes it. While a confirmation is open every item is disabled. A declined
@@ -2927,8 +2939,36 @@ installed application
   and multiply linked files, the `.OMGCode` store, and anything outside the
   workspace. The state is `text` (UTF-8 with no NUL byte), `binary`, or
   `too_large`, and only `text` returns content. The viewer is a modal dialog
-  whose text is one text node in a `<pre>`; it renders nothing. A newer read
-  replaces an older answer.
+  that draws each line as its own text node in a numbered row; it renders
+  nothing. A file over 20,000 lines is one text node in a `<pre>` with no
+  numbers or marks. A newer read replaces an older answer.
+- **Diff** (ADR-0160). `workspace_file_diff` reads the working file as
+  **View** does and the `HEAD` version in process with `gix`, from the
+  repository the Git tab opens, with no program, filter, attribute, or diff
+  driver; a `HEAD` entry that is not a regular file is `unavailable`, and no
+  entry, or no commit yet, makes every line added. The blob is read only
+  from the workspace's own `.git/objects`, checked through the anchored
+  handle first: an alternate object store, a linked object folder or pack,
+  or a linked or hard-linked object file makes the answer `unavailable`. Each side is at most
+  1 MiB. Lines are compared with `gix`'s histogram diff; when `HEAD` holds no
+  CR and the working file has CRLF endings, they are compared as LF and the
+  answer says so. The state is `text`, `binary`, `too_large`,
+  `not_repository`, or `unavailable` with a fixed note. The webview splits
+  both texts into lines and refuses runs that do not add up to them.
+  **Stacked** shows both line numbers, a sign, and the text; **Side by side**
+  shows `HEAD` on the left and the working file on the right, pairing each
+  block's removed and added lines in order. A changed line has a tint, a
+  `+` or `−` sign, a bar at its start, and a hidden "Added" or "Removed" for
+  screen readers. The tints and signs stay apart under simulated
+  deuteranopia and protanopia, which `tests/tokens.test.ts` checks. At most
+  20,000 rows are drawn. A review session is refused.
+- **Wrap lines** (ADR-0160). A toggle in both views. Off, a long line scrolls
+  sideways; on, it wraps, and a `↩` mark, hidden from screen readers and not
+  selectable, sits at the end of each visual row the line continues past.
+  The marks are measured after layout and redrawn when the width changes.
+  The choice and the diff layout carry over to the next file, so closing
+  the viewer keeps them; they last until the `main` window closes or
+  reloads, and nothing is stored.
 - **Handlers.** On Linux Rust reads the XDG desktop entries, `mimeapps.list`,
   and the shared-mime-info glob, alias, and subclass files in process, and
   runs nothing; it does not enter a linked folder inside `applications`, and
@@ -2962,14 +3002,15 @@ installed application
   application.
 - **Not verified.** The Windows handler list and launch have not run, and no
   application was opened from the running desktop.
-- **Mock.** `npm run dev` answers the three commands with fixed text, binary,
-  and too-large files and two fake applications, and starts nothing.
+- **Mock.** `npm run dev` answers the four commands with fixed text, binary,
+  and too-large files, a fixed comparison with a long line, and two fake
+  applications, and starts nothing.
 
 ## Updates
 
 **Check for updates** asks GitHub for a newer OMGCode and saves a package
 where the operator says. The operator installs it
-([ADR-0160](adr/0160-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)).
+([ADR-0161](adr/0161-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md)).
 
 - **Off by default.** The **Updates** page under System in the `settings`
   window has the switch, this version, the last result, and **Check now**.
@@ -3043,8 +3084,11 @@ What the design does:
   hides the `.OMGCode` store, never follows a link out of the workspace, takes
   no host path, and grants nothing. `workspace_file_view` returns one file's
   text, at most 1 MiB, when the operator chooses **View**, through the same
-  broker rules (ADR-0155).
-- **No host paths.** No command accepts a host path; `workspace_entries` and the three
+  broker rules (ADR-0155). `workspace_file_diff` returns the same file's text
+  and its `HEAD` version's, each at most 1 MiB, when the operator chooses
+  **Diff**; the `HEAD` version is read in process with no program run
+  (ADR-0160).
+- **No host paths.** No command accepts a host path; `workspace_entries` and the four
   file commands take only relative name components that Rust validates and resolves below the
   session's workspace. The service returns no journal
   path, no data root, no token, and no tool output digest. The path-like
@@ -3057,7 +3101,7 @@ What the design does:
   (ADR-0086); and, for **Open with**, each application's display name and
   handler identifier, which on Windows is the shell's handler name and
   usually the program's path (ADR-0155). The view shows all of it as text
-  nodes. `workspace_entries` and the three file commands take listed names
+  nodes. `workspace_entries` and the four file commands take listed names
   and Git paths back, as relative components, and `workspace_file_open_with`
   takes a handler identifier back only to look it up in a list Rust builds
   again; it never runs it as given. The
@@ -3228,7 +3272,7 @@ What it does not do:
 
 | Item | Value |
 | --- | --- |
-| Commands | 111 |
+| Commands | 112 |
 | Update check interval and deadline | 6 hours between automatic checks; 30 seconds; a 1 MiB release body |
 | Update download | 512 MiB, 15 minutes, 5 redirects; `SHA256SUMS` at most 64 KiB |
 | Git status changed paths | 1,000, and a 10-second deadline |

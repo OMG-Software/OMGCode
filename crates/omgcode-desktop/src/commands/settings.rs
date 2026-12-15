@@ -1349,7 +1349,7 @@ pub async fn settings_finish_setup(
     blocking(&state, |service| service.settings_finish_setup()).await
 }
 
-/// `settings` only. The update check's switch and last result (ADR-0160).
+/// `settings` only. The update check's switch and last result (ADR-0161).
 /// It contacts nothing.
 ///
 /// # Errors
@@ -1364,7 +1364,7 @@ pub async fn settings_updates(
     blocking(&state, |service| Ok(service.settings_updates())).await
 }
 
-/// `settings` only. Turns **Check for updates** on or off (ADR-0160). It
+/// `settings` only. Turns **Check for updates** on or off (ADR-0161). It
 /// grants nothing and contacts nothing, so it shows no dialog.
 ///
 /// # Errors
@@ -1386,7 +1386,7 @@ pub async fn settings_set_update_check(
 }
 
 /// `settings` only. **Check now**: asks GitHub at once for the newest
-/// release (ADR-0160).
+/// release (ADR-0161).
 ///
 /// # Errors
 ///

@@ -54,7 +54,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-describe("the update notice (ADR-0160)", () => {
+describe("the update notice (ADR-0161)", () => {
   it("stays hidden unless a newer version is available and not dismissed", () => {
     const notice = createUpdateNotice();
     for (const view of [
@@ -141,7 +141,7 @@ describe("the update notice (ADR-0160)", () => {
   });
 });
 
-describe("the main window (ADR-0160)", () => {
+describe("the main window (ADR-0161)", () => {
   let app: MainApp | null = null;
 
   afterEach(() => {
@@ -178,7 +178,7 @@ describe("the main window (ADR-0160)", () => {
   });
 });
 
-describe("the Updates settings page (ADR-0160)", () => {
+describe("the Updates settings page (ADR-0161)", () => {
   it("describes each state", () => {
     expect(describeUpdate(updateView())).toBe("The check is off.");
     expect(describeUpdate(updateView({ enabled: true, state: "not_checked" }))).toBe(
