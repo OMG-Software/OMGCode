@@ -365,7 +365,7 @@ fn undone(
     child: WorkspaceId,
     failure: SessionWorktreeError,
 ) -> SessionWorktreeError {
-    match undo(data_root, program, child) {
+    match undo(data_root, program, child, may_have_made_branch(&failure)) {
         Undone::All => failure,
         Undone::BranchKept(branch) => SessionWorktreeError::BranchKept {
             failure: Box::new(failure),
@@ -375,6 +375,23 @@ fn undone(
             failure: Box::new(failure),
             workspace: child,
         },
+    }
+}
+
+/// Whether the worker may have created the recorded branch before it failed
+/// with `failure` and left it behind. A worker that answered took back what
+/// it created itself, and one that refused the branch as taken
+/// (`git_branch_exists`) or never started created nothing; only a worker
+/// that was stopped, timed out, or crashed may have left it. Core recorded
+/// the branch name, absent then, before the worker ran (ADR-0164), so only
+/// then is the branch of that name this creation's own.
+fn may_have_made_branch(failure: &SessionWorktreeError) -> bool {
+    match failure {
+        SessionWorktreeError::Worker(error) => !matches!(
+            error,
+            GitWorkerError::NotStarted(_) | GitWorkerError::Write(_) | GitWorkerError::Read { .. }
+        ),
+        _ => false,
     }
 }
 
@@ -389,20 +406,22 @@ enum Undone {
 }
 
 /// Take back a failed creation of the worktree workspace `child` as a
-/// removal would ([`remove_session_worktree`], with its branch): a clean
-/// checkout, Git's entry, and a branch with no commit of its own go, and
-/// anything it cannot take back keeps the registration for
-/// `omgcode workspace remove-worktree`. Nothing interrupts it. A branch that
-/// survives a cleanup that otherwise finished is named.
-fn undo(data_root: &Path, program: &Path, child: WorkspaceId) -> Undone {
+/// removal would ([`remove_session_worktree`]): a clean checkout and Git's
+/// entry go, and, when `own_branch` says the worker may have made it, a
+/// branch with no commit of its own; anything it cannot take back keeps the
+/// registration for `omgcode workspace remove-worktree`. Nothing interrupts
+/// it. Such a branch that survives a cleanup that otherwise finished is
+/// named.
+fn undo(data_root: &Path, program: &Path, child: WorkspaceId, own_branch: bool) -> Undone {
     let Some(record) = open_control(data_root)
         .ok()
         .and_then(|control| control.worktree(child).cloned())
     else {
         return Undone::Incomplete;
     };
-    match remove_session_worktree(data_root, child, program, true, &AtomicBool::new(false)) {
-        Ok(_) if branch_exists(record.common_git(), record.branch()) => {
+    let stop = AtomicBool::new(false);
+    match remove_session_worktree(data_root, child, program, own_branch, &stop) {
+        Ok(_) if own_branch && branch_exists(record.common_git(), record.branch()) => {
             Undone::BranchKept(record.branch().to_owned())
         }
         Ok(_) => Undone::All,

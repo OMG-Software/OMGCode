@@ -1171,11 +1171,14 @@ A session can run in its own Git worktree
   such as two names that differ only by case on a case-insensitive volume,
   is taken back with its branch (`git_worktree_checkout_incomplete`). Any
   other failure is taken back as a removal would: a clean checkout and
-  Git's entry go, then the folder and the registration. The new branch goes
-  too when it is the folder's own (its `-<6 hex>` suffix ends the folder's
-  name), is checked out nowhere, and has no commit of its own: its tip is
-  reachable from the parent's `HEAD` or from the base, so a base that is
-  ahead of `HEAD` still counts. When that cleanup succeeds the creation
+  Git's entry go, then the folder and the registration. A worker that
+  answered has already taken back the branch it created. After a worker
+  that was stopped, timed out, or crashed, the branch goes too when it is
+  the folder's own (its `-<6 hex>` suffix ends the folder's name), is
+  checked out nowhere, and has no commit of its own: its tip is reachable
+  from the parent's `HEAD` or from the base, so a base that is ahead of
+  `HEAD` still counts. A failure before the worker created the branch,
+  including `git_branch_exists`, leaves any branch of that name alone. When that cleanup succeeds the creation
   reports only its own failure, or `worktree_branch_kept`, naming the
   branch, when the branch had to stay. When a cleanup step fails, the
   worktree workspace stays registered, with the failure

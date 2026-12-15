@@ -281,3 +281,27 @@ fn removal_needs_every_session_of_the_worktree_archived() {
     busy.state = IndexedState::Busy;
     assert!(!sessions_allow_removal(Some(id), &sessions, &[busy]));
 }
+
+/// Only a worker that was stopped may have left the recorded branch behind:
+/// one that answered took back its own, one that found the branch taken or
+/// never started made none, and a failure before the worker made none, so
+/// cleanup leaves a branch of that name alone then.
+#[test]
+fn only_a_stopped_worker_lets_cleanup_take_the_branch_back() {
+    use crate::git_write::GitWriteError;
+    let worker = |error| SessionWorktreeError::Worker(error);
+    assert!(may_have_made_branch(&worker(GitWorkerError::TimedOut)));
+    assert!(may_have_made_branch(&worker(GitWorkerError::Failed(
+        "crashed"
+    ))));
+    assert!(!may_have_made_branch(&worker(GitWorkerError::Write(
+        GitWriteError::BranchExists
+    ))));
+    assert!(!may_have_made_branch(&worker(GitWorkerError::Write(
+        GitWriteError::Changed
+    ))));
+    assert!(!may_have_made_branch(&worker(GitWorkerError::NotStarted(
+        Box::new(GitWorkerError::NoProgram)
+    ))));
+    assert!(!may_have_made_branch(&SessionWorktreeError::Cancelled));
+}
