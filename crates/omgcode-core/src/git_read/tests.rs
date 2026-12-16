@@ -276,6 +276,24 @@ fn an_empty_alternates_file_is_read_and_any_content_is_refused() {
     ));
 }
 
+/// A hard link at `alternates` is refused even when it is empty: its other
+/// name may lie outside the repository and be written after the check.
+#[test]
+fn a_hard_linked_empty_alternates_file_is_refused() {
+    let temp = tempfile::tempdir().expect("temp");
+    two_commits(temp.path());
+    let outside = tempfile::tempdir().expect("outside");
+    let empty = outside.path().join("alternates");
+    fs::write(&empty, b"").expect("empty");
+    let alternates = temp.path().join(".git/objects/info/alternates");
+    fs::create_dir_all(alternates.parent().expect("parent")).expect("info");
+    fs::hard_link(&empty, &alternates).expect("hard link");
+    assert!(matches!(
+        run(temp.path(), &request(GitReadOperation::Status)),
+        Err(GitReadError::Refused(_))
+    ));
+}
+
 /// A link at `alternates` is refused even when what it names is empty: the
 /// target can change, and `gix` follows the link.
 #[cfg(unix)]

@@ -15,7 +15,7 @@ Changes are recorded here before a release version is assigned.
     the model's Git reads and writes, and the Git tab refused the repository,
     and **Diff** answered `unavailable`.
   - An empty regular file names no other object store and is now accepted.
-    A link, or a file with any content, is still refused.
+    A link, a hard link, or a file with any content is still refused.
   - Reproduced with a copy of the affected repository's `.git`: the confined
     session worktree creation failed before the change and succeeded after
     it. Unit tests cover the reader, the worktree add, and the diff.

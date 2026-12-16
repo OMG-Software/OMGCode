@@ -26,19 +26,23 @@ The failure was reproduced with a copy of that repository's `.git`: the
 in-process add and the confined worker both refused it, and both succeeded
 once the empty file was accepted.
 
-`gix` 0.88's alternates parser (`gix_odb::alternate::parse`) skips empty
-lines and lines that start with `#`, so a file with no bytes names no
-folder.
+The alternates parser of `gix-odb` 0.88, which the pinned `gix` 0.91.0
+uses (`gix_odb::alternate::parse`), skips empty lines and lines that start
+with `#`, so a file with no bytes names no folder. A file with no bytes
+names none under any parser, so the rule does not depend on that version.
 
 ## Decision
 
-1. The layout checks accept `objects/info/alternates` when it is a regular
-   file of length 0, read without following a link. A link, a special
-   entry, or a file with any content, including only a blank line or a
-   comment, is still refused as "the repository uses alternate objects".
+1. The layout checks accept `objects/info/alternates` when it is opened
+   without following a link and its handle is a regular, non-reparse file
+   with exactly one link and length 0. A link, a hard link (whose other
+   name may lie outside the repository and be written after the check), a
+   special entry, or a file with any content, including only a blank line
+   or a comment, is still refused as "the repository uses alternate
+   objects".
 2. The **Diff** viewer's object check accepts an `alternates` entry that the
    broker lists as a file and reads, through its anchored handle with no
-   link followed, as empty. `gix`'s own list of alternate stores must still
+   link followed and as a single-link file, as empty. `gix`'s own list of alternate stores must still
    be empty. Anything else is still `unavailable` with the
    objects-outside note.
 
@@ -61,9 +65,14 @@ folder.
   created. That race existed before. The confined worker's sandbox is the
   boundary for the model's reads and writes (ADR-0133), and the **Diff**
   viewer re-checks `gix`'s resolved alternate stores.
+- A session worktree created by this or a later version, from a parent
+  that still holds the empty file, cannot be removed by an earlier version:
+  its worker refuses the parent before removal starts. Running this
+  version again, or deleting the empty file, lets the removal finish.
 - Unit tests cover an empty file for the reader, the worktree add, and the
   diff; a file with a blank line (reader) or a comment (diff), which is
-  still refused; and a link to an empty file (reader, Unix only).
+  still refused; a hard link to an empty file outside the repository
+  (reader); and a symbolic link to one (reader, Unix only).
 
 ## References
 
