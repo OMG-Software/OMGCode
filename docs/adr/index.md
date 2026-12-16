@@ -179,3 +179,4 @@ meaningful alternative does not need an ADR.
 | [0162: Check GitHub for a newer version and download it for the operator to install](0162-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md) | Accepted | 2026-12-15 |
 | [0163: Name the GTK program after the application identifier](0163-name-the-gtk-program-after-the-application-identifier.md) | Accepted | 2026-12-15 |
 | [0164: Create a Git worktree for each session under a worktree root](0164-create-a-git-worktree-for-each-session-under-a-worktree-root.md) | Accepted; amends ADR-0149 | 2026-12-15 |
+| [0165: Accept an empty alternates file](0165-accept-an-empty-alternates-file.md) | Accepted; amends ADR-0133, ADR-0160 | 2026-12-16 |

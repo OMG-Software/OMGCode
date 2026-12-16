@@ -256,6 +256,45 @@ fn an_alternates_file_is_refused() {
     }
 }
 
+/// An empty `alternates` file names no other object store, so the repository
+/// is read; Claude Code's sandbox leaves one in place (ADR-0165). A file with
+/// only a blank line is still refused: the rule is the empty file alone.
+#[test]
+fn an_empty_alternates_file_is_read_and_any_content_is_refused() {
+    let temp = tempfile::tempdir().expect("temp");
+    two_commits(temp.path());
+    let alternates = temp.path().join(".git/objects/info/alternates");
+    fs::create_dir_all(alternates.parent().expect("parent")).expect("info");
+    fs::write(&alternates, b"").expect("alternates");
+    for operation in every_operation() {
+        run(temp.path(), &operation).expect("read");
+    }
+    fs::write(&alternates, b"\n").expect("alternates");
+    assert!(matches!(
+        run(temp.path(), &request(GitReadOperation::Status)),
+        Err(GitReadError::Refused(_))
+    ));
+}
+
+/// A link at `alternates` is refused even when what it names is empty: the
+/// target can change, and `gix` follows the link.
+#[cfg(unix)]
+#[test]
+fn a_linked_empty_alternates_file_is_refused() {
+    let temp = tempfile::tempdir().expect("temp");
+    two_commits(temp.path());
+    let outside = tempfile::tempdir().expect("outside");
+    let empty = outside.path().join("alternates");
+    fs::write(&empty, b"").expect("empty");
+    let alternates = temp.path().join(".git/objects/info/alternates");
+    fs::create_dir_all(alternates.parent().expect("parent")).expect("info");
+    std::os::unix::fs::symlink(&empty, &alternates).expect("link");
+    assert!(matches!(
+        run(temp.path(), &request(GitReadOperation::Status)),
+        Err(GitReadError::Refused(_))
+    ));
+}
+
 /// A linked worktree at `temp/linked` of the repository at `temp/main`, laid
 /// out by hand. Returns the three folders.
 fn linked(temp: &Path, head_branch: bool) -> (PathBuf, PathBuf, PathBuf) {

@@ -28,7 +28,8 @@
 //!   The Git folder, the common folder, and the object folder must lie inside
 //!   the caller's `boundary`. `objects/info/alternates` is refused because
 //!   `gix` 0.91 offers no switch to turn alternates off, and alternates can
-//!   name object folders anywhere.
+//!   name object folders anywhere. An empty regular file that is not a link
+//!   names none and is accepted (ADR-0165).
 //! - Revisions and paths are validated before any input is read. A path only
 //!   filters the entries of a tree or the index; it is never opened. A
 //!   worktree file is read only for an index entry whose path passed the same

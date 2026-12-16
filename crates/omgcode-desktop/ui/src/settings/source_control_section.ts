@@ -2,6 +2,7 @@ import { button, el, neutralise, replaceChildren } from "../dom";
 import type { ReviewHostKind, ReviewHostView } from "../ipc/types";
 import { card, pageHead } from "../ui/cards";
 import { type AccountMethod, newAccountDraft, type SectionContext } from "./context";
+import { gitIdentityBlock } from "./git_identity";
 import { emptyLine, facts, settingInfo } from "./parts";
 
 /** The button in the page header that opens the add form (ADR-0149). */
@@ -584,7 +585,8 @@ function accountCard(account: ReviewHostView, ctx: SectionContext): HTMLElement 
 
 /**
  * The Source control page (ADR-0149): **Add account…** beside the title, the add form when it is
- * open, and one card per account. No card shows a token, an identifier, or a path.
+ * open, one card per account, then the Git commit identity (ADR-0134), which grants nothing. No
+ * card shows a token, an identifier, or a path.
  */
 export function renderSourceControl(ctx: SectionContext): HTMLElement[] {
   const { view, rerender } = ctx;
@@ -597,7 +599,11 @@ export function renderSourceControl(ctx: SectionContext): HTMLElement[] {
     { class: "primary" },
   );
   open.hidden = view.addAccountOpen;
-  return [pageHead("System", "Source control", SOURCE_CONTROL_HELP, open), ...accountCards(ctx)];
+  return [
+    pageHead("System", "Source control", SOURCE_CONTROL_HELP, open),
+    ...accountCards(ctx),
+    gitIdentityBlock(ctx),
+  ];
 }
 
 /**

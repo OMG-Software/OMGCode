@@ -6,6 +6,28 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.105.1: creating a session worktree no longer fails with
+  `git_refused` in a repository whose `.git/objects/info/alternates` is an
+  empty file
+  ([ADR-0165](docs/adr/0165-accept-an-empty-alternates-file.md)).
+  - Claude Code's sandbox leaves that empty file in a repository's `.git`.
+    The layout checks refused any `alternates` file, so the worktree add,
+    the model's Git reads and writes, and the Git tab refused the repository,
+    and **Diff** answered `unavailable`.
+  - An empty regular file names no other object store and is now accepted.
+    A link, or a file with any content, is still refused.
+  - Reproduced with a copy of the affected repository's `.git`: the confined
+    session worktree creation failed before the change and succeeded after
+    it. Unit tests cover the reader, the worktree add, and the diff.
+  - In the `settings` window, the **Git commit identity** card moved from
+    **Chat defaults** to **Source control**, after the account cards, and
+    is no longer nested inside a second card in the setup guide.
+  - In the **New session** dialog, **Create a worktree** and **Fetch origin
+    first** each show the box at the left edge with the label on one line
+    beside it. A dialog rule had stretched each box across the dialog and
+    squeezed its label into a narrow wrapped column. The help text is
+    smaller and indented under the labels.
+
 - Version 0.103.1: on Linux the desktop windows show the OMGCode icon in the
   task bar and title bar
   ([ADR-0163](docs/adr/0163-name-the-gtk-program-after-the-application-identifier.md)).

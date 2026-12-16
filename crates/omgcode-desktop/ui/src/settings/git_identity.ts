@@ -41,8 +41,9 @@ function labelled(label: string, id: string, control: HTMLElement): HTMLElement 
 }
 
 /**
- * The application's Git commit identity, under the chat defaults. What the operator types stays in
- * view state until a save or clear succeeds, so a redraw keeps it.
+ * The application's Git commit identity, on the Source control page and in the setup guide's source
+ * control step. What the operator types stays in view state until a save or clear succeeds, so a
+ * redraw keeps it.
  */
 export function gitIdentityBlock({ overview, view, submit, actions }: SectionContext): HTMLElement {
   const saved = overview.git_identity;
@@ -112,7 +113,7 @@ export function gitIdentityBlock({ overview, view, submit, actions }: SectionCon
   return el(
     "section",
     { class: "block git-identity" },
-    el("h3", { text: "Git" }),
+    el("h3", { text: "Git commit identity" }),
     el("p", { class: "muted", text: GIT_IDENTITY_HELP }),
     el(
       "div",

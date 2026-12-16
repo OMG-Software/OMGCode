@@ -300,6 +300,28 @@ fn a_repository_with_an_alternate_object_store_is_refused() {
     );
 }
 
+/// An empty `alternates` file names no store, so the `HEAD` version is read
+/// (ADR-0165); one with any content is still refused.
+#[test]
+fn an_empty_alternates_file_does_not_stop_the_head_version() {
+    let temp = tempfile::tempdir().expect("temp");
+    repository(temp.path(), &[("a.txt", EntryKind::Blob, b"inside\n")]);
+    let info = temp.path().join(".git/objects/info");
+    fs::create_dir_all(&info).expect("info");
+    fs::write(info.join("alternates"), b"").expect("alternates");
+    let repo = gix::open_opts(temp.path(), gix::open::Options::isolated()).expect("open");
+    assert_eq!(
+        head_version(&repo, &anchored(temp.path()), &components("a.txt")),
+        HeadVersion::Content(FileContent::Text("inside\n".to_owned()))
+    );
+    fs::write(info.join("alternates"), b"# a comment\n").expect("alternates");
+    let repo = gix::open_opts(temp.path(), gix::open::Options::isolated()).expect("open");
+    assert_eq!(
+        head_version(&repo, &anchored(temp.path()), &components("a.txt")),
+        HeadVersion::Unavailable(OBJECTS_OUTSIDE)
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_linked_object_file_or_folder_is_not_read() {

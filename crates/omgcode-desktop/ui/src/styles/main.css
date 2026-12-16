@@ -2385,16 +2385,51 @@ mark {
   margin: 0;
 }
 
-/* The new-session dialog's worktree choices (ADR-0164). */
+/* The new-session dialog's worktree choices (ADR-0164): each box at the left edge with its label
+   on one line beside it. */
 .worktree-fields {
   display: grid;
-  gap: 4px;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.dialog .field-check {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+/* Wins over `.dialog .field > input`, which stretches text inputs across the dialog. */
+.dialog .field-check > input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+}
+
+.dialog .field-check > span {
+  white-space: nowrap;
+}
+
+.dialog .field-check:has(> input:disabled) {
+  color: var(--muted);
+  cursor: not-allowed;
 }
 
 .worktree-fields[hidden] {
   display: none;
 }
 
+/* Indented to the labels: the 16px box and its 8px gap. */
 .worktree-help {
   margin: 0;
+  padding-left: 24px;
+  font-size: 12px;
+  line-height: 1.45;
 }

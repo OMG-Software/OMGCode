@@ -1037,7 +1037,9 @@ Since 0.105.0 the dialog also has **Create a worktree**, on by default, and
 **Fetch origin first**, off by default and enabled only while **Create a
 worktree** is on
 ([ADR-0164](adr/0164-create-a-git-worktree-for-each-session-under-a-worktree-root.md);
-[contract](workspace-permissions.md#worktree-workspaces)). Both are hidden
+[contract](workspace-permissions.md#worktree-workspaces)). Each box sits at
+the dialog's left edge with its label on one line beside it, and the help
+text is indented under the labels (0.105.1). Both are hidden
 for a worktree workspace, which cannot have worktrees of its own. Help text
 under **Fetch origin first** says that the fetch runs through the trusted
 runner and needs the workspace's `execute`, `read`, `write`, and task
@@ -1799,7 +1801,11 @@ waits. The window shows:
   revision, because none of it is a permission. What the operator types is
   kept in window memory until a save succeeds, so a redraw or a section
   change keeps it. A note says when the saved file could not be read.
-  A **Git** card (ADR-0134) follows the **Global instructions** card and
+  Since 0.105.1 the Git commit identity is on the **Source control** page,
+  not here.
+- **Git commit identity** (ADR-0134). A **Git commit identity** card, on
+  the **Source control** page after the account cards since 0.105.1 (it
+  followed the **Global instructions** card on **Chat defaults** before),
   holds **Commit name** and **Commit email** fields with **Save Git
   identity** and **Clear**. They call
   `settings_set_git_identity` and `settings_clear_git_identity` with the
@@ -2151,7 +2157,8 @@ waits. The window shows:
   help says a review is started from **New Review** in the main window.
 
   The **Source control** page (ADR-0149), last under **System**, records the
-  accounts that reviews and a workspace's `git` and `gh` use. It replaced the
+  accounts that reviews and a workspace's `git` and `gh` use, and ends with
+  the **Git commit identity** card described above. It replaced the
   **Review hosts** page (ADR-0143). **Add account…** opens a form in the page:
   a provider select, a name, the field the kind needs (a base URL for a
   self-hosted kind, an organization for Azure DevOps, nothing for the others),
@@ -2306,7 +2313,7 @@ Rust opens the same native dialogs and confirmations as on its page:
 2. **Toolchains**: the **Toolchain profiles** card, discovery first
    (ADR-0103).
 3. **Source control**: **Add account…**, the account cards (ADR-0149), and the
-   **Git** commit identity card (ADR-0134).
+   **Git commit identity** card (ADR-0134), as on the **Source control** page.
 4. **Model connections**: the **Connections** page's cards.
 5. **First workspace**: **Register workspace…**, disabled until a root is set,
    then the page of the workspace just registered (or the first, before one
@@ -3021,7 +3028,9 @@ installed application
   driver; a `HEAD` entry that is not a regular file is `unavailable`, and no
   entry, or no commit yet, makes every line added. The blob is read only
   from the workspace's own `.git/objects`, checked through the anchored
-  handle first: an alternate object store, a linked object folder or pack,
+  handle first: an alternate object store (an `objects/info/alternates`
+  entry other than an empty, single-link regular file; ADR-0165), a linked
+  object folder or pack,
   or a linked or hard-linked object file makes the answer `unavailable`. Each side is at most
   1 MiB. Lines are compared with `gix`'s histogram diff; when `HEAD` holds no
   CR and the working file has CRLF endings, they are compared as LF and the

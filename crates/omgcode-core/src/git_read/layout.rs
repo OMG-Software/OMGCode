@@ -440,7 +440,12 @@ fn verify(
     refuse_links(&common_dir, &COMMON_ENTRIES)?;
     // `objects/info/alternates` would make `gix` read objects from other
     // object folders, which can lie anywhere. `gix` has no switch to turn
-    // alternates off, so the file is refused.
+    // alternates off, so the file is refused unless it is an empty regular
+    // file, which names no folder: sandboxes such as Claude Code's leave one
+    // in place to stop a write there (ADR-0165). A link is refused even when
+    // its target is empty. The file can change after this check, as a
+    // missing one can be created; the confined worker's sandbox is the
+    // boundary for that (ADR-0133).
     match fs::symlink_metadata(common_dir.join("objects/info/alternates")) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => {
@@ -448,6 +453,7 @@ fn verify(
                 "the object folder cannot be checked",
             ));
         }
+        Ok(metadata) if metadata.file_type().is_file() && metadata.len() == 0 => {}
         Ok(_) => {
             return Err(GitReadError::Refused(
                 "the repository uses alternate objects",
