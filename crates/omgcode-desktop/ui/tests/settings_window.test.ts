@@ -384,8 +384,6 @@ describe("settings window", () => {
       "chat-turn-timeout-seconds",
       "chat-request-timeout-seconds",
       "global-instructions",
-      "git-identity-name",
-      "git-identity-email",
       "New connection name",
       "New connection endpoint",
       "API key",
@@ -395,6 +393,8 @@ describe("settings window", () => {
       "new-toolchain-environment",
       "new-package-name",
       "new-package-origins",
+      "git-identity-name",
+      "git-identity-email",
     ]);
     // Two dropdowns choose a provider. Every permission, tool limit, and the Set all control for
     // the tool limits is a Deny, Ask, Allow group, and the three labels are the same everywhere.

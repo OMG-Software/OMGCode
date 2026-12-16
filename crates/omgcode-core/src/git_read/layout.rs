@@ -440,14 +440,22 @@ fn verify(
     refuse_links(&common_dir, &COMMON_ENTRIES)?;
     // `objects/info/alternates` would make `gix` read objects from other
     // object folders, which can lie anywhere. `gix` has no switch to turn
-    // alternates off, so the file is refused.
-    match fs::symlink_metadata(common_dir.join("objects/info/alternates")) {
+    // alternates off, so the file is refused unless it is an empty regular
+    // file with one link, which names no folder: sandboxes such as Claude
+    // Code's leave one in place to stop a write there (ADR-0165). A link, or
+    // a hard link whose other name may lie outside the repository, is
+    // refused even when empty. The file can change after this check, as a
+    // missing one can be created; the confined worker's sandbox is the
+    // boundary for that (ADR-0133).
+    let alternates = common_dir.join("objects/info/alternates");
+    match fs::symlink_metadata(&alternates) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => {
             return Err(GitReadError::Unreadable(
                 "the object folder cannot be checked",
             ));
         }
+        Ok(metadata) if metadata.file_type().is_file() && is_empty_single_link(&alternates) => {}
         Ok(_) => {
             return Err(GitReadError::Refused(
                 "the repository uses alternate objects",
@@ -456,6 +464,16 @@ fn verify(
     }
     inside(&canonical(&common_dir.join("objects"))?, boundary)?;
     Ok((common_dir, git_dir))
+}
+
+/// Whether the file at `path`, opened without following a link, is a
+/// regular, non-reparse file with exactly one link and no bytes (ADR-0165).
+/// Any failure to open or inspect it counts as not empty.
+fn is_empty_single_link(path: &Path) -> bool {
+    open_unfollowed(path).is_ok_and(|file| {
+        omgcode_platform::validate_journal_handle(&file).is_ok()
+            && file.metadata().is_ok_and(|metadata| metadata.len() == 0)
+    })
 }
 
 /// Require a linked worktree's Git folder to be `<common>/worktrees/<id>`

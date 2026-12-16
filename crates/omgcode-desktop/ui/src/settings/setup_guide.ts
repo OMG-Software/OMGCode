@@ -201,11 +201,7 @@ function sourceControlStep(ctx: SectionContext): HTMLElement[] {
     { class: "primary" },
   );
   open.hidden = view.addAccountOpen;
-  return [
-    el("div", { class: "row-actions" }, open),
-    ...accountCards(ctx),
-    el("section", { class: "block" }, gitIdentityBlock(ctx)),
-  ];
+  return [el("div", { class: "row-actions" }, open), ...accountCards(ctx), gitIdentityBlock(ctx)];
 }
 
 /** The fourth step: the Connections page's cards. */

@@ -1184,11 +1184,12 @@ describe("chat defaults and custom instructions (ADR-0080)", () => {
     });
     go("Chat defaults");
     const block = root.querySelector(".chat-defaults") as HTMLElement;
-    // Its own page (ADR-0136): the budgets, the global instructions, then the Git identity
-    // (ADR-0134).
+    // Its own page (ADR-0136): the budgets and the global instructions. The Git identity
+    // (ADR-0134) is on the Source control page.
     expect(root.querySelector("h2")?.textContent).toBe("Chat defaults");
     const blocks = Array.from(root.querySelectorAll(".block > h3")).map((h) => h.textContent);
-    expect(blocks).toEqual(["Budgets", "Global instructions", "Git"]);
+    expect(blocks).toEqual(["Budgets", "Global instructions"]);
+    expect(root.querySelector("#git-identity-name")).toBeNull();
     expect(field<HTMLInputElement>("chat-context-tokens").value).toBe("8192");
     expect(field<HTMLInputElement>("chat-max-tool-calls").max).toBe("1000");
     expect(field<HTMLInputElement>("chat-turn-timeout-seconds").max).toBe("3600");
@@ -1532,7 +1533,7 @@ describe("web fetch", () => {
       settings_set_git_identity: () => overview({ revision: 4, git_identity: saved }),
       settings_clear_git_identity: () => overview({ revision: 5 }),
     });
-    go("Chat defaults");
+    go("Source control");
     expect(buttonByText(root, "Clear").disabled).toBe(true);
     type(field("git-identity-name"), "Ada Lovelace");
     type(field("git-identity-email"), "ada@example.com");
@@ -1564,7 +1565,7 @@ describe("web fetch", () => {
       control.dispatchEvent(new Event("input"));
     };
     await start(() => overview());
-    go("Chat defaults");
+    go("Source control");
     for (const [name, email] of [
       ["", "ada@example.com"],
       ["Ada <x>", "ada@example.com"],
@@ -1591,7 +1592,7 @@ describe("web fetch", () => {
     await start(() => overview(), {
       settings_set_git_identity: () => overview({ revision: 4 }),
     });
-    go("Chat defaults");
+    go("Source control");
     const name = `${"a".repeat(127)}${String.fromCodePoint(0x20000)}`;
     const field = root.querySelector<HTMLInputElement>("#git-identity-name");
     if (field === null) throw new Error("No name field");

@@ -162,6 +162,25 @@ fn a_worktree_is_added_without_an_identity_and_writes_no_branch_log() {
     assert!(destination.join("a.txt").is_file());
 }
 
+/// A parent whose `objects/info/alternates` is an empty file, as Claude
+/// Code's sandbox leaves it, gets a worktree; before ADR-0165 the add was
+/// refused as `git_refused`.
+#[test]
+fn a_worktree_is_added_when_the_parent_has_an_empty_alternates_file() {
+    let (_temp, work, destination) = scene();
+    let info = work.join(".git/objects/info");
+    fs::create_dir_all(&info).expect("info");
+    fs::write(info.join("alternates"), b"").expect("alternates");
+    let added = add_worktree(
+        &work,
+        &add_request("omgcode/topic", &destination),
+        Some(&identity()),
+        &AtomicBool::new(false),
+    )
+    .expect("added");
+    assert_eq!(added.commit, head_id(&work, "refs/heads/main"));
+}
+
 #[test]
 fn an_existing_branch_or_a_used_folder_is_refused_and_nothing_changes() {
     let (_temp, work, destination) = scene();

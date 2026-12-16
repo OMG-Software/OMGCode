@@ -1221,7 +1221,8 @@ worker, the isolated `gix` open of ADR-0085 applies, only a plain `.git`
 folder or a linked worktree whose folders lie in the workspace is read (or,
 for a session worktree, whose common folder is the parent's recorded `.git`,
 below),
-alternates and links at key Git entries are refused, and output text is
+alternates and links at key Git entries are refused (an empty, unlinked
+`alternates` file names no store and is accepted; ADR-0165), and output text is
 sanitised. These checks are defence in depth; the sandbox is the boundary.
 
 Observed on Windows and on Linux (WSL, Ubuntu 24.04): with a junction or

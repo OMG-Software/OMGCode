@@ -537,8 +537,9 @@ describe("a recorded account", () => {
       { revision: 5, name: "work" },
     ]);
     expect(root.textContent).toContain("Revision 6");
+    // The Git commit identity card (ADR-0134) closes the page.
     expect(Array.from(root.querySelectorAll("section.block h3")).map((h) => h.textContent)).toEqual(
-      ["other"],
+      ["other", "Git commit identity"],
     );
   });
 
@@ -739,7 +740,7 @@ describe("the mock backend", () => {
     expect(root.textContent).toContain("visible ASCII without spaces or line breaks");
     // Every refusal kept the form open; only the first account was recorded.
     expect(Array.from(root.querySelectorAll("section.block h3")).map((h) => h.textContent)).toEqual(
-      ["Add a source control account", "work"],
+      ["Add a source control account", "work", "Git commit identity"],
     );
     // A second account of the same host is allowed (ADR-0149).
     await add("personal", "github");

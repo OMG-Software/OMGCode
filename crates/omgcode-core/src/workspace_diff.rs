@@ -302,7 +302,8 @@ fn objects_are_inside(
         return Err(OBJECTS_LINKED);
     }
     if let Some(info) = entries(workspace, &format!("{prefix}/info"))?
-        && info.iter().any(|entry| entry.name == "alternates")
+        && let Some(alternates) = info.iter().find(|entry| entry.name == "alternates")
+        && !names_nothing(workspace, prefix, alternates)
     {
         return Err(OBJECTS_OUTSIDE);
     }
@@ -323,6 +324,21 @@ fn objects_are_inside(
         return Err(OBJECTS_LINKED);
     }
     Ok(())
+}
+
+/// Whether the `alternates` entry of `<prefix>/info` is an empty, single-link
+/// regular file, which names no other object store (ADR-0165). Read through
+/// the broker, which follows no link; anything else, or a failed read, is
+/// treated as naming one.
+fn names_nothing(workspace: &Workspace, prefix: &str, entry: &DirectoryEntry) -> bool {
+    if entry.kind != broker::EntryKind::File {
+        return false;
+    }
+    let path = format!("{prefix}/info/alternates");
+    RelativePath::new(std::path::Path::new(&path))
+        .ok()
+        .and_then(|path| workspace.read(&path, 1).ok())
+        .is_some_and(|bytes| bytes.is_empty())
 }
 
 /// The entries of a workspace folder, `None` when it does not exist. A link
