@@ -31,6 +31,12 @@ export const settingsApi = {
   checkForUpdates: () => invokeCommand<UpdateView>("settings_check_for_updates", {}),
   chooseRoot: (revision: number) =>
     invokeCommand<SettingsOverview>("settings_choose_root", { revision }),
+  /** Opens a native folder dialog and confirmation for the session worktree root (ADR-0164). */
+  chooseWorktreeRoot: (revision: number) =>
+    invokeCommand<SettingsOverview>("settings_choose_worktree_root", { revision }),
+  /** Forgets the chosen worktree root, so `<development root>/.worktrees` applies; no dialog. */
+  resetWorktreeRoot: (revision: number) =>
+    invokeCommand<SettingsOverview>("settings_reset_worktree_root", { revision }),
   registerWorkspace: (revision: number) =>
     invokeCommand<SettingsOverview>("settings_register_workspace", { revision }),
   setPermissions: (workspaceId: string, revision: number, permissions: PermissionFlags) =>

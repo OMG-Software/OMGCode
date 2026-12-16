@@ -20,6 +20,52 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
 
+/// Clear the Windows read-only attribute of the file at `path`, so that it
+/// can be deleted, and change nothing else: no permission, owner, or access
+/// list. A file without the attribute is left alone. Elsewhere this does
+/// nothing, since Unix deletion depends on the folder, not the file.
+///
+/// # Errors
+///
+/// The I/O error of a failed attribute query or change on Windows.
+pub fn clear_readonly_attribute(path: &Path) -> io::Result<()> {
+    clear_readonly_attribute_impl(path)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn clear_readonly_attribute_impl(path: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_READONLY, GetFileAttributesW, INVALID_FILE_ATTRIBUTES, SetFileAttributesW,
+    };
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives both calls.
+    let attributes = unsafe { GetFileAttributesW(wide.as_ptr()) };
+    if attributes == INVALID_FILE_ATTRIBUTES {
+        return Err(io::Error::last_os_error());
+    }
+    if attributes & FILE_ATTRIBUTE_READONLY == 0 {
+        return Ok(());
+    }
+    // SAFETY: as above.
+    if unsafe { SetFileAttributesW(wide.as_ptr(), attributes & !FILE_ATTRIBUTE_READONLY) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[allow(clippy::unnecessary_wraps)]
+const fn clear_readonly_attribute_impl(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// Open one trusted local regular file read-only without following a final link.
 ///
 /// This is for trusted operator-selected input, not workspace containment. On

@@ -8,7 +8,7 @@ import { gitIdentityBlock } from "./git_identity";
 import { connectionCards } from "./model_section";
 import { emptyLine, facts } from "./parts";
 import { ADD_ACCOUNT_LABEL, accountCards } from "./source_control_section";
-import { developmentRoot, workspaceBlock } from "./workspaces_section";
+import { developmentRoot, workspaceBlock, worktreeRoot } from "./workspaces_section";
 
 /*
  * The first-run setup guide (ADR-0152). It is a way through pages the settings window already
@@ -85,6 +85,13 @@ export const SETUP_STEPS: ReadonlyArray<StepInfo> = SETUP_ORDER.map((id) => ({
   title: STEP_TITLES[id],
   help: STEP_HELP[id],
 }));
+
+/**
+ * The first step's note on session worktrees (ADR-0164): where they go, and what **Fetch origin
+ * first** in the New session dialog needs, since a fetch reaches the network.
+ */
+export const WORKTREE_NOTE =
+  "Each new session can get its own Git worktree on a new branch, in the worktree root: by default the .worktrees folder in the workspace root. The branch starts from the branch that origin/HEAD points to, or else the first of origin/main, origin/master, main, and master that exists. Fetch origin first, in the New session dialog, runs git fetch origin through the trusted runner before the worktree is created. It needs the workspace's execute, read, write, and task networking preferences set to Allow or Ask, a Git toolchain profile assigned to the workspace, and a source control account for a private remote. A worktree without a fetch needs none of these. Without a fetch, origin's branches are as last fetched.";
 
 /** The help line for a step whose page needs the root first. */
 export const ROOT_FIRST = "Choose a workspace root first: a workspace must be a folder inside it.";
@@ -165,9 +172,16 @@ function registerAndShow(ctx: SectionContext): Change {
   };
 }
 
-/** The first step: the development root card, which the guide calls the workspace root. */
+/**
+ * The first step: the development root card, which the guide calls the workspace root, then the
+ * worktree root card and what session worktrees need (ADR-0164).
+ */
 function rootStep(ctx: SectionContext): HTMLElement[] {
-  return [developmentRoot(ctx.overview, ctx)];
+  return [
+    developmentRoot(ctx.overview, ctx),
+    worktreeRoot(ctx.overview, ctx),
+    card("Session worktrees", el("p", { class: "muted", text: WORKTREE_NOTE })),
+  ];
 }
 
 /** The second step: the Toolchains page's profile card, with its discovery panel first. */
@@ -236,6 +250,13 @@ function doneStep(ctx: SectionContext): HTMLElement[] {
       "Summary",
       facts([
         ["Workspace root", overview.development_root ?? "Not set"],
+        [
+          "Worktree root",
+          overview.worktree_root ??
+            (overview.worktree_root_default === null
+              ? "Not set"
+              : `${overview.worktree_root_default} (default)`),
+        ],
         ["Toolchain profiles", counted(overview.toolchain_profiles.length, "profile", "profiles")],
         ["Source control accounts", counted(overview.review_hosts.length, "account", "accounts")],
         [

@@ -318,6 +318,7 @@ impl ControlStore {
         expected_revision: u64,
     ) -> Result<Uuid, ControlError> {
         self.check_revision(expected_revision)?;
+        self.check_not_worktree(workspace_id)?;
         let workspace = self
             .workspace(workspace_id)
             .ok_or(ControlError::UnknownWorkspace)?;
@@ -753,6 +754,11 @@ impl ControlStore {
         if self.workspace(id).is_none() {
             return Err(ControlError::UnknownWorkspace);
         }
+        // Refused before any grant is revoked, so a parent with worktrees
+        // keeps its access (ADR-0164).
+        if self.worktrees().any(|record| record.parent_id() == id) {
+            return Err(ControlError::Worktree(super::WorktreeRefusal::HasWorktrees));
+        }
         let grants: Vec<Uuid> = self
             .container_grants()
             .iter()
@@ -774,6 +780,7 @@ impl ControlStore {
     /// The profile `name`'s identifier when it can be assigned to
     /// `workspace_id` now.
     fn assignable(&self, workspace_id: WorkspaceId, name: &str) -> Result<Uuid, ControlError> {
+        self.check_not_worktree(workspace_id)?;
         let workspace = self
             .workspace(workspace_id)
             .ok_or(ControlError::UnknownWorkspace)?;
@@ -1028,10 +1035,13 @@ impl ControlStore {
     fn revoke_each(&mut self, grants: &[Uuid]) -> Revocations {
         let mut revocations = Revocations::default();
         for grant in grants {
-            if let Some(workspace) = self.container_grant_workspace(*grant)
-                && !revocations.workspaces.contains(&workspace)
-            {
-                revocations.workspaces.push(workspace);
+            // Every workspace that shares the grant's container.
+            if let Some(workspace) = self.container_grant_workspace(*grant) {
+                for member in self.container_members(workspace) {
+                    if !revocations.workspaces.contains(&member) {
+                        revocations.workspaces.push(member);
+                    }
+                }
             }
             match self.revoke_container_grant(*grant) {
                 Ok(revocation) => revocations.revoked.push(revocation),

@@ -34,9 +34,13 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
   return {
     revision: 5,
     development_root: "C:\\dev",
+    worktree_root: null,
+    worktree_root_default: null,
     workspaces: [
       {
         workspace_id: A,
+        parent_workspace_id: null,
+        worktree_branch: null,
         folder_display: "C:\\dev\\a",
         model_tools: true,
         read: "allow",

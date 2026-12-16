@@ -834,10 +834,16 @@ pub fn workspace_runs(
     let Some(journal) = RunJournal::open_existing(&journal_root, store_id)? else {
         return Ok(Vec::new());
     };
+    // A workspace and its session worktrees share one container, so a grant
+    // of any of them can withdraw the runs of all (ADR-0164).
+    let owner = control.settings_owner(workspace_id);
     Ok(journal
         .pending_starts()
         .into_iter()
-        .filter(|start| start.workspace_id == workspace_id)
+        .filter(|start| {
+            start.workspace_id == workspace_id
+                || control.settings_owner(start.workspace_id) == owner
+        })
         .map(|start| start.run_id)
         .collect())
 }
@@ -1210,9 +1216,19 @@ fn prepare(
     };
     // Folders granted to the workspace with `execute` join the sandbox after
     // every other entry, so the profile roots keep their positions (ADR-0118).
-    let granted = granted_folder_roots(control, request.workspace_id)?;
+    #[cfg_attr(not(target_os = "linux"), expect(unused_mut))]
+    let mut granted = granted_folder_roots(control, request.workspace_id)?;
     confinement.read_only.extend(granted.read_only);
     confinement.read_write.extend(granted.read_write);
+    // A worktree workspace's Git folder lies in the parent's `.git`, its
+    // recorded common folder, which joins a Linux sandbox read-write so Git
+    // in the worktree can commit. On Windows the parent's container, which
+    // the worktree shares, already holds it (ADR-0164).
+    #[cfg(target_os = "linux")]
+    if let Some((common, path)) = worktree_common_folder(control, request.workspace_id)? {
+        confinement.read_write.push(path.clone());
+        granted.checked.push(common.checked_folder(path)?);
+    }
     // Bind each folder that was checked against its record to that record's
     // identity, so a folder moved into its place since is refused (ADR-0135).
     confinement.checked = bound_folders(
@@ -1449,6 +1465,21 @@ fn resolve_program(
     native_form(candidate)
 }
 
+/// Whether a bare `program` is on `profile`'s current `PATH` entries, as the
+/// runner searches them. Entries moved or replaced since they were recorded
+/// are skipped. The runner repeats every check, the root check included, when
+/// it runs.
+pub(crate) fn profile_finds(profile: &crate::control::ToolchainProfile, program: &Path) -> bool {
+    let entries: Vec<PathBuf> = profile
+        .path_entries()
+        .iter()
+        .filter(|entry| entry.is_current().unwrap_or(false))
+        .filter_map(|entry| entry.live_path().ok())
+        .filter_map(|path| native_form(path).ok())
+        .collect();
+    search(program, &entries).is_some()
+}
+
 /// Search the profile's `PATH` entries, never the caller's. On Windows a
 /// name without an extension also matches `<name>.exe`.
 fn search(name: &Path, path_entries: &[PathBuf]) -> Option<PathBuf> {
@@ -1615,7 +1646,8 @@ fn platform_setup(
 
     workspace_access(control, request.workspace_id, workspace_record, false)
         .map_err(RunError::Refused)?;
-    let name = container_name(request.workspace_id)?;
+    // A worktree workspace runs in its parent's container (ADR-0164).
+    let name = container_name(control.settings_owner(request.workspace_id))?;
     let home = native_form(omgcode_platform::container::profile_folder(&name)?)?;
     let local = std::env::var_os("LOCALAPPDATA").ok_or(RunError::Refused(
         "LOCALAPPDATA must be set to start a container process",
@@ -1634,9 +1666,37 @@ fn platform_setup(
         read_only.push(cache.clone());
         environment.push(("OMGCODE_PACKAGE_CACHE".into(), cache.as_os_str().to_owned()));
     }
+    let mut read_write = vec![workspace.to_path_buf()];
+    // A workspace and its session worktrees share one container, which can
+    // write each of their folders: the parent's holds the worktrees' Git
+    // folders in `.git`, and each worktree has its own grant. Every other one
+    // of those folders joins the writable roots, so that the container's
+    // access is checked and growth there counts against the disk limit
+    // (ADR-0164). A folder that is no longer the recorded one is left out:
+    // the container's grant follows the folder, not the path.
+    for (id, folder) in container_siblings(control, request.workspace_id) {
+        // A sibling with no recorded grant gives the container no access to
+        // its folder: a worktree whose removal revoked its grant but kept the
+        // folder. Only a grant that is pending or being revoked refuses.
+        let granted = control
+            .container_grants()
+            .iter()
+            .any(|status| status.grant().workspace_id() == id);
+        if !granted || !folder.is_current()? {
+            continue;
+        }
+        workspace_access(control, id, folder, false).map_err(|_| {
+            RunError::Refused(
+                "a container grant of a workspace that shares this sandbox, its parent or one of \
+                 its session worktrees, is pending or being revoked; finish that change, or \
+                 `omgcode workspace remove-worktree` for a worktree, first",
+            )
+        })?;
+        read_write.push(native_form(folder.live_path()?)?);
+    }
     let confinement = Confinement {
         read_only,
-        read_write: vec![workspace.to_path_buf()],
+        read_write,
         unix_sockets: UnixSocketAccess::PairsOnly,
         network: network_access(request),
         container: Some(name),
@@ -1648,6 +1708,51 @@ fn platform_setup(
         support_paths: Vec::new(),
         package_cache,
     })
+}
+
+/// The other workspaces that run in the container of `workspace`, with their
+/// recorded folders: its parent and the parent's other session worktrees for
+/// a worktree, or its worktrees for a parent (ADR-0164).
+/// A worktree workspace's recorded common folder, the parent's `.git`, with
+/// its native path, or `None` for any other workspace (ADR-0164). It joins a
+/// Linux command run's sandbox read-write, bound to its identity, and a
+/// credentialed run checks its configuration. A `.git` that was moved or
+/// replaced since it was recorded is refused.
+pub(super) fn worktree_common_folder(
+    control: &ControlStore,
+    workspace_id: WorkspaceId,
+) -> Result<Option<(&DirectoryRecord, PathBuf)>, RunError> {
+    let Some(record) = control.worktree(workspace_id) else {
+        return Ok(None);
+    };
+    let common = record.common_git();
+    if !common.is_current()? {
+        return Err(RunError::Refused(
+            "the parent repository's .git folder was moved, replaced, or removed",
+        ));
+    }
+    let path = native_form(common.live_path()?)?;
+    Ok(Some((common, path)))
+}
+
+#[cfg_attr(all(not(windows), not(test)), expect(dead_code))]
+fn container_siblings(
+    control: &ControlStore,
+    workspace: WorkspaceId,
+) -> Vec<(WorkspaceId, &DirectoryRecord)> {
+    let owner = control.settings_owner(workspace);
+    let mut siblings = Vec::new();
+    if owner != workspace
+        && let Some(parent) = control.workspace(owner)
+    {
+        siblings.push((owner, parent.directory_record()));
+    }
+    for worktree in control.worktrees() {
+        if worktree.parent_id() == owner && worktree.id() != workspace {
+            siblings.push((worktree.id(), worktree.directory()));
+        }
+    }
+    siblings
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
@@ -2139,6 +2244,60 @@ mod tests {
             .expect("confirm");
         assert_eq!(runs.unconfirmed, vec![abandoned_id]);
         assert_eq!(runs.stopped, vec![recorded_id]);
+    }
+
+    /// A workspace and its session worktrees share one container, so a
+    /// revocation of any of their grants lists the runs of all (ADR-0164).
+    #[test]
+    fn a_revocation_lists_the_runs_of_every_workspace_in_the_container() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let (data, parent, journal_root, store_id) = store(directory.path());
+        let mut control = open_control(&data).expect("control");
+        fs::create_dir(directory.path().join("dev/work/.git")).expect("git folder");
+        let other_folder = directory.path().join("dev/other");
+        fs::create_dir(&other_folder).expect("other");
+        let other = control
+            .register_workspace(&other_folder, control.revision())
+            .expect("other")
+            .id();
+        let root = control.prepare_worktree_root().expect("root");
+        let folder = root
+            .live_path()
+            .expect("root path")
+            .join("work-topic-a1b2c3");
+        fs::create_dir(&folder).expect("worktree folder");
+        let common = control.parent_common_git(parent).expect("common");
+        let child = control
+            .register_worktree(
+                parent,
+                &root,
+                &folder,
+                &common,
+                "omgcode/topic-a1b2c3",
+                control.revision(),
+            )
+            .expect("worktree")
+            .id();
+        assert_eq!(control.container_members(child), vec![parent, child]);
+        assert_eq!(control.container_members(other), vec![other]);
+        drop(control);
+        let mut journal = RunJournal::open(&journal_root, store_id).expect("journal");
+        let mut ids = Vec::new();
+        for workspace in [parent, child, other] {
+            let start = withdrawn_start(workspace);
+            ids.push(start.run_id);
+            journal.start(start).expect("start");
+        }
+        drop(journal);
+        let control = open_control(&data).expect("control");
+        for workspace in [parent, child] {
+            let mut runs = workspace_runs(&control, workspace).expect("runs");
+            runs.sort();
+            let mut shared = vec![ids[0], ids[1]];
+            shared.sort();
+            assert_eq!(runs, shared);
+        }
+        assert_eq!(workspace_runs(&control, other).expect("runs"), vec![ids[2]]);
     }
 
     /// Runs that a container revocation names are waited for even when the
@@ -2940,5 +3099,79 @@ mod tests {
         let expected: Vec<CheckedFolder> = folders.iter().map(|path| folder_now(path)).collect();
         assert_eq!(with_cache, expected);
         assert_eq!(without_cache, expected[..3]);
+    }
+
+    /// A workspace and its session worktrees share a container, so each
+    /// one's run lists every other one's folder (ADR-0164); an unrelated
+    /// workspace is not among them.
+    #[test]
+    fn a_worktree_and_its_parent_and_siblings_share_their_folders() {
+        let directory = tempfile::tempdir().expect("temp");
+        let data = directory.path().join("data");
+        let root = directory.path().join("dev");
+        let app = root.join("app");
+        let other = root.join("other");
+        fs::create_dir_all(app.join(".git")).expect("app");
+        fs::create_dir_all(&other).expect("other");
+        let mut control = ControlStore::open(&data).expect("store");
+        control.set_development_root(&root, 0).expect("root");
+        let parent = control
+            .register_workspace(&app, control.revision())
+            .expect("app")
+            .id();
+        let unrelated = control
+            .register_workspace(&other, control.revision())
+            .expect("other")
+            .id();
+        let worktree_root = control.prepare_worktree_root().expect("worktree root");
+        let common = control.parent_common_git(parent).expect("common");
+        let mut worktree = |name: &str| {
+            let folder = worktree_root.live_path().expect("root").join(name);
+            fs::create_dir(&folder).expect("folder");
+            control
+                .register_worktree(
+                    parent,
+                    &worktree_root,
+                    &folder,
+                    &common,
+                    &format!("omgcode/{name}"),
+                    control.revision(),
+                )
+                .expect("worktree")
+                .id()
+        };
+        let first = worktree("first");
+        let second = worktree("second");
+        let ids = |id| -> Vec<WorkspaceId> {
+            container_siblings(&control, id)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect()
+        };
+        assert_eq!(ids(first), vec![parent, second]);
+        assert_eq!(ids(second), vec![parent, first]);
+        assert_eq!(ids(parent), vec![first, second]);
+        assert!(ids(unrelated).is_empty());
+
+        // A worktree's runs get the parent's `.git` as recorded, and a
+        // replaced `.git` is refused; another workspace gets none.
+        let (_, path) = worktree_common_folder(&control, first)
+            .expect("common")
+            .expect("a worktree");
+        assert_eq!(
+            fs::canonicalize(&path).expect("path"),
+            fs::canonicalize(app.join(".git")).expect("git")
+        );
+        assert!(
+            worktree_common_folder(&control, parent)
+                .expect("parent")
+                .is_none()
+        );
+        fs::remove_dir(app.join(".git")).expect("remove");
+        fs::create_dir(app.join(".git")).expect("replace");
+        assert!(matches!(
+            worktree_common_folder(&control, first),
+            Err(RunError::Refused(_))
+        ));
     }
 }

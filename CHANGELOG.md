@@ -381,6 +381,125 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.105.0: a desktop session can run in its own Git worktree
+  ([ADR-0164](docs/adr/0164-create-a-git-worktree-for-each-session-under-a-worktree-root.md)).
+  - **Worktree root.** A **Worktree root** card beside **Development root**
+    on the `settings` window's **All workspaces** page, and the trusted CLI
+    `workspace set-worktree-root` and `reset-worktree-root`, choose where
+    worktrees go, after a native folder dialog and confirmation. The default
+    is `<development root>/.worktrees`, created and recorded with the first
+    worktree. A root that overlaps application storage or a Claude Code
+    sign-in folder, contains the development root, or is a drive root or
+    the home folder or its ancestor is refused. The setup guide shows the
+    card and says what **Fetch origin first** needs.
+  - **New session.** **Create a worktree** (on by default, hidden for a
+    worktree workspace) creates a folder `<workspace>-<slug>-<hex>` in the
+    root and registers it as a worktree workspace of the session's
+    workspace. The confined Git worker creates branch `omgcode/<slug>-<hex>`
+    at the target of `origin/HEAD`, else `origin/main`, `origin/master`,
+    `main`, or `master`, and checks it out in process with `gix`, with no
+    program, hook, or filter. **Fetch origin first** (off by default) runs
+    one confined `git fetch origin` in the workspace through the trusted
+    runner, with the workspace's source control accounts. It needs the
+    workspace's `execute`, `read`, `write`, and task networking preferences
+    at Allow or Ask and an assigned profile with `git` on its `PATH`, and
+    Git's message is shown escaped. A checkout that could not write every
+    file is taken back with its branch
+    (`git_worktree_checkout_incomplete`). Any other failure is taken back
+    as a removal would, including, after a worker stopped, timed out,
+    cancelled, or crashed after it started, the worktree its add left
+    locked as `initializing` and the folder's own new branch when it has
+    no commit of its own; a branch that has to stay is reported as
+    `worktree_branch_kept`. When that cleanup fails, the worktree workspace
+    stays registered, reported as `worktree_cleanup_incomplete` with its
+    identifier, in the desktop's session creation too. A new
+    worktree name skips a suffix whose branch exists. A session journal
+    left by a failed creation, or one that could not be read, keeps its
+    worktree. The desktop redeems the provider choice before the fetch and
+    checkout, so an expired choice fails before anything is created.
+  - **Worktree workspaces follow their parent.** Preferences, tool limits,
+    web hosts, toolchain profiles, granted folders, source control accounts,
+    skill overrides, and custom instructions come from the parent; changing
+    them on the worktree is refused with `worktree_follows_parent`, and a
+    parent with worktrees cannot be unregistered, which is refused before
+    any grant is revoked. **Allow host** in a worktree session adds the host
+    to the parent's list and its confirmation says so, and a worktree
+    session uses the parent's granted folders as its own. On Linux a
+    command run and a Git write in a worktree may change the parent's
+    `.git`; on Windows the worktree runs in the parent's AppContainer with
+    its own read-write grant, the only grant it may have, a folder is
+    granted once per container, and a command run checks and measures the
+    folders of the parent and every sibling worktree, which the shared
+    container can write: worktrees are not isolated from each other there.
+    A worktree whose grant is gone is left out of those folders, many large
+    worktrees can pass the disk monitor's budget, the 32-grant limit is the
+    container's, and revoking any grant in it waits for the runs of the
+    parent and all its worktrees. A worktree session's results from the
+    parent's granted folders are kept for later turns, and every use holds
+    a worktree's root to the root rules. The Git status tab, the status bar's branch, the diff viewer,
+    and the credentialed-run configuration check read a worktree through
+    the parent's recorded `.git`.
+  - **Removal.** After a session is archived, the `main` window offers to
+    remove its worktree when no other active session uses it. After a
+    native confirmation the desktop reserves the worktree, refusing a
+    restore, a new session, or a turn in it (`worktree_removing`), and
+    checks every session that records it from the journals. The worker
+    removes a clean worktree (one with changes or untracked files is kept),
+    core revokes its grant, removes the empty folder, and only then
+    unregisters it, waiting on Windows for the runs that share its
+    container. The worktree's own branch is deleted when no commit would be
+    lost, its tip reachable from `HEAD` or the base, with or without a Git
+    identity; any other branch only when merged into `HEAD`. A busy
+    journal keeps the worktree. A removal that stopped part way is finished
+    by the next one; a folder deleted while Git still lists it is refused
+    until `git worktree prune` runs. The trusted CLI
+    `workspace remove-worktree <id> [--keep-branch]` does the same, and
+    refuses with `worktree_in_use` unless every session of the worktree is
+    archived and none is in use. The `settings` window does not unregister a
+    worktree (`worktree_remove_instead`) and says how to remove it. A
+    worktree session opens with its worktree's folder in the status bar, and
+    an archived one opened again offers removal. The Git status tab opens a
+    worktree only after checking its pointer files stay within it and the
+    parent's `.git`, and replay refuses a worktree registration outside its
+    recorded root or parent. The worker's add and remove runs have a 16 GiB
+    disk-growth limit.
+  - The `omgcode` program now links with an 8 MiB main-thread stack on
+    Windows, the size Linux gives: a debug build's command-line parser no
+    longer fit the 1 MiB Windows default once these commands were added.
+  - The Git worker's wire protocol is version 3. `gix` gains the
+    `worktree-mutation` feature and seven packages (see the development
+    guide), used for the checkout and the removal's status check. The
+    worker writes the worktree's Git folder and link files and deletes a
+    worktree's files itself, following no link, because `gix`'s own add
+    and removal resolve paths with `std::fs::canonicalize`, which failed
+    inside the Windows container on CI. On Windows a file with the read-only
+    attribute has only that attribute cleared before it is deleted, through
+    a new `omgcode-platform` call; no permission changes.
+  - Four commands were added: `worktree_offer` and `worktree_remove` in
+    `main`, and `settings_choose_worktree_root` and
+    `settings_reset_worktree_root` in `settings`; `session_create` takes
+    `worktree` and `fetch`. The shell now has 116 commands. None takes a
+    folder or branch from the webview.
+  - Tests:
+    - Core tests add and remove worktrees against the `git` oracle (base
+      order, an existing branch, a used folder, no identity, a dirty
+      worktree, merged and unmerged branches) and read and write inside a
+      worktree only with its recorded common folder; control-store tests
+      cover the root, child registration, inheritance, replay, and scope.
+    - A Linux CLI test creates, reads, stages, commits in, and removes a
+      session worktree through the real confined worker in a delegated
+      cgroup, and reads its branch, status, and diff. A CLI test covers the
+      worktree root commands.
+    - Vitest covers the new-session boxes, the worktree root card, a
+      worktree's read-only page, the setup note, and the removal offer.
+    - Core tests also cover a taken Git folder name, the links naming each
+      other, a stopped add that leaves nothing behind, and a removal that
+      deletes a link and not what it points at. A CLI test adds and removes
+      a worktree through the confined worker on Linux and Windows.
+    - Not run: Windows locally, a fetch against a real remote, a worktree created
+      from the running desktop, and the `omgcode-desktop` crate's build,
+      clippy, and tests, which need GTK development packages this host lacks.
+
 - Version 0.104.0: the desktop `main` window shows a turn activity indicator
   just above the message box while the open session's turn runs. Three dots
   pulse in turn beside "Working…". After a cancel request the dots turn grey

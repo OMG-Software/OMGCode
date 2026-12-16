@@ -172,10 +172,12 @@ impl ControlStore {
         &self,
         workspace_id: WorkspaceId,
     ) -> impl Iterator<Item = &GrantedFolder> {
+        // A worktree workspace has its parent's folders (ADR-0164).
+        let owner = self.settings_owner(workspace_id);
         self.snapshot
             .granted_folders
             .iter()
-            .filter(move |grant| grant.workspace_id == workspace_id)
+            .filter(move |grant| grant.workspace_id == owner)
     }
 
     /// One granted folder by identifier, in any workspace.
@@ -225,6 +227,7 @@ impl ControlStore {
         expected_revision: u64,
     ) -> Result<GrantedFolder, ControlError> {
         self.check_revision(expected_revision)?;
+        self.check_not_worktree(workspace_id)?;
         let workspace_directory = self
             .workspace(workspace_id)
             .ok_or(ControlError::UnknownWorkspace)?
@@ -541,18 +544,31 @@ impl ControlStore {
     /// Translate a request that names a file-layer scope into the request the
     /// policy evaluator understands, which names the owning workspace, with
     /// the preferences that apply to the scope.
+    ///
+    /// `bound` is the workspace the session is bound to. A session worktree
+    /// has its parent's granted folders (ADR-0164), so a folder of the parent
+    /// used from the worktree is judged as the worktree's own, with the same
+    /// preferences, which the worktree shares with its parent.
     pub(crate) fn scope_request(
         &self,
         request: &PolicyRequest,
+        bound: WorkspaceId,
     ) -> (PolicyRequest, Option<PermissionSet>) {
         match self.scope_permissions(request.workspace_id) {
-            Some((owner, permissions)) => (
-                PolicyRequest {
-                    workspace_id: owner,
-                    ..*request
-                },
-                Some(permissions),
-            ),
+            Some((owner, permissions)) => {
+                let inherited = owner != bound
+                    && self.granted_folder(request.workspace_id).is_some()
+                    && self
+                        .worktree(bound)
+                        .is_some_and(|worktree| worktree.parent_id() == owner);
+                (
+                    PolicyRequest {
+                        workspace_id: if inherited { bound } else { owner },
+                        ..*request
+                    },
+                    Some(permissions),
+                )
+            }
             None => (*request, None),
         }
     }
@@ -561,6 +577,9 @@ impl ControlStore {
     /// workspace under the development root, or the granted folder current and
     /// apart from application storage.
     pub(crate) fn check_scope_directory(&self, scope: WorkspaceId) -> Result<(), ControlError> {
+        if let Some(worktree) = self.worktree(scope) {
+            return self.check_worktree_scope(worktree);
+        }
         if let Some(workspace) = self.workspace(scope) {
             return self.check_directory_scope(&workspace.directory);
         }

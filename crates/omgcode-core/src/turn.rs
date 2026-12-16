@@ -66,7 +66,7 @@ use crate::web_fetch::{
 };
 
 mod approval_wait;
-mod command_accounts;
+pub(crate) mod command_accounts;
 mod git_tool;
 mod git_write_tool;
 mod granted_folder;

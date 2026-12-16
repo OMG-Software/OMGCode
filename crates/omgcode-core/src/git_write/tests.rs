@@ -20,7 +20,7 @@ fn marker_command(marker: &Path) -> String {
 fn staging_a_new_a_modified_and_a_deleted_file() {
     let (_temp, work) = with_commit();
     write(&work, "b.txt", b"bee\n");
-    let prepared = prepare_in(&work, &stage_request(&["b.txt"])).expect("prepare");
+    let prepared = prepare_here(&work, &stage_request(&["b.txt"])).expect("prepare");
     assert_eq!(
         prepared.review,
         Review::Stage {
@@ -33,29 +33,29 @@ fn staging_a_new_a_modified_and_a_deleted_file() {
     );
     // Prepare wrote nothing.
     assert!(index_entry(&work, "b.txt").is_none());
-    apply_in(&work, &stage_request(&["b.txt"]), &prepared).expect("apply");
+    apply_here(&work, &stage_request(&["b.txt"]), &prepared).expect("apply");
     let (id, mode) = index_entry(&work, "b.txt").expect("entry");
     assert_eq!(mode, Mode::FILE);
     assert_eq!(blob(&work, id), b"bee\n");
 
     write(&work, "a.txt", b"one\nTWO\n");
-    let prepared = prepare_in(&work, &stage_request(&["a.txt"])).expect("prepare");
+    let prepared = prepare_here(&work, &stage_request(&["a.txt"])).expect("prepare");
     assert!(matches!(
         &prepared.review,
         Review::Stage { paths } if paths.first().map(|item| item.change) == Some(StageChange::Modified)
     ));
-    apply_in(&work, &stage_request(&["a.txt"]), &prepared).expect("apply");
+    apply_here(&work, &stage_request(&["a.txt"]), &prepared).expect("apply");
     let (id, _) = index_entry(&work, "a.txt").expect("entry");
     assert_eq!(blob(&work, id), b"one\nTWO\n");
 
     let other_before = index_entry(&work, "b.txt").expect("b.txt entry");
     fs::remove_file(work.join("a.txt")).expect("remove");
-    let prepared = prepare_in(&work, &stage_request(&["a.txt"])).expect("prepare");
+    let prepared = prepare_here(&work, &stage_request(&["a.txt"])).expect("prepare");
     assert!(matches!(
         &prepared.review,
         Review::Stage { paths } if paths.first().map(|item| (item.change, item.size)) == Some((StageChange::Removed, None))
     ));
-    apply_in(&work, &stage_request(&["a.txt"]), &prepared).expect("apply");
+    apply_here(&work, &stage_request(&["a.txt"]), &prepared).expect("apply");
     // The index still exists, so a missing entry means the removal happened.
     assert!(open_repo(&work).index_path().is_file());
     assert!(index_entry(&work, "a.txt").is_none());
@@ -66,7 +66,7 @@ fn staging_a_new_a_modified_and_a_deleted_file() {
 #[test]
 fn staging_an_unchanged_file_reports_unchanged() {
     let (_temp, work) = with_commit();
-    let prepared = prepare_in(&work, &stage_request(&["a.txt"])).expect("prepare");
+    let prepared = prepare_here(&work, &stage_request(&["a.txt"])).expect("prepare");
     assert!(matches!(
         &prepared.review,
         Review::Stage { paths } if paths.first().map(|item| item.change) == Some(StageChange::Unchanged)
@@ -130,7 +130,7 @@ fn an_oversized_config_file_is_refused() {
     append_config(&work, &filler);
     write(&work, "a.txt", b"x\n");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["a.txt"])),
+        prepare_here(&work, &stage_request(&["a.txt"])),
         Err(GitWriteError::TooLarge)
     );
 }
@@ -168,7 +168,7 @@ fn a_path_with_a_filter_attribute_is_refused() {
     for name in ["x.bin", "x.enc", "x.set"] {
         write(&work, name, b"data\n");
         assert_eq!(
-            prepare_in(&work, &stage_request(&[name])),
+            prepare_here(&work, &stage_request(&[name])),
             Err(GitWriteError::FilterUnsupported),
             "{name}"
         );
@@ -188,7 +188,7 @@ fn a_filter_macro_is_refused() {
     );
     write(&work, "x.bin", b"data\n");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["x.bin"])),
+        prepare_here(&work, &stage_request(&["x.bin"])),
         Err(GitWriteError::FilterUnsupported)
     );
 }
@@ -236,7 +236,7 @@ fn a_symbolic_link_is_staged_as_a_link_only_when_symlinks_is_on() {
     append_config(&work, "[core]\n\tsymlinks = false\n");
     std::os::unix::fs::symlink("b.txt", work.join("link2")).expect("link");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["link2"])),
+        prepare_here(&work, &stage_request(&["link2"])),
         Err(GitWriteError::PathRefused)
     );
 }
@@ -251,7 +251,7 @@ fn a_path_below_a_linked_folder_is_refused() {
     fs::write(outside.join("secret.txt"), "secret").expect("secret");
     std::os::unix::fs::symlink(&outside, work.join("dir")).expect("link");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["dir/secret.txt"])),
+        prepare_here(&work, &stage_request(&["dir/secret.txt"])),
         Err(GitWriteError::PathRefused)
     );
 }
@@ -284,22 +284,22 @@ fn refused_and_invalid_paths() {
         ("missing.txt", GitWriteError::PathRefused),
     ] {
         assert_eq!(
-            prepare_in(&work, &stage_request(&[path])),
+            prepare_here(&work, &stage_request(&[path])),
             Err(expected),
             "{path:?}"
         );
     }
     assert_eq!(
-        prepare_in(&work, &stage_request(&[])),
+        prepare_here(&work, &stage_request(&[])),
         Err(GitWriteError::InvalidArgument)
     );
     let many: Vec<String> = (0..=MAX_PATHS).map(|index| format!("f{index}")).collect();
     assert_eq!(
-        prepare_in(&work, &GitWriteRequest::Stage { paths: many }),
+        prepare_here(&work, &GitWriteRequest::Stage { paths: many }),
         Err(GitWriteError::InvalidArgument)
     );
     assert_eq!(
-        prepare_in(&work, &stage_request(&["folder/x.txt", "folder/x.txt"])),
+        prepare_here(&work, &stage_request(&["folder/x.txt", "folder/x.txt"])),
         Err(GitWriteError::InvalidArgument)
     );
 }
@@ -337,16 +337,16 @@ fn a_gitlink_is_not_staged_or_unstaged() {
         .expect("write");
     fs::create_dir(work.join("sub")).expect("sub");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["sub"])),
+        prepare_here(&work, &stage_request(&["sub"])),
         Err(GitWriteError::PathRefused)
     );
     assert_eq!(
-        prepare_in(&work, &unstage_request(&["sub"])),
+        prepare_here(&work, &unstage_request(&["sub"])),
         Err(GitWriteError::PathRefused)
     );
     fs::remove_dir(work.join("sub")).expect("rmdir");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["sub"])),
+        prepare_here(&work, &stage_request(&["sub"])),
         Err(GitWriteError::PathRefused)
     );
 }
@@ -358,7 +358,7 @@ fn a_file_and_a_folder_with_one_name_are_refused() {
     fs::remove_file(work.join("a.txt")).expect("remove");
     write(&work, "a.txt/inner.txt", b"x\n");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["a.txt/inner.txt"])),
+        prepare_here(&work, &stage_request(&["a.txt/inner.txt"])),
         Err(GitWriteError::PathRefused)
     );
     // Removing the file first makes room.
@@ -368,7 +368,7 @@ fn a_file_and_a_folder_with_one_name_are_refused() {
     fs::remove_dir_all(work.join("a.txt")).expect("remove");
     write(&work, "a.txt", b"file\n");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["a.txt"])),
+        prepare_here(&work, &stage_request(&["a.txt"])),
         Err(GitWriteError::PathRefused)
     );
 }
@@ -380,7 +380,7 @@ fn a_file_over_the_limit_is_refused() {
     let size = usize::try_from(MAX_STAGE_FILE_BYTES).expect("size") + 1;
     write(&work, "big.bin", &vec![b'x'; size]);
     assert_eq!(
-        prepare_in(&work, &stage_request(&["big.bin"])),
+        prepare_here(&work, &stage_request(&["big.bin"])),
         Err(GitWriteError::TooLarge)
     );
 }
@@ -395,7 +395,7 @@ fn a_name_that_differs_only_by_case_is_refused_when_case_is_ignored() {
     stage(&work, &["README"]);
     write(&work, "readme", b"y\n");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["readme"])),
+        prepare_here(&work, &stage_request(&["readme"])),
         Err(GitWriteError::PathRefused)
     );
 
@@ -405,7 +405,7 @@ fn a_name_that_differs_only_by_case_is_refused_when_case_is_ignored() {
     stage(&work, &["Docs/a.md"]);
     write(&work, "docs/b.md", b"b\n");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["docs/b.md"])),
+        prepare_here(&work, &stage_request(&["docs/b.md"])),
         Err(GitWriteError::PathRefused)
     );
     // So would a file named like an indexed folder, and two new paths of one
@@ -413,13 +413,13 @@ fn a_name_that_differs_only_by_case_is_refused_when_case_is_ignored() {
     write(&work, "docs.md", b"c\n");
     write(&work, "dOCS", b"d\n");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["dOCS"])),
+        prepare_here(&work, &stage_request(&["dOCS"])),
         Err(GitWriteError::PathRefused)
     );
     write(&work, "New/x.md", b"x\n");
     write(&work, "new/y.md", b"y\n");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["New/x.md", "new/y.md"])),
+        prepare_here(&work, &stage_request(&["New/x.md", "new/y.md"])),
         Err(GitWriteError::PathRefused)
     );
     // The indexed spelling is accepted, and so is a name that only starts
@@ -443,7 +443,7 @@ fn unstaging_resets_an_entry_to_head_or_removes_it() {
     assert!(index_entry(&work, "new.txt").is_none());
     // A path in neither is refused.
     assert_eq!(
-        prepare_in(&work, &unstage_request(&["new.txt"])),
+        prepare_here(&work, &unstage_request(&["new.txt"])),
         Err(GitWriteError::PathRefused)
     );
 }
@@ -478,7 +478,7 @@ fn the_first_commit_on_an_unborn_branch_has_no_parent() {
     write(&work, "a.txt", b"x\n");
     write(&work, "dir/b.txt", b"y\n");
     stage(&work, &["a.txt", "dir/b.txt"]);
-    let prepared = prepare_in(&work, &commit_request("initial\n\nbody")).expect("prepare");
+    let prepared = prepare_here(&work, &commit_request("initial\n\nbody")).expect("prepare");
     let Review::Commit {
         parent,
         branch,
@@ -494,7 +494,7 @@ fn the_first_commit_on_an_unborn_branch_has_no_parent() {
     assert_eq!(staged, &vec!["a.txt".to_owned(), "dir/b.txt".to_owned()]);
     assert_eq!(*staged_count, 2);
     assert_eq!(message, "initial\n\nbody");
-    let applied = apply_in(&work, &commit_request("initial\n\nbody"), &prepared).expect("apply");
+    let applied = apply_here(&work, &commit_request("initial\n\nbody"), &prepared).expect("apply");
     let Applied::Commit { commit } = applied else {
         panic!("not a commit");
     };
@@ -535,7 +535,7 @@ fn a_commit_moves_the_branch_and_lists_changes_since_the_parent() {
     write(&work, "a.txt", b"changed\n");
     write(&work, "b.txt", b"b\n");
     stage(&work, &["a.txt", "b.txt"]);
-    let prepared = prepare_in(&work, &commit_request("second")).expect("prepare");
+    let prepared = prepare_here(&work, &commit_request("second")).expect("prepare");
     let Review::Commit {
         parent,
         staged,
@@ -549,7 +549,7 @@ fn a_commit_moves_the_branch_and_lists_changes_since_the_parent() {
     assert_eq!(staged, &vec!["a.txt".to_owned(), "b.txt".to_owned()]);
     assert_eq!(*staged_count, 2);
     let first = open_repo(&work).head_commit().expect("head").id;
-    apply_in(&work, &commit_request("second"), &prepared).expect("apply");
+    apply_here(&work, &commit_request("second"), &prepared).expect("apply");
     let repo = open_repo(&work);
     let head = repo.head_commit().expect("head");
     assert_eq!(head.parent_ids().next().map(gix::Id::detach), Some(first));
@@ -571,7 +571,7 @@ fn a_commit_review_lists_at_most_200_names_and_counts_all() {
         staged,
         staged_count,
         ..
-    } = prepare_in(&work, &commit_request("many"))
+    } = prepare_here(&work, &commit_request("many"))
         .expect("prepare")
         .review
     else {
@@ -585,13 +585,13 @@ fn a_commit_review_lists_at_most_200_names_and_counts_all() {
 fn an_empty_commit_is_refused() {
     let (_temp, work) = with_commit();
     assert_eq!(
-        prepare_in(&work, &commit_request("again")),
+        prepare_here(&work, &commit_request("again")),
         Err(GitWriteError::NothingToCommit)
     );
     let (_temp, empty) = temp();
     init(&empty);
     assert_eq!(
-        prepare_in(&empty, &commit_request("nothing")),
+        prepare_here(&empty, &commit_request("nothing")),
         Err(GitWriteError::NothingToCommit)
     );
 }
@@ -604,7 +604,7 @@ fn a_detached_head_is_refused() {
     write(&work, "b.txt", b"b\n");
     stage(&work, &["b.txt"]);
     assert_eq!(
-        prepare_in(&work, &commit_request("detached")),
+        prepare_here(&work, &commit_request("detached")),
         Err(GitWriteError::DetachedHead)
     );
 }
@@ -643,16 +643,16 @@ fn an_index_with_an_unmerged_path_is_refused() {
         .write(gix::index::write::Options::default(), Default::default())
         .expect("write");
     assert_eq!(
-        prepare_in(&work, &commit_request("conflict")),
+        prepare_here(&work, &commit_request("conflict")),
         Err(GitWriteError::ConflictedIndex)
     );
     write(&work, "conflict.txt", b"resolved\n");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["conflict.txt"])),
+        prepare_here(&work, &stage_request(&["conflict.txt"])),
         Err(GitWriteError::ConflictedIndex)
     );
     assert_eq!(
-        prepare_in(&work, &unstage_request(&["conflict.txt"])),
+        prepare_here(&work, &unstage_request(&["conflict.txt"])),
         Err(GitWriteError::ConflictedIndex)
     );
     // Another path can still be staged.
@@ -672,14 +672,14 @@ fn a_commit_message_is_checked() {
         &"x".repeat(MAX_MESSAGE_CHARS + 1),
     ] {
         assert_eq!(
-            prepare_in(&work, &commit_request(message)),
+            prepare_here(&work, &commit_request(message)),
             Err(GitWriteError::InvalidArgument),
             "{message:?}"
         );
     }
     write(&work, "b.txt", b"b\n");
     stage(&work, &["b.txt"]);
-    prepare_in(&work, &commit_request(&"x".repeat(MAX_MESSAGE_CHARS))).expect("longest");
+    prepare_here(&work, &commit_request(&"x".repeat(MAX_MESSAGE_CHARS))).expect("longest");
 }
 
 // ---- branches ----------------------------------------------------------
@@ -688,7 +688,7 @@ fn a_commit_message_is_checked() {
 fn branches_are_created_and_deleted() {
     let (_temp, work) = with_commit();
     let head = open_repo(&work).head_commit().expect("head").id.to_string();
-    let prepared = prepare_in(&work, &create_request("feature/one", None)).expect("prepare");
+    let prepared = prepare_here(&work, &create_request("feature/one", None)).expect("prepare");
     assert_eq!(
         prepared.review,
         Review::BranchCreate {
@@ -696,7 +696,8 @@ fn branches_are_created_and_deleted() {
             target: head.clone(),
         }
     );
-    let applied = apply_in(&work, &create_request("feature/one", None), &prepared).expect("apply");
+    let applied =
+        apply_here(&work, &create_request("feature/one", None), &prepared).expect("apply");
     assert_eq!(
         applied,
         Applied::Branch {
@@ -709,16 +710,16 @@ fn branches_are_created_and_deleted() {
     assert_eq!(reference.id().to_string(), head);
 
     assert_eq!(
-        prepare_in(&work, &create_request("feature/one", None)),
+        prepare_here(&work, &create_request("feature/one", None)),
         Err(GitWriteError::BranchExists)
     );
     // A directory and file clash.
     assert_eq!(
-        prepare_in(&work, &create_request("feature", None)),
+        prepare_here(&work, &create_request("feature", None)),
         Err(GitWriteError::BranchExists)
     );
     assert_eq!(
-        prepare_in(&work, &create_request("feature/one/two", None)),
+        prepare_here(&work, &create_request("feature/one/two", None)),
         Err(GitWriteError::BranchExists)
     );
 
@@ -755,11 +756,11 @@ fn a_branch_can_start_at_a_revision() {
     );
     run(&work, &create_request("older", Some("old"))).expect("by name");
     assert_eq!(
-        prepare_in(&work, &create_request("bad", Some("no-such-revision"))),
+        prepare_here(&work, &create_request("bad", Some("no-such-revision"))),
         Err(GitWriteError::UnknownRevision)
     );
     assert_eq!(
-        prepare_in(&work, &create_request("bad", Some("-x"))),
+        prepare_here(&work, &create_request("bad", Some("-x"))),
         Err(GitWriteError::InvalidArgument)
     );
 }
@@ -769,7 +770,7 @@ fn a_branch_from_an_unborn_head_is_refused() {
     let (_temp, work) = temp();
     init(&work);
     assert_eq!(
-        prepare_in(&work, &create_request("x", None)),
+        prepare_here(&work, &create_request("x", None)),
         Err(GitWriteError::UnbornHead)
     );
 }
@@ -805,13 +806,13 @@ fn branch_names_are_checked() {
         "a\nb",
     ] {
         assert_eq!(
-            prepare_in(&work, &create_request(name, None)),
+            prepare_here(&work, &create_request(name, None)),
             Err(GitWriteError::InvalidArgument),
             "{name:?}"
         );
     }
     assert_eq!(
-        prepare_in(
+        prepare_here(
             &work,
             &create_request(&"x".repeat(MAX_BRANCH_BYTES + 1), None)
         ),
@@ -850,7 +851,7 @@ fn branch_names_that_differ_only_by_case_clash_when_case_is_ignored() {
         ("FEATURE/x/y", "a branch as a folder"),
     ] {
         assert_eq!(
-            prepare_in(&work, &create_request(name, None)),
+            prepare_here(&work, &create_request(name, None)),
             Err(GitWriteError::BranchExists),
             "{why}"
         );
@@ -858,10 +859,10 @@ fn branch_names_that_differ_only_by_case_clash_when_case_is_ignored() {
 
     // A delete names a stored branch exactly.
     assert_eq!(
-        prepare_in(&work, &delete_request("DEVELOP")),
+        prepare_here(&work, &delete_request("DEVELOP")),
         Err(GitWriteError::BranchMissing)
     );
-    prepare_in(&work, &delete_request("develop")).expect("the stored spelling");
+    prepare_here(&work, &delete_request("develop")).expect("the stored spelling");
     // A worktree that checked the branch out under another spelling has it.
     let admin = work.join(".git/worktrees/other");
     fs::create_dir_all(&admin).expect("admin");
@@ -872,7 +873,7 @@ fn branch_names_that_differ_only_by_case_clash_when_case_is_ignored() {
     )
     .expect("head");
     assert_eq!(
-        prepare_in(&work, &delete_request("develop")),
+        prepare_here(&work, &delete_request("develop")),
         Err(GitWriteError::BranchCheckedOut)
     );
     fs::remove_dir_all(work.join(".git/worktrees")).expect("remove");
@@ -886,7 +887,7 @@ fn branch_names_that_differ_only_by_case_clash_when_case_is_ignored() {
     )
     .expect("loose");
     assert_eq!(
-        prepare_in(&work, &delete_request("packed")),
+        prepare_here(&work, &delete_request("packed")),
         Err(GitWriteError::Refused)
     );
 }
@@ -918,11 +919,11 @@ fn deleting_the_checked_out_branch_is_refused() {
     let (_temp, work) = with_commit();
     let branch = repo_branch(&open_repo(&work));
     assert_eq!(
-        prepare_in(&work, &delete_request(&branch)),
+        prepare_here(&work, &delete_request(&branch)),
         Err(GitWriteError::BranchCheckedOut)
     );
     assert_eq!(
-        prepare_in(&work, &delete_request("missing")),
+        prepare_here(&work, &delete_request("missing")),
         Err(GitWriteError::BranchMissing)
     );
 }
@@ -935,7 +936,7 @@ fn deleting_a_branch_checked_out_in_a_linked_worktree_is_refused() {
     fs::create_dir_all(&admin).expect("admin");
     fs::write(admin.join("HEAD"), "ref: refs/heads/elsewhere\n").expect("head");
     assert_eq!(
-        prepare_in(&work, &delete_request("elsewhere")),
+        prepare_here(&work, &delete_request("elsewhere")),
         Err(GitWriteError::BranchCheckedOut)
     );
 }
@@ -958,7 +959,7 @@ fn deleting_an_unmerged_branch_is_refused() {
     )
     .expect("commit");
     assert_eq!(
-        prepare_in(&work, &delete_request("ahead")),
+        prepare_here(&work, &delete_request("ahead")),
         Err(GitWriteError::BranchNotMerged)
     );
 }
@@ -970,23 +971,23 @@ fn a_stage_that_changed_since_prepare_is_refused() {
     let (_temp, work) = with_commit();
     write(&work, "b.txt", b"one\n");
     let request = stage_request(&["b.txt"]);
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     write(&work, "b.txt", b"two\n");
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::Changed)
     );
     assert!(index_entry(&work, "b.txt").is_none(), "nothing was staged");
 
     // The index entry changed.
     write(&work, "b.txt", b"one\n");
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     write(&work, "other.txt", b"o\n");
     write(&work, "b.txt", b"mid\n");
     stage(&work, &["b.txt"]);
     write(&work, "b.txt", b"one\n");
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::Changed)
     );
 
@@ -996,10 +997,10 @@ fn a_stage_that_changed_since_prepare_is_refused() {
         use std::os::unix::fs::PermissionsExt;
         write(&work, "c.txt", b"c\n");
         let request = stage_request(&["c.txt"]);
-        let prepared = prepare_in(&work, &request).expect("prepare");
+        let prepared = prepare_here(&work, &request).expect("prepare");
         fs::set_permissions(work.join("c.txt"), fs::Permissions::from_mode(0o755)).expect("mode");
         assert_eq!(
-            apply_in(&work, &request, &prepared),
+            apply_here(&work, &request, &prepared),
             Err(GitWriteError::Changed)
         );
     }
@@ -1010,10 +1011,10 @@ fn a_removal_that_became_a_file_is_refused() {
     let (_temp, work) = with_commit();
     fs::remove_file(work.join("a.txt")).expect("remove");
     let request = stage_request(&["a.txt"]);
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     write(&work, "a.txt", b"back\n");
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::Changed)
     );
 }
@@ -1024,11 +1025,11 @@ fn an_unstage_that_changed_since_prepare_is_refused() {
     write(&work, "a.txt", b"one\n");
     stage(&work, &["a.txt"]);
     let request = unstage_request(&["a.txt"]);
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     write(&work, "a.txt", b"two\n");
     stage(&work, &["a.txt"]);
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::Changed)
     );
 }
@@ -1039,22 +1040,22 @@ fn a_commit_that_changed_since_prepare_is_refused() {
     write(&work, "b.txt", b"b\n");
     stage(&work, &["b.txt"]);
     let request = commit_request("second");
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
 
     // More staged.
     write(&work, "c.txt", b"c\n");
     stage(&work, &["c.txt"]);
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::Changed)
     );
     // HEAD moved.
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     commit(&work, "someone else");
     write(&work, "d.txt", b"d\n");
     stage(&work, &["d.txt"]);
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::Changed)
     );
 }
@@ -1063,25 +1064,25 @@ fn a_commit_that_changed_since_prepare_is_refused() {
 fn a_branch_change_since_prepare_is_refused() {
     let (_temp, work) = with_commit();
     let request = create_request("topic", None);
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     write(&work, "b.txt", b"b\n");
     stage(&work, &["b.txt"]);
     commit(&work, "moves head");
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::Changed)
     );
     // The name was taken after prepare.
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     run(&work, &request).expect("create");
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::BranchExists)
     );
 
     // A delete whose branch moved.
     let delete = delete_request("topic");
-    let prepared = prepare_in(&work, &delete).expect("prepare");
+    let prepared = prepare_here(&work, &delete).expect("prepare");
     let repo = open_repo(&work);
     let head = repo.head_commit().expect("head");
     let signature = gix::actor::SignatureRef::from_bytes(b"T <t@e.invalid> 1700000000 +0000")
@@ -1096,7 +1097,7 @@ fn a_branch_change_since_prepare_is_refused() {
     )
     .expect("commit");
     assert_eq!(
-        apply_in(&work, &delete, &prepared),
+        apply_here(&work, &delete, &prepared),
         Err(GitWriteError::Changed)
     );
 }
@@ -1104,17 +1105,17 @@ fn a_branch_change_since_prepare_is_refused() {
 #[test]
 fn expectations_of_another_operation_are_refused() {
     let (_temp, work) = with_commit();
-    let prepared = prepare_in(&work, &create_request("topic", None)).expect("prepare");
+    let prepared = prepare_here(&work, &create_request("topic", None)).expect("prepare");
     assert_eq!(
-        apply_in(&work, &delete_request("topic"), &prepared),
+        apply_here(&work, &delete_request("topic"), &prepared),
         Err(GitWriteError::Changed)
     );
     let stage_prepared = {
         write(&work, "b.txt", b"b\n");
-        prepare_in(&work, &stage_request(&["b.txt"])).expect("prepare")
+        prepare_here(&work, &stage_request(&["b.txt"])).expect("prepare")
     };
     assert_eq!(
-        apply_in(&work, &stage_request(&["b.txt", "a.txt"]), &stage_prepared),
+        apply_here(&work, &stage_request(&["b.txt", "a.txt"]), &stage_prepared),
         Err(GitWriteError::Changed)
     );
     // No identity: commit, create, and delete need one.
@@ -1137,11 +1138,11 @@ fn a_held_index_lock_fails_without_waiting() {
     let (_temp, work) = with_commit();
     write(&work, "b.txt", b"b\n");
     let request = stage_request(&["b.txt"]);
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     fs::write(work.join(".git/index.lock"), "").expect("lock");
     let started = std::time::Instant::now();
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::Locked)
     );
     assert!(
@@ -1150,17 +1151,17 @@ fn a_held_index_lock_fails_without_waiting() {
     );
     fs::remove_file(work.join(".git/index.lock")).expect("unlock");
     assert!(index_entry(&work, "b.txt").is_none());
-    apply_in(&work, &request, &prepared).expect("after the lock is gone");
+    apply_here(&work, &request, &prepared).expect("after the lock is gone");
 }
 
 #[test]
 fn a_held_reference_lock_fails_without_waiting() {
     let (_temp, work) = with_commit();
     let request = create_request("topic", None);
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     fs::write(work.join(".git/refs/heads/topic.lock"), "").expect("lock");
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::Locked)
     );
     fs::remove_file(work.join(".git/refs/heads/topic.lock")).expect("unlock");
@@ -1168,12 +1169,12 @@ fn a_held_reference_lock_fails_without_waiting() {
     write(&work, "b.txt", b"b\n");
     stage(&work, &["b.txt"]);
     let request = commit_request("second");
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     let branch = repo_branch(&open_repo(&work));
     let lock = work.join(format!(".git/refs/heads/{branch}.lock"));
     fs::write(&lock, "").expect("lock");
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::Locked)
     );
 }
@@ -1246,7 +1247,7 @@ fn no_hook_and_no_filter_runs_for_any_operation() {
     write(&work, ".gitattributes", b"*.evil filter=evil\n");
     write(&work, "x.evil", b"x\n");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["x.evil"])),
+        prepare_here(&work, &stage_request(&["x.evil"])),
         Err(GitWriteError::FilterUnsupported)
     );
     assert!(!marker.exists(), "a configured command ran");
@@ -1320,7 +1321,7 @@ fn error_codes_are_stable() {
 fn a_folder_that_is_not_a_repository_is_refused() {
     let (_temp, work) = temp();
     assert_eq!(
-        prepare_in(&work, &stage_request(&["a"])),
+        prepare_here(&work, &stage_request(&["a"])),
         Err(GitWriteError::NotRepository)
     );
 }
@@ -1405,11 +1406,11 @@ fn a_commit_or_a_branch_change_without_an_identity_reports_it_missing() {
     // Stage and unstage need no identity.
     write(&work, "b.txt", b"b\n");
     let request = stage_request(&["b.txt"]);
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     apply(&work, &work, &request, &prepared.expectations, None).expect("stage needs none");
 
     let request = commit_request("second");
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     assert_eq!(
         apply(&work, &work, &request, &prepared.expectations, None),
         Err(GitWriteError::IdentityMissing)
@@ -1417,18 +1418,18 @@ fn a_commit_or_a_branch_change_without_an_identity_reports_it_missing() {
     // Unstage needs none either, and the refused commit left the index alone.
     assert!(index_entry(&work, "b.txt").is_some());
     let request = unstage_request(&["b.txt"]);
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     apply(&work, &work, &request, &prepared.expectations, None).expect("unstage needs none");
     assert!(index_entry(&work, "b.txt").is_none());
     let request = create_request("topic", None);
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     assert_eq!(
         apply(&work, &work, &request, &prepared.expectations, None),
         Err(GitWriteError::IdentityMissing)
     );
     run(&work, &request).expect("create");
     let request = delete_request("topic");
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     assert_eq!(
         apply(&work, &work, &request, &prepared.expectations, None),
         Err(GitWriteError::IdentityMissing)
@@ -1451,13 +1452,13 @@ fn more_linked_worktrees_than_are_scanned_refuse_a_branch_delete() {
         fs::write(admin(number).join("HEAD"), "ref: refs/heads/other\n").expect("head");
     }
     // Exactly the limit is scanned in full and finds nothing.
-    prepare_in(&work, &delete_request("elsewhere")).expect("within the limit");
+    prepare_here(&work, &delete_request("elsewhere")).expect("within the limit");
     // One more is never skipped as if the branch were free.
     let extra = admin(branch::MAX_WORKTREES);
     fs::create_dir_all(&extra).expect("admin");
     fs::write(extra.join("HEAD"), "ref: refs/heads/elsewhere\n").expect("head");
     assert_eq!(
-        prepare_in(&work, &delete_request("elsewhere")),
+        prepare_here(&work, &delete_request("elsewhere")),
         Err(GitWriteError::TooLarge)
     );
 }
@@ -1472,7 +1473,7 @@ fn an_unreadable_linked_worktree_head_refuses_a_branch_delete() {
     fs::create_dir_all(work.join(".git/worktrees")).expect("worktrees");
     fs::write(work.join(".git/worktrees/other"), "x").expect("file");
     assert_eq!(
-        prepare_in(&work, &delete_request("elsewhere")),
+        prepare_here(&work, &delete_request("elsewhere")),
         Err(GitWriteError::Unreadable)
     );
 }
@@ -1498,12 +1499,12 @@ fn a_branch_is_deleted_from_a_detached_head_by_its_commit() {
     );
     // Not reachable from it.
     assert_eq!(
-        prepare_in(&work, &delete_request("ahead")),
+        prepare_here(&work, &delete_request("ahead")),
         Err(GitWriteError::BranchNotMerged)
     );
     // A commit still needs a branch.
     assert_eq!(
-        prepare_in(&work, &commit_request("detached")),
+        prepare_here(&work, &commit_request("detached")),
         Err(GitWriteError::DetachedHead)
     );
 }
@@ -1554,11 +1555,11 @@ fn two_new_names_that_differ_only_by_case_are_refused_together() {
     #[cfg(unix)]
     write(&work, "readme", b"y\n");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["README", "readme"])),
+        prepare_here(&work, &stage_request(&["README", "readme"])),
         Err(GitWriteError::PathRefused)
     );
     // Apply refuses too, whatever the expectations say, and changes nothing.
-    let single = prepare_in(&work, &stage_request(&["README"])).expect("prepare");
+    let single = prepare_here(&work, &stage_request(&["README"])).expect("prepare");
     let Expectations::Stage { paths } = single.expectations else {
         panic!("not a stage");
     };
@@ -1619,9 +1620,9 @@ fn an_unrelated_unmerged_path_does_not_hide_a_file_and_folder_clash() {
 
     // Restoring `a.txt` alone would put a file and a folder under one name.
     let request = unstage_request(&["a.txt"]);
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::PathRefused)
     );
     assert!(index_entry(&work, "a.txt").is_none());
@@ -1629,9 +1630,9 @@ fn an_unrelated_unmerged_path_does_not_hide_a_file_and_folder_clash() {
     // Together with removing the inner file, the final index is valid. An
     // unmerged path remains, so no tree is named.
     let request = unstage_request(&["a.txt", "a.txt/inner.txt"]);
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Ok(Applied::Index { index_tree: None })
     );
     assert!(index_entry(&work, "a.txt").is_some());
@@ -1653,9 +1654,9 @@ fn an_intent_to_add_entry_is_not_committed_but_an_empty_staged_file_is() {
     );
     // The entry is in the index, and a lookup finds it.
     assert!(index_entry(&work, "ita.txt").is_some());
-    prepare_in(&work, &unstage_request(&["ita.txt"])).expect("a physical lookup finds it");
+    prepare_here(&work, &unstage_request(&["ita.txt"])).expect("a physical lookup finds it");
 
-    let prepared = prepare_in(&work, &commit_request("second")).expect("prepare");
+    let prepared = prepare_here(&work, &commit_request("second")).expect("prepare");
     let Review::Commit {
         staged,
         staged_count,
@@ -1666,7 +1667,7 @@ fn an_intent_to_add_entry_is_not_committed_but_an_empty_staged_file_is() {
     };
     assert_eq!(staged, &vec!["empty.txt".to_owned()]);
     assert_eq!(*staged_count, 1);
-    apply_in(&work, &commit_request("second"), &prepared).expect("commit");
+    apply_here(&work, &commit_request("second"), &prepared).expect("commit");
     let repo = open_repo(&work);
     let tree = repo
         .head_commit()
@@ -1693,7 +1694,7 @@ fn an_index_path_deeper_than_a_stored_tree_may_be_is_too_large() {
             Mode::FILE,
             gix::index::entry::Flags::empty(),
         );
-        prepare_in(&work, &commit_request("deep")).map(|_| ())
+        prepare_here(&work, &commit_request("deep")).map(|_| ())
     };
     assert_eq!(deep(256), Ok(()));
     assert_eq!(deep(257), Err(GitWriteError::TooLarge));
@@ -1720,24 +1721,24 @@ fn a_commit_is_refused_while_a_merge_is_in_progress() {
     write(&work, "b.txt", b"b\n");
     stage(&work, &["b.txt"]);
     let request = commit_request("merge");
-    let prepared = prepare_in(&work, &request).expect("prepare without a merge");
+    let prepared = prepare_here(&work, &request).expect("prepare without a merge");
     let head = head_id(&work);
 
     // Every conflict resolved and staged: the index has no higher stage.
     fs::write(work.join(".git/MERGE_HEAD"), format!("{head}\n")).expect("merge head");
     assert_eq!(
-        prepare_in(&work, &request),
+        prepare_here(&work, &request),
         Err(GitWriteError::ConflictedIndex)
     );
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::ConflictedIndex)
     );
     assert_eq!(head_id(&work), head, "nothing was committed");
 
     // An ordinary single-parent commit works once no merge is in progress.
     fs::remove_file(work.join(".git/MERGE_HEAD")).expect("remove");
-    let Applied::Commit { commit } = apply_in(&work, &request, &prepared).expect("apply") else {
+    let Applied::Commit { commit } = apply_here(&work, &request, &prepared).expect("apply") else {
         panic!("not a commit");
     };
     assert_eq!(parent_count(&work, &commit), 1);
@@ -1808,15 +1809,15 @@ fn an_index_reset_since_prepare_is_changed_and_a_clean_index_has_nothing_to_comm
     write(&work, "b.txt", b"b\n");
     stage(&work, &["b.txt"]);
     let request = commit_request("second");
-    let prepared = prepare_in(&work, &request).expect("prepare");
+    let prepared = prepare_here(&work, &request).expect("prepare");
     // The index is reset to `HEAD`, so a fresh commit would be empty.
     run(&work, &unstage_request(&["b.txt"])).expect("unstage");
     assert_eq!(
-        apply_in(&work, &request, &prepared),
+        apply_here(&work, &request, &prepared),
         Err(GitWriteError::Changed)
     );
     assert_eq!(
-        prepare_in(&work, &request),
+        prepare_here(&work, &request),
         Err(GitWriteError::NothingToCommit)
     );
 }
@@ -1839,13 +1840,13 @@ fn a_branch_a_linked_worktree_is_rebasing_cannot_be_deleted() {
         run(&work, &create_request("topic", None)).expect("create");
         rebasing_worktree(&work, rebase, Some("refs/heads/topic\n"));
         assert_eq!(
-            prepare_in(&work, &delete_request("topic")),
+            prepare_here(&work, &delete_request("topic")),
             Err(GitWriteError::BranchCheckedOut),
             "{rebase}"
         );
         // A branch the rebase does not name is free.
         run(&work, &create_request("other-topic", None)).expect("create");
-        prepare_in(&work, &delete_request("other-topic")).expect("another branch");
+        prepare_here(&work, &delete_request("other-topic")).expect("another branch");
     }
 }
 
@@ -1857,7 +1858,7 @@ fn a_branch_the_main_worktree_is_rebasing_cannot_be_deleted() {
     fs::create_dir(&folder).expect("rebase folder");
     fs::write(folder.join("head-name"), "refs/heads/topic\n").expect("head-name");
     assert_eq!(
-        prepare_in(&work, &delete_request("topic")),
+        prepare_here(&work, &delete_request("topic")),
         Err(GitWriteError::BranchCheckedOut)
     );
 }
@@ -1879,7 +1880,7 @@ fn a_rebase_whose_branch_cannot_be_read_blocks_a_branch_delete() {
             run(&work, &create_request("topic", None)).expect("create");
             rebasing_worktree(&work, rebase, head_name);
             assert_eq!(
-                prepare_in(&work, &delete_request("topic")),
+                prepare_here(&work, &delete_request("topic")),
                 Err(GitWriteError::Unreadable),
                 "{rebase} {head_name:?}"
             );

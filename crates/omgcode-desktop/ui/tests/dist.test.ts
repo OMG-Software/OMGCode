@@ -110,9 +110,11 @@ suite(
     });
 
     it("reads every settings-window command from the settings client", () => {
-      // 59 in `settings`, as `policy.rs` and the guide count them.
-      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(59);
+      // 61 in `settings`, as `policy.rs` counts them.
+      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(61);
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_overview");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_choose_worktree_root");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_reset_worktree_root");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_updates");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_set_update_check");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_check_for_updates");

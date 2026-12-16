@@ -434,6 +434,8 @@ impl ControlSnapshot {
     }
 
     fn effective_enabled(&self, skill_id: Uuid, workspace_id: WorkspaceId) -> bool {
+        // A worktree workspace has its parent's overrides (ADR-0164).
+        let workspace_id = self.settings_owner(workspace_id);
         self.setting(skill_id, SkillScope::Workspace { workspace_id })
             .or_else(|| self.setting(skill_id, SkillScope::Application))
             .unwrap_or(false)
@@ -514,6 +516,9 @@ impl ControlStore {
         expected_revision: u64,
     ) -> Result<SkillRecord, ControlError> {
         self.check_revision(expected_revision)?;
+        if let SkillScope::Workspace { workspace_id } = scope {
+            self.check_not_worktree(workspace_id)?;
+        }
         let record = self.skill(name).ok_or(SkillRefusal::NotFound)?.clone();
         check_scope(&self.snapshot, record.purpose, scope, setting)?;
         self.append(

@@ -450,8 +450,13 @@ impl DesktopError {
         mapped
     }
 
-    /// Add that GitHub issued a token the sign-in did not record, and where
-    /// the operator ends it (ADR-0148). The code is kept.
+    /// The failure `self`, under the code `code` instead of its own, with
+    /// `note` after its message: for a session whose worktree could not be
+    /// cleaned up after it (ADR-0164).
+    pub(crate) fn recoded(self, code: &'static str, note: &str) -> Self {
+        Self::new(code, self.message).with_note(note)
+    }
+
     /// The same error with `note` appended to its message.
     pub(crate) fn with_note(mut self, note: &str) -> Self {
         self.message.push(' ');
@@ -459,6 +464,8 @@ impl DesktopError {
         self
     }
 
+    /// Add that GitHub issued a token the sign-in did not record, and where
+    /// the operator ends it (ADR-0148). The code is kept.
     pub(crate) fn with_unrecorded_github_token(mut self, revoke_page: &str) -> Self {
         self.message = format!(
             "{} GitHub issued a token that was not recorded; end the app's access at {revoke_page}.",
@@ -649,6 +656,26 @@ impl DesktopError {
             format!(
                 "The new API key is set, but the key it replaced, {old}, could not be deleted and may remain in the operating system's credential store with no connection naming it. Delete it there."
             ),
+        )
+    }
+
+    /// The settings window does not unregister a session worktree, which
+    /// would leave its Git worktree and branch behind (ADR-0164).
+    pub(crate) fn worktree_not_unregistered() -> Self {
+        Self::new(
+            "worktree_remove_instead",
+            "A session worktree is removed, not unregistered, so that its Git worktree goes with \
+             it. Archive its sessions and choose Remove worktree in the main window, or run \
+             `omgcode workspace remove-worktree` with its identifier.",
+        )
+    }
+
+    /// The session's worktree is being removed, so it is not restored, given
+    /// a new session, or sent a turn (ADR-0164).
+    pub(crate) fn worktree_removing() -> Self {
+        Self::new(
+            "worktree_removing",
+            "This session's worktree is being removed. Try again when the removal has finished.",
         )
     }
 
@@ -865,6 +892,7 @@ impl DesktopError {
             ControlError::WebHost(refusal) => Self::new(refusal.as_str(), refusal.to_string()),
             ControlError::ReviewClosed => Self::review_closed(),
             ControlError::ReviewRefused(reason) => Self::new("review_refused", *reason),
+            ControlError::Worktree(refusal) => Self::new(refusal.code(), refusal.message()),
             ControlError::Io(_)
             | ControlError::Container(_)
             | ControlError::ProfileRemoval(_)
@@ -1123,5 +1151,20 @@ mod tests {
             DesktopError::credential_orphaned().message()
         );
         assert!(!plain.message().contains("NATIVE-DETAIL"));
+    }
+
+    /// A failed session whose worktree cleanup failed carries the cleanup's
+    /// code, the failure's own message, and the recovery note (ADR-0164).
+    #[test]
+    fn a_failure_whose_worktree_cleanup_failed_is_recoded_with_its_note() {
+        let recoded = DesktopError::invalid_journal()
+            .recoded("worktree_cleanup_incomplete", "Remove it with the CLI.");
+        assert_eq!(recoded.code(), "worktree_cleanup_incomplete");
+        assert!(
+            recoded
+                .message()
+                .starts_with(DesktopError::invalid_journal().message())
+        );
+        assert!(recoded.message().ends_with(" Remove it with the CLI."));
     }
 }

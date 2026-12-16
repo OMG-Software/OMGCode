@@ -37,7 +37,7 @@
 use gix::diff::blob::{Algorithm, Diff, InternedInput};
 use gix::object::tree::EntryKind;
 
-use crate::git_status::{StatusScope, WorkspaceStatus, open_repository};
+use crate::git_status::{ObjectsHandle, StatusScope, WorkspaceStatus, open_repository};
 use crate::workspace_entries::{EntriesError, EntriesScope};
 use crate::workspace_file::{FileContent, MAX_VIEW_BYTES, view_file};
 use omgcode_platform::broker::{self, DirectoryEntry, RelativePath, Workspace, is_missing_entry};
@@ -125,7 +125,7 @@ pub fn diff_with_head(
 ) -> Result<DiffContent, EntriesError> {
     let new = view_file(file)?;
     let old = match open_repository(status) {
-        Ok((repository, workspace)) => head_version(&repository, &workspace, file.components()),
+        Ok((repository, objects)) => head_version(&repository, &objects, file.components()),
         Err(WorkspaceStatus::NotRepository) => return Ok(DiffContent::NotRepository),
         Err(WorkspaceStatus::Unavailable(reason)) => HeadVersion::Unavailable(reason),
         Err(WorkspaceStatus::Changes { .. }) => {
@@ -216,7 +216,7 @@ fn compare(old: HeadVersion, new: FileContent) -> DiffContent {
 /// The `HEAD` commit's version of the file named by `components`.
 fn head_version(
     repository: &gix::Repository,
-    workspace: &Workspace,
+    objects: &ObjectsHandle,
     components: &[String],
 ) -> HeadVersion {
     let commit = match repository.head_commit() {
@@ -243,7 +243,7 @@ fn head_version(
         return HeadVersion::Unavailable("the HEAD version is not a regular file");
     }
     let id = entry.object_id();
-    if let Err(reason) = objects_are_inside(repository, workspace, id) {
+    if let Err(reason) = objects_are_inside(repository, objects, id) {
         return HeadVersion::Unavailable(reason);
     }
     let unreadable = HeadVersion::Unavailable("the HEAD version cannot be read");
@@ -279,11 +279,17 @@ const OBJECTS_TOO_MANY: &str = "the repository has too many object files to chec
 /// each seen through the anchored handle without following a link.
 fn objects_are_inside(
     repository: &gix::Repository,
-    workspace: &Workspace,
+    objects: &ObjectsHandle,
     id: gix::ObjectId,
 ) -> Result<(), &'static str> {
+    let ObjectsHandle {
+        handle: workspace,
+        objects: prefix,
+    } = objects;
     let store = repository.objects.store_ref();
-    if store.path() != repository.git_dir().join("objects") {
+    // A session worktree reads the objects of its parent's `.git`, its common
+    // folder; a plain repository's common folder is its Git folder.
+    if store.path() != repository.common_dir().join("objects") {
         return Err(OBJECTS_OUTSIDE);
     }
     match store.alternate_db_paths() {
@@ -292,15 +298,15 @@ fn objects_are_inside(
     }
     // `gix` found the blob, so the folder exists; a missing one is a link or
     // a race, and is refused either way.
-    if entries(workspace, ".git/objects")?.is_none() {
+    if entries(workspace, prefix)?.is_none() {
         return Err(OBJECTS_LINKED);
     }
-    if let Some(info) = entries(workspace, ".git/objects/info")?
+    if let Some(info) = entries(workspace, &format!("{prefix}/info"))?
         && info.iter().any(|entry| entry.name == "alternates")
     {
         return Err(OBJECTS_OUTSIDE);
     }
-    if let Some(packs) = entries(workspace, ".git/objects/pack")?
+    if let Some(packs) = entries(workspace, &format!("{prefix}/pack"))?
         && packs
             .iter()
             .any(|entry| entry.kind != broker::EntryKind::File)
@@ -309,7 +315,7 @@ fn objects_are_inside(
     }
     let hex = id.to_hex().to_string();
     let (folder, name) = hex.split_at(2);
-    if let Some(loose) = entries(workspace, &format!(".git/objects/{folder}"))?
+    if let Some(loose) = entries(workspace, &format!("{prefix}/{folder}"))?
         && loose
             .iter()
             .any(|entry| entry.name == name && entry.kind != broker::EntryKind::File)

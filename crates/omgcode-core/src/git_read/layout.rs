@@ -3,8 +3,9 @@
 //!
 //! Two layouts are accepted: a plain `<worktree>/.git` folder, and a linked
 //! worktree whose `.git` file names `<common>/worktrees/<id>`, where
-//! `<common>` is a `.git` folder inside the boundary. Anything else is
-//! refused. The checks run twice: on the pointer files before `gix` follows
+//! `<common>` is a `.git` folder inside the boundary, or is exactly the
+//! boundary's recorded common folder: the parent repository's `.git` of a
+//! worktree workspace (ADR-0164). Anything else is refused. The checks run twice: on the pointer files before `gix` follows
 //! them, and on what `gix` resolved after it opened.
 
 use std::fs;
@@ -47,6 +48,58 @@ enum Layout {
     Linked,
 }
 
+/// The folders a repository may be read from: `folder`, which holds the
+/// worktree, and for a worktree workspace the parent repository's `.git`
+/// folder, which may lie outside it (ADR-0164).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bounds<'a> {
+    /// The boundary folder.
+    pub(crate) folder: &'a Path,
+    /// A common folder outside `folder` that a linked worktree may name.
+    pub(crate) common: Option<&'a Path>,
+}
+
+impl<'a> Bounds<'a> {
+    /// Only `folder`.
+    pub(crate) const fn folder(folder: &'a Path) -> Self {
+        Self {
+            folder,
+            common: None,
+        }
+    }
+}
+
+/// [`Bounds`] with every path resolved.
+struct Resolved {
+    folder: PathBuf,
+    common: Option<PathBuf>,
+}
+
+impl Resolved {
+    fn new(bounds: Bounds<'_>) -> Result<Self, GitReadError> {
+        Ok(Self {
+            folder: canonical(bounds.folder)?,
+            common: bounds.common.map(canonical).transpose()?,
+        })
+    }
+
+    /// Whether a Git folder or an object folder may lie at `path`: inside the
+    /// boundary folder, or inside the recorded common folder.
+    fn holds(&self, path: &Path) -> bool {
+        path.starts_with(&self.folder)
+            || self
+                .common
+                .as_ref()
+                .is_some_and(|common| path.starts_with(common))
+    }
+
+    /// Whether a common folder may be `path`: inside the boundary folder, or
+    /// exactly the recorded common folder.
+    fn holds_common(&self, path: &Path) -> bool {
+        path.starts_with(&self.folder) || self.common.as_deref() == Some(path)
+    }
+}
+
 /// A repository opened with the isolated options, and its proven layout.
 pub(crate) struct Contained {
     pub(crate) repository: gix::Repository,
@@ -60,29 +113,33 @@ pub(crate) struct Contained {
     pub(crate) git_dir: PathBuf,
 }
 
-/// Open exactly `worktree`, with no search of parent folders.
+/// Open exactly `worktree`, with no search of parent folders, and prove that
+/// everything it reads lies within `bounds`.
 ///
 /// # Errors
 ///
 /// [`GitReadError::NotRepository`] when `worktree` has no `.git` entry,
 /// [`GitReadError::Refused`] for any layout or link that could read outside
-/// `boundary`, and [`GitReadError::Unreadable`] when a path cannot be
-/// resolved or the repository cannot be opened.
-pub(crate) fn open_contained(worktree: &Path, boundary: &Path) -> Result<Contained, GitReadError> {
-    open_contained_with(worktree, boundary, open_options())
+/// `bounds`, and [`GitReadError::Unreadable`] when a path cannot be resolved
+/// or the repository cannot be opened.
+pub(crate) fn open_contained_in(
+    worktree: &Path,
+    bounds: Bounds<'_>,
+) -> Result<Contained, GitReadError> {
+    open_contained_with_in(worktree, bounds, open_options())
 }
 
-/// [`open_contained`] with caller-built open options. The options must keep
-/// the section filter of [`open_options`]; the Git write engine adds
+/// [`open_contained_in`] with caller-built open options. The options must
+/// keep the section filter of [`open_options`]; the Git write engine adds
 /// configuration overrides to them and nothing else.
-pub(crate) fn open_contained_with(
+pub(crate) fn open_contained_with_in(
     worktree: &Path,
-    boundary: &Path,
+    bounds: Bounds<'_>,
     options: gix::open::Options,
 ) -> Result<Contained, GitReadError> {
-    let boundary = canonical(boundary)?;
+    let boundary = Resolved::new(bounds)?;
     let root = canonical(worktree)?;
-    if !root.starts_with(&boundary) {
+    if !root.starts_with(&boundary.folder) {
         return Err(GitReadError::Refused(
             "the worktree is outside the boundary",
         ));
@@ -114,9 +171,18 @@ pub(crate) fn writable_folders(
     worktree: &Path,
     boundary: &Path,
 ) -> Result<Vec<PathBuf>, GitReadError> {
-    let boundary = canonical(boundary)?;
+    writable_folders_in(worktree, Bounds::folder(boundary))
+}
+
+/// [`writable_folders`] within `bounds`. For a worktree workspace the common
+/// folder is the recorded one outside the boundary folder.
+pub(crate) fn writable_folders_in(
+    worktree: &Path,
+    bounds: Bounds<'_>,
+) -> Result<Vec<PathBuf>, GitReadError> {
+    let boundary = Resolved::new(bounds)?;
     let root = canonical(worktree)?;
-    if !root.starts_with(&boundary) {
+    if !root.starts_with(&boundary.folder) {
         return Err(GitReadError::Refused(
             "the worktree is outside the boundary",
         ));
@@ -132,10 +198,19 @@ pub(crate) fn writable_folders(
 /// Whether the repository at `worktree` has a `config` or `config.worktree`
 /// larger than [`CONFIG_LIMIT`], after the layout checks on the pointer
 /// files. The write engine asks first, so its refusal names the size.
+#[cfg(test)]
 pub(crate) fn config_oversized(worktree: &Path, boundary: &Path) -> Result<bool, GitReadError> {
-    let boundary = canonical(boundary)?;
+    config_oversized_in(worktree, Bounds::folder(boundary))
+}
+
+/// [`config_oversized`] within `bounds`.
+pub(crate) fn config_oversized_in(
+    worktree: &Path,
+    bounds: Bounds<'_>,
+) -> Result<bool, GitReadError> {
+    let boundary = Resolved::new(bounds)?;
     let root = canonical(worktree)?;
-    if !root.starts_with(&boundary) {
+    if !root.starts_with(&boundary.folder) {
         return Err(GitReadError::Refused(
             "the worktree is outside the boundary",
         ));
@@ -169,6 +244,11 @@ fn oversized_config(git_dir: &Path, common: &Path) -> Result<bool, GitReadError>
         }
     }
     Ok(false)
+}
+
+/// `path` with every link followed, as the layout checks compare paths.
+pub(crate) fn resolved(path: &Path) -> Result<PathBuf, GitReadError> {
+    canonical(path)
 }
 
 /// Resolve a path with every link followed. `fs::canonicalize` fails inside
@@ -253,8 +333,20 @@ fn resolve(base: &Path, text: &str) -> Result<PathBuf, GitReadError> {
     canonical(&base.join(text))
 }
 
-fn inside(path: &Path, boundary: &Path) -> Result<(), GitReadError> {
-    if path.starts_with(boundary) {
+fn inside(path: &Path, boundary: &Resolved) -> Result<(), GitReadError> {
+    if boundary.holds(path) {
+        Ok(())
+    } else {
+        Err(GitReadError::Refused(
+            "the repository lies outside the boundary",
+        ))
+    }
+}
+
+/// Refuse a common folder that is neither inside the boundary folder nor
+/// exactly the recorded common folder.
+fn inside_common(path: &Path, boundary: &Resolved) -> Result<(), GitReadError> {
+    if boundary.holds_common(path) {
         Ok(())
     } else {
         Err(GitReadError::Refused(
@@ -265,7 +357,7 @@ fn inside(path: &Path, boundary: &Path) -> Result<(), GitReadError> {
 
 /// Decide the layout from the `.git` entry and check its pointers, without
 /// opening the repository.
-fn classify(root: &Path, boundary: &Path) -> Result<(Layout, PathBuf, PathBuf), GitReadError> {
+fn classify(root: &Path, boundary: &Resolved) -> Result<(Layout, PathBuf, PathBuf), GitReadError> {
     let dot_git = root.join(".git");
     let metadata = match fs::symlink_metadata(&dot_git) {
         Ok(metadata) => metadata,
@@ -305,7 +397,7 @@ fn classify(root: &Path, boundary: &Path) -> Result<(Layout, PathBuf, PathBuf), 
     let git_dir = resolve(root, target)?;
     inside(&git_dir, boundary)?;
     let common = resolve(&git_dir, &read_pointer(&git_dir.join("commondir"))?)?;
-    inside(&common, boundary)?;
+    inside_common(&common, boundary)?;
     // The host builds a write sandbox from these folders, so their shape is
     // checked here, before any grant, as well as after `gix` opens.
     linked_shape(&git_dir, &common)?;
@@ -319,7 +411,7 @@ fn classify(root: &Path, boundary: &Path) -> Result<(Layout, PathBuf, PathBuf), 
 fn verify(
     repository: &gix::Repository,
     root: &Path,
-    boundary: &Path,
+    boundary: &Resolved,
     layout: Layout,
 ) -> Result<(PathBuf, PathBuf), GitReadError> {
     let workdir = repository
@@ -333,7 +425,7 @@ fn verify(
     let git_dir = canonical(repository.git_dir())?;
     let common_dir = canonical(repository.common_dir())?;
     inside(&git_dir, boundary)?;
-    inside(&common_dir, boundary)?;
+    inside_common(&common_dir, boundary)?;
     match layout {
         Layout::Plain => {
             if git_dir != canonical(&root.join(".git"))? || common_dir != git_dir {

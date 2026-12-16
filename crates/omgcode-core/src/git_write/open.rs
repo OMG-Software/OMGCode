@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::Path;
 
 use crate::git_open::open_options;
-use crate::git_read::layout::{self, Contained};
+use crate::git_read::layout::{self, Bounds, Contained};
 
 use super::GitWriteError;
 
@@ -86,17 +86,29 @@ impl Opened {
 
 /// Open exactly `worktree`, prove the layout, read the five settings, and
 /// open again with them as overrides. The second open repeats every check.
-pub(super) fn open(worktree: &Path, boundary: &Path) -> Result<Opened, GitWriteError> {
+pub(super) fn open(worktree: &Path, bounds: Bounds<'_>) -> Result<Opened, GitWriteError> {
+    open_with(worktree, bounds, Vec::new())
+}
+
+/// [`open`] with `extra` configuration overrides after the five settings,
+/// for the reference-log identity of a worktree add (ADR-0164).
+pub(super) fn open_with(
+    worktree: &Path,
+    bounds: Bounds<'_>,
+    extra: Vec<String>,
+) -> Result<Opened, GitWriteError> {
     // `gix` reads the configuration whole while it opens, so its size is
     // checked first.
-    if layout::config_oversized(worktree, boundary)? {
+    if layout::config_oversized_in(worktree, bounds)? {
         return Err(GitWriteError::TooLarge);
     }
-    let first = layout::open_contained(worktree, boundary)?;
+    let first = layout::open_contained_in(worktree, bounds)?;
     let settings = read_settings(&first)?;
     drop(first);
-    let options = open_options().config_overrides(settings.overrides());
-    let contained = layout::open_contained_with(worktree, boundary, options)?;
+    let mut overrides = settings.overrides();
+    overrides.extend(extra);
+    let options = open_options().config_overrides(overrides);
+    let contained = layout::open_contained_with_in(worktree, bounds, options)?;
     Ok(Opened {
         contained,
         settings,

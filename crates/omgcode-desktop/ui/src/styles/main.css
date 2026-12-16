@@ -2364,3 +2364,37 @@ mark {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* The offer to remove an archived session's worktree, below the transcript (ADR-0164). */
+.worktree-offer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  padding: 6px var(--gap);
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.worktree-offer[hidden] {
+  display: none;
+}
+
+.worktree-offer-message {
+  flex: 1 1 240px;
+  margin: 0;
+}
+
+/* The new-session dialog's worktree choices (ADR-0164). */
+.worktree-fields {
+  display: grid;
+  gap: 4px;
+}
+
+.worktree-fields[hidden] {
+  display: none;
+}
+
+.worktree-help {
+  margin: 0;
+}

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "Application commands for the main window only. No core permissions, no approval-decision commands, and no settings-window commands. The model box may choose a session's model connection only through a native confirmation (ADR-0071, ADR-0084, ADR-0089), a workspace file opens in another application only through one (ADR-0155), and an update package is saved only where a native save dialog names (ADR-0162).",
+  "description": "Application commands for the main window only. No core permissions, no approval-decision commands, and no settings-window commands. The model box may choose a session's model connection only through a native confirmation (ADR-0071, ADR-0084, ADR-0089), a workspace file opens in another application only through one (ADR-0155), an update package is saved only where a native save dialog names (ADR-0162), and an archived session's worktree is removed only after one (ADR-0164).",
   "local": true,
   "windows": [
     "main"
@@ -56,6 +56,8 @@
     "allow-review-remove",
     "allow-update-check",
     "allow-update-download",
-    "allow-update-dismiss"
+    "allow-update-dismiss",
+    "allow-worktree-offer",
+    "allow-worktree-remove"
   ]
 }

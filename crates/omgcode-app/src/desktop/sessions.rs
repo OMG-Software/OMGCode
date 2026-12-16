@@ -242,11 +242,21 @@ impl DesktopService {
     ///
     /// `turn_running`, `busy`, `not_found`, or `invalid_journal`.
     pub fn session_restore(&self, request: SessionRequest) -> Result<SessionSummary, DesktopError> {
-        self.lifecycle(request.session_id, |journal| {
+        // Held until the restore is recorded, so a worktree removal that
+        // reserves the workspace afterwards sees the session active
+        // (ADR-0164).
+        let workspace = self.inner.session_workspace(request.session_id)?;
+        let removals = self.inner.lock_worktree_removals()?;
+        if workspace.is_some_and(|workspace| removals.contains(&workspace)) {
+            return Err(DesktopError::worktree_removing());
+        }
+        let restored = self.lifecycle(request.session_id, |journal| {
             journal
                 .restore()
                 .map_err(|error| DesktopError::from_session(&error))
-        })
+        });
+        drop(removals);
+        restored
     }
 
     /// Close a session's unfinished turn with the failure code

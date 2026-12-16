@@ -176,8 +176,11 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
         .workspaces()
         .map(|workspace| {
             let permissions = workspace.permissions();
+            let worktree = store.worktree(workspace.id());
             WorkspaceSettingsView {
                 workspace_id: *workspace.id().as_uuid(),
+                parent_workspace_id: worktree.map(|record| *record.parent_id().as_uuid()),
+                worktree_branch: worktree.map(|record| display_safe_line(record.branch())),
                 folder_display: folder_of_directory(workspace.directory_path()),
                 model_tools: permissions.model_tools,
                 read: permissions.read,
@@ -317,6 +320,12 @@ pub(super) fn overview_of(inner: &Inner, store: ControlStore) -> SettingsOvervie
     let overview = SettingsOverview {
         revision: store.revision(),
         development_root: store.development_root_display(),
+        worktree_root: store.worktree_root_display(),
+        worktree_root_default: store.development_root_path().map(|root| {
+            folder_of_directory(Some(
+                root.join(omgcode_core::control::DEFAULT_WORKTREE_FOLDER),
+            ))
+        }),
         workspaces,
         connection,
         provider_profiles,

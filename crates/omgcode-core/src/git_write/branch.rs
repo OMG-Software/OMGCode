@@ -60,13 +60,13 @@ fn matches_id(id: ObjectId, text: &str) -> bool {
     ObjectId::from_hex(text.as_bytes()).is_ok_and(|parsed| parsed == id)
 }
 
-fn full_name(branch: &str) -> Result<FullName, GitWriteError> {
+pub(super) fn full_name(branch: &str) -> Result<FullName, GitWriteError> {
     FullName::try_from(format!("refs/heads/{branch}").as_str())
         .map_err(|_| GitWriteError::InvalidArgument)
 }
 
 /// A reference's current object, when it names one.
-fn reference_id(
+pub(super) fn reference_id(
     repository: &gix::Repository,
     name: &FullName,
 ) -> Result<Option<ObjectId>, GitWriteError> {
@@ -131,7 +131,7 @@ fn same_branch(one: &str, other: &str, fold: bool) -> bool {
 /// existing reference would make impossible. With `fold`, a branch whose name
 /// differs only by case also clashes: its loose file is the same file, and a
 /// new loose file would shadow a packed one.
-fn refuse_taken(
+pub(super) fn refuse_taken(
     repository: &gix::Repository,
     name: &FullName,
     fold: bool,
@@ -313,7 +313,7 @@ fn rebasing_branch(folder: &Path, wanted: &str, fold: bool) -> Result<bool, GitW
 /// `rebase-merge` and `rebase-apply` folders, which name the branch of a
 /// rebase whose `HEAD` is detached. With `fold` the names are compared
 /// without ASCII case.
-fn checked_out_elsewhere(
+pub(super) fn checked_out_elsewhere(
     common_dir: &Path,
     name: &FullName,
     fold: bool,

@@ -78,6 +78,8 @@ use super::wire::{
 pub enum FolderPurpose {
     /// The development root.
     DevelopmentRoot,
+    /// The folder that holds session worktrees (ADR-0164).
+    WorktreeRoot,
     /// A workspace to register below the development root.
     Workspace,
     /// One workspace's package cache root.
@@ -103,6 +105,7 @@ impl FolderPurpose {
     pub const fn title(self) -> &'static str {
         match self {
             Self::DevelopmentRoot => "Choose the development root",
+            Self::WorktreeRoot => "Choose the folder for session worktrees",
             Self::Workspace => "Choose a workspace folder",
             Self::PackageCache => "Choose a package cache folder",
             Self::Skill => "Choose a skill folder",
@@ -568,6 +571,62 @@ impl DesktopService {
         self.apply(|store| store.set_development_root(&folder, request.revision))
     }
 
+    /// `settings` only. Ask the operator for a folder and, after a native
+    /// confirmation, make it the worktree root (ADR-0164). Each session
+    /// worktree is created in it, and the worktree's workspace gets the same
+    /// access as the workspace it came from, so the confirmation says so.
+    ///
+    /// # Errors
+    ///
+    /// `cancelled`; `stale_revision`; `settings_change_running`; `busy`; a
+    /// worktree refusal such as `worktree_root_contains_development_root`; or
+    /// `control` with core's reason (for example an overlap with
+    /// application storage).
+    pub fn settings_choose_worktree_root(
+        &self,
+        request: SettingsRevisionRequest,
+        prompt: &dyn SettingsPrompt,
+    ) -> Result<SettingsOverview, DesktopError> {
+        let _guard = ChangeGuard::take(&self.inner.settings_change)?;
+        let start = {
+            let store = self.inner.open_or_create_control()?;
+            check_revision(&store, request.revision)?;
+            store
+                .worktree_root_path()
+                .or_else(|| store.development_root_path())
+        };
+        let folder = prompt
+            .pick_folder(FolderPurpose::WorktreeRoot, start.as_deref())
+            .ok_or_else(DesktopError::cancelled)?;
+        confirm(
+            prompt,
+            &Confirmation {
+                title: "Set the worktree root",
+                message: format!(
+                    "Create session worktrees in this folder?\n\n{}\n\nEach worktree is a new folder here, and its sessions get the same read, write, and command access as the workspace it came from. Existing worktrees stay where they are.",
+                    shown(&folder)
+                ),
+            },
+        )?;
+        self.apply(|store| store.set_worktree_root(&folder, request.revision))
+    }
+
+    /// `settings` only. Forget the chosen worktree root, so the next session
+    /// worktree uses `<development root>/.worktrees` again. It widens no
+    /// access, so no dialog is shown; existing worktrees are left in place.
+    ///
+    /// # Errors
+    ///
+    /// `worktree_root_not_recorded`, `stale_revision`,
+    /// `settings_change_running`, `busy`, or `control`.
+    pub fn settings_reset_worktree_root(
+        &self,
+        request: SettingsRevisionRequest,
+    ) -> Result<SettingsOverview, DesktopError> {
+        let _guard = ChangeGuard::take(&self.inner.settings_change)?;
+        self.apply(|store| store.reset_worktree_root(request.revision))
+    }
+
     /// `settings` only. Ask the operator for a folder below the development
     /// root and, after a native confirmation, register it as a workspace with
     /// the default preferences, as `omgcode workspace register` does. On
@@ -783,6 +842,9 @@ impl DesktopService {
             let workspace = store
                 .registered_workspace(request.workspace_id)
                 .ok_or_else(DesktopError::unknown_workspace)?;
+            if store.worktree(workspace.id()).is_some() {
+                return Err(DesktopError::worktree_not_unregistered());
+            }
             let grants = store
                 .container_grants()
                 .iter()
@@ -850,7 +912,7 @@ impl DesktopService {
     }
 
     /// Refuse while a chat turn runs in any session recorded in this workspace.
-    fn refuse_running_turns(&self, workspace: uuid::Uuid) -> Result<(), DesktopError> {
+    pub(super) fn refuse_running_turns(&self, workspace: uuid::Uuid) -> Result<(), DesktopError> {
         for session_id in self.inner.running_sessions()? {
             let recorded = self.inner.with_index(|state| {
                 state

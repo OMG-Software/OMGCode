@@ -32,6 +32,28 @@ pub(crate) enum WorkspaceCommand {
         #[arg(long)]
         revision: u64,
     },
+    /// Choose the folder that holds session worktrees (ADR-0164). Without
+    /// one, the first worktree creates and records
+    /// `<development root>/.worktrees`.
+    SetWorktreeRoot {
+        path: PathBuf,
+        #[arg(long)]
+        revision: u64,
+    },
+    /// Forget the chosen worktree root, so the default is used again.
+    /// Existing worktrees and their folders are left in place.
+    ResetWorktreeRoot {
+        #[arg(long)]
+        revision: u64,
+    },
+    /// Remove a session worktree in the confined Git worker and unregister
+    /// it. A worktree with changes or untracked files is refused. Its branch
+    /// is deleted when merged into the parent's HEAD, unless `--keep-branch`.
+    RemoveWorktree {
+        workspace: String,
+        #[arg(long)]
+        keep_branch: bool,
+    },
     /// Select one workspace's fetched-package cache root, outside application
     /// storage and the development root.
     SetPackageCache {
@@ -652,6 +674,48 @@ pub(crate) fn run(action: WorkspaceCommand, data_root: &Path) -> Result<(), CliE
             stop_withdrawn_runs(data_root, listed.as_deref().unwrap_or(&[]))?;
             listed?;
             print_json(&snapshot)
+        }
+        WorkspaceCommand::SetWorktreeRoot { path, revision } => {
+            let mut store = open_existing(data_root)?
+                .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
+            store
+                .set_worktree_root(&path, revision)
+                .map_err(control_error)?;
+            print_json(&store.snapshot())
+        }
+        WorkspaceCommand::ResetWorktreeRoot { revision } => {
+            let mut store = open_existing(data_root)?
+                .ok_or_else(|| CliError::new("control", "Workspace control is not initialized"))?;
+            store.reset_worktree_root(revision).map_err(control_error)?;
+            print_json(&store.snapshot())
+        }
+        WorkspaceCommand::RemoveWorktree {
+            workspace,
+            keep_branch,
+        } => {
+            let workspace_id = parse_workspace_id(&workspace)?;
+            let program = std::env::current_exe().map_err(|_| {
+                CliError::new(
+                    "git_worker_unavailable",
+                    "The omgcode executable cannot be found",
+                )
+            })?;
+            // Every session of the worktree must be archived and none in use,
+            // as the desktop's removal requires (ADR-0164).
+            omgcode_core::session_worktree::check_sessions_settled(data_root, workspace_id)
+                .map_err(|error| CliError::new(error.code(), error.to_string()))?;
+            let removed = omgcode_core::session_worktree::remove_session_worktree(
+                data_root,
+                workspace_id,
+                &program,
+                !keep_branch,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+            .map_err(|error| CliError::new(error.code(), error.to_string()))?;
+            print_json(&serde_json::json!({
+                "removed": workspace,
+                "branch": removed.branch,
+            }))
         }
         WorkspaceCommand::SetPackageCache {
             workspace,
@@ -1885,7 +1949,10 @@ fn parse_workspace_id(value: &str) -> Result<WorkspaceId, CliError> {
 }
 
 pub(crate) fn control_error(error: ControlError) -> CliError {
-    CliError::new("control", error.to_string())
+    match &error {
+        ControlError::Worktree(refusal) => CliError::new(refusal.code(), error.to_string()),
+        _ => CliError::new("control", error.to_string()),
+    }
 }
 
 #[cfg(test)]

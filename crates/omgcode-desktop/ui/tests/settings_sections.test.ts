@@ -61,6 +61,8 @@ const ALL_TOOLS: WriteToolAccess = {
 function workspace(id: string, folder: string, extra: Partial<WorkspaceSettingsView> = {}) {
   return {
     workspace_id: id,
+    parent_workspace_id: null,
+    worktree_branch: null,
     folder_display: folder,
     model_tools: true,
     read: "allow",
@@ -101,6 +103,8 @@ function overview(overrides: Partial<SettingsOverview> = {}): SettingsOverview {
   return {
     revision: 3,
     development_root: "/home/dev",
+    worktree_root: null,
+    worktree_root_default: null,
     workspaces: [workspace(A, "/home/dev/a"), workspace(B, "/home/dev/b", { write: "allow" })],
     connection: {
       endpoint: "http://127.0.0.1:1234/v1",

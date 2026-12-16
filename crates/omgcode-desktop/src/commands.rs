@@ -46,6 +46,7 @@ pub mod sessions;
 pub mod settings;
 pub mod terminal;
 pub mod updates;
+pub mod worktrees;
 
 /// The service as Tauri state.
 pub type Service<'a> = State<'a, Arc<DesktopService>>;

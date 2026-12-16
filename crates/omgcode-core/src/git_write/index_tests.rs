@@ -7,11 +7,16 @@ use std::path::{Path, PathBuf};
 use gix::ObjectId;
 use gix::index::entry::{Flags, Mode, Stat};
 
-use super::open::open;
+use super::open::{Opened, open as open_bounded};
 use super::stage::{load_index, write_index};
 use super::test_support::*;
 use super::tree::{MAX_ENTRIES, MAX_TREES, flatten, root_tree};
 use super::*;
+use crate::git_read::layout::Bounds;
+
+fn open(worktree: &Path, boundary: &Path) -> Result<Opened, GitWriteError> {
+    open_bounded(worktree, Bounds::folder(boundary))
+}
 
 /// Every file below the object folder, as a count.
 fn object_files(work: &Path) -> usize {
@@ -385,7 +390,7 @@ fn a_skip_worktree_path_is_not_staged_as_deleted() {
     set_entry_flags(&work, "a.txt", Flags::SKIP_WORKTREE);
     fs::remove_file(work.join("a.txt")).expect("remove");
     assert_eq!(
-        prepare_in(&work, &stage_request(&["a.txt"])),
+        prepare_here(&work, &stage_request(&["a.txt"])),
         Err(GitWriteError::PathRefused)
     );
     assert_eq!(index_entry(&work, "a.txt"), Some(head));

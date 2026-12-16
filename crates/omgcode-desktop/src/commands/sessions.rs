@@ -139,12 +139,15 @@ pub async fn workspace_list(
     blocking(&state, |service| service.workspace_list()).await
 }
 
-/// `main` only. Creates a session in a registered workspace.
+/// `main` only. Creates a session in a registered workspace or, with
+/// `worktree`, in a new Git worktree of it (ADR-0164); `fetch` first runs one
+/// confined `git fetch origin` in the workspace. Both are off when absent.
 ///
 /// # Errors
 ///
 /// `forbidden_window`, or the service's error (`unknown_workspace` for an
-/// identifier the operator did not register).
+/// identifier the operator did not register, or a worktree code such as
+/// `worktree_fetch_failed`).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn session_create(
     webview: Webview,
@@ -152,12 +155,17 @@ pub async fn session_create(
     workspace_id: Uuid,
     title: String,
     setup: Option<SessionSetupChoice>,
+    worktree: Option<bool>,
+    fetch: Option<bool>,
 ) -> Result<SessionSummary, CommandError> {
     authorize(Command::SessionCreate, webview.label())?;
+    // An older caller that names neither creates no worktree.
     let request = SessionCreateRequest {
         workspace_id,
         title,
         setup,
+        worktree: worktree.unwrap_or(false),
+        fetch: fetch.unwrap_or(false),
     };
     blocking(&state, move |service| service.session_create(request)).await
 }

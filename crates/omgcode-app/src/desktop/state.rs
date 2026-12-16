@@ -83,6 +83,16 @@ impl IndexState {
         }
     }
 
+    /// Bring the index fully up to date now, within the time bound, and say
+    /// whether it got there.
+    pub(super) fn refresh_complete(&mut self) -> Result<bool, DesktopError> {
+        let started = Instant::now();
+        self.refresh_bounded(true)?;
+        Ok(self
+            .last_refresh
+            .is_some_and(|finished| finished >= started))
+    }
+
     /// Bring the index up to date within a time bound.
     ///
     /// Calls `refresh(200)` until nothing remains or the deadline passes. A
@@ -146,6 +156,29 @@ impl Inner {
         self.reviews.lock().map_err(|_| DesktopError::poisoned())
     }
 
+    /// The worktree workspaces being removed (ADR-0164). Lock this before
+    /// the turn table or the index, never after.
+    pub(super) fn lock_worktree_removals(
+        &self,
+    ) -> Result<MutexGuard<'_, HashSet<Uuid>>, DesktopError> {
+        self.worktree_removals
+            .lock()
+            .map_err(|_| DesktopError::poisoned())
+    }
+
+    /// The workspace the journal of `session_id` records, if any, read from
+    /// the journal so a session the index has not seen yet still has one.
+    pub(super) fn session_workspace(&self, session_id: Uuid) -> Result<Option<Uuid>, DesktopError> {
+        Ok(self
+            .with_index(|state| {
+                state
+                    .index
+                    .refresh_session(session_id)
+                    .map_err(|error| DesktopError::from_index(&error))
+            })?
+            .and_then(|session| session.workspace_id))
+    }
+
     /// Run `action` with the index locked. Keep `action` short.
     pub(super) fn with_index<R>(
         &self,
@@ -202,12 +235,23 @@ impl Inner {
         retry_busy(|| ControlStore::open_existing(&self.data_root))
     }
 
-    /// Whether current settings register this workspace identifier. An absent
-    /// store registers none.
-    pub(super) fn workspace_registered(&self, workspace: Uuid) -> Result<bool, DesktopError> {
-        Ok(self
-            .open_control()?
-            .is_some_and(|store| store.registered_workspace(workspace).is_some()))
+    /// The registered workspace whose custom instructions `workspace`'s
+    /// turns send: its parent for a session worktree (ADR-0164), itself
+    /// otherwise, and `None` when it is not registered.
+    ///
+    /// # Errors
+    ///
+    /// `busy` when the settings store stays held, `control` when it is
+    /// invalid.
+    pub(super) fn instructions_workspace(
+        &self,
+        workspace: Uuid,
+    ) -> Result<Option<Uuid>, DesktopError> {
+        Ok(self.open_control()?.and_then(|store| {
+            store
+                .registered_workspace(workspace)
+                .map(|registration| *store.settings_owner(registration.id()).as_uuid())
+        }))
     }
 
     /// Read which workspaces are review workspaces, when `needed`.

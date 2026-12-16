@@ -585,11 +585,14 @@ impl<'a> FileBroker<'a> {
         // policy result is reused as an executor permit.
         // The target may be a granted folder's scope (ADR-0118); translate it
         // to the owning workspace and the preferences that apply to the scope.
-        let (request, permissions) = self.control.scope_request(&PolicyRequest {
-            session_id: target.session_id,
-            workspace_id: target.workspace_id,
-            operation: permission,
-        });
+        let (request, permissions) = self.control.scope_request(
+            &PolicyRequest {
+                session_id: target.session_id,
+                workspace_id: target.workspace_id,
+                operation: permission,
+            },
+            binding.workspace_id(),
+        );
         let current = crate::policy::evaluate(
             store_id,
             self.control.revision(),

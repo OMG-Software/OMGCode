@@ -372,10 +372,12 @@ fn folders_authorized(
     folders: &SavedFolders,
     require_command_read: bool,
 ) -> bool {
+    // A worktree uses its parent's granted folders (ADR-0164).
+    let owner = control.settings_owner(workspace_id);
     let access = |scope| {
         control
             .granted_folder(scope)
-            .filter(|folder| folder.workspace_id() == workspace_id)
+            .filter(|folder| folder.workspace_id() == owner)
             .map(|folder| folder.access())
     };
     !folders.unverifiable

@@ -131,6 +131,7 @@ mod wire;
 mod workspace_entries;
 mod workspace_file;
 mod workspaces;
+mod worktrees;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -219,6 +220,7 @@ pub use self::workspace_file::{
     DiffRunKind, DiffRunView, FileDiffState, FileDiffView, FileHandlerView, FileHandlers, FileView,
     FileViewState, WorkspaceFileRequest, WorkspaceOpenWithRequest,
 };
+pub use self::worktrees::{WorktreeOffer, WorktreeRemoval, WorktreeRemoveRequest};
 use crate::credential_source::resolve_connection_and_kind;
 use crate::{
     AppError, ErrorKind, LmToken, LocalConnection, LocalEndpoint, TokenSource,
@@ -403,6 +405,13 @@ struct Inner {
     /// Serializes the read-modify-write cycles of the per-session choices file
     /// (ADR-0071). Held for file input and output only.
     session_choices: Mutex<()>,
+    /// The worktree workspaces being removed (ADR-0164). A removal reserves
+    /// its workspace here before its last checks; a restore, a session
+    /// creation, or a turn start in a reserved workspace is refused, and each
+    /// holds this lock from its check until its change is recorded. Lock
+    /// order: this before the turn table and the index; nothing is locked
+    /// inside a removal's reservation.
+    worktree_removals: Mutex<std::collections::HashSet<Uuid>>,
     /// The single, short-lived provider setup for the new-session dialog.
     session_setup: Mutex<Option<session_setup::PreparedSession>>,
     /// Serializes the read-modify-write cycles of the chat preferences file
@@ -508,6 +517,7 @@ impl DesktopService {
                 settings_change: AtomicBool::new(false),
                 settings_scope: Mutex::new(None),
                 session_choices: Mutex::new(()),
+                worktree_removals: Mutex::default(),
                 session_setup: Mutex::new(None),
                 preferences: Mutex::new(()),
                 setup: Mutex::new(None),

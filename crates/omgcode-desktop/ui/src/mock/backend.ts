@@ -1207,6 +1207,26 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         item.summary.archived = true;
         return clone(item.summary);
       }
+      // Session worktrees (ADR-0164): the offer after an archive, and the removal, whose native
+      // confirmation is accepted here.
+      case "worktree_offer": {
+        const offered = removableWorktree(str(args, "session_id"));
+        return offered === null
+          ? null
+          : { folder: offered.folder_display, branch: offered.worktree_branch ?? "" };
+      }
+      case "worktree_remove": {
+        const offered = removableWorktree(str(args, "session_id"));
+        if (offered === null) {
+          fail(
+            "invalid_request",
+            "Only the worktree of an archived session that no other active session uses can be removed.",
+          );
+        }
+        settings.workspaces = settings.workspaces.filter((w) => w !== offered);
+        settings.revision += 1;
+        return { branch: args.delete_branch === true ? "deleted" : "kept" };
+      }
       case "session_restore": {
         const item = session(str(args, "session_id"));
         item.summary.archived = false;
@@ -1242,6 +1262,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             read: w.read,
             write: w.write,
             execute: w.execute,
+            parent_workspace_id: w.parent_workspace_id,
           })),
         };
       case "session_setup": {
@@ -1303,8 +1324,25 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       }
       case "session_create": {
         const id = `00000000-0000-4000-8000-${String(100 + sessions.length).padStart(12, "0")}`;
+        // Like core (ADR-0164): the worktree is made before the session, and a failure leaves
+        // neither. The mock records the child workspace only; no folder or branch exists. Core
+        // redeems the setup when it creates the journal and removes the new worktree when that
+        // fails, so an expired setup leaves no child workspace here either.
+        const child =
+          args.worktree === true
+            ? createMockWorktree(str(args, "workspace_id"), str(args, "title"), args.fetch === true)
+            : null;
+        const workspaceId = child ?? str(args, "workspace_id");
         if (args.setup !== undefined && args.setup !== null) {
-          sessionChoices.set(id, redeemSetup(args.setup as SessionSetupChoice));
+          try {
+            sessionChoices.set(id, redeemSetup(args.setup as SessionSetupChoice));
+          } catch (reason) {
+            if (child !== null) {
+              settings.workspaces = settings.workspaces.filter((w) => w.workspace_id !== child);
+              settings.revision += 1;
+            }
+            throw reason;
+          }
         }
         const created: FixtureSession = {
           summary: {
@@ -1323,7 +1361,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         };
         sessions.push(created);
         byId.set(id, created);
-        sessionWorkspaces.set(id, str(args, "workspace_id"));
+        sessionWorkspaces.set(id, workspaceId);
         groups[0]?.session_ids.unshift(id);
         return clone(created.summary);
       }
@@ -1479,6 +1517,18 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         return changeSettings(args, () => {
           settings.development_root = "/home/dev";
         });
+      // Like core (ADR-0164): the dialog "chooses" a fixed folder, and Use default forgets it.
+      case "settings_choose_worktree_root":
+        return changeSettings(args, () => {
+          settings.worktree_root = "/home/worktrees";
+        });
+      case "settings_reset_worktree_root":
+        return changeSettings(args, () => {
+          if (settings.worktree_root === null) {
+            fail("worktree_root_not_recorded", "No worktree root is recorded.");
+          }
+          settings.worktree_root = null;
+        });
       case "settings_register_workspace": {
         // Like Rust, the reply names the workspace it registered (ADR-0152).
         let registeredId = "";
@@ -1499,6 +1549,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           }
           const added: WorkspaceSettingsView = {
             workspace_id: `99999999-9999-4999-8999-${String(settings.workspaces.length).padStart(12, "0")}`,
+            parent_workspace_id: null,
+            worktree_branch: null,
             folder_display: folder,
             model_tools: true,
             read: "allow",
@@ -1588,6 +1640,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           settings.git_identity = null;
         });
       case "settings_set_permissions":
+        refuseWorktreeChange(args);
         return changeSettings(args, () => {
           Object.assign(mockWorkspace(args), args.permissions as PermissionFlags);
         });
@@ -2643,6 +2696,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
    */
   function overviewView(): SettingsOverview {
     const view = clone(settings);
+    view.worktree_root_default = defaultWorktreeRoot();
     const bytes = (text: string): number => new TextEncoder().encode(text).length;
     const global = bytes(preferences().instructions);
     for (const workspace of view.workspaces) {
@@ -2848,6 +2902,84 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
   }
 
   /** Applies one mock settings change after the same revision check as core. */
+  /** Like core (ADR-0164): a session worktree follows its parent, so its own settings stay. */
+  function refuseWorktreeChange(args: Record<string, unknown>): void {
+    if (mockWorkspace(args).parent_workspace_id !== null) {
+      fail(
+        "worktree_follows_parent",
+        "This workspace is a session worktree. Change the workspace it came from instead.",
+      );
+    }
+  }
+
+  /**
+   * Records a session worktree of `parentId` as core does (ADR-0164): a child workspace that keeps
+   * the parent's preferences, on a new branch in the worktree root. A fetch needs task networking.
+   */
+  function createMockWorktree(parentId: string, title: string, fetch: boolean): string {
+    const parent = mockWorkspace({ workspace_id: parentId });
+    if (parent.parent_workspace_id !== null) {
+      fail("worktree_parent_is_worktree", "A session worktree cannot have its own worktree.");
+    }
+    if (fetch && parent.task_network === "deny") {
+      fail(
+        "worktree_fetch_failed",
+        "git fetch origin needs task networking for the workspace and an assigned Git toolchain profile.",
+      );
+    }
+    const root = settings.worktree_root ?? defaultWorktreeRoot();
+    if (root === null) {
+      fail("no_development_root", "Choose a development root first.");
+    }
+    settings.worktree_root = root;
+    const slug =
+      title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") // runs are already one dash
+        .slice(0, 40) || "session";
+    const suffix = (0xa00000 + settings.workspaces.length).toString(16).slice(-6);
+    const parentName = parent.folder_display.split(/[\\/]/).pop() ?? "workspace";
+    const child: WorkspaceSettingsView = {
+      ...clone(parent),
+      workspace_id: `77777777-7777-4777-8777-${String(settings.workspaces.length).padStart(12, "0")}`,
+      parent_workspace_id: parent.workspace_id,
+      worktree_branch: `omgcode/${slug}-${suffix}`,
+      folder_display: `${root}/${parentName}-${slug}-${suffix}`,
+      package_cache_root: null,
+    };
+    settings.workspaces.push(child);
+    settings.revision += 1;
+    return child.workspace_id;
+  }
+
+  /** `<development root>/.worktrees`, or `null` without a development root. */
+  function defaultWorktreeRoot(): string | null {
+    return settings.development_root === null ? null : `${settings.development_root}/.worktrees`;
+  }
+
+  /**
+   * The worktree workspace of an archived session that no other active session uses, as core
+   * finds it for `worktree_offer`; `null` otherwise.
+   */
+  function removableWorktree(sessionId: string): WorkspaceSettingsView | null {
+    const item = session(sessionId);
+    const workspaceId = sessionWorkspaces.get(sessionId);
+    const workspace = settings.workspaces.find((w) => w.workspace_id === workspaceId);
+    if (
+      !item.summary.archived ||
+      workspace === undefined ||
+      workspace.parent_workspace_id === null
+    ) {
+      return null;
+    }
+    const shared = [...sessionWorkspaces].some(
+      ([other, id]) =>
+        other !== sessionId && id === workspaceId && byId.get(other)?.summary.archived === false,
+    );
+    return shared ? null : workspace;
+  }
+
   function changeSettings(args: Record<string, unknown>, change: () => void): SettingsOverview {
     if (args.revision !== settings.revision) {
       fail("stale_revision", "The settings changed since this window read them.");
@@ -3094,9 +3226,13 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     return {
       revision: 12,
       development_root: "/home/dev",
+      worktree_root: null,
+      worktree_root_default: null,
       workspaces: [
         {
           workspace_id: workspace,
+          parent_workspace_id: null,
+          worktree_branch: null,
           folder_display: "/home/dev/omgcode",
           model_tools: true,
           read: "allow",
@@ -3136,6 +3272,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         },
         {
           workspace_id: "88888888-8888-4888-8888-888888888888",
+          parent_workspace_id: null,
+          worktree_branch: null,
           folder_display: HOSTILE.rtl,
           model_tools: false,
           read: "deny",

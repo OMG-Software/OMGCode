@@ -82,12 +82,13 @@ impl DesktopService {
                 .preferences
                 .lock()
                 .map_err(|_| DesktopError::poisoned())?;
-            if inner.workspace_registered(workspace_id)? {
-                let text = instructions::load(&inner.data_root, workspace_id)
-                    .map_err(|_| DesktopError::instructions_unreadable())?;
-                (true, text)
-            } else {
-                (false, String::new())
+            match inner.instructions_workspace(workspace_id)? {
+                Some(owner) => {
+                    let text = instructions::load(&inner.data_root, owner)
+                        .map_err(|_| DesktopError::instructions_unreadable())?;
+                    (true, text)
+                }
+                None => (false, String::new()),
             }
         };
         let workspace_reason = if !registered {

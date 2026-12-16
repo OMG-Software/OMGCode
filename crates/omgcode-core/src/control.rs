@@ -38,6 +38,7 @@ mod skill_package;
 mod source_control;
 mod subscription;
 mod web_hosts;
+mod worktree;
 
 pub use approval::{
     ApprovalBinding, ApprovalDecision, ApprovalDeclaration, ApprovalOperation, ApprovalRequest,
@@ -117,6 +118,9 @@ pub use web_hosts::{
 };
 
 pub use subscription::{SubscriptionConnection, SubscriptionRegistration, SubscriptionSignOut};
+pub use worktree::{
+    DEFAULT_WORKTREE_FOLDER, MAX_WORKTREE_BRANCH_BYTES, WorktreeRecord, WorktreeRefusal,
+};
 
 pub use skill::{
     MAX_SKILL_ALLOWED_TOOLS, MAX_SKILL_ALLOWED_TOOLS_BYTES, MAX_SKILL_COMPATIBILITY_CHARS,
@@ -209,6 +213,10 @@ pub enum ControlError {
     /// The commit identity was refused. The reason is fixed text.
     #[error("Git commit identity refused: {0}")]
     GitIdentity(&'static str),
+    /// A worktree root or worktree workspace request was refused (ADR-0164).
+    /// See [`WorktreeRefusal::code`].
+    #[error("worktree refused: {0}")]
+    Worktree(WorktreeRefusal),
     /// The requested package cache root is invalid or overlaps protected data.
     #[error("package cache root refused: {0}")]
     PackageCacheRefused(&'static str),
@@ -347,6 +355,12 @@ impl WorkspaceRegistration {
         self.directory.path.to_path_buf().ok()
     }
 
+    /// The recorded directory, with its identity.
+    #[cfg_attr(all(not(windows), not(test)), expect(dead_code))]
+    pub(crate) const fn directory_record(&self) -> &DirectoryRecord {
+        &self.directory
+    }
+
     /// The recorded directory as display text.
     ///
     /// The text is lossy and has control, invisible, and bidirectional
@@ -375,6 +389,10 @@ pub struct ControlSnapshot {
     store_id: Uuid,
     revision: u64,
     development_root: Option<DirectoryRecord>,
+    /// The operator's worktree root (ADR-0164). `None` means the default,
+    /// `<development root>/.worktrees`, until the first worktree records it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    worktree_root: Option<DirectoryRecord>,
     #[serde(serialize_with = "serialize_workspace_views")]
     workspaces: Vec<WorkspaceRegistration>,
     configuration_only: bool,
@@ -396,6 +414,10 @@ pub struct ControlSnapshot {
     /// operations each allows (ADR-0118). Configuration, never authority.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     granted_folders: Vec<GrantedFolder>,
+    /// Worktree workspaces and their parents (ADR-0164). Each is also in
+    /// `workspaces`. Configuration, never authority.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    worktrees: Vec<WorktreeRecord>,
     /// Each workspace's bound `.OMGCode` checkpoint folder (ADR-0070). A
     /// record is identity evidence for comparison, never authority.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -535,6 +557,18 @@ enum Action {
     Created,
     RootSet {
         directory: DirectoryRecord,
+    },
+    /// The operator chose a worktree root, or core recorded the default when
+    /// it created it (ADR-0164).
+    WorktreeRootSet {
+        directory: DirectoryRecord,
+    },
+    /// The operator went back to the default worktree root.
+    WorktreeRootCleared,
+    /// Core created a worktree folder and registered it as a worktree
+    /// workspace of its parent (ADR-0164).
+    WorktreeRegistered {
+        worktree: WorktreeRecord,
     },
     WorkspaceRegistered {
         registration: WorkspaceRegistration,
@@ -902,6 +936,9 @@ impl ControlStore {
         if let Some(review) = self.review_workspace(workspace_id) {
             return self.review_file_scope(review);
         }
+        if let Some(worktree) = self.worktree(workspace_id) {
+            return self.worktree_file_scope(worktree);
+        }
         let workspace = self
             .workspace(workspace_id)
             .ok_or(ControlError::UnknownWorkspace)?;
@@ -1156,6 +1193,7 @@ impl ControlStore {
                 store_id: Uuid::new_v4(),
                 revision: 0,
                 development_root: None,
+                worktree_root: None,
                 workspaces: Vec::new(),
                 configuration_only: true,
                 container_grants: Vec::new(),
@@ -1164,6 +1202,7 @@ impl ControlStore {
                 package_profiles: Vec::new(),
                 package_cache_roots: Vec::new(),
                 granted_folders: Vec::new(),
+                worktrees: Vec::new(),
                 workspace_stores: Vec::new(),
                 provider_profiles: Vec::new(),
                 review_hosts: Vec::new(),
@@ -1225,9 +1264,11 @@ impl ControlStore {
     /// recorded. A model-origin run compares this with the count at start so
     /// a disable followed by a re-enable still stops it.
     pub(crate) fn model_tool_revocations(&self, workspace_id: WorkspaceId) -> u64 {
+        // A worktree workspace's `model_tools` is its parent's (ADR-0164).
+        let owner = self.settings_owner(workspace_id);
         self.snapshot
             .model_tool_revocations
-            .get(&workspace_id)
+            .get(&owner)
             .copied()
             .unwrap_or(0)
     }
@@ -1286,6 +1327,7 @@ impl ControlStore {
         expected_revision: u64,
     ) -> Result<(), ControlError> {
         self.check_revision(expected_revision)?;
+        self.check_not_worktree(workspace_id)?;
         if self.workspace(workspace_id).is_none() {
             return Err(ControlError::UnknownWorkspace);
         }
@@ -1479,6 +1521,9 @@ impl ControlStore {
         if let Some(review) = self.review_workspace(id) {
             return self.check_review_directory(review);
         }
+        if let Some(worktree) = self.worktree(id) {
+            return self.check_worktree_scope(worktree);
+        }
         let workspace = self.workspace(id).ok_or(ControlError::UnknownWorkspace)?;
         self.check_directory_scope(&workspace.directory)?;
         self.check_broker_scope_path(&workspace.directory)
@@ -1581,6 +1626,9 @@ impl ControlStore {
         if self.workspace(id).is_none() {
             return Err(ControlError::UnknownWorkspace);
         }
+        if self.worktrees().any(|record| record.parent_id() == id) {
+            return Err(ControlError::Worktree(WorktreeRefusal::HasWorktrees));
+        }
         if self
             .snapshot
             .container_grants
@@ -1602,6 +1650,7 @@ impl ControlStore {
         expected_revision: u64,
     ) -> Result<(), ControlError> {
         self.check_revision(expected_revision)?;
+        self.check_not_worktree(id)?;
         let workspace = self.workspace(id).ok_or(ControlError::UnknownWorkspace)?;
         if workspace.permissions == permissions {
             return Ok(());
@@ -1657,7 +1706,7 @@ impl ControlStore {
         let decision = self.check_file_policy(binding, request)?;
         // The decision was made for the scope's owner (ADR-0118, ADR-0144), so
         // that is the target the audit records.
-        let (scoped, _) = self.scope_request(request);
+        let (scoped, _) = self.scope_request(request, binding.workspace_id());
         self.append(
             Action::PolicyChecked {
                 binding_store_id: binding.store_id(),
@@ -1691,7 +1740,7 @@ impl ControlStore {
         // A granted folder's scope is judged by its owning workspace's
         // preferences, with the operations the folder lacks denied (ADR-0118).
         let scope = request.workspace_id;
-        let (request, permissions) = self.scope_request(request);
+        let (request, permissions) = self.scope_request(request, binding.workspace_id());
         let permissions = permissions.filter(|_| self.check_scope_directory(scope).is_ok());
         let decision = policy::evaluate(
             self.snapshot.store_id,
@@ -1979,6 +2028,7 @@ impl ControlStore {
         if entry.revision != revision || (count == 0) != matches!(entry.action, Action::Created) {
             return Err(ControlError::Invalid("invalid revision or initial event"));
         }
+        worktree::refuse_child_target(state, &entry.action)?;
         match &entry.action {
             Action::Created => {}
             Action::RootSet { directory } => {
@@ -1987,6 +2037,9 @@ impl ControlStore {
                 }
                 state.development_root = Some(directory.clone());
             }
+            Action::WorktreeRootSet { .. }
+            | Action::WorktreeRootCleared
+            | Action::WorktreeRegistered { .. } => worktree::apply(state, &entry.action)?,
             Action::WorkspaceRegistered { registration } => {
                 // Earlier builds recorded the conservative default (before
                 // ADR-0119), ADR-0119's initial set, or ADR-0129's here.
@@ -2024,6 +2077,7 @@ impl ControlStore {
                         "unregistering a workspace that has a container grant",
                     ));
                 }
+                worktree::unregister(state, *workspace_id)?;
                 state.workspaces.remove(index);
                 state
                     .package_cache_roots
@@ -2246,6 +2300,9 @@ impl ControlStore {
         // A selection ends with its workspace or account (ADR-0149),
         // whichever event ended it.
         source_control::prune(state);
+        // A worktree workspace's permissions, hosts, and profiles are copies
+        // of its parent's, derived again after every event (ADR-0164).
+        worktree::sync_children(state);
         state.revision = revision;
         Ok(())
     }
@@ -2261,6 +2318,8 @@ mod skill_reserve_tests;
 
 #[cfg(test)]
 mod unregister_tests;
+#[cfg(test)]
+mod worktree_tests;
 
 #[cfg(test)]
 mod folders_tests;

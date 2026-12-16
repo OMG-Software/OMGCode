@@ -151,6 +151,8 @@ const ACTIONS: Omit<
   | "logInSourceControlAgain"
 > = {
   chooseRoot: () => (revision) => settingsApi.chooseRoot(revision),
+  chooseWorktreeRoot: () => (revision) => settingsApi.chooseWorktreeRoot(revision),
+  resetWorktreeRoot: () => (revision) => settingsApi.resetWorktreeRoot(revision),
   registerWorkspace: () => (revision) => settingsApi.registerWorkspace(revision),
   setPermissions: (workspaceId, permissions) => (revision) =>
     settingsApi.setPermissions(workspaceId, revision, permissions),

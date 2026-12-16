@@ -70,6 +70,51 @@ pub async fn settings_choose_root(
     .await
 }
 
+/// `settings` only. Opens a native folder dialog and, after a native
+/// confirmation, sets the folder that holds session worktrees (ADR-0164).
+/// Existing worktrees stay where they are.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`cancelled` when the operator
+/// closes a dialog or declines, or a `worktree_root_*` refusal).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_choose_worktree_root(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsChooseWorktreeRoot, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    let request = SettingsRevisionRequest { revision };
+    blocking(&state, move |service| {
+        service.settings_choose_worktree_root(request, &prompt)
+    })
+    .await
+}
+
+/// `settings` only. Forgets the chosen worktree root, so new session
+/// worktrees use `<development root>/.worktrees` again. It widens no access,
+/// so no dialog is shown (ADR-0164).
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`worktree_root_not_recorded`,
+/// `stale_revision`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_reset_worktree_root(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsResetWorktreeRoot, webview.label())?;
+    let request = SettingsRevisionRequest { revision };
+    blocking(&state, move |service| {
+        service.settings_reset_worktree_root(request)
+    })
+    .await
+}
+
 /// `settings` only. Opens a native folder dialog at the development root and,
 /// after a native confirmation, registers the folder as a workspace.
 ///

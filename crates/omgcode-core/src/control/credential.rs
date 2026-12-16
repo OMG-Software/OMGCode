@@ -954,6 +954,7 @@ pub(super) fn binding_write_uncertain(error: &ControlError) -> bool {
         | ControlError::PackageProfileRefused(_)
         | ControlError::PackageCacheRefused(_)
         | ControlError::GitIdentity(_)
+        | ControlError::Worktree(_)
         | ControlError::UnknownProvider
         | ControlError::ProviderRefused(_)
         | ControlError::UnknownReviewHost

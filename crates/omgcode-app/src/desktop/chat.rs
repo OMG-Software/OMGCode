@@ -234,11 +234,10 @@ impl DesktopService {
                     .preferences
                     .lock()
                     .map_err(|_| DesktopError::poisoned())?;
-                if inner.workspace_registered(workspace)? {
-                    instructions::load(&inner.data_root, workspace)
-                        .map_err(|_| DesktopError::instructions_unreadable())?
-                } else {
-                    String::new()
+                match inner.instructions_workspace(workspace)? {
+                    Some(owner) => instructions::load(&inner.data_root, owner)
+                        .map_err(|_| DesktopError::instructions_unreadable())?,
+                    None => String::new(),
                 }
             }
             None => String::new(),
@@ -304,6 +303,16 @@ impl DesktopService {
             approval_wait,
         };
 
+        // A worktree being removed starts no turn. The reservation lock is
+        // held until the turn is in the table, where the removal's check
+        // finds it (ADR-0164).
+        let removals = inner.lock_worktree_removals()?;
+        if session
+            .workspace_id
+            .is_some_and(|workspace| removals.contains(&workspace))
+        {
+            return Err(DesktopError::worktree_removing());
+        }
         // Reserve the slot and start the thread under one lock hold, so two
         // racing calls cannot both pass the limits. Starting a thread does not
         // block; the thread waits for this lock only to store its cancel token.
@@ -320,6 +329,7 @@ impl DesktopService {
         let handle = spawn_turn(inner, job)?;
         turns.insert_running(session_id, handle, awaited, claude_code.is_some());
         drop(turns);
+        drop(removals);
         Ok(status_of(
             session_id,
             Some(&SlotState::Running {

@@ -87,9 +87,11 @@ impl ControlSnapshot {
 
     /// The accounts `workspace_id` selects, in the order they were selected.
     pub fn selected_accounts(&self, workspace_id: WorkspaceId) -> Vec<&ReviewHostStatus> {
+        // A worktree workspace has its parent's accounts (ADR-0164).
+        let owner = self.settings_owner(workspace_id);
         self.source_control_selections
             .iter()
-            .filter(|selection| selection.workspace_id == workspace_id)
+            .filter(|selection| selection.workspace_id == owner)
             .filter_map(|selection| {
                 self.review_hosts
                     .iter()
@@ -123,6 +125,7 @@ impl ControlStore {
         account: &str,
     ) -> Result<(&ReviewHostStatus, Option<&ReviewHostStatus>), ControlError> {
         self.ensure_healthy()?;
+        self.check_not_worktree(workspace_id)?;
         if self.workspace(workspace_id).is_none() {
             return Err(ControlError::UnknownWorkspace);
         }

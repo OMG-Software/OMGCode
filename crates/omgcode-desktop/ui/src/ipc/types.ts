@@ -246,6 +246,11 @@ export interface WorkspaceChoice {
   read: Access;
   write: Access;
   execute: Access;
+  /**
+   * For a session worktree, the workspace it was made from, whose settings it follows (ADR-0164);
+   * `null` for an ordinary workspace. A worktree workspace gets no further worktree.
+   */
+  parent_workspace_id: string | null;
 }
 
 export interface WorkspaceList {
@@ -534,6 +539,13 @@ export interface FolderFlags {
 
 export interface WorkspaceSettingsView {
   workspace_id: string;
+  /**
+   * For a session worktree, the workspace whose settings it follows (ADR-0164); `null` for an
+   * ordinary workspace. A worktree's own settings cannot be changed (`worktree_follows_parent`).
+   */
+  parent_workspace_id: string | null;
+  /** For a session worktree, its branch, display text; `null` otherwise. */
+  worktree_branch: string | null;
   folder_display: string;
   model_tools: boolean;
   read: Access;
@@ -1126,6 +1138,13 @@ export interface GitHubSignInCode {
 export interface SettingsOverview {
   revision: number;
   development_root: string | null;
+  /**
+   * The worktree root the operator chose, or the one recorded when the first session worktree was
+   * made (ADR-0164); `null` when none is recorded and `worktree_root_default` applies.
+   */
+  worktree_root: string | null;
+  /** `<development root>/.worktrees`, used when no root is recorded; `null` without a root. */
+  worktree_root_default: string | null;
   workspaces: WorkspaceSettingsView[];
   connection: ConnectionView;
   provider_profiles: ProviderProfileView[];
@@ -1276,6 +1295,25 @@ export interface ReviewProgressView {
   error: IpcError | null;
   /** The new review session, only when `state` is `done`. */
   session: SessionSummary | null;
+}
+
+/** An archived session's worktree that `main` may offer to remove (ADR-0164). Display text only. */
+export interface WorktreeOffer {
+  folder: string;
+  branch: string;
+}
+
+/** What happened to a removed worktree's branch (ADR-0164). Unmerged work is never deleted. */
+export type WorktreeBranchOutcome =
+  | "deleted"
+  | "kept"
+  | "kept_not_merged"
+  | "kept_no_identity"
+  | "kept_unavailable";
+
+/** What `worktree_remove` did. */
+export interface WorktreeRemoval {
+  branch: WorktreeBranchOutcome;
 }
 
 /** What `review_remove` did. The review stays closed even when `code` names a left folder. */

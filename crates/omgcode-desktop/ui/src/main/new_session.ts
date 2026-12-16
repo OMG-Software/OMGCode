@@ -16,6 +16,10 @@ export interface NewSessionDialog {
   show(folder?: string): Promise<void>;
 }
 
+/** The help under **Fetch origin first** (ADR-0164). */
+export const FETCH_HELP =
+  "Runs git fetch origin through the trusted runner before the worktree is created. It needs the workspace's execute, read, write, and task networking preferences set to Allow or Ask, a Git toolchain profile assigned to the workspace, and a source control account for a private remote. A worktree without a fetch needs none of these. The new branch starts from the branch that origin/HEAD points to, or else the first of origin/main, origin/master, main, and master that exists. Without a fetch, origin's branches are as last fetched.";
+
 /** The workspace's preferences, using the same labels as Settings. */
 function permissionText(choice: WorkspaceChoice): string {
   const labels = { allow: "Allow", prompt: "Ask", deny: "Deny" };
@@ -27,6 +31,20 @@ function permissionText(choice: WorkspaceChoice): string {
  * Builds the new-session dialog. `onCreated` receives the new summary and the folder
  * label of the chosen workspace.
  */
+/**
+ * The folder of the workspace group that holds the new session `id`, or `fallback` when the tree
+ * cannot be read or does not list it yet.
+ */
+async function createdFolder(id: string, fallback: string): Promise<string> {
+  try {
+    const tree = await api.sessionTree("active", "updated", true);
+    const group = tree.groups.find((g) => g.sessions.some((s) => s.session_id === id));
+    return group?.folder_display ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function createNewSessionDialog(
   onCreated: (session: SessionSummary, folder: string) => void,
 ): NewSessionDialog {
@@ -86,6 +104,28 @@ export function createNewSessionDialog(
     const title = el("input", {
       attrs: { type: "text", "aria-label": "Title", autocomplete: "off" },
     });
+    // A session worktree (ADR-0164): on by default, hidden for a workspace that is itself a
+    // worktree. Fetching first is off by default and needs the worktree.
+    const worktree = el("input", { attrs: { type: "checkbox" } });
+    worktree.checked = true;
+    const fetchFirst = el("input", { attrs: { type: "checkbox" } });
+    const worktreeFields = el(
+      "div",
+      { class: "worktree-fields" },
+      el(
+        "label",
+        { class: "field field-check" },
+        worktree,
+        el("span", { text: "Create a worktree" }),
+      ),
+      el(
+        "label",
+        { class: "field field-check" },
+        fetchFirst,
+        el("span", { text: "Fetch origin first" }),
+      ),
+      el("p", { class: "muted worktree-help", text: FETCH_HELP }),
+    );
     const error = el("p", { class: "error", attrs: { role: "alert" } });
     error.hidden = true;
     const create = el("button", { class: "primary", text: "Create" });
@@ -102,14 +142,29 @@ export function createNewSessionDialog(
       closeButton.disabled = creating;
       select.disabled = creating;
       title.disabled = creating;
+      worktree.disabled = creating;
+      fetchFirst.disabled = creating || !worktree.checked;
     }
 
     const fields = createSetupFields(status, { isCurrent, showError, onChange: syncControls });
 
+    /** Whether the chosen workspace can get a worktree: a worktree workspace cannot. */
+    function worktreeOffered(): boolean {
+      const choice = workspaces.find((w) => w.workspace_id === select.value);
+      return choice !== undefined && choice.parent_workspace_id === null;
+    }
+
     function syncDetail(): void {
       const choice = workspaces.find((w) => w.workspace_id === select.value);
       replaceChildren(detail, choice === undefined ? "" : permissionText(choice));
+      worktreeFields.hidden = !worktreeOffered();
     }
+    worktree.addEventListener("change", () => {
+      if (!worktree.checked) {
+        fetchFirst.checked = false;
+      }
+      syncControls();
+    });
     // The setup load (`fields.start`) lists the connection's providers, models, and efforts and
     // takes no workspace, so a preselected workspace needs no reload: it reaches the new session
     // only through this select, which `syncDetail` and `create` both read.
@@ -140,12 +195,23 @@ export function createNewSessionDialog(
       fields.setBusy(true);
       syncControls();
       showError("");
+      const inWorktree = worktreeOffered() && worktree.checked;
       api
-        .sessionCreate(choice.workspace_id, title.value.trim(), setup)
-        .then((session) => {
+        .sessionCreate(
+          choice.workspace_id,
+          title.value.trim(),
+          setup,
+          inWorktree,
+          inWorktree && fetchFirst.checked,
+        )
+        .then(async (session) => {
+          // A worktree session runs in its new worktree, not the chosen workspace.
+          const folder = inWorktree
+            ? await createdFolder(session.session_id, choice.folder_display)
+            : choice.folder_display;
           creating = false;
           close();
-          onCreated(session, choice.folder_display);
+          onCreated(session, folder);
         })
         .catch((reason: unknown) => {
           const failure = toIpcError(reason);
@@ -170,6 +236,7 @@ export function createNewSessionDialog(
         title,
       ),
       ...fields.nodes,
+      worktreeFields,
       error,
       el("div", { class: "dialog-actions" }, fields.reload, closeButton, create),
     );
