@@ -21,10 +21,15 @@ describe("the mock backend's memories (ADR-0167)", () => {
 
     const switched = (await invoke("settings_set_memory_switches", {
       use_memories: false,
-      proposals: true,
     })) as MemoriesView;
     expect(switched.use_memories).toBe(false);
     expect(switched.proposals).toBe(true);
+    // A change to proposals alone keeps use off.
+    const both = (await invoke("settings_set_memory_switches", {
+      proposals: false,
+    })) as MemoriesView;
+    expect(both.use_memories).toBe(false);
+    expect(both.proposals).toBe(false);
   });
 
   it("adds, edits, and deletes with Rust's revision checks", async () => {

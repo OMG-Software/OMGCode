@@ -381,7 +381,7 @@ fn chosen_memories_reach_every_request_as_untrusted_user_text_and_the_manifest_h
 
 #[test]
 fn a_memory_changed_while_a_request_is_in_flight_ends_the_turn_before_the_next_request() {
-    for change in ["edit", "disable", "delete", "switch off"] {
+    for change in ["edit", "disable", "delete", "switch off", "unregister"] {
         let mut fixture = Fixture::new(true);
         let record = fixture.add(
             fixture.workspace_scope(),
@@ -397,6 +397,7 @@ fn a_memory_changed_while_a_request_is_in_flight_ends_the_turn_before_the_next_r
         let id = record.id;
         let revision = record.revision;
         let scope = record.scope;
+        let workspace_id = fixture.workspace_id;
         model.during_first = Some(Box::new(move || match change {
             "edit" | "disable" => {
                 memory::edit(
@@ -417,6 +418,13 @@ fn a_memory_changed_while_a_request_is_in_flight_ends_the_turn_before_the_next_r
                 .expect("edit");
             }
             "delete" => memory::delete(&data, id, revision).expect("delete"),
+            // The record is unchanged, but its workspace no longer receives it.
+            "unregister" => {
+                let mut control = ControlStore::open(&data).expect("open control store");
+                control
+                    .unregister_workspace(workspace_id, control.revision())
+                    .expect("unregister");
+            }
             _ => memory::set_settings(
                 &data,
                 MemorySettings {
@@ -430,8 +438,11 @@ fn a_memory_changed_while_a_request_is_in_flight_ends_the_turn_before_the_next_r
         let error = fixture
             .run(&mut model, Some(chosen))
             .expect_err("the turn ends");
+        // Unregistering also denies the pending tool call, which can end the
+        // turn first; either way no request carries the memory again.
         assert!(
-            matches!(error, TurnError::MemoriesWithdrawn),
+            matches!(error, TurnError::MemoriesWithdrawn)
+                || (change == "unregister" && matches!(error, TurnError::ToolDenied(_))),
             "{change}: {error:?}"
         );
         assert_eq!(model.requests.len(), 1, "{change}: no second request");

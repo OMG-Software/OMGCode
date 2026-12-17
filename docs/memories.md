@@ -40,14 +40,17 @@ still planned.
   A review session gets no workspace memories, and a memory of an
   unregistered workspace is never sent.
 - **Changes during a turn.** Before every model request the runtime checks
-  that the use switch is on and that each chosen memory is unchanged and
-  enabled; otherwise the turn ends with `memories_withdrawn`. Changes apply
+  that the use switch is on, that each chosen memory is unchanged and
+  enabled, and that each workspace memory still belongs to the session's
+  registered workspace; otherwise the turn ends with `memories_withdrawn`. Changes apply
   from the next turn's choice; a request already sent cannot be taken back.
 - **Proposals.** With **Let models propose memories** on (the default), a
   tool-enabled turn outside a review offers `memory_propose` (text and
   `workspace` or `global`). Every call needs the operator's single-use
   approval of the exact text and scope, whatever the workspace's
-  preferences, and is recorded in the model action journal. Only an approved
+  preferences, and is recorded in the model action journal. The store checks
+  the switch again under its lock when it saves, so turning proposals off
+  while an approval waits saves nothing (`memory_proposals_off`). Only an approved
   call saves the memory. A text the store would refuse is answered before any
   approval.
 

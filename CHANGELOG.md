@@ -31,13 +31,13 @@ Changes are recorded here before a release version is assigned.
     counted in the turn's context. The manifest records each one's id,
     revision, scope, and SHA-256, never the text, in version-3 journals
     only. The runtime checks them before every request and ends the turn
-    with `memories_withdrawn` when one changed, was disabled or deleted, or
-    sending was switched off.
+    with `memories_withdrawn` when one changed, was disabled or deleted, its
+    workspace was unregistered, or sending was switched off.
   - **Proposals.** Tool-enabled turns outside a review offer
     `memory_propose`. Every call needs a single-use approval of the exact
     text and scope, whatever the workspace's preferences, and the approvals
     window shows both and a **Memory** tile. Only an approved call saves the
-    memory. The tool schema is now 0.13.0 and a request may list 13 tools.
+    memory, and only while proposals are still on when it is saved. The tool schema is now 0.13.0 and a request may list 13 tools.
   - Tested on Linux with Rust unit and integration tests and the UI's mock
     tests. The desktop crate was not built here (no GTK development files),
     and nothing ran in the desktop application, with a real model, or on

@@ -32,6 +32,8 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
+use crate::control::ControlStore;
+
 pub use retrieve::{MAX_SELECTED_MEMORIES, MAX_SELECTED_TEXT_BYTES, select};
 
 /// Most bytes of one memory's text.
@@ -184,6 +186,10 @@ pub enum MemoryError {
     /// The memory changed since the caller read it.
     #[error("the memory changed since it was read; reload and try again")]
     Conflict,
+    /// A model proposal reached the store after the operator turned
+    /// proposals off. Nothing is saved.
+    #[error("models may not propose memories")]
+    ProposalsOff,
     /// Another writer held the lock for the whole wait.
     #[error("the memory store is busy")]
     Busy,
@@ -209,6 +215,7 @@ impl MemoryError {
             Self::Full => "memory_store_full",
             Self::NotFound => "memory_not_found",
             Self::Conflict => "memory_conflict",
+            Self::ProposalsOff => "memory_proposals_off",
             Self::Busy => "memory_store_busy",
             Self::Damaged(_) => "memory_store_damaged",
             Self::Io { .. } => "memory_store_io",
@@ -227,14 +234,22 @@ pub fn load(data_root: &Path) -> Result<MemorySnapshot, MemoryError> {
     store::load(data_root)
 }
 
-/// Save a new memory and return it.
+/// Save a new memory and return it. A model proposal is saved only while
+/// the proposal switch is on, checked under the store lock, so turning it
+/// off while an approval is open stops the save.
 ///
 /// # Errors
 ///
-/// The text checks of [`check_text`], `Full`, and the store's errors.
+/// The text checks of [`check_text`], `ProposalsOff`, `Full`, and the
+/// store's errors.
 pub fn add(data_root: &Path, memory: NewMemory) -> Result<MemoryRecord, MemoryError> {
     let text = check_text(&memory.text)?;
     store::update(data_root, |snapshot| {
+        if matches!(memory.source, MemorySource::ModelProposal { .. })
+            && !snapshot.settings.proposals
+        {
+            return Err(MemoryError::ProposalsOff);
+        }
         if snapshot.records.len() >= MAX_MEMORIES {
             return Err(MemoryError::Full);
         }
@@ -323,6 +338,28 @@ pub fn set_settings(data_root: &Path, settings: MemorySettings) -> Result<(), Me
     store::update(data_root, |snapshot| {
         snapshot.settings = settings;
         Ok(())
+    })
+}
+
+/// Change only the switches given, under the store lock, so a caller that
+/// changes one switch never writes back a stale value of the other.
+///
+/// # Errors
+///
+/// The store's errors.
+pub fn change_settings(
+    data_root: &Path,
+    use_memories: Option<bool>,
+    proposals: Option<bool>,
+) -> Result<MemorySettings, MemoryError> {
+    store::update(data_root, |snapshot| {
+        if let Some(on) = use_memories {
+            snapshot.settings.use_memories = on;
+        }
+        if let Some(on) = proposals {
+            snapshot.settings.proposals = on;
+        }
+        Ok(snapshot.settings)
     })
 }
 
@@ -461,19 +498,70 @@ impl MemoriesPrompt {
 }
 
 /// Whether every memory `prompt` carries is still saved at the same revision,
-/// enabled, and the store's use switch is on. Any read failure counts as no,
-/// so a turn never keeps sending a memory it cannot confirm.
+/// enabled, and the store's use switch is on, and every workspace memory
+/// still belongs to the registered workspace that a session recorded in
+/// `session_workspace` receives (see [`session_scope`]). Any read failure
+/// counts as no, so a turn never keeps sending a memory it cannot confirm.
 #[must_use]
-pub fn is_current(data_root: &Path, prompt: &MemoriesPrompt) -> bool {
+pub fn is_current(data_root: &Path, session_workspace: Uuid, prompt: &MemoriesPrompt) -> bool {
     let Ok(snapshot) = load(data_root) else {
         return false;
     };
-    snapshot.settings.use_memories
+    let records_current = snapshot.settings.use_memories
         && prompt.memories.iter().all(|memory| {
             snapshot.record(memory.id).is_some_and(|record| {
                 record.enabled && record.revision == memory.revision && record.text == memory.text
             })
+        });
+    if !records_current {
+        return false;
+    }
+    let mut workspace_memories = prompt
+        .memories
+        .iter()
+        .filter_map(|memory| match memory.scope {
+            MemoryScope::Workspace { workspace_id } => Some(workspace_id),
+            MemoryScope::Global => None,
         })
+        .peekable();
+    // Settings are read only when a workspace memory is carried.
+    if workspace_memories.peek().is_none() {
+        return true;
+    }
+    let SessionScope::Workspace(owner) = session_scope(data_root, session_workspace) else {
+        return false;
+    };
+    workspace_memories.all(|workspace_id| workspace_id == owner)
+}
+
+/// Which memories a session recorded in a workspace receives.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionScope {
+    /// A review session: none.
+    Review,
+    /// Global memories and those of this registered workspace.
+    Workspace(Uuid),
+    /// Global memories only.
+    GlobalOnly,
+}
+
+/// The scope of a session recorded in `recorded`: a session worktree's
+/// workspace receives its parent's memories (ADR-0164). An unregistered
+/// workspace, or settings that cannot be read, receive global memories only.
+#[must_use]
+pub fn session_scope(data_root: &Path, recorded: Uuid) -> SessionScope {
+    let Ok(Some(control)) = ControlStore::open_existing_waiting(data_root) else {
+        return SessionScope::GlobalOnly;
+    };
+    if control.review_workspace_for(recorded).is_some() {
+        return SessionScope::Review;
+    }
+    match control.registered_workspace(recorded) {
+        Some(registration) => {
+            SessionScope::Workspace(*control.settings_owner(registration.id()).as_uuid())
+        }
+        None => SessionScope::GlobalOnly,
+    }
 }
 
 fn now() -> Result<String, MemoryError> {

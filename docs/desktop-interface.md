@@ -429,7 +429,7 @@ their registered identifier, and approvals by identifier.
 | `settings_memory_add` | settings | Save a memory the operator typed: `scope`, `workspace_id` (a registered workspace that is neither a worktree nor a review, or `null` for global), `text`, `enabled`, and `always`; no dialog (ADR-0167) |
 | `settings_memory_update` | settings | Replace one memory's scope, text, and switches; takes its `id` and the `revision` the page showed, and answers `memory_conflict` when it changed since; no dialog (ADR-0167) |
 | `settings_memory_delete` | settings | Delete one memory by `id` and `revision`, after the page's own in-row confirmation; no native dialog (ADR-0167) |
-| `settings_set_memory_switches` | settings | Set **Send saved memories** (`use_memories`) and **Let models propose memories** (`proposals`); every memory is kept (ADR-0167) |
+| `settings_set_memory_switches` | settings | Set **Send saved memories** (`use_memories`), **Let models propose memories** (`proposals`), or both; a switch not given is kept, and every memory is kept (ADR-0167) |
 | `update_check` | main | The update check's result, after a request to GitHub when the check is on and the last one started six hours ago or more (ADR-0162) |
 | `update_download` | main | Save one package of a newer release where a native save dialog says, after its size and SHA-256 check out; takes the package name from the last result, never a URL or path, and answers with the file name and digest only (ADR-0162) |
 | `update_dismiss` | main | Hide the notice for the version the check found; takes that version (ADR-0162) |

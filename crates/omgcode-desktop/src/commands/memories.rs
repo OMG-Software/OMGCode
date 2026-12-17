@@ -115,8 +115,8 @@ pub async fn settings_memory_delete(
     .await
 }
 
-/// `settings` only. Sets whether chat uses memories and whether models may
-/// propose them.
+/// `settings` only. Sets whether chat uses memories, whether models may
+/// propose them, or both; a switch that is not given is kept.
 ///
 /// # Errors
 ///
@@ -125,8 +125,8 @@ pub async fn settings_memory_delete(
 pub async fn settings_set_memory_switches(
     webview: Webview,
     state: Service<'_>,
-    use_memories: bool,
-    proposals: bool,
+    use_memories: Option<bool>,
+    proposals: Option<bool>,
 ) -> Result<MemoriesView, CommandError> {
     authorize(Command::SettingsSetMemorySwitches, webview.label())?;
     let request = MemorySwitchesRequest {

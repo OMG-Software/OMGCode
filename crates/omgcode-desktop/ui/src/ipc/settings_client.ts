@@ -7,6 +7,7 @@ import type {
   GitHubSignInCode,
   MemoriesView,
   MemoryDraft,
+  MemorySwitch,
   NewConnectionKind,
   PermissionFlags,
   ReviewHostKind,
@@ -54,12 +55,12 @@ export const settingsApi = {
   /** Deletes one memory against the revision the page showed. */
   deleteMemory: (id: string, revision: number) =>
     invokeCommand<MemoriesView>("settings_memory_delete", { id, revision }),
-  /** Sets whether chat uses memories and whether models may propose them. */
-  setMemorySwitches: (useMemories: boolean, proposals: boolean) =>
-    invokeCommand<MemoriesView>("settings_set_memory_switches", {
-      use_memories: useMemories,
-      proposals,
-    }),
+  /**
+   * Sets one switch: whether chat uses memories or whether models may propose them. Only that
+   * switch is sent, so a stale view never writes back the other.
+   */
+  setMemorySwitch: (name: MemorySwitch, on: boolean) =>
+    invokeCommand<MemoriesView>("settings_set_memory_switches", { [name]: on }),
   /** Check now: Rust asks GitHub at once and shows a dismissed notice again. */
   checkForUpdates: () => invokeCommand<UpdateView>("settings_check_for_updates", {}),
   chooseRoot: (revision: number) =>

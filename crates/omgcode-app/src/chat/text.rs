@@ -54,10 +54,9 @@ pub(super) fn run(
     .map_err(|error| AppError::new(ErrorKind::Prompt, error.to_string()))?;
     // The memories were chosen before compaction, which can take long: one
     // changed since is not sent (ADR-0167). Nothing is recorded yet.
-    if turn
-        .memories
-        .is_some_and(|memories| !memory::is_current(turn.data_root, memories))
-    {
+    if turn.memories.is_some_and(|memories| {
+        !memory::is_current(turn.data_root, journal.snapshot().workspace_id, memories)
+    }) {
         return Err(AppError::new(ErrorKind::Turn, MEMORIES_WITHDRAWN_MESSAGE));
     }
     journal

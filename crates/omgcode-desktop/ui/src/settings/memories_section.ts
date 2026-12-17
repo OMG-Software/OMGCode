@@ -68,12 +68,15 @@ export function createMemoriesPage(): MemoriesPage {
         event.preventDefault();
       }
     });
-    input.addEventListener("change", () => {
-      const useMemories = useSwitch.checked;
-      const proposals = proposalsSwitch.checked;
-      void run(() => settingsApi.setMemorySwitches(useMemories, proposals));
-    });
   }
+  useSwitch.addEventListener("change", () => {
+    const on = useSwitch.checked;
+    void run(() => settingsApi.setMemorySwitch("use_memories", on));
+  });
+  proposalsSwitch.addEventListener("change", () => {
+    const on = proposalsSwitch.checked;
+    void run(() => settingsApi.setMemorySwitch("proposals", on));
+  });
 
   const addButton = button(ADD_LABEL, () => openEditor(null), { class: "primary" });
   const problem = el("p", { class: "error", attrs: { role: "alert" } });

@@ -344,13 +344,13 @@ fn currency_follows_revision_enablement_and_the_use_switch() {
     let added = add(&root.path, new(MemoryScope::Global, "Prefer metric units.")).expect("add");
     let prompt =
         MemoriesPrompt::choose(&load(&root.path).expect("load"), None, "metric").expect("chosen");
-    assert!(is_current(&root.path, &prompt));
+    assert!(is_current(&root.path, Uuid::nil(), &prompt));
 
     let mut change = edit_of(&added);
     change.always = true;
     edit(&root.path, added.id, 1, change).expect("edit");
     assert!(
-        !is_current(&root.path, &prompt),
+        !is_current(&root.path, Uuid::nil(), &prompt),
         "a new revision withdraws it"
     );
 
@@ -364,5 +364,67 @@ fn currency_follows_revision_enablement_and_the_use_switch() {
         },
     )
     .expect("switch off");
-    assert!(!is_current(&root.path, &prompt));
+    assert!(!is_current(&root.path, Uuid::nil(), &prompt));
+}
+
+#[test]
+fn a_model_proposal_is_refused_under_the_lock_once_proposals_are_off() {
+    let root = root();
+    change_settings(&root.path, None, Some(false)).expect("proposals off");
+    let mut proposal = new(MemoryScope::Global, "Prefer metric units.");
+    proposal.source = MemorySource::ModelProposal {
+        session_id: Uuid::nil(),
+    };
+    let refused = add(&root.path, proposal).expect_err("proposals are off");
+    assert_eq!(refused.code(), "memory_proposals_off");
+    assert!(load(&root.path).expect("load").records.is_empty());
+    // The operator still adds memories with proposals off.
+    add(&root.path, new(MemoryScope::Global, "Prefer metric units.")).expect("operator add");
+}
+
+#[test]
+fn changing_one_switch_keeps_the_other() {
+    let root = root();
+    let settings = change_settings(&root.path, Some(false), None).expect("use off");
+    assert_eq!(
+        settings,
+        MemorySettings {
+            use_memories: false,
+            proposals: true,
+        }
+    );
+    // A second caller that changes only proposals does not restore use.
+    let settings = change_settings(&root.path, None, Some(false)).expect("proposals off");
+    assert_eq!(
+        settings,
+        MemorySettings {
+            use_memories: false,
+            proposals: false,
+        }
+    );
+    assert_eq!(load(&root.path).expect("load").settings, settings);
+}
+
+#[test]
+fn a_workspace_memory_is_withdrawn_without_its_registered_workspace() {
+    let root = root();
+    let workspace = Uuid::new_v4();
+    add(
+        &root.path,
+        new(
+            MemoryScope::Workspace {
+                workspace_id: workspace,
+            },
+            "Run cargo with --locked.",
+        ),
+    )
+    .expect("add");
+    let prompt = MemoriesPrompt::choose(&load(&root.path).expect("load"), Some(workspace), "cargo")
+        .expect("chosen");
+    // No settings store registers the workspace, so the memory is not sent.
+    assert_eq!(
+        session_scope(&root.path, workspace),
+        SessionScope::GlobalOnly
+    );
+    assert!(!is_current(&root.path, workspace, &prompt));
 }

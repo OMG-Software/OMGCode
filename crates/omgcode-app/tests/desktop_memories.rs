@@ -188,8 +188,17 @@ fn switching_use_off_keeps_every_memory() {
         .expect("added");
     let view = service
         .settings_set_memory_switches(MemorySwitchesRequest {
-            use_memories: false,
-            proposals: false,
+            use_memories: Some(false),
+            proposals: None,
+        })
+        .expect("switched");
+    assert!(!view.use_memories);
+    assert!(view.proposals, "a switch that is not given is kept");
+    // A second page that changes only proposals does not restore use.
+    let view = service
+        .settings_set_memory_switches(MemorySwitchesRequest {
+            use_memories: None,
+            proposals: Some(false),
         })
         .expect("switched");
     assert!(!view.use_memories);

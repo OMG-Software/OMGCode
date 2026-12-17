@@ -2629,9 +2629,9 @@ impl<'a> TurnRuntime<'a> {
     }
 
     fn memories_current(&self) -> bool {
-        self.memories
-            .as_ref()
-            .is_none_or(|memories| crate::memory::is_current(self.data_directory, memories))
+        self.memories.as_ref().is_none_or(|memories| {
+            crate::memory::is_current(self.data_directory, *self.workspace_id.as_uuid(), memories)
+        })
     }
 
     /// Check cooperative cancellation and the turn deadline.

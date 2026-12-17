@@ -294,6 +294,10 @@ export interface UpdateView {
 
 /** Where a saved memory applies (ADR-0167). */
 export type MemoryScopeKind = "global" | "workspace";
+
+/** A store switch on the Memories page (ADR-0167). */
+export type MemorySwitch = "use_memories" | "proposals";
+
 /** How a memory was first saved: typed by the operator, or a model's approved proposal. */
 export type MemorySourceKind = "operator" | "model_proposal";
 

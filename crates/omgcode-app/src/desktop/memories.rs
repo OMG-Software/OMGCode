@@ -21,8 +21,7 @@ use super::error::DesktopError;
 use super::state::folder_of_directory;
 use omgcode_core::control::ControlStore;
 use omgcode_core::memory::{
-    self, MemoryEdit, MemoryError, MemoryRecord, MemoryScope, MemorySettings, MemorySource,
-    NewMemory,
+    self, MemoryEdit, MemoryError, MemoryRecord, MemoryScope, MemorySource, NewMemory,
 };
 
 /// What the Memories page shows.
@@ -131,12 +130,13 @@ pub struct MemoryDeleteRequest {
     pub revision: u64,
 }
 
-/// The two store switches.
-#[derive(Clone, Copy, Debug, Deserialize)]
+/// A change to the store switches. Only a switch that is given changes, so
+/// a page that changes one never writes back a stale value of the other.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemorySwitchesRequest {
-    pub use_memories: bool,
-    pub proposals: bool,
+    pub use_memories: Option<bool>,
+    pub proposals: Option<bool>,
 }
 
 impl DesktopService {
@@ -266,12 +266,10 @@ impl DesktopService {
         &self,
         request: MemorySwitchesRequest,
     ) -> Result<MemoriesView, DesktopError> {
-        memory::set_settings(
+        memory::change_settings(
             &self.inner.data_root,
-            MemorySettings {
-                use_memories: request.use_memories,
-                proposals: request.proposals,
-            },
+            request.use_memories,
+            request.proposals,
         )
         .map_err(|error| store_error(&error))?;
         self.settings_memories()

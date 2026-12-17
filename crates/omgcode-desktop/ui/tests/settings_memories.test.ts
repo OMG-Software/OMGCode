@@ -73,7 +73,7 @@ afterEach(() => {
 });
 
 describe("the Memories page (ADR-0167)", () => {
-  it("shows both switches and sends them together", async () => {
+  it("shows both switches and sends only the one changed", async () => {
     const { ipc, root } = await mount(page({ proposals: false }), {
       settings_set_memory_switches: () => page({ use_memories: false, proposals: false }),
     });
@@ -86,7 +86,7 @@ describe("the Memories page (ADR-0167)", () => {
     expect(ipc.callsTo("settings_set_memory_switches")).toEqual([
       {
         command: "settings_set_memory_switches",
-        args: { use_memories: false, proposals: false },
+        args: { use_memories: false },
       },
     ]);
     expect(use.checked).toBe(false);

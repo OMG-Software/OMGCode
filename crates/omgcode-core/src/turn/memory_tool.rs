@@ -160,7 +160,9 @@ impl WorkspaceToolDispatcher<'_> {
     /// The proposal switch and the text are checked first, then the shared
     /// approval gate runs with `prompt` access, so only a consumed approval
     /// of this exact proposal saves it. The store is written after the lock
-    /// is released.
+    /// is released, and the store checks the proposal switch again under its
+    /// own lock, so turning proposals off while the approval waits stops the
+    /// save with `memory_proposals_off`.
     pub(super) fn dispatch_memory_propose(
         &self,
         mut control: ControlStore,

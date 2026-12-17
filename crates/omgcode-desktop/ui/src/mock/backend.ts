@@ -1707,8 +1707,13 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         return memoriesView();
       }
       case "settings_set_memory_switches":
-        memories.use_memories = args.use_memories === true;
-        memories.proposals = args.proposals === true;
+        // Only a switch that is given changes, as in Rust.
+        if (typeof args.use_memories === "boolean") {
+          memories.use_memories = args.use_memories;
+        }
+        if (typeof args.proposals === "boolean") {
+          memories.proposals = args.proposals;
+        }
         return memoriesView();
       case "settings_set_update_check":
         updates.enabled = args.enabled === true;

@@ -70,7 +70,9 @@ memories.
   only.
 - Before every model request of a turn, the runtime rechecks that the
   **Send saved memories** switch is still on and that every chosen memory has
-  the same revision, is still enabled, and has the same text. If one changed,
+  the same revision, is still enabled, and has the same text, and that every
+  chosen workspace memory still belongs to the registered workspace the
+  session receives memories from. If one changed,
   the turn ends with `memories_withdrawn` and nothing more is sent. A request
   already sent cannot be taken back.
 
@@ -84,7 +86,9 @@ memories.
   and the checked text, and the approvals window shows the scope (with a
   warning for a global one), the exact text, and that it came from a model.
   Only after approval does core save it, as an enabled memory whose source is
-  the session.
+  the session. The store refuses a model proposal under its own lock while
+  the switch is off, so turning proposals off while an approval waits saves
+  nothing; the call gets `memory_proposals_off`.
 - A text the store would refuse is answered with a recoverable result naming
   why, before any approval. Every call is recorded in the model action
   journal as `memory_propose`, with the scope as its target.
@@ -103,7 +107,9 @@ memories.
 - Five settings-window commands carry this: `settings_memories`,
   `settings_memory_add`, `settings_memory_update`, `settings_memory_delete`,
   and `settings_set_memory_switches`. No other window can call them. A change
-  carries the record's revision. A conflicting change rereads the page.
+  carries the record's revision. A conflicting change rereads the page. The
+  switch command changes only the switch it names, so two pages that each
+  change one switch cannot undo each other.
 - Turning **Send saved memories** off keeps every memory and sends none.
   Turning **Let models propose memories** off removes the tool from new turns.
 
