@@ -110,8 +110,8 @@ suite(
     });
 
     it("reads every settings-window command from the settings client", () => {
-      // 61 in `settings`, as `policy.rs` counts them.
-      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(61);
+      // 62 in `settings`, as `policy.rs` counts them.
+      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(62);
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_overview");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_choose_worktree_root");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_reset_worktree_root");
@@ -119,6 +119,7 @@ suite(
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_set_update_check");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_check_for_updates");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_import_review_skill");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_update_skill");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_add_review_host");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_set_review_host_token");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_remove_review_host");
