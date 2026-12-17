@@ -28,13 +28,16 @@ Changes are recorded here before a release version is assigned.
     a 32 KiB body. The separate body bound and its `body_too_large` code are
     gone. One request carries at most 256 KiB of skill bodies, up from
     64 KiB.
+  - Replacing or removing a skill also drops the enablement-change count
+    kept in memory for its previous identifier, which no recheck reads
+    again; removal had kept it, and replay rebuilt it.
   - An earlier version refuses a control journal that records an update or
     a `SKILL.md` larger than 64 KiB.
   - Core, CLI, and desktop service tests cover the update, its refusals,
-    replay, withdrawal, and the new bounds. The `omgcode-desktop` crate and
-    the frontend checks were not run locally, which lacks the WebKitGTK
-    development packages and Node; CI runs them. No update was made from the
-    running desktop.
+    replay, withdrawal, and the new bounds. The `omgcode-desktop` crate was
+    not built locally, which lacks the WebKitGTK development packages; CI
+    runs it. The frontend checks ran locally in a Node container. No update
+    was made from the running desktop.
 
 ### Fixed
 

@@ -591,6 +591,9 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
             state
                 .skill_enablement
                 .retain(|setting| setting.skill_id != *skill_id);
+            // A recheck matches the identifier first, so no turn reads this
+            // counter again.
+            state.skill_enablement_changes.remove(skill_id);
         }
         Action::SkillReplaced {
             previous_skill_id,
@@ -608,6 +611,10 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
                     setting.skill_id = record.skill_id;
                 }
             }
+            // A turn that loaded the previous identifier is withdrawn by the
+            // identifier change, so its counter is no longer read; the new
+            // identifier counts its own changes from zero.
+            state.skill_enablement_changes.remove(previous_skill_id);
         }
         Action::SkillEnablementSet {
             skill_id,

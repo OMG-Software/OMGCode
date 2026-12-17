@@ -832,11 +832,33 @@ fn given_a_replacement_when_recorded_then_only_a_same_skill_fresh_record_is_acce
     assert_eq!(previous, old);
     assert_eq!(fixture.store.skills()[1], record);
     assert!(fixture.store.effective_skill(ids[0], &name).is_some());
+    // The previous identifier's enablement-change counter is dropped.
+    let counted = |store: &ControlStore| {
+        store
+            .snapshot
+            .skill_enablement_changes
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(counted(&fixture.store), Vec::<Uuid>::new());
+    let revision = fixture.revision();
+    fixture
+        .store
+        .set_skill_enablement(&name, scope, SkillSetting::Disabled, revision)
+        .expect("disable");
+    assert_eq!(fixture.store.skill_enablement_changes(record.skill_id()), 1);
     let text = fixture.journal();
     let (_directory, path) = copy_journal(&text);
     let replayed = ControlStore::open(&path).expect("replay");
     assert_eq!(replayed.skills()[1], record);
-    assert!(replayed.effective_skill(ids[0], &name).is_some());
+    assert!(replayed.effective_skill(ids[0], &name).is_none());
+    assert_eq!(counted(&replayed), vec![record.skill_id()]);
+
+    // Removing the skill drops its counter too.
+    let revision = fixture.revision();
+    fixture.store.remove_skill(&name, revision).expect("remove");
+    assert_eq!(counted(&fixture.store), Vec::<Uuid>::new());
 }
 
 /// Replay revalidates a replacement: its previous skill must exist, and the

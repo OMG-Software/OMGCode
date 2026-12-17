@@ -189,8 +189,14 @@ enables it. Initial sources are a selected local folder or an explicitly selecte
 Git source pinned to an immutable commit. Fetching a remote source requires its
 own permitted network operation. Neither import nor update runs scripts,
 installs dependencies, enables the package, or follows a mutable latest version.
-Updates require review of source/content changes and explicit user enablement
-of the new version. Keep the old pinned version until that replacement is chosen.
+An update replaces the registered version in one step and deletes the
+previous managed copy once the replacement is recorded; no earlier version is
+kept for rollback. It keeps the skill's settings, so an update of an enabled
+skill needs the operator's consent to the new text: the window's native
+confirmation, or the trusted CLI command itself
+([ADR-0167](adr/0167-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md)).
+Reviewing source or content changes before an update, and keeping old pinned
+versions, are not implemented.
 
 Remove disables the registration and deletes its managed package when no active
 reader needs it. It must not delete the user's original folder or Git repository.
