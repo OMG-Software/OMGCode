@@ -23,6 +23,7 @@ import {
   scopedWorkspace,
   type ViewState,
 } from "./context";
+import { createMemoriesPage } from "./memories_section";
 import { newConnectionDraft, renderConnections } from "./model_section";
 import { createNav } from "./nav";
 import { renderReviewSkills } from "./review_section";
@@ -465,6 +466,8 @@ export function startSettings(root: HTMLElement): SettingsApp {
   );
   // The Updates page keeps its own state, read when it is shown (ADR-0162).
   const updatesPage = createUpdatesPage();
+  // So does the Memories page (ADR-0169).
+  const memoriesPage = createMemoriesPage();
   const nav = createNav({
     onSelect: (id) => select(id),
     onSelectWorkspace: (id) => {
@@ -565,6 +568,8 @@ export function startSettings(root: HTMLElement): SettingsApp {
         return renderSourceControl(context);
       case "updates":
         return [updatesPage.element];
+      case "memories":
+        return [memoriesPage.element];
       case "review_skills":
         return renderReviewSkills(context);
     }
@@ -693,6 +698,9 @@ export function startSettings(root: HTMLElement): SettingsApp {
     if (id === "updates") {
       updatesPage.refresh();
     }
+    if (id === "memories") {
+      memoriesPage.refresh();
+    }
     view.section = id;
     view.workspacePage = id === "workspaces" && workspacePage;
     // A new section starts at its heading, not at the last section's scroll offset.
@@ -806,6 +814,9 @@ export function startSettings(root: HTMLElement): SettingsApp {
     // such as on regaining focus, whether or not the overview changed.
     if (view.section === "updates") {
       updatesPage.refresh();
+    }
+    if (view.section === "memories") {
+      memoriesPage.refresh();
     }
     if (working) {
       readAgain = true;

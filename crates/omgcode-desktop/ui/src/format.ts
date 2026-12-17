@@ -5,6 +5,40 @@ export function utf8Length(value: string): number {
   return ENCODER.encode(value).length;
 }
 
+/**
+ * Whether Rust's `char::is_whitespace` holds: the Unicode `White_Space` property. It differs from
+ * what JavaScript's `trim` removes: it includes U+0085 and leaves U+FEFF.
+ */
+function isRustWhitespace(code: number): boolean {
+  return (
+    (code >= 0x09 && code <= 0x0d) ||
+    code === 0x20 ||
+    code === 0x85 ||
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000
+  );
+}
+
+/** `value` trimmed as Rust's `str::trim` trims it, so a count here matches the one core checks. */
+export function trimLikeRust(value: string): string {
+  const characters = Array.from(value);
+  let start = 0;
+  let end = characters.length;
+  while (start < end && isRustWhitespace(characters[start]?.codePointAt(0) ?? 0)) {
+    start += 1;
+  }
+  while (end > start && isRustWhitespace(characters[end - 1]?.codePointAt(0) ?? 0)) {
+    end -= 1;
+  }
+  return characters.slice(start, end).join("");
+}
+
 const ABSOLUTE = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const RELATIVE = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
 

@@ -850,6 +850,8 @@ pub enum ApprovalOperationDto {
     GitWrite,
     /// One model `web_fetch` of an exact URL (ADR-0098).
     Network,
+    /// Saving one memory a model proposed (ADR-0169).
+    Memory,
 }
 
 impl From<ApprovalOperation> for ApprovalOperationDto {
@@ -861,6 +863,7 @@ impl From<ApprovalOperation> for ApprovalOperationDto {
             ApprovalOperation::GitPush => Self::GitPush,
             ApprovalOperation::GitWrite => Self::GitWrite,
             ApprovalOperation::Network => Self::Network,
+            ApprovalOperation::Memory => Self::Memory,
         }
     }
 }
@@ -1726,6 +1729,10 @@ pub enum ContextPartId {
     Summary,
     /// The retained conversation after the compaction boundary.
     History,
+    /// The saved memories marked **Always send** that apply to the session
+    /// (ADR-0169). Word-matched memories depend on the next message and are
+    /// not counted.
+    Memories,
     /// Skills selected for one turn. Always `included: false`.
     Skills,
     /// The fixed overhead no part owns: the instructions label and the

@@ -54,6 +54,7 @@ fn titles(tree: &SessionTree) -> Vec<Vec<String>> {
 
 fn manifest() -> RequestManifest {
     RequestManifest {
+        memories: Vec::new(),
         project_instructions: None,
         base_prompt: "BASE".into(),
         prompt_version: "7".into(),

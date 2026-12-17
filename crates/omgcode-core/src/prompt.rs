@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::memory::MemoriesPrompt;
 use crate::skills::{MAX_BODY_BYTES, MAX_SELECTED_SKILLS, SkillName, SkillPurpose};
 
 /// The fixed application prompt compiled into this release.
@@ -265,6 +266,9 @@ pub enum PromptError {
     /// The project instructions' text exceeds its byte limit.
     #[error("the project instructions exceed 32 KiB")]
     ProjectInstructionsTooLarge,
+    /// The saved memories exceed their count or byte limit.
+    #[error("the saved memories exceed 12 entries or 8 KiB")]
+    MemoriesTooLarge,
 }
 
 /// Assemble the compiled base, optional saved preferences, and recent history.
@@ -335,6 +339,34 @@ pub fn assemble_with_context(
     skills: &[SkillPrompt],
     history: &[ConversationMessage],
 ) -> Result<Vec<ModelMessage>, PromptError> {
+    assemble_with_memories(
+        custom_instructions,
+        project_instructions,
+        None,
+        skills,
+        history,
+    )
+}
+
+/// Assemble like [`assemble_with_context`], with the request-only saved
+/// memories (ADR-0169).
+///
+/// The memories become one user message placed after the project
+/// instructions and before the skills and the history. They are at most
+/// [`MAX_SELECTED_MEMORIES`](crate::memory::MAX_SELECTED_MEMORIES) entries
+/// and [`MAX_SELECTED_TEXT_BYTES`](crate::memory::MAX_SELECTED_TEXT_BYTES) of
+/// text, and the message counts toward the 4 MiB total. The text is
+/// untrusted as instructions and is never part of `history`.
+///
+/// # Errors
+/// As [`assemble_with_context`], plus a typed error for too many memories.
+pub fn assemble_with_memories(
+    custom_instructions: &str,
+    project_instructions: Option<&ProjectInstructionsPrompt>,
+    memories: Option<&MemoriesPrompt>,
+    skills: &[SkillPrompt],
+    history: &[ConversationMessage],
+) -> Result<Vec<ModelMessage>, PromptError> {
     if history.is_empty() {
         return Err(PromptError::EmptyHistory);
     }
@@ -362,6 +394,22 @@ pub fn assemble_with_context(
                 return Err(PromptError::ProjectInstructionsTooLarge);
             }
             let text = project.message_text();
+            total_bytes = total_bytes
+                .checked_add(text.len())
+                .ok_or(PromptError::AssembledPromptTooLarge)?;
+            Some(text)
+        }
+        None => None,
+    };
+
+    let memories_text = match memories {
+        Some(memories) => {
+            if memories.memories.len() > crate::memory::MAX_SELECTED_MEMORIES
+                || memories.text_bytes() > crate::memory::MAX_SELECTED_TEXT_BYTES
+            {
+                return Err(PromptError::MemoriesTooLarge);
+            }
+            let text = memories.message_text();
             total_bytes = total_bytes
                 .checked_add(text.len())
                 .ok_or(PromptError::AssembledPromptTooLarge)?;
@@ -404,7 +452,7 @@ pub fn assemble_with_context(
         return Err(PromptError::AssembledPromptTooLarge);
     }
 
-    let mut messages = Vec::with_capacity(history.len() + skill_texts.len() + 3);
+    let mut messages = Vec::with_capacity(history.len() + skill_texts.len() + 4);
     messages.push(ModelMessage {
         role: ModelRole::System,
         content: BASE_PROMPT.to_owned(),
@@ -416,6 +464,12 @@ pub fn assemble_with_context(
         });
     }
     if let Some(content) = project_text {
+        messages.push(ModelMessage {
+            role: ModelRole::User,
+            content,
+        });
+    }
+    if let Some(content) = memories_text {
         messages.push(ModelMessage {
             role: ModelRole::User,
             content,

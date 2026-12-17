@@ -4,6 +4,7 @@
 //! request, which watches the turn's cancel token and can be interrupted
 //! whether or not it streams (ADR-0050, ADR-0051).
 
+use omgcode_core::memory;
 use omgcode_core::prompt::{self, ConversationMessage, ConversationRole};
 use omgcode_core::provider::ProviderError;
 use omgcode_core::session::{
@@ -14,7 +15,7 @@ use omgcode_core::turn::replay_active;
 use super::output::TextTurnOutput;
 use super::skills::LoadedSkillSummary;
 use super::stream::StreamSink;
-use super::tools::CANCELLED_MESSAGE;
+use super::tools::{CANCELLED_MESSAGE, MEMORIES_WITHDRAWN_MESSAGE};
 use super::{ChatHooks, Turn};
 use crate::context::{ContextMeter, explain_context_limit};
 use crate::error::{AppError, ErrorKind};
@@ -43,8 +44,19 @@ pub(super) fn run(
         role: ConversationRole::User,
         content: turn.message.to_owned(),
     });
-    let messages = prompt::assemble_with_skills(turn.instructions, turn.skills, &history)
-        .map_err(|error| AppError::new(ErrorKind::Prompt, error.to_string()))?;
+    let messages = prompt::assemble_with_memories(
+        turn.instructions,
+        None,
+        turn.memories,
+        turn.skills,
+        &history,
+    )
+    .map_err(|error| AppError::new(ErrorKind::Prompt, error.to_string()))?;
+    // The memories were chosen before compaction, which can take long: one
+    // changed since is not sent (ADR-0169). Nothing is recorded yet.
+    if !memories_current(journal, turn) {
+        return Err(AppError::new(ErrorKind::Turn, MEMORIES_WITHDRAWN_MESSAGE));
+    }
     journal
         .preflight_request(turn.message, &manifest)
         .map_err(AppError::session)?;
@@ -60,6 +72,14 @@ pub(super) fn run(
     journal
         .record_manifest(request_id, manifest)
         .map_err(AppError::session)?;
+    // Check again once the journal writes are done, immediately before the
+    // request, as the runtime does before each of its requests (ADR-0169).
+    if !memories_current(journal, turn) {
+        journal
+            .fail_turn(request_id, "memories_withdrawn")
+            .map_err(AppError::session)?;
+        return Err(AppError::new(ErrorKind::Turn, MEMORIES_WITHDRAWN_MESSAGE));
+    }
     // A streamed request shows provisional redacted text. The journal is
     // computed below from the whole reply, exactly as without streaming.
     let mut sink = hooks
@@ -147,5 +167,12 @@ pub(super) fn run(
         reason,
         withheld_tool_results,
         context,
+    })
+}
+
+/// Whether the memories the turn carries, if any, are still current.
+fn memories_current(journal: &SessionJournal, turn: &Turn<'_>) -> bool {
+    turn.memories.is_none_or(|memories| {
+        memory::is_current(turn.data_root, journal.snapshot().workspace_id, memories)
     })
 }

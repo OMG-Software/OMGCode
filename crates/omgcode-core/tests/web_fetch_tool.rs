@@ -415,6 +415,7 @@ impl ToolModel for ChangingModel {
 
 fn manifest() -> RequestManifest {
     RequestManifest {
+        memories: Vec::new(),
         project_instructions: None,
         base_prompt: BASE_PROMPT.to_owned(),
         prompt_version: BASE_PROMPT_VERSION.to_owned(),
@@ -536,7 +537,7 @@ fn the_web_fetch_definition_has_the_documented_strict_schema() {
         parameters["properties"]["max_bytes"]["maximum"],
         MAX_RESULT_BYTES
     );
-    assert_eq!(TOOL_SCHEMA_VERSION, "0.12.0");
+    assert_eq!(TOOL_SCHEMA_VERSION, "0.13.0");
 }
 
 #[test]
@@ -588,7 +589,7 @@ fn web_fetch_is_offered_exactly_while_its_preference_and_model_tools_permit_it()
         );
         assert_eq!(
             report.manifest.tool_schema_version.as_deref(),
-            Some("0.12.0")
+            Some("0.13.0")
         );
     }
 }
@@ -635,6 +636,7 @@ fn all_ten_tools_are_advertised_in_order_with_every_preference_enabled() {
         "workspace_create_directory",
         "workspace_run_command",
         "web_fetch",
+        "memory_propose",
     ];
     assert_eq!(model.requests[0].tools, expected);
     assert_eq!(

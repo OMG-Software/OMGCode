@@ -26,7 +26,7 @@ use windows_sys::Wdk::Storage::FileSystem::{
 use windows_sys::Win32::Foundation::{
     HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, STATUS_FILE_IS_A_DIRECTORY,
     STATUS_NO_MORE_FILES, STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_COLLISION,
-    STATUS_OBJECT_NAME_NOT_FOUND, UNICODE_STRING,
+    STATUS_OBJECT_NAME_NOT_FOUND, STATUS_SHARING_VIOLATION, UNICODE_STRING,
 };
 use windows_sys::Win32::Security::SECURITY_DESCRIPTOR;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -1023,6 +1023,15 @@ pub(crate) fn is_name_conflict(error: &io::Error) -> bool {
                     STATUS_NOT_A_DIRECTORY | STATUS_FILE_IS_A_DIRECTORY
                 )
             })
+}
+
+/// Reports whether a native open failed because another handle's sharing mode
+/// refuses the access it asked for.
+pub(crate) fn is_native_sharing_violation(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<NativeStatus>())
+        .is_some_and(|status| status.0 == STATUS_SHARING_VIOLATION)
 }
 
 /// Reports whether a native open failed because its single name was absent.

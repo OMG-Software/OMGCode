@@ -3,7 +3,7 @@
 # (ADR-0151). Run as root from the repository root, with the frontend already
 # built into crates/omgcode-desktop/ui/dist:
 #
-#   PACKAGE_RELEASE=1 bash packaging/linux/build.sh fedora44 dist/omgcode-0.107.0-fedora44-x86_64.rpm
+#   PACKAGE_RELEASE=1 bash packaging/linux/build.sh fedora44 dist/omgcode-0.108.0-fedora44-x86_64.rpm
 #
 # OUT_FILE must be named omgcode-<version>-<suffix>, where <version> is the
 # version the built omgcode reports, so the desktop update check can read it

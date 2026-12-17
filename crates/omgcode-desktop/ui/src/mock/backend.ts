@@ -1,3 +1,4 @@
+import { trimLikeRust, utf8Length } from "../format";
 import type { Invoker } from "../ipc/client";
 import { CANCELLED_CODE } from "../ipc/errors";
 import type {
@@ -25,6 +26,8 @@ import type {
   FixedHostedKind,
   FolderFlags,
   GrantedFolderView,
+  MemoriesView,
+  MemoryView,
   PermissionFlags,
   ProcessEntry,
   ReasoningEffort,
@@ -136,6 +139,62 @@ interface Fail {
   code: string;
   message: string;
 }
+
+/**
+ * A stand-in for core's `display_safe` (`escape_text` in `turn/review.rs`): control, zero-width,
+ * and direction characters other than the line feed become `\u{xxxx}` escapes with at least four
+ * hex digits, and a backslash that begins `u{` or stands before an escaped character becomes
+ * `\u{5c}`, so literal text cannot forge an escape. Core's hidden-format list is longer; this
+ * mock covers the common ones.
+ */
+function displaySafe(text: string): string {
+  const hidden = (code: number): boolean =>
+    (code < 0x20 && code !== 0x0a) ||
+    (code >= 0x7f && code <= 0x9f) ||
+    code === 0xad ||
+    (code >= 0x200b && code <= 0x200f) ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2060 && code <= 0x2069) ||
+    code === 0xfeff;
+  const characters = Array.from(text);
+  const escaped: boolean[] = new Array(characters.length).fill(false);
+  // Right to left, so a backslash can see whether its successor is escaped.
+  for (let index = characters.length - 1; index >= 0; index -= 1) {
+    const character = characters[index] ?? "";
+    escaped[index] =
+      character === "\\"
+        ? (characters[index + 1] === "u" && characters[index + 2] === "{") ||
+          (escaped[index + 1] ?? false)
+        : hidden(character.codePointAt(0) ?? 0);
+  }
+  return characters
+    .map((character, index) => {
+      if (!escaped[index]) {
+        return character;
+      }
+      if (character === "\\") {
+        return "\\u{5c}";
+      }
+      return `\\u{${(character.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}}`;
+    })
+    .join("");
+}
+
+/** Core's credential markers (`looks_like_credential`), besides an AWS access key identifier. */
+const CREDENTIAL_MARKERS = [
+  "PRIVATE KEY-----",
+  "sk-ant-",
+  "sk-proj-",
+  "ghp_",
+  "gho_",
+  "github_pat_",
+  "glpat-",
+  "xoxb-",
+  "xoxp-",
+];
+
+/** The largest draft the preview accepts: four times the 2,048-byte save limit, as in Rust. */
+const MAX_PREVIEW_BYTES = 4 * 2048;
 
 function fail(code: string, message: string): never {
   const error: Fail = { code, message };
@@ -621,6 +680,96 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     dismissed: false,
     error: null,
   };
+  /** Saved memories (ADR-0169): kept in this mock only, with Rust's revision checks. */
+  const memories: MemoriesView = {
+    use_memories: true,
+    proposals: true,
+    error: null,
+    workspaces: [],
+    memories: [],
+    max_text_bytes: 2048,
+    max_memories: 500,
+  };
+  let lastMemoryId = 0;
+  function memoriesView(): MemoriesView {
+    memories.workspaces = settings.workspaces
+      .filter((w) => w.parent_workspace_id === null)
+      .map((w) => ({ workspace_id: w.workspace_id, folder_display: w.folder_display }));
+    // As Rust does, each memory's registration is read now, not kept from
+    // when it was saved, and the list text escapes invisible characters.
+    const registered = new Set(settings.workspaces.map((w) => w.workspace_id));
+    for (const memory of memories.memories) {
+      memory.workspace_registered =
+        memory.workspace_id !== null && registered.has(memory.workspace_id);
+      memory.display_text = displaySafe(memory.text);
+    }
+    return clone(memories);
+  }
+  function memoryFields(
+    args: Record<string, unknown>,
+  ): Omit<
+    MemoryView,
+    | "id"
+    | "revision"
+    | "source"
+    | "source_session_id"
+    | "created_at"
+    | "updated_at"
+    | "workspace_registered"
+    | "display_text"
+  > {
+    // Core's `check_text`: trimmed, not empty, at most the save limit, no control character but
+    // a line feed or tab, and none of the credential markers it knows.
+    const text = typeof args.text === "string" ? trimLikeRust(args.text) : "";
+    if (text.length === 0) {
+      fail("memory_text_invalid", "A memory needs some text.");
+    }
+    if (utf8Length(text) > memories.max_text_bytes) {
+      fail("memory_text_invalid", "A memory can be at most 2 KiB of text.");
+    }
+    if (
+      Array.from(text).some((char) => {
+        const code = char.codePointAt(0) ?? 0;
+        return (code < 0x20 || (code >= 0x7f && code <= 0x9f)) && char !== "\n" && char !== "\t";
+      })
+    ) {
+      fail(
+        "memory_text_invalid",
+        "A memory cannot contain control characters other than line breaks and tabs.",
+      );
+    }
+    if (
+      CREDENTIAL_MARKERS.some((marker) => text.includes(marker)) ||
+      /AKIA[A-Z0-9]{16}/.test(text)
+    ) {
+      fail(
+        "memory_looks_like_credential",
+        "The text looks like a credential, and memories never store credentials.",
+      );
+    }
+    const workspace = typeof args.workspace_id === "string" ? args.workspace_id : null;
+    const scope = args.scope === "workspace" ? "workspace" : "global";
+    if ((scope === "workspace") !== (workspace !== null)) {
+      fail("invalid_request", "A workspace memory names one workspace, and a global memory none.");
+    }
+    return {
+      scope,
+      workspace_id: workspace,
+      text,
+      enabled: args.enabled === true,
+      always: args.always === true,
+    };
+  }
+  function memoryAt(args: Record<string, unknown>): MemoryView {
+    const found = memories.memories.find((m) => m.id === args.id);
+    if (found === undefined) {
+      fail("memory_not_found", "No memory has this identifier.");
+    }
+    if (found.revision !== args.revision) {
+      fail("memory_conflict", "The memory changed since it was read; reload and try again.");
+    }
+    return found;
+  }
   function checkUpdates(): void {
     updates.state = "available";
     updates.latest_version = "999.0.0";
@@ -1419,6 +1568,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           part("tools", 8_192),
           part("summary", 0, "no_compaction"),
           { ...part("history", 600 + messages * 400), messages },
+          // As Rust reports it: with sending off, no memories are sent.
+          part("memories", 0, memories.use_memories ? "chosen_per_message" : "memories_off"),
           part("skills", 0, "selected_per_turn"),
           part("framing", 320),
         ];
@@ -1632,6 +1783,53 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         return overviewView();
       case "settings_updates":
         return clone(updates);
+      case "settings_memories":
+        return memoriesView();
+      case "settings_memory_add": {
+        lastMemoryId += 1;
+        const stamp = new Date(now()).toISOString();
+        memories.memories.unshift({
+          ...memoryFields(args),
+          id: `77777777-7777-4777-8777-${String(lastMemoryId).padStart(12, "0")}`,
+          revision: 1,
+          workspace_registered: false,
+          display_text: "",
+          source: "operator",
+          source_session_id: null,
+          created_at: stamp,
+          updated_at: stamp,
+        });
+        return memoriesView();
+      }
+      case "settings_memory_update": {
+        const found = memoryAt(args);
+        Object.assign(found, memoryFields(args), {
+          revision: found.revision + 1,
+          updated_at: new Date(now()).toISOString(),
+        });
+        return memoriesView();
+      }
+      case "settings_memory_delete": {
+        const found = memoryAt(args);
+        memories.memories = memories.memories.filter((m) => m !== found);
+        return memoriesView();
+      }
+      case "settings_memory_preview": {
+        const text = typeof args.text === "string" ? args.text : "";
+        if (new TextEncoder().encode(text).length > MAX_PREVIEW_BYTES) {
+          fail("invalid_request", "The draft is too long to preview.");
+        }
+        return { display_text: displaySafe(trimLikeRust(text)) };
+      }
+      case "settings_set_memory_switches":
+        // Only a switch that is given changes, as in Rust.
+        if (typeof args.use_memories === "boolean") {
+          memories.use_memories = args.use_memories;
+        }
+        if (typeof args.proposals === "boolean") {
+          memories.proposals = args.proposals;
+        }
+        return memoriesView();
       case "settings_set_update_check":
         updates.enabled = args.enabled === true;
         updates.state = updates.enabled ? "not_checked" : "off";

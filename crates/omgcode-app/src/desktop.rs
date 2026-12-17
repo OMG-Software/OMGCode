@@ -101,6 +101,7 @@ mod data_folder;
 mod error;
 mod events;
 mod instructions;
+mod memories;
 mod preferences;
 mod processes;
 mod review_tokens;
@@ -146,6 +147,11 @@ pub use self::error::DesktopError;
 pub use self::events::ChatEventSink;
 use self::events::EventHub;
 pub use self::instructions::remove as remove_workspace_instructions;
+pub use self::memories::{
+    MemoriesView, MemoryAddRequest, MemoryDeleteRequest, MemoryErrorView, MemoryPreview,
+    MemoryPreviewRequest, MemoryScopeKind, MemorySourceKind, MemorySwitchesRequest,
+    MemoryUpdateRequest, MemoryView, MemoryWorkspaceView,
+};
 pub use self::processes::{
     ProcessEntry, ProcessLimit, ProcessResult, ProcessResultKind, ProcessState, RunDetails,
     SessionProcesses,

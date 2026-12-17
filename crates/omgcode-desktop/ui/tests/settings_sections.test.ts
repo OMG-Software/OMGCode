@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setInvoker } from "../src/ipc/client";
 import type {
+  MemoriesView,
   ProviderProfileView,
   ReviewHostView,
   SettingsOverview,
@@ -228,11 +229,12 @@ afterEach(() => {
 });
 
 describe("settings navigation", () => {
-  it("lists nine pages in four groups and the setup entry, starts on All workspaces, and marks the shown one", async () => {
+  it("lists ten pages in four groups and the setup entry, starts on All workspaces, and marks the shown one", async () => {
     await startOverview(() => overview());
     expect(navItems().map((item) => item.textContent)).toEqual([
       "Connections",
       "Chat defaults",
+      "Memories",
       "All workspaces",
       "Toolchains",
       "Skills",
@@ -473,6 +475,7 @@ describe("workspaces in the navigation", () => {
     expect(order).toEqual([
       "Connections",
       "Chat defaults",
+      "Memories",
       "Workspaces list",
       "/home/dev/a",
       "/home/dev/b",
@@ -2002,5 +2005,31 @@ describe("the Updates page in the settings window (ADR-0162)", () => {
     window.dispatchEvent(new Event("focus"));
     await settle();
     expect(ipc.callsTo("settings_updates")).toHaveLength(2);
+  });
+});
+
+describe("the Memories page in the settings window (ADR-0169)", () => {
+  it("reads memories when opened and again when the window regains focus", async () => {
+    const memories: MemoriesView = {
+      use_memories: true,
+      proposals: true,
+      error: null,
+      workspaces: [],
+      memories: [],
+      max_text_bytes: 2048,
+      max_memories: 500,
+    };
+    await startOverview(() => overview(), { settings_memories: () => memories });
+    go("Memories");
+    await settle();
+    expect(ipc.callsTo("settings_memories")).toHaveLength(1);
+    expect(root.textContent).toContain("No memories are saved.");
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(ipc.callsTo("settings_memories")).toHaveLength(2);
+    go("Source control");
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(ipc.callsTo("settings_memories")).toHaveLength(2);
   });
 });

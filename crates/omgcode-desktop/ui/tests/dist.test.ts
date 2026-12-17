@@ -110,9 +110,19 @@ suite(
     });
 
     it("reads every settings-window command from the settings client", () => {
-      // 62 in `settings`, as `policy.rs` counts them.
-      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(62);
+      // 68 in `settings`, as `policy.rs` counts them.
+      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(68);
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_overview");
+      for (const command of [
+        "settings_memories",
+        "settings_memory_add",
+        "settings_memory_update",
+        "settings_memory_delete",
+        "settings_set_memory_switches",
+        "settings_memory_preview",
+      ]) {
+        expect(SETTINGS_WINDOW_COMMANDS).toContain(command);
+      }
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_choose_worktree_root");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_reset_worktree_root");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_updates");

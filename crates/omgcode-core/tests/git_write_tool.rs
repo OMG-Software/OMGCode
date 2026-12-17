@@ -207,6 +207,7 @@ impl ToolModel for ScriptedModel {
 
 fn manifest() -> RequestManifest {
     RequestManifest {
+        memories: Vec::new(),
         project_instructions: None,
         base_prompt: BASE_PROMPT.to_owned(),
         prompt_version: BASE_PROMPT_VERSION.to_owned(),
@@ -453,7 +454,7 @@ fn the_tool_is_not_offered_without_a_worker_program() {
         );
         assert_eq!(
             report.manifest.tool_schema_version.as_deref(),
-            Some("0.12.0")
+            Some("0.13.0")
         );
     }
 }

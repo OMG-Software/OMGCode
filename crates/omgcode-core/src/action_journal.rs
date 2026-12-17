@@ -140,6 +140,9 @@ pub enum ActionTool {
     /// One `review_draft_comment` call. Its target is the operation: `add`,
     /// `replace`, or `delete`.
     ReviewDraft,
+    /// One `memory_propose` call (ADR-0169). Its target is the scope:
+    /// `global` or `workspace`.
+    MemoryPropose,
     /// The model named a tool this runtime does not have (ADR-0099). The
     /// name is hostile text and is not stored; the record holds no target.
     Unrecognized,
@@ -1499,6 +1502,13 @@ fn validate_target(tool: ActionTool, target: &str) -> Result<(), ActionJournalEr
     }
     if tool == ActionTool::GitWrite {
         return validate_git_write_target(target);
+    }
+    if tool == ActionTool::MemoryPropose {
+        return if matches!(target, "global" | "workspace") {
+            Ok(())
+        } else {
+            invalid("a memory proposal target must be global or workspace")
+        };
     }
     if tool == ActionTool::ReviewDraft {
         return if matches!(target, "add" | "replace" | "delete") {

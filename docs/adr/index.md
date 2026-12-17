@@ -183,3 +183,4 @@ meaningful alternative does not need an ADR.
 | [0166: Name the failed lockdown check](0166-name-the-failed-lockdown-check.md) | Accepted; amends ADR-0109 | 2026-12-17 |
 | [0167: Show a decided approval's recorded request in History](0167-show-a-decided-approvals-recorded-request-in-history.md) | Accepted; amends ADR-0046, ADR-0065 | 2026-12-17 |
 | [0168: Update a skill in place and allow a 128 KiB SKILL.md](0168-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md) | Accepted; amends ADR-0057, ADR-0082, ADR-0142 | 2026-12-17 |
+| [0169: Save memories the operator approves and send the relevant ones with each request](0169-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md) | Accepted | 2026-12-17 |

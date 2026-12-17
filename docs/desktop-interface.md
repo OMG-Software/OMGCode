@@ -426,6 +426,12 @@ their registered identifier, and approvals by identifier.
 | `settings_updates` | settings | The update check's switch and last result; contacts nothing ([Updates](#updates), ADR-0162) |
 | `settings_set_update_check` | settings | Turn **Check for updates** on or off; takes `enabled`, opens no dialog, and contacts nothing (ADR-0162) |
 | `settings_check_for_updates` | settings | **Check now**: ask GitHub at once and show a dismissed notice again; `update_check_off` while the check is off, `busy` while a check or download runs (ADR-0162) |
+| `settings_memories` | settings | The **Memories** page: the two memory switches, the workspaces a memory can belong to, and every saved memory; reads the memory store, no dialog (ADR-0169) |
+| `settings_memory_add` | settings | Save a memory the operator typed: `scope`, `workspace_id` (a registered workspace that is neither a worktree nor a review, or `null` for global), `text`, `enabled`, and `always`; no dialog (ADR-0169) |
+| `settings_memory_update` | settings | Replace one memory's scope, text, and switches; takes its `id` and the `revision` the page showed, and answers `memory_conflict` when it changed since; no dialog (ADR-0169) |
+| `settings_memory_delete` | settings | Delete one memory by `id` and `revision`, after the page's own in-row confirmation; no native dialog (ADR-0169) |
+| `settings_memory_preview` | settings | The editor's draft (`text`, at most four times the 2,048-byte limit) as the list would show it: `display_text` from core's `display_safe`. Reads and writes nothing; **Save** waits for the preview of the current draft (ADR-0169) |
+| `settings_set_memory_switches` | settings | Set **Send saved memories** (`use_memories`), **Let models propose memories** (`proposals`), or both; a switch not given is kept, and every memory is kept (ADR-0169) |
 | `update_check` | main | The update check's result, after a request to GitHub when the check is on and the last one started six hours ago or more (ADR-0162) |
 | `update_download` | main | Save one package of a newer release where a native save dialog says, after its size and SHA-256 check out; takes the package name from the last result, never a URL or path, and answers with the file name and digest only (ADR-0162) |
 | `update_dismiss` | main | Hide the notice for the version the check found; takes that version (ADR-0162) |
@@ -1422,8 +1428,8 @@ changes while it is shown, and again when a turn settles; see
   message overhead), global instructions, workspace instructions (including the
   headings that join the two texts), tool definitions, the compaction summary,
   the conversation history after the compaction boundary (with its message
-  count; the boundary is named only when a summary is sent), selected skills,
-  and message framing. Framing is the fixed overhead
+  count; the boundary is named only when a summary is sent), memories sent
+  every turn, selected skills, and message framing. Framing is the fixed overhead
   no part owns (the instructions label, the instruction message's
   overhead, and the reasoning effort field when the session records an
   effort, ADR-0102), reported as its own part so the parts add up to the
@@ -1432,6 +1438,14 @@ changes while it is shown, and again when a turn settles; see
   rule a turn applies); otherwise the part is not included and carries a fixed
   reason such as `preference_disabled`. Skills are loaded only when selected
   for one turn, so the part is always not included (`selected_per_turn`).
+  The memories part (ADR-0169) is the labelled message of the enabled
+  memories marked **Always send** that apply to the session, within the
+  12-memory, 8 KiB budget, chosen as a
+  turn chooses them for an empty message. Word-matched memories depend on the
+  operator's next message, so, like it, they are left out here and counted
+  by the trigger. With none marked the part is not included
+  (`chosen_per_message`); with memories switched off, an unreadable store,
+  or a journal older than version 3 it is `memories_off`.
 - **One estimator.** The parts come from the arithmetic the pre-turn trigger
   uses (`estimate_history_parts` in core, whose total is
   `estimate_history_input_tokens`), applied to the same history the next
@@ -2314,6 +2328,54 @@ core's display-safe functions; a path that this system cannot represent is
 shown as a fixed note. A skill's description and body are never returned.
 An error is shown with its code, and **Refresh** stays available.
 
+### Memories page
+
+Since 0.108.0 (ADR-0169) the **Chat** group lists a **Memories** page after
+**Chat defaults**. It shows saved memories, the facts and preferences OMGCode
+sends with chat requests to every kind of connection, and two switches:
+
+- **Send saved memories with chat requests.** Off keeps every memory and
+  sends none. A running turn that carries chosen memories ends before its
+  next request; a turn that carries none goes on, so the switch is not a way
+  to stop a turn.
+- **Let models propose memories (each needs your approval).** Off removes
+  the `memory_propose` tool from new turns.
+
+**Add memory** opens an editor with the text, a byte counter, after the
+trim core applies, against the 2,048-byte limit, a **Scope** choice (**Global**, or one registered workspace
+that is neither a worktree nor a review), and **Enabled** and **Always send**
+boxes. Choosing **Global** shows a warning that every workspace's sessions
+can receive the text. A search box and a **Show** filter (all, global, or one
+workspace) narrow the list. Each row shows the text as plain text, its scope,
+its source (typed, or proposed by a model in a named session and approved),
+its revision, and its last change, with **Edit**, **Disable** or **Enable**,
+and **Delete**, which asks again in the row. The row's text and the
+buttons' names use core's `display_safe` text, so an invisible or
+direction-changing character shows as an escape; the editor edits the saved
+text and shows the escaped saved text above it, and beside **Save** core's
+escape of the current draft (`settings_memory_preview`); **Save** stays off
+until that preview is of the draft it would send. While a change is saved the
+editor and the row buttons are locked, and a read the window asks for
+meanwhile runs once it finishes. A memory of a workspace that is
+no longer registered is shown as such and is never sent.
+
+Every change carries the revision the page showed. A change that meets
+`memory_conflict` or `memory_not_found` reloads the page and says so. So does
+`memory_store_unconfirmed`, a change that may have been saved although
+publishing it failed; an add that meets it also closes the editor, so
+**Save** never sends the same text twice. A list the store could not read
+says nothing about the memory being edited: **Save** and the recovery
+buttons stay off until a read succeeds. When
+the memory being edited changed or was deleted meanwhile, the editor keeps
+the draft, disables **Save**, and offers **Use my draft over the change** or
+**Add my draft as a new memory**; nothing takes the new revision without
+that choice. Each request reads the settings store before it changes the
+memory store, so a busy settings store fails the request before anything is
+saved, never after. A store
+that cannot be read shows its code in a banner and disables every control;
+nothing rewrites it. A text with a known credential marker is refused with
+`memory_looks_like_credential`. The page never renders a memory as markup.
+
 ### Setup guide
 
 Since ADR-0152 the `settings` window guides a first run through five steps.
@@ -2728,8 +2790,11 @@ require approval for individual write tools
 ([agent instructions](agent-instructions.md#approval-records),
 [deny, prompt, or allow](workspace-permissions.md#deny-prompt-or-allow-adr-0063)).
 Since 0.64.0 (ADR-0098) the `web_fetch` tool needs one under Prompt, and under
-Allow for a host that is not on the workspace's allowlist. A call whose state
-is Allow needs none otherwise. The CLI
+Allow for a host that is not on the workspace's allowlist. Since 0.108.0
+(ADR-0169) every `memory_propose` call needs one, whatever the preferences
+say: its review shows the scope, with a warning for a global one, the exact
+text, and that a model proposed it, and the queue tile reads **Memory**.
+A call whose state is Allow needs none otherwise. The CLI
 commands `approvals list`, `show`, `approve`, and `deny` still work and remain
 the surface for headless use. The approvals window is a second surface for the
 same records. It adds no authority. Core still enforces single decisions,
@@ -2966,7 +3031,9 @@ parser. The bindings are:
   edit's or delete's size and digests, a rename's source size and digest, the
   host allowlist, a command's network and source control accounts, and a Git
   write's parent, target, and per-path changes. A create keeps the size and
-  SHA-256 of its own content.
+  SHA-256 of its own content. A memory proposal shows its scope, the text
+  the store would save, and its source, but not the workspace folder the
+  pending review read from the settings (ADR-0169).
 - `ambiguous`: the records tie the approval to requests that differ, for
   example a call identifier a model reused in another turn. Nothing is shown.
 - `not_found`: no retained record, a turn that was cancelled while it waited

@@ -156,11 +156,17 @@ pub enum Command {
     SettingsResetWorktreeRoot,
     WorktreeOffer,
     WorktreeRemove,
+    SettingsMemories,
+    SettingsMemoryAdd,
+    SettingsMemoryUpdate,
+    SettingsMemoryDelete,
+    SettingsSetMemorySwitches,
+    SettingsMemoryPreview,
 }
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 117] = [
+    pub const ALL: [Self; 123] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -278,6 +284,12 @@ impl Command {
         Self::SettingsResetWorktreeRoot,
         Self::WorktreeOffer,
         Self::WorktreeRemove,
+        Self::SettingsMemories,
+        Self::SettingsMemoryAdd,
+        Self::SettingsMemoryUpdate,
+        Self::SettingsMemoryDelete,
+        Self::SettingsSetMemorySwitches,
+        Self::SettingsMemoryPreview,
     ];
 
     /// The command name exactly as the frontend invokes it.
@@ -403,6 +415,12 @@ impl Command {
             Self::SettingsResetWorktreeRoot => "settings_reset_worktree_root",
             Self::WorktreeOffer => "worktree_offer",
             Self::WorktreeRemove => "worktree_remove",
+            Self::SettingsMemories => "settings_memories",
+            Self::SettingsMemoryAdd => "settings_memory_add",
+            Self::SettingsMemoryUpdate => "settings_memory_update",
+            Self::SettingsMemoryDelete => "settings_memory_delete",
+            Self::SettingsSetMemorySwitches => "settings_set_memory_switches",
+            Self::SettingsMemoryPreview => "settings_memory_preview",
         }
     }
 
@@ -474,7 +492,13 @@ impl Command {
             | Self::SettingsCancelSourceControlLogIn
             | Self::SettingsUpdates
             | Self::SettingsSetUpdateCheck
-            | Self::SettingsCheckForUpdates => WindowLabel::Settings,
+            | Self::SettingsCheckForUpdates
+            | Self::SettingsMemories
+            | Self::SettingsMemoryAdd
+            | Self::SettingsMemoryUpdate
+            | Self::SettingsMemoryDelete
+            | Self::SettingsSetMemorySwitches
+            | Self::SettingsMemoryPreview => WindowLabel::Settings,
             Self::AppInfo
             | Self::SessionTree
             | Self::SessionSearch
@@ -564,10 +588,10 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 117);
+        assert_eq!(Command::ALL.len(), 123);
         assert_eq!(with_window(WindowLabel::Main).len(), 52);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
-        assert_eq!(with_window(WindowLabel::Settings).len(), 62);
+        assert_eq!(with_window(WindowLabel::Settings).len(), 68);
     }
 
     #[test]
@@ -715,6 +739,32 @@ mod tests {
     }
 
     #[test]
+    fn memory_commands_are_settings_only() {
+        // ADR-0169: only the settings window reads or changes saved memories.
+        for command in [
+            Command::SettingsMemories,
+            Command::SettingsMemoryAdd,
+            Command::SettingsMemoryUpdate,
+            Command::SettingsMemoryDelete,
+            Command::SettingsSetMemorySwitches,
+            Command::SettingsMemoryPreview,
+        ] {
+            assert_eq!(authorize(command, WindowLabel::Settings.as_str()), Ok(()));
+            for other in WindowLabel::ALL
+                .into_iter()
+                .filter(|label| *label != WindowLabel::Settings)
+            {
+                assert_eq!(
+                    authorize(command, other.as_str()),
+                    Err(CommandError::forbidden_window()),
+                    "{} must be refused for {other:?}",
+                    command.name()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn worktree_commands_keep_to_their_windows() {
         // ADR-0164: the worktree root in settings; the removal offer in main.
         for (command, window) in [
@@ -784,8 +834,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 117);
-        assert_eq!(shared.len(), 117);
+        assert_eq!(COMMAND_NAMES.len(), 123);
+        assert_eq!(shared.len(), 123);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

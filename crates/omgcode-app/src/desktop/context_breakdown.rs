@@ -20,7 +20,9 @@ use super::DesktopService;
 use super::error::DesktopError;
 use super::instructions;
 use super::wire::{ContextBreakdown, ContextPartDto, ContextPartId, SessionRequest};
-use crate::chat::{NextTurnParts, estimate_next_turn_parts};
+use crate::chat::{
+    NextTurnExtras, NextTurnParts, always_sent_memory_bytes, estimate_next_turn_parts,
+};
 use crate::tool_mode::{self, ToolMode};
 
 /// The fixed label of what the estimate covers.
@@ -33,8 +35,11 @@ impl DesktopService {
     /// instructions, the tool definitions (only when live settings would offer
     /// tools), the active compaction summary, the retained conversation, and
     /// the fixed framing no part owns, which includes the reasoning effort
-    /// field when the session records an effort (ADR-0102); skills are listed
-    /// as not included because they are chosen for one turn. The totals are
+    /// field when the session records an effort (ADR-0102), and the saved
+    /// memories marked **Always send** that apply (ADR-0169); skills are
+    /// listed as not included because they are chosen for one turn, and
+    /// word-matched memories are not counted because they depend on the
+    /// operator's next message. The totals are
     /// those of the composer's meter: the estimate, the output reserve, the
     /// effective trigger, the saved capacity (`null` when none is saved), and
     /// whether auto-compaction is on. They come from the saved chat budgets,
@@ -115,14 +120,18 @@ impl DesktopService {
         let reasoning_effort = records
             .get(&session_id)
             .and_then(|record| record.reasoning_effort);
+        let memories = always_sent_memory_bytes(&inner.data_root, &journal);
         let parts = estimate_next_turn_parts(
             &journal,
             &inner.data_root,
             &composed,
             global_bytes,
-            tools_enabled,
-            folder_schema_bytes,
-            reasoning_effort,
+            NextTurnExtras {
+                tools_enabled,
+                folder_schema_bytes,
+                reasoning_effort,
+                memories_bytes: memories.unwrap_or(0),
+            },
         )
         .map_err(|error| DesktopError::from_app(&error))?;
         let usage = journal.recorded_token_usage();
@@ -143,6 +152,7 @@ impl DesktopService {
                 !settings.instructions.is_empty(),
                 workspace_reason,
                 tools_reason,
+                memories_reason(memories),
             ),
             estimated_input_tokens: parts.total,
             max_output_tokens: settings.max_output_tokens,
@@ -172,6 +182,7 @@ fn part_list(
     has_global: bool,
     workspace_reason: Option<&'static str>,
     tools_reason: Option<&'static str>,
+    memories_reason: Option<&'static str>,
 ) -> Vec<ContextPartDto> {
     let part = |id, tokens, included, reason| ContextPartDto {
         id,
@@ -210,7 +221,25 @@ fn part_list(
             messages: Some(parts.history_messages),
             ..part(ContextPartId::History, parts.history, true, None)
         },
+        part(
+            ContextPartId::Memories,
+            parts.memories,
+            memories_reason.is_none(),
+            memories_reason,
+        ),
         part(ContextPartId::Skills, 0, false, Some("selected_per_turn")),
         part(ContextPartId::Framing, parts.framing, true, None),
     ]
+}
+
+/// Why the memories part is not included: `memories_off` when the session
+/// sends none (switched off, an unreadable store, or an older journal), and
+/// `chosen_per_message` when none is marked **Always send**, so any sent
+/// depend on the next message.
+fn memories_reason(bytes: Option<usize>) -> Option<&'static str> {
+    match bytes {
+        None => Some("memories_off"),
+        Some(0) => Some("chosen_per_message"),
+        Some(_) => None,
+    }
 }

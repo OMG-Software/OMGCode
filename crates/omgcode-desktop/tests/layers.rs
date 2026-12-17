@@ -192,6 +192,11 @@ fn settings_window_is_granted_only_its_own_commands() {
             "allow-settings-import-skill",
             "allow-settings-log-in-source-control",
             "allow-settings-log-in-source-control-again",
+            "allow-settings-memories",
+            "allow-settings-memory-add",
+            "allow-settings-memory-delete",
+            "allow-settings-memory-preview",
+            "allow-settings-memory-update",
             "allow-settings-overview",
             "allow-settings-register-workspace",
             "allow-settings-remove-connection",
@@ -211,6 +216,7 @@ fn settings_window_is_granted_only_its_own_commands() {
             "allow-settings-set-api-key",
             "allow-settings-set-git-identity",
             "allow-settings-set-granted-folder-access",
+            "allow-settings-set-memory-switches",
             "allow-settings-set-permissions",
             "allow-settings-set-review-host-token",
             "allow-settings-set-skill-state",
@@ -298,15 +304,15 @@ fn build_script_declares_the_shared_command_list() {
     assert!(build.contains("include!(\"src/command_names.rs\")"));
     assert!(build.contains(".commands(COMMAND_NAMES)"));
 
-    // And the shared list holds the 117 unique policy names.
+    // And the shared list holds the 123 unique policy names.
     let listed: Vec<&str> = COMMAND_NAMES_SOURCE
         .lines()
         .filter_map(|line| line.trim().strip_prefix('"'))
         .filter_map(|rest| rest.strip_suffix("\","))
         .collect();
     let unique: BTreeSet<&str> = listed.iter().copied().collect();
-    assert_eq!(listed.len(), 117);
-    assert_eq!(unique.len(), 117);
+    assert_eq!(listed.len(), 123);
+    assert_eq!(unique.len(), 123);
     let policy: Vec<&str> = Command::ALL.into_iter().map(Command::name).collect();
     assert_eq!(listed, policy);
 }
@@ -417,7 +423,7 @@ fn frontend_clients_call_only_commands_the_policy_gives_their_window() {
         .collect();
     assert_eq!(settings_calls, settings_commands);
 
-    // Together they cover all 117 policy commands.
+    // Together they cover all 123 policy commands.
     let union: BTreeSet<String> = main_calls
         .union(&approval_calls)
         .cloned()
@@ -675,10 +681,10 @@ fn generate_handler_registers_exactly_the_policy_commands() {
         .map(|entry| entry.rsplit("::").next().expect("segment"))
         .collect();
 
-    // Then they are the 117 shared names, once each.
+    // Then they are the 123 shared names, once each.
     let unique: BTreeSet<&str> = registered.iter().copied().collect();
-    assert_eq!(registered.len(), 117);
-    assert_eq!(unique.len(), 117);
+    assert_eq!(registered.len(), 123);
+    assert_eq!(unique.len(), 123);
     let shared: BTreeSet<&str> = COMMAND_NAMES_SOURCE
         .lines()
         .filter_map(|line| line.trim().strip_prefix('"'))
@@ -695,7 +701,7 @@ fn generate_handler_registers_exactly_the_policy_commands() {
 #[test]
 fn every_handler_authorizes_its_own_command_before_touching_the_service() {
     let handlers = all_handlers();
-    assert_eq!(handlers.len(), 117);
+    assert_eq!(handlers.len(), 123);
     for handler in handlers {
         // Given the command the function name denotes.
         let command = Command::ALL
@@ -833,7 +839,7 @@ fn handler_parameters_match_the_keys_the_frontend_passes() {
     }
     assert_eq!(
         expected.len(),
-        117,
+        123,
         "all commands are called by the frontend"
     );
 

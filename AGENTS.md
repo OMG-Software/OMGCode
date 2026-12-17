@@ -138,6 +138,15 @@ storage, and the workspace itself are refused. On Windows an edit or delete in
 a folder whose permissions name an untrusted principal is refused. No real
 model addressed a granted folder, and no native dialog was observed
 ([ADR-0118](docs/adr/0118-grant-a-workspace-access-to-folders-outside-it.md)).
+Saved memories, global or per workspace, are kept in a core-owned store and
+edited on the `settings` window's **Memories** page, which can also stop
+sending them. Before each turn of any connection, a local word match chooses
+up to 12 enabled memories (8 KiB), sent as one untrusted user-level message
+and recorded in the manifest by digest only; a change mid-turn ends the turn
+before its next request. A tool-enabled turn offers `memory_propose`, and
+every call needs the operator's approval of its exact text and scope before
+core saves it. Nothing ran in the desktop application or on Windows
+([ADR-0169](docs/adr/0169-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md)).
 No other model network tool and no MCP tool exists. The `settings` window's
 **Source control** page and the CLI `review-host` commands record accounts, a
 token in protected OS storage or a Git Credential Manager login each, and a
@@ -460,7 +469,8 @@ contracts for external tools, journals, archives, and resume behaviour.
 Sessions use schema version 3. Context compaction is readable and bounded,
 retains the original journal, and treats summaries as untrusted evidence.
 Follow the [memory contract](docs/memories.md) for user-selected global/project
-scope, retrieval, and lifecycle. Recalled text cannot grant authority.
+scope, retrieval, and lifecycle; it lists what is implemented. Recalled text
+cannot grant authority.
 
 ## Required reading
 

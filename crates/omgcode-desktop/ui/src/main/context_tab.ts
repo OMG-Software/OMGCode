@@ -21,6 +21,7 @@ const PART_LABELS: Readonly<Record<ContextPartId, string>> = {
   tools: "Tool definitions",
   summary: "Compaction summary",
   history: "Conversation history",
+  memories: "Memories sent every turn",
   skills: "Selected skills",
   framing: "Message framing",
 };
@@ -30,6 +31,8 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   none_saved: "None saved",
   no_compaction: "No compaction yet",
   selected_per_turn: "Added only when selected for a turn",
+  chosen_per_message: "None marked Always send; others depend on your message",
+  memories_off: "Memories are not sent",
   preference_disabled: "Model tools are off for this workspace",
   workspace_unregistered: "Workspace is not registered",
   settings_absent: "No settings saved yet",

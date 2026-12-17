@@ -591,7 +591,8 @@ Its fixed rules:
 
 ### Tools
 
-A review session offers 10 tools, within the limit of 12 tool definitions:
+A review session offers 10 tools, within the limit of 13 tool definitions,
+and never `memory_propose` (ADR-0169):
 
 | Tool | Reaches | Approval |
 | --- | --- | --- |

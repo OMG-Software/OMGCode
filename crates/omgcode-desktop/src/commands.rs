@@ -41,6 +41,7 @@ pub mod approvals;
 pub mod chat;
 pub mod files;
 pub mod git;
+pub mod memories;
 pub mod reviews;
 pub mod sessions;
 pub mod settings;

@@ -20,7 +20,7 @@ use crate::web_fetch::FetchUrl;
 
 use super::super::{
     ReadRequest, ToolArguments, ToolCall, ToolName, artifact, command_run_request, git_write_tool,
-    normalized_path,
+    memory_tool, normalized_path,
 };
 use super::{
     EDIT_LABELS, FILE_WRITE_TOOLS, ReviewCandidate, ReviewError, ReviewField, ReviewedRequest,
@@ -108,6 +108,7 @@ pub fn review_recorded_approval(
         ApprovalOperation::Network => &[ToolName::WebFetch],
         ApprovalOperation::GitWrite => &[ToolName::GitWrite],
         ApprovalOperation::GitPush => return Ok(RecordedReview::NotFound),
+        ApprovalOperation::Memory => &[ToolName::MemoryPropose],
     };
     let calls =
         ActionJournal::approval_calls(data_directory, approval.id).map_err(
@@ -258,6 +259,21 @@ fn recorded_fields(approval: &ApprovalStatus, call: &ToolCall) -> Option<Vec<Rev
         ],
         ToolArguments::DeleteFile { path } => {
             vec![single("File", display_safe_line(&normalized_path(path)))]
+        }
+        // The scope and the text the store would save, from the arguments
+        // alone; the pending review's workspace folder came from the settings
+        // and is not shown (ADR-0169).
+        ToolArguments::MemoryPropose { text, scope } => {
+            let text = memory_tool::checked(text).ok()?;
+            let reach = match scope {
+                memory_tool::ProposedScope::Global => "Global",
+                memory_tool::ProposedScope::Workspace => "This workspace only",
+            };
+            vec![
+                single("Scope", reach.to_owned()),
+                multiline("Memory text", &text),
+                single("Source", "Proposed by the model".to_owned()),
+            ]
         }
         ToolArguments::ReviewFetch { .. } | ToolArguments::ReviewDraft { .. } => return None,
     };
@@ -474,6 +490,45 @@ mod tests {
             review_recorded_approval(directory.path(), &approval, &candidates).expect("review"),
             RecordedReview::NotFound
         );
+    }
+
+    #[test]
+    fn a_memory_proposal_shows_its_scope_and_saved_text_without_the_workspace_folder() {
+        let directory = tempfile::tempdir().expect("directory");
+        let mut approval = approval();
+        approval.operation = ApprovalOperation::Memory;
+        deny(directory.path(), &approval, approval.session_id, "call_1");
+        let arguments = r#"{"text":"  Prefer metric units.  ","scope":"workspace"}"#;
+        let review = review_recorded_approval(
+            directory.path(),
+            &approval,
+            &[RecordedCandidate {
+                call_id: "call_1",
+                tool: "memory_propose",
+                arguments,
+            }],
+        )
+        .expect("review");
+        assert_eq!(labels(&review), ["Scope", "Memory text", "Source"]);
+        let RecordedReview::Recorded(reviewed) = review else {
+            unreachable!("checked above");
+        };
+        assert_eq!(reviewed.tool, "memory_propose");
+        assert_eq!(reviewed.fields[0].value, "This workspace only");
+        assert_eq!(reviewed.fields[1].value, "Prefer metric units.");
+
+        // A text the store refuses was never asked about.
+        let refused = review_recorded_approval(
+            directory.path(),
+            &approval,
+            &[RecordedCandidate {
+                call_id: "call_1",
+                tool: "memory_propose",
+                arguments: r#"{"text":"   ","scope":"global"}"#,
+            }],
+        )
+        .expect("review");
+        assert_eq!(refused, RecordedReview::NotFound);
     }
 
     #[test]

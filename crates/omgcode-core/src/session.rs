@@ -74,7 +74,7 @@ const MAX_TOOL_NAME_BYTES: usize = 64;
 const MAX_TOOL_ARGUMENTS_BYTES: usize = crate::turn::MAX_WRITE_TOOL_ARGUMENT_BYTES;
 const MAX_TOOL_ERROR_CODE_BYTES: usize = 128;
 const MAX_TOOL_OUTPUT_DIGEST_BYTES: usize = 64;
-const MAX_TOOL_NAMES: usize = 12;
+const MAX_TOOL_NAMES: usize = 13;
 const MAX_TOOL_SCHEMA_VERSION_BYTES: usize = 32;
 // A terminal envelope, the most-escaped failure code, and usage counts fit in 1 KiB.
 const TERMINAL_RESERVE_BYTES: usize = 1024;
@@ -1517,6 +1517,47 @@ pub struct RequestManifest {
     /// their bytes. An older build refuses a journal that contains it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// The saved memories this request carried (ADR-0169): identifier,
+    /// revision, scope, and digest of each, never the text. The field is
+    /// omitted when none was sent, so journals without one keep their bytes.
+    /// An older build refuses a journal that contains it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memories: Vec<ManifestMemory>,
+}
+
+/// One saved memory a request carried: identity and digest only. The text is
+/// never recorded, so deleting the memory removes the only stored copy the
+/// application keeps.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestMemory {
+    /// The memory's identifier.
+    pub id: Uuid,
+    /// The revision that was sent.
+    pub revision: u64,
+    /// `global` or `workspace`.
+    pub scope: String,
+    /// The lowercase SHA-256 of the text that was sent.
+    pub sha256: String,
+}
+
+impl ManifestMemory {
+    /// The manifest entries for the memories a request carries.
+    #[must_use]
+    pub fn from_prompt(prompt: Option<&crate::memory::MemoriesPrompt>) -> Vec<Self> {
+        prompt.map_or_else(Vec::new, |prompt| {
+            prompt
+                .memories
+                .iter()
+                .map(|memory| Self {
+                    id: memory.id,
+                    revision: memory.revision,
+                    scope: memory.scope.label().to_owned(),
+                    sha256: sha256_hex(memory.text.as_bytes()),
+                })
+                .collect()
+        })
+    }
 }
 
 /// The project instructions a request carried: identity and digest only. The
@@ -1658,6 +1699,40 @@ fn validate_manifest(manifest: &RequestManifest, schema_version: u32) -> Result<
         // The digest, a 20-digit size, and the flag with their field names.
         total = total
             .checked_add(64 + 20 + 5 + 64)
+            .ok_or(SessionError::InvalidValue(
+                "request manifest exceeds event size limit",
+            ))?;
+    }
+    // Memories arrived with version 3 journals, as skills did (ADR-0169).
+    if !manifest.memories.is_empty() && schema_version < SCHEMA_VERSION {
+        return Err(SessionError::InvalidValue(
+            "request manifest memories need a version 3 session",
+        ));
+    }
+    if manifest.memories.len() > crate::memory::MAX_SELECTED_MEMORIES {
+        return Err(SessionError::InvalidValue(
+            "request manifest lists more than 12 memories",
+        ));
+    }
+    let mut memory_ids = HashSet::new();
+    for memory in &manifest.memories {
+        if memory.sha256.len() != 64
+            || !memory
+                .sha256
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            || !matches!(memory.scope.as_str(), "global" | "workspace")
+            || memory.revision == 0
+            || !memory_ids.insert(memory.id)
+        {
+            return Err(SessionError::InvalidValue(
+                "request manifest memory is invalid or repeated",
+            ));
+        }
+        // The identifier, a 20-digit revision, the scope, the digest, and
+        // their field names.
+        total = total
+            .checked_add(36 + 20 + 9 + 64 + 64)
             .ok_or(SessionError::InvalidValue(
                 "request manifest exceeds event size limit",
             ))?;

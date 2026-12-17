@@ -5,6 +5,10 @@ import type {
   ChatGptSignOutResult,
   FolderFlags,
   GitHubSignInCode,
+  MemoriesView,
+  MemoryDraft,
+  MemoryPreview,
+  MemorySwitch,
   NewConnectionKind,
   PermissionFlags,
   ReviewHostKind,
@@ -27,6 +31,43 @@ export const settingsApi = {
   /** Turns Check for updates on or off. It grants nothing, so no dialog asks. */
   setUpdateCheck: (enabled: boolean) =>
     invokeCommand<UpdateView>("settings_set_update_check", { enabled }),
+  /** The Memories page: every saved memory and the two switches (ADR-0169). */
+  memories: () => invokeCommand<MemoriesView>("settings_memories", {}),
+  /** Saves a memory the operator typed. Memories are not permissions, so no dialog asks. */
+  addMemory: (draft: MemoryDraft) =>
+    invokeCommand<MemoriesView>("settings_memory_add", {
+      scope: draft.scope,
+      workspace_id: draft.workspace_id,
+      text: draft.text,
+      enabled: draft.enabled,
+      always: draft.always,
+    }),
+  /** Changes one memory; Rust refuses it as `memory_conflict` when it changed since `revision`. */
+  updateMemory: (id: string, revision: number, draft: MemoryDraft) =>
+    invokeCommand<MemoriesView>("settings_memory_update", {
+      id,
+      revision,
+      scope: draft.scope,
+      workspace_id: draft.workspace_id,
+      text: draft.text,
+      enabled: draft.enabled,
+      always: draft.always,
+    }),
+  /** The editor's draft as the list would show it, escaped by core; reads and writes nothing. */
+  previewMemory: (text: string) =>
+    invokeCommand<MemoryPreview>("settings_memory_preview", { text }),
+  /** Deletes one memory against the revision the page showed. */
+  deleteMemory: (id: string, revision: number) =>
+    invokeCommand<MemoriesView>("settings_memory_delete", { id, revision }),
+  /**
+   * Sets one switch: whether chat uses memories or whether models may propose them. Only that
+   * switch is sent, so a stale view never writes back the other.
+   */
+  setMemorySwitch: (name: MemorySwitch, on: boolean) =>
+    invokeCommand<MemoriesView>("settings_set_memory_switches", {
+      use_memories: name === "use_memories" ? on : null,
+      proposals: name === "proposals" ? on : null,
+    }),
   /** Check now: Rust asks GitHub at once and shows a dismissed notice again. */
   checkForUpdates: () => invokeCommand<UpdateView>("settings_check_for_updates", {}),
   chooseRoot: (revision: number) =>

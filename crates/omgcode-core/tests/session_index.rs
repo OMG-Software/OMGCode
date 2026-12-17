@@ -39,6 +39,7 @@ fn sha256_hex(text: &str) -> String {
 
 fn manifest() -> RequestManifest {
     RequestManifest {
+        memories: Vec::new(),
         project_instructions: None,
         base_prompt: "BASE-PROMPT-TEXT".into(),
         prompt_version: "7".into(),

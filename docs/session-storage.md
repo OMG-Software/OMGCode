@@ -137,7 +137,17 @@ replay unchanged. Since the Git read tool (ADR-0133) the schema is `0.11.0` and
 a manifest may list twelve tool names; an older build refuses a manifest that
 lists more than ten. Since the Git write tool (ADR-0134) the schema is
 `0.12.0`: the manifest then names `workspace_git_write` too, twelve tools being
-the most any request lists, and journals of earlier versions replay unchanged.
+the most any request lists until 0.13.0, and journals of earlier versions
+replay unchanged. Since the memory proposal tool (ADR-0169) the schema is
+`0.13.0` and a manifest may list thirteen tool names, the last
+`memory_propose`; an older build refuses a manifest that lists thirteen.
+A version-3 manifest may also carry `memories`: up to twelve entries, each a
+saved memory's `id`, `revision`, `scope` (`global` or `workspace`), and the
+SHA-256 of the text the request carried. The memory text is never journaled
+as a message of its own, though a model reply that repeats it is recorded
+like any other reply,
+an older build refuses a manifest with the field, and a version-2 journal
+never carries it ([memories](memories.md)).
 A Git write's tool result carries the new commit, index tree, or reference id;
 the model action journal does not.
 

@@ -23,8 +23,8 @@ use omgcode_core::turn::{
     ApprovalReview, ModelError, ReviewCandidate, ToolArguments, ToolCall, ToolCallError,
     ToolDefinition, ToolModel, ToolModelReply, ToolModelRequest, TurnError, TurnLimits,
     TurnRuntime, create_directory_tool_definition, create_tool_definition, delete_tool_definition,
-    edit_tool_definition, multi_edit_tool_definition, rename_tool_definition, review_approval,
-    tool_definitions,
+    edit_tool_definition, memory_propose_tool_definition, multi_edit_tool_definition,
+    rename_tool_definition, review_approval, tool_definitions,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -339,6 +339,7 @@ fn make_private_root(data: &Path) {
 
 fn manifest() -> RequestManifest {
     RequestManifest {
+        memories: Vec::new(),
         project_instructions: None,
         base_prompt: BASE_PROMPT.to_owned(),
         prompt_version: BASE_PROMPT_VERSION.to_owned(),
@@ -524,6 +525,7 @@ fn with_no_granted_folder_every_definition_is_byte_for_byte_unchanged() {
             &rename_tool_definition(),
             &delete_tool_definition(),
             &create_directory_tool_definition(),
+            &memory_propose_tool_definition(),
         ])
         .map(wire)
         .collect();
@@ -610,6 +612,7 @@ fn sixteen_folders_of_the_longest_names_add_a_bounded_amount_to_the_definitions(
             &rename_tool_definition(),
             &delete_tool_definition(),
             &create_directory_tool_definition(),
+            &memory_propose_tool_definition(),
         ])
         .map(|definition| wire(definition).len())
         .sum();

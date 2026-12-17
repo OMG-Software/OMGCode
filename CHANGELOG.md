@@ -6,6 +6,57 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- Version 0.108.0: saved memories that work with every model connection,
+  a **Memories** page in the `settings` window, and a tool for models to
+  propose memories that the operator approves
+  ([ADR-0169](docs/adr/0169-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md),
+  [memories](docs/memories.md)).
+  - **Store.** Core keeps `memories-v1/memories.json` in the private data
+    root, written under a lock through a synced stage file. A memory is
+    global or belongs to one workspace (a worktree shares its parent's), and
+    has a revision, text of at most 2,048 bytes, **Enabled**, **Always
+    send**, and its source. Changes check the revision (`memory_conflict`),
+    a damaged file (an empty one included) is reported and never
+    rewritten, reads take the same lock as writes (on Windows the private
+    store now reports another handle's sharing violation as the Win32
+    `ERROR_SHARING_VIOLATION`, so a held lock file is waited for), the
+    store holds at most
+    500, and a text with a known credential marker is refused. A failure
+    while a change is published is `memory_store_unconfirmed`, never
+    reported as nothing saved; the page reads again and does not repeat an
+    add. Memories are ordered by change time as instants.
+  - **Memories page.** In the **Chat** group: **Send saved memories with
+    chat requests** and **Let models propose memories** switches, both on by
+    default; **Add memory**; search and a scope filter; and **Edit**,
+    **Disable** or **Enable**, and **Delete** per memory. Choosing **Global**
+    shows that every workspace can receive the text. Rows show core's
+    escaped text, the editor locks while a change is saved, and an editor
+    whose memory changed keeps the draft until the operator chooses to save
+    it over the change. Beside **Save** the editor shows core's escape of
+    the draft and waits for it. Six settings-window commands carry it.
+  - **Retrieval.** Before each chat turn, a local word match chooses up to
+    12 enabled global and workspace memories, 8 KiB of text at most, with
+    **Always send** ones first; a review session gets global ones only. They are sent as one untrusted user-level
+    message after `AGENTS.md`, labelled as context, not instructions, and
+    counted in the turn's context. The manifest records each one's id,
+    revision, scope, and SHA-256, never the text, in version-3 journals
+    only. The **Context** tab counts the **Always send** memories as their
+    own part of the next turn's estimate. The runtime checks them before every request and ends the turn
+    with `memories_withdrawn` when one changed, was disabled or deleted, its
+    workspace was unregistered, or sending was switched off.
+  - **Proposals.** Tool-enabled turns outside a review offer
+    `memory_propose`. Every call needs a single-use approval of the exact
+    text and scope, whatever the workspace's preferences, and the approvals
+    window shows both and a **Memory** tile. Only an approved call saves the
+    memory, and only while proposals are still on when it is saved; a save
+    whose outcome is uncertain ends the turn. The tool schema is now 0.13.0
+    and a request may list 13 tools.
+  - Tested with Rust unit and integration tests and the UI's mock tests;
+    the desktop crate and Windows only in CI. Nothing ran in the desktop
+    application or with a real model. An older build refuses the action,
+    approval, and session journals once they hold memory records, so rolling
+    back is not supported.
+
 - Version 0.107.0: a registered skill can be updated or reinstalled from a
   new copy of its folder, keeping its settings, and a `SKILL.md` may be up
   to 128 KiB

@@ -73,7 +73,8 @@ pub(super) const fn need_of(name: ToolName) -> Option<Need> {
         | ToolName::GitRead
         | ToolName::GitWrite
         | ToolName::ReviewFetchFile
-        | ToolName::ReviewDraftComment => None,
+        | ToolName::ReviewDraftComment
+        | ToolName::MemoryPropose => None,
     }
 }
 

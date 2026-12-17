@@ -25,11 +25,12 @@ pub const MODEL_TOOLS_SUPPORTED: bool = cfg!(any(target_os = "linux", target_os 
 /// Conservative byte allowance for the advertised tool definitions.
 ///
 /// The largest set (read, list, edit, multi-edit, create, create directory,
-/// rename, delete, command, web fetch, Git read, and Git write), with the
-/// command tool listing 32 profiles of 64-character names (ADR-0100),
-/// serializes to 12,749 bytes in the adapter's wire shape (ADR-0114 added the
-/// read tool's `offset`; ADR-0133 added the 826-byte Git read tool; ADR-0134
-/// added the 1,054-byte Git write tool); a unit test keeps this allowance
+/// rename, delete, command, web fetch, Git read, Git write, and memory
+/// proposal), with the command tool listing 32 profiles of 64-character
+/// names (ADR-0100), serializes to 13,623 bytes in the adapter's wire shape
+/// (ADR-0114 added the read tool's `offset`; ADR-0133 added the 826-byte Git
+/// read tool; ADR-0134 added the 1,054-byte Git write tool; ADR-0169 added
+/// the 874-byte memory proposal tool); a unit test keeps this allowance
 /// above it. The names of a workspace's granted
 /// folders (ADR-0118) are counted on top of it, exactly, by
 /// [`ToolMode::schema_bytes`]; a workspace with none pays nothing.
@@ -296,10 +297,11 @@ mod tests {
         definitions.push(web_fetch_tool_definition());
         definitions.push(git_read_tool_definition());
         definitions.push(git_write_tool_definition());
+        definitions.push(omgcode_core::turn::memory_propose_tool_definition());
         assert_eq!(
             definitions.len(),
-            12,
-            "the twelve tools offered today, which is the cap"
+            13,
+            "the thirteen tools offered today, which is the cap"
         );
         let wire: Vec<Value> = definitions
             .iter()

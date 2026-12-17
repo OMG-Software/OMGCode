@@ -21,6 +21,7 @@ fn create(root: &Path, workspace: &Path) -> SessionJournal {
 
 fn manifest() -> RequestManifest {
     RequestManifest {
+        memories: Vec::new(),
         project_instructions: None,
         base_prompt: "base instructions".into(),
         prompt_version: "1".into(),

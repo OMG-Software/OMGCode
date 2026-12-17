@@ -316,6 +316,7 @@ impl ToolModel for ScriptedModel {
 
 fn manifest() -> RequestManifest {
     RequestManifest {
+        memories: Vec::new(),
         project_instructions: None,
         base_prompt: BASE_PROMPT.to_owned(),
         prompt_version: BASE_PROMPT_VERSION.to_owned(),
@@ -919,7 +920,8 @@ fn allowed_read_and_list_produce_durable_source_labelled_results() {
             "workspace_create_file".to_owned(),
             "workspace_rename_file".to_owned(),
             "workspace_delete_file".to_owned(),
-            "workspace_create_directory".to_owned()
+            "workspace_create_directory".to_owned(),
+            "memory_propose".to_owned()
         ])
     );
 
@@ -987,7 +989,8 @@ fn allowed_read_and_list_produce_durable_source_labelled_results() {
             "workspace_create_file",
             "workspace_rename_file",
             "workspace_delete_file",
-            "workspace_create_directory"
+            "workspace_create_directory",
+            "memory_propose",
         ]
     );
 
@@ -1059,7 +1062,8 @@ fn allowed_read_and_list_produce_durable_source_labelled_results() {
             "workspace_create_file",
             "workspace_rename_file",
             "workspace_delete_file",
-            "workspace_create_directory"
+            "workspace_create_directory",
+            "memory_propose"
         ])
     );
 }
@@ -2517,7 +2521,8 @@ fn runtime_owns_custom_instruction_and_tool_manifest_fields() {
             "workspace_create_file".to_owned(),
             "workspace_rename_file".to_owned(),
             "workspace_delete_file".to_owned(),
-            "workspace_create_directory".to_owned()
+            "workspace_create_directory".to_owned(),
+            "memory_propose".to_owned()
         ])
     );
     fixture.close_journal();
@@ -3455,6 +3460,7 @@ fn an_older_schema_session_replays_and_accepts_a_new_turn(version: &str, tools: 
             .record_manifest(
                 request_id,
                 RequestManifest {
+                    memories: Vec::new(),
                     project_instructions: None,
                     tool_schema_version: Some(version.into()),
                     tools: Some(tools.iter().map(|name| (*name).to_owned()).collect()),
@@ -3485,7 +3491,7 @@ fn an_older_schema_session_replays_and_accepts_a_new_turn(version: &str, tools: 
         .map(|event| event["payload"]["manifest"]["tool_schema_version"].clone())
         .collect();
     assert_eq!(versions, [json!(version), json!(TOOL_SCHEMA_VERSION)]);
-    assert_eq!(TOOL_SCHEMA_VERSION, "0.12.0");
+    assert_eq!(TOOL_SCHEMA_VERSION, "0.13.0");
 }
 
 /// A session whose earlier turn advertised tool schema 0.2.0 still replays and
@@ -3796,6 +3802,7 @@ fn an_approved_multi_edit_applies_once_through_one_checkpoint() {
             "workspace_rename_file",
             "workspace_delete_file",
             "workspace_create_directory",
+            "memory_propose",
         ]
     );
     assert_eq!(
@@ -4904,6 +4911,7 @@ fn all_nine_tools_are_advertised_in_order_with_execute_enabled() {
         "workspace_delete_file",
         "workspace_create_directory",
         "workspace_run_command",
+        "memory_propose",
     ];
     assert_eq!(model.requests[0].tools, expected);
     assert_eq!(

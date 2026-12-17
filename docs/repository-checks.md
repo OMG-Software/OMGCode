@@ -360,7 +360,7 @@ repository root, with the frontend built:
 ```bash
 podman run --rm -v "$PWD:/src" -w /src -e PACKAGE_RELEASE=1 \
   registry.fedoraproject.org/fedora:45 \
-  bash packaging/linux/build.sh fedora45 dist/omgcode-0.107.0-fedora45-x86_64.rpm
+  bash packaging/linux/build.sh fedora45 dist/omgcode-0.108.0-fedora45-x86_64.rpm
 ```
 
 On an SELinux host add `--security-opt label=disable` or a `:z` volume

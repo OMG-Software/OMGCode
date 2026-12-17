@@ -6,7 +6,10 @@ use std::fs;
 use std::path::Path;
 
 use omgcode_app::create_session;
-use omgcode_app::desktop::{ContextBreakdown, ContextPartDto, ContextPartId, DesktopService};
+use omgcode_app::desktop::{
+    ContextBreakdown, ContextPartDto, ContextPartId, DesktopService, MemoryAddRequest,
+    MemoryScopeKind, MemorySwitchesRequest,
+};
 use omgcode_core::control::{ControlStore, FolderAccess};
 use omgcode_core::provider::{ReasoningEffort, effort_field_bytes};
 use omgcode_core::session::{CompactionRecord, MessageRole, SessionJournal};
@@ -101,6 +104,7 @@ fn the_parts_add_up_to_the_estimate_and_carry_no_text() {
             ContextPartId::Tools,
             ContextPartId::Summary,
             ContextPartId::History,
+            ContextPartId::Memories,
             ContextPartId::Skills,
             ContextPartId::Framing,
         ]
@@ -118,6 +122,7 @@ fn the_parts_add_up_to_the_estimate_and_carry_no_text() {
         (ContextPartId::WorkspaceInstructions, "none_saved"),
         (ContextPartId::Tools, "preference_disabled"),
         (ContextPartId::Summary, "no_compaction"),
+        (ContextPartId::Memories, "chosen_per_message"),
         (ContextPartId::Skills, "selected_per_turn"),
     ] {
         let part = part(&result, id);
@@ -134,6 +139,71 @@ fn the_parts_add_up_to_the_estimate_and_carry_no_text() {
     let text = text_of(&result);
     assert!(!text.contains(QUESTION) && !text.contains("first answer"));
     assert_eq!(fs::read(&path).expect("journal bytes"), before);
+}
+
+/// A memory marked **Always send** is sent with every turn, so it is its own
+/// part of the total; a word-matched one depends on the next message and is
+/// not counted, and switching memories off removes the part.
+#[test]
+fn always_sent_memories_are_their_own_part_of_the_estimate() {
+    const ALWAYS: &str = "Answer in British English.";
+    let fixture = Fixture::new();
+    let workspace = fixture.workspace("plain", text_only());
+    let (id, journal) = session(&fixture.data, &workspace.path, false);
+    drop(journal);
+    let service = fixture.service(NO_ENDPOINT);
+    let before = breakdown(&service, id);
+    let memory = |text: &str, always| MemoryAddRequest {
+        scope: MemoryScopeKind::Global,
+        workspace_id: None,
+        text: text.to_owned(),
+        enabled: true,
+        always,
+    };
+
+    service
+        .settings_memory_add(memory("The parser lives in src/parse.rs.", false))
+        .expect("matched memory");
+    let matched_only = breakdown(&service, id);
+    assert_eq!(
+        part(&matched_only, ContextPartId::Memories).reason,
+        Some("chosen_per_message")
+    );
+    assert_eq!(
+        matched_only.estimated_input_tokens,
+        before.estimated_input_tokens
+    );
+
+    service
+        .settings_memory_add(memory(ALWAYS, true))
+        .expect("always memory");
+    let with = breakdown(&service, id);
+    let memories = part(&with, ContextPartId::Memories);
+    assert!(memories.included);
+    assert_eq!(memories.reason, None);
+    // The labelled message holds the text, so it is longer than the text
+    // and its message overhead together.
+    let floor = u64::try_from(ALWAYS.len()).expect("length") + MESSAGE_OVERHEAD;
+    assert!(memories.tokens > floor, "{}", memories.tokens);
+    assert_eq!(
+        with.estimated_input_tokens,
+        before.estimated_input_tokens + memories.tokens
+    );
+    assert_eq!(sum(&with), with.estimated_input_tokens);
+    assert!(!text_of(&with).contains(ALWAYS));
+
+    service
+        .settings_set_memory_switches(MemorySwitchesRequest {
+            use_memories: Some(false),
+            proposals: None,
+        })
+        .expect("switch off");
+    let off = breakdown(&service, id);
+    let memories = part(&off, ContextPartId::Memories);
+    assert!(!memories.included);
+    assert_eq!(memories.tokens, 0);
+    assert_eq!(memories.reason, Some("memories_off"));
+    assert_eq!(off.estimated_input_tokens, before.estimated_input_tokens);
 }
 
 #[test]
@@ -381,7 +451,8 @@ fn the_totals_are_those_of_the_composer_meter() {
     assert_eq!(json["context_tokens"], 4096);
     assert_eq!(json["compact_threshold"], 300_000);
     assert_eq!(json["context_needed_for_threshold"], 301_536);
-    assert_eq!(json["parts"][6]["id"], "skills");
+    assert_eq!(json["parts"][6]["id"], "memories");
+    assert_eq!(json["parts"][7]["id"], "skills");
 }
 
 /// A context size that leaves room for the threshold is not limiting.
