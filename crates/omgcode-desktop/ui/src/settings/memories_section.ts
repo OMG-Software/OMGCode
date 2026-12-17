@@ -200,7 +200,10 @@ export function createMemoriesPage(): MemoriesPage {
     } catch (reason) {
       const failure = toIpcError(reason);
       failed = failure.code;
-      error = `${failure.message} (${failure.code})`;
+      const shown = `${failure.message} (${failure.code})`;
+      // A queued refresh's failure joins the error it was asked to keep, so an add that may have
+      // been saved stays reported.
+      error = keepError && error !== null ? `${error} ${shown}` : shown;
       // A change made against an older view, or one that may have been saved although its
       // publication failed: show what the store holds now.
       if (

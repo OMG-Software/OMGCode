@@ -482,6 +482,36 @@ describe("the Memories page (ADR-0169)", () => {
     expect(ipc.callsTo("settings_memory_add")).toHaveLength(1);
   });
 
+  it("keeps an unconfirmed add's error when the queued refresh fails too", async () => {
+    let reads = 0;
+    const { ipc, root } = await mount(page(), {
+      settings_memories: () => {
+        reads += 1;
+        // The first read mounts the page and the second follows the add; the queued one fails.
+        return reads <= 2 ? page() : rejection("busy", "The settings store is busy.");
+      },
+      settings_memory_add: () => {
+        memoriesPage?.refresh();
+        return rejection("memory_store_unconfirmed", "The change may have been saved.");
+      },
+    });
+    buttonByText(root, ADD_LABEL).click();
+    const text = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Memory text"]');
+    if (text === null) {
+      throw new Error("no editor");
+    }
+    text.value = "Prefer metric units.";
+    text.dispatchEvent(new Event("input"));
+    await settle();
+    buttonByText(root, "Save").click();
+    await settle();
+    await settle();
+    expect(reads).toBe(3);
+    expect(root.textContent).toContain("The change may have been saved.");
+    expect(root.textContent).toContain("The settings store is busy.");
+    expect(ipc.callsTo("settings_memory_add")).toHaveLength(1);
+  });
+
   it("never takes an unreadable list for a deleted memory", async () => {
     const shown = memory();
     let readable = true;
