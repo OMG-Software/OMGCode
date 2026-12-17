@@ -88,6 +88,11 @@ export interface Actions {
   /** Removes a skill and its stored copy after a system confirmation. */
   removeSkill(name: string): Change;
   /**
+   * Opens Rust's system folder dialog and replaces the skill with a new copy of its folder, keeping
+   * its purpose and settings (ADR-0168). Rust confirms first when the skill is enabled anywhere.
+   */
+  updateSkill(name: string): Change;
+  /**
    * Records a source control account with a pasted token (ADR-0143, ADR-0149). `baseUrl` is for a
    * self-hosted kind and `organization` for `azure_devops`; a field the kind does not take is
    * `null`. `username` is what Git sends with the token, or `null` for the kind's usual one. Rust

@@ -741,6 +741,33 @@ pub async fn settings_remove_skill(
     .await
 }
 
+/// `settings` only. Replaces a registered skill with a new copy of its folder,
+/// which the operator picks in Rust's native folder dialog, as
+/// `omgcode skills update` does (ADR-0168). The skill keeps its purpose and
+/// settings; when any scope enables it, a native confirmation that names the
+/// skill and the folder comes first. No path comes from the webview.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`skill_not_found`,
+/// `skill_name_mismatch`, `cancelled`, `stale_revision`, core's package
+/// codes, and `package_orphaned`).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_update_skill(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+    name: String,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsUpdateSkill, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    let request = SkillRemoveRequest { revision, name };
+    blocking(&state, move |service| {
+        service.settings_update_skill(request, &prompt)
+    })
+    .await
+}
+
 /// `settings` only. Opens a native folder dialog for each read-only root and
 /// each `PATH` entry (`root_count` and `path_entry_count` say how many; no
 /// path is carried), then, after a native confirmation that lists them and

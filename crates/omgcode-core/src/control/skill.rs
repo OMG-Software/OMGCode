@@ -48,7 +48,7 @@ pub const MAX_SKILL_ALLOWED_TOOLS: usize = 32;
 /// Most total bytes of the advisory allowed-tool entries.
 pub const MAX_SKILL_ALLOWED_TOOLS_BYTES: usize = crate::skills::MAX_ALLOWED_TOOLS_BYTES;
 /// Most bytes of the recorded `SKILL.md`.
-pub const MAX_SKILL_MD_BYTES: u64 = 64 * 1024;
+pub const MAX_SKILL_MD_BYTES: u64 = 128 * 1024;
 /// Most files in a package.
 pub const MAX_SKILL_FILES: u32 = 128;
 /// Most bytes in a package.
@@ -82,6 +82,8 @@ pub enum SkillRefusal {
     ReviewSkillNotSelectable,
     /// A general skill was named where a review skill is required.
     NotReviewSkill,
+    /// An update's folder or package names a different skill (ADR-0168).
+    NameMismatch,
 }
 
 impl SkillRefusal {
@@ -99,6 +101,7 @@ impl SkillRefusal {
             Self::ReviewSkillApplicationOnly => "review_skill_application_only",
             Self::ReviewSkillNotSelectable => "review_skill_not_selectable",
             Self::NotReviewSkill => "skill_not_review",
+            Self::NameMismatch => "skill_name_mismatch",
         }
     }
 
@@ -118,6 +121,9 @@ impl SkillRefusal {
                 "a review skill cannot be selected for a turn; only a review session loads it"
             }
             Self::NotReviewSkill => "the skill is not a review skill",
+            Self::NameMismatch => {
+                "an update's folder and SKILL.md must have the name of the skill it updates"
+            }
         }
     }
 }
@@ -506,6 +512,41 @@ impl ControlStore {
         Ok(record)
     }
 
+    /// Replace the registered skill `name` with `registration`, a new import
+    /// of the same name. The record takes the old one's place in the listing,
+    /// keeps its purpose, and inherits its enablement settings, so the new
+    /// text is loadable wherever the old text was (ADR-0168). The identifier
+    /// changes, so a turn or review session that loaded the old record is
+    /// withdrawn. This advances the settings revision and grants nothing.
+    /// The caller then deletes the previous package directory.
+    ///
+    /// Returns the previous record and the new one.
+    ///
+    /// # Errors
+    ///
+    /// [`SkillRefusal::NotFound`] for an unregistered name,
+    /// [`SkillRefusal::NameMismatch`] when the registration names another
+    /// skill, and the record checks [`Self::add_skill`] applies.
+    pub fn replace_skill(
+        &mut self,
+        name: &SkillName,
+        registration: &SkillRegistration,
+        expected_revision: u64,
+    ) -> Result<(SkillRecord, SkillRecord), ControlError> {
+        self.check_revision(expected_revision)?;
+        let previous = self.skill(name).ok_or(SkillRefusal::NotFound)?.clone();
+        let record = SkillRecord::from(registration);
+        check_replace(&self.snapshot, previous.skill_id, &record)?;
+        self.append(
+            Action::SkillReplaced {
+                previous_skill_id: previous.skill_id,
+                record: record.clone(),
+            },
+            self.next_revision()?,
+        )?;
+        Ok((previous, record))
+    }
+
     /// Enable, disable, or (for a workspace) inherit a skill. This advances
     /// the settings revision.
     pub fn set_skill_enablement(
@@ -550,6 +591,30 @@ pub(super) fn apply(state: &mut ControlSnapshot, action: &Action) -> Result<(), 
             state
                 .skill_enablement
                 .retain(|setting| setting.skill_id != *skill_id);
+            // A recheck matches the identifier first, so no turn reads this
+            // counter again.
+            state.skill_enablement_changes.remove(skill_id);
+        }
+        Action::SkillReplaced {
+            previous_skill_id,
+            record,
+        } => {
+            check_replace(state, *previous_skill_id, record).map_err(replay_error)?;
+            let existing = state
+                .skills
+                .iter_mut()
+                .find(|existing| existing.skill_id == *previous_skill_id)
+                .ok_or(ControlError::Invalid("replacement of an unknown skill"))?;
+            *existing = record.clone();
+            for setting in &mut state.skill_enablement {
+                if setting.skill_id == *previous_skill_id {
+                    setting.skill_id = record.skill_id;
+                }
+            }
+            // A turn that loaded the previous identifier is withdrawn by the
+            // identifier change, so its counter is no longer read; the new
+            // identifier counts its own changes from zero.
+            state.skill_enablement_changes.remove(previous_skill_id);
         }
         Action::SkillEnablementSet {
             skill_id,
@@ -663,6 +728,36 @@ fn check_add(state: &ControlSnapshot, record: &SkillRecord) -> Result<(), SkillR
     Ok(())
 }
 
+/// Check a replacement: the previous skill exists, the new record is valid,
+/// has the same name and purpose, and a fresh identifier. Replay uses this
+/// too, so a hand-edited line cannot change a skill's purpose.
+fn check_replace(
+    state: &ControlSnapshot,
+    previous_skill_id: Uuid,
+    record: &SkillRecord,
+) -> Result<(), SkillRefusal> {
+    validate_record(record)?;
+    let previous = state
+        .skills
+        .iter()
+        .find(|existing| existing.skill_id == previous_skill_id)
+        .ok_or(SkillRefusal::NotFound)?;
+    if previous.name != record.name {
+        return Err(SkillRefusal::NameMismatch);
+    }
+    if previous.purpose != record.purpose {
+        return Err(bad("an update keeps the skill's purpose"));
+    }
+    if state
+        .skills
+        .iter()
+        .any(|existing| existing.skill_id == record.skill_id)
+    {
+        return Err(SkillRefusal::IdTaken);
+    }
+    Ok(())
+}
+
 fn bad(reason: &'static str) -> SkillRefusal {
     SkillRefusal::InvalidField(reason)
 }
@@ -754,7 +849,7 @@ fn validate_record(record: &SkillRecord) -> Result<(), SkillRefusal> {
         return Err(bad("digests must be 64 lowercase hexadecimal characters"));
     }
     if record.skill_md_bytes == 0 || record.skill_md_bytes > MAX_SKILL_MD_BYTES {
-        return Err(bad("SKILL.md must be 1 to 65536 bytes"));
+        return Err(bad("SKILL.md must be 1 to 131072 bytes"));
     }
     if record.file_count == 0 || record.file_count > MAX_SKILL_FILES {
         return Err(bad("a package has 1 to 128 files"));

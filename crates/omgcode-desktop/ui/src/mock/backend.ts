@@ -2130,6 +2130,14 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             });
           }
         });
+      // The mock stands in for the folder dialog and copies the "chosen" folder over the skill: the
+      // record keeps its name, purpose, and settings, so only the revision moves (ADR-0168).
+      case "settings_update_skill":
+        return changeSettings(args, () => {
+          if (!settings.skills.some((entry) => entry.name === str(args, "name"))) {
+            fail("skill_not_found", "no registered skill has this name or identifier");
+          }
+        });
       case "settings_remove_skill":
         return changeSettings(args, () => {
           const index = settings.skills.findIndex((entry) => entry.name === str(args, "name"));

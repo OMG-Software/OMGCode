@@ -26,16 +26,16 @@ pub(crate) const MAX_HISTORY_MESSAGES: usize = 384 + 2 * crate::turn::MAX_TOOL_C
 const MAX_ASSEMBLED_BYTES: usize = 4 * 1024 * 1024;
 const CUSTOM_INSTRUCTIONS_LABEL: &str = "Saved user preferences:\n";
 
-/// Most skill body bytes one request carries across all selected skills.
-pub const MAX_SKILL_BODIES_BYTES: usize = 64 * 1024;
+/// Most skill body bytes one request carries across all selected skills: two
+/// skills of the largest size (ADR-0168).
+pub const MAX_SKILL_BODIES_BYTES: usize = 2 * MAX_BODY_BYTES;
 
 /// The file a workspace's project instructions come from: `AGENTS.md` in the
 /// workspace root (ADR-0125).
 pub const PROJECT_INSTRUCTIONS_FILE: &str = "AGENTS.md";
 
 /// Most bytes of the project instructions one request carries. A longer file
-/// is cut at a character boundary and the message says so. It equals the
-/// largest skill body.
+/// is cut at a character boundary and the message says so.
 pub const MAX_PROJECT_INSTRUCTIONS_BYTES: usize = 32 * 1024;
 
 /// The text of a workspace's `AGENTS.md`, read by the core for one turn
@@ -257,10 +257,10 @@ pub enum PromptError {
     #[error("more than 4 skills selected")]
     TooManySkills,
     /// One selected skill body exceeds its byte limit.
-    #[error("a skill body exceeds 32 KiB")]
+    #[error("a skill body exceeds 128 KiB")]
     SkillTooLarge,
     /// The selected skill bodies together exceed their byte limit.
-    #[error("selected skill bodies exceed 64 KiB")]
+    #[error("selected skill bodies exceed 256 KiB")]
     SkillsTooLarge,
     /// The project instructions' text exceeds its byte limit.
     #[error("the project instructions exceed 32 KiB")]
@@ -305,7 +305,7 @@ pub fn check_tool_turn_history_capacity(
 ///
 /// Each skill becomes one user message placed after the base prompt and the
 /// saved-preferences message and before history. At most four skills, each
-/// body at most 32 KiB and all bodies at most 64 KiB; the labelled messages
+/// body at most 128 KiB and all bodies at most 256 KiB; the labelled messages
 /// also count toward the 4 MiB total. Skill text is untrusted and is never
 /// part of `history`.
 ///
@@ -728,7 +728,7 @@ mod tests {
     }
 
     #[test]
-    fn given_a_body_over_32_kib_when_assembling_then_the_body_limit_refuses() {
+    fn given_a_body_over_128_kib_when_assembling_then_the_body_limit_refuses() {
         let skills = [skill("big", &"x".repeat(MAX_BODY_BYTES + 1))];
 
         assert_eq!(
@@ -738,7 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn given_bodies_over_64_kib_together_when_assembling_then_the_total_limit_refuses() {
+    fn given_bodies_over_256_kib_together_when_assembling_then_the_total_limit_refuses() {
         let body = "x".repeat(MAX_BODY_BYTES);
         let skills = [
             skill("a", &body),
@@ -769,7 +769,7 @@ mod tests {
                 role: ConversationRole::User,
                 content: "x".repeat(MAX_HISTORY_MESSAGE_BYTES),
             };
-            // 255 * 16 KiB + 64 KiB + base exceeds 4 MiB; without skills it fits.
+            // 255 * 16 KiB + 256 KiB + base exceeds 4 MiB; without skills it fits.
             255
         ];
 
