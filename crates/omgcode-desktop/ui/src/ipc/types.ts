@@ -761,6 +761,7 @@ export type ContextPartId =
   | "tools"
   | "summary"
   | "history"
+  | "memories"
   | "skills"
   | "framing";
 

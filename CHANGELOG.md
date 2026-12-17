@@ -33,7 +33,8 @@ Changes are recorded here before a release version is assigned.
     message after `AGENTS.md`, labelled as context, not instructions, and
     counted in the turn's context. The manifest records each one's id,
     revision, scope, and SHA-256, never the text, in version-3 journals
-    only. The runtime checks them before every request and ends the turn
+    only. The **Context** tab counts the **Always send** memories as their
+    own part of the next turn's estimate. The runtime checks them before every request and ends the turn
     with `memories_withdrawn` when one changed, was disabled or deleted, its
     workspace was unregistered, or sending was switched off.
   - **Proposals.** Tool-enabled turns outside a review offer

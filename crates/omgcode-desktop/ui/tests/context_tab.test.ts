@@ -34,6 +34,7 @@ function breakdown(overrides: Partial<ContextBreakdown> = {}): ContextBreakdown 
     part("tools", 800),
     part("summary", 0, { included: false, reason: "no_compaction" }),
     part("history", 1000, { messages: 3 }),
+    part("memories", 0, { included: false, reason: "chosen_per_message" }),
     part("skills", 0, { included: false, reason: "selected_per_turn" }),
     part("framing", 320),
   ];
@@ -199,8 +200,14 @@ describe("context tab", () => {
       "0%",
       "Added only when selected for a turn",
     ]);
+    expect(cells("memories")).toEqual([
+      "Memories sent every turn",
+      "0",
+      "0%",
+      "None marked Always send; others depend on your message",
+    ]);
     expect(cells("total")).toEqual(["Estimated input", "3,320", "100%", ""]);
-    // All eight parts and the total row, in the order Rust sent them.
+    // All nine parts and the total row, in the order Rust sent them.
     expect(
       Array.from(root.querySelectorAll("tbody tr")).map((r) => r.getAttribute("data-part")),
     ).toEqual([
@@ -210,6 +217,7 @@ describe("context tab", () => {
       "tools",
       "summary",
       "history",
+      "memories",
       "skills",
       "framing",
       "total",
@@ -473,7 +481,7 @@ describe("context tab", () => {
     const tab = createContextTab();
     tab.showSession(id);
     await settle();
-    expect(tab.element.querySelectorAll("tbody tr")).toHaveLength(9);
+    expect(tab.element.querySelectorAll("tbody tr")).toHaveLength(10);
     await expect(
       invoke("session_context_breakdown", { session_id: "no-such-session" }),
     ).rejects.toMatchObject({ code: "not_found" });

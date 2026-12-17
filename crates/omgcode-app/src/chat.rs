@@ -34,8 +34,9 @@ use omgcode_core::turn::{
     ApprovalWaitSlot, CancelToken, DEFAULT_MAX_TOOL_CALLS, MAX_TOOL_CALLS, MAX_TURN_DEADLINE,
 };
 
+pub(crate) use self::memories::always_sent_bytes as always_sent_memory_bytes;
 pub use self::output::ChatTurnOutput;
-pub(crate) use self::preflight::{NextTurnParts, estimate_next_turn_parts};
+pub(crate) use self::preflight::{NextTurnExtras, NextTurnParts, estimate_next_turn_parts};
 pub use self::skills::{LoadedSkillSummary, validate_selection as validate_skill_selection};
 use crate::context::summary_output_tokens;
 use crate::credential_source::{LmToken, LocalConnection};

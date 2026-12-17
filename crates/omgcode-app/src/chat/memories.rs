@@ -46,6 +46,21 @@ pub(super) fn load(
     MemoriesPrompt::choose(&snapshot, workspace, message)
 }
 
+/// The bytes of the memories the session's next turn sends whatever its
+/// message says: the enabled **Always send** ones that apply to it, chosen as
+/// a turn chooses them for an empty message. Word-matched memories depend on
+/// the message, which the trigger counts with them. `None` when the session
+/// sends no memories at all: sending is off, the store cannot be read, or the
+/// journal predates the manifest field. The server token is not known here,
+/// so a memory that holds it is still counted, which only overstates.
+pub(crate) fn always_sent_bytes(data_root: &Path, journal: &SessionJournal) -> Option<usize> {
+    if !journal.supports_project_instructions() {
+        return None;
+    }
+    let sending = memory::load(data_root).is_ok_and(|snapshot| snapshot.settings.use_memories);
+    sending.then(|| context_bytes(load(data_root, journal, "", None).as_ref()))
+}
+
 /// Bytes the memories add to a request, counted as the provider counts them.
 pub(super) fn context_bytes(memories: Option<&MemoriesPrompt>) -> usize {
     memories.map_or(0, |memories| {

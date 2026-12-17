@@ -1729,6 +1729,10 @@ pub enum ContextPartId {
     Summary,
     /// The retained conversation after the compaction boundary.
     History,
+    /// The saved memories marked **Always send** that apply to the session
+    /// (ADR-0169). Word-matched memories depend on the next message and are
+    /// not counted.
+    Memories,
     /// Skills selected for one turn. Always `included: false`.
     Skills,
     /// The fixed overhead no part owns: the instructions label and the

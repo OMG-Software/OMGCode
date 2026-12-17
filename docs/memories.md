@@ -60,7 +60,9 @@ still planned.
 
 Still planned: **Save memory** from a reply, separate use switches for global
 and workspace memories per workspace or session, the chosen memories' text in
-the request inspector and as a part of the Context tab estimate, trusted CLI
+the request inspector, word-matched memories in the Context tab estimate
+(which counts only the **Always send** ones, since the rest depend on the
+next message), trusted CLI
 memory commands, invalidating summaries that depended on a memory, and the
 acceptance list below. Nothing has run on Windows or in the running desktop
 application.

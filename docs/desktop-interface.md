@@ -1427,8 +1427,8 @@ changes while it is shown, and again when a turn settles; see
   message overhead), global instructions, workspace instructions (including the
   headings that join the two texts), tool definitions, the compaction summary,
   the conversation history after the compaction boundary (with its message
-  count; the boundary is named only when a summary is sent), selected skills,
-  and message framing. Framing is the fixed overhead
+  count; the boundary is named only when a summary is sent), memories sent
+  every turn, selected skills, and message framing. Framing is the fixed overhead
   no part owns (the instructions label, the instruction message's
   overhead, and the reasoning effort field when the session records an
   effort, ADR-0102), reported as its own part so the parts add up to the
@@ -1437,6 +1437,13 @@ changes while it is shown, and again when a turn settles; see
   rule a turn applies); otherwise the part is not included and carries a fixed
   reason such as `preference_disabled`. Skills are loaded only when selected
   for one turn, so the part is always not included (`selected_per_turn`).
+  The memories part (ADR-0169) is the labelled message of the enabled
+  memories marked **Always send** that apply to the session, chosen as a
+  turn chooses them for an empty message. Word-matched memories depend on the
+  operator's next message, so, like it, they are left out here and counted
+  by the trigger. With none marked the part is not included
+  (`chosen_per_message`); with memories switched off, an unreadable store,
+  or a journal older than version 3 it is `memories_off`.
 - **One estimator.** The parts come from the arithmetic the pre-turn trigger
   uses (`estimate_history_parts` in core, whose total is
   `estimate_history_input_tokens`), applied to the same history the next

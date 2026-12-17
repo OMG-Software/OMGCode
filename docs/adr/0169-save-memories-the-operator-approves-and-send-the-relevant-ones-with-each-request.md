@@ -152,9 +152,13 @@ memories.
   prompt is not chosen unless it is marked **Always send**.
 - Deleting a memory stops it being sent. It does not remove copies in session
   journals, backups, or provider data.
+- The Context tab's next-turn estimate has a memories part: the
+  **Always send** memories that apply, which every turn sends. Word-matched
+  ones depend on the next message and are left out with it; the trigger
+  counts both.
 - Still planned: per-workspace and per-session use switches, a **Save memory**
   action on a reply, showing the chosen memories' text in the request
-  inspector and as a part in the Context tab, trusted CLI memory commands,
+  inspector, word-matched memories in the Context tab, trusted CLI memory commands,
   and the contract's full acceptance list.
 - Tested on Linux through Rust unit and integration tests and the browser
   mock's UI tests. The desktop crate could not be built on the development

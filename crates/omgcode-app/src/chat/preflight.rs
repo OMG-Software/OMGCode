@@ -195,6 +195,9 @@ pub(crate) struct NextTurnParts {
     pub workspace_instructions: u64,
     /// The advertised tool definitions; zero when the turn offers no tools.
     pub tools: u64,
+    /// The saved memories every next turn sends, whatever its message: the
+    /// **Always send** ones, with their message overhead (ADR-0169).
+    pub memories: u64,
     /// The active compaction summary with its message overhead, when the
     /// session has one.
     pub summary: Option<u64>,
@@ -209,16 +212,28 @@ pub(crate) struct NextTurnParts {
     pub total: u64,
 }
 
+/// What the next turn adds beyond its history and instructions.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NextTurnExtras {
+    /// Whether the turn would offer the workspace tools.
+    pub tools_enabled: bool,
+    /// What the workspace's granted folders add to the tool definitions
+    /// (ADR-0118).
+    pub folder_schema_bytes: usize,
+    /// The effort the turn would send, whose field counts as framing.
+    pub reasoning_effort: Option<ReasoningEffort>,
+    /// What the memories sent whatever the message add (ADR-0169).
+    /// Word-matched ones depend on the message and are counted with it by
+    /// the trigger.
+    pub memories_bytes: usize,
+}
+
 /// Estimate the next turn's input by part, without a new user message.
 ///
 /// `instructions` is the composed custom instruction text a turn would send
 /// and `global_bytes` the bytes of it that belong to the global part, never
-/// more than `instructions.len()`. `tools_enabled` is whether the turn would
-/// offer the workspace tools, `folder_schema_bytes` what the workspace's
-/// granted folders add to their definitions (ADR-0118), and
-/// `reasoning_effort` the effort the turn
-/// would send, whose field counts as framing. Skills are loaded per turn and
-/// are not counted.
+/// more than `instructions.len()`. Skills are loaded per turn and are not
+/// counted.
 ///
 /// # Errors
 ///
@@ -228,26 +243,34 @@ pub(crate) fn estimate_next_turn_parts(
     data_root: &Path,
     instructions: &str,
     global_bytes: usize,
-    tools_enabled: bool,
-    folder_schema_bytes: usize,
-    reasoning_effort: Option<ReasoningEffort>,
+    extras: NextTurnExtras,
 ) -> Result<NextTurnParts, AppError> {
+    let NextTurnExtras {
+        tools_enabled,
+        folder_schema_bytes,
+        reasoning_effort,
+        memories_bytes,
+    } = extras;
     let history = active_history(journal, data_root, tools_enabled);
     let tools = if tools_enabled {
         TOOL_SCHEMA_ESTIMATE_BYTES.saturating_add(folder_schema_bytes)
     } else {
         0
     };
-    // Both are fixed extra bytes to core, so the total is the trigger's own
-    // sum; the effort is then reported under framing, not tools.
+    // All three are fixed extra bytes to core, so the total is the
+    // trigger's own sum; the effort is then reported under framing and the
+    // memories as their own part, not tools.
     let parts = estimate_history_parts(
         BASE_PROMPT.len(),
         instructions,
         &history,
-        tools.saturating_add(effort_extra_bytes(reasoning_effort)),
+        tools
+            .saturating_add(effort_extra_bytes(reasoning_effort))
+            .saturating_add(memories_bytes),
     )
     .map_err(|error| AppError::new(ErrorKind::Context, error.to_string()))?;
     let effort = effort_field_bytes(reasoning_effort);
+    let memories = u64::try_from(memories_bytes).unwrap_or(u64::MAX);
     let total = parts
         .total()
         .map_err(|error| AppError::new(ErrorKind::Context, error.to_string()))?;
@@ -269,7 +292,11 @@ pub(crate) fn estimate_next_turn_parts(
         system: parts.base_prompt.saturating_add(overhead),
         global_instructions: global,
         workspace_instructions: parts.custom_instructions - global,
-        tools: parts.fixed_extra.saturating_sub(effort),
+        tools: parts
+            .fixed_extra
+            .saturating_sub(effort)
+            .saturating_sub(memories),
+        memories,
         summary: has_summary.then(|| summary_bytes.saturating_add(overhead)),
         history_messages: kept,
         history: parts
@@ -403,6 +430,17 @@ mod tests {
         tools_enabled: bool,
         effort: Option<ReasoningEffort>,
     ) -> NextTurnParts {
+        assert_parts_match_preflight_with(compacted, tools_enabled, effort, 0)
+    }
+
+    /// As [`assert_parts_match_preflight`], with `memories` bytes of memories
+    /// that every turn sends.
+    fn assert_parts_match_preflight_with(
+        compacted: bool,
+        tools_enabled: bool,
+        effort: Option<ReasoningEffort>,
+        memories: usize,
+    ) -> NextTurnParts {
         let directory = tempfile::tempdir().expect("data root");
         let journal = journal(directory.path(), compacted);
         let instructions = "Global instructions:\nbe brief\n\nWorkspace instructions:\nuse tabs";
@@ -426,7 +464,7 @@ mod tests {
         } else {
             0
         };
-        let extra = tools + effort_extra_bytes(effort);
+        let extra = tools + effort_extra_bytes(effort) + memories;
         let (preflight, _) =
             estimate_with_user(&journal, &turn, extra, tools_enabled).expect("preflight");
 
@@ -436,9 +474,12 @@ mod tests {
             directory.path(),
             instructions,
             global,
-            tools_enabled,
-            0,
-            effort,
+            NextTurnExtras {
+                tools_enabled,
+                folder_schema_bytes: 0,
+                reasoning_effort: effort,
+                memories_bytes: memories,
+            },
         )
         .expect("parts");
 
@@ -446,6 +487,7 @@ mod tests {
             + parts.global_instructions
             + parts.workspace_instructions
             + parts.tools
+            + parts.memories
             + parts.summary.unwrap_or(0)
             + parts.history
             + parts.framing;
@@ -496,6 +538,20 @@ mod tests {
         }
     }
 
+    /// The memories every turn sends are their own part, in the total the
+    /// trigger compares, and leave the tools part unchanged.
+    #[test]
+    fn memories_sent_with_every_turn_are_their_own_part_of_the_trigger_estimate() {
+        for tools_enabled in [false, true] {
+            let without = assert_parts_match_preflight(false, tools_enabled, None);
+            let with = assert_parts_match_preflight_with(false, tools_enabled, None, 700);
+            assert_eq!(without.memories, 0);
+            assert_eq!(with.memories, 700);
+            assert_eq!(with.total, without.total + 700);
+            assert_eq!(with.tools, without.tools);
+        }
+    }
+
     /// Without live tool authority a summary built over tool results is sent
     /// as the withheld notice, which stays the first history message. The
     /// Summary part is the notice, and every retained message stays in
@@ -504,8 +560,9 @@ mod tests {
     fn a_withheld_summary_is_counted_as_its_notice_and_keeps_every_retained_message() {
         let directory = tempfile::tempdir().expect("data root");
         let journal = journal_with(directory.path(), true, true);
-        let parts = estimate_next_turn_parts(&journal, directory.path(), "", 0, false, 0, None)
-            .expect("parts");
+        let parts =
+            estimate_next_turn_parts(&journal, directory.path(), "", 0, NextTurnExtras::default())
+                .expect("parts");
         let overhead = u64::try_from(MESSAGE_OVERHEAD).expect("overhead");
         let notice =
             u64::try_from(omgcode_core::turn::WITHHELD_COMPACTION_SUMMARY.len()).expect("length");
