@@ -195,6 +195,7 @@ fn settings_window_is_granted_only_its_own_commands() {
             "allow-settings-memories",
             "allow-settings-memory-add",
             "allow-settings-memory-delete",
+            "allow-settings-memory-preview",
             "allow-settings-memory-update",
             "allow-settings-overview",
             "allow-settings-register-workspace",

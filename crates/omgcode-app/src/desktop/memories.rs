@@ -183,8 +183,10 @@ impl DesktopService {
                 "The draft is too long to preview.",
             ));
         }
+        // A save trims the text the same way (`memory::check_text`), so the
+        // preview is the row the save would show.
         Ok(MemoryPreview {
-            display_text: display_safe(&request.text),
+            display_text: display_safe(request.text.trim()),
         })
     }
 

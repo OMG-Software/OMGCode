@@ -436,33 +436,89 @@ fn a_workspace_memory_is_withdrawn_without_its_registered_workspace() {
 }
 
 /// The state a crash leaves between the first write's empty target and its
-/// rename: the marker, a synced stage, and an empty store file.
+/// rename: the synced stage holding the committed store, the marker, and an
+/// empty store file.
 fn unfinished_first_write(root: &Root) -> std::path::PathBuf {
-    // A finished write makes the private directory and store file, which the
-    // crash state then reuses.
-    add(&root.path, new(MemoryScope::Global, "Never committed.")).expect("add");
+    // A finished write makes the private directory and a private store file,
+    // whose contents and mode the stage then takes.
+    add(&root.path, new(MemoryScope::Global, "Committed first.")).expect("add");
     let directory = root.path.join("memories-v1");
+    std::fs::copy(directory.join("memories.json"), directory.join("stage")).expect("stage");
     std::fs::write(directory.join("first-write"), b"").expect("marker");
     std::fs::write(directory.join("memories.json"), b"").expect("empty");
-    std::fs::write(directory.join("stage"), b"{}").expect("stage");
     directory
 }
 
+fn texts(snapshot: &MemorySnapshot) -> Vec<&str> {
+    let mut texts: Vec<&str> = snapshot.records.iter().map(|r| r.text.as_str()).collect();
+    texts.sort_unstable();
+    texts
+}
+
 #[test]
-fn an_empty_store_beside_the_first_write_marker_is_an_unfinished_first_write() {
+fn a_committed_first_write_is_read_from_its_stage_and_finished_by_the_next_write() {
     let root = root();
     let directory = unfinished_first_write(&root);
-    // Nothing was committed, so the store reads as it was before: empty.
-    let snapshot = load(&root.path).expect("an unfinished first write reads as empty");
-    assert!(snapshot.records.is_empty());
-    // The next write completes the store and removes the stage and marker.
+    // The marker beside the stage commits the first write, so its stage is
+    // the store until the rename.
+    let snapshot = load(&root.path).expect("the stage is the store");
+    assert_eq!(texts(&snapshot), ["Committed first."]);
+    // The next write finishes that rename before its own, so nothing is lost.
     add(&root.path, new(MemoryScope::Global, "Prefer metric units.")).expect("add");
-    assert_eq!(load(&root.path).expect("load").records.len(), 1);
+    let snapshot = load(&root.path).expect("load");
+    assert_eq!(
+        texts(&snapshot),
+        ["Committed first.", "Prefer metric units."]
+    );
     assert!(!directory.join("stage").exists());
     assert!(!directory.join("first-write").exists());
     // From now on an empty store is damage again.
     std::fs::write(directory.join("memories.json"), b"").expect("truncate");
     assert!(matches!(load(&root.path), Err(MemoryError::Damaged(_))));
+}
+
+#[test]
+fn a_committed_first_write_before_its_empty_store_file_reads_from_its_stage() {
+    let root = root();
+    let directory = unfinished_first_write(&root);
+    // Stopped after the marker, before the empty store file.
+    std::fs::remove_file(directory.join("memories.json")).expect("remove");
+    assert_eq!(
+        texts(&load(&root.path).expect("load")),
+        ["Committed first."]
+    );
+    add(&root.path, new(MemoryScope::Global, "Second.")).expect("add");
+    assert_eq!(
+        texts(&load(&root.path).expect("load")),
+        ["Committed first.", "Second."]
+    );
+}
+
+#[test]
+fn a_stage_without_the_marker_was_never_committed() {
+    let root = root();
+    let directory = unfinished_first_write(&root);
+    // Stopped after the stage, before the marker: nothing committed.
+    std::fs::remove_file(directory.join("first-write")).expect("marker");
+    std::fs::remove_file(directory.join("memories.json")).expect("store");
+    assert!(load(&root.path).expect("load").records.is_empty());
+}
+
+#[test]
+fn a_damaged_stage_of_a_committed_first_write_is_damage_and_is_kept() {
+    let root = root();
+    let directory = unfinished_first_write(&root);
+    std::fs::write(directory.join("stage"), b"{not json").expect("damage");
+    assert!(matches!(load(&root.path), Err(MemoryError::Damaged(_))));
+    assert!(matches!(
+        add(&root.path, new(MemoryScope::Global, "x")),
+        Err(MemoryError::Damaged(_))
+    ));
+    assert_eq!(
+        std::fs::read(directory.join("stage")).expect("kept"),
+        b"{not json"
+    );
+    assert!(directory.join("first-write").exists());
 }
 
 #[test]

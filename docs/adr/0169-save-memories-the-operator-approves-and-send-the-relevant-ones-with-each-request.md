@@ -41,15 +41,16 @@ memories.
   Windows a lock file held by another handle cannot be opened, and that
   sharing violation counts as busy, so a second caller waits too.
 - The replacement needs an existing target, so the first write stages the
-  store, creates a synced `first-write` marker and an empty store file,
-  renames the stage over it, and removes the marker once the rename is
-  synced. An empty store file is an unfinished first write only beside both
-  the marker and a stage, the one state before the rename: nothing was
-  committed and the store reads as before, empty. A later write removes a
-  marker left beside a store that holds data before it stages anything, and
-  restarts an unfinished first write by removing its empty file first. Any
-  other empty store file, beside a stale stage or a stale marker, is damage.
-  A stage a write did not rename is never committed, as for every write.
+  store and syncs it, then creates a synced `first-write` marker and an empty
+  store file, renames the stage over it, and removes the marker once the
+  rename is synced. The marker is the first write's commit point: beside a
+  stage, with the store file absent or empty, the stage is the store. A read
+  returns it and the next write first finishes the rename, so a committed
+  first write is never discarded. A stage without the marker never
+  committed. A write removes a marker left beside a store that holds data
+  before it stages anything. Any other empty store file, beside a stale
+  stage or a stale marker, is damage and is kept, as is a damaged stage of a
+  committed first write.
 - A first use that loses the race to create `memories-v1` opens the
   directory the other made.
 - A text is at most 2,048 bytes after trimming and has no control characters

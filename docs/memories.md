@@ -18,8 +18,9 @@ still planned.
   approved proposal with the session), and its creation and change times.
   Changes check the revision and report `memory_conflict` instead of
   overwriting. Reads take the same lock, so a read never meets a file being
-  replaced. A damaged file, including an empty one that is not an unfinished
-  first write (its marker and its stage both beside it), is reported as `memory_store_damaged`
+  replaced. A damaged file, including an empty one that is not a committed
+  first write awaiting its rename (its marker and its stage beside it, read
+  from the stage and finished by the next write), is reported as `memory_store_damaged`
   and never rewritten. A text is at most 2,048 bytes, the store holds at most 500, and
   a text with a known credential marker is refused with
   `memory_looks_like_credential`; other secrets are not detected.

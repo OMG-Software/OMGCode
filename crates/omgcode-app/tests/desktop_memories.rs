@@ -341,6 +341,13 @@ fn a_draft_preview_is_the_list_text_and_saves_nothing() {
         preview.display_text
     );
     assert!(!preview.display_text.contains('\u{200B}'));
+    // As a save trims it.
+    let trimmed = service
+        .settings_memory_preview(&MemoryPreviewRequest {
+            text: "  Prefer metric units.\n ".to_owned(),
+        })
+        .expect("preview");
+    assert_eq!(trimmed.display_text, "Prefer metric units.");
     let too_long = service
         .settings_memory_preview(&MemoryPreviewRequest {
             text: "x".repeat(4 * memory::MAX_MEMORY_TEXT_BYTES + 1),
