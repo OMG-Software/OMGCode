@@ -4,6 +4,7 @@
 //! request, which watches the turn's cancel token and can be interrupted
 //! whether or not it streams (ADR-0050, ADR-0051).
 
+use omgcode_core::memory;
 use omgcode_core::prompt::{self, ConversationMessage, ConversationRole};
 use omgcode_core::provider::ProviderError;
 use omgcode_core::session::{
@@ -14,7 +15,7 @@ use omgcode_core::turn::replay_active;
 use super::output::TextTurnOutput;
 use super::skills::LoadedSkillSummary;
 use super::stream::StreamSink;
-use super::tools::CANCELLED_MESSAGE;
+use super::tools::{CANCELLED_MESSAGE, MEMORIES_WITHDRAWN_MESSAGE};
 use super::{ChatHooks, Turn};
 use crate::context::{ContextMeter, explain_context_limit};
 use crate::error::{AppError, ErrorKind};
@@ -43,8 +44,22 @@ pub(super) fn run(
         role: ConversationRole::User,
         content: turn.message.to_owned(),
     });
-    let messages = prompt::assemble_with_skills(turn.instructions, turn.skills, &history)
-        .map_err(|error| AppError::new(ErrorKind::Prompt, error.to_string()))?;
+    let messages = prompt::assemble_with_memories(
+        turn.instructions,
+        None,
+        turn.memories,
+        turn.skills,
+        &history,
+    )
+    .map_err(|error| AppError::new(ErrorKind::Prompt, error.to_string()))?;
+    // The memories were chosen before compaction, which can take long: one
+    // changed since is not sent (ADR-0167). Nothing is recorded yet.
+    if turn
+        .memories
+        .is_some_and(|memories| !memory::is_current(turn.data_root, memories))
+    {
+        return Err(AppError::new(ErrorKind::Turn, MEMORIES_WITHDRAWN_MESSAGE));
+    }
     journal
         .preflight_request(turn.message, &manifest)
         .map_err(AppError::session)?;

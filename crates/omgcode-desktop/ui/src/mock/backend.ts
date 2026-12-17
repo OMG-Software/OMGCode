@@ -25,6 +25,8 @@ import type {
   FixedHostedKind,
   FolderFlags,
   GrantedFolderView,
+  MemoriesView,
+  MemoryView,
   PermissionFlags,
   ProcessEntry,
   ReasoningEffort,
@@ -621,6 +623,62 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     dismissed: false,
     error: null,
   };
+  /** Saved memories (ADR-0167): kept in this mock only, with Rust's revision checks. */
+  const memories: MemoriesView = {
+    use_memories: true,
+    proposals: true,
+    error: null,
+    workspaces: [],
+    memories: [],
+    max_text_bytes: 2048,
+    max_memories: 500,
+  };
+  let lastMemoryId = 0;
+  function memoriesView(): MemoriesView {
+    memories.workspaces = settings.workspaces
+      .filter((w) => w.parent_workspace_id === null)
+      .map((w) => ({ workspace_id: w.workspace_id, folder_display: w.folder_display }));
+    return clone(memories);
+  }
+  function memoryFields(
+    args: Record<string, unknown>,
+  ): Omit<
+    MemoryView,
+    | "id"
+    | "revision"
+    | "source"
+    | "source_session_id"
+    | "created_at"
+    | "updated_at"
+    | "workspace_registered"
+  > {
+    const text = typeof args.text === "string" ? args.text.trim() : "";
+    if (text.length === 0) {
+      fail("memory_text_invalid", "A memory needs some text.");
+    }
+    const workspace = typeof args.workspace_id === "string" ? args.workspace_id : null;
+    const scope = args.scope === "workspace" ? "workspace" : "global";
+    if ((scope === "workspace") !== (workspace !== null)) {
+      fail("invalid_request", "A workspace memory names one workspace, and a global memory none.");
+    }
+    return {
+      scope,
+      workspace_id: workspace,
+      text,
+      enabled: args.enabled === true,
+      always: args.always === true,
+    };
+  }
+  function memoryAt(args: Record<string, unknown>): MemoryView {
+    const found = memories.memories.find((m) => m.id === args.id);
+    if (found === undefined) {
+      fail("memory_not_found", "No memory has this identifier.");
+    }
+    if (found.revision !== args.revision) {
+      fail("memory_conflict", "The memory changed since it was read; reload and try again.");
+    }
+    return found;
+  }
   function checkUpdates(): void {
     updates.state = "available";
     updates.latest_version = "999.0.0";
@@ -1618,6 +1676,40 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         return overviewView();
       case "settings_updates":
         return clone(updates);
+      case "settings_memories":
+        return memoriesView();
+      case "settings_memory_add": {
+        lastMemoryId += 1;
+        const stamp = new Date(now()).toISOString();
+        memories.memories.unshift({
+          ...memoryFields(args),
+          id: `77777777-7777-4777-8777-${String(lastMemoryId).padStart(12, "0")}`,
+          revision: 1,
+          workspace_registered: args.scope === "workspace",
+          source: "operator",
+          source_session_id: null,
+          created_at: stamp,
+          updated_at: stamp,
+        });
+        return memoriesView();
+      }
+      case "settings_memory_update": {
+        const found = memoryAt(args);
+        Object.assign(found, memoryFields(args), {
+          revision: found.revision + 1,
+          updated_at: new Date(now()).toISOString(),
+        });
+        return memoriesView();
+      }
+      case "settings_memory_delete": {
+        const found = memoryAt(args);
+        memories.memories = memories.memories.filter((m) => m !== found);
+        return memoriesView();
+      }
+      case "settings_set_memory_switches":
+        memories.use_memories = args.use_memories === true;
+        memories.proposals = args.proposals === true;
+        return memoriesView();
       case "settings_set_update_check":
         updates.enabled = args.enabled === true;
         updates.state = updates.enabled ? "not_checked" : "off";

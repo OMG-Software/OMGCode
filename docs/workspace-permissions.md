@@ -830,7 +830,9 @@ The tool uses fixed limits and no network or host services, except that a
 ([source control accounts](execution.md#source-control-accounts-in-runs), ADR-0149). See
 [model command tool](execution.md#model-command-tool) and
 [ADR-0040](adr/0040-gate-the-model-command-tool-with-approvals-and-the-trusted-runner.md).
-The tool schema version is 0.12.0, which adds `workspace_git_write` (ADR-0134,
+The tool schema version is 0.13.0, which adds `memory_propose`
+([ADR-0167](adr/0167-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md),
+[memories](memories.md)); 0.12.0 added `workspace_git_write` (ADR-0134,
 [below](#model-git-write-tool-adr-0134)); 0.11.0 added `workspace_git_read`
 (ADR-0133, [below](#model-git-read-tool-adr-0133)); 0.10.0 listed only the toolchain
 profiles assigned to the workspace in `workspace_run_command` (ADR-0107); 0.9.0 listed
@@ -1022,7 +1024,8 @@ network operation for the model. The tool's arguments are limited to 32 KiB of J
 the longest length do not), and a call with
 malformed arguments or an unknown field is answered with the recoverable
 `invalid_arguments` result and recorded as refused (ADR-0099). With it, the
-tools offered reach twelve, the most any request lists.
+tools offered reach twelve; with `memory_propose` (ADR-0167), thirteen, the
+most any request lists.
 
 **Offering.** The tool is offered only when all of these hold at the start of
 a turn:

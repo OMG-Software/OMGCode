@@ -177,6 +177,7 @@ fn digest(bytes: &[u8]) -> String {
 
 fn manifest() -> RequestManifest {
     RequestManifest {
+        memories: Vec::new(),
         project_instructions: None,
         base_prompt: BASE_PROMPT.to_owned(),
         prompt_version: BASE_PROMPT_VERSION.to_owned(),

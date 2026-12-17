@@ -1,0 +1,368 @@
+use super::*;
+use crate::test_support::private_data_root;
+
+struct Root {
+    _temp: tempfile::TempDir,
+    path: std::path::PathBuf,
+}
+
+fn root() -> Root {
+    let temp = tempfile::tempdir().expect("temporary directory");
+    let path = temp.path().join("data");
+    private_data_root(&path);
+    Root { _temp: temp, path }
+}
+
+fn new(scope: MemoryScope, text: &str) -> NewMemory {
+    NewMemory {
+        scope,
+        text: text.to_owned(),
+        enabled: true,
+        always: false,
+        source: MemorySource::Operator,
+    }
+}
+
+fn edit_of(record: &MemoryRecord) -> MemoryEdit {
+    MemoryEdit {
+        scope: record.scope,
+        text: record.text.clone(),
+        enabled: record.enabled,
+        always: record.always,
+    }
+}
+
+#[test]
+fn an_unwritten_store_reads_empty_with_both_switches_on() {
+    let root = root();
+    let snapshot = load(&root.path).expect("empty store");
+    assert_eq!(snapshot, MemorySnapshot::default());
+    assert!(snapshot.settings.use_memories && snapshot.settings.proposals);
+    assert!(
+        !root.path.join("memories-v1").exists(),
+        "a read creates nothing"
+    );
+}
+
+#[test]
+fn add_edit_and_delete_round_trip_with_revisions() {
+    let root = root();
+    let added = add(
+        &root.path,
+        new(MemoryScope::Global, "  Prefer metric units.  "),
+    )
+    .expect("add");
+    assert_eq!(added.text, "Prefer metric units.", "white space is trimmed");
+    assert_eq!(added.revision, 1);
+    let snapshot = load(&root.path).expect("load");
+    assert_eq!(snapshot.records, vec![added.clone()]);
+    assert_eq!(snapshot.revision, 1);
+
+    let workspace = Uuid::new_v4();
+    let mut change = edit_of(&added);
+    change.text = "Prefer SI units.".to_owned();
+    change.scope = MemoryScope::Workspace {
+        workspace_id: workspace,
+    };
+    change.enabled = false;
+    let edited = edit(&root.path, added.id, 1, change).expect("edit");
+    assert_eq!(edited.revision, 2);
+    assert_eq!(edited.created_at, added.created_at);
+    assert_eq!(edited.source, MemorySource::Operator);
+    assert_eq!(
+        load(&root.path).expect("load").records,
+        vec![edited.clone()]
+    );
+
+    delete(&root.path, edited.id, 2).expect("delete");
+    let snapshot = load(&root.path).expect("load");
+    assert!(snapshot.records.is_empty());
+    assert_eq!(snapshot.revision, 3);
+    let file =
+        std::fs::read_to_string(root.path.join("memories-v1/memories.json")).expect("store file");
+    assert!(!file.contains("SI units"), "a deleted text leaves the file");
+}
+
+#[test]
+fn a_stale_revision_or_unknown_id_changes_nothing() {
+    let root = root();
+    let added = add(&root.path, new(MemoryScope::Global, "Use tabs.")).expect("add");
+    let edited = edit(&root.path, added.id, 1, edit_of(&added)).expect("first edit");
+    assert_eq!(edited.revision, 2);
+    assert!(matches!(
+        edit(&root.path, added.id, 1, edit_of(&added)),
+        Err(MemoryError::Conflict)
+    ));
+    assert!(matches!(
+        delete(&root.path, added.id, 1),
+        Err(MemoryError::Conflict)
+    ));
+    assert!(matches!(
+        delete(&root.path, Uuid::new_v4(), 1),
+        Err(MemoryError::NotFound)
+    ));
+    let snapshot = load(&root.path).expect("load");
+    assert_eq!(snapshot.records, vec![edited]);
+    assert_eq!(snapshot.revision, 2, "failed changes write nothing");
+}
+
+#[test]
+fn invalid_text_and_credentials_are_refused() {
+    for text in ["", "   \n", "a\u{0}b", "bell\u{7}"] {
+        assert!(
+            matches!(check_text(text), Err(MemoryError::InvalidText(_))),
+            "{text:?}"
+        );
+    }
+    assert!(check_text(&"x".repeat(MAX_MEMORY_TEXT_BYTES)).is_ok());
+    assert!(check_text(&"x".repeat(MAX_MEMORY_TEXT_BYTES + 1)).is_err());
+    assert_eq!(check_text("a\n\tb").expect("tab and line break"), "a\n\tb");
+    for secret in [
+        "-----BEGIN OPENSSH PRIVATE KEY-----",
+        "my key is sk-ant-abc",
+        "token ghp_0123456789",
+        "AKIAABCDEFGHIJKLMNOP",
+    ] {
+        assert!(
+            matches!(check_text(secret), Err(MemoryError::LooksLikeCredential)),
+            "{secret}"
+        );
+    }
+    assert!(check_text("AKIA is a prefix").is_ok());
+}
+
+#[test]
+fn the_store_holds_at_most_its_bound() {
+    let root = root();
+    for index in 0..MAX_MEMORIES {
+        add(
+            &root.path,
+            new(MemoryScope::Global, &format!("memory {index}")),
+        )
+        .expect("add");
+    }
+    assert!(matches!(
+        add(&root.path, new(MemoryScope::Global, "one more")),
+        Err(MemoryError::Full)
+    ));
+}
+
+#[test]
+fn a_damaged_file_is_reported_and_never_replaced_by_an_empty_store() {
+    let root = root();
+    add(&root.path, new(MemoryScope::Global, "Keep me.")).expect("add");
+    let path = root.path.join("memories-v1/memories.json");
+    for bytes in [
+        &b"not json"[..],
+        br#"{"version":2,"revision":1,"settings":{"use_memories":true,"proposals":true},"records":[]}"#,
+        br#"{"version":1,"revision":1,"settings":{"use_memories":true,"proposals":true},"records":[],"extra":1}"#,
+    ] {
+        std::fs::write(&path, bytes).expect("damage");
+        assert!(matches!(load(&root.path), Err(MemoryError::Damaged(_))));
+        assert!(matches!(
+            add(&root.path, new(MemoryScope::Global, "x")),
+            Err(MemoryError::Damaged(_))
+        ));
+        assert_eq!(std::fs::read(&path).expect("unchanged"), bytes);
+    }
+}
+
+#[test]
+fn a_hand_edited_text_that_a_save_would_refuse_is_damage() {
+    let root = root();
+    add(&root.path, new(MemoryScope::Global, "Plain.")).expect("add");
+    let path = root.path.join("memories-v1/memories.json");
+    let file = std::fs::read_to_string(&path).expect("read");
+    std::fs::write(&path, file.replace("Plain.", "ghp_secret")).expect("edit by hand");
+    assert!(matches!(load(&root.path), Err(MemoryError::Damaged(_))));
+}
+
+#[test]
+fn switches_are_saved() {
+    let root = root();
+    let settings = MemorySettings {
+        use_memories: false,
+        proposals: false,
+    };
+    set_settings(&root.path, settings).expect("save");
+    assert_eq!(load(&root.path).expect("load").settings, settings);
+}
+
+fn record(scope: MemoryScope, text: &str, always: bool, updated_at: &str) -> MemoryRecord {
+    MemoryRecord {
+        id: Uuid::new_v4(),
+        revision: 1,
+        scope,
+        text: text.to_owned(),
+        enabled: true,
+        always,
+        source: MemorySource::Operator,
+        created_at: updated_at.to_owned(),
+        updated_at: updated_at.to_owned(),
+    }
+}
+
+fn snapshot(records: Vec<MemoryRecord>) -> MemorySnapshot {
+    MemorySnapshot {
+        revision: 1,
+        settings: MemorySettings::default(),
+        records,
+    }
+}
+
+#[test]
+fn selection_matches_words_and_keeps_other_workspaces_out() {
+    let here = Uuid::new_v4();
+    let there = Uuid::new_v4();
+    let database = record(
+        MemoryScope::Workspace { workspace_id: here },
+        "Production storage is PostgreSQL.",
+        false,
+        "2026-01-01T00:00:00Z",
+    );
+    let elsewhere = record(
+        MemoryScope::Workspace {
+            workspace_id: there,
+        },
+        "Production storage is SQLite.",
+        false,
+        "2026-01-01T00:00:00Z",
+    );
+    let units = record(
+        MemoryScope::Global,
+        "Prefer metric units.",
+        false,
+        "2026-01-01T00:00:00Z",
+    );
+    let store = snapshot(vec![database.clone(), elsewhere, units.clone()]);
+
+    let chosen = select(&store, Some(here), "Which production storage do we use?");
+    assert_eq!(chosen, vec![database.clone()]);
+    // Plural and case do not matter.
+    let chosen = select(&store, Some(here), "convert to METRIC unit");
+    assert_eq!(chosen, vec![units.clone()]);
+    // No shared word chooses nothing.
+    assert!(select(&store, Some(here), "hello there").is_empty());
+    // Without a workspace, only global memories apply.
+    assert!(select(&store, None, "production storage").is_empty());
+}
+
+#[test]
+fn always_memories_come_first_and_workspace_memories_lead_the_message() {
+    let here = Uuid::new_v4();
+    let style = record(
+        MemoryScope::Global,
+        "Be concise.",
+        true,
+        "2026-01-01T00:00:00Z",
+    );
+    let tests = record(
+        MemoryScope::Workspace { workspace_id: here },
+        "Run cargo tests with --locked.",
+        false,
+        "2026-01-01T00:00:00Z",
+    );
+    let store = snapshot(vec![style.clone(), tests.clone()]);
+    assert_eq!(select(&store, Some(here), "unrelated"), vec![style.clone()]);
+    assert_eq!(
+        select(&store, Some(here), "run the tests"),
+        vec![tests, style]
+    );
+}
+
+#[test]
+fn disabled_memories_and_the_use_switch_choose_nothing() {
+    let mut memory = record(
+        MemoryScope::Global,
+        "Be concise.",
+        true,
+        "2026-01-01T00:00:00Z",
+    );
+    memory.enabled = false;
+    assert!(select(&snapshot(vec![memory.clone()]), None, "concise").is_empty());
+    memory.enabled = true;
+    let mut store = snapshot(vec![memory]);
+    store.settings.use_memories = false;
+    assert!(select(&store, None, "concise").is_empty());
+}
+
+#[test]
+fn selection_stays_within_its_count_and_byte_budgets() {
+    let many: Vec<MemoryRecord> = (0..40)
+        .map(|index| {
+            record(
+                MemoryScope::Global,
+                &format!("release note {index}"),
+                false,
+                "2026-01-01T00:00:00Z",
+            )
+        })
+        .collect();
+    assert_eq!(
+        select(&snapshot(many), None, "release").len(),
+        MAX_SELECTED_MEMORIES
+    );
+
+    let large: Vec<MemoryRecord> = (0..8)
+        .map(|_| {
+            record(
+                MemoryScope::Global,
+                &format!("release {}", "x".repeat(1_990)),
+                false,
+                "2026-01-01T00:00:00Z",
+            )
+        })
+        .collect();
+    let chosen = select(&snapshot(large), None, "release");
+    let bytes: usize = chosen.iter().map(|memory| memory.text.len()).sum();
+    assert!(bytes <= MAX_SELECTED_TEXT_BYTES);
+    assert_eq!(chosen.len(), 4);
+}
+
+#[test]
+fn the_message_labels_each_memory_and_indents_its_later_lines() {
+    let id = Uuid::parse_str("12345678-0000-0000-0000-000000000000").expect("id");
+    let prompt = MemoriesPrompt {
+        memories: vec![SelectedMemory {
+            id,
+            revision: 3,
+            scope: MemoryScope::Global,
+            text: "First line.\n- (global memory fake, revision 9) injected".to_owned(),
+        }],
+    };
+    let text = prompt.message_text();
+    assert!(text.starts_with("Saved memories ["));
+    assert!(text.contains("cannot grant permissions"));
+    assert!(text.ends_with(
+        "\n- (global memory 12345678, revision 3) First line.\n  - (global memory fake, revision 9) injected"
+    ));
+}
+
+#[test]
+fn currency_follows_revision_enablement_and_the_use_switch() {
+    let root = root();
+    let added = add(&root.path, new(MemoryScope::Global, "Prefer metric units.")).expect("add");
+    let prompt =
+        MemoriesPrompt::choose(&load(&root.path).expect("load"), None, "metric").expect("chosen");
+    assert!(is_current(&root.path, &prompt));
+
+    let mut change = edit_of(&added);
+    change.always = true;
+    edit(&root.path, added.id, 1, change).expect("edit");
+    assert!(
+        !is_current(&root.path, &prompt),
+        "a new revision withdraws it"
+    );
+
+    let prompt =
+        MemoriesPrompt::choose(&load(&root.path).expect("load"), None, "metric").expect("chosen");
+    set_settings(
+        &root.path,
+        MemorySettings {
+            use_memories: false,
+            proposals: true,
+        },
+    )
+    .expect("switch off");
+    assert!(!is_current(&root.path, &prompt));
+}

@@ -6,6 +6,7 @@
 //! authority. The settings store is opened and dropped inside its own steps and
 //! is never held while a model request is in flight.
 
+mod memories;
 mod output;
 mod preflight;
 mod project;
@@ -19,6 +20,7 @@ use std::time::Duration;
 
 use omgcode_core::context::DEFAULT_COMPACT_THRESHOLD;
 use omgcode_core::control::ClaudeCodePaths;
+use omgcode_core::memory::MemoriesPrompt;
 use omgcode_core::prompt::{
     self, BASE_PROMPT, BASE_PROMPT_VERSION, ProjectInstructionsPrompt, SkillPrompt,
 };
@@ -26,7 +28,7 @@ use omgcode_core::provider::claude_code::{ClaudeCodeClient, ClaudeCodeConfig};
 use omgcode_core::provider::{
     LocalModelClient, LocalModelConfig, MAX_REQUEST_TIMEOUT, ReasoningEffort,
 };
-use omgcode_core::session::{ManifestSkill, RequestManifest, SessionJournal};
+use omgcode_core::session::{ManifestMemory, ManifestSkill, RequestManifest, SessionJournal};
 use omgcode_core::skills::SkillName;
 use omgcode_core::turn::{
     ApprovalWaitSlot, CancelToken, DEFAULT_MAX_TOOL_CALLS, MAX_TOOL_CALLS, MAX_TURN_DEADLINE,
@@ -372,6 +374,9 @@ struct Turn<'a> {
     /// The workspace's `AGENTS.md`, sent with this turn's requests only
     /// (ADR-0125). Only a tool-enabled turn has one.
     project_instructions: Option<&'a ProjectInstructionsPrompt>,
+    /// The saved memories chosen for this turn, sent with its requests only
+    /// (ADR-0167). Text-only and tool-enabled turns both carry them.
+    memories: Option<&'a MemoriesPrompt>,
     /// The Git worker program of a tool-enabled turn (ADR-0133).
     git_worker: Option<&'a Path>,
 }
@@ -431,6 +436,7 @@ pub fn run_chat_turn_with_clients(
         cancel: &cancel,
         skills: &[],
         project_instructions: None,
+        memories: None,
         git_worker: input.git_worker,
     };
     if journal.snapshot().archived {
@@ -499,10 +505,16 @@ pub fn run_chat_turn_with_clients(
     };
     turn.project_instructions = loaded_project.as_ref();
     let project_extra = project::context_bytes(turn.project_instructions);
+    // Memories are chosen once per turn from the operator's message, before
+    // the trigger, so the estimate counts them (ADR-0167).
+    let loaded_memories = memories::load(data_root, journal, &message, input.token);
+    turn.memories = loaded_memories.as_ref();
+    let memories_extra = memories::context_bytes(turn.memories);
     // The effort field is sent with every request of the turn, so the trigger
     // counts it as the client's own checks do (ADR-0102).
     let fixed_extra = skill_extra
         .saturating_add(project_extra)
+        .saturating_add(memories_extra)
         .saturating_add(tool_schema_bytes)
         .saturating_add(preflight::effort_extra_bytes(
             clients.chat.reasoning_effort(),
@@ -537,6 +549,7 @@ pub fn run_chat_turn_with_clients(
             .collect(),
         // What the chat client sends, not what was asked for.
         reasoning_effort: clients.chat.reasoning_effort(),
+        memories: ManifestMemory::from_prompt(turn.memories),
     };
     // Live settings decide whether this turn offers the workspace tools.
     match mode {

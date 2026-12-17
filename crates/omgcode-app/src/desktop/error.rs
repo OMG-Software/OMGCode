@@ -27,7 +27,8 @@ use crate::error::{AppError, ErrorKind};
 /// `turn_running`, `turn_open`, `too_many_turns`, `not_pending`,
 /// `writers_stopped_required`, `unknown_workspace`, `shutting_down`,
 /// `review_closed`, `review_refused`, `terminal_unavailable`,
-/// `update_check_off` and core's `update_*` codes (ADR-0162), the codes core
+/// `update_check_off` and core's `update_*` codes (ADR-0162), core's memory
+/// store codes (`memory_*`, ADR-0167), the codes core
 /// gives a failed review start (`review_*`, ADR-0144), and `internal`. Failures that come from the application layer keep their
 /// [`ErrorKind`] code (`provider`, `session`, `control`, `context`,
 /// `permission`, `turn`, and the others).
@@ -47,6 +48,11 @@ impl DesktopError {
 
     /// A skill registry or import failure with core's stable code (ADR-0082).
     pub(crate) fn skill(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(code, message)
+    }
+
+    /// A memory store failure with core's stable `memory_*` code (ADR-0167).
+    pub(crate) fn memory(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(code, message)
     }
 

@@ -762,7 +762,8 @@
 }
 
 .chat-defaults textarea,
-.workspace-instructions textarea {
+.workspace-instructions textarea,
+.memory-editor textarea {
   width: 100%;
   min-height: 96px;
   padding: 10px 12px;
@@ -774,6 +775,44 @@
 
 .byte-counter.over {
   color: var(--danger);
+}
+
+/* Memories (ADR-0167): the editor, the search line, and one row per memory. */
+.memory-editor {
+  display: grid;
+  gap: 10px;
+}
+
+.memory-editor-title {
+  margin: 0;
+}
+
+.memory-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.memory-filters input[type="search"] {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.memory-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.memory-row.disabled .memory-text {
+  color: var(--muted);
+}
+
+.memory-warning {
+  margin: 0;
+  color: var(--warn);
+  font-size: var(--settings-secondary-size);
 }
 
 /* Web hosts as rows in their panel under Web fetch. */

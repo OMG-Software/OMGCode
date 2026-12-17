@@ -320,9 +320,10 @@ fn estimate_request(
         fixed_extra_bytes,
     )
     .map_err(|error| AppError::new(ErrorKind::Context, error.to_string()))?;
-    let assembly_error = match prompt::assemble_with_context(
+    let assembly_error = match prompt::assemble_with_memories(
         turn.instructions,
         turn.project_instructions,
+        turn.memories,
         turn.skills,
         &history,
     ) {
@@ -417,6 +418,7 @@ mod tests {
             cancel: &cancel,
             skills: &[],
             project_instructions: None,
+            memories: None,
             git_worker: None,
         };
         let tools = if tools_enabled {

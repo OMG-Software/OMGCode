@@ -164,6 +164,8 @@ const ICONS = {
   ],
   /** A box: package-network profiles. */
   package: [["path", { d: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5" }]],
+  /** A bookmark: saved memories (ADR-0167). */
+  bookmark: [["path", { d: "M6 3h12v18l-6-4-6 4z" }]],
   /** A padlock: a grant that opens a folder to a sandbox. */
   lock: [
     ["rect", { x: "5", y: "11", width: "14", height: "10", rx: "2" }],

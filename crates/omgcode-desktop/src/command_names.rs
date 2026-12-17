@@ -120,4 +120,9 @@ pub const COMMAND_NAMES: &[&str] = &[
     "settings_reset_worktree_root",
     "worktree_offer",
     "worktree_remove",
+    "settings_memories",
+    "settings_memory_add",
+    "settings_memory_update",
+    "settings_memory_delete",
+    "settings_set_memory_switches",
 ];

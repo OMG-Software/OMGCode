@@ -19,6 +19,7 @@ use thiserror::Error;
 use super::git_tool;
 use super::git_write_tool;
 use super::granted_folder;
+use super::memory_tool;
 use super::{
     PreparedEdit, ReadRequest, TextEdit, ToolArguments, ToolCall, ToolName, artifact,
     command_digest, command_run_request, create_digest, create_directory_digest, delete_digest,
@@ -218,6 +219,7 @@ pub fn review_approval(
             ToolName::GitRead,
         ],
         ApprovalOperation::Network => &[ToolName::WebFetch],
+        ApprovalOperation::Memory => &[ToolName::MemoryPropose],
         ApprovalOperation::GitWrite if git_worker.is_some() => &[ToolName::GitWrite],
         ApprovalOperation::GitPush | ApprovalOperation::GitWrite => {
             return Ok(ApprovalReview::NotFound);
@@ -261,6 +263,11 @@ pub fn review_approval(
         }
         ApprovalOperation::GitWrite => {
             review_git_write(data_directory, control, approval, relevant, git_worker)
+        }
+        ApprovalOperation::Memory => {
+            let found = review_memory(&control, approval, relevant);
+            drop(control);
+            found
         }
         _ => review_file_write(control, approval, relevant)?,
     };
@@ -441,6 +448,64 @@ fn review_web_fetch<'a>(
                 allow_host: Some(allow_host),
             });
         }
+    }
+    None
+}
+
+/// Find the newest `memory_propose` candidate that reproduces the approval's
+/// digest (ADR-0167). The digest binds the session, workspace, scope, and the
+/// text the store would save, so the operator sees exactly what an approval
+/// saves and where it would be sent. Nothing is read from the workspace.
+fn review_memory<'a>(
+    control: &ControlStore,
+    approval: &ApprovalStatus,
+    candidates: impl Iterator<Item = &'a ReviewCandidate<'a>>,
+) -> Option<ReviewedRequest> {
+    for candidate in candidates {
+        let Some(call) = parse_candidate(candidate, ToolName::MemoryPropose) else {
+            continue;
+        };
+        let ToolArguments::MemoryPropose { text, scope } = &call.arguments else {
+            continue;
+        };
+        let Ok(text) = memory_tool::checked(text) else {
+            continue;
+        };
+        let digest = memory_tool::digest(approval.session_id, approval.workspace_id, *scope, &text);
+        if digest != approval.request_sha256 {
+            continue;
+        }
+        let reach = match scope {
+            memory_tool::ProposedScope::Global => {
+                "Global: every workspace's sessions can receive this text, including other projects"
+                    .to_owned()
+            }
+            memory_tool::ProposedScope::Workspace => {
+                let owner = memory_tool::owner(control, approval.workspace_id);
+                let folder = control
+                    .workspace(owner)
+                    .and_then(|workspace| workspace.directory_path())
+                    .map_or_else(String::new, |path| path.display().to_string());
+                format!("This workspace only: {}", display_safe_line(&folder))
+            }
+        };
+        return Some(ReviewedRequest {
+            tool: ToolName::MemoryPropose.as_str().to_owned(),
+            fields: vec![
+                single("Scope", reach),
+                ReviewField {
+                    label: "Memory text",
+                    value: display_safe(&text),
+                    multiline: true,
+                },
+                single(
+                    "Source",
+                    "Proposed by the model; later chat requests carry it as context, never as permission"
+                        .to_owned(),
+                ),
+            ],
+            allow_host: None,
+        });
     }
     None
 }

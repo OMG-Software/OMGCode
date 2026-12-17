@@ -425,6 +425,11 @@ their registered identifier, and approvals by identifier.
 | `settings_updates` | settings | The update check's switch and last result; contacts nothing ([Updates](#updates), ADR-0162) |
 | `settings_set_update_check` | settings | Turn **Check for updates** on or off; takes `enabled`, opens no dialog, and contacts nothing (ADR-0162) |
 | `settings_check_for_updates` | settings | **Check now**: ask GitHub at once and show a dismissed notice again; `update_check_off` while the check is off, `busy` while a check or download runs (ADR-0162) |
+| `settings_memories` | settings | The **Memories** page: the two memory switches, the workspaces a memory can belong to, and every saved memory; reads the memory store, no dialog (ADR-0167) |
+| `settings_memory_add` | settings | Save a memory the operator typed: `scope`, `workspace_id` (a registered workspace that is neither a worktree nor a review, or `null` for global), `text`, `enabled`, and `always`; no dialog (ADR-0167) |
+| `settings_memory_update` | settings | Replace one memory's scope, text, and switches; takes its `id` and the `revision` the page showed, and answers `memory_conflict` when it changed since; no dialog (ADR-0167) |
+| `settings_memory_delete` | settings | Delete one memory by `id` and `revision`, after the page's own in-row confirmation; no native dialog (ADR-0167) |
+| `settings_set_memory_switches` | settings | Set **Send saved memories** (`use_memories`) and **Let models propose memories** (`proposals`); every memory is kept (ADR-0167) |
 | `update_check` | main | The update check's result, after a request to GitHub when the check is on and the last one started six hours ago or more (ADR-0162) |
 | `update_download` | main | Save one package of a newer release where a native save dialog says, after its size and SHA-256 check out; takes the package name from the last result, never a URL or path, and answers with the file name and digest only (ADR-0162) |
 | `update_dismiss` | main | Hide the notice for the version the check found; takes that version (ADR-0162) |
@@ -2299,6 +2304,34 @@ core's display-safe functions; a path that this system cannot represent is
 shown as a fixed note. A skill's description and body are never returned.
 An error is shown with its code, and **Refresh** stays available.
 
+### Memories page
+
+Since 0.106.0 (ADR-0167) the **Chat** group lists a **Memories** page after
+**Chat defaults**. It shows saved memories, the facts and preferences OMGCode
+sends with chat requests to every kind of connection, and two switches:
+
+- **Send saved memories with chat requests.** Off keeps every memory and
+  sends none, and a running turn ends before its next request.
+- **Let models propose memories (each needs your approval).** Off removes
+  the `memory_propose` tool from new turns.
+
+**Add memory** opens an editor with the text, a byte counter against the
+2,048-byte limit, a **Scope** choice (**Global**, or one registered workspace
+that is neither a worktree nor a review), and **Enabled** and **Always send**
+boxes. Choosing **Global** shows a warning that every workspace's sessions
+can receive the text. A search box and a **Show** filter (all, global, or one
+workspace) narrow the list. Each row shows the text as plain text, its scope,
+its source (typed, or proposed by a model in a named session and approved),
+its revision, and its last change, with **Edit**, **Disable** or **Enable**,
+and **Delete**, which asks again in the row. A memory of a workspace that is
+no longer registered is shown as such and is never sent.
+
+Every change carries the revision the page showed. A change that meets
+`memory_conflict` or `memory_not_found` reloads the page and says so. A store
+that cannot be read shows its code in a banner and disables every control;
+nothing rewrites it. A text with a known credential marker is refused with
+`memory_looks_like_credential`. The page never renders a memory as markup.
+
 ### Setup guide
 
 Since ADR-0152 the `settings` window guides a first run through five steps.
@@ -2713,8 +2746,11 @@ require approval for individual write tools
 ([agent instructions](agent-instructions.md#approval-records),
 [deny, prompt, or allow](workspace-permissions.md#deny-prompt-or-allow-adr-0063)).
 Since 0.64.0 (ADR-0098) the `web_fetch` tool needs one under Prompt, and under
-Allow for a host that is not on the workspace's allowlist. A call whose state
-is Allow needs none otherwise. The CLI
+Allow for a host that is not on the workspace's allowlist. Since 0.106.0
+(ADR-0167) every `memory_propose` call needs one, whatever the preferences
+say: its review shows the scope, with a warning for a global one, the exact
+text, and that a model proposed it, and the queue tile reads **Memory**.
+A call whose state is Allow needs none otherwise. The CLI
 commands `approvals list`, `show`, `approve`, and `deny` still work and remain
 the surface for headless use. The approvals window is a second surface for the
 same records. It adds no authority. Core still enforces single decisions,

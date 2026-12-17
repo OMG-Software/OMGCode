@@ -165,6 +165,7 @@ describe("approval model", () => {
       "file_write",
       "git_push",
       "git_write",
+      "memory",
       "network",
     ] as const;
     expect(operations.map(operationIcon)).toEqual([
@@ -173,6 +174,7 @@ describe("approval model", () => {
       "pencil",
       "gitStatus",
       "gitStatus",
+      "bookmark",
       "web",
     ]);
   });

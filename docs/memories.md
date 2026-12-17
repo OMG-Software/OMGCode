@@ -1,9 +1,62 @@
 # Project and global memories
 
-This is a planned contract. No memory store, retrieval service, or memory
-settings page is implemented yet. Memories carry selected facts and preferences
-across sessions. They are separate from conversation history and the compiled
-base prompt.
+Memories carry selected facts and preferences across sessions. They are
+separate from conversation history and the compiled base prompt.
+
+Part of this contract is implemented since 0.106.0
+([ADR-0167](adr/0167-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md));
+[What is implemented](#what-is-implemented) lists it. Everything else here is
+still planned.
+
+## What is implemented
+
+- **Store.** One core-owned file, `memories-v1/memories.json`, in the private
+  data root, written under a lock file through a synced stage file. Each
+  memory has an identifier, a revision, a scope (`global`, or one workspace's
+  settings owner, so a worktree shares its parent's memories), its text,
+  `enabled`, `always`, its source (typed by the operator, or a model's
+  approved proposal with the session), and its creation and change times.
+  Changes check the revision and report `memory_conflict` instead of
+  overwriting. A damaged file is reported as `memory_store_damaged` and never
+  rewritten. A text is at most 2,048 bytes, the store holds at most 500, and
+  a text with a known credential marker is refused with
+  `memory_looks_like_credential`; other secrets are not detected.
+- **Settings.** The `settings` window's **Memories** page adds, edits,
+  enables, disables, and deletes memories, searches and filters them, and
+  holds the two switches below
+  ([desktop interface](desktop-interface.md#memories-page)).
+- **Use switch.** **Send saved memories with chat requests**, on by default.
+  Off keeps every memory and sends none.
+- **Retrieval.** Before each chat turn, of every connection, OMGCode chooses
+  up to 12 memories, at most 8 KiB of text, from the enabled global memories
+  and the session workspace's. The match is local: the prompt's words,
+  weighted by rarity, against each memory's words. **Always send** memories
+  come first. They travel as one untrusted user-level message after the
+  workspace's `AGENTS.md`, labelled as context, not instructions, with
+  workspace memories first and a note that they take precedence over global
+  ones and the current request over both. The text is never recorded as a
+  message, replayed, or summarized. The request manifest records each one's
+  identifier, revision, scope, and text digest, in version-3 journals only.
+  A review session gets no workspace memories, and a memory of an
+  unregistered workspace is never sent.
+- **Changes during a turn.** Before every model request the runtime checks
+  that the use switch is on and that each chosen memory is unchanged and
+  enabled; otherwise the turn ends with `memories_withdrawn`. Changes apply
+  from the next turn's choice; a request already sent cannot be taken back.
+- **Proposals.** With **Let models propose memories** on (the default), a
+  tool-enabled turn outside a review offers `memory_propose` (text and
+  `workspace` or `global`). Every call needs the operator's single-use
+  approval of the exact text and scope, whatever the workspace's
+  preferences, and is recorded in the model action journal. Only an approved
+  call saves the memory. A text the store would refuse is answered before any
+  approval.
+
+Still planned: **Save memory** from a reply, separate use switches for global
+and workspace memories per workspace or session, the chosen memories' text in
+the request inspector and as a part of the Context tab estimate, trusted CLI
+memory commands, invalidating summaries that depended on a memory, and the
+acceptance list below. Nothing has run on Windows or in the running desktop
+application.
 
 ## User-selected scope
 

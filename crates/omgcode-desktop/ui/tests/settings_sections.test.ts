@@ -228,11 +228,12 @@ afterEach(() => {
 });
 
 describe("settings navigation", () => {
-  it("lists nine pages in four groups and the setup entry, starts on All workspaces, and marks the shown one", async () => {
+  it("lists ten pages in four groups and the setup entry, starts on All workspaces, and marks the shown one", async () => {
     await startOverview(() => overview());
     expect(navItems().map((item) => item.textContent)).toEqual([
       "Connections",
       "Chat defaults",
+      "Memories",
       "All workspaces",
       "Toolchains",
       "Skills",
@@ -473,6 +474,7 @@ describe("workspaces in the navigation", () => {
     expect(order).toEqual([
       "Connections",
       "Chat defaults",
+      "Memories",
       "Workspaces list",
       "/home/dev/a",
       "/home/dev/b",

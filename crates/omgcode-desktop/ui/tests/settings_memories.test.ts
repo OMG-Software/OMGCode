@@ -1,0 +1,240 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setInvoker } from "../src/ipc/client";
+import type { MemoriesView, MemoryView } from "../src/ipc/types";
+import { HOSTILE } from "../src/mock/fixtures";
+import {
+  ADD_LABEL,
+  createMemoriesPage,
+  GLOBAL_WARNING,
+  PROPOSALS_SWITCH_LABEL,
+  USE_SWITCH_LABEL,
+} from "../src/settings/memories_section";
+import { buttonByText, choose, installFakeIpc, mountRoot, rejection, settle } from "./helpers";
+
+const WORKSPACE = "11111111-1111-4111-8111-111111111111";
+
+function memory(overrides: Partial<MemoryView> = {}): MemoryView {
+  return {
+    id: "22222222-2222-4222-8222-222222222222",
+    revision: 1,
+    scope: "global",
+    workspace_id: null,
+    workspace_registered: false,
+    text: "Prefer metric units.",
+    enabled: true,
+    always: false,
+    source: "operator",
+    source_session_id: null,
+    created_at: "2026-12-01T10:00:00Z",
+    updated_at: "2026-12-01T10:00:00Z",
+    ...overrides,
+  };
+}
+
+function page(overrides: Partial<MemoriesView> = {}): MemoriesView {
+  return {
+    use_memories: true,
+    proposals: true,
+    error: null,
+    workspaces: [{ workspace_id: WORKSPACE, folder_display: "/home/dev/app" }],
+    memories: [],
+    max_text_bytes: 2048,
+    max_memories: 500,
+    ...overrides,
+  };
+}
+
+function switchNamed(root: ParentNode, label: string): HTMLInputElement {
+  const found = root.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  if (found === null) {
+    throw new Error(`No switch ${label}`);
+  }
+  return found;
+}
+
+async function mount(view: MemoriesView, handlers = {}) {
+  const ipc = installFakeIpc({ settings_memories: () => view, ...handlers });
+  const root = mountRoot();
+  const memories = createMemoriesPage();
+  root.append(memories.element);
+  memories.refresh();
+  await settle();
+  return { ipc, root };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  setInvoker(null);
+  vi.useRealTimers();
+  document.body.replaceChildren();
+});
+
+describe("the Memories page (ADR-0167)", () => {
+  it("shows both switches and sends them together", async () => {
+    const { ipc, root } = await mount(page({ proposals: false }), {
+      settings_set_memory_switches: () => page({ use_memories: false, proposals: false }),
+    });
+    const use = switchNamed(root, USE_SWITCH_LABEL);
+    expect(use.checked).toBe(true);
+    expect(switchNamed(root, PROPOSALS_SWITCH_LABEL).checked).toBe(false);
+
+    use.click();
+    await settle();
+    expect(ipc.callsTo("settings_set_memory_switches")).toEqual([
+      {
+        command: "settings_set_memory_switches",
+        args: { use_memories: false, proposals: false },
+      },
+    ]);
+    expect(use.checked).toBe(false);
+  });
+
+  it("adds a workspace memory and warns only while Global is chosen", async () => {
+    const saved = memory({
+      scope: "workspace",
+      workspace_id: WORKSPACE,
+      workspace_registered: true,
+    });
+    const { ipc, root } = await mount(page(), {
+      settings_memory_add: () => page({ memories: [saved] }),
+    });
+    buttonByText(root, ADD_LABEL).click();
+    const text = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Memory text"]');
+    const scope = root.querySelector<HTMLSelectElement>('select[aria-label="Scope"]');
+    if (text === null || scope === null) {
+      throw new Error("no editor");
+    }
+    const warning = Array.from(root.querySelectorAll("p")).find(
+      (node) => node.textContent === GLOBAL_WARNING,
+    );
+    expect(warning?.hidden).toBe(false);
+    expect(buttonByText(root, "Save").disabled).toBe(true);
+
+    text.value = "  Production storage is PostgreSQL. ";
+    text.dispatchEvent(new Event("input"));
+    choose(scope, WORKSPACE);
+    expect(warning?.hidden).toBe(true);
+    buttonByText(root, "Save").click();
+    await settle();
+
+    expect(ipc.callsTo("settings_memory_add")[0]?.args).toEqual({
+      scope: "workspace",
+      workspace_id: WORKSPACE,
+      text: "  Production storage is PostgreSQL. ",
+      enabled: true,
+      always: false,
+    });
+    expect(root.querySelector(".memory-editor")?.hasAttribute("hidden")).toBe(true);
+    expect(root.querySelector(".memory-text")?.textContent).toBe("Prefer metric units.");
+    expect(root.textContent).toContain("Workspace: /home/dev/app");
+  });
+
+  it("edits, disables, and deletes against the shown revision", async () => {
+    const shown = memory({ revision: 4 });
+    const { ipc, root } = await mount(page({ memories: [shown] }), {
+      settings_memory_update: () => page({ memories: [{ ...shown, revision: 5 }] }),
+      settings_memory_delete: () => page(),
+    });
+    buttonByText(root, "Disable").click();
+    await settle();
+    expect(ipc.callsTo("settings_memory_update")[0]?.args).toEqual({
+      id: shown.id,
+      revision: 4,
+      scope: "global",
+      workspace_id: null,
+      text: shown.text,
+      enabled: false,
+      always: false,
+    });
+
+    // Delete asks once on the row before it sends anything.
+    buttonByText(root, "Delete").click();
+    await settle();
+    expect(ipc.callsTo("settings_memory_delete")).toHaveLength(0);
+    expect(root.textContent).toContain("Delete this memory?");
+    const confirm = Array.from(root.querySelectorAll("button")).find(
+      (node) => node.textContent === "Delete" && node.classList.contains("danger"),
+    );
+    confirm?.click();
+    await settle();
+    expect(ipc.callsTo("settings_memory_delete")[0]?.args).toEqual({ id: shown.id, revision: 5 });
+    expect(root.textContent).toContain("No memories are saved.");
+  });
+
+  it("reads again after a conflict and says why", async () => {
+    const shown = memory();
+    const newer = memory({ revision: 2, text: "Prefer SI units." });
+    let reads = 0;
+    const { root } = await mount(page({ memories: [shown] }), {
+      settings_memories: () => {
+        reads += 1;
+        return reads === 1 ? page({ memories: [shown] }) : page({ memories: [newer] });
+      },
+      settings_memory_update: () => rejection("memory_conflict", "The memory changed."),
+    });
+    buttonByText(root, "Disable").click();
+    await settle();
+    expect(root.querySelector('[role="alert"]:not([hidden])')?.textContent).toBe(
+      "The memory changed. (memory_conflict)",
+    );
+    expect(root.querySelector(".memory-text")?.textContent).toBe("Prefer SI units.");
+  });
+
+  it("filters by words and by scope", async () => {
+    const { root } = await mount(
+      page({
+        memories: [
+          memory(),
+          memory({
+            id: "33333333-3333-4333-8333-333333333333",
+            scope: "workspace",
+            workspace_id: WORKSPACE,
+            workspace_registered: true,
+            text: "Run cargo with --locked.",
+          }),
+        ],
+      }),
+    );
+    const search = root.querySelector<HTMLInputElement>('input[type="search"]');
+    const filter = root.querySelector<HTMLSelectElement>('select[aria-label="Show"]');
+    if (search === null || filter === null) {
+      throw new Error("no filters");
+    }
+    search.value = "CARGO";
+    search.dispatchEvent(new Event("input"));
+    expect(Array.from(root.querySelectorAll(".memory-text")).map((n) => n.textContent)).toEqual([
+      "Run cargo with --locked.",
+    ]);
+    search.value = "";
+    search.dispatchEvent(new Event("input"));
+    choose(filter, "global");
+    expect(Array.from(root.querySelectorAll(".memory-text")).map((n) => n.textContent)).toEqual([
+      "Prefer metric units.",
+    ]);
+  });
+
+  it("shows an unreadable store and offers no change", async () => {
+    const { root } = await mount(
+      page({ error: { code: "memory_store_damaged", message: "The file is not valid." } }),
+    );
+    expect(root.textContent).toContain("chat runs without memories");
+    expect(buttonByText(root, ADD_LABEL).disabled).toBe(true);
+    expect(switchNamed(root, USE_SWITCH_LABEL).disabled).toBe(true);
+  });
+
+  it("shows hostile memory text as inert text", async () => {
+    const { root } = await mount(
+      page({
+        memories: [memory({ text: `${HOSTILE.img} ${HOSTILE.rtl}`, source: "model_proposal" })],
+      }),
+    );
+    expect(root.querySelector("img")).toBeNull();
+    expect(root.querySelector(".memory-text")?.textContent).toContain("<img");
+    expect(root.textContent).toContain("Model proposal you approved");
+    const label = buttonByText(root, "Edit").getAttribute("aria-label") ?? "";
+    expect(label).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
+  });
+});

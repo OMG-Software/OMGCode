@@ -10,6 +10,7 @@ type Entry = readonly [id: SectionId, label: string, icon: IconName];
 const CHAT_ENTRIES: ReadonlyArray<Entry> = [
   ["connections", "Connections", "plug"],
   ["chat", "Chat defaults", "settings"],
+  ["memories", "Memories", "bookmark"],
 ];
 /** The entry after the workspace list that shows every workspace. */
 const ALL_WORKSPACES: Entry = ["workspaces", "All workspaces", "list"];
@@ -39,6 +40,7 @@ export const SECTIONS: ReadonlyArray<readonly [SectionId, string]> = [
 export const GROUP_OF: Readonly<Record<SectionId, string>> = {
   connections: "Chat",
   chat: "Chat",
+  memories: "Chat",
   workspaces: "Workspaces",
   toolchains: "System",
   skills: "System",

@@ -292,6 +292,57 @@ export interface UpdateView {
   error: { code: string; message: string } | null;
 }
 
+/** Where a saved memory applies (ADR-0167). */
+export type MemoryScopeKind = "global" | "workspace";
+/** How a memory was first saved: typed by the operator, or a model's approved proposal. */
+export type MemorySourceKind = "operator" | "model_proposal";
+
+/** One saved memory. The text is operator-approved but untrusted; it is shown as text only. */
+export interface MemoryView {
+  id: string;
+  revision: number;
+  scope: MemoryScopeKind;
+  workspace_id: string | null;
+  /** Whether that workspace is registered; a memory of an unregistered one is never sent. */
+  workspace_registered: boolean;
+  text: string;
+  enabled: boolean;
+  /** Whether every request in its scope carries it, ahead of the keyword match. */
+  always: boolean;
+  source: MemorySourceKind;
+  source_session_id: string | null;
+  /** RFC 3339 in UTC. */
+  created_at: string;
+  updated_at: string;
+}
+
+/** A workspace a memory can belong to. */
+export interface MemoryWorkspaceView {
+  workspace_id: string;
+  folder_display: string;
+}
+
+/** The Memories page (ADR-0167): the two switches and every saved memory, newest change first. */
+export interface MemoriesView {
+  use_memories: boolean;
+  proposals: boolean;
+  /** Why the store could not be read; nothing can be changed until it can. */
+  error: IpcError | null;
+  workspaces: MemoryWorkspaceView[];
+  memories: MemoryView[];
+  max_text_bytes: number;
+  max_memories: number;
+}
+
+/** The fields a memory is saved with. */
+export interface MemoryDraft {
+  scope: MemoryScopeKind;
+  workspace_id: string | null;
+  text: string;
+  enabled: boolean;
+  always: boolean;
+}
+
 /** A saved update package: its file name only, never its folder. */
 export interface UpdateDownloadResult {
   file_name: string;
@@ -306,6 +357,7 @@ export type ApprovalOperation =
   | "file_write"
   | "git_push"
   | "git_write"
+  | "memory"
   | "network";
 
 export interface ApprovalView {

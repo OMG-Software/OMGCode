@@ -1,0 +1,202 @@
+//! The memory store's file: `<data_root>/memories-v1/memories.json`.
+//!
+//! The directory and its files are opened through the private-store
+//! primitives, so a link, a non-regular entry, or an entry another account
+//! can reach is refused rather than followed. A write holds the exclusive
+//! lock on `memories-v1/lock`, reads the current file, applies one change,
+//! writes it to a fresh `stage` file, syncs it, renames it over the store,
+//! and syncs the directory. Readers take no lock: each replacement is one
+//! rename, so a reader sees the whole old file or the whole new one.
+
+use std::ffi::OsStr;
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use omgcode_platform::private_store::PrivateDirectory;
+use serde::{Deserialize, Serialize};
+
+use super::{MAX_MEMORIES, MemoryError, MemoryRecord, MemorySettings, MemorySnapshot, check_text};
+use crate::storage::LockedFile;
+
+const DIRECTORY: &str = "memories-v1";
+const STORE_FILE: &str = "memories.json";
+const LOCK_FILE: &str = "lock";
+const STAGE_FILE: &str = "stage";
+/// The only file format version this build reads and writes.
+const VERSION: u32 = 1;
+/// Largest store file read. 500 records of 2 KiB text whose every byte JSON
+/// doubles, with their fields, stay well below it.
+const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+/// How long a writer waits for another writer's lock.
+const BUSY_WAIT: Duration = Duration::from_secs(2);
+const BUSY_POLL: Duration = Duration::from_millis(20);
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StoreFile {
+    version: u32,
+    revision: u64,
+    settings: MemorySettings,
+    records: Vec<MemoryRecord>,
+}
+
+/// Read the store; see [`super::load`].
+pub(super) fn load(data_root: &Path) -> Result<MemorySnapshot, MemoryError> {
+    let Some(directory) = open_directory(data_root, false)? else {
+        return Ok(MemorySnapshot::default());
+    };
+    read(&directory)
+}
+
+/// Apply `change` to the current store under the lock and save the result.
+/// Nothing is written when `change` fails. The store revision grows by one.
+pub(super) fn update<T>(
+    data_root: &Path,
+    change: impl FnOnce(&mut MemorySnapshot) -> Result<T, MemoryError>,
+) -> Result<T, MemoryError> {
+    let directory = open_directory(data_root, true)?.ok_or(MemoryError::Damaged(
+        "the memory directory could not be created",
+    ))?;
+    let _lock = lock(&directory)?;
+    let mut snapshot = read(&directory)?;
+    let result = change(&mut snapshot)?;
+    snapshot.revision = snapshot
+        .revision
+        .checked_add(1)
+        .ok_or(MemoryError::Damaged("revision overflow"))?;
+    write(&directory, &snapshot)?;
+    Ok(result)
+}
+
+fn io(operation: &'static str) -> impl Fn(io::Error) -> MemoryError {
+    move |source| MemoryError::Io { operation, source }
+}
+
+/// Open `memories-v1` below the private data root, creating it when `create`
+/// is set. `None` when it does not exist and `create` is not set.
+fn open_directory(data_root: &Path, create: bool) -> Result<Option<PrivateDirectory>, MemoryError> {
+    let root = PrivateDirectory::open(data_root).map_err(io("opened"))?;
+    let name = OsStr::new(DIRECTORY);
+    if root.exists(name).map_err(io("inspected"))? {
+        return root.open_dir(name).map(Some).map_err(io("opened"));
+    }
+    if !create {
+        return Ok(None);
+    }
+    let created = root.create_dir(name).map_err(io("created"))?;
+    root.sync().map_err(io("synced"))?;
+    Ok(Some(created))
+}
+
+/// Take the store's writer lock, waiting up to [`BUSY_WAIT`].
+fn lock(directory: &PrivateDirectory) -> Result<LockedFile, MemoryError> {
+    let name = OsStr::new(LOCK_FILE);
+    let started = Instant::now();
+    loop {
+        let file = if directory.exists(name).map_err(io("inspected"))? {
+            directory.open_file(name, true).map_err(io("locked"))?
+        } else {
+            match directory.create_file(name) {
+                Ok(file) => file,
+                // Another writer created it first; open that one.
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(io("locked")(error)),
+            }
+        };
+        match LockedFile::try_lock(file) {
+            Ok(locked) => return Ok(locked),
+            Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < BUSY_WAIT => {
+                std::thread::sleep(BUSY_POLL);
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Err(MemoryError::Busy),
+            Err(std::fs::TryLockError::Error(error)) => return Err(io("locked")(error)),
+        }
+    }
+}
+
+fn read(directory: &PrivateDirectory) -> Result<MemorySnapshot, MemoryError> {
+    let name = OsStr::new(STORE_FILE);
+    if !directory.exists(name).map_err(io("inspected"))? {
+        return Ok(MemorySnapshot::default());
+    }
+    let file = directory.open_file(name, false).map_err(io("read"))?;
+    let mut bytes = Vec::new();
+    // One byte more than the bound shows a file over it.
+    file.take(MAX_FILE_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(io("read"))?;
+    if u64::try_from(bytes.len()).map_or(true, |length| length > MAX_FILE_BYTES) {
+        return Err(MemoryError::Damaged("the file is larger than 4 MiB"));
+    }
+    // The empty file the first write creates before replacing it.
+    if bytes.is_empty() {
+        return Ok(MemorySnapshot::default());
+    }
+    let parsed: StoreFile = serde_json::from_slice(&bytes)
+        .map_err(|_| MemoryError::Damaged("the file is not valid"))?;
+    if parsed.version != VERSION {
+        return Err(MemoryError::Damaged("the file has an unknown version"));
+    }
+    validate(&parsed.records)?;
+    Ok(MemorySnapshot {
+        revision: parsed.revision,
+        settings: parsed.settings,
+        records: parsed.records,
+    })
+}
+
+/// Check what a file holds by the rules a save applies, so a hand-edited file
+/// can never put more into a request than the window could.
+fn validate(records: &[MemoryRecord]) -> Result<(), MemoryError> {
+    if records.len() > MAX_MEMORIES {
+        return Err(MemoryError::Damaged("the file holds too many memories"));
+    }
+    let mut ids = std::collections::HashSet::new();
+    for record in records {
+        if !ids.insert(record.id) {
+            return Err(MemoryError::Damaged("two memories share an identifier"));
+        }
+        if record.revision == 0 {
+            return Err(MemoryError::Damaged("a memory has revision 0"));
+        }
+        match check_text(&record.text) {
+            Ok(text) if text == record.text => {}
+            _ => return Err(MemoryError::Damaged("a memory's text is not valid")),
+        }
+    }
+    Ok(())
+}
+
+fn write(directory: &PrivateDirectory, snapshot: &MemorySnapshot) -> Result<(), MemoryError> {
+    let bytes = serde_json::to_vec_pretty(&StoreFile {
+        version: VERSION,
+        revision: snapshot.revision,
+        settings: snapshot.settings,
+        records: snapshot.records.clone(),
+    })
+    .map_err(|_| MemoryError::Damaged("the store cannot be encoded"))?;
+    if u64::try_from(bytes.len()).map_or(true, |length| length > MAX_FILE_BYTES) {
+        return Err(MemoryError::Damaged("the store would be larger than 4 MiB"));
+    }
+    let stage = OsStr::new(STAGE_FILE);
+    let target = OsStr::new(STORE_FILE);
+    // A stage left by an interrupted write holds nothing the store relies on.
+    if directory.exists(stage).map_err(io("inspected"))? {
+        directory.remove_file(stage).map_err(io("written"))?;
+    }
+    let mut file = directory.create_file(stage).map_err(io("written"))?;
+    file.write_all(&bytes).map_err(io("written"))?;
+    file.sync_all().map_err(io("written"))?;
+    drop(file);
+    // The replacement needs an existing target. The first write creates an
+    // empty one, which reads as an empty store if nothing follows.
+    if !directory.exists(target).map_err(io("inspected"))? {
+        let empty = directory.create_file(target).map_err(io("written"))?;
+        empty.sync_all().map_err(io("written"))?;
+    }
+    directory
+        .replace_file(stage, target)
+        .map_err(io("written"))?;
+    directory.sync().map_err(io("synced"))
+}

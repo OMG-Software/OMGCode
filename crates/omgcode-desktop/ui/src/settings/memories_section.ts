@@ -1,0 +1,426 @@
+import { button, el, neutralise, replaceChildren } from "../dom";
+import { toIpcError } from "../ipc/errors";
+import { settingsApi } from "../ipc/settings_client";
+import type { MemoriesView, MemoryDraft, MemoryScopeKind, MemoryView } from "../ipc/types";
+import { card, pageHead } from "../ui/cards";
+import { emptyLine, facts } from "./parts";
+
+export const MEMORIES_HELP =
+  "Memories are facts and preferences that OMGCode sends with later chat requests, to every model connection. Each request carries only the enabled memories that share words with your message, plus the ones marked Always send, up to 12 memories and 8 KiB. A workspace memory reaches that workspace's sessions; a global memory reaches every workspace. Models can propose a memory, but nothing is saved until you approve the exact text in the approvals window. Memories are supporting context, not permissions: they cannot approve or allow anything. Never save passwords, keys, or tokens here.";
+export const USE_SWITCH_LABEL = "Send saved memories with chat requests";
+export const PROPOSALS_SWITCH_LABEL = "Let models propose memories (each needs your approval)";
+export const ADD_LABEL = "Add memory";
+export const GLOBAL_WARNING =
+  "Global: every workspace's sessions can receive this text, including other projects.";
+const SEARCH_LABEL = "Search memories";
+const ALL_SCOPES = "all";
+
+export interface MemoriesPage {
+  element: HTMLElement;
+  /** Reads the memories from Rust again. A draft in the editor is kept. */
+  refresh(): void;
+}
+
+/** The memory the editor changes, or `null` while it adds a new one. */
+interface Editing {
+  id: string | null;
+  revision: number;
+}
+
+/** A scope choice's option value: `global`, or a workspace identifier. */
+function scopeValue(scope: MemoryScopeKind, workspaceId: string | null): string {
+  return scope === "global" || workspaceId === null ? "global" : workspaceId;
+}
+
+/** The byte length Rust checks, after the same trimming. */
+function textBytes(text: string): number {
+  return new TextEncoder().encode(text.trim()).length;
+}
+
+/**
+ * The Memories page under Chat (ADR-0167): the two switches, an editor that adds or changes one
+ * memory, a search over the saved memories, and one row per memory with Edit, Enable or Disable,
+ * and Delete. Delete asks once on the row. The page keeps its own state, which is not part of
+ * the settings overview. Memory text is model- or operator-written and is only ever shown as
+ * text. Every change returns the whole page from Rust; a change made against an older view is
+ * refused as `memory_conflict` and the page reads again.
+ */
+export function createMemoriesPage(): MemoriesPage {
+  let view: MemoriesView | null = null;
+  let busy = false;
+  let error: string | null = null;
+  let editing: Editing | null = null;
+  let confirmingDelete: string | null = null;
+
+  const useSwitch = el("input", {
+    attrs: { type: "checkbox", id: "memory-use-switch", "aria-label": USE_SWITCH_LABEL },
+  });
+  const proposalsSwitch = el("input", {
+    attrs: {
+      type: "checkbox",
+      id: "memory-proposals-switch",
+      "aria-label": PROPOSALS_SWITCH_LABEL,
+    },
+  });
+  for (const input of [useSwitch, proposalsSwitch]) {
+    input.addEventListener("click", (event) => {
+      if (busy) {
+        event.preventDefault();
+      }
+    });
+    input.addEventListener("change", () => {
+      const useMemories = useSwitch.checked;
+      const proposals = proposalsSwitch.checked;
+      void run(() => settingsApi.setMemorySwitches(useMemories, proposals));
+    });
+  }
+
+  const addButton = button(ADD_LABEL, () => openEditor(null), { class: "primary" });
+  const problem = el("p", { class: "error", attrs: { role: "alert" } });
+  const storeProblem = el("p", { class: "error", attrs: { role: "alert" } });
+
+  // The editor: built once, so typing keeps focus across redraws.
+  const editorTitle = el("h3", { class: "memory-editor-title" });
+  const textInput = el("textarea", {
+    attrs: { "aria-label": "Memory text", rows: "4", spellcheck: "true" },
+  });
+  const counter = el("p", { class: "byte-counter muted", attrs: { "aria-live": "polite" } });
+  const scopeSelect = el("select", { attrs: { "aria-label": "Scope" } });
+  const globalWarning = el("p", { class: "memory-warning", text: GLOBAL_WARNING });
+  const enabledBox = el("input", { attrs: { type: "checkbox", "aria-label": "Enabled" } });
+  const alwaysBox = el("input", { attrs: { type: "checkbox", "aria-label": "Always send" } });
+  const saveButton = button("Save", () => void save(), { class: "primary" });
+  const cancelButton = button("Cancel", () => closeEditor());
+  textInput.addEventListener("input", () => drawEditor());
+  scopeSelect.addEventListener("change", () => drawEditor());
+  const editor = el(
+    "div",
+    { class: "memory-editor" },
+    editorTitle,
+    textInput,
+    counter,
+    el("label", { class: "field" }, el("span", { text: "Scope" }), scopeSelect),
+    globalWarning,
+    el("label", { class: "switch-row" }, enabledBox, "Enabled"),
+    el(
+      "label",
+      { class: "switch-row" },
+      alwaysBox,
+      "Always send in its scope, whatever the message says",
+    ),
+    el("div", { class: "row-actions save-row" }, cancelButton, saveButton),
+  );
+  editor.hidden = true;
+
+  const search = el("input", {
+    attrs: { type: "search", "aria-label": SEARCH_LABEL, placeholder: SEARCH_LABEL },
+  });
+  const scopeFilter = el("select", { attrs: { "aria-label": "Show" } });
+  search.addEventListener("input", () => drawList());
+  scopeFilter.addEventListener("change", () => drawList());
+  const count = el("p", { class: "muted" });
+  const list = el("div", { class: "memory-list" });
+
+  const element = el(
+    "div",
+    { class: "memories-page" },
+    pageHead("Chat", "Memories", MEMORIES_HELP, addButton),
+    storeProblem,
+    card(
+      "Use",
+      el("label", { class: "switch-row" }, useSwitch, USE_SWITCH_LABEL),
+      el("label", { class: "switch-row" }, proposalsSwitch, PROPOSALS_SWITCH_LABEL),
+      el("p", {
+        class: "muted",
+        text: "Turning memories off keeps every saved memory. Deleting one stops it being sent; copies already sent to a provider are outside OMGCode.",
+      }),
+    ),
+    problem,
+    card("Memory", editor),
+    card(
+      "Saved memories",
+      el("div", { class: "memory-filters" }, search, scopeFilter),
+      count,
+      list,
+    ),
+  );
+  const editorCard = editor.parentElement;
+
+  async function run(work: () => Promise<MemoriesView>): Promise<boolean> {
+    if (busy) {
+      return false;
+    }
+    busy = true;
+    error = null;
+    draw();
+    let done = false;
+    try {
+      view = await work();
+      done = true;
+    } catch (reason) {
+      const failure = toIpcError(reason);
+      error = `${failure.message} (${failure.code})`;
+      // A change made against an older view: show the current one.
+      if (failure.code === "memory_conflict" || failure.code === "memory_not_found") {
+        try {
+          view = await settingsApi.memories();
+        } catch {
+          // The error above already says what failed.
+        }
+      }
+    }
+    busy = false;
+    draw();
+    return done;
+  }
+
+  function workspaceName(workspaceId: string | null): string {
+    const found = view?.workspaces.find((workspace) => workspace.workspace_id === workspaceId);
+    return found === undefined ? "Unregistered workspace" : found.folder_display;
+  }
+
+  function scopeLabel(memory: MemoryView): string {
+    if (memory.scope === "global") {
+      return "Global";
+    }
+    const name = workspaceName(memory.workspace_id);
+    return memory.workspace_registered ? `Workspace: ${name}` : `${name} (never sent)`;
+  }
+
+  function fillScopeOptions(select: HTMLSelectElement, keep: MemoryView | null): void {
+    const options: HTMLOptionElement[] = [
+      el("option", { text: "Global", attrs: { value: "global" } }),
+    ];
+    for (const workspace of view?.workspaces ?? []) {
+      options.push(
+        el("option", {
+          text: `Workspace: ${workspace.folder_display}`,
+          attrs: { value: workspace.workspace_id },
+        }),
+      );
+    }
+    // An edit may keep a scope whose workspace is no longer offered.
+    if (
+      keep !== null &&
+      keep.workspace_id !== null &&
+      !options.some((option) => option.value === keep.workspace_id)
+    ) {
+      options.push(
+        el("option", {
+          text: `${workspaceName(keep.workspace_id)} (never sent)`,
+          attrs: { value: keep.workspace_id },
+        }),
+      );
+    }
+    replaceChildren(select, ...options);
+  }
+
+  function openEditor(memory: MemoryView | null): void {
+    if (view === null || view.error !== null) {
+      return;
+    }
+    editing =
+      memory === null ? { id: null, revision: 0 } : { id: memory.id, revision: memory.revision };
+    fillScopeOptions(scopeSelect, memory);
+    textInput.value = memory?.text ?? "";
+    scopeSelect.value = memory === null ? "global" : scopeValue(memory.scope, memory.workspace_id);
+    enabledBox.checked = memory?.enabled ?? true;
+    alwaysBox.checked = memory?.always ?? false;
+    draw();
+    textInput.focus();
+  }
+
+  function closeEditor(): void {
+    editing = null;
+    draw();
+    addButton.focus();
+  }
+
+  function draft(): MemoryDraft {
+    const choice = scopeSelect.value;
+    return choice === "global"
+      ? {
+          scope: "global",
+          workspace_id: null,
+          text: textInput.value,
+          enabled: enabledBox.checked,
+          always: alwaysBox.checked,
+        }
+      : {
+          scope: "workspace",
+          workspace_id: choice,
+          text: textInput.value,
+          enabled: enabledBox.checked,
+          always: alwaysBox.checked,
+        };
+  }
+
+  async function save(): Promise<void> {
+    const target = editing;
+    if (target === null || busy) {
+      return;
+    }
+    const fields = draft();
+    const saved = await run(() =>
+      target.id === null
+        ? settingsApi.addMemory(fields)
+        : settingsApi.updateMemory(target.id, target.revision, fields),
+    );
+    if (saved) {
+      editing = null;
+      draw();
+      addButton.focus();
+    }
+  }
+
+  function toggle(memory: MemoryView): void {
+    void run(() =>
+      settingsApi.updateMemory(memory.id, memory.revision, {
+        scope: memory.scope,
+        workspace_id: memory.workspace_id,
+        text: memory.text,
+        enabled: !memory.enabled,
+        always: memory.always,
+      }),
+    );
+  }
+
+  function remove(memory: MemoryView): void {
+    confirmingDelete = null;
+    void run(() => settingsApi.deleteMemory(memory.id, memory.revision));
+  }
+
+  function matches(memory: MemoryView, words: string[], scope: string): boolean {
+    if (scope !== ALL_SCOPES && scopeValue(memory.scope, memory.workspace_id) !== scope) {
+      return false;
+    }
+    const haystack = `${memory.text}\n${scopeLabel(memory)}`.toLowerCase();
+    return words.every((word) => haystack.includes(word));
+  }
+
+  function memoryRow(memory: MemoryView): HTMLElement {
+    const body = el("p", { class: "memory-text", text: memory.text });
+    const details = facts([
+      ["Scope", scopeLabel(memory)],
+      ["Source", memory.source === "operator" ? "Added by you" : "Model proposal you approved"],
+      [
+        "State",
+        `${memory.enabled ? "Enabled" : "Disabled"}${memory.always ? ", always sent" : ""}`,
+      ],
+      ["Revision", String(memory.revision)],
+      ["Updated", memory.updated_at],
+    ]);
+    const short = neutralise(memory.text.slice(0, 40));
+    const actions = el("div", { class: "row-actions" });
+    if (confirmingDelete === memory.id) {
+      actions.append(
+        el("span", { class: "memory-warning", text: "Delete this memory?" }),
+        button("Keep", () => {
+          confirmingDelete = null;
+          drawList();
+        }),
+        button("Delete", () => remove(memory), { class: "danger" }),
+      );
+    } else {
+      const edit = button("Edit", () => openEditor(memory));
+      edit.setAttribute("aria-label", `Edit memory: ${short}`);
+      const state = button(memory.enabled ? "Disable" : "Enable", () => toggle(memory));
+      state.setAttribute("aria-label", `${memory.enabled ? "Disable" : "Enable"} memory: ${short}`);
+      const del = button("Delete", () => {
+        confirmingDelete = memory.id;
+        drawList();
+      });
+      del.setAttribute("aria-label", `Delete memory: ${short}`);
+      actions.append(edit, state, del);
+    }
+    const item = el("li", { class: memory.enabled ? "row memory-row" : "row memory-row disabled" });
+    item.append(el("div", { class: "row-body" }, body, details, actions));
+    return item;
+  }
+
+  function drawList(): void {
+    if (view === null) {
+      replaceChildren(list);
+      count.textContent = "";
+      return;
+    }
+    const chosen = scopeFilter.value;
+    const filterOptions: HTMLOptionElement[] = [
+      el("option", { text: "All scopes", attrs: { value: ALL_SCOPES } }),
+      el("option", { text: "Global", attrs: { value: "global" } }),
+      ...view.workspaces.map((workspace) =>
+        el("option", {
+          text: `Workspace: ${workspace.folder_display}`,
+          attrs: { value: workspace.workspace_id },
+        }),
+      ),
+    ];
+    replaceChildren(scopeFilter, ...filterOptions);
+    scopeFilter.value = filterOptions.some((option) => option.value === chosen)
+      ? chosen
+      : ALL_SCOPES;
+    const words = search.value
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((word) => word.length > 0);
+    const shown = view.memories.filter((memory) => matches(memory, words, scopeFilter.value));
+    count.textContent = `${shown.length} of ${view.memories.length} memories shown (at most ${view.max_memories} can be saved).`;
+    replaceChildren(
+      list,
+      view.memories.length === 0
+        ? emptyLine("No memories are saved.")
+        : shown.length === 0
+          ? emptyLine("No memory matches.")
+          : el("ul", { class: "row-list" }, ...shown.map(memoryRow)),
+    );
+  }
+
+  function drawEditor(): void {
+    const open = editing !== null;
+    editor.hidden = !open;
+    if (editorCard !== null) {
+      editorCard.hidden = !open;
+    }
+    if (!open || view === null) {
+      return;
+    }
+    editorTitle.textContent = editing?.id === null ? "Add a memory" : "Edit memory";
+    const bytes = textBytes(textInput.value);
+    counter.textContent = `${bytes} of ${view.max_text_bytes} bytes`;
+    counter.classList.toggle("over", bytes > view.max_text_bytes);
+    globalWarning.hidden = scopeSelect.value !== "global";
+    saveButton.disabled = bytes === 0 || bytes > view.max_text_bytes;
+  }
+
+  function draw(): void {
+    const usable = view !== null && view.error === null;
+    if (!busy) {
+      useSwitch.disabled = !usable;
+      proposalsSwitch.disabled = !usable;
+      addButton.disabled = !usable;
+    }
+    for (const control of [useSwitch, proposalsSwitch, addButton, saveButton]) {
+      control.setAttribute("aria-disabled", String(busy || control.disabled));
+    }
+    useSwitch.checked = view?.use_memories ?? false;
+    proposalsSwitch.checked = view?.proposals ?? false;
+    const storeError = view?.error ?? null;
+    storeProblem.textContent =
+      storeError === null
+        ? ""
+        : `The memory store cannot be read, so chat runs without memories: ${storeError.message} (${storeError.code})`;
+    storeProblem.hidden = storeError === null;
+    problem.textContent = error ?? "";
+    problem.hidden = error === null;
+    drawEditor();
+    drawList();
+  }
+
+  draw();
+  return {
+    element,
+    refresh() {
+      void run(settingsApi.memories);
+    },
+  };
+}

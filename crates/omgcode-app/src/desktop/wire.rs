@@ -850,6 +850,8 @@ pub enum ApprovalOperationDto {
     GitWrite,
     /// One model `web_fetch` of an exact URL (ADR-0098).
     Network,
+    /// Saving one memory a model proposed (ADR-0167).
+    Memory,
 }
 
 impl From<ApprovalOperation> for ApprovalOperationDto {
@@ -861,6 +863,7 @@ impl From<ApprovalOperation> for ApprovalOperationDto {
             ApprovalOperation::GitPush => Self::GitPush,
             ApprovalOperation::GitWrite => Self::GitWrite,
             ApprovalOperation::Network => Self::Network,
+            ApprovalOperation::Memory => Self::Memory,
         }
     }
 }

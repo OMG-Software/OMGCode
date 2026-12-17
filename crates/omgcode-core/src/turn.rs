@@ -45,6 +45,7 @@ use crate::git_write::{
     GitWriteRequest, MAX_BRANCH_BYTES as MAX_GIT_WRITE_BRANCH_BYTES,
     MAX_MESSAGE_CHARS as MAX_GIT_WRITE_MESSAGE_CHARS, MAX_PATHS as MAX_GIT_WRITE_PATHS,
 };
+use crate::memory::MemoriesPrompt;
 use crate::policy::{
     Access, DecisionReason, PermissionSet, SessionBinding, WorkspaceId, WriteTool,
 };
@@ -56,9 +57,9 @@ use crate::provider::Usage;
 use crate::replacement::{CheckpointError, RecordedArtifact};
 use crate::run::{GitReadLease, watch_git_read};
 use crate::session::{
-    MAX_MESSAGE_BYTES, MAX_REPLY_BYTES, ManifestProjectInstructions, ManifestSkill, MessageRole,
-    NativePath, RecordedMessage, RequestManifest, SessionError, SessionJournal, ToolOutcome,
-    reply_parts, sha256_hex,
+    MAX_MESSAGE_BYTES, MAX_REPLY_BYTES, ManifestMemory, ManifestProjectInstructions, ManifestSkill,
+    MessageRole, NativePath, RecordedMessage, RequestManifest, SessionError, SessionJournal,
+    ToolOutcome, reply_parts, sha256_hex,
 };
 use crate::web_fetch::{
     DEFAULT_RESULT_BYTES, FetchError, FetchUrl, HttpsFetcher, MAX_RESULT_BYTES, MAX_TEXT_BYTES,
@@ -70,6 +71,7 @@ pub(crate) mod command_accounts;
 mod git_tool;
 mod git_write_tool;
 mod granted_folder;
+mod memory_tool;
 pub use granted_folder::{
     SavedFolders, advertise_folders, folder_schema_bytes, replay_authorized, saved_result_folders,
 };
@@ -99,12 +101,13 @@ pub use review::{
 /// lists only the profiles assigned to the session's workspace and withholds
 /// the tool while none is assigned (ADR-0107). Version `0.11.0` adds
 /// `workspace_git_read` (ADR-0133). Version `0.12.0` adds
-/// `workspace_git_write` (ADR-0134). A granted folder (ADR-0118) adds
+/// `workspace_git_write` (ADR-0134). Version `0.13.0` adds `memory_propose`
+/// (ADR-0167). A granted folder (ADR-0118) adds
 /// an optional `folder` property to the read, list, and six file-write tools
 /// only while the workspace holds one, and does not change the version.
 /// Journals record the version that was advertised; earlier versions replay
 /// unchanged.
-pub const TOOL_SCHEMA_VERSION: &str = "0.12.0";
+pub const TOOL_SCHEMA_VERSION: &str = "0.13.0";
 
 /// Maximum tool calls accepted from one model response.
 pub const MAX_TOOL_CALLS_PER_ROUND: usize = 8;
@@ -186,6 +189,8 @@ const WEB_FETCH_DIGEST_DOMAIN: &[u8] = b"omgcode-web-fetch-v1";
 const GIT_READ_DIGEST_DOMAIN: &[u8] = b"omgcode-git-read-v1";
 /// Domain tag for Git-write approval digests (ADR-0134).
 const GIT_WRITE_DIGEST_DOMAIN: &[u8] = b"omgcode-git-write-v1";
+/// Domain tag for memory-proposal approval digests (ADR-0167).
+const MEMORY_PROPOSE_DIGEST_DOMAIN: &[u8] = b"omgcode-memory-propose-v1";
 /// The least room a Git-read result needs for repository text after its label
 /// and header. A smaller message limit is refused before any approval.
 const MIN_GIT_READ_BODY_BYTES: usize = 1024;
@@ -590,6 +595,13 @@ pub fn git_read_tool_definition() -> ToolDefinition {
     }
 }
 
+/// The memory proposal tool (ADR-0167). It is advertised in a tool-enabled
+/// turn of a v3 journal outside a review when the memory store's proposals
+/// switch is on, and every call needs the operator's approval.
+pub fn memory_propose_tool_definition() -> ToolDefinition {
+    memory_tool::definition()
+}
+
 /// The Git write tool (ADR-0134). It is advertised only under live
 /// `model_tools`, a `git` state that permits it, and `read` and `write`
 /// states that permit the file tools, when a worker program was supplied and
@@ -782,6 +794,9 @@ pub enum ToolName {
     ReviewFetchFile,
     /// Add, replace, or delete one draft review comment (ADR-0144).
     ReviewDraftComment,
+    /// Propose one memory, saved only after the operator approves it
+    /// (ADR-0167).
+    MemoryPropose,
 }
 
 impl ToolName {
@@ -802,6 +817,7 @@ impl ToolName {
             Self::GitWrite => "workspace_git_write",
             Self::ReviewFetchFile => review_session::FETCH_NAME,
             Self::ReviewDraftComment => review_session::DRAFT_NAME,
+            Self::MemoryPropose => memory_tool::NAME,
         }
     }
 
@@ -812,7 +828,8 @@ impl ToolName {
             | Self::EditFile
             | Self::MultiEditFile
             | Self::GitWrite
-            | Self::ReviewDraftComment => MAX_WRITE_TOOL_ARGUMENT_BYTES,
+            | Self::ReviewDraftComment
+            | Self::MemoryPropose => MAX_WRITE_TOOL_ARGUMENT_BYTES,
             _ => MAX_TOOL_ARGUMENT_BYTES,
         }
     }
@@ -924,6 +941,14 @@ pub enum ToolArguments {
     ReviewDraft {
         /// The checked call.
         draft: crate::review::tools::DraftCall,
+    },
+    /// Propose one memory (ADR-0167). The text is untrusted model text until
+    /// the store's checks accept it at dispatch.
+    MemoryPropose {
+        /// The proposed text as the model wrote it.
+        text: String,
+        /// Where it would apply.
+        scope: memory_tool::ProposedScope,
     },
 }
 
@@ -1309,6 +1334,7 @@ impl ToolCall {
             ToolName::GitWrite => Self::parse_git_write(arguments_object)?,
             ToolName::ReviewFetchFile => review_session::parse_fetch(arguments_object)?,
             ToolName::ReviewDraftComment => review_session::parse_draft(arguments_object)?,
+            ToolName::MemoryPropose => memory_tool::parse(arguments_object)?,
         };
         Ok(Self {
             call_id: call_id.to_owned(),
@@ -1460,7 +1486,8 @@ impl ToolCall {
             | ToolArguments::GitRead { .. }
             | ToolArguments::GitWrite { .. }
             | ToolArguments::ReviewFetch { .. }
-            | ToolArguments::ReviewDraft { .. } => "",
+            | ToolArguments::ReviewDraft { .. }
+            | ToolArguments::MemoryPropose { .. } => "",
         }
     }
 
@@ -1686,6 +1713,11 @@ pub enum TurnError {
     /// (ADR-0125).
     #[error("the project instructions were withdrawn")]
     ProjectInstructionsWithdrawn,
+    /// A saved memory an earlier request of this turn carried was changed,
+    /// deleted, or disabled, or the operator switched memories off
+    /// (ADR-0167).
+    #[error("a saved memory was changed or withdrawn")]
+    MemoriesWithdrawn,
     /// A folder that supplied results in this turn is no longer authorized.
     #[error("access to a folder needed for the next model request was withdrawn")]
     FolderAccessWithdrawn,
@@ -1840,6 +1872,7 @@ pub struct TurnRuntime<'a> {
     file_text_guard: Option<&'a dyn Fn(&str) -> bool>,
     skills: Vec<SkillPrompt>,
     project_instructions: Option<ProjectInstructionsPrompt>,
+    memories: Option<MemoriesPrompt>,
     approval_wait: Option<ApprovalWaitSlot>,
     /// The network boundary of `web_fetch`. The runtime holds one shared
     /// handle for its lifetime and drops it with itself. The default is a
@@ -1882,6 +1915,7 @@ impl<'a> TurnRuntime<'a> {
             file_text_guard: None,
             skills: Vec::new(),
             project_instructions: None,
+            memories: None,
             approval_wait: None,
             web_fetcher: Arc::new(HttpsFetcher::new()),
             git_worker: None,
@@ -1973,6 +2007,21 @@ impl<'a> TurnRuntime<'a> {
         self
     }
 
+    /// Send the saved memories the caller chose with
+    /// [`MemoriesPrompt::choose`] with every model request of the turn
+    /// (ADR-0167).
+    ///
+    /// The text is untrusted as instructions, request-only, and never
+    /// recorded: the manifest records each memory's identifier, revision,
+    /// scope, and digest. The runtime rechecks the store before every model
+    /// request and ends the turn as `memories_withdrawn` when one of them was
+    /// changed, deleted, or disabled, or memories were switched off.
+    #[must_use]
+    pub fn with_memories(mut self, memories: Option<MemoriesPrompt>) -> Self {
+        self.memories = memories;
+        self
+    }
+
     /// Wait inside the turn for the operator to decide each approval a model
     /// call records, then complete the same call (ADR-0063).
     ///
@@ -2041,7 +2090,9 @@ impl<'a> TurnRuntime<'a> {
         // the manifest, every assembled request, and each recheck together.
         if !self.journal.supports_project_instructions() {
             self.project_instructions = None;
+            self.memories = None;
         }
+        manifest.memories = ManifestMemory::from_prompt(self.memories.as_ref());
         manifest.project_instructions =
             self.project_instructions
                 .as_ref()
@@ -2084,9 +2135,10 @@ impl<'a> TurnRuntime<'a> {
         });
 
         // Catch deterministic prompt-size failures before creating a turn.
-        prompt::assemble_with_context(
+        prompt::assemble_with_memories(
             custom_instructions,
             self.project_instructions.as_ref(),
+            self.memories.as_ref(),
             &self.skills,
             &history,
         )?;
@@ -2100,6 +2152,9 @@ impl<'a> TurnRuntime<'a> {
         // application read.
         if !self.project_instructions_current() {
             return Err(TurnError::ProjectInstructionsWithdrawn);
+        }
+        if !self.memories_current() {
+            return Err(TurnError::MemoriesWithdrawn);
         }
         self.journal.preflight_request(user_text, &manifest)?;
         let max_result_bytes =
@@ -2145,9 +2200,13 @@ impl<'a> TurnRuntime<'a> {
             if !self.project_instructions_current() {
                 return Err(self.abort_for(request_id, TurnError::ProjectInstructionsWithdrawn));
             }
-            let messages = match prompt::assemble_with_context(
+            if !self.memories_current() {
+                return Err(self.abort_for(request_id, TurnError::MemoriesWithdrawn));
+            }
+            let messages = match prompt::assemble_with_memories(
                 custom_instructions,
                 self.project_instructions.as_ref(),
+                self.memories.as_ref(),
                 &self.skills,
                 &history,
             ) {
@@ -2294,9 +2353,10 @@ impl<'a> TurnRuntime<'a> {
                     role: ConversationRole::User,
                     content: "x".repeat(self.limits.max_result_bytes),
                 });
-                let prompt_check = prompt::assemble_with_context(
+                let prompt_check = prompt::assemble_with_memories(
                     custom_instructions,
                     self.project_instructions.as_ref(),
+                    self.memories.as_ref(),
                     &self.skills,
                     &history,
                 );
@@ -2532,6 +2592,13 @@ impl<'a> TurnRuntime<'a> {
                             && permissions.model_read().permits()
                             && worker_offerable(&control, self.workspace_id, self.git_worker),
                         review,
+                        // A call is refused while `model_tools` is off, so
+                        // the tool is withheld then too.
+                        memory_proposals: !review
+                            && permissions.model_tools
+                            && self.journal.supports_project_instructions()
+                            && crate::memory::load(self.data_directory)
+                                .is_ok_and(|snapshot| snapshot.settings.proposals),
                     })
             }
             Ok(None) | Err(_) => None,
@@ -2559,6 +2626,12 @@ impl<'a> TurnRuntime<'a> {
     fn project_instructions_current(&self) -> bool {
         self.project_instructions.is_none()
             || crate::project_instructions::is_authorized(self.data_directory, self.workspace_id)
+    }
+
+    fn memories_current(&self) -> bool {
+        self.memories
+            .as_ref()
+            .is_none_or(|memories| crate::memory::is_current(self.data_directory, memories))
     }
 
     /// Check cooperative cancellation and the turn deadline.
@@ -2594,6 +2667,7 @@ impl<'a> TurnRuntime<'a> {
             TurnError::Prompt(_) => "prompt_limit",
             TurnError::SkillWithdrawn => "skill_withdrawn",
             TurnError::ProjectInstructionsWithdrawn => "project_instructions_withdrawn",
+            TurnError::MemoriesWithdrawn => "memories_withdrawn",
             TurnError::FolderAccessWithdrawn => "folder_access_withdrawn",
             TurnError::ReviewClosed => "review_closed",
             TurnError::ToolDenied(_) => "tool_denied",
@@ -2620,6 +2694,10 @@ struct ToolSettings {
     /// Whether the session is a review session, which adds two tools
     /// (ADR-0144).
     review: bool,
+    /// Whether `memory_propose` is offered: the store's proposal switch is
+    /// on, the session is no review, and its journal can record a version 3
+    /// manifest (ADR-0167).
+    memory_proposals: bool,
 }
 
 /// The definition offered for one model file-write tool. The create and
@@ -2652,7 +2730,8 @@ const fn write_tool(arguments: &ToolArguments) -> Option<WriteTool> {
         | ToolArguments::GitRead { .. }
         | ToolArguments::GitWrite { .. }
         | ToolArguments::ReviewFetch { .. }
-        | ToolArguments::ReviewDraft { .. } => None,
+        | ToolArguments::ReviewDraft { .. }
+        | ToolArguments::MemoryPropose { .. } => None,
     }
 }
 
@@ -2818,6 +2897,7 @@ const fn action_tool_of(name: ToolName) -> ActionTool {
         ToolName::GitWrite => ActionTool::GitWrite,
         ToolName::ReviewFetchFile => ActionTool::ReviewFetch,
         ToolName::ReviewDraftComment => ActionTool::ReviewDraft,
+        ToolName::MemoryPropose => ActionTool::MemoryPropose,
     }
 }
 
@@ -2838,6 +2918,7 @@ const fn action_tool(arguments: &ToolArguments) -> ActionTool {
         ToolArguments::GitWrite { .. } => ActionTool::GitWrite,
         ToolArguments::ReviewFetch { .. } => ActionTool::ReviewFetch,
         ToolArguments::ReviewDraft { .. } => ActionTool::ReviewDraft,
+        ToolArguments::MemoryPropose { .. } => ActionTool::MemoryPropose,
     }
 }
 
@@ -2877,6 +2958,9 @@ fn path_targets(arguments: &ToolArguments) -> Vec<String> {
         ToolArguments::ReviewFetch { path } => vec![path.clone()],
         ToolArguments::ReviewDraft { draft } => {
             vec![review_session::draft_target(draft).to_owned()]
+        }
+        ToolArguments::MemoryPropose { scope, .. } => {
+            vec![memory_tool::target(*scope).to_owned()]
         }
         ToolArguments::Command { .. } => Vec::new(),
     }
@@ -3086,6 +3170,7 @@ fn known_tool(name: &str) -> Option<ToolName> {
         "workspace_git_write" => ToolName::GitWrite,
         review_session::FETCH_NAME => ToolName::ReviewFetchFile,
         review_session::DRAFT_NAME => ToolName::ReviewDraftComment,
+        memory_tool::NAME => ToolName::MemoryPropose,
         _ => return None,
     })
 }
@@ -3113,6 +3198,7 @@ fn advertised_tools(settings: Option<ToolSettings>) -> Vec<ToolDefinition> {
             folders,
             git_offerable,
             review,
+            memory_proposals,
         } = settings;
         // The same snapshot decides which granted folders the file tools
         // name. With none, every definition is unchanged (ADR-0118).
@@ -3155,6 +3241,11 @@ fn advertised_tools(settings: Option<ToolSettings>) -> Vec<ToolDefinition> {
         if review {
             tools.push(review_session::fetch_tool_definition());
             tools.push(review_session::draft_tool_definition());
+        }
+        // A memory proposal needs the operator's approval every time; the
+        // store's switch decides whether it is offered (ADR-0167).
+        if memory_proposals {
+            tools.push(memory_tool::definition());
         }
     }
     tools
@@ -3691,6 +3782,17 @@ impl WorkspaceToolDispatcher<'_> {
                 FileError::Denied(DecisionReason::PermissionDisabled),
             );
         }
+        if matches!(call.arguments, ToolArguments::MemoryPropose { .. }) {
+            // A review session is never offered the tool (ADR-0167).
+            if review.is_some() {
+                return ToolExecution::denied(
+                    "memory_proposals_off",
+                    call,
+                    FileError::Denied(DecisionReason::PermissionDisabled),
+                );
+            }
+            return self.dispatch_memory_propose(control, call, max_result_bytes);
+        }
         if matches!(call.arguments, ToolArguments::WebFetch { .. }) {
             let access = permissions.model_web_fetch();
             if !access.permits() {
@@ -3898,7 +4000,8 @@ impl WorkspaceToolDispatcher<'_> {
             | ToolArguments::GitRead { .. }
             | ToolArguments::GitWrite { .. }
             | ToolArguments::ReviewFetch { .. }
-            | ToolArguments::ReviewDraft { .. } => {
+            | ToolArguments::ReviewDraft { .. }
+            | ToolArguments::MemoryPropose { .. } => {
                 ToolExecution::recoverable("invalid_request", call)
             }
         };

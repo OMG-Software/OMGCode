@@ -181,3 +181,4 @@ meaningful alternative does not need an ADR.
 | [0164: Create a Git worktree for each session under a worktree root](0164-create-a-git-worktree-for-each-session-under-a-worktree-root.md) | Accepted; amends ADR-0149 | 2026-12-15 |
 | [0165: Accept an empty alternates file](0165-accept-an-empty-alternates-file.md) | Accepted; amends ADR-0133, ADR-0160 | 2026-12-16 |
 | [0166: Name the failed lockdown check](0166-name-the-failed-lockdown-check.md) | Accepted; amends ADR-0109 | 2026-12-17 |
+| [0167: Save memories the operator approves and send the relevant ones with each request](0167-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md) | Accepted | 2026-12-17 |

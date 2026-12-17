@@ -68,7 +68,7 @@ const CANCEL_POLL: Duration = Duration::from_millis(25);
 const MESSAGE_OVERHEAD_ESTIMATE: u64 = 256;
 const PROMPT_HEADROOM_ESTIMATE: u64 = 512;
 /// Upper bound on advertised tool definitions in one request.
-const MAX_TOOL_DEFINITIONS: usize = 12;
+const MAX_TOOL_DEFINITIONS: usize = 13;
 /// Upper bound on the encoded bytes of the effort field, either shape: the
 /// longest is `,"reasoning":{"effort":"minimal"}` (33 bytes).
 const EFFORT_FIELD_BYTES: u64 = 48;
@@ -2779,15 +2779,17 @@ mod web_fetch_tool_tests {
     use crate::turn::{
         command_tool_definition, create_directory_tool_definition, create_tool_definition,
         delete_tool_definition, edit_tool_definition, git_read_tool_definition,
-        git_write_tool_definition, longest_profile_names, multi_edit_tool_definition,
-        rename_tool_definition, tool_definitions, web_fetch_tool_definition,
+        git_write_tool_definition, longest_profile_names, memory_propose_tool_definition,
+        multi_edit_tool_definition, rename_tool_definition, tool_definitions,
+        web_fetch_tool_definition,
     };
 
-    /// ADR-0098, ADR-0133, and ADR-0134: the Chat Completions request builder
-    /// accepts the twelve tools the runtime can advertise, the Git write tool
-    /// among them, and still refuses a thirteenth.
+    /// ADR-0098, ADR-0133, ADR-0134, and ADR-0167: the Chat Completions request
+    /// builder accepts the thirteen tools the runtime can advertise, the Git
+    /// write and memory proposal tools among them, and still refuses a
+    /// fourteenth.
     #[test]
-    fn the_chat_completions_builder_accepts_twelve_tool_definitions_and_refuses_thirteen() {
+    fn the_chat_completions_builder_accepts_thirteen_tool_definitions_and_refuses_fourteen() {
         let mut tools = tool_definitions();
         tools.push(edit_tool_definition());
         tools.push(multi_edit_tool_definition());
@@ -2800,7 +2802,8 @@ mod web_fetch_tool_tests {
         tools.push(git_read_tool_definition());
         assert_eq!(tools.len(), 11);
         tools.push(git_write_tool_definition());
-        assert_eq!(tools.len(), 12);
+        tools.push(memory_propose_tool_definition());
+        assert_eq!(tools.len(), 13);
         let client = LocalModelClient::new(
             LocalModelConfig {
                 base_url: "http://127.0.0.1:1234/v1".to_owned(),
@@ -2824,10 +2827,11 @@ mod web_fetch_tool_tests {
         let body = client.tool_body(&messages, &tools, false).expect("body");
         let value: Value = serde_json::from_slice(&body).expect("json");
         let wire = value["tools"].as_array().expect("tools");
-        assert_eq!(wire.len(), 12);
+        assert_eq!(wire.len(), 13);
         assert_eq!(wire[9]["function"]["name"], "web_fetch");
         assert_eq!(wire[10]["function"]["name"], "workspace_git_read");
         assert_eq!(wire[11]["function"]["name"], "workspace_git_write");
+        assert_eq!(wire[12]["function"]["name"], "memory_propose");
 
         tools.push(web_fetch_tool_definition());
         assert_eq!(

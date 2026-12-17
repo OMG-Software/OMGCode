@@ -9,14 +9,15 @@ use omgcode_app::desktop::{
     AllowHostView, ApprovalDecideRequest, ApprovalDetail, ApprovalField, ApprovalList,
     ApprovalOperationDto, ApprovalRequest, ApprovalStateDto, ApprovalView, ApprovalsSummary,
     Binding, ChatEvent, ChatOutcome, ChatSendRequest, ChatSettingsDto, ChatState, ChatStatus,
-    ContextMeterDto, Decision, DesktopError, EntryKind, MessageRoleDto, ReasoningEffort,
-    ReviewInfoView, ReviewMark, ReviewOperation, ReviewOperationError, ReviewOperationRequest,
-    ReviewOperationState, ReviewProgressView, ReviewRemoveResult, ReviewSkillList, ReviewSkillView,
-    ReviewStartRequest, SearchHit, SearchRequest, SearchResult, SearchRoleDto,
-    SessionCreateRequest, SessionRequest, SessionStatus, SessionSummary, SessionTree, SnippetPart,
-    ToolOutcomeDto, ToolsMode, TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest,
-    TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup, WorkspaceList, WorktreeOffer,
-    WorktreeRemoval, WorktreeRemoveRequest,
+    ContextMeterDto, Decision, DesktopError, EntryKind, MemoriesView, MemoryErrorView,
+    MemoryScopeKind, MemorySourceKind, MemoryView, MemoryWorkspaceView, MessageRoleDto,
+    ReasoningEffort, ReviewInfoView, ReviewMark, ReviewOperation, ReviewOperationError,
+    ReviewOperationRequest, ReviewOperationState, ReviewProgressView, ReviewRemoveResult,
+    ReviewSkillList, ReviewSkillView, ReviewStartRequest, SearchHit, SearchRequest, SearchResult,
+    SearchRoleDto, SessionCreateRequest, SessionRequest, SessionStatus, SessionSummary,
+    SessionTree, SnippetPart, ToolOutcomeDto, ToolsMode, TranscriptEntry, TranscriptPage,
+    TranscriptRequest, TreeRequest, TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup,
+    WorkspaceList, WorktreeOffer, WorktreeRemoval, WorktreeRemoveRequest,
 };
 use omgcode_core::policy::Access;
 use omgcode_core::review::fetch::Phase;
@@ -786,6 +787,34 @@ fn every_serialized_interface_has_exactly_the_fields_types_ts_declares() {
         session: None,
     });
     let info = json_of(&review_info_view());
+    let memories = json_of(&MemoriesView {
+        use_memories: true,
+        proposals: false,
+        error: Some(MemoryErrorView {
+            code: "memory_store_damaged",
+            message: "m".to_owned(),
+        }),
+        workspaces: vec![MemoryWorkspaceView {
+            workspace_id: id(),
+            folder_display: "f".to_owned(),
+        }],
+        memories: vec![MemoryView {
+            id: id(),
+            revision: 1,
+            scope: MemoryScopeKind::Workspace,
+            workspace_id: Some(id()),
+            workspace_registered: true,
+            text: "t".to_owned(),
+            enabled: true,
+            always: false,
+            source: MemorySourceKind::ModelProposal,
+            source_session_id: Some(id()),
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+        }],
+        max_text_bytes: 2048,
+        max_memories: 500,
+    });
     let checks: Vec<(&str, BTreeSet<String>)> = vec![
         ("IpcError", keys_of(&error)),
         ("IpcError", keys_of(&progress["error"])),
@@ -844,7 +873,15 @@ fn every_serialized_interface_has_exactly_the_fields_types_ts_declares() {
         ("ApprovalList", keys_of(&list)),
         ("ApprovalField", keys_of(&detail["fields"][0])),
         ("ApprovalDetail", keys_of(&detail)),
+        ("MemoriesView", keys_of(&memories)),
+        ("MemoryView", keys_of(&memories["memories"][0])),
+        ("MemoryWorkspaceView", keys_of(&memories["workspaces"][0])),
     ];
+    // The page error is declared inline; it is an `IpcError` shape.
+    assert_eq!(
+        keys_of(&memories["error"]),
+        interface_fields(&ts, "IpcError")
+    );
     for (name, serialized) in checks {
         assert_eq!(interface_fields(&ts, name), serialized, "interface {name}");
     }
@@ -978,11 +1015,30 @@ fn closed_unions_serialize_to_the_values_types_ts_declares() {
                 ApprovalOperationDto::FileWrite,
                 ApprovalOperationDto::GitPush,
                 ApprovalOperationDto::GitWrite,
+                ApprovalOperationDto::Memory,
                 ApprovalOperationDto::Network
             ]
             .iter()
             .map(json_of)
             .collect()
+        )
+    );
+    assert_eq!(
+        union("MemoryScopeKind"),
+        strings(
+            [MemoryScopeKind::Global, MemoryScopeKind::Workspace]
+                .iter()
+                .map(json_of)
+                .collect()
+        )
+    );
+    assert_eq!(
+        union("MemorySourceKind"),
+        strings(
+            [MemorySourceKind::Operator, MemorySourceKind::ModelProposal]
+                .iter()
+                .map(json_of)
+                .collect()
         )
     );
     assert_eq!(

@@ -91,6 +91,7 @@ pub(super) fn run(
                 .with_file_text_guard(&file_text_allowed)
                 .with_skills(turn.skills.to_vec())
                 .with_project_instructions(turn.project_instructions.cloned())
+                .with_memories(turn.memories.cloned())
                 .with_git_worker(turn.git_worker);
             let mut runtime = match approval_wait {
                 Some(slot) => runtime.with_approval_wait(slot),
@@ -261,6 +262,7 @@ fn turn_error(error: TurnError, provider: Option<ProviderError>, deadline: Durat
             ErrorKind::Permission,
             "The workspace no longer lets OMGCode read its AGENTS.md, which the turn had sent; the turn ended",
         ),
+        TurnError::MemoriesWithdrawn => AppError::new(ErrorKind::Turn, MEMORIES_WITHDRAWN_MESSAGE),
         TurnError::FolderAccessWithdrawn => AppError::new(
             ErrorKind::Permission,
             "Access to a folder needed for the next model request was withdrawn",
@@ -268,6 +270,10 @@ fn turn_error(error: TurnError, provider: Option<ProviderError>, deadline: Durat
         other => AppError::new(ErrorKind::Turn, other.to_string()),
     }
 }
+
+/// The message of a turn whose saved memories changed while it ran
+/// (ADR-0167), on the text-only and the tool-enabled path.
+pub(super) const MEMORIES_WITHDRAWN_MESSAGE: &str = "A saved memory this turn sent was changed, deleted, or disabled, or memories were switched off; the turn ended. Send the message again to use the current memories";
 
 /// The message of a cancelled turn, on the text-only and the tool-enabled path.
 pub(super) const CANCELLED_MESSAGE: &str = "turn was cancelled";

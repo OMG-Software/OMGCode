@@ -205,6 +205,7 @@ export type SkillState = "enabled" | "disabled" | "inherit";
 export type SectionId =
   | "connections"
   | "chat"
+  | "memories"
   | "workspaces"
   | "toolchains"
   | "skills"
