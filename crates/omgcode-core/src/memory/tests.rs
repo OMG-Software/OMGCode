@@ -757,5 +757,9 @@ fn a_failure_while_publishing_is_unconfirmed_not_nothing_saved() {
     };
     assert_eq!(io.code(), "memory_store_io");
     assert_eq!(unconfirmed.code(), "memory_store_unconfirmed");
-    assert!(unconfirmed.to_string().starts_with("the change may have been saved"));
+    assert!(
+        unconfirmed
+            .to_string()
+            .starts_with("the change may have been saved")
+    );
 }
