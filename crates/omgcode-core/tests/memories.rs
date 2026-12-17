@@ -1,4 +1,4 @@
-//! Saved memories in a turn and the `memory_propose` tool (ADR-0168).
+//! Saved memories in a turn and the `memory_propose` tool (ADR-0169).
 
 use std::fs;
 use std::path::{Path, PathBuf};

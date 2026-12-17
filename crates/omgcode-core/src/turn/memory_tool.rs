@@ -1,4 +1,4 @@
-//! The `memory_propose` tool (ADR-0168).
+//! The `memory_propose` tool (ADR-0169).
 //!
 //! A model may propose one memory: its exact text and whether it is global or
 //! belongs to the session's workspace. Nothing is saved on the model's word.

@@ -140,7 +140,7 @@ pub enum ActionTool {
     /// One `review_draft_comment` call. Its target is the operation: `add`,
     /// `replace`, or `delete`.
     ReviewDraft,
-    /// One `memory_propose` call (ADR-0168). Its target is the scope:
+    /// One `memory_propose` call (ADR-0169). Its target is the scope:
     /// `global` or `workspace`.
     MemoryPropose,
     /// The model named a tool this runtime does not have (ADR-0099). The

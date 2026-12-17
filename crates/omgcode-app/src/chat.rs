@@ -375,7 +375,7 @@ struct Turn<'a> {
     /// (ADR-0125). Only a tool-enabled turn has one.
     project_instructions: Option<&'a ProjectInstructionsPrompt>,
     /// The saved memories chosen for this turn, sent with its requests only
-    /// (ADR-0168). Text-only and tool-enabled turns both carry them.
+    /// (ADR-0169). Text-only and tool-enabled turns both carry them.
     memories: Option<&'a MemoriesPrompt>,
     /// The Git worker program of a tool-enabled turn (ADR-0133).
     git_worker: Option<&'a Path>,
@@ -506,7 +506,7 @@ pub fn run_chat_turn_with_clients(
     turn.project_instructions = loaded_project.as_ref();
     let project_extra = project::context_bytes(turn.project_instructions);
     // Memories are chosen once per turn from the operator's message, before
-    // the trigger, so the estimate counts them (ADR-0168).
+    // the trigger, so the estimate counts them (ADR-0169).
     let loaded_memories = memories::load(data_root, journal, &message, input.token);
     turn.memories = loaded_memories.as_ref();
     let memories_extra = memories::context_bytes(turn.memories);

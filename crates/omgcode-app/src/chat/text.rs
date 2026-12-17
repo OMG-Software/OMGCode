@@ -53,7 +53,7 @@ pub(super) fn run(
     )
     .map_err(|error| AppError::new(ErrorKind::Prompt, error.to_string()))?;
     // The memories were chosen before compaction, which can take long: one
-    // changed since is not sent (ADR-0168). Nothing is recorded yet.
+    // changed since is not sent (ADR-0169). Nothing is recorded yet.
     if !memories_current(journal, turn) {
         return Err(AppError::new(ErrorKind::Turn, MEMORIES_WITHDRAWN_MESSAGE));
     }
@@ -73,7 +73,7 @@ pub(super) fn run(
         .record_manifest(request_id, manifest)
         .map_err(AppError::session)?;
     // Check again once the journal writes are done, immediately before the
-    // request, as the runtime does before each of its requests (ADR-0168).
+    // request, as the runtime does before each of its requests (ADR-0169).
     if !memories_current(journal, turn) {
         journal
             .fail_turn(request_id, "memories_withdrawn")

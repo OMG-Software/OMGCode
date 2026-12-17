@@ -219,7 +219,8 @@ Not implemented:
 - Git actions (the Git tab reads the status and compares one file with
   `HEAD`: no staging, commit, or branch change), MCP, and memory interfaces. The `main` window
   can only select an already enabled skill for one turn; the `settings`
-  window manages skills (ADR-0082). Skill updates, Git sources, and the
+  window manages skills (ADR-0082) and updates one from a new copy of its
+  folder (ADR-0168). Keeping an old skill version, Git sources, and the
   per-skill description and body view are not implemented.
 - A recovery interface for damaged journals or an incomplete tail.
 - A provider API other than OpenAI-compatible Chat Completions and the
@@ -361,7 +362,7 @@ there is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 116 commands (52 in `main`, 3 in `approvals`, and 61 in `settings`). No other command exists.
+The shell has three webview windows and 117 commands (52 in `main`, 3 in `approvals`, and 62 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -425,11 +426,11 @@ their registered identifier, and approvals by identifier.
 | `settings_updates` | settings | The update check's switch and last result; contacts nothing ([Updates](#updates), ADR-0162) |
 | `settings_set_update_check` | settings | Turn **Check for updates** on or off; takes `enabled`, opens no dialog, and contacts nothing (ADR-0162) |
 | `settings_check_for_updates` | settings | **Check now**: ask GitHub at once and show a dismissed notice again; `update_check_off` while the check is off, `busy` while a check or download runs (ADR-0162) |
-| `settings_memories` | settings | The **Memories** page: the two memory switches, the workspaces a memory can belong to, and every saved memory; reads the memory store, no dialog (ADR-0168) |
-| `settings_memory_add` | settings | Save a memory the operator typed: `scope`, `workspace_id` (a registered workspace that is neither a worktree nor a review, or `null` for global), `text`, `enabled`, and `always`; no dialog (ADR-0168) |
-| `settings_memory_update` | settings | Replace one memory's scope, text, and switches; takes its `id` and the `revision` the page showed, and answers `memory_conflict` when it changed since; no dialog (ADR-0168) |
-| `settings_memory_delete` | settings | Delete one memory by `id` and `revision`, after the page's own in-row confirmation; no native dialog (ADR-0168) |
-| `settings_set_memory_switches` | settings | Set **Send saved memories** (`use_memories`), **Let models propose memories** (`proposals`), or both; a switch not given is kept, and every memory is kept (ADR-0168) |
+| `settings_memories` | settings | The **Memories** page: the two memory switches, the workspaces a memory can belong to, and every saved memory; reads the memory store, no dialog (ADR-0169) |
+| `settings_memory_add` | settings | Save a memory the operator typed: `scope`, `workspace_id` (a registered workspace that is neither a worktree nor a review, or `null` for global), `text`, `enabled`, and `always`; no dialog (ADR-0169) |
+| `settings_memory_update` | settings | Replace one memory's scope, text, and switches; takes its `id` and the `revision` the page showed, and answers `memory_conflict` when it changed since; no dialog (ADR-0169) |
+| `settings_memory_delete` | settings | Delete one memory by `id` and `revision`, after the page's own in-row confirmation; no native dialog (ADR-0169) |
+| `settings_set_memory_switches` | settings | Set **Send saved memories** (`use_memories`), **Let models propose memories** (`proposals`), or both; a switch not given is kept, and every memory is kept (ADR-0169) |
 | `update_check` | main | The update check's result, after a request to GitHub when the check is on and the last one started six hours ago or more (ADR-0162) |
 | `update_download` | main | Save one package of a newer release where a native save dialog says, after its size and SHA-256 check out; takes the package name from the last result, never a URL or path, and answers with the file name and digest only (ADR-0162) |
 | `update_dismiss` | main | Hide the notice for the version the check found; takes that version (ADR-0162) |
@@ -475,6 +476,7 @@ their registered identifier, and approvals by identifier.
 | `settings_github_sign_in_code` | settings | Return the running GitHub sign-in's user code and `https://github.com/login/device`, or `null`s before GitHub issued the code or when none runs; the device code and tokens stay in Rust (ADR-0148) |
 | `settings_set_skill_state` | settings | Set a skill's application setting or one workspace's override (`enabled`, `disabled`, `inherit`); a change that leaves it enabled needs a native confirmation that names it (ADR-0082); a review skill takes only the application setting (`review_skill_application_only`, ADR-0142) |
 | `settings_remove_skill` | settings | Remove a skill and delete its stored copy after a native confirmation that names it; the source folder is kept (ADR-0082) |
+| `settings_update_skill` | settings | Replace a skill with a new copy of its folder, chosen in a native dialog, as `omgcode skills update` does; it keeps its purpose and settings, and an enabled skill first needs a native confirmation that names it and the folder (ADR-0168) |
 | `settings_add_toolchain_profile` | settings | Open a native folder dialog for each read-only root and `PATH` entry, then, after a native confirmation that lists them and the variable names, record a toolchain profile as `workspace profile-add` does (ADR-0088) |
 | `settings_remove_toolchain_profile` | settings | Remove a toolchain profile after a native confirmation that names each workspace it is assigned to and the grants revoked there; the runs the settings then withdraw are stopped (ADR-0088, ADR-0107) |
 | `settings_assign_toolchain_profile` | settings | Assign a toolchain profile to one workspace after a native confirmation that names the workspace, the profile, each folder the workspace's container is granted read and execute, and the folders it cannot grant (ADR-0107) |
@@ -2132,7 +2134,8 @@ waits. The window shows:
   with **Inherit the application setting**, **Enabled**, and **Disabled**,
   which call `settings_set_skill_state` (a `null` workspace is the
   application scope; `skill_state` is `enabled`, `disabled`, or `inherit`),
-  and a **Remove** button, which calls `settings_remove_skill`. Enabling lets
+  an **Update…** button, which calls `settings_update_skill`, and a **Remove**
+  button, which calls `settings_remove_skill`. Enabling lets
   the `main` window select the skill for a turn, which sends its text to the
   model as a labelled untrusted message, so Rust shows a native confirmation
   that names the skill, its scope, and a bounded display-safe description
@@ -2144,20 +2147,32 @@ waits. The window shows:
   again, disabled, to return. When the registration is removed but the stored
   copy cannot be fully deleted, the command fails with `package_orphaned`;
   the copy is inert, and the window reads the settings again and shows the
-  skill gone. Each select shows the recorded state again after a declined
-  dialog or a refusal. The window shows a skill's name only; its description
-  and body stay unrendered. The group lists only general skills.
+  skill gone. **Update…** (ADR-0168) sends the name and the revision; Rust
+  opens a native folder dialog titled "Choose the skill's updated folder",
+  refuses a folder of another name with `skill_name_mismatch` before any
+  confirmation, and replaces the skill through the call `omgcode skills
+  update` uses. The skill keeps its settings, so when the application
+  setting or any workspace override enables it, Rust first shows a native
+  confirmation that names the skill, the folder, and where it is enabled,
+  and says it stays enabled; a skill that no scope enables is updated
+  without one. The previous stored copy is deleted; when that fails, the
+  command fails with `package_orphaned` and the update stands. Each select
+  shows the recorded state again after a declined dialog or a refusal. The
+  window shows a skill's name only; its description and body stay
+  unrendered. The group lists only general skills.
 
   The **Review skills** page (ADR-0142), under **Reviews**, works the same way
   for review skills. **Import review skill…** calls
   `settings_import_review_skill` with only the revision; Rust opens the
   native folder dialog and imports with purpose `review`, disabled. The
   window never sends a purpose. Each review skill has only the **Application**
-  select and **Remove**, and no workspace is listed, because a review skill
+  select, **Update…**, and **Remove**, and no workspace is listed, because a review skill
   has no workspace override: Rust refuses one with
   `review_skill_application_only` before any dialog. The enable confirmation
   says the skill can be chosen when a review is created and that its text is
-  then sent in every turn of that review as an untrusted message. The remove
+  then sent in every turn of that review as an untrusted message, and the
+  update confirmation for an enabled review skill says the same of its new
+  text; an update keeps the `review` purpose. The remove
   confirmation says a review that bound it can no longer run a turn. The page
   help says a review is started from **New Review** in the main window.
 
@@ -2306,7 +2321,7 @@ An error is shown with its code, and **Refresh** stays available.
 
 ### Memories page
 
-Since 0.107.0 (ADR-0168) the **Chat** group lists a **Memories** page after
+Since 0.108.0 (ADR-0169) the **Chat** group lists a **Memories** page after
 **Chat defaults**. It shows saved memories, the facts and preferences OMGCode
 sends with chat requests to every kind of connection, and two switches:
 
@@ -2746,8 +2761,8 @@ require approval for individual write tools
 ([agent instructions](agent-instructions.md#approval-records),
 [deny, prompt, or allow](workspace-permissions.md#deny-prompt-or-allow-adr-0063)).
 Since 0.64.0 (ADR-0098) the `web_fetch` tool needs one under Prompt, and under
-Allow for a host that is not on the workspace's allowlist. Since 0.107.0
-(ADR-0168) every `memory_propose` call needs one, whatever the preferences
+Allow for a host that is not on the workspace's allowlist. Since 0.108.0
+(ADR-0169) every `memory_propose` call needs one, whatever the preferences
 say: its review shows the scope, with a warning for a global one, the exact
 text, and that a model proposed it, and the queue tile reads **Memory**.
 A call whose state is Allow needs none otherwise. The CLI
@@ -2989,7 +3004,7 @@ parser. The bindings are:
   write's parent, target, and per-path changes. A create keeps the size and
   SHA-256 of its own content. A memory proposal shows its scope, the text
   the store would save, and its source, but not the workspace folder the
-  pending review read from the settings (ADR-0168).
+  pending review read from the settings (ADR-0169).
 - `ambiguous`: the records tie the approval to requests that differ, for
   example a call identifier a model reused in another turn. Nothing is shown.
 - `not_found`: no retained record, a turn that was cancelled while it waited

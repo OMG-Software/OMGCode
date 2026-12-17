@@ -182,6 +182,7 @@ const ACTIONS: Omit<
   setSkillState: (name, workspaceId, state) => (revision) =>
     settingsApi.setSkillState(revision, name, workspaceId, state),
   removeSkill: (name) => (revision) => settingsApi.removeSkill(revision, name),
+  updateSkill: (name) => (revision) => settingsApi.updateSkill(revision, name),
   addReviewHost: (name, kind, baseUrl, organization, token, username) => (revision) =>
     settingsApi.addReviewHost(revision, name, kind, baseUrl, organization, token, username),
   setReviewHostToken: (name, token, username) => (revision) =>
@@ -465,7 +466,7 @@ export function startSettings(root: HTMLElement): SettingsApp {
   );
   // The Updates page keeps its own state, read when it is shown (ADR-0162).
   const updatesPage = createUpdatesPage();
-  // So does the Memories page (ADR-0168).
+  // So does the Memories page (ADR-0169).
   const memoriesPage = createMemoriesPage();
   const nav = createNav({
     onSelect: (id) => select(id),

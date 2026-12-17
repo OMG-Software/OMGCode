@@ -777,7 +777,7 @@
   color: var(--danger);
 }
 
-/* Memories (ADR-0168): the editor, the search line, and one row per memory. */
+/* Memories (ADR-0169): the editor, the search line, and one row per memory. */
 .memory-editor {
   display: grid;
   gap: 10px;

@@ -28,7 +28,7 @@ use crate::error::{AppError, ErrorKind};
 /// `writers_stopped_required`, `unknown_workspace`, `shutting_down`,
 /// `review_closed`, `review_refused`, `terminal_unavailable`,
 /// `update_check_off` and core's `update_*` codes (ADR-0162), core's memory
-/// store codes (`memory_*`, ADR-0168), the codes core
+/// store codes (`memory_*`, ADR-0169), the codes core
 /// gives a failed review start (`review_*`, ADR-0144), and `internal`. Failures that come from the application layer keep their
 /// [`ErrorKind`] code (`provider`, `session`, `control`, `context`,
 /// `permission`, `turn`, and the others).
@@ -51,7 +51,7 @@ impl DesktopError {
         Self::new(code, message)
     }
 
-    /// A memory store failure with core's stable `memory_*` code (ADR-0168).
+    /// A memory store failure with core's stable `memory_*` code (ADR-0169).
     pub(crate) fn memory(code: &'static str, message: impl Into<String>) -> Self {
         Self::new(code, message)
     }

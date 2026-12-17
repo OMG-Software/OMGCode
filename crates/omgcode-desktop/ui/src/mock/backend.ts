@@ -623,7 +623,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     dismissed: false,
     error: null,
   };
-  /** Saved memories (ADR-0168): kept in this mock only, with Rust's revision checks. */
+  /** Saved memories (ADR-0169): kept in this mock only, with Rust's revision checks. */
   const memories: MemoriesView = {
     use_memories: true,
     proposals: true,
@@ -2225,6 +2225,14 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
               workspace_id: workspaceId,
               enabled: state === "enabled",
             });
+          }
+        });
+      // The mock stands in for the folder dialog and copies the "chosen" folder over the skill: the
+      // record keeps its name, purpose, and settings, so only the revision moves (ADR-0168).
+      case "settings_update_skill":
+        return changeSettings(args, () => {
+          if (!settings.skills.some((entry) => entry.name === str(args, "name"))) {
+            fail("skill_not_found", "no registered skill has this name or identifier");
           }
         });
       case "settings_remove_skill":

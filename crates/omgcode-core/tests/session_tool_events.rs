@@ -626,7 +626,7 @@ fn a_schema_v2_journal_keeps_recording_and_replaying_tool_manifests() {
     assert!(events.iter().all(|event| event["schema_version"] == 2));
 }
 
-/// ADR-0133 and ADR-0168: a manifest lists up to thirteen tools, to hold the
+/// ADR-0133 and ADR-0169: a manifest lists up to thirteen tools, to hold the
 /// Git tools and the memory proposal tool, and refuses a fourteenth.
 #[test]
 fn a_manifest_lists_thirteen_tool_names_and_refuses_fourteen() {

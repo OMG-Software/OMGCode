@@ -113,7 +113,7 @@ pub(super) fn load_selected(
         if body_bytes > MAX_SKILL_BODIES_BYTES {
             return Err(AppError::skill(
                 "skills_too_large",
-                "The selected skill bodies exceed 64 KiB together",
+                "The selected skill bodies exceed 256 KiB together",
             ));
         }
         skills.push(prompt_of(enabled, SkillPurpose::General, token));
@@ -144,8 +144,8 @@ fn load_bound(
     {
         return Err(bound_withdrawn(binding));
     }
-    // A bound body is at most the 32 KiB package bound, within the 64 KiB
-    // that all of a turn's skill messages may hold.
+    // A bound body is at most the 128 KiB `SKILL.md` bound, within the
+    // 256 KiB that all of a turn's skill messages may hold (ADR-0168).
     let enabled = control
         .load_bound_skill(binding)
         .map_err(|error| operation_error(&error))?;

@@ -272,7 +272,7 @@ fn turn_error(error: TurnError, provider: Option<ProviderError>, deadline: Durat
 }
 
 /// The message of a turn whose saved memories changed while it ran
-/// (ADR-0168), on the text-only and the tool-enabled path.
+/// (ADR-0169), on the text-only and the tool-enabled path.
 pub(super) const MEMORIES_WITHDRAWN_MESSAGE: &str = "A saved memory this turn sent was changed, deleted, or disabled, or memories were switched off; the turn ended. Send the message again to use the current memories";
 
 /// The message of a cancelled turn, on the text-only and the tool-enabled path.

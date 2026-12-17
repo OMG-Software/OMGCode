@@ -63,7 +63,7 @@ pub enum ApprovalOperation {
     /// binds the exact URL, offset, and size. No writers-stopped
     /// acknowledgement applies.
     Network,
-    /// Save one memory a model proposed with `memory_propose` (ADR-0168).
+    /// Save one memory a model proposed with `memory_propose` (ADR-0169).
     /// The digest binds the scope and the exact text. Every proposal needs
     /// one; no writers-stopped acknowledgement applies. Older readers refuse
     /// the spelling.

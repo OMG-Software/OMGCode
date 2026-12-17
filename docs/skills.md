@@ -12,20 +12,22 @@ permission grants or trusted application extensions.
 ## Implemented subset (Phase F1)
 
 - **Commands.** `omgcode skills add <folder> [--purpose general|review]
-  --revision N`, `list`, `show`, `enable`, `disable`, `inherit`, and `remove`.
+  --revision N`, `update <name> <folder> --revision N`, `list`, `show`,
+  `enable`, `disable`, `inherit`, and `remove`.
   All are trusted CLI commands that print JSON, and each skill they print
   names its `purpose`. `show` prints the manifest, digests, sizes, source,
   settings, and the `SKILL.md` body as a JSON string. The desktop `settings` window
-  imports, enables, disables, and removes skills through the same core calls
-  (ADR-0082); it has no `show`, so it never displays a body.
+  imports, updates, enables, disables, and removes skills through the same
+  core calls (ADR-0082, ADR-0168); it has no `show`, so it never displays a
+  body.
 - **Import.** The folder is read through the native broker with a pinned
   directory identity. A link, junction, reparse point, special file, multi-link
   file, hidden or non-portable name (`[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, no
   trailing dot, no Windows device name), or a case-insensitive name collision
   refuses the whole import. The folder's name must equal the skill `name`.
   Bounds: 128 files, 64 directories, depth 4, 128 entries per directory,
-  1 MiB per file, 4 MiB in total, 64 KiB for `SKILL.md`, 8 KiB of frontmatter,
-  and 32 KiB of body. Each file is read once; the same bytes are hashed and
+  1 MiB per file, 4 MiB in total, 128 KiB for `SKILL.md` including its body,
+  and 8 KiB of frontmatter (ADR-0168). Each file is read once; the same bytes are hashed and
   copied create-only into `<data_root>/skills-v1/packages/<skill_id>/`, which
   needs the same private data root as checkpoint storage. Empty directories
   are not copied. Nothing is executed and the source folder is never changed.
@@ -42,8 +44,7 @@ permission grants or trusted application extensions.
   stored and shown as advisory text and neither narrows nor widens any tool.
 - **Registry.** `skill_added`, `skill_removed`, and `skill_enablement_set`
   records in the control journal, each revisioned and revalidated on replay.
-  At most 64 skills, one per name; updating means removing and adding again.
-  A new skill is disabled. A workspace override beats the application setting,
+  At most 64 skills, one per name. A new skill is disabled. A workspace override beats the application setting,
   and a skill with neither is disabled. `remove` records the removal first,
   then deletes the managed copy; a copy it cannot delete is reported and is
   inert. Each registered skill reserves journal room for its removal, so
@@ -55,8 +56,27 @@ permission grants or trusted application extensions.
   it was recorded. An import never deletes a package directory it did not
   create. `list` and `show` refuse an unregistered `--workspace`. Unregistering a workspace
   drops its overrides in the same event (ADR-0081).
+- **Update** ([ADR-0168](adr/0168-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md)).
+  `skills update <name> <folder>` and the window's **Update…** copy a new
+  version of a registered skill's folder, whose name must be the skill's
+  (`skill_name_mismatch` before any copy; `skill_not_found` for an
+  unregistered name), with every import check and bound. One
+  `skill_replaced` record then replaces the registration in place: the
+  skill keeps its listing position, its purpose, and its application
+  setting and workspace overrides, so the new text is loadable wherever the
+  old was. Replay revalidates the record and refuses a changed name or
+  purpose. The identifier changes, so a turn that loaded the old text ends
+  with `skill_withdrawn` and a review session bound to it can no longer run
+  a turn. The previous stored copy is then deleted; when it cannot be, the
+  CLI warns `package_orphaned` and the update stands. A refused update
+  deletes the new copy and leaves the skill as it was; an uncertain write
+  keeps the new copy and reports `registration_uncertain`. The CLI prints the
+  new skill with its settings, the previous record, and the new files. In
+  the window an update of a skill that any scope enables first needs a
+  native confirmation that names the skill and the folder. A version before
+  0.107.0 refuses a journal that records an update.
 - **Loading.** `omgcode chat --skill <name>` selects up to four skills for one
-  turn. Each must be registered and effectively enabled for the session's
+  turn, with at most 256 KiB of skill body in all (ADR-0168). Each must be registered and effectively enabled for the session's
   workspace, and its stored `SKILL.md` must match the recorded size and
   digest. The body is sent as one labelled, untrusted user-level message after
   the base prompt and saved preferences and before the history; the request
@@ -95,7 +115,8 @@ permission grants or trusted application extensions.
 - **Purpose and review skills** ([ADR-0142](adr/0142-record-a-skills-purpose-and-bind-one-review-skill-to-a-session.md)).
   Each skill records a `purpose`, `general` (the default) or `review`, which
   the operator chooses at import and which is never read from the package.
-  Changing it means removing the skill and adding it again. The `skill_added`
+  Changing it means removing the skill and adding it again; an update keeps
+  it. The `skill_added`
   record carries `purpose` only for a review skill, so a version without the
   field refuses a journal that has one; replay revalidates it. Both purposes
   share the registry's names and its 64-skill limit.
@@ -127,10 +148,11 @@ permission grants or trusted application extensions.
     offers none.
   - The `settings` window's **Review skills** page, under **Reviews**,
     imports with purpose `review` through its own command, shows only the
-    application select (natively confirmed before it enables) and **Remove**,
+    application select (natively confirmed before it enables), **Update…**,
+    and **Remove**,
     and lists no workspace. The **Skills** page lists only general skills. No
     review session can be created yet.
-- **Not implemented:** Git sources, updates that keep the old version,
+- **Not implemented:** Git sources, keeping an old version beside an update,
   session overrides, agent selection, resource loading, script execution,
   a skill description or body view in the desktop, cache invalidation beyond the
   request-only rule, and observing the end of dependent work: a command that
@@ -167,8 +189,14 @@ enables it. Initial sources are a selected local folder or an explicitly selecte
 Git source pinned to an immutable commit. Fetching a remote source requires its
 own permitted network operation. Neither import nor update runs scripts,
 installs dependencies, enables the package, or follows a mutable latest version.
-Updates require review of source/content changes and explicit user enablement
-of the new version. Keep the old pinned version until that replacement is chosen.
+An update replaces the registered version in one step and deletes the
+previous managed copy once the replacement is recorded; no earlier version is
+kept for rollback. It keeps the skill's settings, so an update of an enabled
+skill needs the operator's consent to the new text: the window's native
+confirmation, or the trusted CLI command itself
+([ADR-0168](adr/0168-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md)).
+Reviewing source or content changes before an update, and keeping old pinned
+versions, are not implemented.
 
 Remove disables the registration and deletes its managed package when no active
 reader needs it. It must not delete the user's original folder or Git repository.

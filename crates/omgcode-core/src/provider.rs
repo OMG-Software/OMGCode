@@ -2784,7 +2784,7 @@ mod web_fetch_tool_tests {
         web_fetch_tool_definition,
     };
 
-    /// ADR-0098, ADR-0133, ADR-0134, and ADR-0168: the Chat Completions request
+    /// ADR-0098, ADR-0133, ADR-0134, and ADR-0169: the Chat Completions request
     /// builder accepts the thirteen tools the runtime can advertise, the Git
     /// write and memory proposal tools among them, and still refuses a
     /// fourteenth.

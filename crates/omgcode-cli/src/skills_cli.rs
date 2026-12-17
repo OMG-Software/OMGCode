@@ -51,6 +51,15 @@ pub(crate) enum SkillsCommand {
         #[arg(long)]
         revision: u64,
     },
+    /// Replace a registered skill with a new copy of its folder, keeping its
+    /// purpose and settings, then delete the previous stored copy. The
+    /// folder's name must equal the skill name. Nothing in it is run.
+    Update {
+        name: String,
+        folder: PathBuf,
+        #[arg(long)]
+        revision: u64,
+    },
     /// List registered skills with their settings.
     List {
         /// Also report each skill's effective setting for this workspace.
@@ -111,6 +120,7 @@ pub(crate) struct ScopeArgs {
 pub(crate) fn capability() -> Value {
     json!({
         "import": true,
+        "update": true,
         "registry": true,
         "chat_loading": ["cli"],
         "purposes": ["general", "review"],
@@ -125,6 +135,11 @@ pub(crate) fn run(command: SkillsCommand, data_root: &Path) -> Result<(), CliErr
             purpose,
             revision,
         } => add(&folder, purpose.into(), revision, data_root),
+        SkillsCommand::Update {
+            name,
+            folder,
+            revision,
+        } => update(&name, &folder, revision, data_root),
         SkillsCommand::List { workspace } => list(workspace.as_deref(), data_root),
         SkillsCommand::Show { name, workspace } => show(&name, workspace.as_deref(), data_root),
         SkillsCommand::Enable {
@@ -210,29 +225,71 @@ fn skill_json(skill: &impl Serialize) -> Result<Value, CliError> {
     Ok(value)
 }
 
+/// The operator's folder as an absolute path, without resolving links; core
+/// opens the final component without following a link.
+fn absolute_folder(folder: &Path) -> Result<PathBuf, CliError> {
+    std::path::absolute(folder)
+        .map_err(|_| CliError::new("configuration", "Could not make the folder path absolute"))
+}
+
+fn files_json(files: &[omgcode_core::skills::PackageFile]) -> Vec<Value> {
+    files
+        .iter()
+        .map(|file| json!({"path": file.path, "size": file.size, "sha256": file.sha256}))
+        .collect()
+}
+
 fn add(
     folder: &Path,
     purpose: SkillPurpose,
     revision: u64,
     data_root: &Path,
 ) -> Result<(), CliError> {
-    // The path is the trusted operator's. Make it absolute without resolving
-    // links; core opens the final component without following a link.
-    let source = std::path::absolute(folder)
-        .map_err(|_| CliError::new("configuration", "Could not make the folder path absolute"))?;
+    let source = absolute_folder(folder)?;
     let mut store = open_store(data_root)?;
     let imported = store
         .import_skill(&source, purpose, revision)
         .map_err(|error| operation_error(&error))?;
-    let files: Vec<Value> = imported
-        .package
-        .files
-        .iter()
-        .map(|file| json!({"path": file.path, "size": file.size, "sha256": file.sha256}))
-        .collect();
     print_json(&json!({
         "skill": skill_json(&imported.record)?,
-        "files": files,
+        "files": files_json(&imported.package.files),
+        "revision": store.revision(),
+    }))
+}
+
+/// Replace a skill with a new copy of its folder (ADR-0168). The output names
+/// the previous record and the new one, so the operator can compare digests.
+fn update(name: &str, folder: &Path, revision: u64, data_root: &Path) -> Result<(), CliError> {
+    let name = skill_name(name)?;
+    let source = absolute_folder(folder)?;
+    let mut store = open_store(data_root)?;
+    let updated = store
+        .update_skill(&name, &source, revision)
+        .map_err(|error| operation_error(&error))?;
+    let warnings: Vec<Value> = updated
+        .previous_package_error
+        .iter()
+        .map(|error| {
+            json!({
+                "code": "package_orphaned",
+                "reason": error.code(),
+                "message": "The skill was updated but its previous stored copy was not fully deleted; the copy is inert.",
+            })
+        })
+        .collect();
+    let status = store
+        .skill_statuses(None)
+        .into_iter()
+        .find(|status| status.skill.name() == &name);
+    let skill = match &status {
+        Some(status) => skill_json(status)?,
+        None => skill_json(&updated.record)?,
+    };
+    print_json(&json!({
+        "skill": skill,
+        "previous": skill_json(&updated.previous)?,
+        "files": files_json(&updated.package.files),
+        "warnings": warnings,
         "revision": store.revision(),
     }))
 }

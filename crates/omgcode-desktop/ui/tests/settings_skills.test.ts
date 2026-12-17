@@ -287,6 +287,36 @@ describe("skills on the Skills page", () => {
     expect(root.textContent).toContain("No skill is imported.");
   });
 
+  it("updates a skill by name with the revision and keeps its row", async () => {
+    await start(() => overview([REVIEW]), {
+      settings_update_skill: () => overview([REVIEW], { revision: 6 }),
+    });
+    buttonByText(skillRow("review"), "Update…").click();
+    await settle();
+
+    expect(ipc.callsTo("settings_update_skill")[0]?.args).toEqual({
+      revision: 5,
+      name: "review",
+    });
+    expect(skillRow("review")).not.toBeNull();
+  });
+
+  it("shows a refused update and makes no other call", async () => {
+    await start(() => overview([REVIEW]), {
+      settings_update_skill: () =>
+        rejection(
+          "skill_name_mismatch",
+          "an update's folder and SKILL.md must have the name of the skill it updates",
+        ),
+    });
+    buttonByText(skillRow("review"), "Update…").click();
+    await settle();
+
+    expect(root.querySelector(".change-error")?.textContent).toContain("(skill_name_mismatch)");
+    expect(ipc.callsTo("settings_remove_skill")).toEqual([]);
+    expect(ipc.callsTo("settings_import_skill")).toEqual([]);
+  });
+
   it("reports a removal whose stored copy was not fully deleted and shows the list without it", async () => {
     let removed = false;
     await start(() => overview(removed ? [] : [REVIEW], { revision: removed ? 6 : 5 }), {
@@ -436,6 +466,20 @@ describe("mock skill commands", () => {
     expect(removed.skills).toEqual([]);
     await expect(
       invoke("settings_remove_skill", { revision: removed.revision, name: "review-checklist" }),
+    ).rejects.toMatchObject({ code: "skill_not_found" });
+  });
+
+  it("updates a skill in place and refuses an unknown one", async () => {
+    const { invoke } = createMockBackend();
+    const before = (await invoke("settings_overview", {})) as SettingsOverview;
+    const updated = (await invoke("settings_update_skill", {
+      revision: before.revision,
+      name: "review-checklist",
+    })) as SettingsOverview;
+    expect(updated.skills).toEqual(before.skills);
+    expect(updated.revision).toBeGreaterThan(before.revision);
+    await expect(
+      invoke("settings_update_skill", { revision: updated.revision, name: "missing" }),
     ).rejects.toMatchObject({ code: "skill_not_found" });
   });
 });

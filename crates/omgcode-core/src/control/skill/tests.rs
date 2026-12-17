@@ -771,3 +771,124 @@ fn given_a_snapshot_when_the_skill_is_disabled_later_then_the_copy_is_unchanged(
     assert!(copy.effective_skill(ids[0], &name).is_some());
     assert!(fixture.store.effective_skill(ids[0], &name).is_none());
 }
+
+/// A replacement keeps the name, purpose, place, and settings, and refuses
+/// an unknown name, another name, a changed purpose, or a reused identifier
+/// without changing the revision (ADR-0168).
+#[test]
+fn given_a_replacement_when_recorded_then_only_a_same_skill_fresh_record_is_accepted() {
+    let (mut fixture, ids) = Fixture::with_workspaces(1);
+    let first = fixture.add("first");
+    let old = fixture.add("reviewer");
+    let scope = SkillScope::Workspace {
+        workspace_id: ids[0],
+    };
+    let revision = fixture.revision();
+    fixture
+        .store
+        .set_skill_enablement(
+            &skill_name("reviewer"),
+            scope,
+            SkillSetting::Enabled,
+            revision,
+        )
+        .expect("enable");
+    let name = skill_name("reviewer");
+    let before = fixture.revision();
+    let refused = |fixture: &mut Fixture, name: &SkillName, registration: SkillRegistration| {
+        let revision = fixture.revision();
+        match fixture.store.replace_skill(name, &registration, revision) {
+            Err(ControlError::Skill(refusal)) => refusal,
+            other => panic!("expected a skill refusal, got {other:?}"),
+        }
+    };
+
+    assert_eq!(
+        refused(&mut fixture, &skill_name("absent"), registration("absent")),
+        SkillRefusal::NotFound
+    );
+    assert_eq!(
+        refused(&mut fixture, &name, registration("other")),
+        SkillRefusal::NameMismatch
+    );
+    let mut review = registration("reviewer");
+    review.purpose = SkillPurpose::Review;
+    assert!(matches!(
+        refused(&mut fixture, &name, review),
+        SkillRefusal::InvalidField(_)
+    ));
+    let mut reused = registration("reviewer");
+    reused.skill_id = first.skill_id();
+    assert_eq!(refused(&mut fixture, &name, reused), SkillRefusal::IdTaken);
+    let mut same = registration("reviewer");
+    same.skill_id = old.skill_id();
+    assert_eq!(refused(&mut fixture, &name, same), SkillRefusal::IdTaken);
+    assert_eq!(fixture.revision(), before);
+
+    let (previous, record) = fixture
+        .store
+        .replace_skill(&name, &registration("reviewer"), before)
+        .expect("replace");
+    assert_eq!(previous, old);
+    assert_eq!(fixture.store.skills()[1], record);
+    assert!(fixture.store.effective_skill(ids[0], &name).is_some());
+    // The previous identifier's enablement-change counter is dropped.
+    let counted = |store: &ControlStore| {
+        store
+            .snapshot
+            .skill_enablement_changes
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(counted(&fixture.store), Vec::<Uuid>::new());
+    let revision = fixture.revision();
+    fixture
+        .store
+        .set_skill_enablement(&name, scope, SkillSetting::Disabled, revision)
+        .expect("disable");
+    assert_eq!(fixture.store.skill_enablement_changes(record.skill_id()), 1);
+    let text = fixture.journal();
+    let (_directory, path) = copy_journal(&text);
+    let replayed = ControlStore::open(&path).expect("replay");
+    assert_eq!(replayed.skills()[1], record);
+    assert!(replayed.effective_skill(ids[0], &name).is_none());
+    assert_eq!(counted(&replayed), vec![record.skill_id()]);
+
+    // Removing the skill drops its counter too.
+    let revision = fixture.revision();
+    fixture.store.remove_skill(&name, revision).expect("remove");
+    assert_eq!(counted(&fixture.store), Vec::<Uuid>::new());
+}
+
+/// Replay revalidates a replacement: its previous skill must exist, and the
+/// record must keep the name and purpose.
+#[test]
+fn given_a_tampered_replacement_when_replayed_then_it_is_refused() {
+    let (mut fixture, _) = Fixture::with_workspaces(0);
+    let old = fixture.add("reviewer");
+    fixture.add("planner");
+    let revision = fixture.revision();
+    fixture
+        .store
+        .replace_skill(&skill_name("reviewer"), &registration("reviewer"), revision)
+        .expect("replace");
+    let text = fixture.journal();
+    let line = text
+        .lines()
+        .rfind(|line| line.contains("skill_replaced"))
+        .expect("replacement");
+    let edits = [
+        line.replacen(&old.skill_id().to_string(), &Uuid::new_v4().to_string(), 1),
+        line.replacen(r#""name":"reviewer""#, r#""name":"planner""#, 1),
+        line.replacen(
+            r#""name":"reviewer","#,
+            r#""name":"reviewer","purpose":"review","#,
+            1,
+        ),
+    ];
+    for edited in edits {
+        assert_ne!(edited, line);
+        replay_refused(&text.replacen(line, &edited, 1));
+    }
+}

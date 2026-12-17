@@ -256,6 +256,32 @@ fn given_an_imported_package_when_loaded_then_the_body_is_returned_after_verific
 }
 
 #[test]
+fn given_a_skill_md_of_128_kib_when_imported_and_loaded_then_the_whole_body_is_returned() {
+    let fixture = Fixture::new();
+    let head = "---\nname: demo\ndescription: A large demo skill.\n---\n";
+    let bound = omgcode_core::skills::MAX_SKILL_MD_BYTES;
+    let body = format!("{}\n", "b".repeat(bound - head.len() - 1));
+    write(&fixture.source.join("SKILL.md"), format!("{head}{body}"));
+
+    let imported = fixture.import().expect("a 128 KiB SKILL.md imports");
+    assert_eq!(
+        imported.skill_md_bytes,
+        u64::try_from(bound).expect("bound")
+    );
+    let loaded = load_skill_body(
+        &fixture.data,
+        imported.skill_id,
+        &imported.skill_md_sha256,
+        imported.skill_md_bytes,
+    )
+    .expect("load");
+    assert_eq!(loaded.body, body);
+
+    write(&fixture.source.join("SKILL.md"), format!("{head}b{body}"));
+    assert_eq!(fixture.import_code(), "skill_md_too_large");
+}
+
+#[test]
 fn given_a_wrong_registered_digest_or_size_when_loaded_then_the_package_is_tampered() {
     let fixture = Fixture::new();
     let imported = fixture.import().expect("import");

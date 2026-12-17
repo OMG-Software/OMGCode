@@ -14,11 +14,13 @@ use thiserror::Error;
 use super::{SkillName, SkillNameError};
 
 /// Maximum size of `SKILL.md` in bytes.
-pub const MAX_SKILL_MD_BYTES: usize = 64 * 1024;
+pub const MAX_SKILL_MD_BYTES: usize = 128 * 1024;
 /// Maximum size of the frontmatter in bytes.
 pub const MAX_FRONTMATTER_BYTES: usize = 8 * 1024;
-/// Maximum size of the Markdown body in bytes. This is also the load bound.
-pub const MAX_BODY_BYTES: usize = 32 * 1024;
+/// Maximum size of the Markdown body in bytes, and the bound a prompt applies
+/// to each loaded body. The body is part of `SKILL.md`, so the file bound
+/// enforces it and no separate body check exists (ADR-0168).
+pub const MAX_BODY_BYTES: usize = MAX_SKILL_MD_BYTES;
 /// Maximum `description` length in characters.
 ///
 /// The Agent Skills specification states its text limits in characters
@@ -68,8 +70,6 @@ pub enum SkillPackageError {
     FrontmatterTooLarge,
     #[error("SKILL.md body is empty")]
     EmptyBody,
-    #[error("SKILL.md body is larger than {MAX_BODY_BYTES} bytes")]
-    BodyTooLarge,
     #[error("SKILL.md frontmatter is not valid YAML: {0}")]
     YamlSyntax(String),
     #[error("SKILL.md frontmatter has no document")]
@@ -129,7 +129,6 @@ impl SkillPackageError {
             Self::MissingClosingDelimiter => "frontmatter_missing_closing",
             Self::FrontmatterTooLarge => "frontmatter_too_large",
             Self::EmptyBody => "body_empty",
-            Self::BodyTooLarge => "body_too_large",
             Self::YamlSyntax(_) => "frontmatter_yaml_syntax",
             Self::EmptyFrontmatter => "frontmatter_empty",
             Self::MultipleDocuments => "frontmatter_multiple_documents",
@@ -210,9 +209,6 @@ pub fn parse_skill_md(bytes: &[u8]) -> Result<ParsedSkill, SkillPackageError> {
         .ok_or(SkillPackageError::EmptyBody)?;
     if body.trim().is_empty() {
         return Err(SkillPackageError::EmptyBody);
-    }
-    if body.len() > MAX_BODY_BYTES {
-        return Err(SkillPackageError::BodyTooLarge);
     }
     let fields = read_frontmatter(frontmatter)?;
     Ok(ParsedSkill {
@@ -748,14 +744,17 @@ mod tests {
     }
 
     #[test]
-    fn given_oversized_body_or_file_when_parsed_then_each_is_refused() {
-        let body = "b".repeat(MAX_BODY_BYTES + 1);
-        assert_eq!(
-            refusal(&skill(MINIMAL, &body)),
-            SkillPackageError::BodyTooLarge
-        );
-        let exact = "b".repeat(MAX_BODY_BYTES - 1);
-        parse_skill_md(&skill(MINIMAL, &format!("{exact}\n"))).expect("body at the bound");
+    fn given_a_skill_md_at_or_over_its_bound_when_parsed_then_only_the_larger_is_refused() {
+        // A file of exactly 128 KiB, most of it body, is accepted (ADR-0168).
+        let overhead = skill(MINIMAL, "\n").len();
+        let body = "b".repeat(MAX_SKILL_MD_BYTES - overhead);
+        let exact = skill(MINIMAL, &format!("{body}\n"));
+        assert_eq!(exact.len(), MAX_SKILL_MD_BYTES);
+        let parsed = parse_skill_md(&exact).expect("SKILL.md at the bound");
+        assert!(parsed.body.len() > 32 * 1024);
+        assert!(parsed.body.len() <= MAX_BODY_BYTES);
+        let over = skill(MINIMAL, &format!("{body}b\n"));
+        assert_eq!(refusal(&over), SkillPackageError::FileTooLarge);
         let file = vec![b'a'; MAX_SKILL_MD_BYTES + 1];
         assert_eq!(refusal(&file), SkillPackageError::FileTooLarge);
     }

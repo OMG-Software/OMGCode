@@ -850,7 +850,7 @@ pub enum ApprovalOperationDto {
     GitWrite,
     /// One model `web_fetch` of an exact URL (ADR-0098).
     Network,
-    /// Saving one memory a model proposed (ADR-0168).
+    /// Saving one memory a model proposed (ADR-0169).
     Memory,
 }
 

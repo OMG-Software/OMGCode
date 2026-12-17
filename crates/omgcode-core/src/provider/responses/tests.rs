@@ -1026,7 +1026,7 @@ fn a_plan_route_request_echoing_ten_large_calls_is_sent_when_the_context_budget_
 /// The thirteen tools the provider accepts: the ten the runtime could advertise
 /// before ADR-0133 (the two read tools, the six file-write tools, the command
 /// tool, and `web_fetch`), `workspace_git_read`, `workspace_git_write`, and
-/// `memory_propose` (ADR-0168).
+/// `memory_propose` (ADR-0169).
 fn thirteen_tool_definitions() -> Vec<crate::turn::ToolDefinition> {
     let mut definitions = tool_definitions();
     definitions.push(crate::turn::edit_tool_definition());

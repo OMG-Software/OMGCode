@@ -262,7 +262,7 @@ fn recorded_fields(approval: &ApprovalStatus, call: &ToolCall) -> Option<Vec<Rev
         }
         // The scope and the text the store would save, from the arguments
         // alone; the pending review's workspace folder came from the settings
-        // and is not shown (ADR-0168).
+        // and is not shown (ADR-0169).
         ToolArguments::MemoryPropose { text, scope } => {
             let text = memory_tool::checked(text).ok()?;
             let reach = match scope {

@@ -146,7 +146,7 @@ and recorded in the manifest by digest only; a change mid-turn ends the turn
 before its next request. A tool-enabled turn offers `memory_propose`, and
 every call needs the operator's approval of its exact text and scope before
 core saves it. Nothing ran in the desktop application or on Windows
-([ADR-0168](docs/adr/0168-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md)).
+([ADR-0169](docs/adr/0169-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md)).
 No other model network tool and no MCP tool exists. The `settings` window's
 **Source control** page and the CLI `review-host` commands record accounts, a
 token in protected OS storage or a Git Credential Manager login each, and a
@@ -311,7 +311,8 @@ edit tool call in progress is not interruptible
 On the CLI, Ctrl-C during `chat` or `session compact` cancels instead of ending
 the process.
 Trusted CLI `skills` commands import a skill folder into private storage,
-disabled, and enable it per application or workspace; `chat --skill` loads an
+disabled, update it in place from a new copy of its folder, keeping its
+settings, and enable it per application or workspace (ADR-0168); `chat --skill` loads an
 enabled skill's verified body into one turn as a labelled untrusted message
 that is never journaled, replayed, or summarized
 ([ADR-0057](docs/adr/0057-import-skills-into-a-private-registry-and-load-them-on-explicit-selection.md)).
@@ -387,7 +388,7 @@ The model box chooses the model from the list that connection's server reports
 through `GET /v1/models`, and `omgcode models` prints that list; the list
 grants nothing, and an Ollama cloud tag is labelled by name only
 ([ADR-0066](docs/adr/0066-choose-the-chat-model-from-the-local-servers-model-list.md)).
-The `settings` window imports, enables, and removes skills
+The `settings` window imports, updates, enables, and removes skills
 ([ADR-0082](docs/adr/0082-manage-skills-in-the-settings-window.md)) and adds
 and removes toolchain profiles, package-network profiles, and, on Windows,
 container grants, after native confirmations; none can be edited

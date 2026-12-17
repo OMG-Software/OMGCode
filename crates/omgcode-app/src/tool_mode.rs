@@ -29,7 +29,7 @@ pub const MODEL_TOOLS_SUPPORTED: bool = cfg!(any(target_os = "linux", target_os 
 /// proposal), with the command tool listing 32 profiles of 64-character
 /// names (ADR-0100), serializes to 13,623 bytes in the adapter's wire shape
 /// (ADR-0114 added the read tool's `offset`; ADR-0133 added the 826-byte Git
-/// read tool; ADR-0134 added the 1,054-byte Git write tool; ADR-0168 added
+/// read tool; ADR-0134 added the 1,054-byte Git write tool; ADR-0169 added
 /// the 874-byte memory proposal tool); a unit test keeps this allowance
 /// above it. The names of a workspace's granted
 /// folders (ADR-0118) are counted on top of it, exactly, by

@@ -110,6 +110,17 @@ pub struct RemovedSkill {
     pub package_error: Option<SkillStoreError>,
 }
 
+/// A replaced registration: the previous record, the new one, what was
+/// stored, and, when the previous copy could not be deleted, why. A remaining
+/// previous copy is inert because no record names it (ADR-0168).
+#[derive(Debug)]
+pub struct UpdatedSkill {
+    pub previous: SkillRecord,
+    pub record: SkillRecord,
+    pub package: ImportedPackage,
+    pub previous_package_error: Option<SkillStoreError>,
+}
+
 /// An effectively enabled skill and its verified body. The body is untrusted.
 #[derive(Clone, Debug)]
 pub struct EnabledSkill {
@@ -151,43 +162,65 @@ impl ControlStore {
             return Err(ControlError::Skill(SkillRefusal::NameTaken).into());
         }
         let package = import_package_in(&data_directory, source)?;
-        let registration = SkillRegistration {
-            skill_id: package.skill_id,
-            name: package.manifest.name.clone(),
-            purpose,
-            description: package.manifest.description.clone(),
-            license: package.manifest.license.clone(),
-            compatibility: package.manifest.compatibility.clone(),
-            metadata: package.manifest.metadata.clone(),
-            allowed_tools: package.manifest.allowed_tools.clone(),
-            package_sha256: package.package_sha256.clone(),
-            skill_md_sha256: package.skill_md_sha256.clone(),
-            skill_md_bytes: package.skill_md_bytes,
-            file_count: package.file_count,
-            total_bytes: package.total_bytes,
-            source: source_text,
-        };
-        match self.add_skill(&registration, expected_revision) {
-            Ok(record) => Ok(ImportedSkill { record, package }),
-            // A complete record may be on disk; deleting the package could
-            // leave a registration without its copy.
-            Err(error) if binding_write_uncertain(&error) => {
-                Err(SkillOperationError::RegistrationUncertain {
-                    error,
-                    skill_id: package.skill_id,
-                })
-            }
-            Err(error) => {
-                let orphaned_package = match remove_package_in(&data_directory, package.skill_id) {
-                    Ok(()) | Err(SkillStoreError::PackageMissing) => None,
-                    Err(_) => Some(package.skill_id),
-                };
-                Err(SkillOperationError::Registration {
-                    error,
-                    orphaned_package,
-                })
-            }
+        let registration = registration_of(&package, purpose, source_text);
+        let result = self.add_skill(&registration, expected_revision);
+        let record = registered_or_cleaned(&data_directory, &package, result)?;
+        Ok(ImportedSkill { record, package })
+    }
+
+    /// Replace the registered skill `name` with a new copy of the
+    /// operator-selected folder `source`, whose name must be `name`, then
+    /// delete the previous stored copy (ADR-0168).
+    ///
+    /// The new copy is validated exactly as an import is, and the replacement
+    /// is one journal event: the skill keeps its place, its purpose, and its
+    /// enablement settings, so the new text is loadable wherever the old text
+    /// was. Its identifier changes, so a running turn or a review session
+    /// that loaded the old copy is withdrawn. Nothing in the package is
+    /// executed, and the operator's folder is never changed. When the
+    /// registry refuses, the new copy is removed and the previous skill stays
+    /// as it was. A previous copy that cannot be deleted is reported in
+    /// [`UpdatedSkill::previous_package_error`]; it is inert.
+    ///
+    /// # Errors
+    ///
+    /// See [`SkillOperationError`]. [`SkillRefusal::NotFound`] for an
+    /// unregistered name and [`SkillRefusal::NameMismatch`] for a folder of
+    /// another name are refused before anything is copied.
+    pub fn update_skill(
+        &mut self,
+        name: &SkillName,
+        source: &Path,
+        expected_revision: u64,
+    ) -> Result<UpdatedSkill, SkillOperationError> {
+        self.check_revision(expected_revision)?;
+        let source_text = source_display(source)?;
+        let (data_directory, _) = self.replacement_context()?;
+        let purpose = self
+            .skill(name)
+            .ok_or(ControlError::Skill(SkillRefusal::NotFound))?
+            .purpose();
+        if source.file_name().and_then(|folder| folder.to_str()) != Some(name.as_str()) {
+            // The importer requires the folder name to equal the package's
+            // name, so a folder of another name can only be another skill.
+            return Err(ControlError::Skill(SkillRefusal::NameMismatch).into());
         }
+        let package = import_package_in(&data_directory, source)?;
+        let registration = registration_of(&package, purpose, source_text);
+        let result = self.replace_skill(name, &registration, expected_revision);
+        let (previous, record) = registered_or_cleaned(&data_directory, &package, result)?;
+        // A previous copy that is already gone needs no cleanup, as for a
+        // removal; any other failure leaves it orphaned and is reported.
+        let previous_package_error = match remove_package_in(&data_directory, previous.skill_id()) {
+            Ok(()) | Err(SkillStoreError::PackageMissing) => None,
+            Err(error) => Some(error),
+        };
+        Ok(UpdatedSkill {
+            previous,
+            record,
+            package,
+            previous_package_error,
+        })
     }
 
     /// Record the removal of a skill, then delete its stored copy.
@@ -385,6 +418,59 @@ impl ControlStore {
     }
 }
 
+/// The registry fields of a stored copy, with the operator's purpose.
+fn registration_of(
+    package: &ImportedPackage,
+    purpose: SkillPurpose,
+    source: String,
+) -> SkillRegistration {
+    SkillRegistration {
+        skill_id: package.skill_id,
+        name: package.manifest.name.clone(),
+        purpose,
+        description: package.manifest.description.clone(),
+        license: package.manifest.license.clone(),
+        compatibility: package.manifest.compatibility.clone(),
+        metadata: package.manifest.metadata.clone(),
+        allowed_tools: package.manifest.allowed_tools.clone(),
+        package_sha256: package.package_sha256.clone(),
+        skill_md_sha256: package.skill_md_sha256.clone(),
+        skill_md_bytes: package.skill_md_bytes,
+        file_count: package.file_count,
+        total_bytes: package.total_bytes,
+        source,
+    }
+}
+
+/// Pass a registry result through, or turn its error into the operation's:
+/// an uncertain write keeps the new copy, since a complete record may name
+/// it; any other refusal removes the copy, naming it when it cannot be.
+fn registered_or_cleaned<T>(
+    data_directory: &crate::workspace::DirectoryRecord,
+    package: &ImportedPackage,
+    result: Result<T, ControlError>,
+) -> Result<T, SkillOperationError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) if binding_write_uncertain(&error) => {
+            Err(SkillOperationError::RegistrationUncertain {
+                error,
+                skill_id: package.skill_id,
+            })
+        }
+        Err(error) => {
+            let orphaned_package = match remove_package_in(data_directory, package.skill_id) {
+                Ok(()) | Err(SkillStoreError::PackageMissing) => None,
+                Err(_) => Some(package.skill_id),
+            };
+            Err(SkillOperationError::Registration {
+                error,
+                orphaned_package,
+            })
+        }
+    }
+}
+
 /// The source folder as journal text: lossy display text, bounded, with no
 /// control character. A path that cannot be recorded is refused before copy.
 fn source_display(source: &Path) -> Result<String, SkillImportError> {
@@ -402,6 +488,10 @@ fn source_display(source: &Path) -> Result<String, SkillImportError> {
 
 #[cfg(test)]
 mod review_binding_tests;
+#[cfg(test)]
+mod test_fixture;
+#[cfg(test)]
+mod update_tests;
 
 #[cfg(test)]
 mod tests {

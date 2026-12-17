@@ -290,6 +290,7 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::settings::settings_import_review_skill,
             commands::settings::settings_set_skill_state,
             commands::settings::settings_remove_skill,
+            commands::settings::settings_update_skill,
             commands::sessions::session_processes,
             commands::settings::settings_add_toolchain_profile,
             commands::settings::settings_remove_toolchain_profile,

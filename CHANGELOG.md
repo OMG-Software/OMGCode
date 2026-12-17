@@ -4,6 +4,78 @@ Changes are recorded here before a release version is assigned.
 
 ## Unreleased
 
+### Added
+
+- Version 0.108.0: saved memories that work with every model connection,
+  a **Memories** page in the `settings` window, and a tool for models to
+  propose memories that the operator approves
+  ([ADR-0169](docs/adr/0169-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md),
+  [memories](docs/memories.md)).
+  - **Store.** Core keeps `memories-v1/memories.json` in the private data
+    root, written under a lock through a synced stage file. A memory is
+    global or belongs to one workspace (a worktree shares its parent's), and
+    has a revision, text of at most 2,048 bytes, **Enabled**, **Always
+    send**, and its source. Changes check the revision (`memory_conflict`),
+    a damaged file is reported and never rewritten, the store holds at most
+    500, and a text with a known credential marker is refused.
+  - **Memories page.** In the **Chat** group: **Send saved memories with
+    chat requests** and **Let models propose memories** switches, both on by
+    default; **Add memory**; search and a scope filter; and **Edit**,
+    **Disable** or **Enable**, and **Delete** per memory. Choosing **Global**
+    shows that every workspace can receive the text. Five settings-window
+    commands carry it.
+  - **Retrieval.** Before each chat turn, a local word match chooses up to
+    12 enabled global and workspace memories, 8 KiB of text at most, with
+    **Always send** ones first. They are sent as one untrusted user-level
+    message after `AGENTS.md`, labelled as context, not instructions, and
+    counted in the turn's context. The manifest records each one's id,
+    revision, scope, and SHA-256, never the text, in version-3 journals
+    only. The runtime checks them before every request and ends the turn
+    with `memories_withdrawn` when one changed, was disabled or deleted, its
+    workspace was unregistered, or sending was switched off.
+  - **Proposals.** Tool-enabled turns outside a review offer
+    `memory_propose`. Every call needs a single-use approval of the exact
+    text and scope, whatever the workspace's preferences, and the approvals
+    window shows both and a **Memory** tile. Only an approved call saves the
+    memory, and only while proposals are still on when it is saved. The tool schema is now 0.13.0 and a request may list 13 tools.
+  - Tested on Linux with Rust unit and integration tests and the UI's mock
+    tests. The desktop crate was not built here (no GTK development files),
+    and nothing ran in the desktop application, with a real model, or on
+    Windows.
+
+- Version 0.107.0: a registered skill can be updated or reinstalled from a
+  new copy of its folder, keeping its settings, and a `SKILL.md` may be up
+  to 128 KiB
+  ([ADR-0168](docs/adr/0168-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md)).
+  - **Update.** `omgcode skills update <name> <folder> --revision N` and an
+    **Update…** button on each skill of the `settings` window's **Skills**
+    and **Review skills** pages copy the folder with every import check,
+    then replace the skill in one `skill_replaced` journal record. It keeps
+    its place, its purpose, and its application and workspace settings, and
+    the previous stored copy is deleted. The folder's name must be the
+    skill's (`skill_name_mismatch`). Removing and importing again had lost
+    every setting.
+  - **Consent.** In the window, Rust opens a native folder dialog, and when
+    any scope enables the skill, a native confirmation names the skill, the
+    folder, and where it is enabled, and says it stays enabled.
+  - **Withdrawal.** The skill gets a new identifier, so a turn that loaded
+    the previous text ends with `skill_withdrawn`, and a review session
+    bound to it can no longer run a turn.
+  - **Size.** A `SKILL.md` may be 128 KiB, body included; it was 64 KiB with
+    a 32 KiB body. The separate body bound and its `body_too_large` code are
+    gone. One request carries at most 256 KiB of skill bodies, up from
+    64 KiB.
+  - Replacing or removing a skill also drops the enablement-change count
+    kept in memory for its previous identifier, which no recheck reads
+    again; removal had kept it, and replay rebuilt it.
+  - An earlier version refuses a control journal that records an update or
+    a `SKILL.md` larger than 64 KiB.
+  - Core, CLI, and desktop service tests cover the update, its refusals,
+    replay, withdrawal, and the new bounds. The `omgcode-desktop` crate was
+    not built locally, which lacks the WebKitGTK development packages; CI
+    runs it. The frontend checks ran locally in a Node container. No update
+    was made from the running desktop.
+
 ### Fixed
 
 - Version 0.105.2: a Claude Code turn no longer fails with
@@ -423,43 +495,6 @@ Changes are recorded here before a release version is assigned.
   one none of 3,000; no run is retried.
 
 ### Added
-
-- Version 0.107.0: saved memories that work with every model connection,
-  a **Memories** page in the `settings` window, and a tool for models to
-  propose memories that the operator approves
-  ([ADR-0168](docs/adr/0168-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md),
-  [memories](docs/memories.md)).
-  - **Store.** Core keeps `memories-v1/memories.json` in the private data
-    root, written under a lock through a synced stage file. A memory is
-    global or belongs to one workspace (a worktree shares its parent's), and
-    has a revision, text of at most 2,048 bytes, **Enabled**, **Always
-    send**, and its source. Changes check the revision (`memory_conflict`),
-    a damaged file is reported and never rewritten, the store holds at most
-    500, and a text with a known credential marker is refused.
-  - **Memories page.** In the **Chat** group: **Send saved memories with
-    chat requests** and **Let models propose memories** switches, both on by
-    default; **Add memory**; search and a scope filter; and **Edit**,
-    **Disable** or **Enable**, and **Delete** per memory. Choosing **Global**
-    shows that every workspace can receive the text. Five settings-window
-    commands carry it.
-  - **Retrieval.** Before each chat turn, a local word match chooses up to
-    12 enabled global and workspace memories, 8 KiB of text at most, with
-    **Always send** ones first. They are sent as one untrusted user-level
-    message after `AGENTS.md`, labelled as context, not instructions, and
-    counted in the turn's context. The manifest records each one's id,
-    revision, scope, and SHA-256, never the text, in version-3 journals
-    only. The runtime checks them before every request and ends the turn
-    with `memories_withdrawn` when one changed, was disabled or deleted, its
-    workspace was unregistered, or sending was switched off.
-  - **Proposals.** Tool-enabled turns outside a review offer
-    `memory_propose`. Every call needs a single-use approval of the exact
-    text and scope, whatever the workspace's preferences, and the approvals
-    window shows both and a **Memory** tile. Only an approved call saves the
-    memory, and only while proposals are still on when it is saved. The tool schema is now 0.13.0 and a request may list 13 tools.
-  - Tested on Linux with Rust unit and integration tests and the UI's mock
-    tests. The desktop crate was not built here (no GTK development files),
-    and nothing ran in the desktop application, with a real model, or on
-    Windows.
 
 - Version 0.106.0: a decided approval in the `approvals` window's
   **History** tab can be selected to show what it asked for

@@ -10,7 +10,7 @@ async function read(invoke: Invoke): Promise<MemoriesView> {
   return (await invoke("settings_memories", {})) as MemoriesView;
 }
 
-describe("the mock backend's memories (ADR-0168)", () => {
+describe("the mock backend's memories (ADR-0169)", () => {
   it("starts empty, lists registered workspaces, and keeps both switches", async () => {
     const { invoke } = createMockBackend(() => FIXED_NOW);
     const view = await read(invoke);

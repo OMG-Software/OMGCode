@@ -525,3 +525,100 @@ fn the_bundled_pull_request_review_package_imports_as_a_disabled_review_skill() 
     assert_eq!(skill["purpose"], "review");
     assert_eq!(skill["effective"], false);
 }
+
+#[test]
+fn skills_update_replaces_the_text_and_keeps_the_settings_and_purpose() {
+    // Given an enabled skill (ADR-0168).
+    let mut scene = scene();
+    let folder = write_skill(&scene.sources, "demo-skill", SKILL_MD);
+    let added = scene.add(&folder);
+    let revision = scene.revision_arg();
+    scene.ok(&[
+        "enable",
+        "demo-skill",
+        "--application",
+        "--revision",
+        &revision,
+    ]);
+
+    // When its folder changes and it is updated from that folder.
+    fs::write(
+        folder.join("SKILL.md"),
+        "---\nname: demo-skill\ndescription: Demonstrates a skill, again.\n---\nFollow the new steps.\n",
+    )
+    .expect("new SKILL.md");
+    let before = snapshot(&folder);
+    let revision = scene.revision_arg();
+    let updated = scene.ok(&[
+        "update",
+        "demo-skill",
+        path_arg(&folder),
+        "--revision",
+        &revision,
+    ]);
+
+    // Then the new record keeps its purpose and setting and the old is named.
+    assert_eq!(updated["skill"]["name"], "demo-skill");
+    assert_eq!(updated["skill"]["purpose"], "general");
+    assert_eq!(updated["skill"]["application"], true);
+    assert_eq!(
+        updated["skill"]["description"],
+        "Demonstrates a skill, again."
+    );
+    assert_eq!(updated["previous"]["skill_id"], added["skill"]["skill_id"]);
+    assert_ne!(updated["skill"]["skill_id"], added["skill"]["skill_id"]);
+    assert_eq!(updated["warnings"].as_array().expect("warnings").len(), 0);
+    let shown = scene.ok(&["show", "demo-skill"]);
+    assert_eq!(shown["skill"]["body"], "Follow the new steps.\n");
+    assert_eq!(snapshot(&folder), before, "the folder is not changed");
+
+    // And an unknown name or another skill's folder is refused.
+    let other = write_skill(
+        &scene.sources,
+        "other-skill",
+        "---\nname: other-skill\ndescription: Another.\n---\nOther.\n",
+    );
+    let revision = scene.revision_arg();
+    scene.fails(
+        &[
+            "update",
+            "other-skill",
+            path_arg(&other),
+            "--revision",
+            &revision,
+        ],
+        "skill_not_found",
+    );
+    scene.fails(
+        &[
+            "update",
+            "demo-skill",
+            path_arg(&other),
+            "--revision",
+            &revision,
+        ],
+        "skill_name_mismatch",
+    );
+}
+
+#[test]
+fn a_skill_md_over_32_kib_imports_and_one_over_128_kib_is_refused() {
+    let mut scene = scene();
+    let head = "---\nname: big-skill\ndescription: A large skill.\n---\n";
+    let body = format!("{}\n", "b".repeat(100 * 1024));
+    let folder = write_skill(&scene.sources, "big-skill", &format!("{head}{body}"));
+    scene.add(&folder);
+    let shown = scene.ok(&["show", "big-skill"]);
+    assert_eq!(
+        shown["skill"]["body"].as_str().map(str::len),
+        Some(body.len())
+    );
+
+    let huge = format!("{head}{}\n", "b".repeat(128 * 1024));
+    let folder = write_skill(&scene.sources, "huge-skill", &huge);
+    let revision = scene.revision_arg();
+    scene.fails(
+        &["add", path_arg(&folder), "--revision", &revision],
+        "skill_md_too_large",
+    );
+}

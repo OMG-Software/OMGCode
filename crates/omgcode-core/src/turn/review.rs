@@ -461,7 +461,7 @@ fn review_web_fetch<'a>(
 }
 
 /// Find the newest `memory_propose` candidate that reproduces the approval's
-/// digest (ADR-0168). The digest binds the session, workspace, scope, and the
+/// digest (ADR-0169). The digest binds the session, workspace, scope, and the
 /// text the store would save, so the operator sees exactly what an approval
 /// saves and where it would be sent. Nothing is read from the workspace.
 fn review_memory<'a>(

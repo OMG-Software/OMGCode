@@ -805,7 +805,7 @@ trusted application-data directory, and the workspace ID. The runtime:
   workspace with no granted folder sends every definition byte for byte as
   before. Sixteen folders with names of 32 characters add 6,002 bytes to the
   eight tools' definitions; the desktop's 14 KiB tool-schema allowance (13,623
-  bytes for the largest set of thirteen tools without folders, ADR-0168) and its
+  bytes for the largest set of thirteen tools without folders, ADR-0169) and its
   test cover the definitions without folders only;
 - resolves the name again against the live settings at every dispatch and
   never trusts the advertised list. A name the workspace does not hold is a

@@ -98,6 +98,7 @@ pub enum Command {
     SettingsImportReviewSkill,
     SettingsSetSkillState,
     SettingsRemoveSkill,
+    SettingsUpdateSkill,
     SettingsUnregisterWorkspace,
     SessionProcesses,
     SettingsAddToolchainProfile,
@@ -164,7 +165,7 @@ pub enum Command {
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 121] = [
+    pub const ALL: [Self; 122] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -224,6 +225,7 @@ impl Command {
         Self::SettingsImportReviewSkill,
         Self::SettingsSetSkillState,
         Self::SettingsRemoveSkill,
+        Self::SettingsUpdateSkill,
         Self::SettingsUnregisterWorkspace,
         Self::SessionProcesses,
         Self::SettingsAddToolchainProfile,
@@ -351,6 +353,7 @@ impl Command {
             Self::SettingsImportReviewSkill => "settings_import_review_skill",
             Self::SettingsSetSkillState => "settings_set_skill_state",
             Self::SettingsRemoveSkill => "settings_remove_skill",
+            Self::SettingsUpdateSkill => "settings_update_skill",
             Self::SettingsUnregisterWorkspace => "settings_unregister_workspace",
             Self::SessionProcesses => "session_processes",
             Self::SettingsAddToolchainProfile => "settings_add_toolchain_profile",
@@ -449,6 +452,7 @@ impl Command {
             | Self::SettingsImportReviewSkill
             | Self::SettingsSetSkillState
             | Self::SettingsRemoveSkill
+            | Self::SettingsUpdateSkill
             | Self::SettingsUnregisterWorkspace
             | Self::SettingsAddToolchainProfile
             | Self::SettingsRemoveToolchainProfile
@@ -580,10 +584,10 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 121);
+        assert_eq!(Command::ALL.len(), 122);
         assert_eq!(with_window(WindowLabel::Main).len(), 52);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
-        assert_eq!(with_window(WindowLabel::Settings).len(), 66);
+        assert_eq!(with_window(WindowLabel::Settings).len(), 67);
     }
 
     #[test]
@@ -732,7 +736,7 @@ mod tests {
 
     #[test]
     fn memory_commands_are_settings_only() {
-        // ADR-0168: only the settings window reads or changes saved memories.
+        // ADR-0169: only the settings window reads or changes saved memories.
         for command in [
             Command::SettingsMemories,
             Command::SettingsMemoryAdd,
@@ -825,8 +829,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 121);
-        assert_eq!(shared.len(), 121);
+        assert_eq!(COMMAND_NAMES.len(), 122);
+        assert_eq!(shared.len(), 122);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }
