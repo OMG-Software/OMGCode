@@ -21,7 +21,10 @@ still planned.
   replaced. A damaged file, including an empty one that is not a committed
   first write awaiting its rename (its marker and its stage beside it, read
   from the stage and finished by the next write), is reported as `memory_store_damaged`
-  and never rewritten. A text is at most 2,048 bytes, the store holds at most 500, and
+  and never rewritten. A failure before a change is staged and synced saved
+  nothing (`memory_store_io`); one while it is published may have saved it
+  (`memory_store_unconfirmed`), and the page reads the store again rather
+  than offer the same add twice. A text is at most 2,048 bytes, the store holds at most 500, and
   a text with a known credential marker is refused with
   `memory_looks_like_credential`; other secrets are not detected.
 - **Settings.** The `settings` window's **Memories** page adds, edits,
@@ -44,11 +47,15 @@ still planned.
   identifier, revision, scope, and text digest, in version-3 journals only.
   A review session gets no workspace memories, and a memory of an
   unregistered workspace is never sent.
-- **Changes during a turn.** Before every model request the runtime checks
+- **Changes during a turn.** For a turn that carries chosen memories, before
+  every model request the runtime checks
   that the use switch is on, that each chosen memory is unchanged and
   enabled, and that each workspace memory still belongs to the session's
-  registered workspace; otherwise the turn ends with `memories_withdrawn`. Changes apply
-  from the next turn's choice; a request already sent cannot be taken back.
+  registered workspace; otherwise the turn ends with `memories_withdrawn`. A
+  turn that carries none goes on when sending is switched off, so the switch
+  is not a way to stop a turn. Changes apply from the next turn's choice; a
+  request already sent cannot be taken back, and the Windows reused-port
+  connect retry of one request (ADR-0078) is not checked again.
 - **Proposals.** With **Let models propose memories** on (the default), a
   tool-enabled turn outside a review offers `memory_propose` (text and
   `workspace` or `global`). Every call needs the operator's single-use

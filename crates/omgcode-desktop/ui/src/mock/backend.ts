@@ -1,3 +1,4 @@
+import { trimLikeRust } from "../format";
 import type { Invoker } from "../ipc/client";
 import { CANCELLED_CODE } from "../ipc/errors";
 import type {
@@ -704,7 +705,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     | "workspace_registered"
     | "display_text"
   > {
-    const text = typeof args.text === "string" ? args.text.trim() : "";
+    const text = typeof args.text === "string" ? trimLikeRust(args.text) : "";
     if (text.length === 0) {
       fail("memory_text_invalid", "A memory needs some text.");
     }
@@ -1780,7 +1781,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         if (new TextEncoder().encode(text).length > MAX_PREVIEW_BYTES) {
           fail("invalid_request", "The draft is too long to preview.");
         }
-        return { display_text: displaySafe(text.trim()) };
+        return { display_text: displaySafe(trimLikeRust(text)) };
       }
       case "settings_set_memory_switches":
         // Only a switch that is given changes, as in Rust.

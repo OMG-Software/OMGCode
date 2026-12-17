@@ -21,7 +21,10 @@ Changes are recorded here before a release version is assigned.
     store now reports another handle's sharing violation as the Win32
     `ERROR_SHARING_VIOLATION`, so a held lock file is waited for), the
     store holds at most
-    500, and a text with a known credential marker is refused.
+    500, and a text with a known credential marker is refused. A failure
+    while a change is published is `memory_store_unconfirmed`, never
+    reported as nothing saved; the page reads again and does not repeat an
+    add. Memories are ordered by change time as instants.
   - **Memories page.** In the **Chat** group: **Send saved memories with
     chat requests** and **Let models propose memories** switches, both on by
     default; **Add memory**; search and a scope filter; and **Edit**,
@@ -50,7 +53,9 @@ Changes are recorded here before a release version is assigned.
     and a request may list 13 tools.
   - Tested with Rust unit and integration tests and the UI's mock tests;
     the desktop crate and Windows only in CI. Nothing ran in the desktop
-    application or with a real model.
+    application or with a real model. An older build refuses the action,
+    approval, and session journals once they hold memory records, so rolling
+    back is not supported.
 
 - Version 0.107.0: a registered skill can be updated or reinstalled from a
   new copy of its folder, keeping its settings, and a `SKILL.md` may be up

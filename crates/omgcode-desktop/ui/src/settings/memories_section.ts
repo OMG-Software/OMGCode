@@ -1,4 +1,5 @@
 import { button, el, neutralise, replaceChildren } from "../dom";
+import { trimLikeRust, utf8Length } from "../format";
 import { toIpcError } from "../ipc/errors";
 import { settingsApi } from "../ipc/settings_client";
 import type { MemoriesView, MemoryDraft, MemoryScopeKind, MemoryView } from "../ipc/types";
@@ -32,9 +33,12 @@ function scopeValue(scope: MemoryScopeKind, workspaceId: string | null): string 
   return scope === "global" || workspaceId === null ? "global" : workspaceId;
 }
 
+/** A change failed after it may have reached the store: read again, never repeat it blindly. */
+const UNCONFIRMED = "memory_store_unconfirmed";
+
 /** The byte length Rust checks, after the same trimming. */
 function textBytes(text: string): number {
-  return new TextEncoder().encode(text.trim()).length;
+  return utf8Length(trimLikeRust(text));
 }
 
 /**
@@ -170,10 +174,14 @@ export function createMemoriesPage(): MemoriesPage {
   );
   const editorCard = editor.parentElement;
 
+  /** The code of the last change's failure, or `null` after a success. */
+  let lastFailure: string | null = null;
+
   async function run(work: () => Promise<MemoriesView>): Promise<boolean> {
     if (busy) {
       return false;
     }
+    lastFailure = null;
     busy = true;
     error = null;
     draw();
@@ -183,9 +191,15 @@ export function createMemoriesPage(): MemoriesPage {
       done = true;
     } catch (reason) {
       const failure = toIpcError(reason);
+      lastFailure = failure.code;
       error = `${failure.message} (${failure.code})`;
-      // A change made against an older view: show the current one.
-      if (failure.code === "memory_conflict" || failure.code === "memory_not_found") {
+      // A change made against an older view, or one that may have been saved although its
+      // publication failed: show what the store holds now.
+      if (
+        failure.code === "memory_conflict" ||
+        failure.code === "memory_not_found" ||
+        failure.code === UNCONFIRMED
+      ) {
         try {
           view = await settingsApi.memories();
         } catch {
@@ -213,7 +227,9 @@ export function createMemoriesPage(): MemoriesPage {
    * Rust, so the editor says so and waits for the operator's choice.
    */
   function editorStale(): boolean {
-    if (editing === null || editing.id === null) {
+    // A list that could not be read says nothing about the memory: it is neither changed nor
+    // deleted until a read succeeds, and Save stays off meanwhile.
+    if (editing === null || editing.id === null || view === null || view.error !== null) {
       return false;
     }
     return editedMemory()?.revision !== editing.revision;
@@ -224,7 +240,7 @@ export function createMemoriesPage(): MemoriesPage {
    * current revision, or, once it was deleted, save the draft as a new memory.
    */
   function adoptChange(): void {
-    if (editing === null || busy) {
+    if (editing === null || busy || view === null || view.error !== null) {
       return;
     }
     const current = editedMemory();
@@ -300,7 +316,7 @@ export function createMemoriesPage(): MemoriesPage {
       return;
     }
     const limit = (view?.max_text_bytes ?? 0) * 4;
-    if (text.trim().length === 0 || new TextEncoder().encode(text).length > limit) {
+    if (trimLikeRust(text).length === 0 || utf8Length(text) > limit) {
       // Nothing to save, or too long to save: Save is off either way.
       previewedDraft = null;
       previewedText = "";
@@ -360,7 +376,9 @@ export function createMemoriesPage(): MemoriesPage {
         ? settingsApi.addMemory(fields)
         : settingsApi.updateMemory(target.id, target.revision, fields),
     );
-    if (saved) {
+    // An add that may have been saved is not offered again: the list now shows whether it was.
+    // An edit's revision check refuses a repeat, and a saved one shows as a change.
+    if (saved || (lastFailure === UNCONFIRMED && target.id === null)) {
       editing = null;
       draw();
       addButton.focus();
@@ -509,7 +527,8 @@ export function createMemoriesPage(): MemoriesPage {
     const previewed = previewedDraft === textInput.value;
     draftPreview.textContent = previewed ? `Will be saved as: ${previewedText}` : "";
     draftPreview.hidden = !previewed;
-    saveButton.disabled = stale || !previewed || bytes === 0 || bytes > view.max_text_bytes;
+    saveButton.disabled =
+      view.error !== null || stale || !previewed || bytes === 0 || bytes > view.max_text_bytes;
   }
 
   function draw(): void {

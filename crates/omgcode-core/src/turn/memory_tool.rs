@@ -232,11 +232,12 @@ impl WorkspaceToolDispatcher<'_> {
                 ToolExecution::success(success_text(call, record.id, *scope)),
                 ActionOutcome::Succeeded,
             ),
-            // A failed replacement may have reached the disk before its
-            // directory sync failed. As with every other uncertain change,
-            // the turn ends, so no later call proposes it again before the
-            // operator can see whether it was saved.
-            Err(error @ MemoryError::Io { .. }) => {
+            // A failure while the synced change was published may have saved
+            // it. As with every other uncertain change, the turn ends, so no
+            // later call proposes it again before the operator can see
+            // whether it was saved. An `Io` failure came before that and
+            // saved nothing.
+            Err(error @ MemoryError::Unconfirmed { .. }) => {
                 let mut execution =
                     ToolExecution::recoverable_detail(error.code(), call, UNCERTAIN_MESSAGE);
                 execution.terminal = Some(TerminalToolError::Failed(FileError::Native(

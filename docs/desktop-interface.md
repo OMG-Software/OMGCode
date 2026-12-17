@@ -2341,8 +2341,8 @@ sends with chat requests to every kind of connection, and two switches:
 - **Let models propose memories (each needs your approval).** Off removes
   the `memory_propose` tool from new turns.
 
-**Add memory** opens an editor with the text, a byte counter against the
-2,048-byte limit, a **Scope** choice (**Global**, or one registered workspace
+**Add memory** opens an editor with the text, a byte counter, after the
+trim core applies, against the 2,048-byte limit, a **Scope** choice (**Global**, or one registered workspace
 that is neither a worktree nor a review), and **Enabled** and **Always send**
 boxes. Choosing **Global** shows a warning that every workspace's sessions
 can receive the text. A search box and a **Show** filter (all, global, or one
@@ -2360,7 +2360,12 @@ meanwhile runs once it finishes. A memory of a workspace that is
 no longer registered is shown as such and is never sent.
 
 Every change carries the revision the page showed. A change that meets
-`memory_conflict` or `memory_not_found` reloads the page and says so. When
+`memory_conflict` or `memory_not_found` reloads the page and says so. So does
+`memory_store_unconfirmed`, a change that may have been saved although
+publishing it failed; an add that meets it also closes the editor, so
+**Save** never sends the same text twice. A list the store could not read
+says nothing about the memory being edited: **Save** and the recovery
+buttons stay off until a read succeeds. When
 the memory being edited changed or was deleted meanwhile, the editor keeps
 the draft, disables **Save**, and offers **Use my draft over the change** or
 **Add my draft as a new memory**; nothing takes the new revision without

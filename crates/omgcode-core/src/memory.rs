@@ -107,6 +107,16 @@ pub struct MemoryRecord {
     pub updated_at: String,
 }
 
+impl MemoryRecord {
+    /// The last change as an instant, for ordering. Fractions of a second
+    /// vary in width, so the text does not sort by time. A time that does not
+    /// parse, possible only in a hand-edited file, sorts as the oldest.
+    #[must_use]
+    pub fn changed_at(&self) -> Option<OffsetDateTime> {
+        OffsetDateTime::parse(&self.updated_at, &Rfc3339).ok()
+    }
+}
+
 /// The store-wide switches.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -196,9 +206,21 @@ pub enum MemoryError {
     /// The file is not a store this build reads.
     #[error("the memory store is damaged: {0}")]
     Damaged(&'static str),
-    /// A file operation failed. Nothing is reported as saved.
+    /// A file operation failed before the change could reach the store.
+    /// Nothing was saved.
     #[error("the memory store could not be {operation}: {source}")]
     Io {
+        operation: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
+    /// A file operation failed after the change was staged and synced, while
+    /// it was published. A read may already show the change, and it may not
+    /// survive a crash. Read the store before trying the change again.
+    #[error(
+        "the change may have been saved, but the memory store could not be {operation}: {source}"
+    )]
+    Unconfirmed {
         operation: &'static str,
         #[source]
         source: std::io::Error,
@@ -219,6 +241,7 @@ impl MemoryError {
             Self::Busy => "memory_store_busy",
             Self::Damaged(_) => "memory_store_damaged",
             Self::Io { .. } => "memory_store_io",
+            Self::Unconfirmed { .. } => "memory_store_unconfirmed",
         }
     }
 }

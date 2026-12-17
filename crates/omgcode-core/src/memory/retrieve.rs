@@ -93,7 +93,7 @@ pub fn select(
             .cmp(&left.0)
             .then_with(|| right.1.total_cmp(&left.1))
             .then_with(|| is_workspace(right.2).cmp(&is_workspace(left.2)))
-            .then_with(|| right.2.updated_at.cmp(&left.2.updated_at))
+            .then_with(|| right.2.changed_at().cmp(&left.2.changed_at()))
             .then_with(|| left.2.id.cmp(&right.2.id))
     });
     let mut chosen = Vec::new();

@@ -340,12 +340,14 @@ impl WorkspaceContext {
             ),
         };
         let registered = |id: Uuid| self.registered.contains(&id);
-        let mut memories: Vec<MemoryView> = snapshot
-            .records
-            .iter()
+        // Newest change first, compared as instants: the text of an RFC 3339
+        // time with a fraction does not sort by time.
+        let mut records: Vec<&memory::MemoryRecord> = snapshot.records.iter().collect();
+        records.sort_by_key(|record| std::cmp::Reverse(record.changed_at()));
+        let memories: Vec<MemoryView> = records
+            .into_iter()
             .map(|record| view(record, &registered))
             .collect();
-        memories.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
         MemoriesView {
             use_memories: snapshot.settings.use_memories,
             proposals: snapshot.settings.proposals,
@@ -441,6 +443,14 @@ fn message(error: &MemoryError) -> String {
         MemoryError::Io { operation, source } => {
             format!(
                 "The memory store could not be {operation} ({}).",
+                source.kind()
+            )
+        }
+        MemoryError::Unconfirmed { operation, source } => {
+            format!(
+                "The change may have been saved, but the memory store could not be \
+                 {operation} ({}), so it may not survive a crash. The list shows what the store \
+                 holds now.",
                 source.kind()
             )
         }

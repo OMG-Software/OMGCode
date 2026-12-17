@@ -315,6 +315,24 @@ fn write(directory: &PrivateDirectory, snapshot: &MemorySnapshot) -> Result<(), 
     file.write_all(&bytes).map_err(io("written"))?;
     file.sync_all().map_err(io("written"))?;
     drop(file);
+    // From here a read may show the change: the first write's marker commits
+    // it, and a later write's rename publishes it. A failure is reported as
+    // unconfirmed, never as nothing saved, so no caller repeats an add that
+    // may already be in the store.
+    publish(directory, stage, target, marker).map_err(|error| match error {
+        MemoryError::Io { operation, source } => MemoryError::Unconfirmed { operation, source },
+        other => other,
+    })
+}
+
+/// Make a synced stage the store: through a first write's marker and empty
+/// target when the store has no file, then by renaming over it.
+fn publish(
+    directory: &PrivateDirectory,
+    stage: &OsStr,
+    target: &OsStr,
+    marker: &OsStr,
+) -> Result<(), MemoryError> {
     // The replacement needs an existing target. The first write creates an
     // empty one after its synced marker, the first write's commit point.
     if !directory.exists(target).map_err(io("inspected"))? {

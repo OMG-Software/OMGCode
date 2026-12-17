@@ -420,6 +420,85 @@ describe("the Memories page (ADR-0169)", () => {
     ]);
   });
 
+  it("reads again and closes an add that may have been saved", async () => {
+    const saved = memory();
+    let stored: MemoryView[] = [];
+    const { ipc, root } = await mount(page(), {
+      settings_memories: () => page({ memories: stored }),
+      settings_memory_add: () => {
+        stored = [saved];
+        return rejection("memory_store_unconfirmed", "The change may have been saved.");
+      },
+    });
+    buttonByText(root, ADD_LABEL).click();
+    const text = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Memory text"]');
+    if (text === null) {
+      throw new Error("no editor");
+    }
+    text.value = "Prefer metric units.";
+    text.dispatchEvent(new Event("input"));
+    await settle();
+    buttonByText(root, "Save").click();
+    await settle();
+    // The page shows the saved memory and the failure, and Save is not offered again.
+    expect(root.textContent).toContain("The change may have been saved.");
+    expect(root.querySelector('textarea[aria-label="Memory text"]')?.closest("[hidden]")).not.toBe(
+      null,
+    );
+    expect(root.querySelectorAll(".row-list li")).toHaveLength(1);
+    expect(ipc.callsTo("settings_memory_add")).toHaveLength(1);
+  });
+
+  it("never takes an unreadable list for a deleted memory", async () => {
+    const shown = memory();
+    let readable = true;
+    const { ipc, root } = await mount(page({ memories: [shown] }), {
+      settings_memories: () =>
+        readable
+          ? page({ memories: [shown] })
+          : page({ error: { code: "memory_store_busy", message: "The store is busy." } }),
+    });
+    buttonByText(root, "Edit").click();
+    await settle();
+    expect(buttonByText(root, "Save").disabled).toBe(false);
+    readable = false;
+    memoriesPage?.refresh();
+    await settle();
+    // The memory's absence from an unreadable list proves nothing: no deletion, no recovery,
+    // and no Save until a read succeeds.
+    expect(root.textContent).not.toContain("was deleted after you opened it");
+    const offers = Array.from(root.querySelectorAll("button")).filter(
+      (node) => !node.hidden && node.textContent === "Add my draft as a new memory",
+    );
+    expect(offers).toHaveLength(0);
+    expect(buttonByText(root, "Save").disabled).toBe(true);
+    readable = true;
+    memoriesPage?.refresh();
+    await settle();
+    expect(buttonByText(root, "Save").disabled).toBe(false);
+    expect(ipc.callsTo("settings_memory_add")).toHaveLength(0);
+  });
+
+  it("counts the draft's bytes after the trim Rust applies", async () => {
+    const { root } = await mount(page());
+    buttonByText(root, ADD_LABEL).click();
+    const text = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Memory text"]');
+    if (text === null) {
+      throw new Error("no editor");
+    }
+    // Rust trims U+0085 and keeps U+FEFF; JavaScript's trim does the opposite.
+    text.value = `\u0085${"x".repeat(2048)}`;
+    text.dispatchEvent(new Event("input"));
+    await settle();
+    expect(root.textContent).toContain("2048 of 2048 bytes");
+    expect(buttonByText(root, "Save").disabled).toBe(false);
+    text.value = `\uFEFF${"x".repeat(2046)}`;
+    text.dispatchEvent(new Event("input"));
+    await settle();
+    expect(root.textContent).toContain("2049 of 2048 bytes");
+    expect(buttonByText(root, "Save").disabled).toBe(true);
+  });
+
   it("shows an unreadable store and offers no change", async () => {
     const { root } = await mount(
       page({ error: { code: "memory_store_damaged", message: "The file is not valid." } }),

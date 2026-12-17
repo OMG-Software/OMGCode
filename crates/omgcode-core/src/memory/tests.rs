@@ -326,6 +326,42 @@ fn selection_stays_within_its_count_and_byte_budgets() {
 }
 
 #[test]
+fn equal_matches_prefer_the_later_change_as_an_instant_not_as_text() {
+    // As text `.1Z` sorts after `.11Z`, though it is earlier.
+    let earlier = record(
+        MemoryScope::Global,
+        "release one",
+        false,
+        "2026-01-01T12:00:00.1Z",
+    );
+    let later = record(
+        MemoryScope::Global,
+        "release two",
+        false,
+        "2026-01-01T12:00:00.11Z",
+    );
+    let mut full: Vec<MemoryRecord> = (0..MAX_SELECTED_MEMORIES - 1)
+        .map(|index| {
+            record(
+                MemoryScope::Global,
+                &format!("release filler {index}"),
+                false,
+                "2026-02-01T00:00:00Z",
+            )
+        })
+        .collect();
+    full.push(earlier.clone());
+    full.push(later.clone());
+    // Every record matches one word equally; the one slot left goes to the
+    // later change.
+    let chosen = select(&snapshot(full), None, "release");
+    assert_eq!(chosen.len(), MAX_SELECTED_MEMORIES);
+    assert!(chosen.contains(&later));
+    assert!(!chosen.contains(&earlier));
+    assert!(later.changed_at() > earlier.changed_at());
+}
+
+#[test]
 fn the_message_labels_each_memory_and_indents_its_later_lines() {
     let id = Uuid::parse_str("12345678-0000-0000-0000-000000000000").expect("id");
     let prompt = MemoriesPrompt {
@@ -583,10 +619,28 @@ fn concurrent_first_uses_all_save() {
     assert_eq!(load(&root.path).expect("load").records.len(), WRITERS);
 }
 
+/// Called while holding the store lock: return once `waiter` has found the
+/// lock held, within a bound below the two-second wait, so the lock is never
+/// released before the contention a test means to prove has happened.
+fn wait_until_contended(waiter: std::thread::ThreadId) {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    let contended = loop {
+        let seen = store::CONTENDED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&waiter);
+        if seen || Instant::now() >= deadline {
+            break seen;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(contended, "the waiter found the lock held");
+}
+
 #[test]
 fn a_second_writer_waits_for_the_first_and_keeps_both_changes() {
     use std::sync::mpsc;
-    use std::time::{Duration, Instant};
     let root = root();
     add(&root.path, new(MemoryScope::Global, "First.")).expect("add");
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
@@ -597,21 +651,7 @@ fn a_second_writer_waits_for_the_first_and_keeps_both_changes() {
         std::thread::spawn(move || {
             store::update(&path, |snapshot| {
                 barrier.wait();
-                // Hold the lock until the second writer has found it held,
-                // within a bound below the writers' two-second wait.
-                let second = second_id.recv().expect("second writer");
-                let deadline = Instant::now() + Duration::from_millis(1500);
-                let contended = loop {
-                    let seen = store::CONTENDED
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .contains(&second);
-                    if seen || Instant::now() >= deadline {
-                        break seen;
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                };
-                assert!(contended, "the second writer found the lock held");
+                wait_until_contended(second_id.recv().expect("second writer"));
                 snapshot.settings.proposals = false;
                 Ok(())
             })
@@ -684,14 +724,15 @@ fn a_reader_waits_for_a_writer_and_sees_the_whole_new_store() {
     let root = root();
     add(&root.path, new(MemoryScope::Global, "First.")).expect("add");
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let reader = std::thread::current().id();
     let writer = {
         let path = root.path.clone();
         let barrier = std::sync::Arc::clone(&barrier);
         std::thread::spawn(move || {
             store::update(&path, |snapshot| {
                 barrier.wait();
-                // Hold the lock long enough for the reader to wait on it.
-                std::thread::sleep(std::time::Duration::from_millis(200));
+                // Hold the lock until the reader has found it held.
+                wait_until_contended(reader);
                 snapshot.settings.proposals = false;
                 Ok(())
             })
@@ -702,4 +743,19 @@ fn a_reader_waits_for_a_writer_and_sees_the_whole_new_store() {
     let snapshot = load(&root.path).expect("the reader waits rather than failing");
     writer.join().expect("writer");
     assert!(!snapshot.settings.proposals, "the read follows the write");
+}
+
+#[test]
+fn a_failure_while_publishing_is_unconfirmed_not_nothing_saved() {
+    let io = MemoryError::Io {
+        operation: "written",
+        source: std::io::Error::other("disk"),
+    };
+    let unconfirmed = MemoryError::Unconfirmed {
+        operation: "synced",
+        source: std::io::Error::other("disk"),
+    };
+    assert_eq!(io.code(), "memory_store_io");
+    assert_eq!(unconfirmed.code(), "memory_store_unconfirmed");
+    assert!(unconfirmed.to_string().starts_with("the change may have been saved"));
 }

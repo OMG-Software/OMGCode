@@ -51,6 +51,13 @@ memories.
   before it stages anything. Any other empty store file, beside a stale
   stage or a stale marker, is damage and is kept, as is a damaged stage of a
   committed first write.
+- A failure before the stage is synced saved nothing and is reported as
+  `memory_store_io`. A failure after it, while the change is published
+  (the first write's marker, the rename, or a directory sync), may have
+  saved it, which a read can show and a crash may undo, so it is reported as
+  `memory_store_unconfirmed`. The page then reads the store again and closes
+  an add, so **Save** cannot add the same text twice, and a proposal's turn
+  ends as uncertain.
 - A first use that loses the race to create `memories-v1` opens the
   directory the other made.
 - A text is at most 2,048 bytes after trimming and has no control characters
@@ -168,6 +175,21 @@ memories.
   global, then the most recently changed) are sent and the rest are not.
 - Deleting a memory stops it being sent. It does not remove copies in session
   journals, backups, or provider data.
+- The withdrawal check runs before each model request. The Windows
+  reused-port retry (ADR-0078) repeats one request's connect after a local
+  refusal, within milliseconds and before any byte is sent, and is not
+  checked again; a request whose connect succeeds has been sent and cannot be
+  withdrawn. A turn that carries no chosen memory is not ended by switching
+  sending off.
+- Rolling back to a build before this one is not supported once the data
+  root holds this build's records. The model action journal may hold a
+  `memory_propose` record and the approval journal a `memory` record, even a
+  refused or pending one, and an older build refuses those journals, which
+  stops its other model tools and prompt-gated approvals. A session whose
+  manifest records `memories` or lists 13 tools is refused by an older
+  build's replay, as [session storage](../session-storage.md) says. Switching
+  memories or proposals off does not undo records already written; a
+  compatible build reads them all.
 - The Context tab's next-turn estimate has a memories part: the
   **Always send** memories that apply, which every turn sends within the
   12-memory, 8 KiB budget. Word-matched
