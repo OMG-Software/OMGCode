@@ -183,6 +183,50 @@ describe("the Memories page (ADR-0167)", () => {
     expect(root.querySelector(".memory-text")?.textContent).toBe("Prefer SI units.");
   });
 
+  it("cancels an open editor and keeps a memory when delete is not confirmed", async () => {
+    const { ipc, root } = await mount(page({ memories: [memory()] }));
+    buttonByText(root, ADD_LABEL).click();
+    expect(root.querySelector(".memory-editor")?.hasAttribute("hidden")).toBe(false);
+    buttonByText(root, "Cancel").click();
+    expect(root.querySelector(".memory-editor")?.hasAttribute("hidden")).toBe(true);
+    expect(document.activeElement).toBe(buttonByText(root, ADD_LABEL));
+
+    buttonByText(root, "Delete").click();
+    expect(root.textContent).toContain("Delete this memory?");
+    buttonByText(root, "Keep").click();
+    expect(root.textContent).not.toContain("Delete this memory?");
+    expect(ipc.callsTo("settings_memory_delete")).toHaveLength(0);
+  });
+
+  it("edits a memory whose workspace is no longer registered without moving it", async () => {
+    const gone = "44444444-4444-4444-8444-444444444444";
+    const shown = memory({ revision: 3, scope: "workspace", workspace_id: gone });
+    const { ipc, root } = await mount(page({ memories: [shown] }), {
+      settings_memory_update: () => page({ memories: [{ ...shown, revision: 4 }] }),
+    });
+    expect(root.textContent).toContain("Unregistered workspace (never sent)");
+    buttonByText(root, "Edit").click();
+    expect(root.querySelector(".memory-editor-title")?.textContent).toBe("Edit memory");
+    const scope = root.querySelector<HTMLSelectElement>('select[aria-label="Scope"]');
+    expect(scope?.value).toBe(gone);
+    expect(Array.from(scope?.options ?? []).map((option) => option.textContent)).toEqual([
+      "Global",
+      "Workspace: /home/dev/app",
+      "Unregistered workspace (never sent)",
+    ]);
+    buttonByText(root, "Save").click();
+    await settle();
+    expect(ipc.callsTo("settings_memory_update")[0]?.args).toEqual({
+      id: shown.id,
+      revision: 3,
+      scope: "workspace",
+      workspace_id: gone,
+      text: shown.text,
+      enabled: true,
+      always: false,
+    });
+  });
+
   it("filters by words and by scope", async () => {
     const { root } = await mount(
       page({

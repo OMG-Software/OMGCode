@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+import type { MemoriesView } from "../src/ipc/types";
+import { createMockBackend } from "../src/mock/backend";
+
+type Invoke = ReturnType<typeof createMockBackend>["invoke"];
+
+const FIXED_NOW = Date.parse("2026-12-17T09:00:00Z");
+
+async function read(invoke: Invoke): Promise<MemoriesView> {
+  return (await invoke("settings_memories", {})) as MemoriesView;
+}
+
+describe("the mock backend's memories (ADR-0167)", () => {
+  it("starts empty, lists registered workspaces, and keeps both switches", async () => {
+    const { invoke } = createMockBackend(() => FIXED_NOW);
+    const view = await read(invoke);
+    expect(view.memories).toEqual([]);
+    expect(view.use_memories).toBe(true);
+    expect(view.proposals).toBe(true);
+    expect(view.workspaces.length).toBeGreaterThan(0);
+
+    const switched = (await invoke("settings_set_memory_switches", {
+      use_memories: false,
+      proposals: true,
+    })) as MemoriesView;
+    expect(switched.use_memories).toBe(false);
+    expect(switched.proposals).toBe(true);
+  });
+
+  it("adds, edits, and deletes with Rust's revision checks", async () => {
+    const { invoke } = createMockBackend(() => FIXED_NOW);
+    const workspace = (await read(invoke)).workspaces[0]?.workspace_id ?? "";
+    const added = (await invoke("settings_memory_add", {
+      scope: "workspace",
+      workspace_id: workspace,
+      text: "  Use the locked lockfile. ",
+      enabled: true,
+      always: false,
+    })) as MemoriesView;
+    const first = added.memories[0];
+    expect(first).toMatchObject({
+      revision: 1,
+      scope: "workspace",
+      workspace_id: workspace,
+      workspace_registered: true,
+      text: "Use the locked lockfile.",
+      source: "operator",
+      created_at: "2026-12-17T09:00:00.000Z",
+    });
+    const id = first?.id ?? "";
+
+    const edited = (await invoke("settings_memory_update", {
+      id,
+      revision: 1,
+      scope: "global",
+      workspace_id: null,
+      text: "Prefer metric units.",
+      enabled: false,
+      always: true,
+    })) as MemoriesView;
+    expect(edited.memories[0]).toMatchObject({
+      id,
+      revision: 2,
+      scope: "global",
+      enabled: false,
+      always: true,
+    });
+
+    await expect(invoke("settings_memory_delete", { id, revision: 1 })).rejects.toMatchObject({
+      code: "memory_conflict",
+    });
+    await expect(
+      invoke("settings_memory_delete", { id: "missing", revision: 2 }),
+    ).rejects.toMatchObject({ code: "memory_not_found" });
+    const removed = (await invoke("settings_memory_delete", { id, revision: 2 })) as MemoriesView;
+    expect(removed.memories).toEqual([]);
+  });
+
+  it("refuses blank text and a scope that does not match its workspace", async () => {
+    const { invoke } = createMockBackend(() => FIXED_NOW);
+    await expect(
+      invoke("settings_memory_add", { scope: "global", workspace_id: null, text: "   " }),
+    ).rejects.toMatchObject({ code: "memory_text_invalid" });
+    await expect(
+      invoke("settings_memory_add", { scope: "workspace", workspace_id: null, text: "x" }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(
+      invoke("settings_memory_add", { scope: "global", workspace_id: "w", text: "x" }),
+    ).rejects.toMatchObject({ code: "invalid_request" });
+    expect((await read(invoke)).memories).toEqual([]);
+  });
+});
