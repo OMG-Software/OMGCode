@@ -54,9 +54,7 @@ pub(super) fn run(
     .map_err(|error| AppError::new(ErrorKind::Prompt, error.to_string()))?;
     // The memories were chosen before compaction, which can take long: one
     // changed since is not sent (ADR-0167). Nothing is recorded yet.
-    if turn.memories.is_some_and(|memories| {
-        !memory::is_current(turn.data_root, journal.snapshot().workspace_id, memories)
-    }) {
+    if !memories_current(journal, turn) {
         return Err(AppError::new(ErrorKind::Turn, MEMORIES_WITHDRAWN_MESSAGE));
     }
     journal
@@ -74,6 +72,14 @@ pub(super) fn run(
     journal
         .record_manifest(request_id, manifest)
         .map_err(AppError::session)?;
+    // Check again once the journal writes are done, immediately before the
+    // request, as the runtime does before each of its requests (ADR-0167).
+    if !memories_current(journal, turn) {
+        journal
+            .fail_turn(request_id, "memories_withdrawn")
+            .map_err(AppError::session)?;
+        return Err(AppError::new(ErrorKind::Turn, MEMORIES_WITHDRAWN_MESSAGE));
+    }
     // A streamed request shows provisional redacted text. The journal is
     // computed below from the whole reply, exactly as without streaming.
     let mut sink = hooks
@@ -161,5 +167,12 @@ pub(super) fn run(
         reason,
         withheld_tool_results,
         context,
+    })
+}
+
+/// Whether the memories the turn carries, if any, are still current.
+fn memories_current(journal: &SessionJournal, turn: &Turn<'_>) -> bool {
+    turn.memories.is_none_or(|memories| {
+        memory::is_current(turn.data_root, journal.snapshot().workspace_id, memories)
     })
 }
