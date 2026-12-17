@@ -15,7 +15,10 @@ use omgcode_core::control::{
     WebHostPattern, WebHostRefusal, WorkspaceRegistration, now_unix,
 };
 use omgcode_core::session::{SessionInspection, TranscriptEntryKind};
-use omgcode_core::turn::{ApprovalReview, ReviewCandidate, display_safe_line, review_approval};
+use omgcode_core::turn::{
+    ApprovalReview, RecordedCandidate, RecordedReview, ReviewCandidate, ReviewField,
+    ReviewedRequest, display_safe_line, review_approval, review_recorded_approval,
+};
 use uuid::Uuid;
 
 use super::error::DesktopError;
@@ -30,6 +33,18 @@ use super::{DesktopService, Inner};
 
 /// Most non-pending approvals `approvals_list` returns, the most recent ones.
 const MAX_LISTED_RESOLVED: usize = 50;
+
+/// Core's reviewed fields as the wire carries them.
+fn fields_of(fields: Vec<ReviewField>) -> Vec<ApprovalField> {
+    fields
+        .into_iter()
+        .map(|field| ApprovalField {
+            label: field.label.to_owned(),
+            value: field.value,
+            multiline: field.multiline,
+        })
+        .collect()
+}
 
 impl DesktopService {
     /// How many approvals are pending.
@@ -99,7 +114,7 @@ impl DesktopService {
 
     /// Review the recorded request that one approval is bound to.
     ///
-    /// A non-pending approval is `stale` and nothing is read. For a pending
+    /// A decided approval is described by [`Self::decided_detail`]. For a pending
     /// one, the session's journal is inspected without the writer lock and core
     /// finds the recorded request whose digest the approval holds. Only an
     /// `exact` result carries the tool, the fields, and a fresh single-use
@@ -127,7 +142,7 @@ impl DesktopService {
             })
         };
         if status.state != ApprovalState::Pending {
-            return not_reviewed(Binding::Stale);
+            return self.decided_detail(&status);
         }
         // A running turn holds the session journal. When it is waiting on this
         // approval (ADR-0063), the call it published is the only candidate;
@@ -191,15 +206,7 @@ impl DesktopService {
                     approval: inner.view_of(&status)?,
                     binding: Binding::Exact,
                     tool: Some(reviewed.tool),
-                    fields: reviewed
-                        .fields
-                        .into_iter()
-                        .map(|field| ApprovalField {
-                            label: field.label.to_owned(),
-                            value: field.value,
-                            multiline: field.multiline,
-                        })
-                        .collect(),
+                    fields: fields_of(reviewed.fields),
                     review_token: Some(token),
                     waiting: awaited.is_some(),
                     allow_host,
@@ -207,6 +214,69 @@ impl DesktopService {
             }
             ApprovalReview::Stale(_) => not_reviewed(Binding::Stale),
             ApprovalReview::NotFound => not_reviewed(Binding::NotFound),
+        }
+    }
+
+    /// Describe a decided approval's request for reading (ADR-0167).
+    ///
+    /// Core follows the model action journal's record of the calls that
+    /// asked for, were denied, outlived, or consumed the approval to that
+    /// call's arguments in the session journal, which is inspected without
+    /// the writer lock even while a turn runs there. Nothing live is read or
+    /// recomputed, no review token is issued, and `waiting` is false. A
+    /// session the index no longer knows gives `not_found`.
+    ///
+    /// # Errors
+    ///
+    /// `busy` when a writer's lock blocks a journal read, `invalid_journal`
+    /// for a session journal that fails validation, `action_journal` for an
+    /// action journal that cannot be read.
+    fn decided_detail(&self, status: &ApprovalStatus) -> Result<ApprovalDetail, DesktopError> {
+        let inner = &self.inner;
+        let detail = |binding: Binding, reviewed: Option<ReviewedRequest>| {
+            let (tool, fields) = reviewed.map_or((None, Vec::new()), |reviewed| {
+                (Some(reviewed.tool), fields_of(reviewed.fields))
+            });
+            Ok(ApprovalDetail {
+                approval: inner.view_of(status)?,
+                binding,
+                tool,
+                fields,
+                review_token: None,
+                waiting: false,
+                allow_host: None,
+            })
+        };
+        let path = match inner.resolve_path(status.session_id) {
+            Ok(path) => path,
+            Err(error) if error.code() == "not_found" => return detail(Binding::NotFound, None),
+            Err(error) => return Err(error),
+        };
+        let inspection = SessionInspection::inspect(&path)
+            .map_err(|error| DesktopError::from_session(&error))?;
+        let candidates: Vec<RecordedCandidate<'_>> = inspection
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.kind {
+                TranscriptEntryKind::ToolRequested {
+                    call_id,
+                    tool,
+                    arguments,
+                    ..
+                } => Some(RecordedCandidate {
+                    call_id,
+                    tool,
+                    arguments,
+                }),
+                _ => None,
+            })
+            .collect();
+        let review = review_recorded_approval(&inner.data_root, status, &candidates)
+            .map_err(|error| DesktopError::from_review(&error))?;
+        match review {
+            RecordedReview::Recorded(reviewed) => detail(Binding::Recorded, Some(reviewed)),
+            RecordedReview::Ambiguous => detail(Binding::Ambiguous, None),
+            RecordedReview::NotFound => detail(Binding::NotFound, None),
         }
     }
 

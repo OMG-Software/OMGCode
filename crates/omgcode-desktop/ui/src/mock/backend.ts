@@ -1027,8 +1027,9 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
 
   function detail(id: string): ApprovalDetail {
     const view = approvals.find((a) => a.id === id) ?? fail("not_found", "No such approval.");
-    const stale = view.id === "a3";
     const pending = view.state === "pending";
+    // A decided record is shown from the records, never stale (ADR-0167).
+    const stale = pending && view.id === "a3";
     const issueToken = pending && !stale;
     const token = issueToken ? `token-${id}-${now()}` : null;
     if (token !== null) {
@@ -1067,16 +1068,22 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
               { label: "Old text 2", value: "const A: u8 = 1;", multiline: true },
               { label: "New text 2", value: "const A: u8 = 2;", multiline: true },
             ];
+    if (!pending) {
+      return clone({
+        approval: view,
+        binding: "recorded",
+        tool: toolOf(view),
+        // A decided record repeats nothing read live, such as the allowlist.
+        fields: fields.filter((field) => field.label !== "Host on the allowlist now"),
+        review_token: null,
+        waiting: false,
+        allow_host: null,
+      });
+    }
     return clone({
       approval: view,
       binding: stale ? "stale" : "exact",
-      tool: stale
-        ? null
-        : view.operation === "command"
-          ? "workspace_run_command"
-          : view.operation === "network"
-            ? "web_fetch"
-            : "workspace_multi_edit_file",
+      tool: stale ? null : toolOf(view),
       fields: stale ? [] : fields,
       review_token: token,
       waiting: !stale && (view.operation === "command" || view.operation === "network"),
@@ -1086,6 +1093,13 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           ? { state: "offered", host: "docs.example.com" }
           : null,
     });
+  }
+
+  function toolOf(view: ApprovalView): string {
+    if (view.operation === "command") {
+      return "workspace_run_command";
+    }
+    return view.operation === "network" ? "web_fetch" : "workspace_multi_edit_file";
   }
 
   function decide(args: Record<string, unknown>): ApprovalView {

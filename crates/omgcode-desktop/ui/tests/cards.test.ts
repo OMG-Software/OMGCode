@@ -195,10 +195,10 @@ describe("the shared stylesheet (ADR-0137)", () => {
       return Array.from(css.matchAll(pattern), (m) => m[1]).join("\n");
     };
     expect(rule(".approval-button")).toMatch(/flex-wrap:\s*wrap;/);
-    expect(rule(".approval.decided")).toMatch(/flex-wrap:\s*wrap;/);
     expect(rule(".row-text")).toMatch(/flex:\s*1 1 110px;/);
     expect(rule(".countdown")).toMatch(/margin-left:\s*auto;/);
-    expect(rule(".approval.decided > .chip")).toMatch(/margin-left:\s*auto;/);
+    // A decided row is the same button, with its state where the countdown would be.
+    expect(rule(".approval.decided .approval-button > .chip")).toMatch(/margin-left:\s*auto;/);
   });
 
   it("draws the segmented control as a darker tray in every window", () => {

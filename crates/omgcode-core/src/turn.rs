@@ -82,8 +82,9 @@ mod review_session_tests;
 pub use approval_wait::{ApprovalWaitSlot, AwaitedCall, WaitObserver};
 
 pub use review::{
-    ApprovalReview, DisplaySafeStream, ReviewCandidate, ReviewError, ReviewField, ReviewedRequest,
-    StaleReason, display_safe, display_safe_line, review_approval,
+    ApprovalReview, DisplaySafeStream, RecordedCandidate, RecordedReview, ReviewCandidate,
+    ReviewError, ReviewField, ReviewedRequest, StaleReason, display_safe, display_safe_line,
+    review_approval, review_recorded_approval,
 };
 
 /// Revision of the tool schemas advertised by this runtime.

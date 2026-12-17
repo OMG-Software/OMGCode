@@ -371,6 +371,23 @@ fn an_edit_approval_is_reviewed_approved_and_applied_in_the_same_turn() {
     assert_eq!(setup.state_of(id), ApprovalStateDto::Consumed);
     responses.push(text_of(&setup.list()));
 
+    // Once decided and applied, the review shows the recorded request for
+    // reading (ADR-0167): the same file and texts, nothing read from the
+    // changed file, and no token.
+    let audited = setup.audit_lines();
+    let history = setup.detail(id);
+    responses.push(text_of(&history));
+    assert_eq!(history.binding, Binding::Recorded);
+    assert_eq!(history.tool.as_deref(), Some(EDIT_TOOL));
+    assert_eq!(history.review_token, None);
+    assert!(!history.waiting);
+    let labels: Vec<&str> = history.fields.iter().map(|f| f.label.as_str()).collect();
+    assert_eq!(labels, ["File", "Old text", "New text"]);
+    assert_eq!(field_value(&history, "File"), "notes.txt");
+    assert_eq!(field_value(&history, "Old text"), "bc");
+    assert_eq!(field_value(&history, "New text"), "b");
+    assert_eq!(setup.audit_lines(), audited, "no file was read");
+
     // The action journal records the edit as authorised by this approval.
     let actions = setup.actions();
     let started = actions
@@ -503,6 +520,16 @@ fn a_command_approval_is_decided_while_the_turn_waits() {
 
     setup.finish(session);
     assert_eq!(setup.state_of(id), ApprovalStateDto::Consumed);
+
+    // The consumed approval shows the recorded command, less the network,
+    // which came from the settings when it ran (ADR-0167).
+    let history = setup.detail(id);
+    assert_eq!(history.binding, Binding::Recorded);
+    assert_eq!(history.review_token, None);
+    assert_eq!(field_value(&history, "Profile"), "system");
+    assert_eq!(field_value(&history, "Program"), "echo");
+    assert_eq!(field_value(&history, "Arguments"), "1: hello");
+    assert!(history.fields.iter().all(|field| field.label != "Network"));
     assert_eq!(setup.server.finish(), 2);
 }
 
@@ -694,18 +721,30 @@ fn deny_needs_no_token_ends_the_wait_and_a_second_decision_is_not_pending() {
 }
 
 #[test]
-fn reviewing_a_non_pending_approval_reads_nothing_and_returns_stale_without_a_token() {
+fn reviewing_a_decided_approval_reads_no_file_and_shows_the_recorded_request_without_a_token() {
     let (setup, [(a, first), (b, second)]) = two_pending();
     setup.deny_and_finish(a, first);
 
     let before = setup.audit_lines();
     let detail = setup.detail(a);
-    assert_eq!(detail.binding, Binding::Stale);
-    assert_eq!(detail.tool, None);
-    assert!(detail.fields.is_empty());
+    assert_eq!(detail.binding, Binding::Recorded);
+    assert_eq!(detail.tool.as_deref(), Some(EDIT_TOOL));
+    assert_eq!(field_value(&detail, "File"), "a.txt");
+    assert_eq!(field_value(&detail, "Old text"), "bc");
+    assert_eq!(field_value(&detail, "New text"), "b");
+    assert!(
+        detail.fields.iter().all(|field| field.label != "Size"),
+        "nothing live is shown"
+    );
     assert_eq!(detail.review_token, None);
+    assert!(!detail.waiting);
     assert_eq!(detail.approval.state, ApprovalStateDto::Denied);
     assert_eq!(setup.audit_lines(), before, "no file was read");
+    // A decided approval cannot be approved, whatever the review shows.
+    let refused = setup
+        .decide(a, "approve", true, None)
+        .expect_err("not pending");
+    assert_eq!(refused.code(), "not_pending");
 
     // A pending review reads exactly the target file once, through the audit.
     let exact = setup.detail(b);
@@ -1393,10 +1432,13 @@ fn allow_host_approves_the_fetch_and_lists_its_exact_host_after_a_native_confirm
     );
     assert!(message.contains("subdomains are not included"), "{message}");
 
-    // The record was approved under the revision before the host was listed,
-    // so a later review finds it decided and offers nothing.
+    // The record is decided, so a later review offers nothing. Its turn was
+    // cancelled while it waited, which records no call naming the approval,
+    // so the recorded request is not found (ADR-0167).
     let again = setup.detail(id);
-    assert_eq!(again.binding, Binding::Stale);
+    assert_eq!(again.binding, Binding::NotFound);
+    assert!(again.fields.is_empty());
+    assert_eq!(again.review_token, None);
     assert_eq!(again.allow_host, None);
     assert_eq!(setup.server.finish(), 1);
 }
