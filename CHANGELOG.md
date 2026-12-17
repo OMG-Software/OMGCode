@@ -6,6 +6,27 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.105.2: a Claude Code turn no longer fails with
+  `claude_code_lockdown` under Claude Code 2.1.345
+  ([ADR-0109](docs/adr/0109-drive-the-signed-in-claude-code-cli-as-a-model-connection.md)).
+  - That version loads a fifth built-in plugin, `cc-plugin-verbs`, even with
+    `--setting-sources ""`. Each turn's settings switched off only the four
+    plugins of 2.1.325, so the init report listed a plugin and the lockdown
+    check ended every turn, in a worktree session or not.
+  - Each turn's settings now switch `cc-plugin-verbs` off too. The lockdown
+    check is unchanged and still refuses any plugin the list misses.
+  - Reproduced with the real `claude` 2.1.345, signed out, with the turn's
+    arguments and a stand-in MCP server: the init report listed
+    `cc-plugin-verbs@builtin` before the change and no plugin after it. A
+    unit test checks the turn settings. No signed-in turn was run.
+  - A `claude_code_lockdown` failure now names the check that failed and,
+    when it is a short identifier, what the init report named, such as
+    `Failed check: a plugin is loaded: cc-plugin-verbs`
+    ([ADR-0166](docs/adr/0166-name-the-failed-lockdown-check.md)). The
+    failure had discarded both, so this one first looked like a worktree
+    fault. A tool name the model chose is never shown, and the journal
+    still records only the code.
+
 - Version 0.105.1: creating a session worktree no longer fails with
   `git_refused` in a repository whose `.git/objects/info/alternates` is an
   empty file

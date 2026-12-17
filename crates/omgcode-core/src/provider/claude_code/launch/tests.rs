@@ -13,11 +13,11 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use super::super::ClaudeCodeFailure;
 use super::super::mcp::{McpServer, McpTool};
+use super::super::{ClaudeCodeFailure, LockdownFailure, LockdownRule};
 use super::{
     EVENT_QUEUE, Event, Next, Progress, SERVER_NAME, Session, TOOL_PREFIX, TurnFolder,
-    UNCONFIRMED_TURNS, WritePoint, WriteRace, raced_write, spawned,
+    UNCONFIRMED_TURNS, WritePoint, WriteRace, raced_write, spawned, turn_settings,
 };
 use crate::control::{ClaudeCodeWatch, ControlError, wait_for_claude_code_turns};
 use crate::provider::claude_code::stream::parse_line;
@@ -359,12 +359,16 @@ fn queued_output_that_the_round_refuses_fails_it_before_a_ready_call_is_handed_o
         (
             "unoffered tool start",
             tool_start("Bash"),
-            Some(ClaudeCodeFailure::Lockdown),
+            Some(ClaudeCodeFailure::Lockdown(LockdownFailure::unnamed(
+                LockdownRule::UnofferedCall,
+            ))),
         ),
         (
             "unoffered tool use",
             message(json!([{ "type": "tool_use", "id": "toolu_2", "name": "Bash", "input": {} }])),
-            Some(ClaudeCodeFailure::Lockdown),
+            Some(ClaudeCodeFailure::Lockdown(LockdownFailure::unnamed(
+                LockdownRule::UnofferedCall,
+            ))),
         ),
         (
             "failed sign-in",
@@ -984,5 +988,21 @@ fn the_listed_efforts_are_the_ones_claude_takes() {
             super::CLAUDE_CODE_EFFORTS.contains(&effort),
             "{effort:?}"
         );
+    }
+}
+
+/// Claude Code 2.1.345 loads `cc-plugin-verbs` beside the four plugins of
+/// 2.1.325; left on, it fails every turn's lockdown check.
+#[test]
+fn the_turn_settings_switch_off_every_known_built_in_plugin() {
+    let settings = turn_settings();
+    for plugin in [
+        "cc-plugin-agents-md@builtin",
+        "cc-plugin-privacy@builtin",
+        "cc-plugin-plugin-authoring@builtin",
+        "cc-plugin-telemetry@builtin",
+        "cc-plugin-verbs@builtin",
+    ] {
+        assert_eq!(settings["enabledPlugins"][plugin], json!(false), "{plugin}");
     }
 }

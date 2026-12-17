@@ -45,6 +45,10 @@ Haiku request with one tool call.
   `--settings` with `enabledPlugins` set to `false` removed the three
   built-in plugins (`cc-plugin-agents-md`, `cc-plugin-privacy`, and
   `cc-plugin-plugin-authoring`).
+- Claude Code 2.1.345 on Fedora 45, observed on 2026-12-17 with a
+  signed-out, empty configuration folder, also loaded `cc-plugin-verbs`,
+  so every turn failed with `claude_code_lockdown`. Setting it to `false`
+  as well left the init report with no plugins (0.105.2).
 - Canary `CLAUDE.md` and `AGENTS.md` files in the working folder did not
   reach the model under `--setting-sources ""` with those plugins disabled.
   The model answered that no canary text was in its context.
@@ -224,8 +228,9 @@ Haiku request with one tool call.
    The arguments are `-p`, `--output-format stream-json`, `--verbose`,
    `--include-partial-messages`, `--tools ""`, `--strict-mcp-config`,
    `--mcp-config <file>`, `--setting-sources ""`, `--settings <file>` (the
-   four built-in plugins `cc-plugin-agents-md`, `cc-plugin-privacy`,
-   `cc-plugin-plugin-authoring`, and `cc-plugin-telemetry` disabled),
+   five built-in plugins `cc-plugin-agents-md`, `cc-plugin-privacy`,
+   `cc-plugin-plugin-authoring`, `cc-plugin-telemetry`, and
+   `cc-plugin-verbs` disabled),
    `--system-prompt-file <file>`, `--no-session-persistence`,
    `--disable-slash-commands`, `--permission-prompts none`,
    `--permission-mode dontAsk`, `--model <model>`,

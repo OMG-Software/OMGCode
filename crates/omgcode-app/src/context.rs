@@ -276,7 +276,7 @@ impl CompactionMeter {
 
 #[cfg(test)]
 mod tests {
-    use omgcode_core::provider::claude_code::ClaudeCodeFailure;
+    use omgcode_core::provider::claude_code::{ClaudeCodeFailure, LockdownFailure, LockdownRule};
 
     use super::*;
 
@@ -285,7 +285,7 @@ mod tests {
         let cancel = CancelToken::new();
         for failure in [
             ClaudeCodeFailure::NotSignedIn,
-            ClaudeCodeFailure::Lockdown,
+            ClaudeCodeFailure::Lockdown(LockdownFailure::unnamed(LockdownRule::Plugin)),
             ClaudeCodeFailure::Protocol,
             ClaudeCodeFailure::Failed,
             ClaudeCodeFailure::Withdrawn,

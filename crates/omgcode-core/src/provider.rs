@@ -409,7 +409,7 @@ pub enum ProviderError {
     #[error("local model request was cancelled")]
     Cancelled,
     /// A Claude Code run failed (ADR-0109).
-    #[error("{}", .0.description())]
+    #[error("{0}")]
     ClaudeCode(claude_code::ClaudeCodeFailure),
 }
 
@@ -1407,7 +1407,7 @@ pub(crate) const fn model_error(error: ProviderError) -> ModelError {
         ) => ModelError::Transport,
         ProviderError::Cancelled => ModelError::Cancelled,
         ProviderError::ClaudeCode(
-            claude_code::ClaudeCodeFailure::Lockdown | claude_code::ClaudeCodeFailure::Protocol,
+            claude_code::ClaudeCodeFailure::Lockdown(_) | claude_code::ClaudeCodeFailure::Protocol,
         ) => ModelError::InvalidResponse,
         ProviderError::InvalidConfiguration
         | ProviderError::InvalidToken
