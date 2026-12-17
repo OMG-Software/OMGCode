@@ -44,7 +44,29 @@ export interface ReviewHandlers {
   onDecided(view: ApprovalView, message: string): void;
 }
 
+/** Shown above a decided record's request, which comes from the records (ADR-0167). */
+export const RECORDED_TEXT =
+  "This request is shown from the session's records. Values the review read from the workspace or settings at the time, such as a file's size and digests, are not repeated.";
+/** Shown when the records tie a decided record to more than one different request. */
+export const AMBIGUOUS_TEXT =
+  "The records tie this approval to more than one different request, so none is shown.";
+/** Shown when the records no longer hold a decided record's request. */
+export const NOT_RECORDED_TEXT =
+  "The request this approval was bound to is not in the records. A turn cancelled while it waited records none, and old records are rotated out.";
+
 function explanation(detail: ApprovalDetail): string | null {
+  if (detail.approval.state !== "pending") {
+    if (detail.binding === "recorded") {
+      return RECORDED_TEXT;
+    }
+    if (detail.binding === "ambiguous") {
+      return AMBIGUOUS_TEXT;
+    }
+    if (detail.binding !== "exact") {
+      return NOT_RECORDED_TEXT;
+    }
+    return null;
+  }
   if (detail.binding === "stale") {
     return detail.approval.operation === "file_write"
       ? "The request no longer matches what was recorded: the file changed since the request. Approving would have no effect."
@@ -56,17 +78,48 @@ function explanation(detail: ApprovalDetail): string | null {
   return null;
 }
 
+const BINDING_LABELS: Record<ApprovalDetail["binding"], string> = {
+  exact: "Exact match",
+  stale: "Stale",
+  not_found: "Not found",
+  recorded: "Recorded request",
+  ambiguous: "Ambiguous",
+};
+
 function bindingLabel(detail: ApprovalDetail): string {
-  if (detail.binding === "exact") {
-    return "Exact match";
-  }
-  return detail.binding === "stale" ? "Stale" : "Not found";
+  return BINDING_LABELS[detail.binding];
 }
 
-/** The chip beside the title: whether a turn waits, or why the request cannot be approved. */
+/** Whether the detail carries a request to show: a live exact match, or a decided record's. */
+export function showsRequest(detail: ApprovalDetail): boolean {
+  return detail.binding === "exact" || detail.binding === "recorded";
+}
+
+const STATE_LABELS: Record<ApprovalView["state"], string> = {
+  pending: "Pending",
+  approved: "Approved",
+  denied: "Denied",
+  consumed: "Approved and used",
+  expired: "Expired",
+};
+
+/** A decided record's chip, coloured as its History row's chip is. */
+const STATE_CHIPS: Record<ApprovalView["state"], string> = {
+  pending: "chip",
+  approved: "chip chip-approved",
+  denied: "chip chip-denied",
+  consumed: "chip",
+  expired: "chip",
+};
+
+/**
+ * The chip beside the title: a decided record's state, or for a pending one whether a turn waits
+ * or why the request cannot be approved.
+ */
 function statusChip(detail: ApprovalDetail): HTMLElement {
-  if (detail.approval.state !== "pending") {
-    return el("span", { class: "chip", text: `Already ${detail.approval.state}` });
+  const state = detail.approval.state;
+  if (state !== "pending") {
+    return el("span", { class: STATE_CHIPS[state], text: STATE_LABELS[state] });
   }
   if (detail.binding !== "exact") {
     return el("span", {
@@ -80,12 +133,18 @@ function statusChip(detail: ApprovalDetail): HTMLElement {
 }
 
 /**
- * The review's page header (ADR-0137): the "Review" eyebrow, the operation as the title, the tool
- * on the line under it, and the status chip on the right.
+ * The review's page header (ADR-0137): the "Review" eyebrow, or "History" for a decided record
+ * (ADR-0167), the operation as the title, the tool on the line under it, and the status chip on
+ * the right.
  */
-function reviewHead(heading: HTMLElement, tool: string | null, chip: HTMLElement): HTMLElement {
+function reviewHead(
+  eyebrow: string,
+  heading: HTMLElement,
+  tool: string | null,
+  chip: HTMLElement,
+): HTMLElement {
   const head = pageHead(
-    "Review",
+    eyebrow,
     heading,
     tool === null ? null : el("p", { class: "tool muted", text: tool }),
     chip,
@@ -125,6 +184,8 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
     const isFile = detail.approval.operation === "file_write";
     const pending = detail.approval.state === "pending";
     const exact = detail.binding === "exact";
+    // A decided record's request is shown for reading, never with a decision (ADR-0167).
+    const shown = showsRequest(detail);
 
     const result = el("p", { class: "result", attrs: { role: "status" } });
     if (options.notice !== undefined) {
@@ -209,7 +270,7 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
       sync();
     });
 
-    const split = splitChanges(detail.tool, exact ? detail.fields : []);
+    const split = splitChanges(detail.tool, shown ? detail.fields : []);
     const fields = el("dl", { class: "fields" });
     for (const field of split.rest) {
       append(
@@ -234,7 +295,7 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
         { class: "tech-list" },
         el("dt", { text: "Binding" }),
         el("dd", { text: bindingLabel(detail) }),
-        ...(exact
+        ...(shown
           ? [
               detail.tool === null ? null : el("dt", { text: "Tool" }),
               detail.tool === null ? null : el("dd", { text: detail.tool }),
@@ -244,35 +305,45 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
           : []),
       ),
     );
+    // A decided record has nothing to decide, so it has no decision bar (ADR-0167).
+    const actions =
+      pending || options.notice !== undefined
+        ? el(
+            "div",
+            { class: "review-actions" },
+            effect === null ? null : el("p", { class: "effect", text: effect }),
+            pending && isFile && exact ? checkLabel : null,
+            el(
+              "div",
+              { class: "decision" },
+              ...(pending
+                ? [deny, exact && offeredHost !== null ? allowHost : null, exact ? approve : null]
+                : []),
+            ),
+            hint,
+            result,
+          )
+        : null;
     replaceChildren(
       element,
       el(
         "div",
         { class: "review-body" },
-        reviewHead(heading, exact ? detail.tool : null, statusChip(detail)),
+        reviewHead(
+          pending ? "Review" : "History",
+          heading,
+          shown ? detail.tool : null,
+          statusChip(detail),
+        ),
         explain === null ? null : el("p", { class: "banner", text: explain }),
         ...networkNotes(detail).map((note) =>
           el("p", { class: "banner network-note", text: note }),
         ),
-        exact && fields.childElementCount > 0 ? card("Request", fields) : null,
-        ...(exact ? changeViews(split) : []),
+        shown && fields.childElementCount > 0 ? card("Request", fields) : null,
+        ...(shown ? changeViews(split) : []),
         technical,
       ),
-      el(
-        "div",
-        { class: "review-actions" },
-        effect === null ? null : el("p", { class: "effect", text: effect }),
-        pending && isFile && exact ? checkLabel : null,
-        el(
-          "div",
-          { class: "decision" },
-          ...(pending
-            ? [deny, exact && offeredHost !== null ? allowHost : null, exact ? approve : null]
-            : []),
-        ),
-        hint,
-        result,
-      ),
+      actions,
     );
     empty.hidden = true;
     element.hidden = false;

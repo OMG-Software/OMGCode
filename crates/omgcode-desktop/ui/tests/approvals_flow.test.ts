@@ -48,6 +48,23 @@ function fetchDetailFor(id: string): ApprovalDetail {
   };
 }
 
+/** A decided record's read-only review, from the session's records (ADR-0167). */
+function recordedDetailFor(approval: ApprovalView): ApprovalDetail {
+  return {
+    approval,
+    binding: "recorded",
+    tool: "workspace_edit_file",
+    fields: [
+      { label: "File", value: `src/${approval.id}.rs`, multiline: false },
+      { label: "Old text", value: "fn old() {}", multiline: true },
+      { label: "New text", value: "fn new() {}", multiline: true },
+    ],
+    review_token: null,
+    waiting: false,
+    allow_host: null,
+  };
+}
+
 function detailFor(id: string): ApprovalDetail {
   const approval = view({ id });
   return {
@@ -75,6 +92,9 @@ describe("approvals window flow", () => {
       approval_detail: (args) => {
         const id = String(args.id);
         const listed = approvals.find((a) => a.id === id);
+        if (listed !== undefined && listed.state !== "pending") {
+          return recordedDetailFor(listed);
+        }
         const shown = id === fetchId ? fetchDetailFor(id) : detailFor(id);
         return { ...shown, approval: listed ?? shown.approval };
       },
@@ -205,7 +225,7 @@ describe("approvals window flow", () => {
       expect((root.querySelector(".review-empty") as HTMLElement).hidden).toBe(false);
     });
 
-    it("shows history rows with a state chip and no button", async () => {
+    it("shows history rows as selectable buttons with a state chip", async () => {
       approvals = [
         view({ id: "d1", state: "approved" }),
         view({ id: "d2", state: "denied" }),
@@ -215,8 +235,11 @@ describe("approvals window flow", () => {
       const history = Array.from(root.querySelectorAll(".approval.decided"));
       expect(history).toHaveLength(3);
       for (const row of history) {
-        expect(row.querySelector("button")).toBeNull();
+        const button = row.querySelector("button.approval-button");
+        expect(button?.getAttribute("aria-pressed")).toBe("false");
       }
+      // Nothing is pending, so nothing is selected until the operator chooses a row.
+      expect(detailIds()).toEqual([]);
       expect(history[0]?.querySelector(".chip-approved, .chip-denied")).not.toBeNull();
       const chips = history.map((r) => r.querySelector(".chip")?.className);
       expect(chips.filter((c) => c?.includes("chip-approved"))).toHaveLength(1);
@@ -361,6 +384,109 @@ describe("approvals window flow", () => {
       await settle(3000);
       expect(root.querySelector(".result")?.textContent).toContain("denied");
       expect((root.querySelector(".review") as HTMLElement).hidden).toBe(false);
+    });
+  });
+
+  describe("history (ADR-0167)", () => {
+    beforeEach(() => {
+      approvals = [
+        ...approvals,
+        view({ id: "d1", state: "approved", operation: "file_write", created_unix: 800 }),
+        view({ id: "d2", state: "denied", operation: "file_write", created_unix: 700 }),
+      ];
+    });
+
+    function openHistory(): void {
+      (root.querySelector('[data-tab="history"]') as HTMLElement).click();
+    }
+
+    it("shows exactly what a decided record asked for, read only", async () => {
+      await start();
+      openHistory();
+      rowFor("d1").click();
+      await settle();
+      expect(detailIds()).toEqual(["soon", "d1"]);
+      expect(pressedIds()).toEqual(["d1"]);
+      const review = root.querySelector(".review") as HTMLElement;
+      expect(review.querySelector(".eyebrow")?.textContent).toBe("History");
+      expect(review.querySelector(".review-title")?.textContent).toBe("File change");
+      expect(review.querySelector(".review-head .chip")?.textContent).toBe("Approved");
+      expect(review.querySelector(".banner")?.textContent).toContain(
+        "shown from the session's records",
+      );
+      expect(review.textContent).toContain("src/d1.rs");
+      // The edit is drawn as a change, as it is for a pending request.
+      expect(review.querySelector(".diff")).not.toBeNull();
+      expect(review.querySelector(".review-actions")).toBeNull();
+      expect(hasButton(review, "Approve")).toBe(false);
+      expect(hasButton(review, "Deny")).toBe(false);
+      expect(review.querySelector('input[type="checkbox"]')).toBeNull();
+      expect(document.activeElement).toBe(review.querySelector(".review-title"));
+      expect(review.querySelector("details.technical")?.textContent).toContain(
+        "Recorded request",
+      );
+    });
+
+    it("keeps a chosen history record across polls, even when a request arrives", async () => {
+      await start();
+      openHistory();
+      rowFor("d2").click();
+      await settle();
+      approvals = [view({ id: "new", expires_unix: 1001 }), ...approvals];
+      await settle(3000);
+      expect(pressedIds()).toEqual(["d2"]);
+      expect(detailIds()).toEqual(["soon", "d2"]);
+      expect(root.querySelector(".review-head .chip")?.textContent).toBe("Denied");
+    });
+
+    it("returns to the soonest pending request when the Pending tab is chosen", async () => {
+      await start();
+      openHistory();
+      rowFor("d1").click();
+      await settle();
+      (root.querySelector('[data-tab="pending"]') as HTMLElement).click();
+      await settle();
+      expect(pressedIds()).toEqual(["soon"]);
+      expect(detailIds()).toEqual(["soon", "d1", "soon"]);
+      expect(hasButton(root.querySelector(".review") as HTMLElement, "Deny")).toBe(true);
+    });
+
+    it("moves through history with the arrow keys and returns there on Escape", async () => {
+      await start();
+      openHistory();
+      rowFor("d1").click();
+      await settle();
+      press(rowFor("d1"), "ArrowDown");
+      await settle();
+      expect(pressedIds()).toEqual(["d2"]);
+      expect(document.activeElement).toBe(rowFor("d2"));
+      // A poll does not take the selection back to a pending request.
+      await settle(3000);
+      expect(pressedIds()).toEqual(["d2"]);
+      const heading = root.querySelector(".review-title") as HTMLElement;
+      heading.focus();
+      press(heading, "Escape");
+      expect(document.activeElement).toBe(rowFor("d2"));
+      expect(root.querySelector('[data-tab="history"]')?.getAttribute("aria-selected")).toBe(
+        "true",
+      );
+    });
+
+    it("says so when the records no longer hold a decided request", async () => {
+      await start();
+      ipc.on("approval_detail", () => ({
+        ...recordedDetailFor(view({ id: "d2", state: "denied" })),
+        binding: "not_found",
+        tool: null,
+        fields: [],
+      }));
+      openHistory();
+      rowFor("d2").click();
+      await settle();
+      const review = root.querySelector(".review") as HTMLElement;
+      expect(review.querySelector(".banner")?.textContent).toContain("is not in the records");
+      expect(review.querySelector(".fields")).toBeNull();
+      expect(review.querySelector(".review-actions")).toBeNull();
     });
   });
 

@@ -2752,8 +2752,10 @@ The flow:
    (see [section dividers](#section-dividers)). The queue has two tabs:
    **Pending (n)**, the pending records soonest-expiring first as selectable
    rows with a countdown, and **History (n)**, the 50 most recent decided
-   records as rows with a state chip and no control. Decided records
-   therefore never push the review or its buttons down. Since ADR-0137 the
+   records, newest first. Decided records therefore never push the review
+   or its buttons down. Until ADR-0167 a History row had no control; it is
+   now a selectable row with a state chip where a pending row shows its
+   countdown (see [decided records](#decided-records)). Since ADR-0137 the
    queue is drawn like the `settings` navigation: rounded rows on a panel,
    each led by a decorative tile with its operation's icon (a terminal for a
    command, an eye for a read, a pencil for a file change, a branch for a Git
@@ -2767,8 +2769,10 @@ The flow:
    opens, and the next one whenever the selected record stops being pending
    (decided, expired, or gone). A poll that only adds a record keeps the
    selection. The operator can select another row by clicking it or with the
-   up and down arrow keys in the pending list; Escape in the review returns
-   focus to the selected row. Each selection calls `approval_detail`, and
+   up and down arrow keys in the pending list, or a decided record the same
+   way in the History list, which keeps it selected until the operator
+   chooses the **Pending** tab or another row; Escape in the review returns
+   focus to the selected row on whichever tab lists it. Each selection calls `approval_detail`, and
    only the answer to the newest request is shown, because a newer request
    replaces the review token. Core
    looks for the recorded tool request that the approval is bound to by
@@ -2931,6 +2935,36 @@ escaped too. The character list is `is_hidden_format` in
 `crates/omgcode-core/src/turn.rs`. It does not cover look-alike letters
 (homoglyphs), mixed scripts, or ordinary spaces. An operator can still be
 misled by a request that uses such text.
+
+### Decided records
+
+Since ADR-0167 `approval_detail` describes a decided record from the records
+instead of the live workspace. Core's `review_recorded_approval` reads the
+model action journal for the calls that asked for, were denied, outlived, or
+consumed the approval, keeps those of the approval's own session and
+workspace (and its digest, when the record holds one), and parses the session
+journal's tool requests with those call identifiers with the dispatcher's
+parser. The bindings are:
+
+- `recorded`: one distinct request. The detail carries its tool and the
+  fields of the pending review, less every value that review read live: an
+  edit's or delete's size and digests, a rename's source size and digest, the
+  host allowlist, a command's network and source control accounts, and a Git
+  write's parent, target, and per-path changes. A create keeps the size and
+  SHA-256 of its own content.
+- `ambiguous`: the records tie the approval to requests that differ, for
+  example a call identifier a model reused in another turn. Nothing is shown.
+- `not_found`: no retained record, a turn that was cancelled while it waited
+  (its refusal names no approval), a session the index no longer knows, or a
+  Git push.
+
+None carries a token, `waiting` is false, and nothing in the workspace is
+read. The review shows a **History** eyebrow, the record's state as its chip,
+a line that says the request is shown from the session's records and what is
+not repeated, the **Request** card and change views, and no decision bar.
+`approval_decide` still refuses a decided record with `not_pending`. The
+action journal keeps four archives besides its active file, so an old
+record's request can be `not_found`.
 
 ## Git status tab
 

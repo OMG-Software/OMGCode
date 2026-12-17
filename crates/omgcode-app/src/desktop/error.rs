@@ -907,6 +907,7 @@ impl DesktopError {
     pub(crate) fn from_review(error: &ReviewError) -> Self {
         match error {
             ReviewError::Busy => Self::busy(),
+            ReviewError::Journal(_) => Self::new("action_journal", error.to_string()),
             other => Self::new("control", other.to_string()),
         }
     }
