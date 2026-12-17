@@ -243,6 +243,9 @@ fn recorded_fields(approval: &ApprovalStatus, call: &ToolCall) -> Option<Vec<Rev
             }
             fields
         }
+        // Unlike an edit's or delete's, a create's size and SHA-256 are of the
+        // content its recorded arguments name, not of a file read live, so they
+        // match what the pending review showed and stay (ADR-0167).
         ToolArguments::CreateFile { path, content, .. } => create_fields(
             &normalized_path(path),
             content,
