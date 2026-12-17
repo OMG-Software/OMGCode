@@ -28,8 +28,8 @@ use omgcode_core::control::{
 use omgcode_core::policy::{Access, PermissionSet, WorkspaceId};
 use omgcode_core::prompt::{self, BASE_PROMPT, BASE_PROMPT_VERSION, ModelMessage, ModelRole};
 use omgcode_core::provider::claude_code::{
-    ClaudeCodeClient, ClaudeCodeConfig, ClaudeCodeFailure, ClaudeCodeModel, RELAY_NONCE_VARIABLE,
-    RELAY_SUBCOMMAND, relay,
+    ClaudeCodeClient, ClaudeCodeConfig, ClaudeCodeFailure, ClaudeCodeModel, LockdownFailure,
+    LockdownRule, RELAY_NONCE_VARIABLE, RELAY_SUBCOMMAND, relay,
 };
 use omgcode_core::provider::{ModelReply, ProviderError, Usage};
 use omgcode_core::session::{RequestManifest, SessionJournal};
@@ -1121,7 +1121,16 @@ fn an_offered_extra_tool_fails_the_lockdown() {
         &mut |_| {},
         &CancelToken::new(),
     ));
-    assert_eq!(failure, ClaudeCodeFailure::Lockdown);
+    assert_eq!(
+        failure,
+        ClaudeCodeFailure::Lockdown(LockdownFailure::named(LockdownRule::UnexpectedTool, "Bash"))
+    );
+    assert!(
+        failure
+            .to_string()
+            .ends_with("Failed check: a tool OMGCode did not offer is available: Bash"),
+        "{failure}"
+    );
 }
 
 /// A tool block that names an unoffered tool ends the process from its first
@@ -1149,7 +1158,9 @@ fn a_streamed_unoffered_tool_block_ends_the_process() {
     assert!(matches!(error, TurnError::Model(_)), "{error:?}");
     assert_eq!(
         model.last_error(),
-        Some(ProviderError::ClaudeCode(ClaudeCodeFailure::Lockdown))
+        Some(ProviderError::ClaudeCode(ClaudeCodeFailure::Lockdown(
+            LockdownFailure::unnamed(LockdownRule::UnofferedCall)
+        )))
     );
     assert!(actions(&scene.data).is_empty());
 }

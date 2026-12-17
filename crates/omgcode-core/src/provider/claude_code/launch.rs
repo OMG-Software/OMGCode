@@ -28,7 +28,6 @@ use omgcode_platform::process::{
 };
 use serde_json::json;
 
-use super::ClaudeCodeFailure;
 use super::history::{self, RenderError};
 use super::mcp::{MAX_MCP_LINE_BYTES, McpServer, McpTool, PendingCall};
 use super::stream::{
@@ -36,6 +35,7 @@ use super::stream::{
     check_toolless_lockdown, parse_line,
 };
 use super::watch::{self, Watcher};
+use super::{ClaudeCodeFailure, LockdownFailure, LockdownRule};
 use crate::control::{ClaudeCodeWatch, TurnRecord, WatchCursor};
 use crate::prompt::ModelMessage;
 use crate::provider::{MAX_STREAM_BYTES, ModelReply, ProviderError, ReasoningEffort};
@@ -65,13 +65,14 @@ const WORKER_GRACE: Duration = Duration::from_secs(5);
 /// the process's output; one event holds at most one bounded line.
 const EVENT_QUEUE: usize = 8;
 /// The settings that switch off the built-in plugins Claude Code 2.1.325
-/// loads even with `--setting-sources ""`. A plugin this list misses is
-/// still refused by the lockdown check.
-const BUILTIN_PLUGINS: [&str; 4] = [
+/// and 2.1.345 load even with `--setting-sources ""`. A plugin this list
+/// misses is still refused by the lockdown check, which fails every turn.
+const BUILTIN_PLUGINS: [&str; 5] = [
     "cc-plugin-agents-md@builtin",
     "cc-plugin-privacy@builtin",
     "cc-plugin-plugin-authoring@builtin",
     "cc-plugin-telemetry@builtin",
+    "cc-plugin-verbs@builtin",
 ];
 
 /// A checked launch plan for one recorded `claude_code` connection.
@@ -310,13 +311,7 @@ impl ClaudeCodeClient {
         let turn = TurnFolder::create(&self.config.runtime_folder)?;
         fs::write(turn.path.join("system.txt"), system.as_bytes())
             .map_err(|_| failure(ClaudeCodeFailure::Failed))?;
-        let settings = json!({
-            "enabledPlugins": BUILTIN_PLUGINS
-                .iter()
-                .map(|plugin| ((*plugin).to_owned(), json!(false)))
-                .collect::<serde_json::Map<_, _>>(),
-        });
-        fs::write(turn.path.join("settings.json"), settings.to_string())
+        fs::write(turn.path.join("settings.json"), turn_settings().to_string())
             .map_err(|_| failure(ClaudeCodeFailure::Failed))?;
         Ok(turn)
     }
@@ -1060,7 +1055,7 @@ impl Session {
         } else {
             check_toolless_lockdown(report)
         };
-        checked.map_err(|_| failure(ClaudeCodeFailure::Lockdown))?;
+        checked.map_err(|violation| failure(ClaudeCodeFailure::Lockdown(violation.failure())))?;
         self.init_seen = true;
         Ok(())
     }
@@ -1069,7 +1064,7 @@ impl Session {
         if self.expected_tools.iter().any(|tool| tool == name) {
             Ok(())
         } else {
-            Err(failure(ClaudeCodeFailure::Lockdown))
+            Err(unoffered_call())
         }
     }
 
@@ -1095,7 +1090,7 @@ impl Session {
                         .iter()
                         .any(|tool| tool.strip_prefix(TOOL_PREFIX) == Some(call.name.as_str()));
                     if !offered {
-                        return Err(failure(ClaudeCodeFailure::Lockdown));
+                        return Err(unoffered_call());
                     }
                     self.unreturned.push(call);
                     self.last_call = Some(Instant::now());
@@ -1923,6 +1918,16 @@ fn valid_model(model: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b".-_:[]".contains(&byte))
 }
 
+/// The `--settings` file of every turn: each built-in plugin switched off.
+fn turn_settings() -> serde_json::Value {
+    json!({
+        "enabledPlugins": BUILTIN_PLUGINS
+            .iter()
+            .map(|plugin| ((*plugin).to_owned(), json!(false)))
+            .collect::<serde_json::Map<_, _>>(),
+    })
+}
+
 fn mcp_tool(tool: &ToolDefinition) -> McpTool {
     McpTool {
         name: tool.name.to_owned(),
@@ -1944,6 +1949,14 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
             .zip(right)
             .fold(0_u8, |difference, (a, b)| difference | (a ^ b))
             == 0
+}
+
+/// The model named a tool that was not offered. Its name is model output and
+/// is not kept (ADR-0166).
+const fn unoffered_call() -> ProviderError {
+    failure(ClaudeCodeFailure::Lockdown(LockdownFailure::unnamed(
+        LockdownRule::UnofferedCall,
+    )))
 }
 
 pub(super) const fn failure(kind: ClaudeCodeFailure) -> ProviderError {

@@ -6,6 +6,7 @@
 //! Every string and collection kept is bounded; a value beyond a limit is an
 //! error, never a truncation.
 
+use super::{LockdownFailure, LockdownRule};
 use crate::provider::Usage;
 use crate::storage::parse_strict_json;
 use serde_json::{Map, Value};
@@ -535,18 +536,38 @@ pub enum LockdownViolation {
     /// The MCP server is not `connected`.
     #[error("the MCP server status is {0}")]
     McpServerStatus(String),
-    /// Plugins are loaded.
-    #[error("{0} plugins are loaded")]
-    PluginsPresent(usize),
-    /// Skills are loaded.
-    #[error("{0} skills are loaded")]
-    SkillsPresent(usize),
-    /// Slash commands are available.
-    #[error("{0} slash commands are available")]
-    SlashCommandsPresent(usize),
+    /// A plugin is loaded: the first one reported.
+    #[error("a plugin is loaded: {0}")]
+    Plugin(String),
+    /// A skill is loaded: the first one reported.
+    #[error("a skill is loaded: {0}")]
+    Skill(String),
+    /// A slash command is available: the first one reported.
+    #[error("a slash command is available: {0}")]
+    SlashCommand(String),
     /// An API key may be in use.
     #[error("the API key source is {0}, expected none")]
     ApiKeySource(String),
+}
+
+impl LockdownViolation {
+    /// The failed rule, and the name it reported when that name is a short
+    /// identifier (ADR-0166).
+    pub fn failure(&self) -> LockdownFailure {
+        let (rule, name) = match self {
+            Self::UnexpectedTool(name) => (LockdownRule::UnexpectedTool, name.clone()),
+            Self::MissingTool(name) => (LockdownRule::MissingTool, name.clone()),
+            Self::DuplicateTool => return LockdownFailure::unnamed(LockdownRule::DuplicateTool),
+            Self::McpServerCount(count) => (LockdownRule::McpServerCount, count.to_string()),
+            Self::McpServerName(name) => (LockdownRule::McpServerName, name.clone()),
+            Self::McpServerStatus(status) => (LockdownRule::McpServerStatus, status.clone()),
+            Self::Plugin(name) => (LockdownRule::Plugin, name.clone()),
+            Self::Skill(name) => (LockdownRule::Skill, name.clone()),
+            Self::SlashCommand(name) => (LockdownRule::SlashCommand, name.clone()),
+            Self::ApiKeySource(source) => (LockdownRule::ApiKeySource, source.clone()),
+        };
+        LockdownFailure::named(rule, &name)
+    }
 }
 
 /// Check that the session offers exactly the OMGCode MCP tools and nothing
@@ -598,16 +619,14 @@ pub fn check_lockdown(
         }
         other => return Err(LockdownViolation::McpServerCount(other.len())),
     }
-    if !init.plugins.is_empty() {
-        return Err(LockdownViolation::PluginsPresent(init.plugins.len()));
+    if let Some(plugin) = init.plugins.first() {
+        return Err(LockdownViolation::Plugin(plugin.clone()));
     }
-    if !init.skills.is_empty() {
-        return Err(LockdownViolation::SkillsPresent(init.skills.len()));
+    if let Some(skill) = init.skills.first() {
+        return Err(LockdownViolation::Skill(skill.clone()));
     }
-    if !init.slash_commands.is_empty() {
-        return Err(LockdownViolation::SlashCommandsPresent(
-            init.slash_commands.len(),
-        ));
+    if let Some(command) = init.slash_commands.first() {
+        return Err(LockdownViolation::SlashCommand(command.clone()));
     }
     Ok(())
 }
@@ -630,16 +649,14 @@ pub fn check_toolless_lockdown(init: &InitReport) -> Result<(), LockdownViolatio
     if !init.mcp_servers.is_empty() {
         return Err(LockdownViolation::McpServerCount(init.mcp_servers.len()));
     }
-    if !init.plugins.is_empty() {
-        return Err(LockdownViolation::PluginsPresent(init.plugins.len()));
+    if let Some(plugin) = init.plugins.first() {
+        return Err(LockdownViolation::Plugin(plugin.clone()));
     }
-    if !init.skills.is_empty() {
-        return Err(LockdownViolation::SkillsPresent(init.skills.len()));
+    if let Some(skill) = init.skills.first() {
+        return Err(LockdownViolation::Skill(skill.clone()));
     }
-    if !init.slash_commands.is_empty() {
-        return Err(LockdownViolation::SlashCommandsPresent(
-            init.slash_commands.len(),
-        ));
+    if let Some(command) = init.slash_commands.first() {
+        return Err(LockdownViolation::SlashCommand(command.clone()));
     }
     Ok(())
 }

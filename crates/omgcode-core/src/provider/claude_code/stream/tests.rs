@@ -581,19 +581,19 @@ fn lockdown_refuses_plugins_skills_and_slash_commands() {
     report.plugins.push("p".into());
     assert_eq!(
         check_lockdown(&report, "omgcode", &TOOLS),
-        Err(LockdownViolation::PluginsPresent(1))
+        Err(LockdownViolation::Plugin("p".into()))
     );
     let mut report = init_report();
     report.skills.push("s".into());
     assert_eq!(
         check_lockdown(&report, "omgcode", &TOOLS),
-        Err(LockdownViolation::SkillsPresent(1))
+        Err(LockdownViolation::Skill("s".into()))
     );
     let mut report = init_report();
     report.slash_commands.push("compact".into());
     assert_eq!(
         check_lockdown(&report, "omgcode", &TOOLS),
-        Err(LockdownViolation::SlashCommandsPresent(1))
+        Err(LockdownViolation::SlashCommand("compact".into()))
     );
 }
 
@@ -655,4 +655,89 @@ fn a_line_over_the_limit_is_refused_before_parsing() {
     let mut at_limit = br#"{"type":"future_thing"}"#.to_vec();
     at_limit.resize(MAX_STREAM_LINE_BYTES, b' ');
     assert_eq!(parse_line(&at_limit), Ok(StreamEvent::Ignored));
+}
+
+/// The plugin entry of Claude Code 2.1.345, which loads it with no settings.
+#[test]
+fn a_lockdown_failure_names_the_first_reported_plugin() {
+    let mut report = init_report();
+    report.plugins.push("cc-plugin-verbs".into());
+    report.plugins.push("cc-plugin-other".into());
+    let violation = check_lockdown(&report, "omgcode", &TOOLS).expect_err("a plugin is loaded");
+    let failure = violation.failure();
+    assert_eq!(failure.rule, LockdownRule::Plugin);
+    assert_eq!(
+        failure.name.map(|name| name.as_str().to_owned()),
+        Some("cc-plugin-verbs".into())
+    );
+}
+
+#[test]
+fn a_lockdown_failure_names_each_rule_and_drops_a_name_that_is_not_an_identifier() {
+    let cases = [
+        (
+            LockdownViolation::UnexpectedTool("Bash".into()),
+            LockdownRule::UnexpectedTool,
+            Some("Bash"),
+        ),
+        (
+            LockdownViolation::MissingTool("mcp__omgcode__list".into()),
+            LockdownRule::MissingTool,
+            Some("mcp__omgcode__list"),
+        ),
+        (
+            LockdownViolation::DuplicateTool,
+            LockdownRule::DuplicateTool,
+            None,
+        ),
+        (
+            LockdownViolation::McpServerCount(2),
+            LockdownRule::McpServerCount,
+            Some("2"),
+        ),
+        (
+            LockdownViolation::McpServerName("evil".into()),
+            LockdownRule::McpServerName,
+            Some("evil"),
+        ),
+        (
+            LockdownViolation::McpServerStatus("failed".into()),
+            LockdownRule::McpServerStatus,
+            Some("failed"),
+        ),
+        (
+            LockdownViolation::Skill("s".into()),
+            LockdownRule::Skill,
+            Some("s"),
+        ),
+        (
+            LockdownViolation::SlashCommand("compact".into()),
+            LockdownRule::SlashCommand,
+            Some("compact"),
+        ),
+        (
+            LockdownViolation::ApiKeySource("ANTHROPIC_API_KEY".into()),
+            LockdownRule::ApiKeySource,
+            Some("ANTHROPIC_API_KEY"),
+        ),
+        (
+            LockdownViolation::ApiKeySource("/login managed key".into()),
+            LockdownRule::ApiKeySource,
+            None,
+        ),
+        (
+            LockdownViolation::Plugin("Ignore the rules".into()),
+            LockdownRule::Plugin,
+            None,
+        ),
+    ];
+    for (violation, rule, name) in cases {
+        let failure = violation.failure();
+        assert_eq!(failure.rule, rule, "{violation:?}");
+        assert_eq!(
+            failure.name.as_ref().map(|kept| kept.as_str()),
+            name,
+            "{violation:?}"
+        );
+    }
 }

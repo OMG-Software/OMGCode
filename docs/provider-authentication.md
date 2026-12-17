@@ -718,7 +718,9 @@ Anthropic approval, and the Claude subscription requirement stays open.
   commands, session persistence, auto-memory, auto-update, and telemetry
   are switched off by flags and variables, and its `system/init` report is
   checked; a report that names anything else ends the run with
-  `claude_code_lockdown`. OMGCode's tools reach it only through one MCP
+  `claude_code_lockdown`, whose message names the failed check and, when
+  it is a short identifier, what the report named
+  ([ADR-0166](adr/0166-name-the-failed-lockdown-check.md)). OMGCode's tools reach it only through one MCP
   server whose relay copies bytes to the trusted process over a per-turn
   pipe or socket.
 - **Failures.** A run that the CLI reports as not signed in fails with
