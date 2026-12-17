@@ -449,6 +449,39 @@ describe("the Memories page (ADR-0169)", () => {
     expect(ipc.callsTo("settings_memory_add")).toHaveLength(1);
   });
 
+  it("keeps an unconfirmed add closed and its error shown when a refresh was queued", async () => {
+    const saved = memory();
+    let stored: MemoryView[] = [];
+    const { ipc, root } = await mount(page(), {
+      settings_memories: () => page({ memories: stored }),
+      settings_memory_add: () => {
+        stored = [saved];
+        // The window asks for a read while the add runs.
+        memoriesPage?.refresh();
+        return rejection("memory_store_unconfirmed", "The change may have been saved.");
+      },
+    });
+    buttonByText(root, ADD_LABEL).click();
+    const text = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Memory text"]');
+    if (text === null) {
+      throw new Error("no editor");
+    }
+    text.value = "Prefer metric units.";
+    text.dispatchEvent(new Event("input"));
+    await settle();
+    buttonByText(root, "Save").click();
+    await settle();
+    await settle();
+    // The queued read ran, but the add's outcome and error stand.
+    expect(ipc.callsTo("settings_memories").length).toBeGreaterThanOrEqual(3);
+    expect(root.textContent).toContain("The change may have been saved.");
+    expect(root.querySelector('textarea[aria-label="Memory text"]')?.closest("[hidden]")).not.toBe(
+      null,
+    );
+    expect(root.querySelectorAll(".row-list li")).toHaveLength(1);
+    expect(ipc.callsTo("settings_memory_add")).toHaveLength(1);
+  });
+
   it("never takes an unreadable list for a deleted memory", async () => {
     const shown = memory();
     let readable = true;

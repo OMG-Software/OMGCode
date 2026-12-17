@@ -174,24 +174,32 @@ export function createMemoriesPage(): MemoriesPage {
   );
   const editorCard = editor.parentElement;
 
-  /** The code of the last change's failure, or `null` after a success. */
-  let lastFailure: string | null = null;
-
-  async function run(work: () => Promise<MemoriesView>): Promise<boolean> {
+  /**
+   * Run one change or read. The result is this call's own: `failure` is its error code, or `null`
+   * after a success or when it did not start. A refresh queued meanwhile runs afterwards and keeps
+   * this call's error on the page, so it can neither hide the error nor change what the caller
+   * sees.
+   */
+  async function run(
+    work: () => Promise<MemoriesView>,
+    keepError = false,
+  ): Promise<{ done: boolean; failure: string | null }> {
     if (busy) {
-      return false;
+      return { done: false, failure: null };
     }
-    lastFailure = null;
     busy = true;
-    error = null;
+    if (!keepError) {
+      error = null;
+    }
     draw();
     let done = false;
+    let failed: string | null = null;
     try {
       view = await work();
       done = true;
     } catch (reason) {
       const failure = toIpcError(reason);
-      lastFailure = failure.code;
+      failed = failure.code;
       error = `${failure.message} (${failure.code})`;
       // A change made against an older view, or one that may have been saved although its
       // publication failed: show what the store holds now.
@@ -211,9 +219,9 @@ export function createMemoriesPage(): MemoriesPage {
     draw();
     if (refreshPending) {
       refreshPending = false;
-      void run(settingsApi.memories);
+      void run(settingsApi.memories, true);
     }
-    return done;
+    return { done, failure: failed };
   }
 
   /** The saved memory the editor changes, if it still exists in the view. */
@@ -371,14 +379,14 @@ export function createMemoriesPage(): MemoriesPage {
       return;
     }
     const fields = draft();
-    const saved = await run(() =>
+    const { done: saved, failure } = await run(() =>
       target.id === null
         ? settingsApi.addMemory(fields)
         : settingsApi.updateMemory(target.id, target.revision, fields),
     );
     // An add that may have been saved is not offered again: the list now shows whether it was.
     // An edit's revision check refuses a repeat, and a saved one shows as a change.
-    if (saved || (lastFailure === UNCONFIRMED && target.id === null)) {
+    if (saved || (failure === UNCONFIRMED && target.id === null)) {
       editing = null;
       draw();
       addButton.focus();
