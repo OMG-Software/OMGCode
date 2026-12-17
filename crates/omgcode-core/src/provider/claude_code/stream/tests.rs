@@ -731,13 +731,14 @@ fn a_lockdown_failure_names_each_rule_and_drops_a_name_that_is_not_an_identifier
             None,
         ),
     ];
-    for (violation, rule, name) in cases {
+    // Cases are named by index: a message must not print an API-key source.
+    for (case, (violation, rule, name)) in cases.into_iter().enumerate() {
         let failure = violation.failure();
-        assert_eq!(failure.rule, rule, "{violation:?}");
+        assert_eq!(failure.rule, rule, "case {case}");
         assert_eq!(
             failure.name.as_ref().map(|kept| kept.as_str()),
             name,
-            "{violation:?}"
+            "case {case}"
         );
     }
 }
