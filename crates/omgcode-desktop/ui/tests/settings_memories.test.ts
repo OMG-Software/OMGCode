@@ -16,13 +16,13 @@ const WORKSPACE = "11111111-1111-4111-8111-111111111111";
 function memory(overrides: Partial<MemoryView> = {}): MemoryView {
   const text = overrides.text ?? "Prefer metric units.";
   return {
-    display_text: text,
+    display_text: overrides.display_text ?? text,
     id: "22222222-2222-4222-8222-222222222222",
     revision: 1,
     scope: "global",
     workspace_id: null,
     workspace_registered: false,
-    text: "Prefer metric units.",
+    text,
     enabled: true,
     always: false,
     source: "operator",
@@ -57,7 +57,14 @@ function switchNamed(root: ParentNode, label: string): HTMLInputElement {
 let memoriesPage: ReturnType<typeof createMemoriesPage> | null = null;
 
 async function mount(view: MemoriesView, handlers = {}) {
-  const ipc = installFakeIpc({ settings_memories: () => view, ...handlers });
+  const ipc = installFakeIpc({
+    settings_memories: () => view,
+    // Core's escape, for the characters these tests use.
+    settings_memory_preview: (args: Record<string, unknown>) => ({
+      display_text: String(args.text).replaceAll("\u200B", "\\u{200b}"),
+    }),
+    ...handlers,
+  });
   const root = mountRoot();
   const memories = createMemoriesPage();
   memoriesPage = memories;
@@ -122,6 +129,8 @@ describe("the Memories page (ADR-0169)", () => {
     text.dispatchEvent(new Event("input"));
     choose(scope, WORKSPACE);
     expect(warning?.hidden).toBe(true);
+    // Save waits for core's preview of the draft.
+    await settle();
     buttonByText(root, "Save").click();
     await settle();
 
@@ -219,6 +228,8 @@ describe("the Memories page (ADR-0169)", () => {
       "Workspace: /home/dev/app",
       "Unregistered workspace (never sent)",
     ]);
+    // Save waits for core's preview of the draft.
+    await settle();
     buttonByText(root, "Save").click();
     await settle();
     expect(ipc.callsTo("settings_memory_update")[0]?.args).toEqual({
@@ -248,6 +259,34 @@ describe("the Memories page (ADR-0169)", () => {
     expect(text?.value).toBe("Prefer\u200B SI units.");
   });
 
+  it("shows core's escape of the draft beside Save and waits for it", async () => {
+    const { ipc, root } = await mount(page());
+    buttonByText(root, ADD_LABEL).click();
+    const text = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Memory text"]');
+    if (text === null) {
+      throw new Error("no editor");
+    }
+    text.value = "Prefer\u200B SI units.";
+    text.dispatchEvent(new Event("input"));
+    // Until core answers for this draft, Save is off and nothing is shown.
+    expect(buttonByText(root, "Save").disabled).toBe(true);
+    await settle();
+    expect(ipc.callsTo("settings_memory_preview").at(-1)?.args).toEqual({
+      text: "Prefer\u200B SI units.",
+    });
+    expect(root.querySelector(".memory-draft-preview")?.textContent).toBe(
+      "Will be saved as: Prefer\\u{200b} SI units.",
+    );
+    expect(buttonByText(root, "Save").disabled).toBe(false);
+    // A newer draft needs its own preview.
+    text.value = "Prefer SI units.";
+    text.dispatchEvent(new Event("input"));
+    expect(buttonByText(root, "Save").disabled).toBe(true);
+    expect(root.querySelector(".memory-draft-preview")?.hasAttribute("hidden")).toBe(true);
+    await settle();
+    expect(buttonByText(root, "Save").disabled).toBe(false);
+  });
+
   it("keeps a stale draft until the operator chooses to save it over the change", async () => {
     const shown = memory({ revision: 1 });
     const changed = memory({ revision: 2, enabled: false, text: "Prefer SI units." });
@@ -273,6 +312,8 @@ describe("the Memories page (ADR-0169)", () => {
 
     buttonByText(root, "Use my draft over the change").click();
     expect(buttonByText(root, "Save").disabled).toBe(false);
+    // Save waits for core's preview of the draft.
+    await settle();
     buttonByText(root, "Save").click();
     await settle();
     expect(ipc.callsTo("settings_memory_update").at(-1)?.args).toMatchObject({
@@ -294,10 +335,14 @@ describe("the Memories page (ADR-0169)", () => {
       settings_memory_add: () => page({ memories: [memory({ text: "Prefer metric units." })] }),
     });
     buttonByText(root, "Edit").click();
+    // Save waits for core's preview of the draft.
+    await settle();
     buttonByText(root, "Save").click();
     await settle();
     expect(root.textContent).toContain("This memory was deleted after you opened it.");
     buttonByText(root, "Add my draft as a new memory").click();
+    // Save waits for core's preview of the draft.
+    await settle();
     buttonByText(root, "Save").click();
     await settle();
     expect(ipc.callsTo("settings_memory_add")).toHaveLength(1);
@@ -318,6 +363,8 @@ describe("the Memories page (ADR-0169)", () => {
     }
     text.value = "Use tabs.";
     text.dispatchEvent(new Event("input"));
+    // Save waits for core's preview of the draft.
+    await settle();
     buttonByText(root, "Save").click();
     await settle();
     expect(text.disabled).toBe(true);

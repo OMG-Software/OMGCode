@@ -9,9 +9,10 @@ use std::path::Path;
 
 use omgcode_app::TokenSource;
 use omgcode_app::desktop::{
-    DesktopConfig, DesktopService, MemoryAddRequest, MemoryDeleteRequest, MemoryScopeKind,
-    MemorySourceKind, MemorySwitchesRequest, MemoryUpdateRequest,
+    DesktopConfig, DesktopService, MemoryAddRequest, MemoryDeleteRequest, MemoryPreviewRequest,
+    MemoryScopeKind, MemorySourceKind, MemorySwitchesRequest, MemoryUpdateRequest,
 };
+use omgcode_core::control::ControlStore;
 use omgcode_core::memory;
 use omgcode_core::policy::PermissionSet;
 use uuid::Uuid;
@@ -267,5 +268,87 @@ fn the_list_text_makes_an_invisible_character_visible_and_the_editor_keeps_the_s
         saved.display_text.contains("\\u{200b}"),
         "{}",
         saved.display_text
+    );
+}
+
+/// A settings store held past the wait fails each change before the memory
+/// store is touched, so a change is never saved and then reported failed.
+#[test]
+fn a_busy_settings_store_fails_each_change_before_anything_is_saved() {
+    let fixture = Fixture::new();
+    fixture.workspace("project", PermissionSet::default());
+    let service = service(&fixture.data);
+    let saved = service
+        .settings_memory_add(add(MemoryScopeKind::Global, None, "Keep me."))
+        .expect("added")
+        .memories[0]
+        .clone();
+    let before = memory::load(&fixture.data).expect("load");
+
+    let held = ControlStore::open(&fixture.data).expect("hold the settings store");
+    let busy = service
+        .settings_memory_add(add(MemoryScopeKind::Global, None, "Never saved."))
+        .expect_err("add");
+    assert_eq!(busy.code(), "busy");
+    let busy = service
+        .settings_memory_update(MemoryUpdateRequest {
+            id: saved.id,
+            revision: saved.revision,
+            scope: MemoryScopeKind::Global,
+            workspace_id: None,
+            text: "Changed.".to_owned(),
+            enabled: false,
+            always: true,
+        })
+        .expect_err("update");
+    assert_eq!(busy.code(), "busy");
+    let busy = service
+        .settings_memory_delete(MemoryDeleteRequest {
+            id: saved.id,
+            revision: saved.revision,
+        })
+        .expect_err("delete");
+    assert_eq!(busy.code(), "busy");
+    let busy = service
+        .settings_set_memory_switches(MemorySwitchesRequest {
+            use_memories: Some(false),
+            proposals: Some(false),
+        })
+        .expect_err("switches");
+    assert_eq!(busy.code(), "busy");
+    drop(held);
+
+    assert_eq!(memory::load(&fixture.data).expect("load"), before);
+}
+
+#[test]
+fn a_draft_preview_is_the_list_text_and_saves_nothing() {
+    let fixture = Fixture::new();
+    let service = service(&fixture.data);
+    let preview = service
+        .settings_memory_preview(&MemoryPreviewRequest {
+            text: "Prefer\u{200B} SI\u{202E} units.".to_owned(),
+        })
+        .expect("preview");
+    assert!(
+        preview.display_text.contains("\\u{200b}"),
+        "{}",
+        preview.display_text
+    );
+    assert!(
+        preview.display_text.contains("\\u{202e}"),
+        "{}",
+        preview.display_text
+    );
+    assert!(!preview.display_text.contains('\u{200B}'));
+    let too_long = service
+        .settings_memory_preview(&MemoryPreviewRequest {
+            text: "x".repeat(4 * memory::MAX_MEMORY_TEXT_BYTES + 1),
+        })
+        .expect_err("bounded");
+    assert_eq!(too_long.code(), "invalid_request");
+    assert!(
+        !fixture.data.join("memories-v1").exists(),
+        "nothing is written"
     );
 }

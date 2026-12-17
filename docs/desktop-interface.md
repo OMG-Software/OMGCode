@@ -430,6 +430,7 @@ their registered identifier, and approvals by identifier.
 | `settings_memory_add` | settings | Save a memory the operator typed: `scope`, `workspace_id` (a registered workspace that is neither a worktree nor a review, or `null` for global), `text`, `enabled`, and `always`; no dialog (ADR-0169) |
 | `settings_memory_update` | settings | Replace one memory's scope, text, and switches; takes its `id` and the `revision` the page showed, and answers `memory_conflict` when it changed since; no dialog (ADR-0169) |
 | `settings_memory_delete` | settings | Delete one memory by `id` and `revision`, after the page's own in-row confirmation; no native dialog (ADR-0169) |
+| `settings_memory_preview` | settings | The editor's draft (`text`, at most four times the 2,048-byte limit) as the list would show it: `display_text` from core's `display_safe`. Reads and writes nothing; **Save** waits for the preview of the current draft (ADR-0169) |
 | `settings_set_memory_switches` | settings | Set **Send saved memories** (`use_memories`), **Let models propose memories** (`proposals`), or both; a switch not given is kept, and every memory is kept (ADR-0169) |
 | `update_check` | main | The update check's result, after a request to GitHub when the check is on and the last one started six hours ago or more (ADR-0162) |
 | `update_download` | main | Save one package of a newer release where a native save dialog says, after its size and SHA-256 check out; takes the package name from the last result, never a URL or path, and answers with the file name and digest only (ADR-0162) |
@@ -2350,7 +2351,9 @@ its revision, and its last change, with **Edit**, **Disable** or **Enable**,
 and **Delete**, which asks again in the row. The row's text and the
 buttons' names use core's `display_safe` text, so an invisible or
 direction-changing character shows as an escape; the editor edits the saved
-text and shows the escaped saved text above it. While a change is saved the
+text and shows the escaped saved text above it, and beside **Save** core's
+escape of the current draft (`settings_memory_preview`); **Save** stays off
+until that preview is of the draft it would send. While a change is saved the
 editor and the row buttons are locked, and a read the window asks for
 meanwhile runs once it finishes. A memory of a workspace that is
 no longer registered is shown as such and is never sent.

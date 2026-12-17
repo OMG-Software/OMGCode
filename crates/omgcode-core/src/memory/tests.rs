@@ -435,21 +435,118 @@ fn a_workspace_memory_is_withdrawn_without_its_registered_workspace() {
     assert!(!is_current(&root.path, workspace, &prompt));
 }
 
-#[test]
-fn an_empty_store_beside_a_stage_is_an_unfinished_first_write() {
-    let root = root();
-    add(&root.path, new(MemoryScope::Global, "Keep me.")).expect("add");
+/// The state a crash leaves between the first write's empty target and its
+/// rename: the marker, a synced stage, and an empty store file.
+fn unfinished_first_write(root: &Root) -> std::path::PathBuf {
+    // A finished write makes the private directory and store file, which the
+    // crash state then reuses.
+    add(&root.path, new(MemoryScope::Global, "Never committed.")).expect("add");
     let directory = root.path.join("memories-v1");
-    // The state a crash leaves between the first write's empty target and
-    // its rename: a synced stage and an empty store file.
+    std::fs::write(directory.join("first-write"), b"").expect("marker");
     std::fs::write(directory.join("memories.json"), b"").expect("empty");
     std::fs::write(directory.join("stage"), b"{}").expect("stage");
+    directory
+}
+
+#[test]
+fn an_empty_store_beside_the_first_write_marker_is_an_unfinished_first_write() {
+    let root = root();
+    let directory = unfinished_first_write(&root);
+    // Nothing was committed, so the store reads as it was before: empty.
     let snapshot = load(&root.path).expect("an unfinished first write reads as empty");
     assert!(snapshot.records.is_empty());
-    // The next write replaces both.
+    // The next write completes the store and removes the stage and marker.
     add(&root.path, new(MemoryScope::Global, "Prefer metric units.")).expect("add");
     assert_eq!(load(&root.path).expect("load").records.len(), 1);
     assert!(!directory.join("stage").exists());
+    assert!(!directory.join("first-write").exists());
+    // From now on an empty store is damage again.
+    std::fs::write(directory.join("memories.json"), b"").expect("truncate");
+    assert!(matches!(load(&root.path), Err(MemoryError::Damaged(_))));
+}
+
+#[test]
+fn a_first_write_leaves_no_marker_and_a_later_write_never_makes_one() {
+    let root = root();
+    let directory = root.path.join("memories-v1");
+    add(&root.path, new(MemoryScope::Global, "One.")).expect("first");
+    assert!(!directory.join("first-write").exists());
+    add(&root.path, new(MemoryScope::Global, "Two.")).expect("second");
+    assert!(!directory.join("first-write").exists());
+}
+
+#[test]
+fn a_stale_stage_beside_a_truncated_store_is_damage_and_is_kept() {
+    let root = root();
+    add(&root.path, new(MemoryScope::Global, "Keep me.")).expect("add");
+    let directory = root.path.join("memories-v1");
+    // An interrupted later write leaves a stage; the store then loses its
+    // contents. Without the first-write marker this is not a first write.
+    std::fs::write(directory.join("stage"), b"{}").expect("stage");
+    std::fs::write(directory.join("memories.json"), b"").expect("truncate");
+    assert!(matches!(load(&root.path), Err(MemoryError::Damaged(_))));
+    assert!(matches!(
+        add(&root.path, new(MemoryScope::Global, "x")),
+        Err(MemoryError::Damaged(_))
+    ));
+    assert_eq!(
+        std::fs::read(directory.join("memories.json")).expect("kept"),
+        b""
+    );
+    assert_eq!(std::fs::read(directory.join("stage")).expect("kept"), b"{}");
+}
+
+#[test]
+fn concurrent_first_uses_all_save() {
+    const WRITERS: usize = 8;
+    let root = root();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(WRITERS));
+    let writers: Vec<_> = (0..WRITERS)
+        .map(|index| {
+            let path = root.path.clone();
+            let barrier = std::sync::Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                add(&path, new(MemoryScope::Global, &format!("Memory {index}.")))
+            })
+        })
+        .collect();
+    for writer in writers {
+        writer
+            .join()
+            .expect("writer")
+            .expect("every first use saves");
+    }
+    assert_eq!(load(&root.path).expect("load").records.len(), WRITERS);
+}
+
+#[test]
+fn a_second_writer_waits_for_the_first_and_keeps_both_changes() {
+    let root = root();
+    add(&root.path, new(MemoryScope::Global, "First.")).expect("add");
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let first = {
+        let path = root.path.clone();
+        let barrier = std::sync::Arc::clone(&barrier);
+        std::thread::spawn(move || {
+            store::update(&path, |snapshot| {
+                barrier.wait();
+                // Hold the lock long enough for the second writer to wait.
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                snapshot.settings.proposals = false;
+                Ok(())
+            })
+            .expect("first write");
+        })
+    };
+    barrier.wait();
+    // On Windows the held lock file cannot be opened, and on Linux it cannot
+    // be locked: either way the second writer waits rather than failing.
+    add(&root.path, new(MemoryScope::Global, "Second.")).expect("the second writer waits");
+    first.join().expect("first writer");
+    let snapshot = load(&root.path).expect("load");
+    assert!(!snapshot.settings.proposals, "the first change is kept");
+    assert_eq!(snapshot.records.len(), 2, "the second change is kept");
 }
 
 #[test]

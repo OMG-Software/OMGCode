@@ -351,7 +351,8 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::memories::settings_memory_add,
             commands::memories::settings_memory_update,
             commands::memories::settings_memory_delete,
-            commands::memories::settings_set_memory_switches
+            commands::memories::settings_set_memory_switches,
+            commands::memories::settings_memory_preview
         ])
         .build(context);
     match built {

@@ -147,7 +147,47 @@ pub struct MemorySwitchesRequest {
     pub proposals: Option<bool>,
 }
 
+/// A draft whose list text the editor shows beside **Save**.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryPreviewRequest {
+    pub text: String,
+}
+
+/// A draft as the list would show it.
+#[derive(Clone, Debug, Serialize)]
+pub struct MemoryPreview {
+    /// The draft escaped by core's `display_safe`, exactly as the list would
+    /// show it once saved.
+    pub display_text: String,
+}
+
+/// The largest draft previewed: four times the save limit, so a draft just
+/// over the limit still shows what it holds.
+const MAX_PREVIEW_BYTES: usize = 4 * memory::MAX_MEMORY_TEXT_BYTES;
+
 impl DesktopService {
+    /// `settings` only. The draft in the memory editor as the list would show
+    /// it, so a hidden or direction-changing character is visible before
+    /// **Save**. Reads and writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// `invalid_request` for a draft over four times the save limit.
+    pub fn settings_memory_preview(
+        &self,
+        request: &MemoryPreviewRequest,
+    ) -> Result<MemoryPreview, DesktopError> {
+        if request.text.len() > MAX_PREVIEW_BYTES {
+            return Err(DesktopError::invalid_request(
+                "The draft is too long to preview.",
+            ));
+        }
+        Ok(MemoryPreview {
+            display_text: display_safe(&request.text),
+        })
+    }
+
     /// `settings` only. The Memories page. A store that cannot be read is
     /// shown as an error with the built-in switches and no memories.
     ///

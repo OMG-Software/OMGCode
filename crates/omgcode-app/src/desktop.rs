@@ -148,8 +148,9 @@ pub use self::events::ChatEventSink;
 use self::events::EventHub;
 pub use self::instructions::remove as remove_workspace_instructions;
 pub use self::memories::{
-    MemoriesView, MemoryAddRequest, MemoryDeleteRequest, MemoryErrorView, MemoryScopeKind,
-    MemorySourceKind, MemorySwitchesRequest, MemoryUpdateRequest, MemoryView, MemoryWorkspaceView,
+    MemoriesView, MemoryAddRequest, MemoryDeleteRequest, MemoryErrorView, MemoryPreview,
+    MemoryPreviewRequest, MemoryScopeKind, MemorySourceKind, MemorySwitchesRequest,
+    MemoryUpdateRequest, MemoryView, MemoryWorkspaceView,
 };
 pub use self::processes::{
     ProcessEntry, ProcessLimit, ProcessResult, ProcessResultKind, ProcessState, RunDetails,

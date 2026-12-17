@@ -40,9 +40,15 @@ memories.
   on Linux a replaced file fails the private-file checks a reader makes. On
   Windows a lock file held by another handle cannot be opened, and that
   sharing violation counts as busy, so a second caller waits too.
-- The first write creates an empty store file and renames its synced stage
-  over it, so an empty store file beside a stage is a first write that did
-  not finish and reads as empty; an empty store file alone is damage.
+- The replacement needs an existing target, so the first write creates an
+  empty store file and renames its synced stage over it. It first creates a
+  synced `first-write` marker and removes it once the rename is synced, so
+  an empty store file beside that marker is a first write that did not
+  finish: nothing was committed and the store reads as before, empty. Any
+  other empty store file, a stale stage beside it or not, is damage. A stage
+  a write did not rename is never committed, as for every write.
+- A first use that loses the race to create `memories-v1` opens the
+  directory the other made.
 - A text is at most 2,048 bytes after trimming and has no control characters
   other than newlines and tabs. The store holds at most 500 memories. A text
   with a known credential marker (a private key block, or an Anthropic,
@@ -114,9 +120,11 @@ memories.
   **Edit** open an editor with the text, a byte counter, the scope, and the
   **Enabled** and **Always send** boxes. Choosing **Global** shows that every
   workspace's sessions will receive the text.
-- Five settings-window commands carry this: `settings_memories`,
+- Six settings-window commands carry this: `settings_memories`,
   `settings_memory_add`, `settings_memory_update`, `settings_memory_delete`,
-  and `settings_set_memory_switches`. No other window can call them. A change
+  `settings_set_memory_switches`, and `settings_memory_preview`, which
+  returns a draft escaped by core's `display_safe` and reads and writes
+  nothing. No other window can call them. A change
   carries the record's revision. A conflicting change rereads the page. The
   switch command changes only the switch it names, so two pages that each
   change one switch cannot undo each other.

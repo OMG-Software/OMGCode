@@ -161,11 +161,12 @@ pub enum Command {
     SettingsMemoryUpdate,
     SettingsMemoryDelete,
     SettingsSetMemorySwitches,
+    SettingsMemoryPreview,
 }
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 122] = [
+    pub const ALL: [Self; 123] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -288,6 +289,7 @@ impl Command {
         Self::SettingsMemoryUpdate,
         Self::SettingsMemoryDelete,
         Self::SettingsSetMemorySwitches,
+        Self::SettingsMemoryPreview,
     ];
 
     /// The command name exactly as the frontend invokes it.
@@ -418,6 +420,7 @@ impl Command {
             Self::SettingsMemoryUpdate => "settings_memory_update",
             Self::SettingsMemoryDelete => "settings_memory_delete",
             Self::SettingsSetMemorySwitches => "settings_set_memory_switches",
+            Self::SettingsMemoryPreview => "settings_memory_preview",
         }
     }
 
@@ -494,7 +497,8 @@ impl Command {
             | Self::SettingsMemoryAdd
             | Self::SettingsMemoryUpdate
             | Self::SettingsMemoryDelete
-            | Self::SettingsSetMemorySwitches => WindowLabel::Settings,
+            | Self::SettingsSetMemorySwitches
+            | Self::SettingsMemoryPreview => WindowLabel::Settings,
             Self::AppInfo
             | Self::SessionTree
             | Self::SessionSearch
@@ -584,10 +588,10 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 122);
+        assert_eq!(Command::ALL.len(), 123);
         assert_eq!(with_window(WindowLabel::Main).len(), 52);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
-        assert_eq!(with_window(WindowLabel::Settings).len(), 67);
+        assert_eq!(with_window(WindowLabel::Settings).len(), 68);
     }
 
     #[test]
@@ -743,6 +747,7 @@ mod tests {
             Command::SettingsMemoryUpdate,
             Command::SettingsMemoryDelete,
             Command::SettingsSetMemorySwitches,
+            Command::SettingsMemoryPreview,
         ] {
             assert_eq!(authorize(command, WindowLabel::Settings.as_str()), Ok(()));
             for other in WindowLabel::ALL
@@ -829,8 +834,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 122);
-        assert_eq!(shared.len(), 122);
+        assert_eq!(COMMAND_NAMES.len(), 123);
+        assert_eq!(shared.len(), 123);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

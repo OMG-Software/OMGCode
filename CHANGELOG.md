@@ -26,7 +26,8 @@ Changes are recorded here before a release version is assigned.
     shows that every workspace can receive the text. Rows show core's
     escaped text, the editor locks while a change is saved, and an editor
     whose memory changed keeps the draft until the operator chooses to save
-    it over the change. Five settings-window commands carry it.
+    it over the change. Beside **Save** the editor shows core's escape of
+    the draft and waits for it. Six settings-window commands carry it.
   - **Retrieval.** Before each chat turn, a local word match chooses up to
     12 enabled global and workspace memories, 8 KiB of text at most, with
     **Always send** ones first; a review session gets global ones only. They are sent as one untrusted user-level

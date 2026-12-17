@@ -323,6 +323,11 @@ export interface MemoryView {
   updated_at: string;
 }
 
+/** A draft as the memory list would show it, escaped by core. */
+export interface MemoryPreview {
+  display_text: string;
+}
+
 /** A workspace a memory can belong to. */
 export interface MemoryWorkspaceView {
   workspace_id: string;

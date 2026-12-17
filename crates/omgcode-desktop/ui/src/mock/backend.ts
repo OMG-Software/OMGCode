@@ -1753,6 +1753,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         memories.memories = memories.memories.filter((m) => m !== found);
         return memoriesView();
       }
+      case "settings_memory_preview":
+        return { display_text: displaySafe(typeof args.text === "string" ? args.text : "") };
       case "settings_set_memory_switches":
         // Only a switch that is given changes, as in Rust.
         if (typeof args.use_memories === "boolean") {

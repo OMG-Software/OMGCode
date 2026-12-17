@@ -6,8 +6,8 @@
 //! refused rather than applied.
 
 use omgcode_app::desktop::{
-    MemoriesView, MemoryAddRequest, MemoryDeleteRequest, MemoryScopeKind, MemorySwitchesRequest,
-    MemoryUpdateRequest,
+    MemoriesView, MemoryAddRequest, MemoryDeleteRequest, MemoryPreview, MemoryPreviewRequest,
+    MemoryScopeKind, MemorySwitchesRequest, MemoryUpdateRequest,
 };
 use tauri::Webview;
 use uuid::Uuid;
@@ -135,6 +135,26 @@ pub async fn settings_set_memory_switches(
     };
     blocking(&state, move |service| {
         service.settings_set_memory_switches(request)
+    })
+    .await
+}
+
+/// `settings` only. The editor's draft as the list would show it, escaped
+/// by core so a hidden character is visible before **Save**.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_memory_preview(
+    webview: Webview,
+    state: Service<'_>,
+    text: String,
+) -> Result<MemoryPreview, CommandError> {
+    authorize(Command::SettingsMemoryPreview, webview.label())?;
+    let request = MemoryPreviewRequest { text };
+    blocking(&state, move |service| {
+        service.settings_memory_preview(&request)
     })
     .await
 }

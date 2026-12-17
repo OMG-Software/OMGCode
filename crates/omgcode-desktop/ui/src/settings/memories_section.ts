@@ -53,6 +53,10 @@ export function createMemoriesPage(): MemoriesPage {
   let confirmingDelete: string | null = null;
   // A read asked for while a change or read runs, done once it settles.
   let refreshPending = false;
+  // The draft core last escaped, and what it returned. Save waits until the
+  // preview is of the draft it would send.
+  let previewedDraft: string | null = null;
+  let previewedText = "";
 
   const useSwitch = el("input", {
     attrs: { type: "checkbox", id: "memory-use-switch", "aria-label": USE_SWITCH_LABEL },
@@ -99,10 +103,16 @@ export function createMemoriesPage(): MemoriesPage {
   // The saved text of the memory being edited, escaped by core, so a hidden
   // character in a model's approved text shows beside Save.
   const savedPreview = el("p", { class: "memory-saved muted" });
+  // The draft as the list will show it, escaped by core, so a hidden
+  // character typed or pasted into the draft shows before Save.
+  const draftPreview = el("p", { class: "memory-draft-preview muted", attrs: { role: "status" } });
   // Shown when the memory changed or was deleted after the editor opened.
   const staleNote = el("p", { class: "memory-warning", attrs: { role: "status" } });
   const staleButton = button("Use my draft over the change", () => adoptChange());
-  textInput.addEventListener("input", () => drawEditor());
+  textInput.addEventListener("input", () => {
+    requestPreview();
+    drawEditor();
+  });
   scopeSelect.addEventListener("change", () => drawEditor());
   const editor = el(
     "div",
@@ -121,6 +131,7 @@ export function createMemoriesPage(): MemoriesPage {
       "Always send in its scope, whatever the message says",
     ),
     staleNote,
+    draftPreview,
     el("div", { class: "row-actions save-row" }, staleButton, cancelButton, saveButton),
   );
   editor.hidden = true;
@@ -277,8 +288,37 @@ export function createMemoriesPage(): MemoriesPage {
     scopeSelect.value = memory === null ? "global" : scopeValue(memory.scope, memory.workspace_id);
     enabledBox.checked = memory?.enabled ?? true;
     alwaysBox.checked = memory?.always ?? false;
+    requestPreview();
     draw();
     textInput.focus();
+  }
+
+  /** Ask core for the current draft's list text, unless it is already shown. */
+  function requestPreview(): void {
+    const text = textInput.value;
+    if (text === previewedDraft) {
+      return;
+    }
+    const limit = (view?.max_text_bytes ?? 0) * 4;
+    if (text.trim().length === 0 || new TextEncoder().encode(text).length > limit) {
+      // Nothing to save, or too long to save: Save is off either way.
+      previewedDraft = null;
+      previewedText = "";
+      return;
+    }
+    settingsApi.previewMemory(text).then(
+      (preview) => {
+        // A reply for an older draft is dropped; the newer one is asked for.
+        if (textInput.value === text) {
+          previewedDraft = text;
+          previewedText = preview.display_text;
+          drawEditor();
+        }
+      },
+      () => {
+        // Without a preview Save stays off; the next edit asks again.
+      },
+    );
   }
 
   function closeEditor(): void {
@@ -466,7 +506,10 @@ export function createMemoriesPage(): MemoriesPage {
     counter.textContent = `${bytes} of ${view.max_text_bytes} bytes`;
     counter.classList.toggle("over", bytes > view.max_text_bytes);
     globalWarning.hidden = scopeSelect.value !== "global";
-    saveButton.disabled = stale || bytes === 0 || bytes > view.max_text_bytes;
+    const previewed = previewedDraft === textInput.value;
+    draftPreview.textContent = previewed ? `Will be saved as: ${previewedText}` : "";
+    draftPreview.hidden = !previewed;
+    saveButton.disabled = stale || !previewed || bytes === 0 || bytes > view.max_text_bytes;
   }
 
   function draw(): void {

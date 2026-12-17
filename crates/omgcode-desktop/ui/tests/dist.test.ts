@@ -110,8 +110,8 @@ suite(
     });
 
     it("reads every settings-window command from the settings client", () => {
-      // 67 in `settings`, as `policy.rs` counts them.
-      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(67);
+      // 68 in `settings`, as `policy.rs` counts them.
+      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(68);
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_overview");
       for (const command of [
         "settings_memories",
@@ -119,6 +119,7 @@ suite(
         "settings_memory_update",
         "settings_memory_delete",
         "settings_set_memory_switches",
+        "settings_memory_preview",
       ]) {
         expect(SETTINGS_WINDOW_COMMANDS).toContain(command);
       }

@@ -7,6 +7,7 @@ import type {
   GitHubSignInCode,
   MemoriesView,
   MemoryDraft,
+  MemoryPreview,
   MemorySwitch,
   NewConnectionKind,
   PermissionFlags,
@@ -52,6 +53,9 @@ export const settingsApi = {
       enabled: draft.enabled,
       always: draft.always,
     }),
+  /** The editor's draft as the list would show it, escaped by core; reads and writes nothing. */
+  previewMemory: (text: string) =>
+    invokeCommand<MemoryPreview>("settings_memory_preview", { text }),
   /** Deletes one memory against the revision the page showed. */
   deleteMemory: (id: string, revision: number) =>
     invokeCommand<MemoriesView>("settings_memory_delete", { id, revision }),

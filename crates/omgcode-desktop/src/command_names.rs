@@ -126,4 +126,5 @@ pub const COMMAND_NAMES: &[&str] = &[
     "settings_memory_update",
     "settings_memory_delete",
     "settings_set_memory_switches",
+    "settings_memory_preview",
 ];
