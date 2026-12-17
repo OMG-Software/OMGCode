@@ -362,6 +362,39 @@ fn equal_matches_prefer_the_later_change_as_an_instant_not_as_text() {
 }
 
 #[test]
+fn a_change_time_that_does_not_parse_sorts_as_the_oldest() {
+    let broken = record(MemoryScope::Global, "release broken", false, "not a time");
+    let dated = record(
+        MemoryScope::Global,
+        "release dated",
+        false,
+        "2026-01-01T00:00:00Z",
+    );
+    assert_eq!(broken.changed_at(), None);
+    // Newest first, as the page lists them: `Reverse(None)` sorts after
+    // every `Reverse(Some(_))`.
+    let mut listed = [&broken, &dated];
+    listed.sort_by_key(|record| std::cmp::Reverse(record.changed_at()));
+    assert_eq!(listed, [&dated, &broken]);
+    // At the count limit the unparseable one is the one left out.
+    let mut full: Vec<MemoryRecord> = (0..MAX_SELECTED_MEMORIES - 1)
+        .map(|index| {
+            record(
+                MemoryScope::Global,
+                &format!("release filler {index}"),
+                false,
+                "2026-02-01T00:00:00Z",
+            )
+        })
+        .collect();
+    full.push(broken.clone());
+    full.push(dated.clone());
+    let chosen = select(&snapshot(full), None, "release");
+    assert!(chosen.contains(&dated));
+    assert!(!chosen.contains(&broken));
+}
+
+#[test]
 fn the_message_labels_each_memory_and_indents_its_later_lines() {
     let id = Uuid::parse_str("12345678-0000-0000-0000-000000000000").expect("id");
     let prompt = MemoriesPrompt {

@@ -95,6 +95,24 @@ describe("the mock backend's memories (ADR-0169)", () => {
     expect((await read(invoke)).memories).toEqual([]);
   });
 
+  it("refuses what core's check refuses: too long, control characters, and credentials", async () => {
+    const { invoke } = createMockBackend(() => FIXED_NOW);
+    const add = (text: string) =>
+      invoke("settings_memory_add", { scope: "global", workspace_id: null, text });
+    await expect(add("é".repeat(1025))).rejects.toMatchObject({ code: "memory_text_invalid" });
+    await expect(add("bell\u0007")).rejects.toMatchObject({ code: "memory_text_invalid" });
+    await expect(add("token ghp_abc")).rejects.toMatchObject({
+      code: "memory_looks_like_credential",
+    });
+    await expect(add("key AKIAABCDEFGHIJKLMNOP")).rejects.toMatchObject({
+      code: "memory_looks_like_credential",
+    });
+    // Blank padding is trimmed before the limit, and tabs and line feeds are kept.
+    await add(`${" ".repeat(7000)}${"x".repeat(2048)}\n`);
+    await add("one\ttwo\nthree");
+    expect((await read(invoke)).memories).toHaveLength(2);
+  });
+
   it("reads each memory's registration and escaped text when it returns the page", async () => {
     const { invoke } = createMockBackend(() => FIXED_NOW);
     const workspace = (await read(invoke)).workspaces[0]?.workspace_id ?? "";

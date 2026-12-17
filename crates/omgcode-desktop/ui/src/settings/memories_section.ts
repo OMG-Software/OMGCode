@@ -326,14 +326,17 @@ export function createMemoriesPage(): MemoriesPage {
     if (text === previewedDraft) {
       return;
     }
+    // Core trims before it checks or saves, so only the trimmed text is sent and bounded: blank
+    // lines around a valid memory never make it unsavable.
+    const trimmed = trimLikeRust(text);
     const limit = (view?.max_text_bytes ?? 0) * 4;
-    if (trimLikeRust(text).length === 0 || utf8Length(text) > limit) {
+    if (trimmed.length === 0 || utf8Length(trimmed) > limit) {
       // Nothing to save, or too long to save: Save is off either way.
       previewedDraft = null;
       previewedText = "";
       return;
     }
-    settingsApi.previewMemory(text).then(
+    settingsApi.previewMemory(trimmed).then(
       (preview) => {
         // A reply for an older draft is dropped; the newer one is asked for.
         if (textInput.value === text) {
@@ -363,14 +366,14 @@ export function createMemoriesPage(): MemoriesPage {
       ? {
           scope: "global",
           workspace_id: null,
-          text: textInput.value,
+          text: trimLikeRust(textInput.value),
           enabled: enabledBox.checked,
           always: alwaysBox.checked,
         }
       : {
           scope: "workspace",
           workspace_id: choice,
-          text: textInput.value,
+          text: trimLikeRust(textInput.value),
           enabled: enabledBox.checked,
           always: alwaysBox.checked,
         };

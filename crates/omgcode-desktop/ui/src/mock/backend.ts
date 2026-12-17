@@ -1,4 +1,4 @@
-import { trimLikeRust } from "../format";
+import { trimLikeRust, utf8Length } from "../format";
 import type { Invoker } from "../ipc/client";
 import { CANCELLED_CODE } from "../ipc/errors";
 import type {
@@ -179,6 +179,19 @@ function displaySafe(text: string): string {
     })
     .join("");
 }
+
+/** Core's credential markers (`looks_like_credential`), besides an AWS access key identifier. */
+const CREDENTIAL_MARKERS = [
+  "PRIVATE KEY-----",
+  "sk-ant-",
+  "sk-proj-",
+  "ghp_",
+  "gho_",
+  "github_pat_",
+  "glpat-",
+  "xoxb-",
+  "xoxp-",
+];
 
 /** The largest draft the preview accepts: four times the 2,048-byte save limit, as in Rust. */
 const MAX_PREVIEW_BYTES = 4 * 2048;
@@ -705,9 +718,34 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     | "workspace_registered"
     | "display_text"
   > {
+    // Core's `check_text`: trimmed, not empty, at most the save limit, no control character but
+    // a line feed or tab, and none of the credential markers it knows.
     const text = typeof args.text === "string" ? trimLikeRust(args.text) : "";
     if (text.length === 0) {
       fail("memory_text_invalid", "A memory needs some text.");
+    }
+    if (utf8Length(text) > memories.max_text_bytes) {
+      fail("memory_text_invalid", "A memory can be at most 2 KiB of text.");
+    }
+    if (
+      Array.from(text).some((char) => {
+        const code = char.codePointAt(0) ?? 0;
+        return (code < 0x20 || (code >= 0x7f && code <= 0x9f)) && char !== "\n" && char !== "\t";
+      })
+    ) {
+      fail(
+        "memory_text_invalid",
+        "A memory cannot contain control characters other than line breaks and tabs.",
+      );
+    }
+    if (
+      CREDENTIAL_MARKERS.some((marker) => text.includes(marker)) ||
+      /AKIA[A-Z0-9]{16}/.test(text)
+    ) {
+      fail(
+        "memory_looks_like_credential",
+        "The text looks like a credential, and memories never store credentials.",
+      );
     }
     const workspace = typeof args.workspace_id === "string" ? args.workspace_id : null;
     const scope = args.scope === "workspace" ? "workspace" : "global";

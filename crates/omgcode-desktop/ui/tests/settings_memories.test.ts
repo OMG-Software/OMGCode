@@ -137,7 +137,8 @@ describe("the Memories page (ADR-0169)", () => {
     expect(ipc.callsTo("settings_memory_add")[0]?.args).toEqual({
       scope: "workspace",
       workspace_id: WORKSPACE,
-      text: "  Production storage is PostgreSQL. ",
+      // Sent as core will save it: trimmed.
+      text: "Production storage is PostgreSQL.",
       enabled: true,
       always: false,
     });
@@ -510,6 +511,25 @@ describe("the Memories page (ADR-0169)", () => {
     expect(root.textContent).toContain("The change may have been saved.");
     expect(root.textContent).toContain("The settings store is busy.");
     expect(ipc.callsTo("settings_memory_add")).toHaveLength(1);
+  });
+
+  it("previews and saves the trimmed draft, so blank padding never blocks Save", async () => {
+    const { ipc, root } = await mount(page(), {
+      settings_memory_add: () => page({ memories: [memory({ text: "x".repeat(2048) })] }),
+    });
+    buttonByText(root, ADD_LABEL).click();
+    const text = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Memory text"]');
+    if (text === null) {
+      throw new Error("no editor");
+    }
+    text.value = `${"\n".repeat(7000)}${"x".repeat(2048)}  `;
+    text.dispatchEvent(new Event("input"));
+    await settle();
+    expect(ipc.callsTo("settings_memory_preview")[0]?.args).toEqual({ text: "x".repeat(2048) });
+    expect(buttonByText(root, "Save").disabled).toBe(false);
+    buttonByText(root, "Save").click();
+    await settle();
+    expect(ipc.callsTo("settings_memory_add")[0]?.args).toMatchObject({ text: "x".repeat(2048) });
   });
 
   it("never takes an unreadable list for a deleted memory", async () => {
