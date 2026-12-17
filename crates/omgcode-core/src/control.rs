@@ -129,7 +129,9 @@ pub use skill::{
     MAX_SKILL_PACKAGE_BYTES, MAX_SKILL_SOURCE_BYTES, SkillEnablement, SkillRecord, SkillRefusal,
     SkillRegistration, SkillScope, SkillSetting, SkillStatus, SkillWorkspaceOverride,
 };
-pub use skill_package::{EnabledSkill, ImportedSkill, RemovedSkill, SkillOperationError};
+pub use skill_package::{
+    EnabledSkill, ImportedSkill, RemovedSkill, SkillOperationError, UpdatedSkill,
+};
 
 const FILE_NAME: &str = "control-v1.jsonl";
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -848,6 +850,13 @@ enum Action {
     SkillAdded(SkillRecord),
     SkillRemoved {
         skill_id: Uuid,
+    },
+    /// A registered skill's package was replaced by a new import under the
+    /// same name and purpose. Its enablement settings move to the new
+    /// identifier (ADR-0167).
+    SkillReplaced {
+        previous_skill_id: Uuid,
+        record: SkillRecord,
     },
     SkillEnablementSet {
         skill_id: Uuid,
@@ -2283,7 +2292,7 @@ impl ControlStore {
             | Action::SourceControlAccountDeselected { .. } => {
                 source_control::apply(state, &entry.action)?;
             }
-            Action::SkillAdded(_) | Action::SkillRemoved { .. } => {
+            Action::SkillAdded(_) | Action::SkillRemoved { .. } | Action::SkillReplaced { .. } => {
                 skill::apply(state, &entry.action)?;
             }
             Action::SkillEnablementSet { skill_id, .. } => {

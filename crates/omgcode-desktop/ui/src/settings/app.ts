@@ -181,6 +181,7 @@ const ACTIONS: Omit<
   setSkillState: (name, workspaceId, state) => (revision) =>
     settingsApi.setSkillState(revision, name, workspaceId, state),
   removeSkill: (name) => (revision) => settingsApi.removeSkill(revision, name),
+  updateSkill: (name) => (revision) => settingsApi.updateSkill(revision, name),
   addReviewHost: (name, kind, baseUrl, organization, token, username) => (revision) =>
     settingsApi.addReviewHost(revision, name, kind, baseUrl, organization, token, username),
   setReviewHostToken: (name, token, username) => (revision) =>

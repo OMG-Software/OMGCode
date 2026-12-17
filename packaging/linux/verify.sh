@@ -2,7 +2,7 @@
 # Install a built package in a fresh container of the distribution it targets,
 # check that both programs start, then remove it (ADR-0151). Run as root:
 #
-#   bash packaging/linux/verify.sh fedora44 /dist/omgcode-0.104.0-fedora44-x86_64.rpm
+#   bash packaging/linux/verify.sh fedora44 /dist/omgcode-0.106.0-fedora44-x86_64.rpm
 #
 # The package manager resolves the runtime dependencies from the
 # distribution's own repositories, so a missing dependency fails here.

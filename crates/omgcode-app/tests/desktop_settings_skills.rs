@@ -596,3 +596,154 @@ fn requests_carry_no_path_and_refuse_unknown_fields() {
     );
     assert!(with_path.is_err());
 }
+
+/// Write a new `SKILL.md` body into an existing skill folder.
+fn rewrite_body(folder: &Path, name: &str, body: &str) {
+    fs::write(
+        folder.join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: Reviews a change.\n---\n{body}"),
+    )
+    .expect("SKILL.md");
+}
+
+fn stored_body(data: &Path, name: &str) -> String {
+    let store = ControlStore::open_existing(data)
+        .expect("open")
+        .expect("exists");
+    let (_, loaded) = store
+        .inspect_skill(&SkillName::new(name).expect("name"))
+        .expect("inspect");
+    loaded.body
+}
+
+#[test]
+fn updating_a_disabled_skill_asks_for_its_folder_only_and_replaces_the_text() {
+    let fixture = Fixture::new();
+    let overview = imported(&fixture, "review");
+    let folder = skill_folder(&fixture, "review", "Reviews a change.");
+    rewrite_body(&folder, "review", "Follow the new steps.\n");
+    let prompt = ScriptedPrompt::new().folder(Some(&folder));
+
+    let updated = service(&fixture.data)
+        .settings_update_skill(remove(overview.revision, "review"), &prompt)
+        .expect("updated");
+
+    // A disabled skill's new text is loadable nowhere, so nothing is asked.
+    assert_eq!(prompt.asked(), [Asked::Folder(FolderPurpose::SkillUpdate)]);
+    assert_eq!(updated.revision, overview.revision + 1);
+    assert_eq!(updated.skills.len(), 1);
+    assert_eq!(updated.skills[0].application, None);
+    assert_eq!(
+        stored_body(&fixture.data, "review"),
+        "Follow the new steps.\n"
+    );
+    let packages = fs::read_dir(fixture.data.join("skills-v1").join("packages"))
+        .expect("packages")
+        .count();
+    assert_eq!(packages, 1, "the previous copy is deleted");
+}
+
+#[test]
+fn updating_an_enabled_skill_is_confirmed_by_name_and_keeps_its_settings() {
+    let fixture = Fixture::new();
+    let workspace = with_workspace(&fixture);
+    let overview = imported(&fixture, "review");
+    let enabled = service(&fixture.data)
+        .settings_set_skill_state(
+            state(overview.revision, "review", Some(workspace), "enabled"),
+            &ScriptedPrompt::new().answer(true),
+        )
+        .expect("enabled");
+    let folder = skill_folder(&fixture, "review", "Reviews a change.");
+    rewrite_body(&folder, "review", "Follow the new steps.\n");
+
+    let declined = ScriptedPrompt::new().folder(Some(&folder)).answer(false);
+    let error = error_of(
+        service(&fixture.data).settings_update_skill(remove(enabled.revision, "review"), &declined),
+    );
+    assert_eq!(error.code(), "cancelled");
+    let message = declined.confirmations().remove(0).message;
+    assert!(message.contains("review"), "{message}");
+    assert!(message.contains("for one workspace"), "{message}");
+    assert!(message.contains("stays enabled"), "{message}");
+    assert_eq!(
+        stored_body(&fixture.data, "review"),
+        "Follow these steps.\n"
+    );
+    assert_eq!(current_revision(&fixture.data), enabled.revision);
+
+    let accepted = ScriptedPrompt::new().folder(Some(&folder)).answer(true);
+    let updated = service(&fixture.data)
+        .settings_update_skill(remove(enabled.revision, "review"), &accepted)
+        .expect("updated");
+    assert_eq!(
+        updated.skills[0].workspace_overrides,
+        enabled.skills[0].workspace_overrides
+    );
+    assert_eq!(
+        stored_body(&fixture.data, "review"),
+        "Follow the new steps.\n"
+    );
+}
+
+#[test]
+fn an_update_from_another_skill_folder_is_refused_before_any_confirmation() {
+    let fixture = Fixture::new();
+    let overview = imported(&fixture, "review");
+    let enabled = service(&fixture.data)
+        .settings_set_skill_state(
+            state(overview.revision, "review", None, "enabled"),
+            &ScriptedPrompt::new().answer(true),
+        )
+        .expect("enabled");
+    let other = skill_folder(&fixture, "other", "Something else.");
+    let prompt = ScriptedPrompt::new().folder(Some(&other));
+
+    let error = error_of(
+        service(&fixture.data).settings_update_skill(remove(enabled.revision, "review"), &prompt),
+    );
+
+    assert_eq!(error.code(), "skill_name_mismatch");
+    assert_eq!(prompt.asked(), [Asked::Folder(FolderPurpose::SkillUpdate)]);
+    assert_eq!(current_revision(&fixture.data), enabled.revision);
+
+    let closed = ScriptedPrompt::new().folder(None);
+    let error = error_of(
+        service(&fixture.data).settings_update_skill(remove(enabled.revision, "review"), &closed),
+    );
+    assert_eq!(error.code(), "cancelled");
+    let error = error_of(
+        service(&fixture.data)
+            .settings_update_skill(remove(enabled.revision, "absent"), &ScriptedPrompt::new()),
+    );
+    assert_eq!(error.code(), "skill_not_found");
+}
+
+#[test]
+fn updating_an_enabled_review_skill_keeps_its_purpose_and_says_where_it_is_used() {
+    let fixture = Fixture::new();
+    let overview = imported_review(&fixture, "pr-review");
+    let enabled = service(&fixture.data)
+        .settings_set_skill_state(
+            state(overview.revision, "pr-review", None, "enabled"),
+            &ScriptedPrompt::new().answer(true),
+        )
+        .expect("enabled");
+    let folder = skill_folder(&fixture, "pr-review", "Reviews a pull request.");
+    rewrite_body(&folder, "pr-review", "Review it again.\n");
+    let prompt = ScriptedPrompt::new().folder(Some(&folder)).answer(true);
+
+    let updated = service(&fixture.data)
+        .settings_update_skill(remove(enabled.revision, "pr-review"), &prompt)
+        .expect("updated");
+
+    let confirmation = prompt.confirmations().remove(0);
+    assert_eq!(confirmation.title, "Update an enabled review skill");
+    assert!(
+        confirmation.message.contains("when a review is created"),
+        "{}",
+        confirmation.message
+    );
+    assert_eq!(updated.skills[0].purpose, "review");
+    assert_eq!(updated.skills[0].application, Some(true));
+}

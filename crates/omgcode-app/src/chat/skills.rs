@@ -113,7 +113,7 @@ pub(super) fn load_selected(
         if body_bytes > MAX_SKILL_BODIES_BYTES {
             return Err(AppError::skill(
                 "skills_too_large",
-                "The selected skill bodies exceed 64 KiB together",
+                "The selected skill bodies exceed 256 KiB together",
             ));
         }
         skills.push(prompt_of(enabled, SkillPurpose::General, token));

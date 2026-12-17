@@ -4,6 +4,38 @@ Changes are recorded here before a release version is assigned.
 
 ## Unreleased
 
+### Added
+
+- Version 0.106.0: a registered skill can be updated or reinstalled from a
+  new copy of its folder, keeping its settings, and a `SKILL.md` may be up
+  to 128 KiB
+  ([ADR-0167](docs/adr/0167-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md)).
+  - **Update.** `omgcode skills update <name> <folder> --revision N` and an
+    **Update…** button on each skill of the `settings` window's **Skills**
+    and **Review skills** pages copy the folder with every import check,
+    then replace the skill in one `skill_replaced` journal record. It keeps
+    its place, its purpose, and its application and workspace settings, and
+    the previous stored copy is deleted. The folder's name must be the
+    skill's (`skill_name_mismatch`). Removing and importing again had lost
+    every setting.
+  - **Consent.** In the window, Rust opens a native folder dialog, and when
+    any scope enables the skill, a native confirmation names the skill, the
+    folder, and where it is enabled, and says it stays enabled.
+  - **Withdrawal.** The skill gets a new identifier, so a turn that loaded
+    the previous text ends with `skill_withdrawn`, and a review session
+    bound to it can no longer run a turn.
+  - **Size.** A `SKILL.md` may be 128 KiB, body included; it was 64 KiB with
+    a 32 KiB body. The separate body bound and its `body_too_large` code are
+    gone. One request carries at most 256 KiB of skill bodies, up from
+    64 KiB.
+  - An earlier version refuses a control journal that records an update or
+    a `SKILL.md` larger than 64 KiB.
+  - Core, CLI, and desktop service tests cover the update, its refusals,
+    replay, withdrawal, and the new bounds. The `omgcode-desktop` crate and
+    the frontend checks were not run locally, which lacks the WebKitGTK
+    development packages and Node; CI runs them. No update was made from the
+    running desktop.
+
 ### Fixed
 
 - Version 0.105.2: a Claude Code turn no longer fails with

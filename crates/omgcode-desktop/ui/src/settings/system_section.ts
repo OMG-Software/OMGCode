@@ -18,7 +18,7 @@ export const GRANTS_PAGE_HELP =
 /** The button that asks Rust to open its system folder dialog for a skill (ADR-0082). */
 export const IMPORT_SKILL_LABEL = "Import skill…";
 export const SKILLS_HELP =
-  "A skill is a folder with a SKILL.md file. Importing copies it, disabled. Enabling a skill lets you select it for a chat turn, which sends its text to the model as an untrusted message; it grants no permission and runs nothing. A system dialog asks before a skill is enabled or removed. Review skills have their own page under Reviews.";
+  "A skill is a folder with a SKILL.md file. Importing copies it, disabled. Enabling a skill lets you select it for a chat turn, which sends its text to the model as an untrusted message; it grants no permission and runs nothing. Update copies a newer version of the same folder over it and keeps its settings. A system dialog asks before a skill is enabled or removed, and before an enabled skill is updated. Review skills have their own page under Reviews.";
 
 /** A skill's application setting: there is no inherit, since nothing is above it. */
 export const APPLICATION_OPTIONS: ReadonlyArray<[SkillState, string]> = [
@@ -97,12 +97,15 @@ function skillRow(skill: SkillSettingView, ctx: SectionContext): HTMLElement {
       ),
     );
   }
+  // Rust picks the folder and, for an enabled skill, names it in a system Yes/No first.
+  const update = button("Update…", () => submit(actions.updateSkill(skill.name)));
+  update.setAttribute("aria-label", neutralise(`Update ${skill.name}`));
   // Rust names the skill and says its stored copy is deleted in a system Yes/No first.
   const remove = button("Remove", () => submit(actions.removeSkill(skill.name)));
   remove.setAttribute("aria-label", neutralise(`Remove ${skill.name}`));
   const item = row(skill.name, settings);
   item.prepend(tile("skills"));
-  item.append(remove);
+  item.append(update, remove);
   return item;
 }
 

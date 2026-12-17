@@ -219,7 +219,8 @@ Not implemented:
 - Git actions (the Git tab reads the status and compares one file with
   `HEAD`: no staging, commit, or branch change), MCP, and memory interfaces. The `main` window
   can only select an already enabled skill for one turn; the `settings`
-  window manages skills (ADR-0082). Skill updates, Git sources, and the
+  window manages skills (ADR-0082) and updates one from a new copy of its
+  folder (ADR-0167). Keeping an old skill version, Git sources, and the
   per-skill description and body view are not implemented.
 - A recovery interface for damaged journals or an incomplete tail.
 - A provider API other than OpenAI-compatible Chat Completions and the
@@ -361,7 +362,7 @@ there is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 116 commands (52 in `main`, 3 in `approvals`, and 61 in `settings`). No other command exists.
+The shell has three webview windows and 117 commands (52 in `main`, 3 in `approvals`, and 62 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -470,6 +471,7 @@ their registered identifier, and approvals by identifier.
 | `settings_github_sign_in_code` | settings | Return the running GitHub sign-in's user code and `https://github.com/login/device`, or `null`s before GitHub issued the code or when none runs; the device code and tokens stay in Rust (ADR-0148) |
 | `settings_set_skill_state` | settings | Set a skill's application setting or one workspace's override (`enabled`, `disabled`, `inherit`); a change that leaves it enabled needs a native confirmation that names it (ADR-0082); a review skill takes only the application setting (`review_skill_application_only`, ADR-0142) |
 | `settings_remove_skill` | settings | Remove a skill and delete its stored copy after a native confirmation that names it; the source folder is kept (ADR-0082) |
+| `settings_update_skill` | settings | Replace a skill with a new copy of its folder, chosen in a native dialog, as `omgcode skills update` does; it keeps its purpose and settings, and an enabled skill first needs a native confirmation that names it and the folder (ADR-0167) |
 | `settings_add_toolchain_profile` | settings | Open a native folder dialog for each read-only root and `PATH` entry, then, after a native confirmation that lists them and the variable names, record a toolchain profile as `workspace profile-add` does (ADR-0088) |
 | `settings_remove_toolchain_profile` | settings | Remove a toolchain profile after a native confirmation that names each workspace it is assigned to and the grants revoked there; the runs the settings then withdraw are stopped (ADR-0088, ADR-0107) |
 | `settings_assign_toolchain_profile` | settings | Assign a toolchain profile to one workspace after a native confirmation that names the workspace, the profile, each folder the workspace's container is granted read and execute, and the folders it cannot grant (ADR-0107) |
@@ -2127,7 +2129,8 @@ waits. The window shows:
   with **Inherit the application setting**, **Enabled**, and **Disabled**,
   which call `settings_set_skill_state` (a `null` workspace is the
   application scope; `skill_state` is `enabled`, `disabled`, or `inherit`),
-  and a **Remove** button, which calls `settings_remove_skill`. Enabling lets
+  an **Update…** button, which calls `settings_update_skill`, and a **Remove**
+  button, which calls `settings_remove_skill`. Enabling lets
   the `main` window select the skill for a turn, which sends its text to the
   model as a labelled untrusted message, so Rust shows a native confirmation
   that names the skill, its scope, and a bounded display-safe description
@@ -2139,20 +2142,32 @@ waits. The window shows:
   again, disabled, to return. When the registration is removed but the stored
   copy cannot be fully deleted, the command fails with `package_orphaned`;
   the copy is inert, and the window reads the settings again and shows the
-  skill gone. Each select shows the recorded state again after a declined
-  dialog or a refusal. The window shows a skill's name only; its description
-  and body stay unrendered. The group lists only general skills.
+  skill gone. **Update…** (ADR-0167) sends the name and the revision; Rust
+  opens a native folder dialog titled "Choose the skill's updated folder",
+  refuses a folder of another name with `skill_name_mismatch` before any
+  confirmation, and replaces the skill through the call `omgcode skills
+  update` uses. The skill keeps its settings, so when the application
+  setting or any workspace override enables it, Rust first shows a native
+  confirmation that names the skill, the folder, and where it is enabled,
+  and says it stays enabled; a skill that no scope enables is updated
+  without one. The previous stored copy is deleted; when that fails, the
+  command fails with `package_orphaned` and the update stands. Each select
+  shows the recorded state again after a declined dialog or a refusal. The
+  window shows a skill's name only; its description and body stay
+  unrendered. The group lists only general skills.
 
   The **Review skills** page (ADR-0142), under **Reviews**, works the same way
   for review skills. **Import review skill…** calls
   `settings_import_review_skill` with only the revision; Rust opens the
   native folder dialog and imports with purpose `review`, disabled. The
   window never sends a purpose. Each review skill has only the **Application**
-  select and **Remove**, and no workspace is listed, because a review skill
+  select, **Update…**, and **Remove**, and no workspace is listed, because a review skill
   has no workspace override: Rust refuses one with
   `review_skill_application_only` before any dialog. The enable confirmation
   says the skill can be chosen when a review is created and that its text is
-  then sent in every turn of that review as an untrusted message. The remove
+  then sent in every turn of that review as an untrusted message, and the
+  update confirmation for an enabled review skill says the same of its new
+  text; an update keeps the `review` purpose. The remove
   confirmation says a review that bound it can no longer run a turn. The page
   help says a review is started from **New Review** in the main window.
 

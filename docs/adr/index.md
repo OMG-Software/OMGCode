@@ -181,3 +181,4 @@ meaningful alternative does not need an ADR.
 | [0164: Create a Git worktree for each session under a worktree root](0164-create-a-git-worktree-for-each-session-under-a-worktree-root.md) | Accepted; amends ADR-0149 | 2026-12-15 |
 | [0165: Accept an empty alternates file](0165-accept-an-empty-alternates-file.md) | Accepted; amends ADR-0133, ADR-0160 | 2026-12-16 |
 | [0166: Name the failed lockdown check](0166-name-the-failed-lockdown-check.md) | Accepted; amends ADR-0109 | 2026-12-17 |
+| [0167: Update a skill in place and allow a 128 KiB SKILL.md](0167-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md) | Accepted; amends ADR-0057, ADR-0082, ADR-0142 | 2026-12-17 |

@@ -63,6 +63,7 @@ pub const COMMAND_NAMES: &[&str] = &[
     "settings_import_review_skill",
     "settings_set_skill_state",
     "settings_remove_skill",
+    "settings_update_skill",
     "settings_unregister_workspace",
     "session_processes",
     "settings_add_toolchain_profile",

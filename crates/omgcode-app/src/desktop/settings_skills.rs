@@ -16,6 +16,11 @@
 //!   Disabling needs none.
 //! - **Removing** a skill is confirmed natively and says what happens to the
 //!   stored copy.
+//! - **Updating** a skill (ADR-0167) takes a new copy of its folder only from
+//!   [`SettingsPrompt::pick_folder`] and calls `update_skill`, as
+//!   `skills update` does. The skill keeps its settings, so when any scope
+//!   enables it, a native confirmation that names the skill and the folder
+//!   comes first: the new text becomes loadable wherever the old was.
 //!
 //! As for every settings change, the store is released before a dialog and the
 //! change is applied with the revision the operator confirmed, so a change made
@@ -85,7 +90,7 @@ pub struct SkillStateRequest {
     pub state: SkillChoice,
 }
 
-/// Arguments of `settings_remove_skill`.
+/// Arguments of `settings_remove_skill` and `settings_update_skill`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SkillRemoveRequest {
@@ -137,6 +142,15 @@ impl DesktopError {
         Self::skill(
             "package_orphaned",
             "The skill was removed, but its stored copy was not fully deleted. The copy is inert, and nothing can load it.",
+        )
+    }
+
+    /// The skill was updated, but its previous stored copy was not fully
+    /// deleted.
+    fn skill_previous_package_orphaned() -> Self {
+        Self::skill(
+            "package_orphaned",
+            "The skill was updated, but its previous stored copy was not fully deleted. That copy is inert, and nothing can load it.",
         )
     }
 }
@@ -226,6 +240,52 @@ fn enable_confirmation(record: &SkillRecord, where_text: &str) -> Confirmation {
     }
 }
 
+/// Where a skill is enabled, as confirmation text, or `None` when no scope
+/// enables it. Workspace overrides are counted, not named, to bound the text.
+fn enabled_scopes_text(store: &ControlStore, name: &SkillName) -> Option<String> {
+    let status = store
+        .skill_statuses(None)
+        .into_iter()
+        .find(|status| status.skill.name() == name)?;
+    let application = status.application.unwrap_or(false);
+    let workspaces = status
+        .workspace_overrides
+        .iter()
+        .filter(|item| item.enabled)
+        .count();
+    match (application, workspaces) {
+        (false, 0) => None,
+        (true, 0) => Some("for every workspace without its own setting".to_owned()),
+        (false, 1) => Some("for one workspace".to_owned()),
+        (false, count) => Some(format!("for {count} workspaces")),
+        (true, count) => Some(format!(
+            "for every workspace without its own setting and by {count} workspace setting{}",
+            if count == 1 { "" } else { "s" }
+        )),
+    }
+}
+
+/// The native confirmation for updating a skill that some scope enables.
+fn update_confirmation(record: &SkillRecord, folder: &str, where_text: &str) -> Confirmation {
+    let name = display_safe_line(record.name().as_str());
+    let (title, offered) = match record.purpose() {
+        SkillPurpose::General => (
+            "Update an enabled skill",
+            "you can select it for a chat turn, and its new text is then sent to the model as an untrusted message",
+        ),
+        SkillPurpose::Review => (
+            "Update an enabled review skill",
+            "it can be chosen when a review is created, and its new text is then sent to the model in every turn of that review as an untrusted message",
+        ),
+    };
+    Confirmation {
+        title,
+        message: format!(
+            "Update the skill {name} from the folder {folder}?\n\nIt is enabled {where_text}, and it stays enabled: {offered}. Its previous stored copy is deleted. The folder is copied, not changed, and nothing in it runs. Updating grants no permission.\n\nA chat turn or review that already loaded the previous text ends when it next checks the skill.",
+        ),
+    }
+}
+
 /// The native confirmation for removing a skill.
 fn remove_confirmation(record: &SkillRecord) -> Confirmation {
     let name = display_safe_line(record.name().as_str());
@@ -312,6 +372,64 @@ impl DesktopService {
         store
             .import_skill(&source, purpose, request.revision)
             .map_err(|error| DesktopError::from_skill_operation(&error))?;
+        Ok(overview_of(&self.inner, store))
+    }
+
+    /// `settings` only. Ask the operator for a new copy of a registered
+    /// skill's folder and replace the skill with it through core, as
+    /// `omgcode skills update` does (ADR-0167). The skill keeps its purpose
+    /// and settings; when any scope enables it, a native confirmation that
+    /// names the skill and the folder comes first.
+    ///
+    /// # Errors
+    ///
+    /// `invalid_request` for a malformed name; `skill_not_found`;
+    /// `skill_name_mismatch` for a folder of another name; `cancelled`;
+    /// `stale_revision`; `settings_change_running`; `busy`; the package codes
+    /// of a refused copy; `registration_uncertain`; `package_orphaned` when
+    /// the new copy could not be removed after a refusal, or the previous
+    /// copy could not be deleted after the update.
+    pub fn settings_update_skill(
+        &self,
+        request: SkillRemoveRequest,
+        prompt: &dyn SettingsPrompt,
+    ) -> Result<SettingsOverview, DesktopError> {
+        let _guard = ChangeGuard::take(&self.inner.settings_change)?;
+        let name = skill_name(&request.name)?;
+        let (record, where_text) = {
+            let store = self.inner.open_or_create_control()?;
+            check_revision(&store, request.revision)?;
+            let record = store
+                .skill(&name)
+                .ok_or_else(|| DesktopError::from_skill_refusal(SkillRefusal::NotFound))?
+                .clone();
+            let where_text = enabled_scopes_text(&store, &name);
+            (record, where_text)
+        };
+        let folder = prompt
+            .pick_folder(FolderPurpose::SkillUpdate, None)
+            .ok_or_else(DesktopError::cancelled)?;
+        let source = std::path::absolute(&folder)
+            .map_err(|_| DesktopError::invalid_request("The skill folder is not usable."))?;
+        // Refuse another skill's folder before asking anything; core checks
+        // it again before copying.
+        if source.file_name().and_then(|folder| folder.to_str()) != Some(name.as_str()) {
+            return Err(DesktopError::from_skill_refusal(SkillRefusal::NameMismatch));
+        }
+        if let Some(where_text) = where_text {
+            let folder_text = folder_of_directory(Some(source.clone()));
+            confirm(
+                prompt,
+                &update_confirmation(&record, &folder_text, &where_text),
+            )?;
+        }
+        let mut store = self.inner.open_or_create_control()?;
+        let updated = store
+            .update_skill(&name, &source, request.revision)
+            .map_err(|error| DesktopError::from_skill_operation(&error))?;
+        if updated.previous_package_error.is_some() {
+            return Err(DesktopError::skill_previous_package_orphaned());
+        }
         Ok(overview_of(&self.inner, store))
     }
 

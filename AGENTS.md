@@ -299,7 +299,8 @@ edit tool call in progress is not interruptible
 On the CLI, Ctrl-C during `chat` or `session compact` cancels instead of ending
 the process.
 Trusted CLI `skills` commands import a skill folder into private storage,
-disabled, and enable it per application or workspace; `chat --skill` loads an
+disabled, update it in place from a new copy of its folder, keeping its
+settings, and enable it per application or workspace (ADR-0167); `chat --skill` loads an
 enabled skill's verified body into one turn as a labelled untrusted message
 that is never journaled, replayed, or summarized
 ([ADR-0057](docs/adr/0057-import-skills-into-a-private-registry-and-load-them-on-explicit-selection.md)).
@@ -375,7 +376,7 @@ The model box chooses the model from the list that connection's server reports
 through `GET /v1/models`, and `omgcode models` prints that list; the list
 grants nothing, and an Ollama cloud tag is labelled by name only
 ([ADR-0066](docs/adr/0066-choose-the-chat-model-from-the-local-servers-model-list.md)).
-The `settings` window imports, enables, and removes skills
+The `settings` window imports, updates, enables, and removes skills
 ([ADR-0082](docs/adr/0082-manage-skills-in-the-settings-window.md)) and adds
 and removes toolchain profiles, package-network profiles, and, on Windows,
 container grants, after native confirmations; none can be edited
