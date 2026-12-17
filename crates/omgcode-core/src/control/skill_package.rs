@@ -484,6 +484,8 @@ fn source_display(source: &Path) -> Result<String, SkillImportError> {
 #[cfg(test)]
 mod review_binding_tests;
 #[cfg(test)]
+mod test_fixture;
+#[cfg(test)]
 mod update_tests;
 
 #[cfg(test)]

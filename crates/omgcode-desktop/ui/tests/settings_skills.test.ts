@@ -468,6 +468,20 @@ describe("mock skill commands", () => {
       invoke("settings_remove_skill", { revision: removed.revision, name: "review-checklist" }),
     ).rejects.toMatchObject({ code: "skill_not_found" });
   });
+
+  it("updates a skill in place and refuses an unknown one", async () => {
+    const { invoke } = createMockBackend();
+    const before = (await invoke("settings_overview", {})) as SettingsOverview;
+    const updated = (await invoke("settings_update_skill", {
+      revision: before.revision,
+      name: "review-checklist",
+    })) as SettingsOverview;
+    expect(updated.skills).toEqual(before.skills);
+    expect(updated.revision).toBeGreaterThan(before.revision);
+    await expect(
+      invoke("settings_update_skill", { revision: updated.revision, name: "missing" }),
+    ).rejects.toMatchObject({ code: "skill_not_found" });
+  });
 });
 
 const PR_REVIEW: SkillSettingView = {

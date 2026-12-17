@@ -3,73 +3,13 @@
 //! previous stored copy is deleted.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use super::test_fixture::{Fixture, fixture, name};
 use super::*;
 use crate::control::{SkillScope, SkillSetting};
-use crate::test_support::private_data_root;
-
-/// Fields drop in declaration order: the store holds the journal open, so it
-/// must drop before the directory that contains the journal.
-struct Fixture {
-    store: ControlStore,
-    data: PathBuf,
-    sources: PathBuf,
-    workspace: WorkspaceId,
-    _directory: tempfile::TempDir,
-}
-
-fn fixture() -> Fixture {
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let data = directory.path().join("data");
-    private_data_root(&data);
-    let root = directory.path().join("projects");
-    let work = root.join("work");
-    fs::create_dir_all(&work).expect("workspace");
-    let sources = directory.path().join("sources");
-    let mut store = ControlStore::open(&data).expect("store");
-    store.set_development_root(&root, 0).expect("root");
-    let revision = store.revision();
-    let workspace = store
-        .register_workspace(&work, revision)
-        .expect("workspace")
-        .id();
-    Fixture {
-        store,
-        data,
-        sources,
-        workspace,
-        _directory: directory,
-    }
-}
-
-fn name(text: &str) -> SkillName {
-    SkillName::new(text).expect("name")
-}
 
 impl Fixture {
-    /// Write `SKILL.md` for a folder named `folder` whose manifest names
-    /// `manifest_name`, and return the folder.
-    fn write_source(&self, folder: &str, manifest_name: &str, body: &str) -> PathBuf {
-        let source = self.sources.join(folder);
-        fs::create_dir_all(&source).expect("source");
-        fs::write(
-            source.join("SKILL.md"),
-            format!("---\nname: {manifest_name}\ndescription: Demonstrates a skill.\n---\n{body}"),
-        )
-        .expect("SKILL.md");
-        source
-    }
-
-    fn import(&mut self, text: &str, purpose: SkillPurpose, body: &str) -> SkillRecord {
-        let source = self.write_source(text, text, body);
-        let revision = self.store.revision();
-        self.store
-            .import_skill(&source, purpose, revision)
-            .expect("import")
-            .record
-    }
-
     fn update(&mut self, text: &str, source: &Path) -> Result<UpdatedSkill, SkillOperationError> {
         let revision = self.store.revision();
         self.store.update_skill(&name(text), source, revision)
