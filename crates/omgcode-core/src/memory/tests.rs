@@ -439,13 +439,20 @@ fn a_workspace_memory_is_withdrawn_without_its_registered_workspace() {
 /// rename: the synced stage holding the committed store, the marker, and an
 /// empty store file.
 fn unfinished_first_write(root: &Root) -> std::path::PathBuf {
-    // A finished write makes the private directory and a private store file,
-    // whose contents and mode the stage then takes.
+    // A finished write makes the private directory, a private store file,
+    // and an empty private lock file. Renames keep each file's private owner
+    // and DACL, which a copy does not on Windows: the store becomes the
+    // stage, and the empty lock file the empty store (the next lock makes a
+    // new one).
     add(&root.path, new(MemoryScope::Global, "Committed first.")).expect("add");
     let directory = root.path.join("memories-v1");
-    std::fs::copy(directory.join("memories.json"), directory.join("stage")).expect("stage");
+    std::fs::rename(directory.join("memories.json"), directory.join("stage")).expect("stage");
+    std::fs::rename(directory.join("lock"), directory.join("memories.json")).expect("empty");
+    assert_eq!(
+        std::fs::read(directory.join("memories.json")).expect("empty"),
+        b""
+    );
     std::fs::write(directory.join("first-write"), b"").expect("marker");
-    std::fs::write(directory.join("memories.json"), b"").expect("empty");
     directory
 }
 
