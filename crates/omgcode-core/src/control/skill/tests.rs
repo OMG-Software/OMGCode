@@ -774,7 +774,7 @@ fn given_a_snapshot_when_the_skill_is_disabled_later_then_the_copy_is_unchanged(
 
 /// A replacement keeps the name, purpose, place, and settings, and refuses
 /// an unknown name, another name, a changed purpose, or a reused identifier
-/// without changing the revision (ADR-0167).
+/// without changing the revision (ADR-0168).
 #[test]
 fn given_a_replacement_when_recorded_then_only_a_same_skill_fresh_record_is_accepted() {
     let (mut fixture, ids) = Fixture::with_workspaces(1);

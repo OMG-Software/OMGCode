@@ -82,7 +82,7 @@ pub enum SkillRefusal {
     ReviewSkillNotSelectable,
     /// A general skill was named where a review skill is required.
     NotReviewSkill,
-    /// An update's folder or package names a different skill (ADR-0167).
+    /// An update's folder or package names a different skill (ADR-0168).
     NameMismatch,
 }
 
@@ -515,7 +515,7 @@ impl ControlStore {
     /// Replace the registered skill `name` with `registration`, a new import
     /// of the same name. The record takes the old one's place in the listing,
     /// keeps its purpose, and inherits its enablement settings, so the new
-    /// text is loadable wherever the old text was (ADR-0167). The identifier
+    /// text is loadable wherever the old text was (ADR-0168). The identifier
     /// changes, so a turn or review session that loaded the old record is
     /// withdrawn. This advances the settings revision and grants nothing.
     /// The caller then deletes the previous package directory.

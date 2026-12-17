@@ -1,4 +1,4 @@
-# 0167: Update a skill in place and allow a 128 KiB SKILL.md
+# 0168: Update a skill in place and allow a 128 KiB SKILL.md
 
 - Status: Accepted
 - Date: 2026-12-17

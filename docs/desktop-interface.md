@@ -220,7 +220,7 @@ Not implemented:
   `HEAD`: no staging, commit, or branch change), MCP, and memory interfaces. The `main` window
   can only select an already enabled skill for one turn; the `settings`
   window manages skills (ADR-0082) and updates one from a new copy of its
-  folder (ADR-0167). Keeping an old skill version, Git sources, and the
+  folder (ADR-0168). Keeping an old skill version, Git sources, and the
   per-skill description and body view are not implemented.
 - A recovery interface for damaged journals or an incomplete tail.
 - A provider API other than OpenAI-compatible Chat Completions and the
@@ -471,7 +471,7 @@ their registered identifier, and approvals by identifier.
 | `settings_github_sign_in_code` | settings | Return the running GitHub sign-in's user code and `https://github.com/login/device`, or `null`s before GitHub issued the code or when none runs; the device code and tokens stay in Rust (ADR-0148) |
 | `settings_set_skill_state` | settings | Set a skill's application setting or one workspace's override (`enabled`, `disabled`, `inherit`); a change that leaves it enabled needs a native confirmation that names it (ADR-0082); a review skill takes only the application setting (`review_skill_application_only`, ADR-0142) |
 | `settings_remove_skill` | settings | Remove a skill and delete its stored copy after a native confirmation that names it; the source folder is kept (ADR-0082) |
-| `settings_update_skill` | settings | Replace a skill with a new copy of its folder, chosen in a native dialog, as `omgcode skills update` does; it keeps its purpose and settings, and an enabled skill first needs a native confirmation that names it and the folder (ADR-0167) |
+| `settings_update_skill` | settings | Replace a skill with a new copy of its folder, chosen in a native dialog, as `omgcode skills update` does; it keeps its purpose and settings, and an enabled skill first needs a native confirmation that names it and the folder (ADR-0168) |
 | `settings_add_toolchain_profile` | settings | Open a native folder dialog for each read-only root and `PATH` entry, then, after a native confirmation that lists them and the variable names, record a toolchain profile as `workspace profile-add` does (ADR-0088) |
 | `settings_remove_toolchain_profile` | settings | Remove a toolchain profile after a native confirmation that names each workspace it is assigned to and the grants revoked there; the runs the settings then withdraw are stopped (ADR-0088, ADR-0107) |
 | `settings_assign_toolchain_profile` | settings | Assign a toolchain profile to one workspace after a native confirmation that names the workspace, the profile, each folder the workspace's container is granted read and execute, and the folders it cannot grant (ADR-0107) |
@@ -2142,7 +2142,7 @@ waits. The window shows:
   again, disabled, to return. When the registration is removed but the stored
   copy cannot be fully deleted, the command fails with `package_orphaned`;
   the copy is inert, and the window reads the settings again and shows the
-  skill gone. **Update…** (ADR-0167) sends the name and the revision; Rust
+  skill gone. **Update…** (ADR-0168) sends the name and the revision; Rust
   opens a native folder dialog titled "Choose the skill's updated folder",
   refuses a folder of another name with `skill_name_mismatch` before any
   confirmation, and replaces the skill through the call `omgcode skills
@@ -2767,8 +2767,10 @@ The flow:
    (see [section dividers](#section-dividers)). The queue has two tabs:
    **Pending (n)**, the pending records soonest-expiring first as selectable
    rows with a countdown, and **History (n)**, the 50 most recent decided
-   records as rows with a state chip and no control. Decided records
-   therefore never push the review or its buttons down. Since ADR-0137 the
+   records, newest first. Decided records therefore never push the review
+   or its buttons down. Until ADR-0167 a History row had no control; it is
+   now a selectable row with a state chip where a pending row shows its
+   countdown (see [decided records](#decided-records)). Since ADR-0137 the
    queue is drawn like the `settings` navigation: rounded rows on a panel,
    each led by a decorative tile with its operation's icon (a terminal for a
    command, an eye for a read, a pencil for a file change, a branch for a Git
@@ -2782,8 +2784,10 @@ The flow:
    opens, and the next one whenever the selected record stops being pending
    (decided, expired, or gone). A poll that only adds a record keeps the
    selection. The operator can select another row by clicking it or with the
-   up and down arrow keys in the pending list; Escape in the review returns
-   focus to the selected row. Each selection calls `approval_detail`, and
+   up and down arrow keys in the pending list, or a decided record the same
+   way in the History list, which keeps it selected until the operator
+   chooses the **Pending** tab or another row; Escape in the review returns
+   focus to the selected row on whichever tab lists it. Each selection calls `approval_detail`, and
    only the answer to the newest request is shown, because a newer request
    replaces the review token. Core
    looks for the recorded tool request that the approval is bound to by
@@ -2946,6 +2950,36 @@ escaped too. The character list is `is_hidden_format` in
 `crates/omgcode-core/src/turn.rs`. It does not cover look-alike letters
 (homoglyphs), mixed scripts, or ordinary spaces. An operator can still be
 misled by a request that uses such text.
+
+### Decided records
+
+Since ADR-0167 `approval_detail` describes a decided record from the records
+instead of the live workspace. Core's `review_recorded_approval` reads the
+model action journal for the calls that asked for, were denied, outlived, or
+consumed the approval, keeps those of the approval's own session and
+workspace (and its digest, when the record holds one), and parses the session
+journal's tool requests with those call identifiers with the dispatcher's
+parser. The bindings are:
+
+- `recorded`: one distinct request. The detail carries its tool and the
+  fields of the pending review, less every value that review read live: an
+  edit's or delete's size and digests, a rename's source size and digest, the
+  host allowlist, a command's network and source control accounts, and a Git
+  write's parent, target, and per-path changes. A create keeps the size and
+  SHA-256 of its own content.
+- `ambiguous`: the records tie the approval to requests that differ, for
+  example a call identifier a model reused in another turn. Nothing is shown.
+- `not_found`: no retained record, a turn that was cancelled while it waited
+  (its refusal names no approval), a session the index no longer knows, or a
+  Git push.
+
+None carries a token, `waiting` is false, and nothing in the workspace is
+read. The review shows a **History** eyebrow, the record's state as its chip,
+a line that says the request is shown from the session's records and what is
+not repeated, the **Request** card and change views, and no decision bar.
+`approval_decide` still refuses a decided record with `not_pending`. The
+action journal keeps four archives besides its active file, so an old
+record's request can be `not_found`.
 
 ## Git status tab
 

@@ -528,7 +528,7 @@ fn the_bundled_pull_request_review_package_imports_as_a_disabled_review_skill() 
 
 #[test]
 fn skills_update_replaces_the_text_and_keeps_the_settings_and_purpose() {
-    // Given an enabled skill (ADR-0167).
+    // Given an enabled skill (ADR-0168).
     let mut scene = scene();
     let folder = write_skill(&scene.sources, "demo-skill", SKILL_MD);
     let added = scene.add(&folder);

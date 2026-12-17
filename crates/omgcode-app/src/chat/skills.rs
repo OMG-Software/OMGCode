@@ -145,7 +145,7 @@ fn load_bound(
         return Err(bound_withdrawn(binding));
     }
     // A bound body is at most the 128 KiB `SKILL.md` bound, within the
-    // 256 KiB that all of a turn's skill messages may hold (ADR-0167).
+    // 256 KiB that all of a turn's skill messages may hold (ADR-0168).
     let enabled = control
         .load_bound_skill(binding)
         .map_err(|error| operation_error(&error))?;

@@ -112,7 +112,7 @@ pub struct RemovedSkill {
 
 /// A replaced registration: the previous record, the new one, what was
 /// stored, and, when the previous copy could not be deleted, why. A remaining
-/// previous copy is inert because no record names it (ADR-0167).
+/// previous copy is inert because no record names it (ADR-0168).
 #[derive(Debug)]
 pub struct UpdatedSkill {
     pub previous: SkillRecord,
@@ -170,7 +170,7 @@ impl ControlStore {
 
     /// Replace the registered skill `name` with a new copy of the
     /// operator-selected folder `source`, whose name must be `name`, then
-    /// delete the previous stored copy (ADR-0167).
+    /// delete the previous stored copy (ADR-0168).
     ///
     /// The new copy is validated exactly as an import is, and the replacement
     /// is one journal event: the skill keeps its place, its purpose, and its

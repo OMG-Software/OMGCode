@@ -743,7 +743,7 @@ pub async fn settings_remove_skill(
 
 /// `settings` only. Replaces a registered skill with a new copy of its folder,
 /// which the operator picks in Rust's native folder dialog, as
-/// `omgcode skills update` does (ADR-0167). The skill keeps its purpose and
+/// `omgcode skills update` does (ADR-0168). The skill keeps its purpose and
 /// settings; when any scope enables it, a native confirmation that names the
 /// skill and the folder comes first. No path comes from the webview.
 ///

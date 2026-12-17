@@ -89,7 +89,7 @@ export interface Actions {
   removeSkill(name: string): Change;
   /**
    * Opens Rust's system folder dialog and replaces the skill with a new copy of its folder, keeping
-   * its purpose and settings (ADR-0167). Rust confirms first when the skill is enabled anywhere.
+   * its purpose and settings (ADR-0168). Rust confirms first when the skill is enabled anywhere.
    */
   updateSkill(name: string): Change;
   /**

@@ -88,7 +88,7 @@ pub enum FolderPurpose {
     Skill,
     /// A review skill folder to import with the `review` purpose (ADR-0142).
     ReviewSkill,
-    /// A new copy of a registered skill's folder (ADR-0167).
+    /// A new copy of a registered skill's folder (ADR-0168).
     SkillUpdate,
     /// A read-only root of a toolchain profile.
     ToolchainRoot,

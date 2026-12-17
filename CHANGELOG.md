@@ -6,10 +6,10 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
-- Version 0.106.0: a registered skill can be updated or reinstalled from a
+- Version 0.107.0: a registered skill can be updated or reinstalled from a
   new copy of its folder, keeping its settings, and a `SKILL.md` may be up
   to 128 KiB
-  ([ADR-0167](docs/adr/0167-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md)).
+  ([ADR-0168](docs/adr/0168-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md)).
   - **Update.** `omgcode skills update <name> <folder> --revision N` and an
     **Update…** button on each skill of the `settings` window's **Skills**
     and **Review skills** pages copy the folder with every import check,
@@ -458,6 +458,34 @@ Changes are recorded here before a release version is assigned.
   one none of 3,000; no run is retried.
 
 ### Added
+
+- Version 0.106.0: a decided approval in the `approvals` window's
+  **History** tab can be selected to show what it asked for
+  ([ADR-0167](docs/adr/0167-show-a-decided-approvals-recorded-request-in-history.md)).
+  - A History row is now a button like a pending row, with its state where
+    a pending row shows its countdown. Click it, or use the up and down
+    arrow keys in the History list. It stays selected across polls and when
+    a new request arrives; choosing **Pending** returns to the
+    soonest-expiring request. Escape returns to the selected row.
+  - The review shows a **History** eyebrow, the state (such as
+    **Approved** or **Denied**), the **Request** card, and an edit's line
+    differences, with no decision bar. `approval_detail` had answered every
+    decided record with `stale` and no fields.
+  - Core finds the request through records it already writes: the model
+    action journal names the approval, session, and call of every call that
+    asked for, was denied, outlived, or consumed it, and the session journal
+    holds that call's arguments. The new `recorded` binding carries the
+    pending review's fields less the values that review read live, such as
+    a file's size and digests. Calls whose requests differ are `ambiguous`
+    and show nothing. Nothing in the workspace is read and no token is
+    issued.
+  - Limits: a record whose turn was cancelled while it waited, or whose
+    action records were rotated out, shows that its request is not in the
+    records.
+  - Rust tests cover the journal lookup, the linking rules, and consumed
+    and denied records in the desktop service. The frontend tests were
+    updated and added but not run locally (no Node.js on the development
+    machine). Not observed in the running desktop application.
 
 - Version 0.105.0: a desktop session can run in its own Git worktree
   ([ADR-0164](docs/adr/0164-create-a-git-worktree-for-each-session-under-a-worktree-root.md)).

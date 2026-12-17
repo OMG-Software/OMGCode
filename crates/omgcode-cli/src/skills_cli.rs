@@ -257,7 +257,7 @@ fn add(
     }))
 }
 
-/// Replace a skill with a new copy of its folder (ADR-0167). The output names
+/// Replace a skill with a new copy of its folder (ADR-0168). The output names
 /// the previous record and the new one, so the operator can compare digests.
 fn update(name: &str, folder: &Path, revision: u64, data_root: &Path) -> Result<(), CliError> {
     let name = skill_name(name)?;

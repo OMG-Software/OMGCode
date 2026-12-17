@@ -27,7 +27,7 @@ const MAX_ASSEMBLED_BYTES: usize = 4 * 1024 * 1024;
 const CUSTOM_INSTRUCTIONS_LABEL: &str = "Saved user preferences:\n";
 
 /// Most skill body bytes one request carries across all selected skills: two
-/// skills of the largest size (ADR-0167).
+/// skills of the largest size (ADR-0168).
 pub const MAX_SKILL_BODIES_BYTES: usize = 2 * MAX_BODY_BYTES;
 
 /// The file a workspace's project instructions come from: `AGENTS.md` in the

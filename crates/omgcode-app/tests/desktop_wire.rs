@@ -1019,8 +1019,12 @@ fn closed_unions_serialize_to_the_values_types_ts_declares() {
         ts.contains("state: \"idle\" | \"running\" | \"cancelling\" | \"completed\" | \"failed\";")
     );
     assert_eq!(chat_states.len(), 5);
-    assert!(ts.contains("binding: \"exact\" | \"stale\" | \"not_found\";"));
+    assert!(ts.contains(
+        "binding: \"exact\" | \"stale\" | \"not_found\" | \"recorded\" | \"ambiguous\";"
+    ));
     assert_eq!(json_of(&Binding::NotFound), "not_found");
+    assert_eq!(json_of(&Binding::Recorded), "recorded");
+    assert_eq!(json_of(&Binding::Ambiguous), "ambiguous");
     assert!(ts.contains("role: \"user\" | \"assistant\" | \"tool\" | \"summary\" | \"title\";"));
     assert_eq!(json_of(&SearchRoleDto::Summary), "summary");
 }

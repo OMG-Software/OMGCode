@@ -16,7 +16,7 @@
 //!   Disabling needs none.
 //! - **Removing** a skill is confirmed natively and says what happens to the
 //!   stored copy.
-//! - **Updating** a skill (ADR-0167) takes a new copy of its folder only from
+//! - **Updating** a skill (ADR-0168) takes a new copy of its folder only from
 //!   [`SettingsPrompt::pick_folder`] and calls `update_skill`, as
 //!   `skills update` does. The skill keeps its settings, so when any scope
 //!   enables it, a native confirmation that names the skill and the folder
@@ -377,7 +377,7 @@ impl DesktopService {
 
     /// `settings` only. Ask the operator for a new copy of a registered
     /// skill's folder and replace the skill with it through core, as
-    /// `omgcode skills update` does (ADR-0167). The skill keeps its purpose
+    /// `omgcode skills update` does (ADR-0168). The skill keeps its purpose
     /// and settings; when any scope enables it, a native confirmation that
     /// names the skill and the folder comes first.
     ///

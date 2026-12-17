@@ -853,7 +853,7 @@ enum Action {
     },
     /// A registered skill's package was replaced by a new import under the
     /// same name and purpose. Its enablement settings move to the new
-    /// identifier (ADR-0167).
+    /// identifier (ADR-0168).
     SkillReplaced {
         previous_skill_id: Uuid,
         record: SkillRecord,

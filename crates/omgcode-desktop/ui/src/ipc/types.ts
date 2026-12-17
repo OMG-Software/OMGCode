@@ -350,7 +350,12 @@ export type AllowHostView =
 
 export interface ApprovalDetail {
   approval: ApprovalView;
-  binding: "exact" | "stale" | "not_found";
+  /**
+   * `exact`, `stale`, and `not_found` describe a pending record's live review. A decided record
+   * is `recorded` (its request from the session's records, read only), `ambiguous`, or
+   * `not_found` (ADR-0167).
+   */
+  binding: "exact" | "stale" | "not_found" | "recorded" | "ambiguous";
   tool: string | null;
   fields: ApprovalField[];
   review_token: string | null;

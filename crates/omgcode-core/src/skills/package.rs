@@ -19,7 +19,7 @@ pub const MAX_SKILL_MD_BYTES: usize = 128 * 1024;
 pub const MAX_FRONTMATTER_BYTES: usize = 8 * 1024;
 /// Maximum size of the Markdown body in bytes, and the bound a prompt applies
 /// to each loaded body. The body is part of `SKILL.md`, so the file bound
-/// enforces it and no separate body check exists (ADR-0167).
+/// enforces it and no separate body check exists (ADR-0168).
 pub const MAX_BODY_BYTES: usize = MAX_SKILL_MD_BYTES;
 /// Maximum `description` length in characters.
 ///
@@ -745,7 +745,7 @@ mod tests {
 
     #[test]
     fn given_a_skill_md_at_or_over_its_bound_when_parsed_then_only_the_larger_is_refused() {
-        // A file of exactly 128 KiB, most of it body, is accepted (ADR-0167).
+        // A file of exactly 128 KiB, most of it body, is accepted (ADR-0168).
         let overhead = skill(MINIMAL, "\n").len();
         let body = "b".repeat(MAX_SKILL_MD_BYTES - overhead);
         let exact = skill(MINIMAL, &format!("{body}\n"));

@@ -18,7 +18,7 @@ permission grants or trusted application extensions.
   names its `purpose`. `show` prints the manifest, digests, sizes, source,
   settings, and the `SKILL.md` body as a JSON string. The desktop `settings` window
   imports, updates, enables, disables, and removes skills through the same
-  core calls (ADR-0082, ADR-0167); it has no `show`, so it never displays a
+  core calls (ADR-0082, ADR-0168); it has no `show`, so it never displays a
   body.
 - **Import.** The folder is read through the native broker with a pinned
   directory identity. A link, junction, reparse point, special file, multi-link
@@ -27,7 +27,7 @@ permission grants or trusted application extensions.
   refuses the whole import. The folder's name must equal the skill `name`.
   Bounds: 128 files, 64 directories, depth 4, 128 entries per directory,
   1 MiB per file, 4 MiB in total, 128 KiB for `SKILL.md` including its body,
-  and 8 KiB of frontmatter (ADR-0167). Each file is read once; the same bytes are hashed and
+  and 8 KiB of frontmatter (ADR-0168). Each file is read once; the same bytes are hashed and
   copied create-only into `<data_root>/skills-v1/packages/<skill_id>/`, which
   needs the same private data root as checkpoint storage. Empty directories
   are not copied. Nothing is executed and the source folder is never changed.
@@ -56,7 +56,7 @@ permission grants or trusted application extensions.
   it was recorded. An import never deletes a package directory it did not
   create. `list` and `show` refuse an unregistered `--workspace`. Unregistering a workspace
   drops its overrides in the same event (ADR-0081).
-- **Update** ([ADR-0167](adr/0167-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md)).
+- **Update** ([ADR-0168](adr/0168-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md)).
   `skills update <name> <folder>` and the window's **Update…** copy a new
   version of a registered skill's folder, whose name must be the skill's
   (`skill_name_mismatch` before any copy; `skill_not_found` for an
@@ -74,9 +74,9 @@ permission grants or trusted application extensions.
   new skill with its settings, the previous record, and the new files. In
   the window an update of a skill that any scope enables first needs a
   native confirmation that names the skill and the folder. A version before
-  0.106.0 refuses a journal that records an update.
+  0.107.0 refuses a journal that records an update.
 - **Loading.** `omgcode chat --skill <name>` selects up to four skills for one
-  turn, with at most 256 KiB of skill body in all (ADR-0167). Each must be registered and effectively enabled for the session's
+  turn, with at most 256 KiB of skill body in all (ADR-0168). Each must be registered and effectively enabled for the session's
   workspace, and its stored `SKILL.md` must match the recorded size and
   digest. The body is sent as one labelled, untrusted user-level message after
   the base prompt and saved preferences and before the history; the request
@@ -194,7 +194,7 @@ previous managed copy once the replacement is recorded; no earlier version is
 kept for rollback. It keeps the skill's settings, so an update of an enabled
 skill needs the operator's consent to the new text: the window's native
 confirmation, or the trusted CLI command itself
-([ADR-0167](adr/0167-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md)).
+([ADR-0168](adr/0168-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md)).
 Reviewing source or content changes before an update, and keeping old pinned
 versions, are not implemented.
 

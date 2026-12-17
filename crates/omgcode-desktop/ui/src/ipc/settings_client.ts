@@ -188,7 +188,7 @@ export const settingsApi = {
     invokeCommand<SettingsOverview>("settings_remove_skill", { revision, name }),
   /**
    * Asks Rust to open its system folder dialog and replace the named skill with a new copy of the
-   * chosen folder, keeping its purpose and settings (ADR-0167). Rust confirms in a system dialog,
+   * chosen folder, keeping its purpose and settings (ADR-0168). Rust confirms in a system dialog,
    * naming the skill and the folder, when the skill is enabled anywhere. The window never names a
    * path.
    */

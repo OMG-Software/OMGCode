@@ -1,4 +1,4 @@
-//! Updating a registered skill from a new copy of its folder (ADR-0167): one
+//! Updating a registered skill from a new copy of its folder (ADR-0168): one
 //! journal event replaces the record, keeps its purpose and settings, and the
 //! previous stored copy is deleted.
 
