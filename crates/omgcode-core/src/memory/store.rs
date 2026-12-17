@@ -9,15 +9,19 @@
 //! reader holds open blocks the rename on Windows, and on Linux a replaced
 //! file no longer passes the private-file checks a reader makes.
 //!
-//! The replacement needs an existing target, so the first write creates an
-//! empty store file before it renames the synced stage over it. It first
-//! creates a `first-write` marker and removes it only once the rename is
-//! synced, so an empty store file beside the marker is a first write that
-//! did not finish: nothing was committed, and the store reads as it was
-//! before, empty. Later writes never create the marker, so any other empty
-//! store file, a stale stage beside it or not, is damage. As with every
-//! write that does not finish, the stage is not committed and the next write
-//! replaces it.
+//! The replacement needs an existing target, so the first write stages the
+//! store, then creates a synced `first-write` marker and an empty store file,
+//! renames the stage over it, and removes the marker once the rename is
+//! synced. An empty store file is an unfinished first write only beside both
+//! the marker and a stage, the one state in which the rename has not
+//! happened: nothing was committed, and the store reads as it was before,
+//! empty. A write that finds the marker beside a store that holds data (a
+//! first write stopped after its rename) removes the marker before it stages
+//! anything, and one that finds it beside the empty file of an unfinished
+//! first write removes that file first and starts the first write again, so
+//! every state a stop can leave reads correctly. Any other empty store file,
+//! with a stale stage or a stale marker beside it, is damage. As with every
+//! write that does not finish, the stage is not committed.
 
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
@@ -112,6 +116,21 @@ fn open_directory(data_root: &Path, create: bool) -> Result<Option<PrivateDirect
     }
 }
 
+/// The threads that found the lock held and waited, so a test can show that
+/// two writers really contended.
+#[cfg(test)]
+pub(super) static CONTENDED: std::sync::Mutex<Vec<std::thread::ThreadId>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Record that this thread found the lock held.
+fn note_contention() {
+    #[cfg(test)]
+    CONTENDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(std::thread::current().id());
+}
+
 /// Take the store's lock, waiting up to [`BUSY_WAIT`].
 fn lock(directory: &PrivateDirectory) -> Result<LockedFile, MemoryError> {
     let name = OsStr::new(LOCK_FILE);
@@ -126,6 +145,7 @@ fn lock(directory: &PrivateDirectory) -> Result<LockedFile, MemoryError> {
                     if started.elapsed() >= BUSY_WAIT {
                         return Err(MemoryError::Busy);
                     }
+                    note_contention();
                     std::thread::sleep(BUSY_POLL);
                     continue;
                 }
@@ -142,6 +162,7 @@ fn lock(directory: &PrivateDirectory) -> Result<LockedFile, MemoryError> {
         match LockedFile::try_lock(file) {
             Ok(locked) => return Ok(locked),
             Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < BUSY_WAIT => {
+                note_contention();
                 std::thread::sleep(BUSY_POLL);
             }
             Err(std::fs::TryLockError::WouldBlock) => return Err(MemoryError::Busy),
@@ -165,13 +186,11 @@ fn read(directory: &PrivateDirectory) -> Result<MemorySnapshot, MemoryError> {
         return Err(MemoryError::Damaged("the file is larger than 4 MiB"));
     }
     // The empty file a first write creates before it renames the synced
-    // stage over it, while its marker shows it did not finish. Otherwise an
-    // empty file is a store that lost its contents, and nothing replaces it.
+    // stage over it: its marker and the stage it has not renamed show it did
+    // not finish. Otherwise an empty file is a store that lost its contents,
+    // and nothing replaces it.
     if bytes.is_empty() {
-        if directory
-            .exists(OsStr::new(FIRST_WRITE_FILE))
-            .map_err(io("inspected"))?
-        {
+        if unfinished_first_write(directory)? {
             return Ok(MemorySnapshot::default());
         }
         return Err(MemoryError::Damaged("the file is empty"));
@@ -211,6 +230,24 @@ fn validate(records: &[MemoryRecord]) -> Result<(), MemoryError> {
     Ok(())
 }
 
+/// Whether the first write's marker and an unrenamed stage are both present.
+fn unfinished_first_write(directory: &PrivateDirectory) -> Result<bool, MemoryError> {
+    Ok(directory
+        .exists(OsStr::new(FIRST_WRITE_FILE))
+        .map_err(io("inspected"))?
+        && directory
+            .exists(OsStr::new(STAGE_FILE))
+            .map_err(io("inspected"))?)
+}
+
+/// Whether the store file holds no bytes.
+fn store_is_empty(directory: &PrivateDirectory) -> Result<bool, MemoryError> {
+    let file = directory
+        .open_file(OsStr::new(STORE_FILE), false)
+        .map_err(io("read"))?;
+    Ok(file.metadata().map_err(io("read"))?.len() == 0)
+}
+
 fn write(directory: &PrivateDirectory, snapshot: &MemorySnapshot) -> Result<(), MemoryError> {
     let bytes = serde_json::to_vec_pretty(&StoreFile {
         version: VERSION,
@@ -225,6 +262,21 @@ fn write(directory: &PrivateDirectory, snapshot: &MemorySnapshot) -> Result<(), 
     let stage = OsStr::new(STAGE_FILE);
     let target = OsStr::new(STORE_FILE);
     let marker = OsStr::new(FIRST_WRITE_FILE);
+    // A marker beside an existing store is settled before anything is
+    // staged. `read` let this write through, so the store either holds data
+    // (a first write stopped after its rename: the marker is stale) or is the
+    // empty file of an unfinished first write, which is removed so the first
+    // write starts again with its marker still in place.
+    if directory.exists(marker).map_err(io("inspected"))?
+        && directory.exists(target).map_err(io("inspected"))?
+    {
+        if store_is_empty(directory)? {
+            directory.remove_file(target).map_err(io("written"))?;
+        } else {
+            directory.remove_file(marker).map_err(io("written"))?;
+        }
+        directory.sync().map_err(io("synced"))?;
+    }
     // A stage left by an interrupted write holds nothing the store relies on.
     if directory.exists(stage).map_err(io("inspected"))? {
         directory.remove_file(stage).map_err(io("written"))?;

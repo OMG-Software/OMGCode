@@ -40,13 +40,16 @@ memories.
   on Linux a replaced file fails the private-file checks a reader makes. On
   Windows a lock file held by another handle cannot be opened, and that
   sharing violation counts as busy, so a second caller waits too.
-- The replacement needs an existing target, so the first write creates an
-  empty store file and renames its synced stage over it. It first creates a
-  synced `first-write` marker and removes it once the rename is synced, so
-  an empty store file beside that marker is a first write that did not
-  finish: nothing was committed and the store reads as before, empty. Any
-  other empty store file, a stale stage beside it or not, is damage. A stage
-  a write did not rename is never committed, as for every write.
+- The replacement needs an existing target, so the first write stages the
+  store, creates a synced `first-write` marker and an empty store file,
+  renames the stage over it, and removes the marker once the rename is
+  synced. An empty store file is an unfinished first write only beside both
+  the marker and a stage, the one state before the rename: nothing was
+  committed and the store reads as before, empty. A later write removes a
+  marker left beside a store that holds data before it stages anything, and
+  restarts an unfinished first write by removing its empty file first. Any
+  other empty store file, beside a stale stage or a stale marker, is damage.
+  A stage a write did not rename is never committed, as for every write.
 - A first use that loses the race to create `memories-v1` opens the
   directory the other made.
 - A text is at most 2,048 bytes after trimming and has no control characters
