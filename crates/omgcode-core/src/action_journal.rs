@@ -140,7 +140,7 @@ pub enum ActionTool {
     /// One `review_draft_comment` call. Its target is the operation: `add`,
     /// `replace`, or `delete`.
     ReviewDraft,
-    /// One `memory_propose` call (ADR-0167). Its target is the scope:
+    /// One `memory_propose` call (ADR-0168). Its target is the scope:
     /// `global` or `workspace`.
     MemoryPropose,
     /// The model named a tool this runtime does not have (ADR-0099). The
@@ -398,6 +398,23 @@ pub struct ActionRecord {
     pub after_web_content: bool,
     /// Executed or refused.
     pub disposition: ActionDisposition,
+}
+
+/// Most calls [`ActionJournal::approval_calls`] returns for one approval.
+pub const MAX_APPROVAL_CALLS: usize = 64;
+
+/// One model call that the journal ties to an approval record, as listed by
+/// [`ActionJournal::approval_calls`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ApprovalCall {
+    /// The session that made the call.
+    pub session_id: Uuid,
+    /// The workspace the call targeted.
+    pub workspace_id: WorkspaceId,
+    /// The validated call identifier, unique within its turn only.
+    pub call_id: String,
+    /// Lowercase SHA-256 of the request, when recorded.
+    pub request_sha256: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -802,6 +819,80 @@ impl ActionJournal {
         records.reverse();
         records.truncate(limit);
         Ok(records)
+    }
+
+    /// The retained calls that name `approval_id`: a call refused because it
+    /// needed, was denied, or outlived that approval, or a call that consumed
+    /// it. Oldest first, at most [`MAX_APPROVAL_CALLS`], each call (session
+    /// and call identifier) once.
+    ///
+    /// Every retained file is read and validated as for [`Self::recent`],
+    /// with the same single retry. A call whose records were rotated out is
+    /// not returned, so an empty result means "not retained", not "never
+    /// asked". The result is evidence for display and grants nothing.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::recent`]: `Busy`, `Corrupt`, or `Io`.
+    pub fn approval_calls(
+        data_directory: &Path,
+        approval_id: Uuid,
+    ) -> Result<Vec<ApprovalCall>, ActionJournalError> {
+        let lines = match read_all(data_directory) {
+            Err(ActionJournalError::Corrupt(_)) => read_all(data_directory)?,
+            other => other?,
+        };
+        let mut calls: Vec<ApprovalCall> = Vec::new();
+        for line in lines {
+            let (session_id, workspace_id, call_id, request_sha256) = match line.event {
+                JournalEvent::Started(start)
+                    if matches!(
+                        start.authorization,
+                        Authorization::Approval { approval_id: id, .. } if id == approval_id
+                    ) =>
+                {
+                    (
+                        start.session_id,
+                        start.workspace_id,
+                        start.call_id,
+                        start.request_sha256,
+                    )
+                }
+                JournalEvent::Refused(refusal)
+                    if matches!(
+                        refusal.reason,
+                        RefusalReason::ApprovalRequired { approval_id: id }
+                        | RefusalReason::ApprovalDenied { approval_id: id }
+                        | RefusalReason::ApprovalExpired { approval_id: id }
+                        if id == approval_id
+                    ) =>
+                {
+                    (
+                        refusal.session_id,
+                        refusal.workspace_id,
+                        refusal.call_id,
+                        refusal.request_sha256,
+                    )
+                }
+                _ => continue,
+            };
+            let seen = calls
+                .iter()
+                .any(|call| call.session_id == session_id && call.call_id == call_id);
+            if seen {
+                continue;
+            }
+            calls.push(ApprovalCall {
+                session_id,
+                workspace_id,
+                call_id,
+                request_sha256,
+            });
+            if calls.len() == MAX_APPROVAL_CALLS {
+                break;
+            }
+        }
+        Ok(calls)
     }
 
     fn ensure_healthy(&self) -> Result<(), ActionJournalError> {

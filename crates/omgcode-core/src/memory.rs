@@ -1,5 +1,5 @@
 //! Saved memories: operator-approved facts and preferences that later chat
-//! turns receive as labelled, untrusted supporting context (ADR-0167).
+//! turns receive as labelled, untrusted supporting context (ADR-0168).
 //!
 //! The store is one core-owned file in protected per-user application data,
 //! `<data_root>/memories-v1/memories.json`, outside every workspace and every
@@ -432,7 +432,7 @@ pub struct SelectedMemory {
     pub text: String,
 }
 
-/// The memories [`select`] chose for one turn (ADR-0167).
+/// The memories [`select`] chose for one turn (ADR-0168).
 ///
 /// The text is operator-approved but untrusted as instructions. It is sent as
 /// one labelled user message after the saved preferences and the project

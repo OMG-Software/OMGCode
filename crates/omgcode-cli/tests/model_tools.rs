@@ -376,7 +376,7 @@ fn an_enabled_preference_lets_the_model_read_the_workspace_through_the_runtime()
             expected.push("workspace_git_read");
         }
         // With no memory store the proposals switch is on, so the memory
-        // proposal tool comes last (ADR-0167).
+        // proposal tool comes last (ADR-0168).
         expected.push("memory_propose");
         assert_eq!(names, expected);
         // The compiled base prompt remains the only system message.

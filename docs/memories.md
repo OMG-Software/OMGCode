@@ -3,8 +3,8 @@
 Memories carry selected facts and preferences across sessions. They are
 separate from conversation history and the compiled base prompt.
 
-Part of this contract is implemented since 0.106.0
-([ADR-0167](adr/0167-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md));
+Part of this contract is implemented since 0.107.0
+([ADR-0168](adr/0168-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md));
 [What is implemented](#what-is-implemented) lists it. Everything else here is
 still planned.
 

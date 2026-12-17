@@ -108,7 +108,7 @@ fn a_review_session_advertises_ten_tools_and_no_command_web_or_git_tool() {
         memory_proposals: false,
     }));
     assert_eq!(plain.len(), 8);
-    // The memory proposal tool joins only when its switch is on (ADR-0167).
+    // The memory proposal tool joins only when its switch is on (ADR-0168).
     let with_memory = advertised_tools(Some(ToolSettings {
         permissions: PermissionSet::review_workspace(),
         profiles: Vec::new(),

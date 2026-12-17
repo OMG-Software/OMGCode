@@ -1,4 +1,4 @@
-# 0167: Save memories the operator approves and send the relevant ones with each request
+# 0168: Save memories the operator approves and send the relevant ones with each request
 
 - Status: Accepted
 - Date: 2026-12-17
@@ -92,6 +92,9 @@ memories.
 - A text the store would refuse is answered with a recoverable result naming
   why, before any approval. Every call is recorded in the model action
   journal as `memory_propose`, with the scope as its target.
+- A decided proposal shows in the `approvals` window's **History** from the
+  records (ADR-0167): its scope, the text the store would save, and its
+  source, without the workspace folder the pending review read live.
 - This raises the tool limits from 12 to 13 definitions and the tool schema
   version from 0.12.0 to 0.13.0.
 

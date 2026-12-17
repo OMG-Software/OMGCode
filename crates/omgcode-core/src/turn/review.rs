@@ -38,6 +38,10 @@ use crate::replacement::CheckpointError;
 use crate::run::{GitReadLease, watch_git_read};
 use crate::web_fetch::FetchUrl;
 
+mod recorded;
+
+pub use recorded::{RecordedCandidate, RecordedReview, review_recorded_approval};
+
 /// Most distinct file-write requests (edit, multi-edit, create, create
 /// directory, rename, and delete together) evaluated for one review.
 ///
@@ -130,6 +134,10 @@ pub enum ReviewError {
     /// A review file read failed in a way that is not a plain non-match.
     #[error("the review file read could not complete ({0})")]
     Files(&'static str),
+    /// The model action journal could not be read for a decided approval's
+    /// review.
+    #[error("the model action journal could not be read ({0})")]
+    Journal(&'static str),
 }
 
 /// Find the recorded request that an approval record is bound to.
@@ -453,7 +461,7 @@ fn review_web_fetch<'a>(
 }
 
 /// Find the newest `memory_propose` candidate that reproduces the approval's
-/// digest (ADR-0167). The digest binds the session, workspace, scope, and the
+/// digest (ADR-0168). The digest binds the session, workspace, scope, and the
 /// text the store would save, so the operator sees exactly what an approval
 /// saves and where it would be sent. Nothing is read from the workspace.
 fn review_memory<'a>(

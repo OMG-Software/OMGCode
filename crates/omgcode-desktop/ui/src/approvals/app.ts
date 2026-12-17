@@ -51,7 +51,7 @@ interface RowRef {
   /** Pending rows only. */
   expires: number | null;
   countdown: HTMLElement | null;
-  button: HTMLButtonElement | null;
+  button: HTMLButtonElement;
 }
 
 type QueueTab = "pending" | "history";
@@ -105,6 +105,10 @@ export function startApprovals(root: HTMLElement): ApprovalsApp {
   let detailError: string | null = null;
   let rows = new Map<string, RowRef>();
   let pendingOrder: string[] = [];
+  let historyOrder: string[] = [];
+  // True while the operator has chosen a decided record from History. A poll then leaves the
+  // selection alone, as it does for a pending one; choosing the Pending tab ends it.
+  let browsingHistory = false;
   let focusedOnce = false;
   let decidedId: string | null = null;
   // The decided review's result, repeated as the notice when the window moves on.
@@ -144,6 +148,15 @@ export function startApprovals(root: HTMLElement): ApprovalsApp {
     historyPanel.hidden = id !== "history";
   }
 
+  /** The operator chose a tab. Returning to Pending puts a pending request under review again. */
+  function chooseTab(id: QueueTab): void {
+    showTab(id);
+    if (id === "pending" && browsingHistory) {
+      browsingHistory = false;
+      autoSelect();
+    }
+  }
+
   const tabs = createTabs<QueueTab>(
     "Approval queue",
     [
@@ -151,7 +164,7 @@ export function startApprovals(root: HTMLElement): ApprovalsApp {
       { id: "history", label: "History (0)", panelId: "history-panel" },
     ],
     "pending",
-    showTab,
+    chooseTab,
   );
   const queue = el(
     "aside",
@@ -223,35 +236,26 @@ export function startApprovals(root: HTMLElement): ApprovalsApp {
 
   function syncSelection(): void {
     for (const [id, row] of rows) {
-      row.button?.setAttribute("aria-pressed", String(id === selectedId));
+      row.button.setAttribute("aria-pressed", String(id === selectedId));
     }
   }
 
+  /**
+   * One queue row: a button that selects the record. A pending row ends in its countdown; a
+   * decided row says when it was created and ends in its state, and its review is read only.
+   */
   function approvalRow(approval: ApprovalView, pending: boolean): RowRef {
     const signature = signatureOf(approval);
-    const title = [
+    const title = el(
+      "span",
+      { class: "row-title" },
       el("span", { class: "op", text: operationLabel(approval.operation) }),
       el("span", { class: "summary clamp-1", text: approval.summary }),
-    ];
-    if (!pending) {
-      const li = el(
-        "li",
-        { class: "approval decided" },
-        tile(operationIcon(approval.operation)),
-        el(
-          "span",
-          { class: "row-text" },
-          el("span", { class: "row-title" }, ...title),
-          el("span", { class: "when", text: `Created ${formatUnix(approval.created_unix)}` }),
-        ),
-        stateChip(approval.state),
-      );
-      return { li, signature, expires: null, countdown: null, button: null };
-    }
+    );
     const who = [approval.session_title, approval.folder_display]
       .filter((part): part is string => part !== null)
       .join(" · ");
-    const countdown = el("span", { class: "countdown" });
+    const countdown = pending ? el("span", { class: "countdown" }) : null;
     const select = el(
       "button",
       { class: "approval-button" },
@@ -259,19 +263,24 @@ export function startApprovals(root: HTMLElement): ApprovalsApp {
       el(
         "span",
         { class: "row-text" },
-        el("span", { class: "row-title" }, ...title),
-        el("span", { class: "who clamp-1", text: who === "" ? "Unknown session" : who }),
+        title,
+        pending
+          ? el("span", { class: "who clamp-1", text: who === "" ? "Unknown session" : who })
+          : el("span", { class: "when", text: `Created ${formatUnix(approval.created_unix)}` }),
       ),
-      countdown,
+      countdown ?? stateChip(approval.state),
     );
     select.type = "button";
     select.setAttribute("aria-pressed", String(approval.id === selectedId));
     select.dataset.approvalId = approval.id;
-    select.addEventListener("click", () => selectApproval(approval.id, { focus: true }));
+    select.addEventListener("click", () => {
+      browsingHistory = !pending;
+      selectApproval(approval.id, { focus: true });
+    });
     return {
-      li: el("li", { class: "approval pending" }, select),
+      li: el("li", { class: pending ? "approval pending" : "approval decided" }, select),
       signature,
-      expires: approval.expires_unix,
+      expires: pending ? approval.expires_unix : null,
       countdown,
       button: select,
     };
@@ -298,6 +307,7 @@ export function startApprovals(root: HTMLElement): ApprovalsApp {
     const decidedNodes = rowsFor(decided, false);
     rows = next;
     pendingOrder = pending.map((a) => a.id);
+    historyOrder = decided.map((a) => a.id);
     reconcile(pendingList, pendingNodes);
     reconcile(historyList, decidedNodes);
     emptyNote.hidden = pending.length > 0;
@@ -315,7 +325,7 @@ export function startApprovals(root: HTMLElement): ApprovalsApp {
     updateCountdowns();
     if (activeId !== undefined) {
       const focused = rows.get(activeId)?.button;
-      if (focused !== null && focused !== undefined && document.activeElement !== focused) {
+      if (focused !== undefined && document.activeElement !== focused) {
         focused.focus();
       }
     }
@@ -385,18 +395,22 @@ export function startApprovals(root: HTMLElement): ApprovalsApp {
     void loadDetail(id, options);
   }
 
+  /** Escape in the review: back to the selected row, on whichever tab lists it. */
   function focusSelectedRow(): void {
-    if (tabs.current() !== "pending") {
-      tabs.select("pending");
-      showTab("pending");
-    }
     const row = selectedId === null ? undefined : rows.get(selectedId);
+    const tab: QueueTab =
+      selectedId !== null && historyOrder.includes(selectedId) ? "history" : "pending";
+    if (tabs.current() !== tab) {
+      tabs.select(tab);
+      showTab(tab);
+    }
     (row?.button ?? queue).focus();
   }
 
   /**
    * Keeps a pending request selected. It changes the selection only when the selected one is
-   * no longer pending; a poll that merely adds a request leaves it alone.
+   * no longer pending; a poll that merely adds a request leaves it alone. A decided record the
+   * operator chose from History stays selected while it is listed.
    */
   function autoSelect(): void {
     const { pending } = orderApprovals(received.approvals);
@@ -404,6 +418,10 @@ export function startApprovals(root: HTMLElement): ApprovalsApp {
     if (selectedId !== null && selected?.state === "pending") {
       return;
     }
+    if (browsingHistory && selected !== undefined) {
+      return;
+    }
+    browsingHistory = false;
     const first = pending[0]?.id ?? null;
     if (selectedId !== null && selectedId === decidedId) {
       if (first === null) {
@@ -439,24 +457,31 @@ export function startApprovals(root: HTMLElement): ApprovalsApp {
     }
   }
 
-  pendingList.addEventListener("keydown", (event) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
-      return;
-    }
-    const target = event.target;
-    const current = target instanceof HTMLElement ? target.dataset.approvalId : undefined;
-    const index = current === undefined ? -1 : pendingOrder.indexOf(current);
-    if (index < 0) {
-      return;
-    }
-    event.preventDefault();
-    const nextId = pendingOrder[index + (event.key === "ArrowDown" ? 1 : -1)];
-    if (nextId === undefined) {
-      return;
-    }
-    selectApproval(nextId);
-    rows.get(nextId)?.button?.focus();
-  });
+  /** The up and down arrow keys move the selection within one list. */
+  function arrowKeys(list: HTMLElement, order: () => readonly string[], history: boolean): void {
+    list.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+        return;
+      }
+      const target = event.target;
+      const current = target instanceof HTMLElement ? target.dataset.approvalId : undefined;
+      const ids = order();
+      const index = current === undefined ? -1 : ids.indexOf(current);
+      if (index < 0) {
+        return;
+      }
+      event.preventDefault();
+      const nextId = ids[index + (event.key === "ArrowDown" ? 1 : -1)];
+      if (nextId === undefined) {
+        return;
+      }
+      browsingHistory = history;
+      selectApproval(nextId);
+      rows.get(nextId)?.button.focus();
+    });
+  }
+  arrowKeys(pendingList, () => pendingOrder, false);
+  arrowKeys(historyList, () => historyOrder, true);
   review.element.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       event.preventDefault();

@@ -2008,7 +2008,7 @@ describe("the Updates page in the settings window (ADR-0162)", () => {
   });
 });
 
-describe("the Memories page in the settings window (ADR-0167)", () => {
+describe("the Memories page in the settings window (ADR-0168)", () => {
   it("reads memories when opened and again when the window regains focus", async () => {
     const memories: MemoriesView = {
       use_memories: true,

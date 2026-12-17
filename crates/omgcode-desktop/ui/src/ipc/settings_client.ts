@@ -30,7 +30,7 @@ export const settingsApi = {
   /** Turns Check for updates on or off. It grants nothing, so no dialog asks. */
   setUpdateCheck: (enabled: boolean) =>
     invokeCommand<UpdateView>("settings_set_update_check", { enabled }),
-  /** The Memories page: every saved memory and the two switches (ADR-0167). */
+  /** The Memories page: every saved memory and the two switches (ADR-0168). */
   memories: () => invokeCommand<MemoriesView>("settings_memories", {}),
   /** Saves a memory the operator typed. Memories are not permissions, so no dialog asks. */
   addMemory: (draft: MemoryDraft) =>

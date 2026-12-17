@@ -1,4 +1,4 @@
-//! The saved memories one chat turn carries (ADR-0167).
+//! The saved memories one chat turn carries (ADR-0168).
 //!
 //! The core store and its local keyword match choose them; this module only
 //! resolves which workspace's memories apply, drops a memory that holds the

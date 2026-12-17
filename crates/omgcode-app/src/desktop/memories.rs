@@ -1,4 +1,4 @@
-//! The `settings` window's Memories page (ADR-0167).
+//! The `settings` window's Memories page (ADR-0168).
 //!
 //! The page lists every saved memory, adds, edits, deletes, enables, and
 //! disables them, and sets the two store switches: whether chat requests use

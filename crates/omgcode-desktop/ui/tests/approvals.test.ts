@@ -267,7 +267,7 @@ describe("approvals window", () => {
     const pending = root.querySelector(".approval-button") as HTMLElement;
     expect(pending.firstElementChild?.className).toBe("tile");
     expect(pending.firstElementChild?.textContent).toBe("");
-    const decided = root.querySelector(".approval.decided") as HTMLElement;
+    const decided = root.querySelector(".approval.decided .approval-button") as HTMLElement;
     expect(decided.firstElementChild?.className).toBe("tile");
     const review = root.querySelector(".review") as HTMLElement;
     const head = review.querySelector("header.page-head.review-head") as HTMLElement;

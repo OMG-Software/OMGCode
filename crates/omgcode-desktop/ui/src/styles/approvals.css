@@ -171,17 +171,11 @@ body {
   color: var(--danger);
 }
 
-/* A decided row wraps like a pending one: see `.row-text`. */
-.approval.decided {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 10px;
-  padding: 8px 10px;
-}
-
-.approval.decided > .chip {
+/* A decided row is a button like a pending one, and its state takes the countdown's place
+   (ADR-0167). */
+.approval.decided .approval-button > .chip {
+  flex: none;
+  align-self: flex-start;
   margin-left: auto;
 }
 

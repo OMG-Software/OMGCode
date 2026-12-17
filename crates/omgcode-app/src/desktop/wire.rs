@@ -850,7 +850,7 @@ pub enum ApprovalOperationDto {
     GitWrite,
     /// One model `web_fetch` of an exact URL (ADR-0098).
     Network,
-    /// Saving one memory a model proposed (ADR-0167).
+    /// Saving one memory a model proposed (ADR-0168).
     Memory,
 }
 
@@ -953,6 +953,13 @@ pub enum Binding {
     Stale,
     /// No recorded request exists to review.
     NotFound,
+    /// A decided approval's request, found through the model action journal
+    /// and the session journal rather than recomputed (ADR-0167). Shown for
+    /// reading only, never with a token.
+    Recorded,
+    /// The records tie a decided approval to more than one different
+    /// request, so none is shown (ADR-0167).
+    Ambiguous,
 }
 
 /// The `approval_detail` response.
@@ -962,9 +969,9 @@ pub struct ApprovalDetail {
     pub approval: ApprovalView,
     /// The review result.
     pub binding: Binding,
-    /// The reviewed tool, only for an `exact` binding.
+    /// The reviewed tool, only for an `exact` or `recorded` binding.
     pub tool: Option<String>,
-    /// The reviewed fields, only for an `exact` binding.
+    /// The reviewed fields, only for an `exact` or `recorded` binding.
     pub fields: Vec<ApprovalField>,
     /// A single-use token that allows one approve, only for an `exact`,
     /// pending approval.

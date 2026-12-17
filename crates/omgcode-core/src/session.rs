@@ -1517,7 +1517,7 @@ pub struct RequestManifest {
     /// their bytes. An older build refuses a journal that contains it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
-    /// The saved memories this request carried (ADR-0167): identifier,
+    /// The saved memories this request carried (ADR-0168): identifier,
     /// revision, scope, and digest of each, never the text. The field is
     /// omitted when none was sent, so journals without one keep their bytes.
     /// An older build refuses a journal that contains it.
@@ -1703,7 +1703,7 @@ fn validate_manifest(manifest: &RequestManifest, schema_version: u32) -> Result<
                 "request manifest exceeds event size limit",
             ))?;
     }
-    // Memories arrived with version 3 journals, as skills did (ADR-0167).
+    // Memories arrived with version 3 journals, as skills did (ADR-0168).
     if !manifest.memories.is_empty() && schema_version < SCHEMA_VERSION {
         return Err(SessionError::InvalidValue(
             "request manifest memories need a version 3 session",

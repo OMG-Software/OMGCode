@@ -84,8 +84,9 @@ mod review_session_tests;
 pub use approval_wait::{ApprovalWaitSlot, AwaitedCall, WaitObserver};
 
 pub use review::{
-    ApprovalReview, DisplaySafeStream, ReviewCandidate, ReviewError, ReviewField, ReviewedRequest,
-    StaleReason, display_safe, display_safe_line, review_approval,
+    ApprovalReview, DisplaySafeStream, RecordedCandidate, RecordedReview, ReviewCandidate,
+    ReviewError, ReviewField, ReviewedRequest, StaleReason, display_safe, display_safe_line,
+    review_approval, review_recorded_approval,
 };
 
 /// Revision of the tool schemas advertised by this runtime.
@@ -102,7 +103,7 @@ pub use review::{
 /// the tool while none is assigned (ADR-0107). Version `0.11.0` adds
 /// `workspace_git_read` (ADR-0133). Version `0.12.0` adds
 /// `workspace_git_write` (ADR-0134). Version `0.13.0` adds `memory_propose`
-/// (ADR-0167). A granted folder (ADR-0118) adds
+/// (ADR-0168). A granted folder (ADR-0118) adds
 /// an optional `folder` property to the read, list, and six file-write tools
 /// only while the workspace holds one, and does not change the version.
 /// Journals record the version that was advertised; earlier versions replay
@@ -189,7 +190,7 @@ const WEB_FETCH_DIGEST_DOMAIN: &[u8] = b"omgcode-web-fetch-v1";
 const GIT_READ_DIGEST_DOMAIN: &[u8] = b"omgcode-git-read-v1";
 /// Domain tag for Git-write approval digests (ADR-0134).
 const GIT_WRITE_DIGEST_DOMAIN: &[u8] = b"omgcode-git-write-v1";
-/// Domain tag for memory-proposal approval digests (ADR-0167).
+/// Domain tag for memory-proposal approval digests (ADR-0168).
 const MEMORY_PROPOSE_DIGEST_DOMAIN: &[u8] = b"omgcode-memory-propose-v1";
 /// The least room a Git-read result needs for repository text after its label
 /// and header. A smaller message limit is refused before any approval.
@@ -595,7 +596,7 @@ pub fn git_read_tool_definition() -> ToolDefinition {
     }
 }
 
-/// The memory proposal tool (ADR-0167). It is advertised in a tool-enabled
+/// The memory proposal tool (ADR-0168). It is advertised in a tool-enabled
 /// turn of a v3 journal outside a review when the memory store's proposals
 /// switch is on, and every call needs the operator's approval.
 pub fn memory_propose_tool_definition() -> ToolDefinition {
@@ -795,7 +796,7 @@ pub enum ToolName {
     /// Add, replace, or delete one draft review comment (ADR-0144).
     ReviewDraftComment,
     /// Propose one memory, saved only after the operator approves it
-    /// (ADR-0167).
+    /// (ADR-0168).
     MemoryPropose,
 }
 
@@ -942,7 +943,7 @@ pub enum ToolArguments {
         /// The checked call.
         draft: crate::review::tools::DraftCall,
     },
-    /// Propose one memory (ADR-0167). The text is untrusted model text until
+    /// Propose one memory (ADR-0168). The text is untrusted model text until
     /// the store's checks accept it at dispatch.
     MemoryPropose {
         /// The proposed text as the model wrote it.
@@ -1715,7 +1716,7 @@ pub enum TurnError {
     ProjectInstructionsWithdrawn,
     /// A saved memory an earlier request of this turn carried was changed,
     /// deleted, or disabled, or the operator switched memories off
-    /// (ADR-0167).
+    /// (ADR-0168).
     #[error("a saved memory was changed or withdrawn")]
     MemoriesWithdrawn,
     /// A folder that supplied results in this turn is no longer authorized.
@@ -2009,7 +2010,7 @@ impl<'a> TurnRuntime<'a> {
 
     /// Send the saved memories the caller chose with
     /// [`MemoriesPrompt::choose`] with every model request of the turn
-    /// (ADR-0167).
+    /// (ADR-0168).
     ///
     /// The text is untrusted as instructions, request-only, and never
     /// recorded: the manifest records each memory's identifier, revision,
@@ -2696,7 +2697,7 @@ struct ToolSettings {
     review: bool,
     /// Whether `memory_propose` is offered: the store's proposal switch is
     /// on, the session is no review, and its journal can record a version 3
-    /// manifest (ADR-0167).
+    /// manifest (ADR-0168).
     memory_proposals: bool,
 }
 
@@ -3243,7 +3244,7 @@ fn advertised_tools(settings: Option<ToolSettings>) -> Vec<ToolDefinition> {
             tools.push(review_session::draft_tool_definition());
         }
         // A memory proposal needs the operator's approval every time; the
-        // store's switch decides whether it is offered (ADR-0167).
+        // store's switch decides whether it is offered (ADR-0168).
         if memory_proposals {
             tools.push(memory_tool::definition());
         }
@@ -3783,7 +3784,7 @@ impl WorkspaceToolDispatcher<'_> {
             );
         }
         if matches!(call.arguments, ToolArguments::MemoryPropose { .. }) {
-            // A review session is never offered the tool (ADR-0167).
+            // A review session is never offered the tool (ADR-0168).
             if review.is_some() {
                 return ToolExecution::denied(
                     "memory_proposals_off",

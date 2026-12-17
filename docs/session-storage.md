@@ -138,7 +138,7 @@ a manifest may list twelve tool names; an older build refuses a manifest that
 lists more than ten. Since the Git write tool (ADR-0134) the schema is
 `0.12.0`: the manifest then names `workspace_git_write` too, twelve tools being
 the most any request lists until 0.13.0, and journals of earlier versions
-replay unchanged. Since the memory proposal tool (ADR-0167) the schema is
+replay unchanged. Since the memory proposal tool (ADR-0168) the schema is
 `0.13.0` and a manifest may list thirteen tool names, the last
 `memory_propose`; an older build refuses a manifest that lists thirteen.
 A version-3 manifest may also carry `memories`: up to twelve entries, each a

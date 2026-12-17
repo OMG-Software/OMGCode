@@ -80,6 +80,12 @@ describe("mock backend", () => {
     const stale = (await invoke("approval_detail", { id: "a3" })) as Detail;
     expect(stale.binding).toBe("stale");
     expect(stale.review_token).toBeNull();
+
+    // Once decided, a record is shown from the records, read only (ADR-0167).
+    const decided = (await invoke("approval_detail", { id: "a1" })) as Detail;
+    expect(decided.binding).toBe("recorded");
+    expect(decided.review_token).toBeNull();
+    expect(decided.fields.map((field) => field.label)).toContain("Program");
   });
 
   it("reviews a multi-edit with numbered old and new text fields", async () => {

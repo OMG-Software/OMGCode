@@ -425,11 +425,11 @@ their registered identifier, and approvals by identifier.
 | `settings_updates` | settings | The update check's switch and last result; contacts nothing ([Updates](#updates), ADR-0162) |
 | `settings_set_update_check` | settings | Turn **Check for updates** on or off; takes `enabled`, opens no dialog, and contacts nothing (ADR-0162) |
 | `settings_check_for_updates` | settings | **Check now**: ask GitHub at once and show a dismissed notice again; `update_check_off` while the check is off, `busy` while a check or download runs (ADR-0162) |
-| `settings_memories` | settings | The **Memories** page: the two memory switches, the workspaces a memory can belong to, and every saved memory; reads the memory store, no dialog (ADR-0167) |
-| `settings_memory_add` | settings | Save a memory the operator typed: `scope`, `workspace_id` (a registered workspace that is neither a worktree nor a review, or `null` for global), `text`, `enabled`, and `always`; no dialog (ADR-0167) |
-| `settings_memory_update` | settings | Replace one memory's scope, text, and switches; takes its `id` and the `revision` the page showed, and answers `memory_conflict` when it changed since; no dialog (ADR-0167) |
-| `settings_memory_delete` | settings | Delete one memory by `id` and `revision`, after the page's own in-row confirmation; no native dialog (ADR-0167) |
-| `settings_set_memory_switches` | settings | Set **Send saved memories** (`use_memories`), **Let models propose memories** (`proposals`), or both; a switch not given is kept, and every memory is kept (ADR-0167) |
+| `settings_memories` | settings | The **Memories** page: the two memory switches, the workspaces a memory can belong to, and every saved memory; reads the memory store, no dialog (ADR-0168) |
+| `settings_memory_add` | settings | Save a memory the operator typed: `scope`, `workspace_id` (a registered workspace that is neither a worktree nor a review, or `null` for global), `text`, `enabled`, and `always`; no dialog (ADR-0168) |
+| `settings_memory_update` | settings | Replace one memory's scope, text, and switches; takes its `id` and the `revision` the page showed, and answers `memory_conflict` when it changed since; no dialog (ADR-0168) |
+| `settings_memory_delete` | settings | Delete one memory by `id` and `revision`, after the page's own in-row confirmation; no native dialog (ADR-0168) |
+| `settings_set_memory_switches` | settings | Set **Send saved memories** (`use_memories`), **Let models propose memories** (`proposals`), or both; a switch not given is kept, and every memory is kept (ADR-0168) |
 | `update_check` | main | The update check's result, after a request to GitHub when the check is on and the last one started six hours ago or more (ADR-0162) |
 | `update_download` | main | Save one package of a newer release where a native save dialog says, after its size and SHA-256 check out; takes the package name from the last result, never a URL or path, and answers with the file name and digest only (ADR-0162) |
 | `update_dismiss` | main | Hide the notice for the version the check found; takes that version (ADR-0162) |
@@ -2306,7 +2306,7 @@ An error is shown with its code, and **Refresh** stays available.
 
 ### Memories page
 
-Since 0.106.0 (ADR-0167) the **Chat** group lists a **Memories** page after
+Since 0.107.0 (ADR-0168) the **Chat** group lists a **Memories** page after
 **Chat defaults**. It shows saved memories, the facts and preferences OMGCode
 sends with chat requests to every kind of connection, and two switches:
 
@@ -2746,8 +2746,8 @@ require approval for individual write tools
 ([agent instructions](agent-instructions.md#approval-records),
 [deny, prompt, or allow](workspace-permissions.md#deny-prompt-or-allow-adr-0063)).
 Since 0.64.0 (ADR-0098) the `web_fetch` tool needs one under Prompt, and under
-Allow for a host that is not on the workspace's allowlist. Since 0.106.0
-(ADR-0167) every `memory_propose` call needs one, whatever the preferences
+Allow for a host that is not on the workspace's allowlist. Since 0.107.0
+(ADR-0168) every `memory_propose` call needs one, whatever the preferences
 say: its review shows the scope, with a warning for a global one, the exact
 text, and that a model proposed it, and the queue tile reads **Memory**.
 A call whose state is Allow needs none otherwise. The CLI
@@ -2788,8 +2788,10 @@ The flow:
    (see [section dividers](#section-dividers)). The queue has two tabs:
    **Pending (n)**, the pending records soonest-expiring first as selectable
    rows with a countdown, and **History (n)**, the 50 most recent decided
-   records as rows with a state chip and no control. Decided records
-   therefore never push the review or its buttons down. Since ADR-0137 the
+   records, newest first. Decided records therefore never push the review
+   or its buttons down. Until ADR-0167 a History row had no control; it is
+   now a selectable row with a state chip where a pending row shows its
+   countdown (see [decided records](#decided-records)). Since ADR-0137 the
    queue is drawn like the `settings` navigation: rounded rows on a panel,
    each led by a decorative tile with its operation's icon (a terminal for a
    command, an eye for a read, a pencil for a file change, a branch for a Git
@@ -2803,8 +2805,10 @@ The flow:
    opens, and the next one whenever the selected record stops being pending
    (decided, expired, or gone). A poll that only adds a record keeps the
    selection. The operator can select another row by clicking it or with the
-   up and down arrow keys in the pending list; Escape in the review returns
-   focus to the selected row. Each selection calls `approval_detail`, and
+   up and down arrow keys in the pending list, or a decided record the same
+   way in the History list, which keeps it selected until the operator
+   chooses the **Pending** tab or another row; Escape in the review returns
+   focus to the selected row on whichever tab lists it. Each selection calls `approval_detail`, and
    only the answer to the newest request is shown, because a newer request
    replaces the review token. Core
    looks for the recorded tool request that the approval is bound to by
@@ -2967,6 +2971,38 @@ escaped too. The character list is `is_hidden_format` in
 `crates/omgcode-core/src/turn.rs`. It does not cover look-alike letters
 (homoglyphs), mixed scripts, or ordinary spaces. An operator can still be
 misled by a request that uses such text.
+
+### Decided records
+
+Since ADR-0167 `approval_detail` describes a decided record from the records
+instead of the live workspace. Core's `review_recorded_approval` reads the
+model action journal for the calls that asked for, were denied, outlived, or
+consumed the approval, keeps those of the approval's own session and
+workspace (and its digest, when the record holds one), and parses the session
+journal's tool requests with those call identifiers with the dispatcher's
+parser. The bindings are:
+
+- `recorded`: one distinct request. The detail carries its tool and the
+  fields of the pending review, less every value that review read live: an
+  edit's or delete's size and digests, a rename's source size and digest, the
+  host allowlist, a command's network and source control accounts, and a Git
+  write's parent, target, and per-path changes. A create keeps the size and
+  SHA-256 of its own content. A memory proposal shows its scope, the text
+  the store would save, and its source, but not the workspace folder the
+  pending review read from the settings (ADR-0168).
+- `ambiguous`: the records tie the approval to requests that differ, for
+  example a call identifier a model reused in another turn. Nothing is shown.
+- `not_found`: no retained record, a turn that was cancelled while it waited
+  (its refusal names no approval), a session the index no longer knows, or a
+  Git push.
+
+None carries a token, `waiting` is false, and nothing in the workspace is
+read. The review shows a **History** eyebrow, the record's state as its chip,
+a line that says the request is shown from the session's records and what is
+not repeated, the **Request** card and change views, and no decision bar.
+`approval_decide` still refuses a decided record with `not_pending`. The
+action journal keeps four archives besides its active file, so an old
+record's request can be `not_found`.
 
 ## Git status tab
 

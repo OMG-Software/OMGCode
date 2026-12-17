@@ -349,7 +349,7 @@ pub fn assemble_with_context(
 }
 
 /// Assemble like [`assemble_with_context`], with the request-only saved
-/// memories (ADR-0167).
+/// memories (ADR-0168).
 ///
 /// The memories become one user message placed after the project
 /// instructions and before the skills and the history. They are at most

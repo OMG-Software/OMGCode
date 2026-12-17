@@ -38,7 +38,7 @@ function textBytes(text: string): number {
 }
 
 /**
- * The Memories page under Chat (ADR-0167): the two switches, an editor that adds or changes one
+ * The Memories page under Chat (ADR-0168): the two switches, an editor that adds or changes one
  * memory, a search over the saved memories, and one row per memory with Edit, Enable or Disable,
  * and Delete. Delete asks once on the row. The page keeps its own state, which is not part of
  * the settings overview. Memory text is model- or operator-written and is only ever shown as

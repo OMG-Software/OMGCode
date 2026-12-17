@@ -1,4 +1,4 @@
-//! `settings`-window handlers for the Memories page (ADR-0167).
+//! `settings`-window handlers for the Memories page (ADR-0168).
 //!
 //! Memories are operator data, not permissions: no handler takes a path or
 //! opens a dialog, and none needs a native confirmation. The core store

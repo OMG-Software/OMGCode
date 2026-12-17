@@ -1,5 +1,5 @@
 //! The `settings` window's Memories page through the desktop service
-//! (ADR-0167): adding, editing, deleting, and switching, with the store's
+//! (ADR-0168): adding, editing, deleting, and switching, with the store's
 //! revision checks and the scopes the page may offer.
 
 mod common;

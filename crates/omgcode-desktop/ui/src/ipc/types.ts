@@ -292,10 +292,10 @@ export interface UpdateView {
   error: { code: string; message: string } | null;
 }
 
-/** Where a saved memory applies (ADR-0167). */
+/** Where a saved memory applies (ADR-0168). */
 export type MemoryScopeKind = "global" | "workspace";
 
-/** A store switch on the Memories page (ADR-0167). */
+/** A store switch on the Memories page (ADR-0168). */
 export type MemorySwitch = "use_memories" | "proposals";
 
 /** How a memory was first saved: typed by the operator, or a model's approved proposal. */
@@ -326,7 +326,7 @@ export interface MemoryWorkspaceView {
   folder_display: string;
 }
 
-/** The Memories page (ADR-0167): the two switches and every saved memory, newest change first. */
+/** The Memories page (ADR-0168): the two switches and every saved memory, newest change first. */
 export interface MemoriesView {
   use_memories: boolean;
   proposals: boolean;
@@ -406,7 +406,12 @@ export type AllowHostView =
 
 export interface ApprovalDetail {
   approval: ApprovalView;
-  binding: "exact" | "stale" | "not_found";
+  /**
+   * `exact`, `stale`, and `not_found` describe a pending record's live review. A decided record
+   * is `recorded` (its request from the session's records, read only), `ambiguous`, or
+   * `not_found` (ADR-0167).
+   */
+  binding: "exact" | "stale" | "not_found" | "recorded" | "ambiguous";
   tool: string | null;
   fields: ApprovalField[];
   review_token: string | null;

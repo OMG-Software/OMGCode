@@ -732,7 +732,7 @@ mod tests {
 
     #[test]
     fn memory_commands_are_settings_only() {
-        // ADR-0167: only the settings window reads or changes saved memories.
+        // ADR-0168: only the settings window reads or changes saved memories.
         for command in [
             Command::SettingsMemories,
             Command::SettingsMemoryAdd,

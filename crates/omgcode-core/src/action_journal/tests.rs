@@ -1473,3 +1473,72 @@ fn after_web_content_is_omitted_while_false_and_listed_when_true() {
     assert_eq!(flag("after-started"), Some(true));
     assert_eq!(flag("after-refused"), Some(true));
 }
+
+#[test]
+fn approval_calls_lists_each_call_that_names_the_approval_once_oldest_first() {
+    let directory = tempfile::tempdir().expect("directory");
+    let approval = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let mut journal = ActionJournal::open(directory.path()).expect("open");
+    let asked = refused(
+        "call_a",
+        RefusalReason::ApprovalRequired {
+            approval_id: approval,
+        },
+    );
+    journal.record_refused(&asked).expect("asked");
+    journal
+        .record_refused(&RefusedAction {
+            session_id: asked.session_id,
+            ..refused(
+                "call_a",
+                RefusalReason::ApprovalExpired {
+                    approval_id: approval,
+                },
+            )
+        })
+        .expect("expired, same call");
+    journal
+        .record_refused(&refused(
+            "call_x",
+            RefusalReason::ApprovalDenied { approval_id: other },
+        ))
+        .expect("another approval");
+    journal
+        .record_refused(&refused("call_y", RefusalReason::AccessDenied))
+        .expect("no approval");
+    let mut used = started("call_b", ActionTool::EditFile, &["notes.txt"]);
+    used.authorization = Authorization::Approval {
+        approval_id: approval,
+        settings_revision: 4,
+    };
+    journal.record_started(&used).expect("consumed");
+    let mut standing = started("call_c", ActionTool::EditFile, &["notes.txt"]);
+    standing.session_id = used.session_id;
+    journal.record_started(&standing).expect("standing allow");
+    drop(journal);
+
+    let calls = ActionJournal::approval_calls(directory.path(), approval).expect("calls");
+    assert_eq!(
+        calls,
+        vec![
+            ApprovalCall {
+                session_id: asked.session_id,
+                workspace_id: asked.workspace_id,
+                call_id: "call_a".to_owned(),
+                request_sha256: None,
+            },
+            ApprovalCall {
+                session_id: used.session_id,
+                workspace_id: used.workspace_id,
+                call_id: "call_b".to_owned(),
+                request_sha256: Some(DIGEST.to_owned()),
+            },
+        ]
+    );
+    assert!(
+        ActionJournal::approval_calls(&directory.path().join("absent"), approval)
+            .expect("absent journal")
+            .is_empty()
+    );
+}

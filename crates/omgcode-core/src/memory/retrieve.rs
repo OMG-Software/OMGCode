@@ -1,4 +1,4 @@
-//! Choose the memories one request carries (ADR-0167).
+//! Choose the memories one request carries (ADR-0168).
 //!
 //! The choice is local and bounded. Eligible memories are the enabled ones
 //! that are global or belong to the session's workspace. Memories marked

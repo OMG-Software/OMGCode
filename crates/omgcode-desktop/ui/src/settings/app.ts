@@ -465,7 +465,7 @@ export function startSettings(root: HTMLElement): SettingsApp {
   );
   // The Updates page keeps its own state, read when it is shown (ADR-0162).
   const updatesPage = createUpdatesPage();
-  // So does the Memories page (ADR-0167).
+  // So does the Memories page (ADR-0168).
   const memoriesPage = createMemoriesPage();
   const nav = createNav({
     onSelect: (id) => select(id),

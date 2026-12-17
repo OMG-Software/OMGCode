@@ -72,7 +72,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-describe("the Memories page (ADR-0167)", () => {
+describe("the Memories page (ADR-0168)", () => {
   it("shows both switches and sends only the one changed", async () => {
     const { ipc, root } = await mount(page({ proposals: false }), {
       settings_set_memory_switches: () => page({ use_memories: false, proposals: false }),
