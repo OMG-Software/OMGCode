@@ -140,26 +140,47 @@ interface Fail {
 }
 
 /**
- * A stand-in for core's `display_safe`: control, zero-width, and direction characters other than
- * the line feed become visible `\u{xxxx}` escapes. Core's list is longer; this mock only needs
- * the common ones.
+ * A stand-in for core's `display_safe` (`escape_text` in `turn/review.rs`): control, zero-width,
+ * and direction characters other than the line feed become `\u{xxxx}` escapes with at least four
+ * hex digits, and a backslash that begins `u{` or stands before an escaped character becomes
+ * `\u{5c}`, so literal text cannot forge an escape. Core's hidden-format list is longer; this
+ * mock covers the common ones.
  */
 function displaySafe(text: string): string {
   const hidden = (code: number): boolean =>
     (code < 0x20 && code !== 0x0a) ||
-    code === 0x7f ||
+    (code >= 0x7f && code <= 0x9f) ||
     code === 0xad ||
     (code >= 0x200b && code <= 0x200f) ||
     (code >= 0x202a && code <= 0x202e) ||
     (code >= 0x2060 && code <= 0x2069) ||
     code === 0xfeff;
-  let shown = "";
-  for (const char of text) {
-    const code = char.codePointAt(0) ?? 0;
-    shown += hidden(code) ? `\\u{${code.toString(16)}}` : char;
+  const characters = Array.from(text);
+  const escaped: boolean[] = new Array(characters.length).fill(false);
+  // Right to left, so a backslash can see whether its successor is escaped.
+  for (let index = characters.length - 1; index >= 0; index -= 1) {
+    const character = characters[index] ?? "";
+    escaped[index] =
+      character === "\\"
+        ? (characters[index + 1] === "u" && characters[index + 2] === "{") ||
+          (escaped[index + 1] ?? false)
+        : hidden(character.codePointAt(0) ?? 0);
   }
-  return shown;
+  return characters
+    .map((character, index) => {
+      if (!escaped[index]) {
+        return character;
+      }
+      if (character === "\\") {
+        return "\\u{5c}";
+      }
+      return `\\u{${(character.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}}`;
+    })
+    .join("");
 }
+
+/** The largest draft the preview accepts: four times the 2,048-byte save limit, as in Rust. */
+const MAX_PREVIEW_BYTES = 4 * 2048;
 
 function fail(code: string, message: string): never {
   const error: Fail = { code, message };
@@ -1754,10 +1775,13 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         memories.memories = memories.memories.filter((m) => m !== found);
         return memoriesView();
       }
-      case "settings_memory_preview":
-        return {
-          display_text: displaySafe(typeof args.text === "string" ? args.text.trim() : ""),
-        };
+      case "settings_memory_preview": {
+        const text = typeof args.text === "string" ? args.text : "";
+        if (new TextEncoder().encode(text).length > MAX_PREVIEW_BYTES) {
+          fail("invalid_request", "The draft is too long to preview.");
+        }
+        return { display_text: displaySafe(text.trim()) };
+      }
       case "settings_set_memory_switches":
         // Only a switch that is given changes, as in Rust.
         if (typeof args.use_memories === "boolean") {

@@ -115,4 +115,18 @@ describe("the mock backend's memories (ADR-0169)", () => {
     })) as MemoriesView;
     expect(moved.memories[0]?.workspace_registered).toBe(true);
   });
+
+  it("previews a draft as core does: trimmed, escaped, unforgeable, and bounded", async () => {
+    const { invoke } = createMockBackend(() => FIXED_NOW);
+    const preview = (text: string) =>
+      invoke("settings_memory_preview", { text }) as Promise<{ display_text: string }>;
+    expect((await preview("  Prefer\u200B SI.\t ")).display_text).toBe("Prefer\\u{200b} SI.");
+    // Literal text that looks like an escape cannot pass for one.
+    expect((await preview("a \\u{202e} b")).display_text).toBe("a \\u{5c}u{202e} b");
+    // A backslash before an escaped character is escaped too.
+    expect((await preview("x\\\u202E")).display_text).toBe("x\\u{5c}\\u{202e}");
+    expect((await preview("tab\there")).display_text).toBe("tab\\u{0009}here");
+    await expect(preview("é".repeat(4097))).rejects.toMatchObject({ code: "invalid_request" });
+    expect((await preview("e".repeat(8192))).display_text).toHaveLength(8192);
+  });
 });
