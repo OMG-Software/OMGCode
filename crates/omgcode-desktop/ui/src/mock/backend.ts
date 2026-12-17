@@ -139,6 +139,28 @@ interface Fail {
   message: string;
 }
 
+/**
+ * A stand-in for core's `display_safe`: control, zero-width, and direction characters other than
+ * the line feed become visible `\u{xxxx}` escapes. Core's list is longer; this mock only needs
+ * the common ones.
+ */
+function displaySafe(text: string): string {
+  const hidden = (code: number): boolean =>
+    (code < 0x20 && code !== 0x0a) ||
+    code === 0x7f ||
+    code === 0xad ||
+    (code >= 0x200b && code <= 0x200f) ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2060 && code <= 0x2069) ||
+    code === 0xfeff;
+  let shown = "";
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    shown += hidden(code) ? `\\u{${code.toString(16)}}` : char;
+  }
+  return shown;
+}
+
 function fail(code: string, message: string): never {
   const error: Fail = { code, message };
   throw error;
@@ -638,6 +660,14 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     memories.workspaces = settings.workspaces
       .filter((w) => w.parent_workspace_id === null)
       .map((w) => ({ workspace_id: w.workspace_id, folder_display: w.folder_display }));
+    // As Rust does, each memory's registration is read now, not kept from
+    // when it was saved, and the list text escapes invisible characters.
+    const registered = new Set(settings.workspaces.map((w) => w.workspace_id));
+    for (const memory of memories.memories) {
+      memory.workspace_registered =
+        memory.workspace_id !== null && registered.has(memory.workspace_id);
+      memory.display_text = displaySafe(memory.text);
+    }
     return clone(memories);
   }
   function memoryFields(
@@ -651,6 +681,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     | "created_at"
     | "updated_at"
     | "workspace_registered"
+    | "display_text"
   > {
     const text = typeof args.text === "string" ? args.text.trim() : "";
     if (text.length === 0) {
@@ -1699,7 +1730,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           ...memoryFields(args),
           id: `77777777-7777-4777-8777-${String(lastMemoryId).padStart(12, "0")}`,
           revision: 1,
-          workspace_registered: args.scope === "workspace",
+          workspace_registered: false,
+          display_text: "",
           source: "operator",
           source_session_id: null,
           created_at: stamp,

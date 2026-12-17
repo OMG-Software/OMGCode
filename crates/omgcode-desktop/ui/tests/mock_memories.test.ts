@@ -94,4 +94,25 @@ describe("the mock backend's memories (ADR-0169)", () => {
     ).rejects.toMatchObject({ code: "invalid_request" });
     expect((await read(invoke)).memories).toEqual([]);
   });
+
+  it("reads each memory's registration and escaped text when it returns the page", async () => {
+    const { invoke } = createMockBackend(() => FIXED_NOW);
+    const workspace = (await read(invoke)).workspaces[0]?.workspace_id ?? "";
+    const added = (await invoke("settings_memory_add", {
+      scope: "global",
+      workspace_id: null,
+      text: "Prefer\u200B SI units.",
+    })) as MemoriesView;
+    const first = added.memories[0];
+    expect(first?.workspace_registered).toBe(false);
+    expect(first?.display_text).toBe("Prefer\\u{200b} SI units.");
+    const moved = (await invoke("settings_memory_update", {
+      id: first?.id,
+      revision: 1,
+      scope: "workspace",
+      workspace_id: workspace,
+      text: "Prefer SI units.",
+    })) as MemoriesView;
+    expect(moved.memories[0]?.workspace_registered).toBe(true);
+  });
 });

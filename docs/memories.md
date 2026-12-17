@@ -17,7 +17,9 @@ still planned.
   `enabled`, `always`, its source (typed by the operator, or a model's
   approved proposal with the session), and its creation and change times.
   Changes check the revision and report `memory_conflict` instead of
-  overwriting. A damaged file is reported as `memory_store_damaged` and never
+  overwriting. Reads take the same lock, so a read never meets a file being
+  replaced. A damaged file, including an empty one with no unfinished first
+  write beside it, is reported as `memory_store_damaged` and never
   rewritten. A text is at most 2,048 bytes, the store holds at most 500, and
   a text with a known credential marker is refused with
   `memory_looks_like_credential`; other secrets are not detected.
@@ -50,7 +52,9 @@ still planned.
   approval of the exact text and scope, whatever the workspace's
   preferences, and is recorded in the model action journal. The store checks
   the switch again under its lock when it saves, so turning proposals off
-  while an approval waits saves nothing (`memory_proposals_off`). Only an approved
+  while an approval waits saves nothing (`memory_proposals_off`). A save whose
+  outcome is uncertain ends the turn, so nothing proposes it again before the
+  operator can check the Memories page. Only an approved
   call saves the memory. A text the store would refuse is answered before any
   approval.
 

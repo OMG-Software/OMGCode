@@ -537,7 +537,7 @@ pub fn is_current(data_root: &Path, session_workspace: Uuid, prompt: &MemoriesPr
 /// Which memories a session recorded in a workspace receives.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SessionScope {
-    /// A review session: none.
+    /// A review session: global memories only.
     Review,
     /// Global memories and those of this registered workspace.
     Workspace(Uuid),

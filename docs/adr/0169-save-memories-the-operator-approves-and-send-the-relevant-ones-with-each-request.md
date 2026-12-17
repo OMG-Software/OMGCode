@@ -36,6 +36,13 @@ memories.
   stale revision is refused with `memory_conflict`, so a concurrent edit is
   reported, not overwritten. A file that fails its checks is reported as
   `memory_store_damaged` and is never rewritten. Reads are bounded to 4 MiB.
+  Reads take the same lock: on Windows an open reader blocks the rename, and
+  on Linux a replaced file fails the private-file checks a reader makes. On
+  Windows a lock file held by another handle cannot be opened, and that
+  sharing violation counts as busy, so a second caller waits too.
+- The first write creates an empty store file and renames its synced stage
+  over it, so an empty store file beside a stage is a first write that did
+  not finish and reads as empty; an empty store file alone is damage.
 - A text is at most 2,048 bytes after trimming and has no control characters
   other than newlines and tabs. The store holds at most 500 memories. A text
   with a known credential marker (a private key block, or an Anthropic,

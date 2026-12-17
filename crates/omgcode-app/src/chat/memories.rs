@@ -4,7 +4,8 @@
 //! resolves which workspace's memories apply, drops a memory that holds the
 //! turn's known token, and counts the message in the context estimate. Every
 //! provider receives the same labelled user message, so memories work with any
-//! model connection. A review session carries none.
+//! model connection. A review session carries global memories only: never a
+//! workspace's, whose project facts are not the reviewed repository's.
 //!
 //! A store that cannot be read loads nothing and the turn runs without
 //! memories: the `settings` window's Memories page shows the failure. Nothing
@@ -33,9 +34,8 @@ pub(super) fn load(
         return None;
     }
     let workspace = match memory::session_scope(data_root, journal.snapshot().workspace_id) {
-        SessionScope::Review => return None,
         SessionScope::Workspace(workspace) => Some(workspace),
-        SessionScope::GlobalOnly => None,
+        SessionScope::Review | SessionScope::GlobalOnly => None,
     };
     // A memory that holds the configured server token is never sent.
     if let Some(token) = token.filter(|token| !token.is_empty()) {

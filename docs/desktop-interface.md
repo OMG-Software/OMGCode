@@ -2326,7 +2326,9 @@ Since 0.108.0 (ADR-0169) the **Chat** group lists a **Memories** page after
 sends with chat requests to every kind of connection, and two switches:
 
 - **Send saved memories with chat requests.** Off keeps every memory and
-  sends none, and a running turn ends before its next request.
+  sends none. A running turn that carries chosen memories ends before its
+  next request; a turn that carries none goes on, so the switch is not a way
+  to stop a turn.
 - **Let models propose memories (each needs your approval).** Off removes
   the `memory_propose` tool from new turns.
 
@@ -2338,11 +2340,22 @@ can receive the text. A search box and a **Show** filter (all, global, or one
 workspace) narrow the list. Each row shows the text as plain text, its scope,
 its source (typed, or proposed by a model in a named session and approved),
 its revision, and its last change, with **Edit**, **Disable** or **Enable**,
-and **Delete**, which asks again in the row. A memory of a workspace that is
+and **Delete**, which asks again in the row. The row's text and the
+buttons' names use core's `display_safe` text, so an invisible or
+direction-changing character shows as an escape; the editor edits the saved
+text and shows the escaped saved text above it. While a change is saved the
+editor and the row buttons are locked, and a read the window asks for
+meanwhile runs once it finishes. A memory of a workspace that is
 no longer registered is shown as such and is never sent.
 
 Every change carries the revision the page showed. A change that meets
-`memory_conflict` or `memory_not_found` reloads the page and says so. A store
+`memory_conflict` or `memory_not_found` reloads the page and says so. When
+the memory being edited changed or was deleted meanwhile, the editor keeps
+the draft, disables **Save**, and offers **Use my draft over the change** or
+**Add my draft as a new memory**; nothing takes the new revision without
+that choice. Each request reads the settings store before it changes the
+memory store, so a busy settings store fails the request before anything is
+saved, never after. A store
 that cannot be read shows its code in a banner and disables every control;
 nothing rewrites it. A text with a known credential marker is refused with
 `memory_looks_like_credential`. The page never renders a memory as markup.

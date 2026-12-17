@@ -14,7 +14,9 @@ import { buttonByText, choose, installFakeIpc, mountRoot, rejection, settle } fr
 const WORKSPACE = "11111111-1111-4111-8111-111111111111";
 
 function memory(overrides: Partial<MemoryView> = {}): MemoryView {
+  const text = overrides.text ?? "Prefer metric units.";
   return {
+    display_text: text,
     id: "22222222-2222-4222-8222-222222222222",
     revision: 1,
     scope: "global",
@@ -52,10 +54,13 @@ function switchNamed(root: ParentNode, label: string): HTMLInputElement {
   return found;
 }
 
+let memoriesPage: ReturnType<typeof createMemoriesPage> | null = null;
+
 async function mount(view: MemoriesView, handlers = {}) {
   const ipc = installFakeIpc({ settings_memories: () => view, ...handlers });
   const root = mountRoot();
   const memories = createMemoriesPage();
+  memoriesPage = memories;
   root.append(memories.element);
   memories.refresh();
   await settle();
@@ -225,6 +230,114 @@ describe("the Memories page (ADR-0169)", () => {
       enabled: true,
       always: false,
     });
+  });
+
+  it("shows core's escaped text in the list and beside Save, and edits the saved text", async () => {
+    const shown = memory({
+      text: "Prefer\u200B SI units.",
+      display_text: "Prefer\\u{200b} SI units.",
+    });
+    const { root } = await mount(page({ memories: [shown] }));
+    expect(root.querySelector(".memory-text")?.textContent).toBe("Prefer\\u{200b} SI units.");
+    expect(buttonByText(root, "Edit").getAttribute("aria-label")).toContain("\\u{200b}");
+    buttonByText(root, "Edit").click();
+    expect(root.querySelector(".memory-saved")?.textContent).toBe(
+      "Saved text: Prefer\\u{200b} SI units.",
+    );
+    const text = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Memory text"]');
+    expect(text?.value).toBe("Prefer\u200B SI units.");
+  });
+
+  it("keeps a stale draft until the operator chooses to save it over the change", async () => {
+    const shown = memory({ revision: 1 });
+    const changed = memory({ revision: 2, enabled: false, text: "Prefer SI units." });
+    const { ipc, root } = await mount(page({ memories: [shown] }), {
+      settings_memory_update: (args: Record<string, unknown>) =>
+        args.revision === 2
+          ? page({ memories: [{ ...changed, revision: 3, text: "My draft." }] })
+          : page({ memories: [changed] }),
+    });
+    buttonByText(root, "Edit").click();
+    const text = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Memory text"]');
+    if (text === null) {
+      throw new Error("no editor");
+    }
+    text.value = "My draft.";
+    text.dispatchEvent(new Event("input"));
+    // The row's Disable changes the memory while the editor is open.
+    buttonByText(root, "Disable").click();
+    await settle();
+    expect(root.textContent).toContain("This memory changed after you opened it.");
+    expect(buttonByText(root, "Save").disabled).toBe(true);
+    expect(text.value).toBe("My draft.");
+
+    buttonByText(root, "Use my draft over the change").click();
+    expect(buttonByText(root, "Save").disabled).toBe(false);
+    buttonByText(root, "Save").click();
+    await settle();
+    expect(ipc.callsTo("settings_memory_update").at(-1)?.args).toMatchObject({
+      revision: 2,
+      text: "My draft.",
+    });
+    expect(root.querySelector(".memory-editor")?.hasAttribute("hidden")).toBe(true);
+  });
+
+  it("offers a deleted memory's draft as a new memory", async () => {
+    const shown = memory();
+    let reads = 0;
+    const { ipc, root } = await mount(page({ memories: [shown] }), {
+      settings_memories: () => {
+        reads += 1;
+        return reads === 1 ? page({ memories: [shown] }) : page();
+      },
+      settings_memory_update: () => rejection("memory_not_found", "No memory has this id."),
+      settings_memory_add: () => page({ memories: [memory({ text: "Prefer metric units." })] }),
+    });
+    buttonByText(root, "Edit").click();
+    buttonByText(root, "Save").click();
+    await settle();
+    expect(root.textContent).toContain("This memory was deleted after you opened it.");
+    buttonByText(root, "Add my draft as a new memory").click();
+    buttonByText(root, "Save").click();
+    await settle();
+    expect(ipc.callsTo("settings_memory_add")).toHaveLength(1);
+  });
+
+  it("locks the editor while a save runs and reads again after a refresh asked meanwhile", async () => {
+    let finish: (view: MemoriesView) => void = () => undefined;
+    const { ipc, root } = await mount(page({ memories: [memory()] }), {
+      settings_memory_add: () =>
+        new Promise<MemoriesView>((resolve) => {
+          finish = resolve;
+        }),
+    });
+    buttonByText(root, ADD_LABEL).click();
+    const text = root.querySelector<HTMLTextAreaElement>('textarea[aria-label="Memory text"]');
+    if (text === null) {
+      throw new Error("no editor");
+    }
+    text.value = "Use tabs.";
+    text.dispatchEvent(new Event("input"));
+    buttonByText(root, "Save").click();
+    await settle();
+    expect(text.disabled).toBe(true);
+    expect(buttonByText(root, "Cancel").disabled).toBe(true);
+    expect(buttonByText(root, "Edit").disabled).toBe(true);
+    // A refresh asked for now waits for the save.
+    const reads = ipc.callsTo("settings_memories").length;
+    memoriesPage?.refresh();
+    expect(ipc.callsTo("settings_memories")).toHaveLength(reads);
+    finish(
+      page({
+        memories: [
+          memory(),
+          memory({ id: "33333333-3333-4333-8333-333333333333", text: "Use tabs." }),
+        ],
+      }),
+    );
+    await settle();
+    expect(ipc.callsTo("settings_memories")).toHaveLength(reads + 1);
+    expect(text.disabled).toBe(false);
   });
 
   it("filters by words and by scope", async () => {

@@ -143,7 +143,9 @@ replay unchanged. Since the memory proposal tool (ADR-0169) the schema is
 `memory_propose`; an older build refuses a manifest that lists thirteen.
 A version-3 manifest may also carry `memories`: up to twelve entries, each a
 saved memory's `id`, `revision`, `scope` (`global` or `workspace`), and the
-SHA-256 of the text the request carried. The text itself is never journaled,
+SHA-256 of the text the request carried. The memory text is never journaled
+as a message of its own, though a model reply that repeats it is recorded
+like any other reply,
 an older build refuses a manifest with the field, and a version-2 journal
 never carries it ([memories](memories.md)).
 A Git write's tool result carries the new commit, index tree, or reference id;

@@ -5,8 +5,14 @@
 //! can reach is refused rather than followed. A write holds the exclusive
 //! lock on `memories-v1/lock`, reads the current file, applies one change,
 //! writes it to a fresh `stage` file, syncs it, renames it over the store,
-//! and syncs the directory. Readers take no lock: each replacement is one
-//! rename, so a reader sees the whole old file or the whole new one.
+//! and syncs the directory. Readers take the same lock, because a file a
+//! reader holds open blocks the rename on Windows, and on Linux a replaced
+//! file no longer passes the private-file checks a reader makes.
+//!
+//! The first write creates an empty store file before it renames the synced
+//! stage over it, so an empty store file beside a stage is a first write that
+//! did not finish and reads as an empty store. An empty store file with no
+//! stage is damage.
 
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
@@ -17,7 +23,7 @@ use omgcode_platform::private_store::PrivateDirectory;
 use serde::{Deserialize, Serialize};
 
 use super::{MAX_MEMORIES, MemoryError, MemoryRecord, MemorySettings, MemorySnapshot, check_text};
-use crate::storage::LockedFile;
+use crate::storage::{self, LockedFile};
 
 const DIRECTORY: &str = "memories-v1";
 const STORE_FILE: &str = "memories.json";
@@ -41,11 +47,12 @@ struct StoreFile {
     records: Vec<MemoryRecord>,
 }
 
-/// Read the store; see [`super::load`].
+/// Read the store under its lock; see [`super::load`].
 pub(super) fn load(data_root: &Path) -> Result<MemorySnapshot, MemoryError> {
     let Some(directory) = open_directory(data_root, false)? else {
         return Ok(MemorySnapshot::default());
     };
+    let _lock = lock(&directory)?;
     read(&directory)
 }
 
@@ -89,13 +96,25 @@ fn open_directory(data_root: &Path, create: bool) -> Result<Option<PrivateDirect
     Ok(Some(created))
 }
 
-/// Take the store's writer lock, waiting up to [`BUSY_WAIT`].
+/// Take the store's lock, waiting up to [`BUSY_WAIT`].
 fn lock(directory: &PrivateDirectory) -> Result<LockedFile, MemoryError> {
     let name = OsStr::new(LOCK_FILE);
     let started = Instant::now();
     loop {
         let file = if directory.exists(name).map_err(io("inspected"))? {
-            directory.open_file(name, true).map_err(io("locked"))?
+            match directory.open_file(name, true) {
+                Ok(file) => file,
+                // On Windows another holder's handle shares reading only, so
+                // opening the lock file fails while it is held: wait for it.
+                Err(error) if storage::is_sharing_violation(&error) => {
+                    if started.elapsed() >= BUSY_WAIT {
+                        return Err(MemoryError::Busy);
+                    }
+                    std::thread::sleep(BUSY_POLL);
+                    continue;
+                }
+                Err(error) => return Err(io("locked")(error)),
+            }
         } else {
             match directory.create_file(name) {
                 Ok(file) => file,
@@ -129,9 +148,17 @@ fn read(directory: &PrivateDirectory) -> Result<MemorySnapshot, MemoryError> {
     if u64::try_from(bytes.len()).map_or(true, |length| length > MAX_FILE_BYTES) {
         return Err(MemoryError::Damaged("the file is larger than 4 MiB"));
     }
-    // The empty file the first write creates before replacing it.
+    // The empty file the first write creates before it renames the synced
+    // stage over it. Without a stage, an empty file is a store that lost its
+    // contents, and nothing replaces it with an empty one.
     if bytes.is_empty() {
-        return Ok(MemorySnapshot::default());
+        if directory
+            .exists(OsStr::new(STAGE_FILE))
+            .map_err(io("inspected"))?
+        {
+            return Ok(MemorySnapshot::default());
+        }
+        return Err(MemoryError::Damaged("the file is empty"));
     }
     let parsed: StoreFile = serde_json::from_slice(&bytes)
         .map_err(|_| MemoryError::Damaged("the file is not valid"))?;

@@ -51,6 +51,8 @@ export function createMemoriesPage(): MemoriesPage {
   let error: string | null = null;
   let editing: Editing | null = null;
   let confirmingDelete: string | null = null;
+  // A read asked for while a change or read runs, done once it settles.
+  let refreshPending = false;
 
   const useSwitch = el("input", {
     attrs: { type: "checkbox", id: "memory-use-switch", "aria-label": USE_SWITCH_LABEL },
@@ -94,12 +96,19 @@ export function createMemoriesPage(): MemoriesPage {
   const alwaysBox = el("input", { attrs: { type: "checkbox", "aria-label": "Always send" } });
   const saveButton = button("Save", () => void save(), { class: "primary" });
   const cancelButton = button("Cancel", () => closeEditor());
+  // The saved text of the memory being edited, escaped by core, so a hidden
+  // character in a model's approved text shows beside Save.
+  const savedPreview = el("p", { class: "memory-saved muted" });
+  // Shown when the memory changed or was deleted after the editor opened.
+  const staleNote = el("p", { class: "memory-warning", attrs: { role: "status" } });
+  const staleButton = button("Use my draft over the change", () => adoptChange());
   textInput.addEventListener("input", () => drawEditor());
   scopeSelect.addEventListener("change", () => drawEditor());
   const editor = el(
     "div",
     { class: "memory-editor" },
     editorTitle,
+    savedPreview,
     textInput,
     counter,
     el("label", { class: "field" }, el("span", { text: "Scope" }), scopeSelect),
@@ -111,7 +120,8 @@ export function createMemoriesPage(): MemoriesPage {
       alwaysBox,
       "Always send in its scope, whatever the message says",
     ),
-    el("div", { class: "row-actions save-row" }, cancelButton, saveButton),
+    staleNote,
+    el("div", { class: "row-actions save-row" }, staleButton, cancelButton, saveButton),
   );
   editor.hidden = true;
 
@@ -174,7 +184,45 @@ export function createMemoriesPage(): MemoriesPage {
     }
     busy = false;
     draw();
+    if (refreshPending) {
+      refreshPending = false;
+      void run(settingsApi.memories);
+    }
     return done;
+  }
+
+  /** The saved memory the editor changes, if it still exists in the view. */
+  function editedMemory(): MemoryView | undefined {
+    const id = editing?.id ?? null;
+    return id === null ? undefined : view?.memories.find((memory) => memory.id === id);
+  }
+
+  /**
+   * Whether the memory changed or was deleted since the editor opened. Save is then refused by
+   * Rust, so the editor says so and waits for the operator's choice.
+   */
+  function editorStale(): boolean {
+    if (editing === null || editing.id === null) {
+      return false;
+    }
+    return editedMemory()?.revision !== editing.revision;
+  }
+
+  /**
+   * The operator's explicit choice after a change: keep the draft and save it over the memory's
+   * current revision, or, once it was deleted, save the draft as a new memory.
+   */
+  function adoptChange(): void {
+    if (editing === null || busy) {
+      return;
+    }
+    const current = editedMemory();
+    editing =
+      current === undefined
+        ? { id: null, revision: 0 }
+        : { id: current.id, revision: current.revision };
+    draw();
+    textInput.focus();
   }
 
   function workspaceName(workspaceId: string | null): string {
@@ -219,7 +267,7 @@ export function createMemoriesPage(): MemoriesPage {
   }
 
   function openEditor(memory: MemoryView | null): void {
-    if (view === null || view.error !== null) {
+    if (busy || view === null || view.error !== null) {
       return;
     }
     editing =
@@ -234,6 +282,9 @@ export function createMemoriesPage(): MemoriesPage {
   }
 
   function closeEditor(): void {
+    if (busy) {
+      return;
+    }
     editing = null;
     draw();
     addButton.focus();
@@ -302,7 +353,7 @@ export function createMemoriesPage(): MemoriesPage {
   }
 
   function memoryRow(memory: MemoryView): HTMLElement {
-    const body = el("p", { class: "memory-text", text: memory.text });
+    const body = el("p", { class: "memory-text", text: memory.display_text });
     const details = facts([
       ["Scope", scopeLabel(memory)],
       ["Source", memory.source === "operator" ? "Added by you" : "Model proposal you approved"],
@@ -313,7 +364,7 @@ export function createMemoriesPage(): MemoriesPage {
       ["Revision", String(memory.revision)],
       ["Updated", memory.updated_at],
     ]);
-    const short = neutralise(memory.text.slice(0, 40));
+    const short = neutralise(memory.display_text.slice(0, 40));
     const actions = el("div", { class: "row-actions" });
     if (confirmingDelete === memory.id) {
       actions.append(
@@ -335,6 +386,10 @@ export function createMemoriesPage(): MemoriesPage {
       });
       del.setAttribute("aria-label", `Delete memory: ${short}`);
       actions.append(edit, state, del);
+    }
+    // No row change starts while another change is saved.
+    for (const control of Array.from(actions.querySelectorAll("button"))) {
+      control.disabled = busy;
     }
     const item = el("li", { class: memory.enabled ? "row memory-row" : "row memory-row disabled" });
     item.append(el("div", { class: "row-body" }, body, details, actions));
@@ -379,6 +434,12 @@ export function createMemoriesPage(): MemoriesPage {
   }
 
   function drawEditor(): void {
+    // While a change is saved, the draft it took stays as it was sent.
+    for (const control of [textInput, scopeSelect, enabledBox, alwaysBox]) {
+      control.disabled = busy;
+    }
+    cancelButton.disabled = busy;
+    staleButton.disabled = busy;
     const open = editing !== null;
     editor.hidden = !open;
     if (editorCard !== null) {
@@ -388,11 +449,24 @@ export function createMemoriesPage(): MemoriesPage {
       return;
     }
     editorTitle.textContent = editing?.id === null ? "Add a memory" : "Edit memory";
+    const current = editedMemory();
+    savedPreview.textContent = current === undefined ? "" : `Saved text: ${current.display_text}`;
+    savedPreview.hidden = current === undefined;
+    const stale = editorStale();
+    staleNote.textContent = !stale
+      ? ""
+      : current === undefined
+        ? "This memory was deleted after you opened it. Your draft is kept."
+        : "This memory changed after you opened it. Its saved text is shown above; your draft is kept.";
+    staleNote.hidden = !stale;
+    staleButton.hidden = !stale;
+    staleButton.textContent =
+      current === undefined ? "Add my draft as a new memory" : "Use my draft over the change";
     const bytes = textBytes(textInput.value);
     counter.textContent = `${bytes} of ${view.max_text_bytes} bytes`;
     counter.classList.toggle("over", bytes > view.max_text_bytes);
     globalWarning.hidden = scopeSelect.value !== "global";
-    saveButton.disabled = bytes === 0 || bytes > view.max_text_bytes;
+    saveButton.disabled = stale || bytes === 0 || bytes > view.max_text_bytes;
   }
 
   function draw(): void {
@@ -423,6 +497,10 @@ export function createMemoriesPage(): MemoriesPage {
   return {
     element,
     refresh() {
+      if (busy) {
+        refreshPending = true;
+        return;
+      }
       void run(settingsApi.memories);
     },
   };

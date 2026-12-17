@@ -248,3 +248,24 @@ fn the_view_serializes_each_memory_with_its_declared_keys() {
     assert!(value["memories"][0]["workspace_id"].is_null());
     assert!(value["error"].is_null());
 }
+
+#[test]
+fn the_list_text_makes_an_invisible_character_visible_and_the_editor_keeps_the_saved_text() {
+    let fixture = Fixture::new();
+    let service = service(&fixture.data);
+    let view = service
+        .settings_memory_add(add(
+            MemoryScopeKind::Global,
+            None,
+            "Prefer\u{200B} SI units.",
+        ))
+        .expect("added");
+    let saved = &view.memories[0];
+    assert_eq!(saved.text, "Prefer\u{200B} SI units.");
+    assert!(!saved.display_text.contains('\u{200B}'));
+    assert!(
+        saved.display_text.contains("\\u{200b}"),
+        "{}",
+        saved.display_text
+    );
+}

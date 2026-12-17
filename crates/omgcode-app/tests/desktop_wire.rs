@@ -805,6 +805,7 @@ fn every_serialized_interface_has_exactly_the_fields_types_ts_declares() {
             workspace_id: Some(id()),
             workspace_registered: true,
             text: "t".to_owned(),
+            display_text: "t".to_owned(),
             enabled: true,
             always: false,
             source: MemorySourceKind::ModelProposal,

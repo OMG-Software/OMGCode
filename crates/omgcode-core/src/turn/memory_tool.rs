@@ -17,10 +17,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::{
-    Access, ActionOutcome, ApprovalOperation, ControlStore, MEMORY_PROPOSE_DIGEST_DOMAIN,
-    ToolArguments, ToolCall, ToolCallError, ToolDefinition, ToolExecution, WorkspaceId,
-    WorkspaceToolDispatcher, WriteGate, WriteRequest, push_field, sanitize_label, sha256_hex,
-    shorten_label,
+    Access, ActionOutcome, ApprovalOperation, ControlStore, FileError,
+    MEMORY_PROPOSE_DIGEST_DOMAIN, TerminalToolError, ToolArguments, ToolCall, ToolCallError,
+    ToolDefinition, ToolExecution, WorkspaceId, WorkspaceToolDispatcher, WriteGate, WriteRequest,
+    push_field, sanitize_label, sha256_hex, shorten_label,
 };
 use crate::memory::{self, MemoryError, MemoryScope, MemorySource, NewMemory};
 
@@ -28,6 +28,9 @@ use crate::memory::{self, MemoryError, MemoryScope, MemorySource, NewMemory};
 pub(super) const NAME: &str = "memory_propose";
 /// The longest operator-facing summary the approval store accepts.
 const MAX_SUMMARY_BYTES: usize = 256;
+/// What the model is told when a save may or may not have happened.
+const UNCERTAIN_MESSAGE: &str = "The memory may or may not have been saved. Do not propose it \
+again in this turn; the operator can check the Memories page.";
 
 /// The scope a model proposes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -230,11 +233,17 @@ impl WorkspaceToolDispatcher<'_> {
                 ActionOutcome::Succeeded,
             ),
             // A failed replacement may have reached the disk before its
-            // directory sync failed.
-            Err(error @ MemoryError::Io { .. }) => (
-                ToolExecution::recoverable(error.code(), call),
-                ActionOutcome::Uncertain,
-            ),
+            // directory sync failed. As with every other uncertain change,
+            // the turn ends, so no later call proposes it again before the
+            // operator can see whether it was saved.
+            Err(error @ MemoryError::Io { .. }) => {
+                let mut execution =
+                    ToolExecution::recoverable_detail(error.code(), call, UNCERTAIN_MESSAGE);
+                execution.terminal = Some(TerminalToolError::Failed(FileError::Native(
+                    std::io::Error::other("memory save outcome is uncertain"),
+                )));
+                (execution, ActionOutcome::Uncertain)
+            }
             Err(error) => (
                 ToolExecution::recoverable(error.code(), call),
                 ActionOutcome::Failed,

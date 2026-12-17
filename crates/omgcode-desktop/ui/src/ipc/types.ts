@@ -309,7 +309,10 @@ export interface MemoryView {
   workspace_id: string | null;
   /** Whether that workspace is registered; a memory of an unregistered one is never sent. */
   workspace_registered: boolean;
+  /** The saved text, for the editor and for change requests only. */
   text: string;
+  /** The text as the list shows it, escaped by core so invisible characters are visible. */
+  display_text: string;
   enabled: boolean;
   /** Whether every request in its scope carries it, ahead of the keyword match. */
   always: boolean;

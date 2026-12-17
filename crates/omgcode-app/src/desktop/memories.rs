@@ -13,6 +13,8 @@
 //! edit may keep the scope it already has even when that workspace has since
 //! been unregistered; such a memory is never sent.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -23,6 +25,7 @@ use omgcode_core::control::ControlStore;
 use omgcode_core::memory::{
     self, MemoryEdit, MemoryError, MemoryRecord, MemoryScope, MemorySource, NewMemory,
 };
+use omgcode_core::turn::display_safe;
 
 /// What the Memories page shows.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -71,7 +74,12 @@ pub struct MemoryView {
     /// Whether that workspace is registered; a memory of an unregistered one
     /// is never sent.
     pub workspace_registered: bool,
+    /// The saved text, for the editor and for change requests only.
     pub text: String,
+    /// The text as the list shows it, escaped by core's `display_safe` so an
+    /// invisible or direction-changing character beside the row's controls
+    /// is visible.
+    pub display_text: String,
     pub enabled: bool,
     pub always: bool,
     /// `operator` or `model_proposal`.
@@ -148,38 +156,24 @@ impl DesktopService {
     /// `busy` when the settings store stays held, `control` when it is
     /// invalid.
     pub fn settings_memories(&self) -> Result<MemoriesView, DesktopError> {
+        Ok(self.workspace_context()?.page(&self.inner.data_root))
+    }
+
+    /// What the page needs from the settings store, read before a change is
+    /// committed: a settings store held past its wait then fails the request
+    /// before anything is saved, never after, so a saved change is never
+    /// reported as failed and repeated.
+    fn workspace_context(&self) -> Result<WorkspaceContext, DesktopError> {
         let store = self.inner.open_control()?;
-        let workspaces = store.as_ref().map(scope_workspaces).unwrap_or_default();
-        let (snapshot, error) = match memory::load(&self.inner.data_root) {
-            Ok(snapshot) => (snapshot, None),
-            Err(error) => (
-                memory::MemorySnapshot::default(),
-                Some(MemoryErrorView {
-                    code: error.code(),
-                    message: message(&error),
-                }),
-            ),
-        };
-        let registered = |id: Uuid| {
-            store
-                .as_ref()
-                .is_some_and(|store| store.registered_workspace(id).is_some())
-        };
-        let mut memories: Vec<MemoryView> = snapshot
-            .records
-            .iter()
-            .map(|record| view(record, &registered))
-            .collect();
-        memories.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
-        Ok(MemoriesView {
-            use_memories: snapshot.settings.use_memories,
-            proposals: snapshot.settings.proposals,
-            error,
-            workspaces,
-            memories,
-            max_text_bytes: memory::MAX_MEMORY_TEXT_BYTES,
-            max_memories: memory::MAX_MEMORIES,
-        })
+        Ok(store
+            .as_ref()
+            .map_or_else(WorkspaceContext::default, |store| WorkspaceContext {
+                offered: scope_workspaces(store),
+                registered: store
+                    .workspaces()
+                    .map(|workspace| *workspace.id().as_uuid())
+                    .collect(),
+            }))
     }
 
     /// `settings` only. Save a new memory the operator typed.
@@ -193,7 +187,8 @@ impl DesktopService {
         &self,
         request: MemoryAddRequest,
     ) -> Result<MemoriesView, DesktopError> {
-        let scope = self.checked_scope(request.scope, request.workspace_id, None)?;
+        let context = self.workspace_context()?;
+        let scope = context.checked_scope(request.scope, request.workspace_id, None)?;
         memory::add(
             &self.inner.data_root,
             NewMemory {
@@ -205,7 +200,7 @@ impl DesktopService {
             },
         )
         .map_err(|error| store_error(&error))?;
-        self.settings_memories()
+        Ok(context.page(&self.inner.data_root))
     }
 
     /// `settings` only. Change one memory against the revision the page
@@ -223,7 +218,8 @@ impl DesktopService {
             .map_err(|error| store_error(&error))?
             .record(request.id)
             .map(|record| record.scope);
-        let scope = self.checked_scope(request.scope, request.workspace_id, current)?;
+        let context = self.workspace_context()?;
+        let scope = context.checked_scope(request.scope, request.workspace_id, current)?;
         memory::edit(
             &self.inner.data_root,
             request.id,
@@ -236,7 +232,7 @@ impl DesktopService {
             },
         )
         .map_err(|error| store_error(&error))?;
-        self.settings_memories()
+        Ok(context.page(&self.inner.data_root))
     }
 
     /// `settings` only. Delete one memory against the revision the page
@@ -250,9 +246,10 @@ impl DesktopService {
         &self,
         request: MemoryDeleteRequest,
     ) -> Result<MemoriesView, DesktopError> {
+        let context = self.workspace_context()?;
         memory::delete(&self.inner.data_root, request.id, request.revision)
             .map_err(|error| store_error(&error))?;
-        self.settings_memories()
+        Ok(context.page(&self.inner.data_root))
     }
 
     /// `settings` only. Set whether chat uses memories and whether models
@@ -266,13 +263,56 @@ impl DesktopService {
         &self,
         request: MemorySwitchesRequest,
     ) -> Result<MemoriesView, DesktopError> {
+        let context = self.workspace_context()?;
         memory::change_settings(
             &self.inner.data_root,
             request.use_memories,
             request.proposals,
         )
         .map_err(|error| store_error(&error))?;
-        self.settings_memories()
+        Ok(context.page(&self.inner.data_root))
+    }
+}
+
+/// The settings-store facts the page shows, read once per request.
+#[derive(Default)]
+struct WorkspaceContext {
+    /// The workspaces a memory can be scoped to.
+    offered: Vec<MemoryWorkspaceView>,
+    /// Every registered workspace.
+    registered: HashSet<Uuid>,
+}
+
+impl WorkspaceContext {
+    /// The page, with the memory store read now. A store that cannot be read
+    /// is shown as an error with the built-in switches and no memories.
+    fn page(self, data_root: &std::path::Path) -> MemoriesView {
+        let (snapshot, error) = match memory::load(data_root) {
+            Ok(snapshot) => (snapshot, None),
+            Err(error) => (
+                memory::MemorySnapshot::default(),
+                Some(MemoryErrorView {
+                    code: error.code(),
+                    message: message(&error),
+                }),
+            ),
+        };
+        let registered = |id: Uuid| self.registered.contains(&id);
+        let mut memories: Vec<MemoryView> = snapshot
+            .records
+            .iter()
+            .map(|record| view(record, &registered))
+            .collect();
+        memories.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+        MemoriesView {
+            use_memories: snapshot.settings.use_memories,
+            proposals: snapshot.settings.proposals,
+            error,
+            workspaces: self.offered,
+            memories,
+            max_text_bytes: memory::MAX_MEMORY_TEXT_BYTES,
+            max_memories: memory::MAX_MEMORIES,
+        }
     }
 
     /// The core scope for a requested one. A workspace must be one the page
@@ -287,18 +327,11 @@ impl DesktopService {
             (MemoryScopeKind::Global, None) => Ok(MemoryScope::Global),
             (MemoryScopeKind::Workspace, Some(workspace_id)) => {
                 let scope = MemoryScope::Workspace { workspace_id };
-                if kept == Some(scope) {
-                    return Ok(scope);
-                }
                 let offered = self
-                    .inner
-                    .open_control()?
-                    .as_ref()
-                    .map(scope_workspaces)
-                    .unwrap_or_default()
+                    .offered
                     .iter()
                     .any(|workspace| workspace.workspace_id == workspace_id);
-                if offered {
+                if kept == Some(scope) || offered {
                     Ok(scope)
                 } else {
                     Err(DesktopError::invalid_request(
@@ -349,6 +382,7 @@ fn view(record: &MemoryRecord, registered: &dyn Fn(Uuid) -> bool) -> MemoryView 
         workspace_id,
         workspace_registered: workspace_id.is_some_and(registered),
         text: record.text.clone(),
+        display_text: display_safe(&record.text),
         enabled: record.enabled,
         always: record.always,
         source,

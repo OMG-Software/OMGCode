@@ -157,6 +157,8 @@ fn a_damaged_file_is_reported_and_never_replaced_by_an_empty_store() {
     add(&root.path, new(MemoryScope::Global, "Keep me.")).expect("add");
     let path = root.path.join("memories-v1/memories.json");
     for bytes in [
+        // An empty file with no stage beside it lost its contents.
+        &b""[..],
         &b"not json"[..],
         br#"{"version":2,"revision":1,"settings":{"use_memories":true,"proposals":true},"records":[]}"#,
         br#"{"version":1,"revision":1,"settings":{"use_memories":true,"proposals":true},"records":[],"extra":1}"#,
@@ -431,4 +433,46 @@ fn a_workspace_memory_is_withdrawn_without_its_registered_workspace() {
         SessionScope::GlobalOnly
     );
     assert!(!is_current(&root.path, workspace, &prompt));
+}
+
+#[test]
+fn an_empty_store_beside_a_stage_is_an_unfinished_first_write() {
+    let root = root();
+    add(&root.path, new(MemoryScope::Global, "Keep me.")).expect("add");
+    let directory = root.path.join("memories-v1");
+    // The state a crash leaves between the first write's empty target and
+    // its rename: a synced stage and an empty store file.
+    std::fs::write(directory.join("memories.json"), b"").expect("empty");
+    std::fs::write(directory.join("stage"), b"{}").expect("stage");
+    let snapshot = load(&root.path).expect("an unfinished first write reads as empty");
+    assert!(snapshot.records.is_empty());
+    // The next write replaces both.
+    add(&root.path, new(MemoryScope::Global, "Prefer metric units.")).expect("add");
+    assert_eq!(load(&root.path).expect("load").records.len(), 1);
+    assert!(!directory.join("stage").exists());
+}
+
+#[test]
+fn a_reader_waits_for_a_writer_and_sees_the_whole_new_store() {
+    let root = root();
+    add(&root.path, new(MemoryScope::Global, "First.")).expect("add");
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let writer = {
+        let path = root.path.clone();
+        let barrier = std::sync::Arc::clone(&barrier);
+        std::thread::spawn(move || {
+            store::update(&path, |snapshot| {
+                barrier.wait();
+                // Hold the lock long enough for the reader to wait on it.
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                snapshot.settings.proposals = false;
+                Ok(())
+            })
+            .expect("write");
+        })
+    };
+    barrier.wait();
+    let snapshot = load(&root.path).expect("the reader waits rather than failing");
+    writer.join().expect("writer");
+    assert!(!snapshot.settings.proposals, "the read follows the write");
 }
