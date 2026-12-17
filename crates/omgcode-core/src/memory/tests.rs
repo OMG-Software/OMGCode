@@ -117,15 +117,19 @@ fn invalid_text_and_credentials_are_refused() {
     assert!(check_text(&"x".repeat(MAX_MEMORY_TEXT_BYTES)).is_ok());
     assert!(check_text(&"x".repeat(MAX_MEMORY_TEXT_BYTES + 1)).is_err());
     assert_eq!(check_text("a\n\tb").expect("tab and line break"), "a\n\tb");
-    for secret in [
+    // A failure names the sample by position and never prints it.
+    for (index, sample) in [
         "-----BEGIN OPENSSH PRIVATE KEY-----",
         "my key is sk-ant-abc",
         "token ghp_0123456789",
         "AKIAABCDEFGHIJKLMNOP",
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         assert!(
-            matches!(check_text(secret), Err(MemoryError::LooksLikeCredential)),
-            "{secret}"
+            matches!(check_text(sample), Err(MemoryError::LooksLikeCredential)),
+            "credential sample {index} was not refused"
         );
     }
     assert!(check_text("AKIA is a prefix").is_ok());
