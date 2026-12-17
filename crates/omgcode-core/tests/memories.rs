@@ -373,7 +373,9 @@ fn chosen_memories_reach_every_request_as_untrusted_user_text_and_the_manifest_h
     assert_eq!(by_id(workspace.id)["revision"], workspace.revision);
     assert_eq!(by_id(workspace.id)["sha256"], digest(&workspace.text));
     assert_eq!(by_id(global.id)["scope"], "global");
-    // The text is sent, never journaled.
+    // The text is sent, never journaled. The journal is closed first: Windows
+    // refuses a read of the range it locks.
+    fixture.journal = None;
     let journal = fs::read_to_string(&fixture.journal_path).expect("journal");
     assert!(!journal.contains("just migrate"));
     assert!(!journal.contains("metric units"));

@@ -60,7 +60,10 @@ export const settingsApi = {
    * switch is sent, so a stale view never writes back the other.
    */
   setMemorySwitch: (name: MemorySwitch, on: boolean) =>
-    invokeCommand<MemoriesView>("settings_set_memory_switches", { [name]: on }),
+    invokeCommand<MemoriesView>("settings_set_memory_switches", {
+      use_memories: name === "use_memories" ? on : null,
+      proposals: name === "proposals" ? on : null,
+    }),
   /** Check now: Rust asks GitHub at once and shows a dismissed notice again. */
   checkForUpdates: () => invokeCommand<UpdateView>("settings_check_for_updates", {}),
   chooseRoot: (revision: number) =>

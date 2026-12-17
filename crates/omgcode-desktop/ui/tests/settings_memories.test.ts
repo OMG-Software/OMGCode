@@ -86,7 +86,7 @@ describe("the Memories page (ADR-0167)", () => {
     expect(ipc.callsTo("settings_set_memory_switches")).toEqual([
       {
         command: "settings_set_memory_switches",
-        args: { use_memories: false },
+        args: { use_memories: false, proposals: null },
       },
     ]);
     expect(use.checked).toBe(false);
