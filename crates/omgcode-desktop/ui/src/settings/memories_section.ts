@@ -128,7 +128,7 @@ export function createMemoriesPage(): MemoriesPage {
       "label",
       { class: "switch-row" },
       alwaysBox,
-      "Always send in its scope, whatever the message says",
+      "Always send in its scope, whatever the message says (first in the 12-memory, 8 KiB budget)",
     ),
     staleNote,
     draftPreview,

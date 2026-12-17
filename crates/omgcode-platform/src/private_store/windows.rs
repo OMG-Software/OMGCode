@@ -69,8 +69,8 @@ use super::PrivateFileIdentity;
 use crate::broker::invalid_windows_name;
 use crate::broker::windows::{
     DIRECTORY_ACCESS, SHARE_READ_WRITE, create_relative_secured, creation_time, is_dot_entry,
-    is_name_not_found, open_relative, query_directory_batch, query_identity, rename_onto,
-    validate_directory, validate_regular_file,
+    is_name_not_found, is_native_sharing_violation, open_relative, query_directory_batch,
+    query_identity, rename_onto, validate_directory, validate_regular_file,
 };
 use crate::{DirectoryIdentity, directory_identity};
 
@@ -1041,9 +1041,18 @@ fn validate_name(name: &OsStr) -> io::Result<()> {
 }
 
 /// Reports an absent single name with the same kind Linux returns.
+/// `ERROR_SHARING_VIOLATION`, the Win32 error callers already test for.
+const ERROR_SHARING_VIOLATION: i32 = 32;
+
+/// Turn the native statuses callers act on into their portable forms: an
+/// absent name into `NotFound`, and a sharing violation into the Win32
+/// `ERROR_SHARING_VIOLATION` that a standard-library open reports, so a
+/// caller waiting on another handle sees the same error from either.
 fn map_missing(error: io::Error) -> io::Error {
     if is_name_not_found(&error) {
         io::Error::new(io::ErrorKind::NotFound, "private entry does not exist")
+    } else if is_native_sharing_violation(&error) {
+        io::Error::from_raw_os_error(ERROR_SHARING_VIOLATION)
     } else {
         error
     }
@@ -1582,6 +1591,22 @@ pub(crate) mod tests {
             .expect("missing directory");
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         assert!(fixture.root.names(4).expect("names").is_empty());
+    }
+
+    #[test]
+    fn a_file_another_handle_holds_for_writing_reports_a_sharing_violation() {
+        let fixture = fixture();
+        let held = fixture.root.create_file(OsStr::new("lock")).expect("file");
+        let error = fixture
+            .root
+            .open_file(OsStr::new("lock"), true)
+            .expect_err("the held handle shares reading only");
+        assert_eq!(error.raw_os_error(), Some(ERROR_SHARING_VIOLATION));
+        drop(held);
+        fixture
+            .root
+            .open_file(OsStr::new("lock"), true)
+            .expect("free again");
     }
 
     #[test]

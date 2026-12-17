@@ -158,10 +158,15 @@ memories.
   can turn proposals off.
 - The keyword match is simple. A memory phrased with other words than the
   prompt is not chosen unless it is marked **Always send**.
+- **Always send** is a priority, not a guarantee: those memories are chosen
+  first but share the 12-memory, 8 KiB budget, so past 12 of them, or 8 KiB
+  of their text, those ranked first (by word match, then workspace before
+  global, then the most recently changed) are sent and the rest are not.
 - Deleting a memory stops it being sent. It does not remove copies in session
   journals, backups, or provider data.
 - The Context tab's next-turn estimate has a memories part: the
-  **Always send** memories that apply, which every turn sends. Word-matched
+  **Always send** memories that apply, which every turn sends within the
+  12-memory, 8 KiB budget. Word-matched
   ones depend on the next message and are left out with it; the trigger
   counts both.
 - Still planned: per-workspace and per-session use switches, a **Save memory**

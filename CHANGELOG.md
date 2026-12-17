@@ -17,7 +17,10 @@ Changes are recorded here before a release version is assigned.
     has a revision, text of at most 2,048 bytes, **Enabled**, **Always
     send**, and its source. Changes check the revision (`memory_conflict`),
     a damaged file (an empty one included) is reported and never
-    rewritten, reads take the same lock as writes, the store holds at most
+    rewritten, reads take the same lock as writes (on Windows the private
+    store now reports another handle's sharing violation as the Win32
+    `ERROR_SHARING_VIOLATION`, so a held lock file is waited for), the
+    store holds at most
     500, and a text with a known credential marker is refused.
   - **Memories page.** In the **Chat** group: **Send saved memories with
     chat requests** and **Let models propose memories** switches, both on by

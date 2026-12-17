@@ -482,6 +482,15 @@ describe("context tab", () => {
     tab.showSession(id);
     await settle();
     expect(tab.element.querySelectorAll("tbody tr")).toHaveLength(10);
+    const memoriesPart = (view: ContextBreakdown) =>
+      view.parts.find((one) => one.id === "memories")?.reason;
+    expect(memoriesPart(data)).toBe("chosen_per_message");
+    // With sending switched off the mock, like Rust, says none are sent.
+    await invoke("settings_set_memory_switches", { use_memories: false, proposals: null });
+    const off = (await invoke("session_context_breakdown", {
+      session_id: id,
+    })) as ContextBreakdown;
+    expect(memoriesPart(off)).toBe("memories_off");
     await expect(
       invoke("session_context_breakdown", { session_id: "no-such-session" }),
     ).rejects.toMatchObject({ code: "not_found" });

@@ -1508,7 +1508,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           part("tools", 8_192),
           part("summary", 0, "no_compaction"),
           { ...part("history", 600 + messages * 400), messages },
-          part("memories", 0, "chosen_per_message"),
+          // As Rust reports it: with sending off, no memories are sent.
+          part("memories", 0, memories.use_memories ? "chosen_per_message" : "memories_off"),
           part("skills", 0, "selected_per_turn"),
           part("framing", 320),
         ];

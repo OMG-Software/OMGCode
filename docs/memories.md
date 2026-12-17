@@ -33,7 +33,9 @@ still planned.
   up to 12 memories, at most 8 KiB of text, from the enabled global memories
   and the session workspace's. The match is local: the prompt's words,
   weighted by rarity, against each memory's words. **Always send** memories
-  come first. They travel as one untrusted user-level message after the
+  come first but share that budget: past 12 of them or 8 KiB of their text,
+  those ranked first (by word match, then workspace before global, then the
+  most recently changed) are sent and the rest are not. They travel as one untrusted user-level message after the
   workspace's `AGENTS.md`, labelled as context, not instructions, with
   workspace memories first and a note that they take precedence over global
   ones and the current request over both. The text is never recorded as a

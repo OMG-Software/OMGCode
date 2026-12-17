@@ -1439,7 +1439,8 @@ changes while it is shown, and again when a turn settles; see
   reason such as `preference_disabled`. Skills are loaded only when selected
   for one turn, so the part is always not included (`selected_per_turn`).
   The memories part (ADR-0169) is the labelled message of the enabled
-  memories marked **Always send** that apply to the session, chosen as a
+  memories marked **Always send** that apply to the session, within the
+  12-memory, 8 KiB budget, chosen as a
   turn chooses them for an empty message. Word-matched memories depend on the
   operator's next message, so, like it, they are left out here and counted
   by the trigger. With none marked the part is not included
