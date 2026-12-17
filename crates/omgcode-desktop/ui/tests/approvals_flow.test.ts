@@ -422,9 +422,7 @@ describe("approvals window flow", () => {
       expect(hasButton(review, "Deny")).toBe(false);
       expect(review.querySelector('input[type="checkbox"]')).toBeNull();
       expect(document.activeElement).toBe(review.querySelector(".review-title"));
-      expect(review.querySelector("details.technical")?.textContent).toContain(
-        "Recorded request",
-      );
+      expect(review.querySelector("details.technical")?.textContent).toContain("Recorded request");
     });
 
     it("keeps a chosen history record across polls, even when a request arrives", async () => {
