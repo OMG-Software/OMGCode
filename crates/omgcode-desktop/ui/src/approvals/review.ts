@@ -185,7 +185,7 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
     const pending = detail.approval.state === "pending";
     const exact = detail.binding === "exact";
     // A decided record's request is shown for reading, never with a decision (ADR-0167).
-    const shown = showsRequest(detail);
+    const showRequest = showsRequest(detail);
 
     const result = el("p", { class: "result", attrs: { role: "status" } });
     if (options.notice !== undefined) {
@@ -270,7 +270,7 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
       sync();
     });
 
-    const split = splitChanges(detail.tool, shown ? detail.fields : []);
+    const split = splitChanges(detail.tool, showRequest ? detail.fields : []);
     const fields = el("dl", { class: "fields" });
     for (const field of split.rest) {
       append(
@@ -295,7 +295,7 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
         { class: "tech-list" },
         el("dt", { text: "Binding" }),
         el("dd", { text: bindingLabel(detail) }),
-        ...(shown
+        ...(showRequest
           ? [
               detail.tool === null ? null : el("dt", { text: "Tool" }),
               detail.tool === null ? null : el("dd", { text: detail.tool }),
@@ -332,15 +332,15 @@ export function createReviewPanel(handlers: ReviewHandlers): ReviewPanel {
         reviewHead(
           pending ? "Review" : "History",
           heading,
-          shown ? detail.tool : null,
+          showRequest ? detail.tool : null,
           statusChip(detail),
         ),
         explain === null ? null : el("p", { class: "banner", text: explain }),
         ...networkNotes(detail).map((note) =>
           el("p", { class: "banner network-note", text: note }),
         ),
-        shown && fields.childElementCount > 0 ? card("Request", fields) : null,
-        ...(shown ? changeViews(split) : []),
+        showRequest && fields.childElementCount > 0 ? card("Request", fields) : null,
+        ...(showRequest ? changeViews(split) : []),
         technical,
       ),
       actions,
