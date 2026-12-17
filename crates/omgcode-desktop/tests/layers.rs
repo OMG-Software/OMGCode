@@ -221,6 +221,7 @@ fn settings_window_is_granted_only_its_own_commands() {
             "allow-settings-sign-out-chatgpt",
             "allow-settings-unassign-toolchain-profile",
             "allow-settings-unregister-workspace",
+            "allow-settings-update-skill",
             "allow-settings-updates",
         ]
     );

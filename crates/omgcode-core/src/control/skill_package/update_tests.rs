@@ -261,3 +261,28 @@ fn given_a_stale_revision_when_updated_then_nothing_is_copied() {
     ));
     assert_eq!(fixture.package_directories(), vec![id_text(&old)]);
 }
+
+/// A previous stored copy that is already gone counts as cleaned up, so the
+/// update reports no orphaned package.
+#[test]
+fn given_a_missing_previous_copy_when_updated_then_no_cleanup_error_is_reported() {
+    let mut fixture = fixture();
+    let old = fixture.import("demo-skill", SkillPurpose::General, "Old.\n");
+    fs::remove_dir_all(
+        fixture
+            .data
+            .join("skills-v1")
+            .join("packages")
+            .join(old.skill_id().to_string()),
+    )
+    .expect("remove the previous copy");
+    let source = fixture.write_source("demo-skill", "demo-skill", "New.\n");
+
+    let updated = fixture.update("demo-skill", &source).expect("update");
+
+    assert!(updated.previous_package_error.is_none());
+    assert_eq!(
+        fixture.package_directories(),
+        vec![updated.record.skill_id().to_string()]
+    );
+}

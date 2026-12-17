@@ -209,7 +209,12 @@ impl ControlStore {
         let registration = registration_of(&package, purpose, source_text);
         let result = self.replace_skill(name, &registration, expected_revision);
         let (previous, record) = registered_or_cleaned(&data_directory, &package, result)?;
-        let previous_package_error = remove_package_in(&data_directory, previous.skill_id()).err();
+        // A previous copy that is already gone needs no cleanup, as for a
+        // removal; any other failure leaves it orphaned and is reported.
+        let previous_package_error = match remove_package_in(&data_directory, previous.skill_id()) {
+            Ok(()) | Err(SkillStoreError::PackageMissing) => None,
+            Err(error) => Some(error),
+        };
         Ok(UpdatedSkill {
             previous,
             record,

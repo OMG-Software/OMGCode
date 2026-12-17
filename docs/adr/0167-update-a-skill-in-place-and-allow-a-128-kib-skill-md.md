@@ -98,3 +98,16 @@ agents exceed 32 KiB, and the operator could not import them.
   selection up to 256 KiB. The context estimate counts it.
 - A journal that records an update or a `SKILL.md` larger than 64 KiB
   cannot be read by an earlier version.
+- The window's confirmation names the folder the operator chose, not its
+  contents, and core opens that path again to import it, as an import
+  does. A writer who can change the folder between the choice and the
+  copy can change the text that stays enabled; one who can change it
+  before the choice already could. The copy is checked like any import
+  and is still untrusted text.
+- A review started while the same skill is updated can record the previous
+  identifier, as one started during a removal could. Its first turn then
+  ends with `skill_withdrawn`, and the operator starts the review again.
+- When the replacement record's write fails but the record survives, the
+  update reports `registration_uncertain` for the new copy only, and the
+  previous copy stays in private storage. It is inert: no record names it.
+  Nothing yet deletes such copies.
