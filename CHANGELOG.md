@@ -111,8 +111,8 @@ Changes are recorded here before a release version is assigned.
     path, filesystem ID, file identifier, and creation time match, refuse a
     folder whose filesystem ID changed even under the same device number,
     and still require that device and file identifier of the opened handle.
-    Binding a workspace's checkpoint folder compares its live device
-    number.
+    Binding a workspace's checkpoint folder compares it with the workspace
+    as it is now, filesystem ID included.
   - Records written before 0.108.1 have no filesystem ID and still need an
     equal device number. A Claude Code connection whose sign-in folder is
     already refused has to be removed and added again once.

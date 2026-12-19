@@ -69,8 +69,10 @@ none, such as FUSE, reports zero.
    refuses for a changed folder. The handle check still requires that
    device number and that file identifier together, so a folder replaced
    between the two steps is refused as before.
-5. Binding a workspace's checkpoint folder compares the new folder's device
-   number with the workspace's live one from rule 4, not the recorded one.
+5. Binding a workspace's checkpoint folder captures the workspace again,
+   requires it to be the recorded folder by rule 3, and requires the new
+   folder to be on the same volume as that fresh capture by rule 3's volume
+   rule, filesystem ID included, not on the recorded device number.
 6. A record without a key is never matched across a device-number change.
    A folder recorded before 0.108.1 on a btrfs subvolume that has since
    changed its device number has to be recorded again: for a Claude Code

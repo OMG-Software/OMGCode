@@ -296,6 +296,13 @@ impl DirectoryRecord {
     /// Whether two records lie on the same volume, by the rule
     /// [`Self::same_directory`] describes. Also used for a folder that must
     /// be on its parent's volume.
+    ///
+    /// Equal keys with equal device numbers need no equal path: at any one
+    /// time a device number names one mounted filesystem, so a cloned image
+    /// mounted beside its original has another one. Two paths with the same
+    /// device, key, and file identifier are one folder reached twice, by a
+    /// bind mount or a linked ancestor, and the overlap and duplicate checks
+    /// rely on finding them equal.
     pub(crate) fn same_volume(&self, other: &Self) -> bool {
         match (self.volume_key, other.volume_key) {
             (Some(own), Some(theirs)) => {

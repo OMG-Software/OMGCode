@@ -1015,10 +1015,14 @@ impl ControlStore {
         let expected = scope_directory
             .live_path()?
             .join(omgcode_platform::broker::RESERVED_STORE_NAME);
-        // The scope's live device stands in for a recorded one that a reboot
-        // changed (ADR-0170); the new folder was captured just now.
+        // Both folders are compared as they are now, filesystem ID included,
+        // so a scope whose recorded device number a reboot changed still
+        // binds its own folder (ADR-0170), and the scope must itself be the
+        // recorded folder.
+        let scope_now = DirectoryRecord::capture(&scope_directory.live_path()?)?;
         if directory.live_path()? != expected
-            || directory.volume != scope_directory.live_identity()?.volume
+            || !scope_directory.same_directory(&scope_now)
+            || !directory.same_volume(&scope_now)
         {
             return Err(ControlError::Invalid(
                 "a checkpoint folder must be the workspace's own .OMGCode folder",
