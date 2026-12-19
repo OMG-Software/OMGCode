@@ -93,8 +93,7 @@ pub(super) fn open_bound_root(
         }
         Err(error) => return Err(error.into()),
     };
-    if root.identity()? != expected.native_identity() || !expected.matches_created(root.created()?)
-    {
+    if root.identity()? != expected.live_identity() || !expected.matches_created(root.created()?) {
         return Err(CheckpointError::StoreChanged(
             "the checkpoint folder was replaced",
         ));
@@ -128,7 +127,7 @@ pub(crate) fn ensure(
     let parent = workspace.live_path()?;
     let path = parent.join(RESERVED_STORE_NAME);
     let name = OsStr::new(RESERVED_STORE_NAME);
-    let root = match PrivateDirectory::create_in(&parent, workspace.native_identity(), name) {
+    let root = match PrivateDirectory::create_in(&parent, workspace.live_identity(), name) {
         Ok(root) => root,
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             let root = PrivateDirectory::open(&path)
@@ -152,7 +151,7 @@ pub(crate) fn ensure(
         Err(error) => return Err(error.into()),
     };
     let record = DirectoryRecord::capture(&path)?;
-    if root.identity()? != record.native_identity() || !record.matches_created(root.created()?) {
+    if root.identity()? != record.live_identity() || !record.matches_created(root.created()?) {
         return Err(CheckpointError::StoreChanged(
             "the new checkpoint folder changed while it was registered",
         ));

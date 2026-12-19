@@ -86,9 +86,9 @@ impl ReviewFolder {
             .map_err(|_| ReviewError::Folder("the review folder name is invalid"))?;
         let workspace = Workspace::open(
             root,
-            root_record.native_identity(),
+            root_record.live_identity(),
             &name,
-            folder_record.native_identity(),
+            folder_record.live_identity(),
         )
         .map_err(|_| ReviewError::Folder("the review folder cannot be opened"))?;
         let mut folder = Self::from_workspace(workspace);

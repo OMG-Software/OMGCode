@@ -618,7 +618,7 @@ impl ControlStore {
             let live = grant.directory.live_path()?;
             platform::grant(
                 &live,
-                grant.directory.native_identity(),
+                grant.directory.live_identity(),
                 &name,
                 role.access().into(),
             )
@@ -727,7 +727,7 @@ impl ControlStore {
                 appended?;
             }
             let live = status.grant.directory.live_path()?;
-            platform::revoke(&live, status.grant.directory.native_identity(), &container)
+            platform::revoke(&live, status.grant.directory.live_identity(), &container)
                 .map_err(ControlError::Container)?;
             self.append(Action::ClaudeCodeGrantRevoked { grant_id }, self.revision())?;
             revoked += 1;

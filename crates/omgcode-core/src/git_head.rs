@@ -126,7 +126,7 @@ pub fn workspace_head(
             "the development root cannot be opened",
         ));
     };
-    let identity = scope.root.native_identity();
+    let identity = scope.root.live_identity();
     let Ok(root) = Workspace::open(&root_path, identity, &empty, identity) else {
         return Ok(WorkspaceHead::Unreadable(
             "the development root cannot be opened",
@@ -168,9 +168,9 @@ pub(crate) fn open_scope(scope: &FileScope) -> Result<OpenedScope, &'static str>
     };
     let Ok(workspace) = Workspace::open(
         &root_path,
-        scope.root.native_identity(),
+        scope.root.live_identity(),
         &relative,
-        scope.workspace.native_identity(),
+        scope.workspace.live_identity(),
     ) else {
         return Err("the workspace cannot be opened");
     };
@@ -199,7 +199,7 @@ pub(crate) fn open_recorded(
     let Ok(empty) = RelativePath::new(Path::new("")) else {
         return Err("the parent repository's .git folder cannot be opened");
     };
-    let identity = record.native_identity();
+    let identity = record.live_identity();
     let Ok(handle) = Workspace::open(&path, identity, &empty, identity) else {
         return Err("the parent repository's .git folder cannot be opened");
     };

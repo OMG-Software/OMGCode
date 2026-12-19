@@ -92,6 +92,28 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.108.1: a folder recorded on a Linux btrfs subvolume is no longer
+  reported as changed after a reboot gives the subvolume another device
+  number
+  ([ADR-0170](docs/adr/0170-match-a-recorded-linux-folder-by-filesystem-id-across-a-reboot.md)).
+  - On Fedora, whose `/home` and `/` are btrfs subvolumes, a Claude Code
+    connection's sign-in folder came back from a reboot with device 52
+    instead of 55, the same inode, and the same creation time. Creating a
+    session then failed with `container grant refused: a Claude Code
+    connection's sign-in folder changed since it was recorded`. Toolchain
+    profiles, granted folders, and workspaces on btrfs were affected in the
+    same way.
+  - A folder record now also stores the filesystem's `statfs` `f_fsid`,
+    which btrfs derives from the filesystem UUID and subvolume. When both
+    records have it, it decides the volume. Native handle checks take the
+    live device number for such a record once its path, filesystem ID, file
+    identifier, and creation time match, and still require that device and
+    file identifier of the opened handle.
+  - Records written before 0.108.1 have no filesystem ID and still need an
+    equal device number. A Claude Code connection whose sign-in folder is
+    already refused has to be removed and added again once.
+  - Checkpoint manifests still compare device numbers, so a checkpoint in a
+    workspace on btrfs can still be refused after such a reboot.
 - Version 0.105.2: a Claude Code turn no longer fails with
   `claude_code_lockdown` under Claude Code 2.1.345
   ([ADR-0109](docs/adr/0109-drive-the-signed-in-claude-code-cli-as-a-model-connection.md)).

@@ -126,7 +126,7 @@ specification and limits as `run`, plus a `Confinement`:
 | `unix_sockets` | `PairsOnly` (default) or `HostServices`; see below. Windows refuses `HostServices`. |
 | `network` | `Denied` (default) or `Internet`; see [network access](#network-access). |
 | `container` | The workspace container name. Windows requires it; Linux ignores it. |
-| `checked` | Folders the caller checked before listing them, each with the identity (device and inode on Linux) and creation time it saw. Each must also be listed in `read_only` or `read_write`; at most 64. On Linux the rule for one is added only when the folder opened for it is a directory with that identity and creation time (one that cannot be read is refused). Windows validates the list and otherwise ignores it ([ADR-0135](adr/0135-bind-linux-landlock-rules-to-the-checked-folders.md)). |
+| `checked` | Folders the caller checked before listing them, each with the identity (device and inode on Linux) and creation time it saw. For a recorded folder whose btrfs device number changed at a reboot, the device is the live one that its filesystem ID matched ([ADR-0170](adr/0170-match-a-recorded-linux-folder-by-filesystem-id-across-a-reboot.md)). Each must also be listed in `read_only` or `read_write`; at most 64. On Linux the rule for one is added only when the folder opened for it is a directory with that identity and creation time (one that cannot be read is refused). Windows validates the list and otherwise ignores it ([ADR-0135](adr/0135-bind-linux-landlock-rules-to-the-checked-folders.md)). |
 
 On Windows the paths are not applied at start: access comes from the
 persistent [container grants](#container-grants), and the paths are checked
