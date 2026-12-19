@@ -275,7 +275,9 @@ fn context(control: &ControlStore) -> Result<(DirectoryRecord, Uuid), Checkpoint
 /// A matching path alone cannot substitute another application-data directory.
 fn open_root(expected: &DirectoryRecord) -> Result<PrivateDirectory, CheckpointError> {
     let root = PrivateDirectory::open(&expected.live_path()?)?;
-    if root.identity()? != expected.live_identity() || !expected.matches_created(root.created()?) {
+    if expected.live_identity().ok() != Some(root.identity()?)
+        || !expected.matches_created(root.created()?)
+    {
         return Err(CheckpointError::Invalid(
             "opened data directory differs from registration",
         ));

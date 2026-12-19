@@ -483,8 +483,13 @@ impl ControlStore {
                 "injected grant failure",
             )));
         }
-        platform::grant(&live, grant.directory.live_identity(), &name, access.into())
-            .map_err(ControlError::Container)?;
+        platform::grant(
+            &live,
+            grant.directory.live_identity()?,
+            &name,
+            access.into(),
+        )
+        .map_err(ControlError::Container)?;
         self.append(
             Action::ContainerGrantApplied { grant_id: grant.id },
             self.revision(),
@@ -652,7 +657,7 @@ impl ControlStore {
                 "injected revocation failure",
             )));
         }
-        platform::revoke(&live, status.grant.directory.live_identity(), &name)
+        platform::revoke(&live, status.grant.directory.live_identity()?, &name)
             .map_err(ControlError::Container)?;
         self.append(Action::ContainerGrantRevoked { grant_id }, self.revision())?;
         let last = !self

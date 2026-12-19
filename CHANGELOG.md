@@ -105,15 +105,24 @@ Changes are recorded here before a release version is assigned.
     same way.
   - A folder record now also stores the filesystem's `statfs` `f_fsid`,
     which btrfs derives from the filesystem UUID and subvolume. When both
-    records have it, it decides the volume. Native handle checks take the
-    live device number for such a record once its path, filesystem ID, file
-    identifier, and creation time match, and still require that device and
-    file identifier of the opened handle.
+    records have it, different IDs are different volumes, and equal IDs
+    accept a changed device number only at the same recorded path. Native
+    handle checks take the live device number for such a record once its
+    path, filesystem ID, file identifier, and creation time match, refuse a
+    folder whose filesystem ID changed even under the same device number,
+    and still require that device and file identifier of the opened handle.
+    Binding a workspace's checkpoint folder compares its live device
+    number.
   - Records written before 0.108.1 have no filesystem ID and still need an
     equal device number. A Claude Code connection whose sign-in folder is
     already refused has to be removed and added again once.
   - Checkpoint manifests still compare device numbers, so a checkpoint in a
     workspace on btrfs can still be refused after such a reboot.
+  - **No rollback to 0.108.0 on Linux.** Once 0.108.1 records any folder on a
+    filesystem that reports an ID, the control journal holds a
+    `volume_key`, which 0.108.0 refuses as an unknown field, so 0.108.0
+    cannot open that data folder. A Claude Code turn record that names such
+    a folder is refused the same way. Windows records never carry the field.
 - Version 0.105.2: a Claude Code turn no longer fails with
   `claude_code_lockdown` under Claude Code 2.1.345
   ([ADR-0109](docs/adr/0109-drive-the-signed-in-claude-code-cli-as-a-model-connection.md)).

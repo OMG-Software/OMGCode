@@ -315,7 +315,7 @@ fn open_root(expected: &DirectoryRecord) -> Result<PrivateDirectory, SkillStoreE
     let root = PrivateDirectory::open(&path).map_err(SkillStoreError::Root)?;
     let identity = root.identity().map_err(SkillStoreError::Root)?;
     let created = root.created().map_err(SkillStoreError::Root)?;
-    if identity != expected.live_identity() || !expected.matches_created(created) {
+    if expected.live_identity().ok() != Some(identity) || !expected.matches_created(created) {
         return Err(SkillStoreError::RootChanged);
     }
     Ok(root)

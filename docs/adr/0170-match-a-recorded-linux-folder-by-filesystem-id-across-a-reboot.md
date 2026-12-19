@@ -47,21 +47,31 @@ none, such as FUSE, reports zero.
    `volume_key`, written only when present. Records without it, including
    every record written before 0.108.1, still read.
 3. Two records name the same folder when their file identifiers and creation
-   times are equal and either both have a `volume_key` and the keys are
-   equal, or one of them has none and the device numbers are equal. When
-   both have keys, the keys decide: equal device numbers with different
-   keys are different folders.
+   times are equal and they are on the same volume. They are on the same
+   volume when both have a `volume_key`, the keys are equal, and either the
+   device numbers or the recorded paths are equal; or, when one of them has
+   no key, when the device numbers are equal. Equal device numbers with
+   different keys are different volumes. A device-number difference is
+   accepted only at the same path, which is the reboot case: two
+   filesystems that report the same key, such as a cloned image, stay apart
+   at different paths.
 4. A native check that compares an opened handle with a record (the file
    broker's rooted opens, Landlock's checked folders, the checkpoint, skill,
    and private stores, container grants, and the ancestor walk) takes the
    identity from `DirectoryRecord::live_identity`. For a record with a key
    whose folder at the recorded path matches it by rule 3 under another
    device number, that is the live device number with the recorded file
-   identifier. Otherwise it is the recorded identity, as before, which the
-   check then refuses for a changed folder. The handle check still requires
-   that device number and that file identifier together, so a folder
-   replaced between the two steps is refused as before.
-5. A record without a key is never matched across a device-number change.
+   identifier. When the folder at the recorded path reports another key,
+   whatever its device number, it is an error, which the stores report as a
+   changed folder: equal device numbers must not let a native check accept
+   a folder that the record check refuses. Otherwise, a failed capture
+   included, it is the recorded identity, as before, which the check then
+   refuses for a changed folder. The handle check still requires that
+   device number and that file identifier together, so a folder replaced
+   between the two steps is refused as before.
+5. Binding a workspace's checkpoint folder compares the new folder's device
+   number with the workspace's live one from rule 4, not the recorded one.
+6. A record without a key is never matched across a device-number change.
    A folder recorded before 0.108.1 on a btrfs subvolume that has since
    changed its device number has to be recorded again: for a Claude Code
    connection, remove it and add it again. Nothing rewrites existing
@@ -98,6 +108,12 @@ none, such as FUSE, reports zero.
   its key, and its records then have to be added again.
 - A check of a keyed record now also captures the folder at its path once
   more, a few system calls.
+- Folder records refuse unknown fields, so 0.108.0 cannot read a control
+  journal or a Claude Code turn record once 0.108.1 has written a
+  `volume_key` into it, which happens at the first folder recorded on a
+  Linux filesystem that reports an ID. Going back to 0.108.0 needs the data
+  folder from before the upgrade. A new journal schema version would not
+  help, since 0.108.0 refuses that too.
 - The checkpoint manifests still store a file's device number and compare it
   with the store root's (`replacement/manifest.rs`), so a checkpoint taken
   in a workspace on a btrfs subvolume can still be refused after a reboot

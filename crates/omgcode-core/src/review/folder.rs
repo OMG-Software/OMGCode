@@ -84,13 +84,16 @@ impl ReviewFolder {
         }
         let name = RelativePath::new(Path::new(&id.to_string()))
             .map_err(|_| ReviewError::Folder("the review folder name is invalid"))?;
-        let workspace = Workspace::open(
-            root,
-            root_record.live_identity(),
-            &name,
-            folder_record.live_identity(),
-        )
-        .map_err(|_| ReviewError::Folder("the review folder cannot be opened"))?;
+        let opened = || {
+            Workspace::open(
+                root,
+                root_record.live_identity()?,
+                &name,
+                folder_record.live_identity()?,
+            )
+        };
+        let workspace =
+            opened().map_err(|_| ReviewError::Folder("the review folder cannot be opened"))?;
         let mut folder = Self::from_workspace(workspace);
         for directory in BASE_DIRECTORIES {
             folder.make_directory(directory)?;

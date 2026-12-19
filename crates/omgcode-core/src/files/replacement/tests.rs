@@ -1777,7 +1777,7 @@ fn create_exact_store_folder(fixture: &Fixture) {
         .expect("workspace scope");
     omgcode_platform::private_store::PrivateDirectory::create_in(
         &fixture.workspace,
-        scope.workspace.live_identity(),
+        scope.workspace.live_identity().expect("live identity"),
         std::ffi::OsStr::new(".OMGCode"),
     )
     .expect("create an exactly private folder");

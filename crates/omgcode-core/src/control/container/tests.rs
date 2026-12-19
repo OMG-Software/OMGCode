@@ -658,7 +658,7 @@ mod windows {
         // outcome event was never written.
         omgcode_platform::container::grant(
             &scene.toolchain,
-            grant.directory.live_identity(),
+            grant.directory.live_identity().expect("live identity"),
             &name,
             ContainerAccess::ReadExecute,
         )

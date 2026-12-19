@@ -1015,7 +1015,11 @@ impl ControlStore {
         let expected = scope_directory
             .live_path()?
             .join(omgcode_platform::broker::RESERVED_STORE_NAME);
-        if directory.live_path()? != expected || directory.volume != scope_directory.volume {
+        // The scope's live device stands in for a recorded one that a reboot
+        // changed (ADR-0170); the new folder was captured just now.
+        if directory.live_path()? != expected
+            || directory.volume != scope_directory.live_identity()?.volume
+        {
             return Err(ControlError::Invalid(
                 "a checkpoint folder must be the workspace's own .OMGCode folder",
             ));
@@ -2374,6 +2378,38 @@ mod tests {
             .expect("open")
             .expect("existing store");
         assert_eq!(quiet, 0);
+    }
+
+    /// A checkpoint folder binds to a workspace whose recorded device number
+    /// a reboot changed, while a folder outside the workspace is still
+    /// refused (ADR-0170).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_checkpoint_folder_binds_after_the_workspace_device_number_changed() {
+        let directory = tempfile::tempdir().expect("private temporary directory");
+        let data = directory.path().join("data");
+        let root = directory.path().join("projects");
+        let path = root.join("work");
+        fs::create_dir_all(&path).expect("workspace");
+        let mut store = ControlStore::open(&data).expect("control store");
+        store.set_development_root(&root, 0).expect("root");
+        let id = store.register_workspace(&path, 1).expect("workspace").id();
+        let recorded = &mut store.snapshot.workspaces[0].directory;
+        recorded.volume = recorded.volume.wrapping_add(1);
+        let other = directory
+            .path()
+            .join(omgcode_platform::broker::RESERVED_STORE_NAME);
+        fs::create_dir(&other).expect("other folder");
+        assert!(matches!(
+            store.bind_workspace_store(id, DirectoryRecord::capture(&other).expect("other")),
+            Err(ControlError::Invalid(_))
+        ));
+        let stored = path.join(omgcode_platform::broker::RESERVED_STORE_NAME);
+        fs::create_dir(&stored).expect("checkpoint folder");
+
+        store
+            .bind_workspace_store(id, DirectoryRecord::capture(&stored).expect("record"))
+            .expect("bound");
     }
 
     /// Exhausted settings cannot leave operational authority that cannot be revoked.
