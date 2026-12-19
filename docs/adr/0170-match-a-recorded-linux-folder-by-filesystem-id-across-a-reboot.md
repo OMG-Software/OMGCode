@@ -68,7 +68,10 @@ none, such as FUSE, reports zero.
    included, it is the recorded identity, as before, which the check then
    refuses for a changed folder. The handle check still requires that
    device number and that file identifier together, so a folder replaced
-   between the two steps is refused as before.
+   between the two steps is refused as before unless the replacement has
+   both, which on one filesystem means a deleted folder's inode reused.
+   That is the handle check's existing limit; callers that also compare
+   creation time refuse that case by a separate check.
 5. Binding a workspace's checkpoint folder captures the workspace again,
    requires it to be the recorded folder by rule 3, and requires the new
    folder to be on the same volume as that fresh capture by rule 3's volume
@@ -111,11 +114,22 @@ none, such as FUSE, reports zero.
 - A check of a keyed record now also captures the folder at its path once
   more, a few system calls.
 - Folder records refuse unknown fields, so 0.108.0 cannot read a control
-  journal or a Claude Code turn record once 0.108.1 has written a
-  `volume_key` into it, which happens at the first folder recorded on a
-  Linux filesystem that reports an ID. Going back to 0.108.0 needs the data
-  folder from before the upgrade. A new journal schema version would not
-  help, since 0.108.0 refuses that too.
+  journal, a run journal, or a Claude Code turn record once 0.108.1 has
+  written a `volume_key` into it. The control journal gets one at the first
+  folder recorded on a Linux filesystem that reports an ID, and the run
+  journal at the first run that records a package cache root there. 0.108.0
+  then refuses the whole file, including runs whose cleanup is pending.
+  Going back to 0.108.0 needs the data folder from before the upgrade. A
+  new journal schema version would not help, since 0.108.0 refuses that
+  too.
+- Equal device numbers still accept a folder at another path, so that one
+  folder reached by two paths compares equal. Device numbers are unique
+  among the filesystems mounted at one time, not across boots: if a
+  recorded filesystem moves to another device number after a reboot and a
+  block-level clone of it, with the same filesystem ID, inode, and creation
+  time, is mounted elsewhere under the old number, a record can match the
+  clone. That gap existed with device numbers alone before this change, and
+  making such a clone and mounting it needs administrator rights.
 - The checkpoint manifests still store a file's device number and compare it
   with the store root's (`replacement/manifest.rs`), so a checkpoint taken
   in a workspace on a btrfs subvolume can still be refused after a reboot

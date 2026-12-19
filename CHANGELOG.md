@@ -121,8 +121,10 @@ Changes are recorded here before a release version is assigned.
   - **No rollback to 0.108.0 on Linux.** Once 0.108.1 records any folder on a
     filesystem that reports an ID, the control journal holds a
     `volume_key`, which 0.108.0 refuses as an unknown field, so 0.108.0
-    cannot open that data folder. A Claude Code turn record that names such
-    a folder is refused the same way. Windows records never carry the field.
+    cannot open that data folder. A run journal with a run that recorded a
+    package cache root there, and a Claude Code turn record that names such
+    a folder, are refused the same way, pending run cleanup included.
+    Windows records never carry the field.
 - Version 0.105.2: a Claude Code turn no longer fails with
   `claude_code_lockdown` under Claude Code 2.1.345
   ([ADR-0109](docs/adr/0109-drive-the-signed-in-claude-code-cli-as-a-model-connection.md)).
