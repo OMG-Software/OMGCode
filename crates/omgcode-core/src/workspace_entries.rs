@@ -253,9 +253,12 @@ pub(crate) fn open_scope(entries: &EntriesScope) -> Result<(Workspace, PathBuf),
         .ok_or(EntriesError::Changed)?;
     let workspace = Workspace::open(
         &root_path,
-        scope.root.native_identity(),
+        scope.root.live_identity().map_err(EntriesError::Native)?,
         &relative,
-        scope.workspace.native_identity(),
+        scope
+            .workspace
+            .live_identity()
+            .map_err(EntriesError::Native)?,
     )
     .map_err(EntriesError::Native)?;
     let (root_created, workspace_created) =

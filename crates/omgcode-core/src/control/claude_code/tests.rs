@@ -1750,13 +1750,17 @@ mod windows {
         let live = relay.live_path().expect("live path");
         omgcode_platform::container::grant(
             &live,
-            relay.native_identity(),
+            relay.live_identity().expect("live identity"),
             &name,
             ContainerAccess::ReadExecute,
         )
         .expect("creates the profile");
-        omgcode_platform::container::revoke(&live, relay.native_identity(), &name)
-            .expect("revokes");
+        omgcode_platform::container::revoke(
+            &live,
+            relay.live_identity().expect("live identity"),
+            &name,
+        )
+        .expect("revokes");
         assert!(profile_exists(&name).expect("profile"));
         let revoked = store.revoke_claude_code_grants("claude").expect("revoke");
         assert_eq!(revoked.revoked, 0);

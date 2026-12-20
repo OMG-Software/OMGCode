@@ -549,9 +549,9 @@ impl<'a> FileBroker<'a> {
             .map_err(|error| FileError::Control(ControlError::WorkspacePath(error)))?;
         let workspace = Workspace::open(
             &root_path,
-            scope.root.native_identity(),
+            scope.root.live_identity().map_err(FileError::Native)?,
             &relative,
-            scope.workspace.native_identity(),
+            scope.workspace.live_identity().map_err(FileError::Native)?,
         )
         .map_err(FileError::Native)?;
         let (root_created, workspace_created) =

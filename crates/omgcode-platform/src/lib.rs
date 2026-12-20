@@ -275,6 +275,39 @@ fn directory_identity_impl(_directory: &File) -> io::Result<DirectoryIdentity> {
     ))
 }
 
+/// The filesystem identifier of an open file or directory where the host
+/// reports one that does not change when the filesystem is mounted again,
+/// or `None` (ADR-0170).
+///
+/// On Linux this is `statfs`'s `f_fsid`, which btrfs, ext4, and XFS derive
+/// from the filesystem's UUID or device and btrfs also from the subvolume,
+/// so it stays the same across a reboot that hands a btrfs subvolume another
+/// anonymous device number (`st_dev`). A filesystem that reports zero, such
+/// as FUSE, gives `None`. Elsewhere this is `None`: the Windows volume serial
+/// number in [`DirectoryIdentity`] already persists.
+///
+/// The value is metadata only. Two filesystems can report the same value,
+/// for example a disk image cloned with its UUID, so it must only be
+/// compared together with a file identifier and creation time.
+///
+/// The function borrows `file`; it does not close or transfer the handle.
+///
+/// # Errors
+///
+/// The I/O error of a failed `fstatvfs` call on Linux.
+pub fn stable_volume_key(file: &File) -> io::Result<Option<u64>> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = rustix::fs::fstatvfs(file)?;
+        Ok((status.f_fsid != 0).then_some(status.f_fsid))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = file;
+        Ok(None)
+    }
+}
+
 /// Reject non-regular, reparse-point, or multiply linked journal handles.
 ///
 /// The caller retains ownership of the file. This inspects the already opened
@@ -341,7 +374,7 @@ fn validate(_file: &File) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{directory_identity, validate_journal_handle};
+    use super::{directory_identity, stable_volume_key, validate_journal_handle};
     use std::fs::{self, File};
     use std::io::Write;
 
@@ -388,6 +421,32 @@ mod tests {
         let first_id = directory_identity(&first_handle).expect("first identity");
         let second_id = directory_identity(&second_handle).expect("second identity");
         assert_ne!(first_id, second_id);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stable_volume_key_matches_statfs_and_separates_filesystems() {
+        let directory = tempfile::tempdir().expect("private temporary directory");
+        let handle = open_directory(directory.path());
+        let key = stable_volume_key(&handle).expect("volume key");
+        let status = rustix::fs::fstatvfs(&handle).expect("fstatvfs");
+
+        assert_eq!(key, (status.f_fsid != 0).then_some(status.f_fsid));
+        assert!(
+            key.is_some(),
+            "the test temporary folder's filesystem reports no f_fsid"
+        );
+        let proc = File::open("/proc/self").expect("open /proc/self");
+        assert_ne!(stable_volume_key(&proc).expect("proc key"), key);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn stable_volume_key_is_absent_off_linux() {
+        let directory = tempfile::tempdir().expect("private temporary directory");
+        let handle = open_directory(directory.path());
+
+        assert_eq!(stable_volume_key(&handle).expect("volume key"), None);
     }
 
     #[test]

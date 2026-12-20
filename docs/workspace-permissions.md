@@ -45,7 +45,16 @@ off. Before ADR-0134 there was no `git` preference and a new registration
 started without one.
 
 Registration stores the canonical native path, volume/filesystem ID, 128-bit
-file ID, and directory creation timestamp. Canonicalization resolves a trusted
+file ID, and directory creation timestamp. On Linux the volume is the device
+number, and a record also stores the filesystem's `statfs` `f_fsid` when it
+reports one. When both records being compared have that key, different keys
+are different volumes, and equal keys at the same recorded path are the same
+volume even under different device numbers, so a btrfs subvolume whose device
+number changes at a reboot is still the same folder. Otherwise, including for
+any record written before 0.108.1, the device numbers must be equal
+([ADR-0170](adr/0170-match-a-recorded-linux-folder-by-filesystem-id-across-a-reboot.md)).
+
+Canonicalization resolves a trusted
 configuration selection; it does not authorize later I/O. Native path units are
 preserved without Unicode replacement. Ancestor checks compare live directory
 identities, with a maximum of 256 ancestors. Exhausting the bound is an error,

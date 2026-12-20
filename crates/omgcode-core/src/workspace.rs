@@ -27,8 +27,16 @@ const MAX_ANCESTOR_DEPTH: usize = 256;
 pub(crate) struct DirectoryRecord {
     /// Canonical path encoded in native units for the current host.
     pub(crate) path: NativePath,
-    /// Volume or filesystem identifier returned by the platform layer.
+    /// Volume or filesystem identifier returned by the platform layer: the
+    /// device number (`st_dev`) on Linux, the volume serial number on Windows.
     pub(crate) volume: u64,
+    /// The filesystem identifier that survives a remount, where the platform
+    /// reports one ([`omgcode_platform::stable_volume_key`]): Linux `f_fsid`.
+    /// It lets a record outlive a reboot that changes a btrfs subvolume's
+    /// device number (ADR-0170). Records written before 0.108.1 have none
+    /// and are matched by `volume` alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) volume_key: Option<u64>,
     /// Stable 128-bit file identifier returned by the platform layer.
     pub(crate) file_id: [u8; 16],
     /// Whether the creation timestamp is before the Unix epoch.
@@ -51,12 +59,55 @@ impl DirectoryRecord {
         )
     }
 
-    /// Compare the identity of the directory actually opened by the native broker.
-    pub(crate) fn native_identity(&self) -> omgcode_platform::DirectoryIdentity {
-        omgcode_platform::DirectoryIdentity {
+    /// The identity a handle opened now must have to be this directory, for
+    /// the native checks that compare an opened handle with a record.
+    ///
+    /// That is the recorded identity, except that a record with a
+    /// [`Self::volume_key`] whose directory is still at its recorded path on
+    /// a filesystem with the same key, file identifier, and creation time,
+    /// but under another device number, gets the live device number
+    /// (ADR-0170). The caller's check of the opened handle still requires
+    /// that device number and the recorded file identifier together, so a
+    /// directory replaced after this call is refused there as before.
+    ///
+    /// A capture that fails, or a directory that is otherwise not the same,
+    /// gives the recorded identity, so the caller's check behaves as it did
+    /// before ADR-0170 and reports its own error: that identity can only be
+    /// matched under the recorded device number.
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::InvalidData`] when the record has a key and the
+    /// folder now at its path reports another one, whatever its device
+    /// number: equal device numbers alone must not accept a folder that
+    /// [`Self::is_current`] refuses.
+    pub(crate) fn live_identity(&self) -> io::Result<omgcode_platform::DirectoryIdentity> {
+        let recorded = omgcode_platform::DirectoryIdentity {
             volume: self.volume,
             file_id: self.file_id,
+        };
+        let Some(key) = self.volume_key else {
+            return Ok(recorded);
+        };
+        let Ok(current) = self.live_path().and_then(|path| Self::capture(&path)) else {
+            return Ok(recorded);
+        };
+        if current.volume_key.is_some_and(|live| live != key) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the folder's filesystem changed since it was recorded",
+            ));
         }
+        Ok(
+            if current.volume != self.volume && self.same_directory(&current) {
+                omgcode_platform::DirectoryIdentity {
+                    volume: current.volume,
+                    file_id: self.file_id,
+                }
+            } else {
+                recorded
+            },
+        )
     }
 
     /// Compare native creation time without relying on mutable child timestamps.
@@ -87,7 +138,7 @@ impl DirectoryRecord {
     pub(crate) fn checked_folder(&self, path: PathBuf) -> io::Result<CheckedFolder> {
         Ok(CheckedFolder {
             path,
-            identity: self.native_identity(),
+            identity: self.live_identity()?,
             created: self.created()?,
         })
     }
@@ -116,6 +167,7 @@ impl DirectoryRecord {
         let metadata = file.metadata()?;
         validate_directory_metadata(&metadata)?;
         let identity = omgcode_platform::directory_identity(&file)?;
+        let volume_key = omgcode_platform::stable_volume_key(&file)?;
         let (creation_pre_epoch, creation_seconds, creation_nanos) =
             encode_system_time(created(&metadata)?);
         let path = NativePath::from_path(&canonical_path)
@@ -123,6 +175,7 @@ impl DirectoryRecord {
         let record = Self {
             path,
             volume: identity.volume,
+            volume_key,
             file_id: identity.file_id,
             creation_pre_epoch,
             creation_seconds,
@@ -200,7 +253,8 @@ impl DirectoryRecord {
         if !self.is_current()? || !other.is_current()? {
             return Ok(false);
         }
-        let self_identity = (self.volume, self.file_id);
+        let live = self.live_identity()?;
+        let self_identity = (live.volume, live.file_id);
         let mut ancestor = other.live_path()?;
 
         for _ in 0..MAX_ANCESTOR_DEPTH {
@@ -223,12 +277,39 @@ impl DirectoryRecord {
     }
 
     /// Compare directory identity and creation time, not mutable child metadata.
+    ///
+    /// The volumes are the same when the device numbers are equal, unless
+    /// both records carry a [`Self::volume_key`] and the keys differ. When
+    /// both carry equal keys, the device numbers may differ if the recorded
+    /// paths are equal too: a btrfs subvolume can come back from a reboot
+    /// under another device number (ADR-0170), while two filesystems that
+    /// report the same key, such as a cloned image, stay apart at different
+    /// paths.
     pub(crate) fn same_directory(&self, other: &Self) -> bool {
-        self.volume == other.volume
+        self.same_volume(other)
             && self.file_id == other.file_id
             && self.creation_pre_epoch == other.creation_pre_epoch
             && self.creation_seconds == other.creation_seconds
             && self.creation_nanos == other.creation_nanos
+    }
+
+    /// Whether two records lie on the same volume, by the rule
+    /// [`Self::same_directory`] describes. Also used for a folder that must
+    /// be on its parent's volume.
+    ///
+    /// Equal keys with equal device numbers need no equal path: at any one
+    /// time a device number names one mounted filesystem, so a cloned image
+    /// mounted beside its original has another one. Two paths with the same
+    /// device, key, and file identifier are one folder reached twice, by a
+    /// bind mount or a linked ancestor, and the overlap and duplicate checks
+    /// rely on finding them equal.
+    pub(crate) fn same_volume(&self, other: &Self) -> bool {
+        match (self.volume_key, other.volume_key) {
+            (Some(own), Some(theirs)) => {
+                own == theirs && (self.volume == other.volume || self.path == other.path)
+            }
+            _ => self.volume == other.volume,
+        }
     }
 }
 
@@ -411,6 +492,171 @@ mod tests {
         );
     }
 
+    /// A record of `path` whose device number differs from the live one, as
+    /// after a reboot gives a btrfs subvolume another anonymous device.
+    #[cfg(target_os = "linux")]
+    fn captured_before_a_device_change(path: &Path) -> DirectoryRecord {
+        let mut record = capture(path);
+        record.volume = record.volume.wrapping_add(1);
+        record
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_changed_device_number_on_the_same_filesystem_is_current() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let record = captured_before_a_device_change(directory.path());
+
+        assert!(record.is_current().expect("identity check succeeds"));
+        assert!(record.same_directory(&capture(directory.path())));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_changed_device_number_still_contains_its_descendants() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let child = directory.path().join("child");
+        fs::create_dir(&child).expect("create child directory");
+        let root = captured_before_a_device_change(directory.path());
+
+        assert!(root.contains(&capture(&child)).expect("walk succeeds"));
+        assert!(
+            captured_before_a_device_change(&child)
+                .contains(&capture(&child))
+                .expect("walk succeeds")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_changed_device_number_gives_the_live_device_to_native_checks() {
+        use std::os::unix::fs::MetadataExt;
+
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let record = captured_before_a_device_change(directory.path());
+        let live = fs::metadata(directory.path()).expect("metadata").dev();
+
+        let checked = record
+            .checked_folder(directory.path().to_path_buf())
+            .expect("checked folder");
+
+        assert_eq!(checked.identity.volume, live);
+        assert_eq!(checked.identity.file_id, record.file_id);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_linux_capture_records_the_filesystem_key() {
+        use std::os::unix::fs::MetadataExt;
+
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let record = capture(directory.path());
+
+        assert!(
+            record.volume_key.is_some(),
+            "the test temporary folder's filesystem reports no f_fsid"
+        );
+        assert_eq!(
+            record.volume,
+            fs::metadata(directory.path()).expect("metadata").dev()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_changed_device_number_under_another_filesystem_key_is_not_current() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let mut record = captured_before_a_device_change(directory.path());
+        record.volume_key = record.volume_key.map(|key| key ^ 1);
+
+        assert!(!record.is_current().expect("identity check succeeds"));
+        let error = record.live_identity().expect_err("key changed");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_changed_filesystem_key_under_the_same_device_number_is_refused() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let mut record = capture(directory.path());
+        record.volume_key = record.volume_key.map(|key| key ^ 1);
+
+        assert!(!record.is_current().expect("identity check succeeds"));
+        let error = record.live_identity().expect_err("key changed");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(
+            record
+                .checked_folder(directory.path().to_path_buf())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn equal_filesystem_keys_need_the_same_path_when_device_numbers_differ() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let first = directory.path().join("first");
+        let second = directory.path().join("second");
+        fs::create_dir(&first).expect("first");
+        fs::create_dir(&second).expect("second");
+        let mut record = capture(&first);
+        record.volume_key = Some(7);
+        let mut clone = capture(&second);
+        clone.volume_key = Some(7);
+        clone.volume = record.volume.wrapping_add(1);
+        clone.file_id = record.file_id;
+        clone.creation_pre_epoch = record.creation_pre_epoch;
+        clone.creation_seconds = record.creation_seconds;
+        clone.creation_nanos = record.creation_nanos;
+
+        assert!(!record.same_directory(&clone));
+        clone.path = record.path.clone();
+        assert!(record.same_directory(&clone));
+    }
+
+    #[test]
+    fn different_filesystem_keys_differ_under_the_same_device_number() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let mut record = capture(directory.path());
+        record.volume_key = Some(1);
+        let mut other = record.clone();
+        other.volume_key = Some(2);
+
+        assert!(!record.same_directory(&other));
+        other.volume_key = None;
+        assert!(record.same_directory(&other));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_record_without_a_filesystem_key_still_needs_its_device_number() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let mut record = captured_before_a_device_change(directory.path());
+        record.volume_key = None;
+
+        assert!(!record.is_current().expect("identity check succeeds"));
+        assert!(!record.same_directory(&capture(directory.path())));
+        let identity = record.live_identity().expect("live identity");
+        assert_eq!(identity.volume, record.volume);
+    }
+
+    #[test]
+    fn a_record_written_before_filesystem_keys_still_reads() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let mut record = capture(directory.path());
+        record.volume_key = None;
+        let mut encoded = serde_json::to_value(&record).expect("record serializes");
+        assert!(encoded.get("volume_key").is_none());
+
+        let decoded: DirectoryRecord =
+            serde_json::from_value(encoded.clone()).expect("record deserializes");
+        assert_eq!(decoded, record);
+        assert!(decoded.is_current().expect("identity check succeeds"));
+
+        encoded["volume_key"] = serde_json::json!(7_u64);
+        let keyed: DirectoryRecord = serde_json::from_value(encoded).expect("keyed record");
+        assert_eq!(keyed.volume_key, Some(7));
+    }
+
     #[cfg(unix)]
     #[test]
     fn symlink_alias_captures_the_canonical_directory() {
@@ -466,6 +712,7 @@ mod tests {
             DirectoryRecord {
                 path: native,
                 volume: 1,
+                volume_key: None,
                 file_id: [1; 16],
                 creation_pre_epoch: false,
                 creation_seconds: 0,
