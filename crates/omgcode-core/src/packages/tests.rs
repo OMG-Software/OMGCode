@@ -5,7 +5,10 @@ use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::control::{ControlStore, CredentialId, PackageAuth, PackageProfileDeclaration, Secret};
+use crate::control::{
+    ControlStore, CredentialId, PackageAuth, PackageProfileDeclaration, Secret,
+    allow_plain_http_credentials_on_this_thread,
+};
 use crate::policy::{Access, PermissionSet, WorkspaceId};
 use crate::test_support::private_data_root;
 
@@ -95,6 +98,11 @@ fn join_bounded(task: JoinHandle<(String, usize)>) -> String {
     let (head, _) = task.join().expect("fixture joined");
     head
 }
+
+// The credential tests below send a bound credential to a plain-HTTP loopback
+// fixture, which a shipped build refuses (ADR-0175). Each opts in for its own
+// thread with `allow_plain_http_credentials_on_this_thread`, so every other
+// test, including the refusal tests, sees the shipped rule.
 
 /// A workspace with `task_network`, a package profile, and the control data.
 struct Scene {
@@ -260,6 +268,8 @@ fn authorization_values(head: &str) -> Vec<String> {
 
 #[test]
 fn a_bound_bearer_credential_is_sent_to_its_origin_and_audited_by_identifier() {
+    // The loopback fixture has no TLS (ADR-0175).
+    let _allowed = allow_plain_http_credentials_on_this_thread();
     let body = b"bearer-bytes".to_vec();
     let fixture = Fixture::start(200, body.clone(), "");
     let scene = Scene::new(&[format!("http://{}/fixtures/", fixture.address)]);
@@ -292,6 +302,8 @@ fn a_bound_bearer_credential_is_sent_to_its_origin_and_audited_by_identifier() {
 
 #[test]
 fn a_bound_basic_credential_is_sent_as_base64_user_and_password() {
+    // The loopback fixture has no TLS (ADR-0175).
+    let _allowed = allow_plain_http_credentials_on_this_thread();
     let fixture = Fixture::start(200, b"basic-bytes".to_vec(), "");
     let scene = Scene::new(&[format!("http://{}/fixtures/", fixture.address)]);
     scene.bind(
@@ -316,6 +328,8 @@ fn a_bound_basic_credential_is_sent_as_base64_user_and_password() {
 /// gets no `Authorization` header and no `credential_id` in its audit start.
 #[test]
 fn an_unbound_origin_of_the_same_profile_sends_no_authorization() {
+    // The loopback fixture has no TLS (ADR-0175).
+    let _allowed = allow_plain_http_credentials_on_this_thread();
     let fixture = Fixture::start(200, b"public-bytes".to_vec(), "");
     let scene = Scene::new(&[
         format!("http://{}/private/", fixture.address),
@@ -348,6 +362,8 @@ fn an_unbound_origin_of_the_same_profile_sends_no_authorization() {
 /// a broad origin is not sent to a path a narrower origin declares.
 #[test]
 fn the_most_specific_matching_origin_decides_the_credential() {
+    // The loopback fixture has no TLS (ADR-0175).
+    let _allowed = allow_plain_http_credentials_on_this_thread();
     let fixture = Fixture::start(200, b"nested-bytes".to_vec(), "");
     let scene = Scene::new(&[
         format!("http://{}/", fixture.address),
@@ -371,6 +387,8 @@ fn the_most_specific_matching_origin_decides_the_credential() {
 /// falls back to an unauthenticated request, and no start record exists.
 #[test]
 fn a_bound_credential_that_cannot_be_read_sends_nothing() {
+    // The loopback fixture has no TLS (ADR-0175).
+    let _allowed = allow_plain_http_credentials_on_this_thread();
     let silent = Silent::new();
     let scene = Scene::new(&[format!("http://{}/fixtures/", silent.address())]);
     let id = scene.bind(
@@ -410,6 +428,8 @@ fn a_bound_credential_that_cannot_be_read_sends_nothing() {
 /// cannot follow one to another origin.
 #[test]
 fn a_redirect_from_a_credentialed_origin_is_not_followed() {
+    // The loopback fixture has no TLS (ADR-0175).
+    let _allowed = allow_plain_http_credentials_on_this_thread();
     let target = Silent::new();
     let fixture = Fixture::start(
         302,
@@ -441,6 +461,8 @@ fn a_redirect_from_a_credentialed_origin_is_not_followed() {
 /// receipt, whatever the registry answers.
 #[test]
 fn a_rejected_credential_is_not_echoed_anywhere() {
+    // The loopback fixture has no TLS (ADR-0175).
+    let _allowed = allow_plain_http_credentials_on_this_thread();
     let fixture = Fixture::start(401, b"denied".to_vec(), "");
     let scene = Scene::new(&[format!("http://{}/fixtures/", fixture.address)]);
     let id = scene.bind(
@@ -461,6 +483,101 @@ fn a_rejected_credential_is_not_echoed_anywhere() {
     assert!(scene.audit_text().contains(id.as_str()));
     let head = fixture.finish();
     assert_eq!(authorization_values(&head).len(), 1, "{head}");
+}
+
+/// A credential bound to a plain `http` origin, which only an earlier journal
+/// or a test opt-in can record, is refused before any request: nothing is
+/// sent, no start record is written, and the error names the credential but
+/// never the secret (ADR-0175).
+#[test]
+fn a_credential_on_a_plain_http_origin_is_refused_before_any_request() {
+    let silent = Silent::new();
+    let origin = format!("http://{}/fixtures/", silent.address());
+    let scene = Scene::new(std::slice::from_ref(&origin));
+    let id = {
+        let _allowed = allow_plain_http_credentials_on_this_thread();
+        scene.bind(&origin, PackageAuth::Bearer, "tok-sentinel")
+    };
+    let before = scene.audit_text();
+    let error = fetch(
+        &scene.data,
+        &scene.request(format!("{origin}pkg.bin"), "pkg.bin", 1024),
+    )
+    .expect_err("a credential is never sent over http");
+    assert!(
+        matches!(
+            &error,
+            FetchError::Credential(PackageCredentialUseError::PlainHttp { credential_id })
+                if *credential_id == id
+        ),
+        "{error}"
+    );
+    assert!(!error.to_string().contains("sentinel"), "{error}");
+    assert!(silent.received_nothing(), "a request reached the registry");
+    assert_eq!(scene.audit_text(), before, "no start record is written");
+    assert!(!scene.cache_file("pkg.bin").exists());
+    scene.delete_native_item(&id);
+}
+
+/// A binding cannot be made on a plain `http` origin in the first place, so
+/// the next fetch from it carries no credential.
+#[test]
+fn a_credential_cannot_be_bound_to_a_plain_http_origin() {
+    let fixture = Fixture::start(200, b"open-bytes".to_vec(), "");
+    let origin = format!("http://{}/fixtures/", fixture.address);
+    let scene = Scene::new(std::slice::from_ref(&origin));
+    let credentials = CredentialStore::open(&scene.data).expect("native credential store");
+    let mut store = ControlStore::open(&scene.data).expect("store");
+    let revision = store.revision();
+    let result = store.set_package_credential(
+        &credentials,
+        PROFILE,
+        &origin,
+        PackageAuth::Bearer,
+        &Secret::new(b"tok-sentinel".to_vec()).expect("secret"),
+        revision,
+    );
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(store.revision(), revision);
+    drop(store);
+    let report = fetch(
+        &scene.data,
+        &scene.request(fixture.url("/fixtures/pkg.bin"), "pkg.bin", 1024),
+    )
+    .expect("an unauthenticated fetch from a literal loopback fixture");
+    assert!(report.credential_id.is_none());
+    let head = fixture.finish();
+    assert!(authorization_values(&head).is_empty(), "{head}");
+}
+
+/// A profile recorded before ADR-0175 may still name `http://localhost`. A
+/// fetch under it is refused before any name is resolved or any byte is sent.
+#[test]
+fn an_earlier_localhost_http_origin_is_refused_before_any_request() {
+    let silent = Silent::new();
+    let port = silent.address().port();
+    let scene = Scene::new(&[format!("http://127.0.0.1:{port}/fixtures/")]);
+    let path = scene.data.join("control-v1.jsonl");
+    let text = fs::read_to_string(&path).expect("journal text");
+    let earlier = text.replacen("\"host\":\"127.0.0.1\"", "\"host\":\"localhost\"", 1);
+    assert_ne!(text, earlier);
+    fs::write(&path, earlier).expect("write the earlier journal");
+    let before = scene.audit_text();
+    let error = fetch(
+        &scene.data,
+        &scene.request(
+            format!("http://localhost:{port}/fixtures/pkg.bin"),
+            "pkg.bin",
+            1024,
+        ),
+    )
+    .expect_err("http to a name is refused");
+    assert!(
+        matches!(error, FetchError::Refused(reason) if reason.contains("literal loopback")),
+        "{error}"
+    );
+    assert!(silent.received_nothing(), "a request reached the registry");
+    assert_eq!(scene.audit_text(), before, "no start record is written");
 }
 
 #[test]

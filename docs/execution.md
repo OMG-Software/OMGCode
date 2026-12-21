@@ -224,7 +224,11 @@ allowlist, and `--network` remains all-or-nothing.
 
 A profile is an operator-declared, revisioned list of registry origins:
 scheme, host, optional port, and an optional path prefix. Normal use is
-`https`; `http` is allowed only for a loopback test fixture. A profile has no
+`https`; `http` is allowed only for the literal loopback addresses
+`127.0.0.1` and `[::1]`, never a name such as `localhost`
+([ADR-0175](adr/0175-send-no-registry-credential-over-plain-http.md)). A
+profile recorded earlier with `http://localhost` still replays, but cannot be
+declared again and is refused at fetch time. A profile has no
 credentials, wildcards, user information, or redirects to another origin. It
 is configuration only and never authorizes a run. At most 32 profiles are
 recorded, each with 1 to 8 origins.
@@ -295,7 +299,10 @@ Before the request it checks:
 2. The named package-network profile exists.
 3. The URL is absolute and matches a declared origin's scheme, host, port, and
    path prefix. It has no credentials, query, or fragment. Normal use is
-   `https`; `http` is accepted only for a loopback test fixture.
+   `https`; `http` is accepted only when the origin's host is the literal
+   address `127.0.0.1` or `[::1]`, and never with a bound credential
+   (ADR-0175). An `http` origin for any other host, including an earlier
+   `localhost` record, is refused before a name is resolved.
 4. The cache name is one safe file name and the file does not already exist.
 5. The byte limit is 1 byte to 1 GiB and the deadline is 1 to 600 seconds.
 
@@ -351,7 +358,11 @@ omgcode workspace package-credential-remove <profile> --origin <origin-url> --re
 `provider-credential-set` does), refuses a terminal, and reads it before the
 control store opens. `--origin` must equal one of the profile's stored origins
 after normalization. The secret is at most 16 KiB of visible ASCII with no
-control character, line break, or leading or trailing whitespace. A `bearer`
+control character, line break, or leading or trailing whitespace. The origin
+must use `https`: a credential is never bound to a plain `http` origin, even a
+literal loopback one, and the refusal comes before anything is stored or
+recorded ([ADR-0175](adr/0175-send-no-registry-credential-over-plain-http.md)).
+A `bearer`
 token has no whitespace; a `basic` secret is `user:password` with a nonempty
 user. Invalid input is refused before anything is stored. Storage, rotation,
 and recovery follow the provider credential rules (ADR-0042): the native item
@@ -368,8 +379,12 @@ cannot be read, the fetch fails before the start record and sends nothing; it
 never falls back to an unauthenticated request or another credential.
 Redirects stay refused, so the header cannot follow one. `package_fetch_started`
 records the `credential_id` only when one was attached, and the receipt shows
-it. The credential still crosses the network to the declared origin, and the
-registry can log it; use `https`. The runner's environment is not touched.
+it. A binding on a plain `http` origin, which only a journal from before
+ADR-0175 can hold, is never read: the fetch fails before the start record with
+an error that names the credential identifier and says to remove it with
+`package-credential-remove`, which still accepts that origin. The credential
+crosses the network only over TLS to the declared origin, and the registry can
+still log it. The runner's environment is not touched.
 
 ## Container grants
 

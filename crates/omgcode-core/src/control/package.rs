@@ -7,7 +7,9 @@
 //!
 //! Origins are stored as parsed fields rather than a free-form URL so replay
 //! can check every value without network or DNS. `https` is required except
-//! for a loopback `http` test fixture.
+//! for plain `http` to a literal loopback address (`127.0.0.1` or `[::1]`),
+//! and no registry credential is bound to or sent over plain `http`
+//! (ADR-0175).
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -43,7 +45,8 @@ pub const MAX_PACKAGE_OUTPUT_BYTES: usize = 128;
 pub enum PackageScheme {
     /// TLS is required.
     Https,
-    /// Plain HTTP, allowed only for a loopback test fixture.
+    /// Plain HTTP, accepted only for a literal loopback address and never
+    /// with a registry credential (ADR-0175).
     Http,
 }
 
@@ -88,6 +91,13 @@ impl PackageOrigin {
     /// The origin's normalized path prefix.
     pub fn path_prefix(&self) -> &str {
         &self.path_prefix
+    }
+
+    /// Whether plain `http` may be sent to this origin: its host is the
+    /// literal address `127.0.0.1` or `[::1]`, never a name such as
+    /// `localhost` (ADR-0175). Always `false` for an `https` origin.
+    pub fn is_literal_loopback_http(&self) -> bool {
+        self.scheme == PackageScheme::Http && is_literal_loopback(&self.host)
     }
 
     /// The origin's canonical text: `scheme://host:port/prefix/`, with a
@@ -258,13 +268,29 @@ pub enum PackageFetchFailure {
 /// Parse one registry origin.
 ///
 /// The origin must be an absolute `https` URL. `http` is accepted only for
-/// `localhost`, `127.0.0.1`, or `::1`. User information, a query, and a
-/// fragment are refused. The path is normalized to start and end with `/`.
+/// the literal loopback addresses `127.0.0.1` and `[::1]`; a name such as
+/// `localhost` is refused, because its resolution is outside OMGCode's
+/// control (ADR-0175). User information, a query, and a fragment are
+/// refused. The path is normalized to start and end with `/`.
 ///
 /// # Errors
 ///
 /// Returns [`ControlError::PackageProfileRefused`] for a rejected origin.
 pub fn parse_origin(text: &str) -> Result<PackageOrigin, ControlError> {
+    let origin = parse_recorded_origin(text)?;
+    if origin.scheme == PackageScheme::Http && !is_literal_loopback(&origin.host) {
+        return Err(refused(
+            "http is allowed only for the literal loopback addresses 127.0.0.1 and [::1]",
+        ));
+    }
+    Ok(origin)
+}
+
+/// Parse an origin as replay accepts it, so a profile recorded before
+/// ADR-0175 with `http://localhost` can still be named, for instance to
+/// remove its credential. Nothing new is recorded through this parse, and a
+/// fetch refuses such an origin.
+pub(super) fn parse_recorded_origin(text: &str) -> Result<PackageOrigin, ControlError> {
     if text.len() > MAX_PACKAGE_ORIGIN_BYTES {
         return Err(refused("a registry origin is too long"));
     }
@@ -293,8 +319,10 @@ pub fn parse_origin(text: &str) -> Result<PackageOrigin, ControlError> {
     if host.ends_with('.') {
         return Err(refused("a registry host must not end with a dot"));
     }
-    if scheme == PackageScheme::Http && !is_loopback_host(host) {
-        return Err(refused("http is allowed only for a loopback test fixture"));
+    if scheme == PackageScheme::Http && !is_recorded_loopback_host(host) {
+        return Err(refused(
+            "http is allowed only for the literal loopback addresses 127.0.0.1 and [::1]",
+        ));
     }
     let port = url
         .port_or_known_default()
@@ -629,7 +657,9 @@ fn validate_profile(profile: &PackageProfile) -> Result<(), ControlError> {
 }
 
 /// Check stored origin fields, including values that replay could otherwise
-/// accept without a URL parse.
+/// accept without a URL parse. Replay still accepts an `http` origin recorded
+/// for `localhost` before ADR-0175, so an existing journal opens; a new
+/// declaration is held to [`parse_origin`], and a fetch refuses that origin.
 fn validate_origin(origin: &PackageOrigin) -> Result<(), ControlError> {
     if origin.host.is_empty()
         || origin.host.len() > MAX_PACKAGE_HOST_BYTES
@@ -642,8 +672,10 @@ fn validate_origin(origin: &PackageOrigin) -> Result<(), ControlError> {
     {
         return Err(refused("a registry host is invalid"));
     }
-    if origin.scheme == PackageScheme::Http && !is_loopback_host(&origin.host) {
-        return Err(refused("http is allowed only for a loopback test fixture"));
+    if origin.scheme == PackageScheme::Http && !is_recorded_loopback_host(&origin.host) {
+        return Err(refused(
+            "http is allowed only for the literal loopback addresses 127.0.0.1 and [::1]",
+        ));
     }
     if origin.port == 0 {
         return Err(refused("a registry origin needs a nonzero port"));
@@ -669,11 +701,78 @@ fn same_origin(first: &PackageOrigin, second: &PackageOrigin) -> bool {
         && first.path_prefix == second.path_prefix
 }
 
-fn is_loopback_host(host: &str) -> bool {
+/// The literal loopback addresses a new `http` origin may name. The URL
+/// parser serializes every IPv4 and IPv6 spelling of these addresses to
+/// exactly this text.
+fn is_literal_loopback(host: &str) -> bool {
+    host == "127.0.0.1" || host == "[::1]"
+}
+
+/// The hosts replay accepts for an `http` origin: the literal addresses and
+/// the `localhost` name that profiles recorded before ADR-0175 could hold.
+fn is_recorded_loopback_host(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
         || host == "127.0.0.1"
         || host.eq_ignore_ascii_case("::1")
         || host.eq_ignore_ascii_case("[::1]")
+}
+
+/// Whether a registry credential may be bound to, or read for, a plain
+/// `http` origin. Never in a shipped build (ADR-0175).
+#[cfg(not(test))]
+pub(crate) const fn plain_http_credentials_allowed() -> bool {
+    false
+}
+
+#[cfg(test)]
+thread_local! {
+    static PLAIN_HTTP_CREDENTIALS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// In a test build, whether this thread opted in with
+/// [`allow_plain_http_credentials_on_this_thread`]. Off by default, so a test
+/// that does not opt in sees the shipped behaviour.
+#[cfg(test)]
+pub(crate) fn plain_http_credentials_allowed() -> bool {
+    PLAIN_HTTP_CREDENTIALS.with(std::cell::Cell::get)
+}
+
+/// Let this test thread bind and send a registry credential over plain
+/// `http` to a literal loopback fixture until the guard drops. Tests only:
+/// the function does not exist outside `cfg(test)`, and the loopback fixture
+/// has no TLS (ADR-0175).
+#[cfg(test)]
+#[must_use]
+pub(crate) fn allow_plain_http_credentials_on_this_thread() -> PlainHttpCredentialsGuard {
+    PLAIN_HTTP_CREDENTIALS.with(|allowed| allowed.set(true));
+    PlainHttpCredentialsGuard
+}
+
+/// Ends a test thread's opt-in when dropped.
+#[cfg(test)]
+pub(crate) struct PlainHttpCredentialsGuard;
+
+#[cfg(test)]
+impl Drop for PlainHttpCredentialsGuard {
+    fn drop(&mut self) {
+        PLAIN_HTTP_CREDENTIALS.with(|allowed| allowed.set(false));
+    }
+}
+
+/// Refuse a registry credential on `origin` unless TLS protects it. A test
+/// build that opted in may still use a literal loopback `http` fixture.
+pub(super) fn require_credential_transport(origin: &PackageOrigin) -> Result<(), ControlError> {
+    match origin.scheme {
+        PackageScheme::Https => Ok(()),
+        PackageScheme::Http
+            if plain_http_credentials_allowed() && origin.is_literal_loopback_http() =>
+        {
+            Ok(())
+        }
+        PackageScheme::Http => Err(refused(
+            "a registry credential needs an https origin; it is never sent over http",
+        )),
+    }
 }
 
 fn refused(reason: &'static str) -> ControlError {

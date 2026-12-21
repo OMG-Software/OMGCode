@@ -10,12 +10,16 @@
 //! Only the trusted `packages fetch` command reads a bound credential, and it
 //! sends it to the one origin the binding names ([`ControlStore::load_package_credential`]).
 //! No run, model tool, or provider adapter reads it.
+//!
+//! A credential is bound only to an `https` origin and read only for one, so
+//! it never travels in plain HTTP. A binding to an `http` origin recorded
+//! before ADR-0175 still replays and can be removed, but is never read.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::{PackageOrigin, parse_origin, refused};
+use super::{PackageOrigin, parse_recorded_origin, refused, require_credential_transport};
 use crate::control::credential::{
     CredentialBackend, CredentialBinding, CredentialError, CredentialId, CredentialStore,
     OrphanedCredential, ProviderCredentialError, Secret, binding_write_uncertain,
@@ -225,6 +229,16 @@ pub enum PackageCredentialUseError {
     /// The profile is no longer recorded.
     #[error("the package profile is not recorded")]
     UnknownProfile,
+    /// The origin uses plain `http`, so its credential is never read or
+    /// sent. A binding like this can exist only from before ADR-0175; remove
+    /// it with `package-credential-remove`.
+    #[error(
+        "credential {credential_id} is bound to a plain http origin and is never sent over http; remove it with package-credential-remove"
+    )]
+    PlainHttp {
+        /// The bound credential's identifier.
+        credential_id: CredentialId,
+    },
     /// The bound credential was stored by a different backend than the one
     /// this host opened.
     #[error(
@@ -346,7 +360,9 @@ impl ControlStore {
     /// # Errors
     ///
     /// The revision, profile, origin, and secret checks run before any native
-    /// I/O and return [`PackageCredentialError::Control`].
+    /// I/O and return [`PackageCredentialError::Control`]. An origin that is
+    /// not `https` is refused there, so no credential is bound to plain HTTP
+    /// (ADR-0175).
     pub fn set_package_credential(
         &mut self,
         credentials: &CredentialStore,
@@ -358,6 +374,8 @@ impl ControlStore {
     ) -> Result<PackageCredentialSet, PackageCredentialError> {
         self.check_revision(expected_revision)?;
         let (profile_id, origin) = self.credential_target(name, origin)?;
+        require_credential_transport(&origin)?;
+        let origin = origin.render();
         validate_package_secret(auth, secret)?;
         let replaced = self.bound_package_credential(profile_id, &origin);
         let id = CredentialId::parse(&Uuid::new_v4().simple().to_string())?;
@@ -423,6 +441,7 @@ impl ControlStore {
     ) -> Result<PackageCredentialRemoval, PackageCredentialError> {
         self.check_revision(expected_revision)?;
         let (profile_id, origin) = self.credential_target(name, origin)?;
+        let origin = origin.render();
         let binding = self
             .bound_package_credential(profile_id, &origin)
             .ok_or_else(|| refused("no credential is bound to this registry origin"))?;
@@ -457,7 +476,9 @@ impl ControlStore {
     ///
     /// See [`PackageCredentialUseError`]. A binding that cannot be read is an
     /// error, never `None`: the caller must not send an unauthenticated
-    /// request in its place.
+    /// request in its place. A binding on a plain `http` origin returns
+    /// [`PackageCredentialUseError::PlainHttp`] before the native store is
+    /// read (ADR-0175).
     pub fn load_package_credential(
         &self,
         credentials: &CredentialStore,
@@ -475,6 +496,11 @@ impl ControlStore {
             return Ok(None);
         };
         let binding = bound.binding();
+        if require_credential_transport(origin).is_err() {
+            return Err(PackageCredentialUseError::PlainHttp {
+                credential_id: binding.id().clone(),
+            });
+        }
         if binding.backend() != credentials.backend() {
             return Err(PackageCredentialUseError::OtherBackend {
                 credential_id: binding.id().clone(),
@@ -497,23 +523,27 @@ impl ControlStore {
     }
 
     /// Resolve the profile and one of its origins, by the origin's canonical
-    /// text. The origin must be one the profile declares.
-    fn credential_target(&self, name: &str, origin: &str) -> Result<(Uuid, String), ControlError> {
+    /// text. The origin must be one the profile declares. It is parsed as
+    /// replay accepts it, so an origin recorded before ADR-0175 can still be
+    /// named to remove its binding.
+    fn credential_target(
+        &self,
+        name: &str,
+        origin: &str,
+    ) -> Result<(Uuid, PackageOrigin), ControlError> {
         let status = self
             .package_profile(name)
             .ok_or(ControlError::UnknownPackageProfile)?;
-        let text = parse_origin(origin)?.render();
-        if !status
+        let text = parse_recorded_origin(origin)?.render();
+        let declared = status
             .profile()
             .origins()
             .iter()
-            .any(|declared| declared.render() == text)
-        {
-            return Err(refused(
-                "the origin is not one declared by this package-network profile",
-            ));
-        }
-        Ok((status.profile().id(), text))
+            .find(|declared| declared.render() == text)
+            .ok_or_else(|| {
+                refused("the origin is not one declared by this package-network profile")
+            })?;
+        Ok((status.profile().id(), declared.clone()))
     }
 
     /// The binding an origin holds now, which a new binding would replace.

@@ -81,6 +81,10 @@ pub use omgcode_platform::container::CONTAINER_GRANTS_SUPPORTED;
 pub use omgcode_platform::private_store::{
     ExtraGrant, RootAccess, RootRepairError, inspect_root_access, remove_extra_root_grants,
 };
+/// Tests only: let a package test send a credential to its plain-HTTP loopback
+/// fixture (ADR-0175).
+#[cfg(test)]
+pub(crate) use package::allow_plain_http_credentials_on_this_thread;
 pub use package::{
     LoadedPackageCredential, MAX_PACKAGE_ORIGIN_BYTES, MAX_PACKAGE_ORIGINS,
     MAX_PACKAGE_OUTPUT_BYTES, MAX_PACKAGE_PROFILES, PackageAuth, PackageCredentialError,
