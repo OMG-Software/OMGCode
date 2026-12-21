@@ -279,7 +279,12 @@ job and keeps the other jobs' outputs from the earlier attempt
 ([re-running workflows and jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)),
 so the publish job runs again after a fresh scan without rebuilding the
 packages. If that does not start the publish job, re-run all jobs. No re-run
-of a Testing build has tried either yet.
+of a Testing build has tried either yet. The swap deletes the old release
+before it publishes the new one and keeps no copy, so a failed publish followed
+by a failing audit leaves no `latest` release. That is deliberate: no bypass
+republishes without a passing scan. Downloads return once the advisory is fixed
+or given a reviewed exception, or, when the scanner download itself failed, on
+a later re-run.
 
 Runs use the concurrency group `testing-build-<ref>` with `cancel-in-progress:
 false`. A publish is never cancelled part way. GitHub keeps only the newest

@@ -135,6 +135,11 @@ or hiding later advisories.
   when the scan runs: one published during a Testing build, after its scan
   and before its publish job, does not stop that build. Under ADR-0171's
   rule 4 it is fixed, or given a reviewed exception, before other work.
+- A retry after a failed publish needs a fresh pass too. The release swap
+  deletes the old release before publishing and keeps no copy, so if the
+  publish call fails and the next scan fails, no `latest` release exists until
+  a scan passes. No bypass is provided: one would let packages with an open,
+  unreviewed advisory be published.
 - The `main` ruleset required no status check on 2026-12-21, so until the
   owner makes this check required, a failing audit blocks a merge only through
   review, like every other check. The publish gate does not depend on review.
