@@ -241,7 +241,7 @@ re-check those rows. Paths are prefixes.
 | `crates/omgcode-core/src/git_*`, `session_worktree`, `source_control` | 5.1.9, 5.1.10, 6.5.1, 6.7.1 |
 | `crates/omgcode-core/src/session_index` | 5.1.8 |
 | `crates/omgcode-core/src/session`, `action_journal`, `run_journal`, `crates/omgcode-app/src/secrets.rs` | 6.5.1 |
-| `crates/omgcode-cli` | 3.1.3, 5.1.9, 6.5.1, 6.7.1 |
+| `crates/omgcode-cli` | 2.1.1, 3.1.3, 3.2.1, 3.2.2, 4.1.1, 4.1.2, 5.1.2, 5.1.5, 5.1.9, 6.5.1, 6.7.1 |
 | `crates/omgcode-core/src/memory`, `skills`, `prompt.rs`, `project_instructions.rs` | 5.1.4, 5.1.10, 5.2.1, 6.5.1 |
 | `crates/omgcode-platform/src/credentials`, `private_store` | 6.5.1, 6.7.1 |
 | `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `.npmrc` | 4.1.1, 4.1.2, 4.1.3, 6.1.1, 6.2.1 |
