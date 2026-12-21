@@ -14,6 +14,7 @@ pub mod git_read;
 pub mod git_status;
 pub mod git_worker;
 pub mod git_write;
+mod http_client;
 pub mod memory;
 pub mod packages;
 pub mod policy;

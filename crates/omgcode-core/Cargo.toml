@@ -26,6 +26,8 @@ bytes.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+native-tls.workspace = true
+rcgen.workspace = true
 
 # The test binary is also the fake `claude` and its relay, so it needs
 # its own `main` (ADR-0109).

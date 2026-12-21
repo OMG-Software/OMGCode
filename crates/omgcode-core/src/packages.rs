@@ -381,6 +381,18 @@ async fn publish_cache_file(
     Ok(())
 }
 
+/// The client for one package fetch: the shared builder's TLS 1.2 floor
+/// (ADR-0176), no proxy, no redirect, no retry, and a connect timeout within
+/// the fetch's own. Build it inside the runtime that drives it.
+fn fetch_client(timeout: Duration) -> reqwest::Result<Client> {
+    crate::http_client::builder()
+        .no_proxy()
+        .redirect(Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(CONNECT_TIMEOUT.min(timeout))
+        .build()
+}
+
 fn perform(
     start: &PackageFetchStart,
     url: &Url,
@@ -402,17 +414,11 @@ fn perform(
             status: None,
         })?;
     runtime.block_on(async {
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(Policy::none())
-            .retry(reqwest::retry::never())
-            .connect_timeout(CONNECT_TIMEOUT.min(timeout))
-            .build()
-            .map_err(|error| FailedFetch {
-                error: FetchError::Transport(error),
-                reason: PackageFetchFailure::Transport,
-                status: None,
-            })?;
+        let client = fetch_client(timeout).map_err(|error| FailedFetch {
+            error: FetchError::Transport(error),
+            reason: PackageFetchFailure::Transport,
+            status: None,
+        })?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         // The outer timeout below bounds every attempt, so the time left is
         // not needed here.
