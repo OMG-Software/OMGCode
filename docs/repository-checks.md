@@ -273,9 +273,13 @@ deletes the run's draft if the job fails before the publish call succeeds. If
 the publish call itself fails, no `latest` release exists until a re-run of the
 publish job, which stages again from the same artifacts. The publish job first
 checks that the [dependency audit](#dependency-audit) passed in the same run
-attempt, so re-running only the failed publish job fails: re-run the
-dependency-audit job, which re-runs the publish job after it, or re-run all
-jobs. No re-run of a Testing build has tried this yet.
+attempt, so re-running only the failed publish job fails. Re-run the
+dependency-audit job instead: GitHub re-runs the jobs that depend on a re-run
+job and keeps the other jobs' outputs from the earlier attempt
+([re-running workflows and jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)),
+so the publish job runs again after a fresh scan without rebuilding the
+packages. If that does not start the publish job, re-run all jobs. No re-run
+of a Testing build has tried either yet.
 
 Runs use the concurrency group `testing-build-<ref>` with `cancel-in-progress:
 false`. A publish is never cancelled part way. GitHub keeps only the newest
