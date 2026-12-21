@@ -1,0 +1,66 @@
+name: Dependency audit
+
+# Checks Cargo.lock and the desktop frontend's package-lock.json against the
+# OSV vulnerability database, which includes the RustSec and GitHub advisory
+# databases, and fails on any advisory that osv-scanner.toml does not list as
+# a reviewed exception. See docs/repository-checks.md#dependency-audit,
+# ADR-0172, and CASA requirement 6.1.1.
+#
+# It runs for every pull request whatever its base, so a stacked pull request
+# is checked too, and daily on main, because a new advisory can affect an
+# unchanged lockfile. testing-build.yml calls it before it publishes.
+
+on:
+  pull_request:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# In a called workflow github.workflow names the caller, so a direct run and a
+# Testing build run on the same ref never cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-dependency-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  osv-scanner:
+    name: Known vulnerabilities in the lockfiles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # Update both together, from the release's osv-scanner_SHA256SUMS and
+      # the asset digest GitHub shows for the release.
+      OSV_SCANNER_VERSION: v2.7.1
+      OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download and verify OSV-Scanner
+        # The binary runs only after its SHA-256 matches the pinned digest.
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/osv-scanner"
+          mkdir -p "$dir"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            --retry 3 --output "$dir/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  $dir/osv-scanner" | sha256sum --check --strict
+          chmod 0755 "$dir/osv-scanner"
+          echo "$dir" >> "$GITHUB_PATH"
+      - name: Scan Cargo.lock and package-lock.json
+        # The scanner reads the lockfiles only. It installs nothing, runs no
+        # build or package script, and does no call analysis, so no repository
+        # or dependency code runs. Exit status 1 means an advisory was found.
+        run: >-
+          osv-scanner scan source
+          --config=osv-scanner.toml
+          --lockfile=Cargo.lock
+          --lockfile=crates/omgcode-desktop/ui/package-lock.json
+          --no-call-analysis=all

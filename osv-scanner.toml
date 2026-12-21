@@ -1,0 +1,22 @@
+# Reviewed exceptions for the dependency audit (.github/workflows/dependency-audit.yml).
+#
+# An advisory may be listed here only when no fixed version can be used. Each
+# entry needs the advisory ID, a reason that says why OMGCode is not exposed or
+# what limits the exposure and what would end the exception, and an
+# ignoreUntil date at most six months after the review. On that date the
+# advisory fails the audit again and the exception is reviewed afresh. The
+# rules are in docs/repository-checks.md#dependency-audit and ADR-0172. A
+# change to this file is a change to CASA requirement 6.1.1 and names it in
+# its pull request.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0429"
+ignoreUntil = 2027-06-21
+reason = """\
+Unsound Iterator impls for glib::VariantStrIter (glib 0.18.5, fixed in 0.20). \
+glib 0.18 is required by Tauri's GTK3 webview stack (webkit2gtk 2.0, gtk 0.18, \
+tao, wry) on Linux, so no fixed version can be used. Reviewed 2026-12-21: no \
+crate that depends on glib 0.18 names VariantStrIter or Variant::array_iter_str, \
+and OMGCode calls only glib::set_prgname and glib::prgname. Ends when Tauri \
+moves to glib 0.20 or later.\
+"""

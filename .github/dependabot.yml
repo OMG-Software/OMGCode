@@ -1,0 +1,23 @@
+# Dependabot opens only security update pull requests for these directories
+# (ADR-0172). A limit of 0 turns version updates off; it does not limit
+# security updates. Security updates also need Dependabot alerts and security
+# updates switched on in the repository's settings, which is an owner duty in
+# docs/casa-requirements.md. A Dependabot pull request still needs a person to
+# add the changelog entry and the CASA requirements section before it merges.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+  - package-ecosystem: npm
+    directory: /crates/omgcode-desktop/ui
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
