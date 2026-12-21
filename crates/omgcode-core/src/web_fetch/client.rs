@@ -173,14 +173,16 @@ pub(super) async fn run(
     }
 }
 
-fn build_client(policy: &ClientPolicy, state: &Arc<ResolveState>) -> Result<Client, FetchError> {
-    Client::builder()
+pub(super) fn build_client(
+    policy: &ClientPolicy,
+    state: &Arc<ResolveState>,
+) -> Result<Client, FetchError> {
+    crate::http_client::builder()
         .no_proxy()
         .redirect(Policy::none())
         .retry(reqwest::retry::never())
         .referer(false)
         .https_only(policy.rules == UrlRules::Public)
-        .tls_version_min(reqwest::tls::Version::TLS_1_2)
         .connect_timeout(policy.connect_timeout.min(policy.deadline))
         .pool_max_idle_per_host(0)
         .dns_resolver(PinningResolver::new(Arc::clone(state)))

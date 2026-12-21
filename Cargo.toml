@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/omgcode-core", "crates/omgcode-cli", "crates/omgcode-platform", "crates/omgcode-app", "crates/omgcode-desktop"]
 
 [workspace.package]
-version = "0.108.4"
+version = "0.108.5"
 edition = "2024"
 rust-version = "1.99.1"
 license = "Apache-2.0"
@@ -33,6 +33,14 @@ getrandom = { version = "0.4.3", default-features = false }
 # Already in the tree through reqwest; named so an outgoing token form is held
 # in a buffer that is zeroed when reqwest drops it (ADR-0093).
 bytes = { version = "1.12.1", default-features = false }
+# Already in the tree through reqwest; tests only, for a loopback TLS server
+# with an untrusted certificate (ADR-0176). No feature is enabled.
+native-tls = { version = "0.2.18", default-features = false }
+# Tests only: makes the loopback TLS fixture's self-signed certificate and RSA
+# key when the tests run, so no private key is committed (ADR-0176). The
+# `aws_lc_rs` backend is the one that can generate an RSA key, which the
+# Windows `native-tls` import needs; `pem` writes the PEM that it reads.
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
 # Event-level YAML parser for skill frontmatter (ADR-0057). No value tree is built.
 saphyr-parser = "0.3.4"
 # Derived session index cache (ADR pending). Bundled SQLite; no extension loading.
@@ -59,6 +67,12 @@ gix = { version = "=0.91.0", default-features = false, features = ["status", "sh
 unsafe_code = "forbid"
 unused_must_use = "deny"
 unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+# Denied outright, not only warned, so the `clippy.toml` list that keeps
+# every reqwest client on the shared TLS builder fails any Clippy run, with
+# or without `-D warnings` (ADR-0176).
+disallowed_methods = "deny"
 
 [workspace.metadata]
 license = "Apache-2.0"

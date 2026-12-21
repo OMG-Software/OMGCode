@@ -729,3 +729,11 @@ fn error_messages_hold_no_path() {
     assert_eq!(error.code(), "update_write_failed");
     assert!(!error.display_message().contains("/home"));
 }
+
+/// The GitHub release client refuses a self-signed certificate and offers
+/// TLS 1.2 or later only (ADR-0176, CASA 4.1.1 and 4.1.2).
+#[test]
+fn the_update_client_refuses_an_untrusted_certificate() {
+    let source = UpdateSource::github().expect("source");
+    crate::test_support::assert_refuses_untrusted_certificate(|| source.client(CHECK_TIMEOUT));
+}

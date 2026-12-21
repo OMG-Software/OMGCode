@@ -196,6 +196,42 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.108.5: every HTTPS client in core negotiates TLS 1.2 or later,
+  and a test shows each one refuses an untrusted certificate, closing CASA
+  gaps G-2 and G-4
+  ([ADR-0176](docs/adr/0176-start-every-http-client-from-one-builder-with-a-tls-1-2-floor.md),
+  [CASA requirements](docs/casa-requirements.md)).
+  - **One builder.** The chat, model list, ChatGPT sign-in, GitHub device
+    flow, web fetch, update check, package fetch, and review host clients
+    all start from `omgcode_core::http_client::builder`, which sets TLS 1.2
+    as the minimum. Five of the eight had no minimum before, so the
+    system's TLS policy alone decided. With `native-tls` the floor reaches
+    OpenSSL's minimum protocol version on Linux and SChannel's enabled
+    protocols on Windows.
+  - **A lint.** A workspace `clippy.toml` refuses `reqwest::Client::builder`,
+    `Client::new`, `reqwest::get`, and the builder methods that change the
+    TLS versions, turn off certificate or host name verification, or install
+    a preconfigured TLS backend anywhere but the shared builder. The
+    workspace manifest denies `clippy::disallowed_methods`, so the list
+    fails any Clippy run, not only one with `-D warnings`.
+  - **Tests.** A loopback TLS fixture with a self-signed certificate
+    records each client's ClientHello and the handshake. Each client's test
+    asserts that it refuses the certificate and offers TLS 1.2 or later
+    only; the review host test covers every host kind. A control test that
+    trusts the fixture gets its reply. The certificate and its RSA key are
+    made in memory when the tests run, so no private key is committed.
+    `native-tls` 0.2.18, already in the tree through reqwest, and `rcgen`
+    0.14 with its `aws_lc_rs` backend are dev-dependencies of
+    `omgcode-core`; `aws-lc-sys` compiles C code in the test build.
+  - **Limits.** A test against a TLS 1.1-only server was not added: OpenSSL
+    on the test systems and Windows Server 2025 refuse TLS 1.0 and 1.1
+    whatever the client's minimum, so it would pass without the floor. The
+    builder test and the lint hold the floor. CASA 4.1.2 is now Met. 4.1.1
+    stays a gap only for plain-HTTP package origins on loopback (G-5), which
+    this change does not fix; loopback model connections stay the owner's
+    accepted exception E-1, unchanged. The tests ran on Linux; SChannel runs
+    only in Windows CI.
+
 - Version 0.108.1: a folder recorded on a Linux btrfs subvolume is no longer
   reported as changed after a reboot gives the subvolume another device
   number
