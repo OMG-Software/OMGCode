@@ -37,6 +37,46 @@ Changes are recorded here before a release version is assigned.
     section, and the author's check.
   - Documentation only; no application version is bumped.
 
+- Version 0.108.2: every pull request checks both lockfiles for known
+  vulnerabilities, which closes CASA gap G-1; requirement 6.1.1 is now Met
+  ([ADR-0172](docs/adr/0172-check-the-lockfiles-for-known-vulnerabilities-with-osv-scanner.md),
+  [repository checks](docs/repository-checks.md#dependency-audit)).
+  - **Dependency audit workflow.** `.github/workflows/dependency-audit.yml`
+    runs OSV-Scanner on `Cargo.lock` and the desktop frontend's
+    `package-lock.json` for every pull request whatever its base, daily on
+    `main`, on manual dispatch, and from the Testing build, whose publish job
+    now needs a pass from the same run attempt, so retrying only a failed
+    publish cannot reuse an earlier pass. Any advisory that is not a reviewed exception fails it,
+    including RustSec's unmaintained-crate notices. The job has read-only
+    contents permission and no secret, checks out without persisted
+    credentials, and runs a release binary pinned by version and SHA-256
+    digest that reads the lockfiles only. When a pull request changes the
+    exceptions or the workflow, the job shows the diff in its summary and a
+    warning. That pull request's own copies decide its result, so the
+    reviewer checks those files directly; only the daily `main` scan and
+    the `main` Testing build runs use merged files alone.
+  - **Reviewed exceptions.** `osv-scanner.toml` lists each accepted
+    advisory by ID with a reason and an expiry at most six months away. An
+    entry may only record that an advisory is not exploitable in OMGCode;
+    an exploitable advisory with no fix is a CASA gap or an owner decision.
+    Six are listed, all ending on 2027-06-21: the unsound `glib` 0.18 iterator
+    (RUSTSEC-2024-0429), which Tauri's GTK3 stack pins and whose API no
+    crate in the tree names, and unmaintained notices for
+    `proc-macro-error`, `zvariant`, `zbus_names`, `zvariant_derive`, and
+    `chrono`, which no target builds.
+  - **Fixed dependencies.** `url` 2.5.9 (RUSTSEC-2026-0592), `cookie`
+    0.18.4 (RUSTSEC-2026-0594), and `serde_json` 1.0.157
+    (RUSTSEC-2026-0649, RUSTSEC-2026-0650, and RUSTSEC-2026-0659), with
+    `form_urlencoded` 1.2.3.
+  - **Dependabot.** `.github/dependabot.yml` asks for security updates only
+    for Cargo, npm, and GitHub Actions. Turning on Dependabot alerts and
+    security updates in the repository settings is a new owner duty; both
+    were off on 2026-12-21. Making the audit a required status check on
+    `main` is another; the ruleset required no check on that date.
+  - The coding rules, `AGENTS.md`, the documentation index, and the CASA
+    guide's owner duties and code map name the audit and its exception
+    rules.
+
 - Version 0.108.0: saved memories that work with every model connection,
   a **Memories** page in the `settings` window, and a tool for models to
   propose memories that the operator approves

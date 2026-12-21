@@ -16,7 +16,13 @@ rule is active. Repository administrators can still edit repository rules;
 this setting does not remove their administrative authority.
 
 Reviews and analysis results are visible on pull requests. Adding mandatory
-approvals or named checks is a separate policy change. Do not add an unverified
+approvals or named checks is a separate policy change. The
+`Known vulnerabilities in the lockfiles` check of the
+[dependency audit](#dependency-audit) is ready to be required: it runs on
+every pull request whatever its base and needs no secret. Requiring it is an
+[owner duty](casa-requirements.md#owner-duties); on 2026-12-21 the ruleset
+required no status check, so a failing audit blocks a merge only through
+review. Do not add an unverified
 or unavailable external check that would block every merge.
 
 Use feature branches and merge through GitHub. Do not temporarily disable this
@@ -207,6 +213,7 @@ newest tested commit ([ADR-0052](adr/0052-publish-rolling-testing-builds-from-ma
 | --- | --- | --- |
 | Rust tests | `ubuntu-latest`, Windows Server 2025 | `rust.yml`, called with `linux-runner: ubuntu-latest` |
 | Frontend tests | Ubuntu 24.04, Windows Server 2025 | `frontend.yml` |
+| Dependency audit | Ubuntu 24.04 | `dependency-audit.yml` ([Dependency audit](#dependency-audit)) |
 | Package (windows-x86_64) | Windows Server 2025 | Release build, start-up check, `.zip` |
 | Package (ubuntu-x86_64) | `ubuntu-latest` | Release build, start-up check, `.tar.gz` |
 | Package (fedora44-x86_64) | Fedora 44 container on Ubuntu 24.04 | Release build, start-up check, `.tar.gz` |
@@ -232,9 +239,9 @@ deliberately to take newer Fedora packages. The workspace tests do not run on
 Fedora: the container has no user service manager for delegated cgroups and no
 Secret Service. The release notes and `BUILD-INFO.txt` state this.
 
-The publish job needs every test and package job and runs only for
-`refs/heads/main`, so a manual run on another branch builds but publishes
-nothing. It is the only job with `contents: write`. It never checks out or runs
+The publish job needs every test and package job and the dependency audit,
+and runs only for `refs/heads/main`, so a manual run on another branch builds
+but publishes nothing. It is the only job with `contents: write`. It never checks out or runs
 repository or dependency code. It downloads the archives and writes
 `SHA256SUMS`. It then stages and swaps the release
 ([ADR-0058](adr/0058-stage-the-latest-release-as-a-draft-before-the-swap.md)):
@@ -264,7 +271,20 @@ Nobody sees a mix of old and new archives. Downloads fail only between the
 delete and the publish call in step 4, not for the whole upload. An exit trap
 deletes the run's draft if the job fails before the publish call succeeds. If
 the publish call itself fails, no `latest` release exists until a re-run of the
-publish job, which stages again from the same artifacts.
+publish job, which stages again from the same artifacts. The publish job first
+checks that the [dependency audit](#dependency-audit) passed in the same run
+attempt, so re-running only the failed publish job fails. Re-run the
+dependency-audit job instead: GitHub re-runs the jobs that depend on a re-run
+job and keeps the other jobs' outputs from the earlier attempt
+([re-running workflows and jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)),
+so the publish job runs again after a fresh scan without rebuilding the
+packages. If that does not start the publish job, re-run all jobs. No re-run
+of a Testing build has tried either yet. The swap deletes the old release
+before it publishes the new one and keeps no copy, so a failed publish followed
+by a failing audit leaves no `latest` release. That is deliberate: no bypass
+republishes without a passing scan. Downloads return once the advisory is fixed
+or given a reviewed exception, or, when the scanner download itself failed, on
+a later re-run.
 
 Runs use the concurrency group `testing-build-<ref>` with `cancel-in-progress:
 false`. A publish is never cancelled part way. GitHub keeps only the newest
@@ -419,6 +439,110 @@ Limits:
   names `libopenssl-3-devel`. Arch's image reports a build date as
   `VERSION_ID`, which `common.sh` ignores.
 
+## Dependency audit
+
+`.github/workflows/dependency-audit.yml` checks `Cargo.lock` and
+`crates/omgcode-desktop/ui/package-lock.json` against the OSV vulnerability
+database, which includes the RustSec and GitHub advisory databases
+([ADR-0172](adr/0172-check-the-lockfiles-for-known-vulnerabilities-with-osv-scanner.md)).
+It is the evidence for CASA requirement 6.1.1
+([CASA requirements](casa-requirements.md)). It runs for every pull request
+whatever its base, daily on `main`, on manual dispatch, and from the
+[Testing build workflow](#testing-build-workflow), whose `publish` job needs
+a pass from the same run attempt, so no build is published while an
+unreviewed advisory known at scan time is open. An advisory published after
+the scan but before the publish job finishes does not stop that build; the
+next run fails on it. Until the
+owner makes the check a required status check on `main`
+([Main branch](#main-branch)), a failing audit blocks a merge only through
+review, as every other check does.
+
+The one job, `Known vulnerabilities in the lockfiles`, runs on Ubuntu 24.04
+with `contents: read`, no secret, and a checkout without persisted
+credentials. It downloads the OSV-Scanner release binary named by
+`OSV_SCANNER_VERSION` and runs it only after its SHA-256 matches
+`OSV_SCANNER_SHA256`. To update the scanner, take the new digest from the
+release's `osv-scanner_SHA256SUMS`, confirm that it matches the digest GitHub
+shows for the asset, and change both values together. The scanner reads the
+lockfiles only, with call analysis off, so no build script, procedural macro,
+or package script runs. It sends the lockfiles' package names and versions to
+`api.osv.dev`.
+
+Any advisory the scanner reports fails the job unless `osv-scanner.toml`
+lists it as a reviewed exception. RustSec's informational notices, such as
+an unmaintained crate, fail it too. To clear a failure:
+
+1. Update the dependency to a fixed version when one can be used, through
+   Cargo or npm, and review the lockfile change.
+2. Only when no fixed version can be used and the advisory is not
+   exploitable in OMGCode, add an `[[IgnoredVulns]]` entry to
+   `osv-scanner.toml` with the advisory's `id`, a `reason`, and an
+   `effectiveUntil` date at most six months after the review. Not exploitable
+   means a notice that reports no vulnerability, such as an unmaintained
+   crate, or a vulnerability whose affected code OMGCode does not reach. Name
+   one advisory, never a package. The reason gives the evidence that OMGCode
+   is not exposed, the review date, and what ends the exception.
+   An advisory OMGCode is exposed to, with no usable fix, falls short of
+   6.1.1: record it as a gap in the [CASA guide](casa-requirements.md#gaps)
+   in the same change, or stop for the owner to accept it as an
+   [exception](casa-requirements.md#accepted-exceptions) through an ADR. Its
+   `osv-scanner.toml` entry then names that gap or exception.
+3. Name CASA requirement 6.1.1 in the pull request's CASA requirements
+   section and say what the exception accepts. A reviewer checks the reason,
+   not only that the job passes.
+
+A pull request runs its own copy of the workflow and of `osv-scanner.toml`,
+so its audit result is not independent evidence for a pull request that
+changes either file: that pull request decides both the exceptions and how
+they are applied. When either file differs from the base branch, the job's
+`Show changed exceptions for review` step writes the diff to the job summary
+and adds a warning annotation on the file. That is a convenience, not a
+control, because the same pull request could remove the step. The reviewer
+therefore checks the pull request's changed files for
+`osv-scanner.toml` and `.github/workflows/dependency-audit.yml` directly, and
+checks each added or changed entry against these rules (ADR-0171 makes
+review the control at merge).
+
+The independent runs are the daily scan of `main` and the Testing build's
+push runs on `main`, which use only merged exceptions and the merged
+workflow. A manual Testing build run on another branch uses that branch's
+files and cannot publish. A new advisory fails the daily scan and the next
+`main` Testing build, and each open pull request on its next run; an earlier
+green result on a pull request is not re-run.
+
+From an entry's `effectiveUntil` date its advisory fails the job again.
+Renew it only after a new review, with a new reason and date. Remove an entry
+as soon as its advisory no longer applies. The scanner warns about the
+deprecated `ignoreUntil` key; use `effectiveUntil`.
+
+Dependabot is configured for security updates only, for `cargo`, `npm`, and
+`github-actions` (`.github/dependabot.yml`, with
+`open-pull-requests-limit: 0` to turn version updates off). Its pull requests
+appear only after the owner turns on Dependabot alerts and security updates
+in the repository settings, an [owner duty](casa-requirements.md#owner-duties).
+On 2026-12-21 both were off. A Dependabot pull request still needs a person
+to take it over, add the changelog entry and the CASA requirements section,
+and answer for it, and its Sonar analysis needs the Dependabot secret
+described under [SonarQube Cloud](#sonarqube-cloud).
+
+The job checks lockfiles, not built programs. A toolchain, a system library
+that the Linux packages link against, or anything else outside the two
+lockfiles is not covered. A passing run means that no advisory in the OSV
+database matched a locked version at that time, apart from the reviewed
+exceptions in `osv-scanner.toml`, not that the dependencies are free of
+vulnerabilities. An excepted advisory still matches; the scanner reports it
+as ignored and passes.
+
+The workflow ran on its pull request on 2026-12-21. Run 50803859154 failed
+on five RustSec unmaintained notices before they had exceptions, and showed
+the `glib` exception applied. Run 50804235007 (commit `4745c62`, before a
+rebase onto the updated base branch) passed with all six exceptions applied:
+611 Cargo and 153 npm packages, no other advisory. Run 50805207477 restored
+the earlier `Cargo.lock` on purpose and failed on the five vulnerabilities in
+`url` 2.5.8, `cookie` 0.18.2, and `serde_json` 1.0.154, which shows that the
+job fails on a real advisory. No scheduled or Testing build run has happened
+yet.
+
 ## SonarQube Cloud
 
 Project: [OMGCode](https://sonarcloud.io/project/overview?id=OMG-Software_OMGCode)
@@ -508,7 +632,8 @@ passed.
 ## Maintenance and verification
 
 - Third-party actions use verified full commit pins with release comments.
-  Review vendor releases before updating them.
+  Review vendor releases before updating them. A tool downloaded by a
+  workflow, such as OSV-Scanner, is pinned by version and SHA-256 digest.
 - Check YAML, the CodeRabbit schema, workflow syntax, and changed documentation.
   Run the frontend gates locally when `crates/omgcode-desktop/ui` changes.
   Verify CodeQL language selection for absent and newly introduced source.
@@ -523,6 +648,8 @@ passed.
 ## References
 
 - [CodeRabbit configuration](https://docs.coderabbit.ai/reference/configuration)
+- [OSV-Scanner configuration](https://google.github.io/osv-scanner/configuration/)
+- [Dependabot options](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference)
 - [CodeQL workflow options](https://docs.github.com/en/code-security/reference/code-scanning/workflow-configuration-options)
 - [Sonar GitHub setup](https://docs.sonarsource.com/sonarqube-cloud/getting-started/github)
 - [Sonar analysis methods](https://docs.sonarsource.com/sonarqube-cloud/analyzing-source-code/automatic-analysis)
