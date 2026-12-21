@@ -227,7 +227,10 @@ that planned security controls or release requirements are complete.
 - Record lasting choices in the [ADR register](adr/index.md). Do not copy
   Merovingian-specific modules, Matrix rules, Meson commands, or BSD limits.
 - Never weaken a requirement or test assertion to make a check pass without
-  evidence that the requirement itself is wrong.
+  evidence that the requirement itself is wrong. A test or function named as
+  evidence in the [CASA requirements](casa-requirements.md) may not be
+  removed or weakened at all without the owner's decision; check every change
+  against that guide before raising its pull request (ADR-0171).
 
 ## Enforcement and verification limits
 

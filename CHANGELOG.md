@@ -6,6 +6,34 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- The App Defense Alliance's CASA 2.1.1, on OWASP ASVS 4.0.3, is the
+  security minimum for all work
+  ([ADR-0171](docs/adr/0171-adopt-casa-as-the-security-minimum.md),
+  [CASA requirements](docs/casa-requirements.md)).
+  - **Requirements guide.** Each of CASA's 48 requirements is summarised
+    with its ASVS reference, a status (Met, By design, Not applicable,
+    Owner, or Gap), and the code or test that shows it, with a map from
+    code areas to requirements and a list of owner duties. The
+    specification is credited under CC BY-SA 4.0 and summarised, not
+    copied.
+  - **Gaps.** Four are recorded: no dependency vulnerability check (6.1.1),
+    no minimum TLS version set in code (4.1.1), plain HTTP on loopback model
+    connections (4.1.1), and no test that certificate verification stays on
+    (4.1.2). They are fixed before further feature work.
+  - **Rules.** Every change of any kind meets or exceeds the minimum. The
+    person or agent raising a pull request checks it against the guide
+    first and names the requirements it touches; review is a second line of
+    defence. No change may lower a status, weaken named evidence, widen a
+    "Not applicable" reason, add a way to turn a control off, or loosen a
+    project security rule without the owner's decision first. A CASA
+    failure blocks the change whatever its severity. `AGENTS.md`, a new
+    `CONTRIBUTING.md`, the repository-checks, coding, and security guides,
+    and the CodeRabbit guidelines link to it.
+  - **Pull request template.** A new `.github/pull_request_template.md`
+    has the required headings, a **CASA requirements this touches**
+    section, and the author's check.
+  - Documentation only; no application version is bumped.
+
 - Version 0.108.0: saved memories that work with every model connection,
   a **Memories** page in the `settings` window, and a tool for models to
   propose memories that the operator approves

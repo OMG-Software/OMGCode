@@ -30,7 +30,9 @@ remaining product contracts.
 2. Read the [coding rules](coding-rules.md) before code or test work.
 3. Follow the [security rules](security-coding-rules.md) and
    [testing standards](testing-standards.md).
-4. Check the [platform targets](platform-support.md) for platform-specific work.
+4. Check every change against the [CASA security minimum](casa-requirements.md)
+   before raising its pull request.
+5. Check the [platform targets](platform-support.md) for platform-specific work.
 
 ## Document owners
 
@@ -42,6 +44,7 @@ remaining product contracts.
 | [Desktop interface](desktop-interface.md) | The Tauri shell: windows, commands, session tree, search, chat, approvals, security limits, and development |
 | [Coding rules](coding-rules.md) | Rust design, ownership, errors, concurrency, and workflow |
 | [Security coding rules](security-coding-rules.md) | Permission, sandbox, credential, Git, and UI boundaries, including the webview command rules |
+| [CASA requirements](casa-requirements.md) | The CASA 2.1.1 security minimum: each requirement's status and evidence, the gaps, owner duties, the code map, and the no-erosion rules for every pull request |
 | [Testing standards](testing-standards.md) | Test design, execution, and evidence requirements |
 | [Platform support](platform-support.md) | Windows/Linux targets, prerequisites, and the evidence for each, including the desktop shell |
 | [Provider authentication](provider-authentication.md) | Required subscription/API profiles, provider evidence, and readiness gates |
@@ -59,7 +62,8 @@ remaining product contracts.
 | [MCP support](mcp.md) | Server connections, transports, credentials, capabilities, and tool authorization |
 | [Session storage](session-storage.md) | JSONL layout/schema, tool events, durable journals, lock-free inspection, the derived session index, archive/restore, and safe resume |
 | [Memories](memories.md) | User-selected project/global scope, management, retrieval, and lifecycle |
-| [Repository checks](repository-checks.md) | CodeRabbit, CodeQL, Sonar, the Rust, Frontend, and Testing build workflows, credentials, and main protection |
+| [Repository checks](repository-checks.md) | Pull request review against the CASA minimum, CodeRabbit, CodeQL, Sonar, the Rust, Frontend, and Testing build workflows, credentials, and main protection |
+| [Contributing](../CONTRIBUTING.md) | Short entry point for contributors, linking this index and the CASA rules |
 | [ADR register](adr/index.md) | Lasting decisions, alternatives, and consequences |
 | [Changelog](../CHANGELOG.md) | Changes awaiting release |
 
@@ -67,7 +71,8 @@ remaining product contracts.
 
 | Change | Update |
 | --- | --- |
-| Any repository change | Changelog and the relevant owning guide |
+| Any repository change | Changelog, the relevant owning guide, and the pull request's CASA requirements section |
+| Code, tests, dependencies, build, CI, or docs named as CASA evidence | CASA requirements: each touched row's status, evidence, and the gap list |
 | A coding convention | Coding rules; an ADR when the choice needs lasting rationale |
 | A security property, permission, or trust boundary | Security coding rules and relevant tests |
 | A test convention or verification command | Testing standards |
