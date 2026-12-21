@@ -55,9 +55,11 @@ none to SChannel, so the system policy alone decides.
    `#[expect(clippy::disallowed_methods)]`.
 3. **A test for each client.** A test fixture,
    `test_support::untrusted_tls`, serves one TLS connection on `127.0.0.1`
-   with a committed self-signed RSA certificate for `IP:127.0.0.1` and
-   `DNS:localhost` that no trust store holds. It records the bytes the
-   client sends and the server side of the handshake.
+   with a self-signed RSA certificate for `IP:127.0.0.1` and
+   `DNS:localhost` that no trust store holds. `rcgen` makes the certificate
+   and its key once per test process, in memory, so no private key is
+   committed. The fixture records the bytes the client sends and the server
+   side of the handshake.
    `assert_refuses_untrusted_certificate` runs a module's own client
    constructor, sends one GET, and asserts that the client failed to
    connect, that the server saw the handshake fail, and that the
@@ -90,9 +92,17 @@ none to SChannel, so the system policy alone decides.
   offered only TLS 1.2 and 1.3. The builder test and the lint hold the floor
   on every system; the per-client ClientHello check is a second line that
   catches an offer below TLS 1.2 wherever the system would allow one.
-- **Generate the fixture certificate at test time.** Rejected: it needs a
-  new dependency such as `rcgen`. The committed certificate and key are
-  public, test-only, and valid until 2126.
+- **Commit the fixture certificate and key.** Rejected after it was first
+  adopted. SonarQube Cloud's rule for disclosed private keys failed the
+  quality gate on the committed key. The key protected nothing, but marking
+  the finding safe or excluding the file from the rule would leave a
+  private key in the repository that every later secret scan has to be
+  told to ignore. Generating it costs a test-only dependency instead.
+- **Generate the key with `ring` or the existing `rsa` crate.** Rejected:
+  `ring` cannot generate an RSA key, and the Windows `native-tls` import
+  accepts only an RSA key (it imports into an RSA-full CryptoAPI provider).
+  The `rsa` crate can generate one, but writing the certificate would still
+  need `rcgen`, through a signer written for this project.
 - **Switch to rustls.** Out of scope. It would change the trust store and
   certificate handling on both platforms and needs its own decision.
 
@@ -110,6 +120,14 @@ none to SChannel, so the system policy alone decides.
   unchanged.
 - `native-tls` becomes a dev-dependency of `omgcode-core`. It is already in
   the tree through reqwest at the same version and enables no feature.
+- `rcgen` 0.14 becomes a dev-dependency of `omgcode-core`, with only its
+  `aws_lc_rs` and `pem` features, because `aws-lc-rs` is the backend that
+  can generate an RSA key. It is maintained by the rustls project and
+  licensed MIT or Apache-2.0. It brings `aws-lc-rs` and `aws-lc-sys`
+  (ISC, Apache-2.0, MIT, and BSD-3-Clause terms), whose build script
+  compiles AWS-LC's C code with the system C compiler, using prebuilt
+  assembler objects on Windows. None of it is linked into a shipped
+  program; it lengthens the first test build.
 - On Windows, `native_tls::Identity::from_pkcs8` imports the fixture key
   into a new CryptoAPI key container for each server the tests start. CI
   runners are discarded; a developer's Windows account keeps those

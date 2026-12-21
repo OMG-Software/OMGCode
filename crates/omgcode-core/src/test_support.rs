@@ -10,8 +10,8 @@ use std::sync::{Mutex, PoisonError};
 mod untrusted_tls;
 
 pub(crate) use untrusted_tls::{
-    UNTRUSTED_CERT_PEM, UntrustedTlsServer, assert_offers_tls_1_2_or_later,
-    assert_refuses_untrusted_certificate, offered_versions,
+    UntrustedTlsServer, assert_offers_tls_1_2_or_later, assert_refuses_untrusted_certificate,
+    offered_versions, untrusted_cert_pem,
 };
 
 /// Bind a loopback listener and keep one handle to it until the test binary

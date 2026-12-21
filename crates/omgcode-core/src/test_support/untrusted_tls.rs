@@ -2,23 +2,61 @@
 //! and the check that a core HTTP client refuses it (CASA 4.1.2) and offers
 //! no TLS version below 1.2 (CASA 4.1.1), ADR-0172.
 //!
-//! The certificate and its RSA key in this folder are test fixtures, made
-//! with `openssl req -x509` for `IP:127.0.0.1` and `DNS:localhost`. They are
-//! public, trusted by nothing, and must never be added to a trust store
-//! outside a test.
+//! The certificate and its RSA key are made with `rcgen` the first time a
+//! test needs them, once per test process, and are never written to disk.
+//! No private key is committed, and no two runs share a key.
 
 use std::fmt::Debug;
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::bind_fixture_listener;
 
+/// The fixture's self-signed certificate and its PKCS#8 key, both PEM.
+struct FixtureIdentity {
+    cert_pem: String,
+    key_pem: String,
+}
+
 /// The fixture's certificate, for a test that trusts it on purpose.
-pub(crate) const UNTRUSTED_CERT_PEM: &[u8] = include_bytes!("untrusted_tls_cert.pem");
-const UNTRUSTED_KEY_PEM: &[u8] = include_bytes!("untrusted_tls_key.pem");
+pub(crate) fn untrusted_cert_pem() -> &'static [u8] {
+    fixture_identity().cert_pem.as_bytes()
+}
+
+/// Make the fixture's identity once per test process: an RSA 2048 key, which
+/// the Windows `native-tls` import requires, and a SHA-256 certificate for
+/// `IP:127.0.0.1` and `DNS:localhost` that cannot sign others and is for
+/// server authentication only.
+fn fixture_identity() -> &'static FixtureIdentity {
+    static IDENTITY: OnceLock<FixtureIdentity> = OnceLock::new();
+    IDENTITY.get_or_init(|| {
+        let key =
+            rcgen::KeyPair::generate_rsa_for(&rcgen::PKCS_RSA_SHA256, rcgen::RsaKeySize::_2048)
+                .expect("fixture key");
+        let mut params =
+            rcgen::CertificateParams::new(vec!["127.0.0.1".to_owned(), "localhost".to_owned()])
+                .expect("fixture names");
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, "OMGCode untrusted test fixture");
+        params.is_ca = rcgen::IsCa::ExplicitNoCa;
+        params.key_usages = vec![
+            rcgen::KeyUsagePurpose::DigitalSignature,
+            rcgen::KeyUsagePurpose::KeyEncipherment,
+        ];
+        params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
+        params.not_before = rcgen::date_time_ymd(2026, 1, 1);
+        params.not_after = rcgen::date_time_ymd(2126, 1, 1);
+        let cert = params.self_signed(&key).expect("fixture certificate");
+        FixtureIdentity {
+            cert_pem: cert.pem(),
+            key_pem: key.serialize_pem(),
+        }
+    })
+}
 
 /// How long the fixture waits for a connection, a read, or a write, and how
 /// long the client may take to finish.
@@ -54,8 +92,12 @@ impl UntrustedTlsServer {
     pub(crate) fn start() -> Self {
         let listener = bind_fixture_listener();
         let port = listener.local_addr().expect("fixture address").port();
-        let identity = native_tls::Identity::from_pkcs8(UNTRUSTED_CERT_PEM, UNTRUSTED_KEY_PEM)
-            .expect("fixture identity");
+        let fixture = fixture_identity();
+        let identity = native_tls::Identity::from_pkcs8(
+            fixture.cert_pem.as_bytes(),
+            fixture.key_pem.as_bytes(),
+        )
+        .expect("fixture identity");
         let acceptor = native_tls::TlsAcceptor::new(identity).expect("fixture acceptor");
         let handle = thread::spawn(move || serve_one(&listener, &acceptor));
         Self {

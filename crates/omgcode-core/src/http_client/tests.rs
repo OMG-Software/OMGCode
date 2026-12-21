@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use super::*;
 use crate::test_support::{
-    UNTRUSTED_CERT_PEM, UntrustedTlsServer, assert_offers_tls_1_2_or_later,
-    assert_refuses_untrusted_certificate, offered_versions,
+    UntrustedTlsServer, assert_offers_tls_1_2_or_later, assert_refuses_untrusted_certificate,
+    offered_versions, untrusted_cert_pem,
 };
 
 /// The builder carries TLS 1.2 as its minimum. reqwest shows the setting
@@ -36,7 +36,7 @@ fn a_builder_client_refuses_a_self_signed_certificate() {
 #[test]
 fn a_client_that_trusts_the_fixture_gets_its_reply() {
     let server = UntrustedTlsServer::start();
-    let certificate = reqwest::Certificate::from_pem(UNTRUSTED_CERT_PEM).expect("fixture cert");
+    let certificate = reqwest::Certificate::from_pem(untrusted_cert_pem()).expect("fixture cert");
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()

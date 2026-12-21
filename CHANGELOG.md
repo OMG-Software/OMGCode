@@ -141,13 +141,15 @@ Changes are recorded here before a release version is assigned.
     a preconfigured TLS backend anywhere but the shared builder. The
     workspace manifest denies `clippy::disallowed_methods`, so the list
     fails any Clippy run, not only one with `-D warnings`.
-  - **Tests.** A loopback TLS fixture with a committed self-signed
-    certificate records each client's ClientHello and the handshake. Each
-    client's test asserts that it refuses the certificate and offers TLS 1.2
-    or later only; the review host test covers every host kind. A control
-    test that trusts the fixture gets its reply. `native-tls` 0.2.18,
-    already in the tree through reqwest, is a dev-dependency of
-    `omgcode-core`.
+  - **Tests.** A loopback TLS fixture with a self-signed certificate
+    records each client's ClientHello and the handshake. Each client's test
+    asserts that it refuses the certificate and offers TLS 1.2 or later
+    only; the review host test covers every host kind. A control test that
+    trusts the fixture gets its reply. The certificate and its RSA key are
+    made in memory when the tests run, so no private key is committed.
+    `native-tls` 0.2.18, already in the tree through reqwest, and `rcgen`
+    0.14 with its `aws_lc_rs` backend are dev-dependencies of
+    `omgcode-core`; `aws-lc-sys` compiles C code in the test build.
   - **Limits.** A test against a TLS 1.1-only server was not added: OpenSSL
     on the test systems and Windows Server 2025 refuse TLS 1.0 and 1.1
     whatever the client's minimum, so it would pass without the floor. The
