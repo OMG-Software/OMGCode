@@ -37,9 +37,9 @@ that:
 - the section names each requirement the changed areas touch in the guide's
   code map, with how each still holds, or says why the change touches none;
 - no status is lowered, no named evidence is removed or weakened, no "Not
-  applicable" reason is widened or made untrue, no switch, build feature, or
-  environment variable turns a control off or loosens it, and no project
-  security rule is loosened;
+  applicable" reason or accepted exception is widened or made untrue, no
+  switch, build feature, or environment variable turns a control off or
+  loosens it, and no project security rule is loosened;
 - the guide is updated in the same pull request when evidence moves or a gap
   is found.
 

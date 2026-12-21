@@ -22,9 +22,9 @@ the evidence, the gaps, and the rules in full (ADR-0171). In short:
    touches and how it still holds, or why it touches none. Review is a second
    line of defence; a pull request without this is sent back.
 3. No erosion. Do not lower a requirement's status, remove or weaken its
-   named evidence, widen a "Not applicable" reason or make one untrue, add a
-   switch, build feature, or environment variable that turns a control off or
-   loosens it, or loosen a project security rule. If the work needs one of
+   named evidence, widen a "Not applicable" reason or an accepted exception
+   or make one untrue, add a switch, build feature, or environment variable
+   that turns a control off or loosens it, or loosen a project security rule. If the work needs one of
    these, ask the owner before raising the pull request.
 4. A CASA failure blocks the change, whatever its severity. A newly found gap
    goes into the guide's gap list and is fixed before further feature work.

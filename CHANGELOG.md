@@ -16,10 +16,11 @@ Changes are recorded here before a release version is assigned.
     code areas to requirements and a list of owner duties. The
     specification is credited under CC BY-SA 4.0 and summarised, not
     copied.
-  - **Gaps.** Four are recorded: no dependency vulnerability check (6.1.1),
-    no minimum TLS version set in code (4.1.1), plain HTTP on loopback model
-    connections (4.1.1), and no test that certificate verification stays on
-    (4.1.2). They are fixed before further feature work.
+  - **Gaps.** Three are recorded: no dependency vulnerability check
+    (6.1.1), no minimum TLS version set in code (4.1.1), and no test that
+    certificate verification stays on (4.1.2). They are fixed before further
+    feature work. Plain HTTP on loopback model connections (4.1.1) is an
+    exception the owner accepted, limited to literal loopback addresses.
   - **Rules.** Every change of any kind meets or exceeds the minimum. The
     person or agent raising a pull request checks it against the guide
     first and names the requirements it touches; review is a second line of

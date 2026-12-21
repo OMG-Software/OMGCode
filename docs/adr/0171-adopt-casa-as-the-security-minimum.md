@@ -32,9 +32,9 @@ many of its requirements do not apply as written.
   each still holds, or why it touches none. Review is a second line of
   defence. A pull request that names no requirements is sent back.
 - No change may lower a status, remove or weaken named evidence, widen a
-  "Not applicable" reason or make one untrue, add a switch, feature, or
-  variable that turns a control off or loosens it, or loosen a project rule
-  that goes beyond CASA. Work that cannot avoid one of these stops for the
+  "Not applicable" reason or an accepted exception or make one untrue, add
+  a switch, feature, or variable that turns a control off or loosens it, or
+  loosen a project rule that goes beyond CASA. Work that cannot avoid one of these stops for the
   owner's decision before a pull request is raised.
 - A CASA failure blocks the change, whatever its severity. A newly found gap
   is recorded in the guide's gap list and fixed before further feature work.
@@ -42,10 +42,17 @@ many of its requirements do not apply as written.
   request template state these rules briefly and link to the guide, which
   holds them in full.
 
-The first assessment records four gaps: no dependency vulnerability check
-(6.1.1), no minimum TLS version in code (4.1.1), plain HTTP on loopback model
-connections (4.1.1), and no test that certificate verification stays on
-(4.1.2).
+The first assessment records three gaps: no dependency vulnerability check
+(6.1.1), no minimum TLS version in code (4.1.1), and no test that certificate
+verification stays on (4.1.2).
+
+A fourth finding, plain HTTP on loopback model connections (4.1.1), was
+recorded as gap G-3. The owner accepted it as exception E-1: loopback traffic
+never leaves the host, and the supported local model servers serve plain HTTP
+by default. The remaining risk is a local process that takes the port first.
+The exception covers literal loopback addresses only; plain HTTP anywhere
+else is a gap. The guide gains an **Accepted exceptions** section, and only
+the owner, through an ADR, can add or widen an exception.
 
 ## Alternatives considered
 
@@ -58,6 +65,9 @@ connections (4.1.1), and no test that certificate verification stays on
 - **Rely on review to catch erosion.** CodeRabbit, CodeQL, and Sonar are
   useful, but a reviewer sees only the diff. The author knows what the change
   is for and is best placed to check it first.
+- **Require HTTPS for loopback model connections (G-3).** Rejected by the
+  owner: it would stop the supported local servers, which serve plain HTTP,
+  without protecting traffic on a network.
 - **Mark requirements that do not fit a local application as Met.** That
   would hide gaps. Each one is Not applicable with a reason that says what
   would make it apply, so a later feature that adds the surface is caught.
@@ -69,7 +79,10 @@ connections (4.1.1), and no test that certificate verification stays on
 
 - Every pull request gains a **CASA requirements** section and an author
   checkbox, and reviewers send back one that leaves it empty.
-- The four recorded gaps block further feature work until they are fixed.
+- The three recorded gaps block further feature work until they are fixed.
+- Requirement 4.1.1 stays a gap until G-2 is fixed. E-1 does not raise it,
+  and a loopback credential remains readable by a local process that holds
+  the port.
 - The guide's evidence names tests and functions, so a change that renames
   or moves them must update the guide in the same change.
 - The statuses are this project's own assessment. No assessor has reviewed

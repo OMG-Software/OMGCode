@@ -39,6 +39,8 @@ weaken a control.
    - lower a requirement's status, for example from Met or By design to Gap;
    - remove or weaken code or a test named below as evidence;
    - widen a "Not applicable" reason, or add a surface that makes one untrue;
+   - widen an [accepted exception](#accepted-exceptions), or add a surface
+     that falls outside its stated bounds;
    - add a switch, build feature, launch argument, or environment variable
      that turns a control off or loosens it;
    - loosen any of the project's own security rules that go beyond CASA.
@@ -127,7 +129,7 @@ label (3.1.1). OMGCode is a client of provider tokens; their storage is 6.7.1.
 
 | ID | ASVS | Requirement (summary) | Status | How OMGCode meets it, and evidence |
 | --- | --- | --- | --- | --- |
-| 4.1.1 | 9.1.2 | TLS for all connections, TLS 1.2 or later by default, no vulnerable ciphers. | Gap | Every hosted provider, review host, web fetch, package, and update request uses an HTTPS-only `reqwest` client with `native-tls` (`Client::builder` in `crates/omgcode-core/src/provider.rs`, `web_fetch/client.rs`, `update_check.rs`, `packages.rs`, `review_host/client.rs`). No client sets a minimum TLS version, so the floor is the operating system's TLS policy ([G-2](#gaps)). Loopback model connections use plain HTTP ([G-3](#gaps)). |
+| 4.1.1 | 9.1.2 | TLS for all connections, TLS 1.2 or later by default, no vulnerable ciphers. | Gap | Every hosted provider, review host, web fetch, package, and update request uses an HTTPS-only `reqwest` client with `native-tls` (`Client::builder` in `crates/omgcode-core/src/provider.rs`, `web_fetch/client.rs`, `update_check.rs`, `packages.rs`, `review_host/client.rs`). No client sets a minimum TLS version, so the floor is the operating system's TLS policy ([G-2](#gaps)). Loopback model connections use plain HTTP by the owner's decision ([E-1](#accepted-exceptions)). |
 | 4.1.2 | 9.2.1 | Connections use trusted certificates; self-signed ones only when pinned. | Met | Clients keep `native-tls` certificate verification against the system trust store. No code disables it, and the [security rules](security-coding-rules.md#git-and-credentials) forbid that. No test would fail if it were disabled ([G-4](#gaps)). |
 | 4.1.3 | none | No weak cryptography that affects confidentiality or integrity. | Met | Digests use SHA-256 (`sha2`), secrets use DPAPI or the Secret Service (6.7.1), ID tokens are checked with RS256 (`rsa`), and sign-in values come from the operating system's random source (`getrandom`). SHA-1 appears only as Git's object naming through `gix`, a format identity that no security decision rests on. |
 | 4.1.4 | 6.2.1 | Cryptographic modules fail securely, with no padding oracle. | By design | OMGCode implements no cipher and offers no decryption endpoint. TLS is the platform's; DPAPI and Secret Service failures stop the operation (6.7.1). |
@@ -163,18 +165,29 @@ label (3.1.1). OMGCode is a client of provider tokens; their storage is 6.7.1.
 ## Gaps
 
 Each gap is open until a change fixes it and moves its requirement's status.
-Under rule 4, these are fixed before further feature work.
+Under rule 4, these are fixed before further feature work. Gap numbers are
+never reused; G-3 became [E-1](#accepted-exceptions) by the owner's decision.
 
 | Gap | Requirement | What is missing | Fix that would close it |
 | --- | --- | --- | --- |
 | G-1 | 6.1.1 | No CI job checks `Cargo.lock` or `package-lock.json` against a vulnerability database, and no dependency update service is enabled. | A pull request check that fails on a known exploitable advisory, with a recorded process for exceptions. |
 | G-2 | 4.1.1 | No HTTP client sets a minimum TLS version. With `native-tls`, the floor is SChannel's or OpenSSL's configured policy, which an old or changed system can set below TLS 1.2. | Set TLS 1.2 as the minimum on every client, with a test against a TLS 1.1-only fixture. |
-| G-3 | 4.1.1 | `lm_studio` and `ollama_local` connections use plain HTTP on loopback by rule. A bound API key and the workspace content in a request are readable by any local process that holds the port first. | Decide, in an ADR, whether to require HTTPS or another authenticated channel for a loopback connection that carries a credential, or record why loopback is out of CASA's scope. |
 | G-4 | 4.1.2 | Certificate verification rests on library defaults and code review. No test fails if a client accepts an untrusted certificate. | A test that each client refuses a self-signed fixture. |
 
 Evidence limits that are not CASA gaps: the desktop crate's tests run only in
 CI, several Windows paths have not run on a real Windows host, and no hosted
 provider was exercised with a real key. The owning guides record each limit.
+
+## Accepted exceptions
+
+An accepted exception is a place where OMGCode knowingly falls short of a
+requirement's wording because the owner decided so, with the reason and the
+remaining risk recorded. Only the owner can add or widen one, through an ADR.
+An exception does not raise its requirement's status.
+
+| Exception | Requirement | What is accepted | Reason | Remaining risk | Bounds |
+| --- | --- | --- | --- | --- | --- |
+| E-1 | 4.1.1 | `lm_studio` and `ollama_local` connections use plain HTTP to a literal loopback address, including an API key bound to an `lm_studio` profile (ADR-0047). Recorded as gap G-3 until the owner accepted it ([ADR-0171](adr/0171-adopt-casa-as-the-security-minimum.md)). | Loopback traffic never leaves the host, and the local model servers OMGCode supports serve plain HTTP by default. Requiring TLS would stop those connections without protecting traffic on a network. | Another local process that binds the port before the model server can read the requests, including the key and workspace content. A process running as the operator can already read the operator's files. | Literal loopback addresses only (`rejects_destinations_outside_literal_loopback_http_before_connecting` in `crates/omgcode-core/tests/local_provider.rs`), and every hosted kind stays HTTPS-only (`https_only` in `crates/omgcode-core/src/provider.rs`). Plain HTTP to any other address, a name that resolves elsewhere, or a hosted kind is a new gap, not part of this exception. |
 
 ## Observations outside CASA
 

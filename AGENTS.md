@@ -499,9 +499,9 @@ control.
   one for its human. Check the change against the CASA guide before opening
   it. Review is a second line of defence, not a substitute.
 - Do not lower a requirement's status, remove or weaken its named evidence,
-  widen a "Not applicable" reason or make one untrue, add a switch, feature,
-  or variable that turns a control off or loosens it, or loosen a project
-  security rule. If the work needs one of these, stop and ask the owner before
+  widen a "Not applicable" reason or an accepted exception or make one
+  untrue, add a switch, feature, or variable that turns a control off or
+  loosens it, or loosen a project security rule. If the work needs one of these, stop and ask the owner before
   raising the pull request.
 - A CASA failure blocks the change, whatever its severity. Record a newly
   found gap in the guide's gap list in the same change; gaps are fixed before
