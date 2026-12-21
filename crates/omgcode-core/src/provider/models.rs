@@ -100,6 +100,21 @@ enum ListShape {
     Subscription,
 }
 
+/// The client for one model list: the shared builder's TLS 1.2 floor
+/// (ADR-0172), HTTPS only for a hosted endpoint, no proxy, no redirect, no
+/// retry, the connect timeout, and `timeout` for the whole request. Build it
+/// inside the runtime that drives it.
+fn list_client(https_only: bool, timeout: Duration) -> reqwest::Result<Client> {
+    crate::http_client::builder()
+        .no_proxy()
+        .https_only(https_only)
+        .redirect(Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(timeout)
+        .build()
+}
+
 /// [`list_local_models`] with a chosen deadline, so a unit test can bound a
 /// stalled fixture. Production callers always use [`LIST_TIMEOUT`].
 fn list_with_timeout(
@@ -122,15 +137,7 @@ fn list_with_timeout(
     let never = CancelToken::new();
     let bytes = runtime.block_on(async {
         // The client is built inside the runtime that drives it, as for chat.
-        let client = Client::builder()
-            .no_proxy()
-            .https_only(https_only)
-            .redirect(Policy::none())
-            .retry(reqwest::retry::never())
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(timeout)
-            .build()
-            .map_err(|_| ProviderError::Transport)?;
+        let client = list_client(https_only, timeout).map_err(|_| ProviderError::Transport)?;
         // `Connection: close` asks the server to close after its reply. A
         // server that closes at once then holds the TIME_WAIT, which cannot
         // refuse a later Windows connect. That order was not observed: when
@@ -685,5 +692,14 @@ mod tests {
             assert_eq!(models.len(), 3, "request {request}");
         }
         task.join().expect("fixture thread");
+    }
+
+    /// The hosted model-list client refuses a self-signed certificate and
+    /// offers TLS 1.2 or later only (ADR-0172, CASA 4.1.1 and 4.1.2).
+    #[test]
+    fn the_list_client_refuses_an_untrusted_certificate() {
+        crate::test_support::assert_refuses_untrusted_certificate(|| {
+            list_client(true, LIST_TIMEOUT)
+        });
     }
 }

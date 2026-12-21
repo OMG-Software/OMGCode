@@ -804,13 +804,12 @@ impl ReviewHostClient {
     }
 
     fn http_client(&self, state: &Arc<ResolveState>) -> Result<Client, ReviewHostError> {
-        Client::builder()
+        crate::http_client::builder()
             .no_proxy()
             .redirect(Policy::none())
             .retry(reqwest::retry::never())
             .referer(false)
             .https_only(!self.policy.allow_http)
-            .tls_version_min(reqwest::tls::Version::TLS_1_2)
             .connect_timeout(self.policy.connect_timeout.min(self.policy.deadline))
             .pool_max_idle_per_host(0)
             .dns_resolver(PinningResolver::with_limit(

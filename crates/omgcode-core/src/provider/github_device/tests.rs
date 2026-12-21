@@ -1428,3 +1428,12 @@ fn every_error_has_a_stable_code_and_no_token_text() {
     assert!(!valid_user_code("WDJB_MJHT") && !valid_user_code("WDJB-MJH"));
     assert!(valid_login("octo-cat") && !valid_login(&"a".repeat(40)));
 }
+
+/// The device-flow client refuses a self-signed certificate and offers
+/// TLS 1.2 or later only (ADR-0172, CASA 4.1.1 and 4.1.2).
+#[test]
+fn the_device_flow_client_refuses_an_untrusted_certificate() {
+    crate::test_support::assert_refuses_untrusted_certificate(|| {
+        device_client(&DeviceEndpoints::github())
+    });
+}

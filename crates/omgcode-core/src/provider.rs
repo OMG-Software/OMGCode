@@ -927,12 +927,12 @@ impl LocalModelClient {
     /// Build the HTTP client for one request. Call it only inside the
     /// request's runtime.
     ///
-    /// No proxy, no redirect, no retry, the connect timeout, and the request
-    /// deadline. The async client's `timeout` is a total deadline from the
+    /// The shared builder's TLS 1.2 floor (ADR-0172), no proxy, no redirect, no
+    /// retry, the connect timeout, and the request deadline. The async client's `timeout` is a total deadline from the
     /// start of the request until the body has finished (reqwest 0.13.5,
     /// `async_impl/client.rs`).
     fn http_client(&self) -> Result<Client, ProviderError> {
-        Client::builder()
+        crate::http_client::builder()
             .no_proxy()
             .https_only(self.https_only)
             .redirect(Policy::none())
@@ -2770,6 +2770,15 @@ Connection: close
     fn the_default_ollama_endpoint_is_a_valid_local_endpoint() {
         assert!(validate_base_url("http://127.0.0.1:11434/v1").is_ok());
         assert!(validate_base_url("http://localhost:11434/v1").is_err());
+    }
+
+    /// A hosted chat client refuses a self-signed certificate and offers
+    /// TLS 1.2 or later only (ADR-0172, CASA 4.1.1 and 4.1.2).
+    #[test]
+    fn the_chat_client_refuses_an_untrusted_certificate() {
+        let client = LocalModelClient::new(cloud_config(), Some("not-a-real-key".to_owned()))
+            .expect("cloud client");
+        crate::test_support::assert_refuses_untrusted_certificate(|| client.http_client());
     }
 }
 

@@ -1,0 +1,20 @@
+# Every reqwest client starts from `omgcode_core::http_client::builder`,
+# which sets the TLS 1.2 floor and keeps certificate verification on
+# (ADR-0172, CASA 4.1.1 and 4.1.2). Nothing else may start a client or
+# change its TLS versions, verification, or backend.
+disallowed-methods = [
+    { path = "reqwest::get", reason = "start from omgcode_core::http_client::builder (ADR-0172)" },
+    { path = "reqwest::Client::new", reason = "start from omgcode_core::http_client::builder (ADR-0172)" },
+    { path = "reqwest::Client::builder", reason = "start from omgcode_core::http_client::builder (ADR-0172)" },
+    { path = "reqwest::ClientBuilder::new", reason = "start from omgcode_core::http_client::builder (ADR-0172)" },
+    { path = "reqwest::ClientBuilder::tls_version_min", reason = "http_client::builder owns the TLS floor (ADR-0172)" },
+    { path = "reqwest::ClientBuilder::min_tls_version", reason = "http_client::builder owns the TLS floor (ADR-0172)" },
+    { path = "reqwest::ClientBuilder::tls_version_max", reason = "http_client::builder owns the TLS versions (ADR-0172)" },
+    { path = "reqwest::ClientBuilder::max_tls_version", reason = "http_client::builder owns the TLS versions (ADR-0172)" },
+    { path = "reqwest::ClientBuilder::tls_danger_accept_invalid_certs", reason = "certificate verification stays on (CASA 4.1.2, ADR-0172)" },
+    { path = "reqwest::ClientBuilder::danger_accept_invalid_certs", reason = "certificate verification stays on (CASA 4.1.2, ADR-0172)" },
+    { path = "reqwest::ClientBuilder::tls_danger_accept_invalid_hostnames", reason = "host name verification stays on (CASA 4.1.2, ADR-0172)" },
+    { path = "reqwest::ClientBuilder::danger_accept_invalid_hostnames", reason = "host name verification stays on (CASA 4.1.2, ADR-0172)" },
+    { path = "reqwest::ClientBuilder::tls_backend_preconfigured", reason = "a preconfigured backend ignores the TLS floor (ADR-0172)" },
+    { path = "reqwest::ClientBuilder::use_preconfigured_tls", reason = "a preconfigured backend ignores the TLS floor (ADR-0172)" },
+]

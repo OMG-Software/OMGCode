@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/omgcode-core", "crates/omgcode-cli", "crates/omgcode-platform", "crates/omgcode-app", "crates/omgcode-desktop"]
 
 [workspace.package]
-version = "0.108.1"
+version = "0.108.2"
 edition = "2024"
 rust-version = "1.99.1"
 license = "Apache-2.0"
@@ -33,6 +33,9 @@ getrandom = { version = "0.4.3", default-features = false }
 # Already in the tree through reqwest; named so an outgoing token form is held
 # in a buffer that is zeroed when reqwest drops it (ADR-0093).
 bytes = { version = "1.12.1", default-features = false }
+# Already in the tree through reqwest; tests only, for a loopback TLS server
+# with an untrusted certificate (ADR-0172). No feature is enabled.
+native-tls = { version = "0.2.18", default-features = false }
 # Event-level YAML parser for skill frontmatter (ADR-0057). No value tree is built.
 saphyr-parser = "0.3.4"
 # Derived session index cache (ADR pending). Bundled SQLite; no extension loading.

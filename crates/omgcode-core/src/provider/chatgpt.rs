@@ -558,9 +558,10 @@ fn on_auth_runtime<T>(
         .block_on(exchange)
 }
 
-/// No proxy, no redirect, no retry, and a 30-second deadline.
+/// The shared builder's TLS 1.2 floor (ADR-0172), no proxy, no redirect, no
+/// retry, and a 30-second deadline.
 fn auth_client(endpoints: &AuthEndpoints) -> Result<Client, SignInError> {
-    Client::builder()
+    crate::http_client::builder()
         .no_proxy()
         .https_only(endpoints.https_only)
         .redirect(Policy::none())

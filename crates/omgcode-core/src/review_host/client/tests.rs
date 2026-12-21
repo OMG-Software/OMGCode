@@ -1617,3 +1617,23 @@ fn a_replacement_client_starts_no_lookup_while_the_shared_limit_is_full() {
         "only the request after the release connected"
     );
 }
+
+/// Every kind's production client refuses a self-signed certificate and
+/// offers TLS 1.2 or later only (ADR-0172, CASA 4.1.1 and 4.1.2).
+#[test]
+fn every_review_host_client_refuses_an_untrusted_certificate() {
+    for kind in ReviewHostKind::ALL {
+        let endpoint = match kind {
+            ReviewHostKind::AzureDevOps => ReviewHostEndpoint::new(kind, None, Some("org")),
+            other if other.is_self_hosted() => {
+                ReviewHostEndpoint::new(other, Some("https://host.example.com/coll"), None)
+            }
+            other => ReviewHostEndpoint::new(other, None, None),
+        }
+        .expect("endpoint");
+        let client = ReviewHostClient::new(&endpoint, &secret(TOKEN)).expect("client");
+        crate::test_support::assert_refuses_untrusted_certificate(|| {
+            client.http_client(&Arc::new(ResolveState::default()))
+        });
+    }
+}
