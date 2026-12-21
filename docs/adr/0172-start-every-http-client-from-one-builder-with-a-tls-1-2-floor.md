@@ -100,9 +100,13 @@ none to SChannel, so the system policy alone decides.
 - Every HTTPS request from core negotiates TLS 1.2 or later even where the
   system policy would allow less. The system policy can still raise the
   floor.
-- CASA 4.1.1 and 4.1.2 become Met. A plain-HTTP loopback model connection
-  uses no TLS, so the floor does not apply to it; that is the owner's
-  accepted exception E-1 (ADR-0171), which this decision leaves unchanged.
+- CASA 4.1.2 becomes Met. CASA 4.1.1 stays a gap only for G-5: a package
+  registry origin on `localhost`, `127.0.0.1`, or `::1` may be plain HTTP
+  and carry a bound credential, and the floor does not apply to a request
+  without TLS. This decision does not fix G-5.
+- A plain-HTTP loopback model connection uses no TLS either; that is the
+  owner's accepted exception E-1 (ADR-0171), which this decision leaves
+  unchanged.
 - `native-tls` becomes a dev-dependency of `omgcode-core`. It is already in
   the tree through reqwest at the same version and enables no feature.
 - On Windows, `native_tls::Identity::from_pkcs8` imports the fixture key

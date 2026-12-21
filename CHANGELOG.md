@@ -16,10 +16,12 @@ Changes are recorded here before a release version is assigned.
     code areas to requirements and a list of owner duties. The
     specification is credited under CC BY-SA 4.0 and summarised, not
     copied.
-  - **Gaps.** Three are recorded: no dependency vulnerability check
-    (6.1.1), no minimum TLS version set in code (4.1.1), and no test that
-    certificate verification stays on (4.1.2). They are fixed before further
-    feature work. Plain HTTP on loopback model connections (4.1.1) is an
+  - **Gaps.** Five are recorded: no dependency vulnerability check
+    (6.1.1), no minimum TLS version set in code (4.1.1), no test that
+    certificate verification stays on (4.1.2), plain HTTP with a bound
+    credential to a `localhost` package registry origin (4.1.1), and review
+    host redirects that conflict with a stricter project rule's wording.
+    They are fixed before further feature work. Plain HTTP on loopback model connections (4.1.1) is an
     exception the owner accepted, limited to literal loopback addresses.
   - **Rules.** Every change of any kind meets or exceeds the minimum. The
     person or agent raising a pull request checks it against the guide
@@ -147,10 +149,11 @@ Changes are recorded here before a release version is assigned.
   - **Limits.** A test against a TLS 1.1-only server was not added: OpenSSL
     on the test systems and Windows Server 2025 refuse TLS 1.0 and 1.1
     whatever the client's minimum, so it would pass without the floor. The
-    builder test and the lint hold the floor. CASA 4.1.1 and 4.1.2 are now
-    Met; plain-HTTP loopback model connections stay the owner's accepted
-    exception E-1, unchanged. The tests ran on Linux; SChannel runs only in
-    Windows CI.
+    builder test and the lint hold the floor. CASA 4.1.2 is now Met. 4.1.1
+    stays a gap only for plain-HTTP package origins on loopback (G-5), which
+    this change does not fix; loopback model connections stay the owner's
+    accepted exception E-1, unchanged. The tests ran on Linux; SChannel runs
+    only in Windows CI.
 
 - Version 0.108.1: a folder recorded on a Linux btrfs subvolume is no longer
   reported as changed after a reboot gives the subvolume another device
