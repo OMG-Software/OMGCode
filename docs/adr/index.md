@@ -157,9 +157,9 @@ meaningful alternative does not need an ADR.
 | [0140: Keep approval records in their own rotating journal](0140-keep-approval-records-in-their-own-rotating-journal.md) | Accepted | 2026-12-02 |
 | [0141: Review pull requests from registered hosts in an isolated review folder](0141-review-pull-requests-from-registered-hosts-in-an-isolated-review-folder.md) | Accepted | 2026-12-03 |
 | [0142: Record a skill's purpose and bind one review skill to a session](0142-record-a-skills-purpose-and-bind-one-review-skill-to-a-session.md) | Accepted | 2026-12-03 |
-| [0143: Record review hosts with a token each and an HTTPS client for their REST origin](0143-record-review-hosts-with-a-token-each-and-an-https-client-for-their-rest-origin.md) | Accepted | 2026-12-03 |
+| [0143: Record review hosts with a token each and an HTTPS client for their REST origin](0143-record-review-hosts-with-a-token-each-and-an-https-client-for-their-rest-origin.md) | Accepted; amended by ADR-0174 | 2026-12-03 |
 | [0144: Fetch reviews from GitHub into isolated review folders and run review sessions](0144-fetch-reviews-from-github-into-isolated-review-folders-and-run-review-sessions.md) | Accepted | 2026-12-04 |
-| [0145: Fetch reviews from GitLab, Azure DevOps, and Bitbucket](0145-fetch-reviews-from-gitlab-azure-devops-and-bitbucket.md) | Accepted | 2026-12-04 |
+| [0145: Fetch reviews from GitLab, Azure DevOps, and Bitbucket](0145-fetch-reviews-from-gitlab-azure-devops-and-bitbucket.md) | Accepted; amended by ADR-0174 | 2026-12-04 |
 | [0146: Say why a review could not reach its pull request, and show how to create a token](0146-say-why-a-review-could-not-reach-its-pull-request-and-show-how-to-create-a-token.md) | Accepted | 2026-12-05 |
 | [0147: Give a bound gh profile a GitHub review host's token](0147-give-a-bound-gh-profile-a-github-review-hosts-token.md) | Accepted | 2026-12-05 |
 | [0148: Sign a GitHub review host in through the OAuth device flow](0148-sign-a-github-review-host-in-through-the-oauth-device-flow.md) | Accepted | 2026-12-07 |

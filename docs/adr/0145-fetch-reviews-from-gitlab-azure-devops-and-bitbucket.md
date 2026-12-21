@@ -1,6 +1,7 @@
 # 0145: Fetch reviews from GitLab, Azure DevOps, and Bitbucket
 
-- Status: Accepted
+- Status: Accepted; Bitbucket Cloud's changed-file request is amended by
+  [ADR-0174](0174-follow-no-review-host-redirect.md): the repository diffstat is asked directly
 - Date: 2026-12-04
 
 ## Context

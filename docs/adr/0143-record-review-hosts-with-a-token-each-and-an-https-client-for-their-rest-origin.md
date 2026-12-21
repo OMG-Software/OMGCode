@@ -1,6 +1,7 @@
 # 0143: Record review hosts with a token each and an HTTPS client for their REST origin
 
-- Status: Accepted
+- Status: Accepted; the redirect rule is amended by
+  [ADR-0174](0174-follow-no-review-host-redirect.md): no redirect is followed, not even one within the origin
 - Date: 2026-12-03
 
 ## Context
