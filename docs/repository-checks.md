@@ -475,6 +475,16 @@ an unmaintained crate, fail it too. To clear a failure:
    section and say what the exception accepts. A reviewer checks the reason,
    not only that the job passes.
 
+A pull request runs its own copy of the workflow and of `osv-scanner.toml`,
+so a passing check on a pull request that changes either file does not
+approve that change. When either differs from the base branch, the job's
+`Show changed exceptions for review` step writes the diff to the job summary
+and adds a warning annotation on the file. The reviewer checks each added or
+changed entry against these rules. The daily `main` scan and the Testing
+build use only merged exceptions. A new advisory fails them, and each open
+pull request on its next run; an earlier green result on a pull request is
+not re-run.
+
 From an entry's `effectiveUntil` date its advisory fails the job again.
 Renew it only after a new review, with a new reason and date. Remove an entry
 as soon as its advisory no longer applies. The scanner warns about the

@@ -51,6 +51,12 @@ or hiding later advisories.
   gap or accepted by the owner as a CASA exception through an ADR, as
   ADR-0171 requires, and its entry names that record. A change to the file
   touches 6.1.1 and names it in its pull request.
+- A pull request runs its own copy of the workflow and of `osv-scanner.toml`,
+  so its result cannot judge an exception that the same pull request adds.
+  When either file differs from the base branch, the job writes the diff to
+  its summary and a warning annotation on the file. Review decides the
+  exception under ADR-0171. The daily `main` scan and the Testing build use
+  only merged exceptions.
 - The scanner also reports RustSec's informational notices, such as an
   unmaintained crate. These are not vulnerabilities, but they fail the job
   like one and need the same reviewed exception. That is stricter than 6.1.1
@@ -90,6 +96,15 @@ or hiding later advisories.
 - **Fail only on vulnerabilities and drop informational notices with a
   filter script.** Less churn, but it adds custom parsing that could drop a
   real advisory by mistake, and hides unmaintained crates from review.
+- **Scan with the base branch's `osv-scanner.toml`.** It adds no trust under
+  `pull_request`, because the same pull request can also change the workflow
+  that loads it. Under `pull_request_target` the base workflow would run
+  instead, but then a pull request that adds a needed exception, for an
+  advisory already on `main`, could never pass. That event also gives a
+  write token and repository secrets to a job that checks out pull request
+  content, which the repository's rules avoid. Requiring code-owner review
+  for these files was also rejected: the owner's account opens most pull
+  requests and cannot approve its own.
 - **Renovate.** It is a third-party app that would need an organization
   installation with write access to open pull requests, and its version
   updates would add a steady stream of bot pull requests that each still need
@@ -103,8 +118,10 @@ or hiding later advisories.
 
 ## Consequences
 
-- A newly published advisory fails every open pull request and the next
-  Testing build, so no build is published while it is open. Under ADR-0171's
+- A newly published advisory fails the next daily scan of `main`, the next
+  Testing build, so no build is published while it is open, and each open
+  pull request's next run. A pull request's earlier green result is not
+  re-run when an advisory is published. Under ADR-0171's
   rule 4 it is fixed, or given a reviewed exception, before other work.
 - The `main` ruleset required no status check on 2026-12-21, so until the
   owner makes this check required, a failing audit blocks a merge only through
