@@ -9,7 +9,7 @@
 //! can check every value without network or DNS. `https` is required except
 //! for plain `http` to a literal loopback address (`127.0.0.1` or `[::1]`),
 //! and no registry credential is bound to or sent over plain `http`
-//! (ADR-0175).
+//! (ADR-0176).
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -46,7 +46,7 @@ pub enum PackageScheme {
     /// TLS is required.
     Https,
     /// Plain HTTP, accepted only for a literal loopback address and never
-    /// with a registry credential (ADR-0175).
+    /// with a registry credential (ADR-0176).
     Http,
 }
 
@@ -95,7 +95,7 @@ impl PackageOrigin {
 
     /// Whether plain `http` may be sent to this origin: its host is the
     /// literal address `127.0.0.1` or `[::1]`, never a name such as
-    /// `localhost` (ADR-0175). Always `false` for an `https` origin.
+    /// `localhost` (ADR-0176). Always `false` for an `https` origin.
     pub fn is_literal_loopback_http(&self) -> bool {
         self.scheme == PackageScheme::Http && is_literal_loopback(&self.host)
     }
@@ -270,7 +270,7 @@ pub enum PackageFetchFailure {
 /// The origin must be an absolute `https` URL. `http` is accepted only for
 /// the literal loopback addresses `127.0.0.1` and `[::1]`; a name such as
 /// `localhost` is refused, because its resolution is outside OMGCode's
-/// control (ADR-0175). User information, a query, and a fragment are
+/// control (ADR-0176). User information, a query, and a fragment are
 /// refused. The path is normalized to start and end with `/`.
 ///
 /// # Errors
@@ -287,7 +287,7 @@ pub fn parse_origin(text: &str) -> Result<PackageOrigin, ControlError> {
 }
 
 /// Parse an origin as replay accepts it, so a profile recorded before
-/// ADR-0175 with `http://localhost` can still be named, for instance to
+/// ADR-0176 with `http://localhost` can still be named, for instance to
 /// remove its credential. Nothing new is recorded through this parse, and a
 /// fetch refuses such an origin.
 pub(super) fn parse_recorded_origin(text: &str) -> Result<PackageOrigin, ControlError> {
@@ -658,7 +658,7 @@ fn validate_profile(profile: &PackageProfile) -> Result<(), ControlError> {
 
 /// Check stored origin fields, including values that replay could otherwise
 /// accept without a URL parse. Replay still accepts an `http` origin recorded
-/// for `localhost` before ADR-0175, so an existing journal opens; a new
+/// for `localhost` before ADR-0176, so an existing journal opens; a new
 /// declaration is held to [`parse_origin`], and a fetch refuses that origin.
 fn validate_origin(origin: &PackageOrigin) -> Result<(), ControlError> {
     if origin.host.is_empty()
@@ -709,7 +709,7 @@ fn is_literal_loopback(host: &str) -> bool {
 }
 
 /// The hosts replay accepts for an `http` origin: the literal addresses and
-/// the `localhost` name that profiles recorded before ADR-0175 could hold.
+/// the `localhost` name that profiles recorded before ADR-0176 could hold.
 fn is_recorded_loopback_host(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
         || host == "127.0.0.1"
@@ -718,7 +718,7 @@ fn is_recorded_loopback_host(host: &str) -> bool {
 }
 
 /// Whether a registry credential may be bound to, or read for, a plain
-/// `http` origin. Never in a shipped build (ADR-0175).
+/// `http` origin. Never in a shipped build (ADR-0176).
 #[cfg(not(test))]
 pub(crate) const fn plain_http_credentials_allowed() -> bool {
     false
@@ -740,7 +740,7 @@ pub(crate) fn plain_http_credentials_allowed() -> bool {
 /// Let this test thread bind and send a registry credential over plain
 /// `http` to a literal loopback fixture until the guard drops. Tests only:
 /// the function does not exist outside `cfg(test)`, and the loopback fixture
-/// has no TLS (ADR-0175).
+/// has no TLS (ADR-0176).
 #[cfg(test)]
 #[must_use]
 pub(crate) fn allow_plain_http_credentials_on_this_thread() -> PlainHttpCredentialsGuard {

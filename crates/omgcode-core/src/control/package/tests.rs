@@ -123,7 +123,7 @@ fn origins_are_normalized_and_restricted() {
 
 /// `http` is refused for a loopback name, another loopback address, or any
 /// other host: only the literal addresses `127.0.0.1` and `[::1]` qualify
-/// (ADR-0175). `https` to the same names stays accepted.
+/// (ADR-0176). `https` to the same names stays accepted.
 #[test]
 fn plain_http_to_a_name_or_another_address_is_refused() {
     for text in [
@@ -152,7 +152,7 @@ fn plain_http_to_a_name_or_another_address_is_refused() {
     );
 }
 
-/// A profile recorded before ADR-0175 with `http://localhost` still replays,
+/// A profile recorded before ADR-0176 with `http://localhost` still replays,
 /// so an existing journal opens, but the same origin cannot be declared again.
 #[test]
 fn an_earlier_localhost_http_origin_replays_but_cannot_be_declared() {

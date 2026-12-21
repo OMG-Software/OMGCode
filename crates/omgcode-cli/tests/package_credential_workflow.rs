@@ -287,7 +287,7 @@ fn fetch(scene: &Scene, url: &str, name: &str) -> Output {
 
 /// Bind, show, rotate, and remove, with no output or file ever holding the
 /// secret. The origin is `https`, because no credential is bound to plain
-/// HTTP (ADR-0175), and the loopback fixture has no TLS, so this test sends
+/// HTTP (ADR-0176), and the loopback fixture has no TLS, so this test sends
 /// nothing; the core package tests check the header on the wire through a
 /// test-only opt-in that a shipped binary does not have.
 #[test]
@@ -574,7 +574,7 @@ fn removing_a_package_profile_deletes_its_credentials() {
 
 /// Through the real CLI, a credential is refused for a plain `http` origin,
 /// even a literal loopback one, before anything is stored or recorded, and a
-/// profile cannot declare `http://localhost` (ADR-0175).
+/// profile cannot declare `http://localhost` (ADR-0176).
 #[test]
 fn a_plain_http_origin_takes_no_credential_and_localhost_http_is_refused() {
     let origin = "http://127.0.0.1:9/fixtures/";

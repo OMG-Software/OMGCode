@@ -850,7 +850,7 @@ fn single_origin_fixture(origin: &str) -> Fixture {
 
 /// No credential is bound to a plain `http` origin, even a literal loopback
 /// one, and the refusal comes before any native write or journal record
-/// (ADR-0175).
+/// (ADR-0176).
 #[test]
 fn a_credential_is_never_bound_to_a_plain_http_origin() {
     const LOOPBACK: &str = "http://127.0.0.1:9/fixtures/";
@@ -888,7 +888,7 @@ fn a_credential_is_never_bound_to_a_plain_http_origin() {
 
 /// A binding on a plain `http` origin, which only an earlier journal can hold,
 /// still replays and can be removed, but its secret is never read: the load
-/// is refused before the native store is asked (ADR-0175).
+/// is refused before the native store is asked (ADR-0176).
 #[test]
 fn an_earlier_plain_http_binding_is_never_read_and_can_be_removed() {
     const LOOPBACK: &str = "http://127.0.0.1:9/fixtures/";
@@ -912,7 +912,7 @@ fn an_earlier_plain_http_binding_is_never_read_and_can_be_removed() {
             )
             .expect("bind through the test-only opt-in")
     };
-    // Rewrite the journal so the origin is `localhost`, as before ADR-0175.
+    // Rewrite the journal so the origin is `localhost`, as before ADR-0176.
     let path = fixture.data.join(FILE_NAME);
     let text = fs::read_to_string(&path).expect("journal text");
     let earlier = text

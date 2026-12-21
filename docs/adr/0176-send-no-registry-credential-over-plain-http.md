@@ -1,4 +1,4 @@
-# 0175: Send no registry credential over plain HTTP, and allow plain HTTP only to a literal loopback address
+# 0176: Send no registry credential over plain HTTP, and allow plain HTTP only to a literal loopback address
 
 - Status: Accepted
 - Date: 2026-12-21
