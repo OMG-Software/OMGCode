@@ -271,7 +271,11 @@ Nobody sees a mix of old and new archives. Downloads fail only between the
 delete and the publish call in step 4, not for the whole upload. An exit trap
 deletes the run's draft if the job fails before the publish call succeeds. If
 the publish call itself fails, no `latest` release exists until a re-run of the
-publish job, which stages again from the same artifacts.
+publish job, which stages again from the same artifacts. The publish job first
+checks that the [dependency audit](#dependency-audit) passed in the same run
+attempt, so re-running only the failed publish job fails: re-run the
+dependency-audit job, which re-runs the publish job after it, or re-run all
+jobs. No re-run of a Testing build has tried this yet.
 
 Runs use the concurrency group `testing-build-<ref>` with `cancel-in-progress:
 false`. A publish is never cancelled part way. GitHub keeps only the newest
@@ -436,7 +440,10 @@ It is the evidence for CASA requirement 6.1.1
 ([CASA requirements](casa-requirements.md)). It runs for every pull request
 whatever its base, daily on `main`, on manual dispatch, and from the
 [Testing build workflow](#testing-build-workflow), whose `publish` job needs
-it, so no build is published while an unreviewed advisory is open. Until the
+a pass from the same run attempt, so no build is published while an
+unreviewed advisory known at scan time is open. An advisory published after
+the scan but before the publish job finishes does not stop that build; the
+next run fails on it. Until the
 owner makes the check a required status check on `main`
 ([Main branch](#main-branch)), a failing audit blocks a merge only through
 review, as every other check does.
@@ -512,8 +519,10 @@ described under [SonarQube Cloud](#sonarqube-cloud).
 The job checks lockfiles, not built programs. A toolchain, a system library
 that the Linux packages link against, or anything else outside the two
 lockfiles is not covered. A passing run means that no advisory in the OSV
-database matched a locked version at that time, not that the dependencies
-are free of vulnerabilities.
+database matched a locked version at that time, apart from the reviewed
+exceptions in `osv-scanner.toml`, not that the dependencies are free of
+vulnerabilities. An excepted advisory still matches; the scanner reports it
+as ignored and passes.
 
 The workflow ran on its pull request on 2026-12-21. Run 50803859154 failed
 on five RustSec unmaintained notices before they had exceptions, and showed

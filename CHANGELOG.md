@@ -45,7 +45,8 @@ Changes are recorded here before a release version is assigned.
     runs OSV-Scanner on `Cargo.lock` and the desktop frontend's
     `package-lock.json` for every pull request whatever its base, daily on
     `main`, on manual dispatch, and from the Testing build, whose publish job
-    now needs it. Any advisory that is not a reviewed exception fails it,
+    now needs a pass from the same run attempt, so retrying only a failed
+    publish cannot reuse an earlier pass. Any advisory that is not a reviewed exception fails it,
     including RustSec's unmaintained-crate notices. The job has read-only
     contents permission and no secret, checks out without persisted
     credentials, and runs a release binary pinned by version and SHA-256

@@ -27,7 +27,9 @@ or hiding later advisories.
 
 - `.github/workflows/dependency-audit.yml` runs OSV-Scanner on both lockfiles
   for every pull request, whatever its base, daily on `main`, on manual
-  dispatch, and from `testing-build.yml`, whose `publish` job needs it. Any
+  dispatch, and from `testing-build.yml`, whose `publish` job needs a pass
+  from the same run attempt, so a re-run of only a failed publish job cannot
+  reuse an earlier pass. Any
   advisory the scanner reports that is not a listed exception fails the job.
   OSV aggregates the RustSec and GitHub advisory databases, so one tool covers
   both ecosystems.
@@ -127,9 +129,11 @@ or hiding later advisories.
 ## Consequences
 
 - A newly published advisory fails the next daily scan of `main`, the next
-  Testing build, so no build is published while it is open, and each open
+  Testing build, so no later build is published while it is open, and each open
   pull request's next run. A pull request's earlier green result is not
-  re-run when an advisory is published. Under ADR-0171's
+  re-run when an advisory is published. The gate checks advisories known
+  when the scan runs: one published during a Testing build, after its scan
+  and before its publish job, does not stop that build. Under ADR-0171's
   rule 4 it is fixed, or given a reviewed exception, before other work.
 - The `main` ruleset required no status check on 2026-12-21, so until the
   owner makes this check required, a failing audit blocks a merge only through
