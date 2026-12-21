@@ -44,7 +44,11 @@ many of its requirements do not apply as written.
 
 The first assessment records three gaps: no dependency vulnerability check
 (6.1.1), no minimum TLS version in code (4.1.1), and no test that certificate
-verification stays on (4.1.2).
+verification stays on (4.1.2). Review of this change found two more: package
+registry origins may use plain HTTP to `localhost` with a bound credential
+(4.1.1, G-5), and the review host client's same-origin redirects conflict
+with the wording of a stricter project rule (G-6), which needs the owner's
+decision.
 
 A fourth finding, plain HTTP on loopback model connections (4.1.1), was
 recorded as gap G-3. The owner accepted it as exception E-1: loopback traffic
@@ -79,10 +83,10 @@ the owner, through an ADR, can add or widen an exception.
 
 - Every pull request gains a **CASA requirements** section and an author
   checkbox, and reviewers send back one that leaves it empty.
-- The three recorded gaps block further feature work until they are fixed.
-- Requirement 4.1.1 stays a gap until G-2 is fixed. E-1 does not raise it,
-  and a loopback credential remains readable by a local process that holds
-  the port.
+- The recorded gaps block further feature work until they are fixed.
+- Requirement 4.1.1 stays a gap while any of its gaps (G-2, G-5) is open.
+  E-1 does not raise it, and a loopback credential remains readable by a
+  local process that holds the port.
 - The guide's evidence names tests and functions, so a change that renames
   or moves them must update the guide in the same change.
 - The statuses are this project's own assessment. No assessor has reviewed

@@ -16,10 +16,12 @@ Changes are recorded here before a release version is assigned.
     code areas to requirements and a list of owner duties. The
     specification is credited under CC BY-SA 4.0 and summarised, not
     copied.
-  - **Gaps.** Three are recorded: no dependency vulnerability check
-    (6.1.1), no minimum TLS version set in code (4.1.1), and no test that
-    certificate verification stays on (4.1.2). They are fixed before further
-    feature work. Plain HTTP on loopback model connections (4.1.1) is an
+  - **Gaps.** Five are recorded: no dependency vulnerability check
+    (6.1.1), no minimum TLS version set in code (4.1.1), no test that
+    certificate verification stays on (4.1.2), plain HTTP with a bound
+    credential to a `localhost` package registry origin (4.1.1), and review
+    host redirects that conflict with a stricter project rule's wording.
+    They are fixed before further feature work. Plain HTTP on loopback model connections (4.1.1) is an
     exception the owner accepted, limited to literal loopback addresses.
   - **Rules.** Every change of any kind meets or exceeds the minimum. The
     person or agent raising a pull request checks it against the guide
@@ -56,8 +58,7 @@ Changes are recorded here before a release version is assigned.
     advisory by ID with a reason and an expiry at most six months away. An
     entry may only record that an advisory is not exploitable in OMGCode;
     an exploitable advisory with no fix is a CASA gap or an owner decision.
-    Six
-    are listed, all ending on 2027-06-21: the unsound `glib` 0.18 iterator
+    Six are listed, all ending on 2027-06-21: the unsound `glib` 0.18 iterator
     (RUSTSEC-2024-0429), which Tauri's GTK3 stack pins and whose API no
     crate in the tree names, and unmaintained notices for
     `proc-macro-error`, `zvariant`, `zbus_names`, `zvariant_derive`, and
