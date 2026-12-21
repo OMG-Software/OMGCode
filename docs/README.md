@@ -143,5 +143,8 @@ after an approved, writers-stopped decision under `prompt` and without one
 under `allow`, and none detects concurrent writers.
 A read-only CLI preview compares a workspace file with trusted proposed
 content without writing to the workspace or creating a checkpoint.
-Dependency security audits, native containment qualification, and release checks
-still need their own implementation and evidence.
+A dependency audit checks both lockfiles against the OSV vulnerability
+database on every pull request and before each Testing build publishes
+([repository checks](repository-checks.md#dependency-audit), ADR-0172).
+Native containment qualification and release checks still need their own
+implementation and evidence.

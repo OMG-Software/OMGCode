@@ -154,7 +154,7 @@ label (3.1.1). OMGCode is a client of provider tokens; their storage is 6.7.1.
 
 | ID | ASVS | Requirement (summary) | Status | How OMGCode meets it, and evidence |
 | --- | --- | --- | --- | --- |
-| 6.1.1 | none | Only components without known exploitable vulnerabilities are used. | Met | The `Dependency audit` workflow (`.github/workflows/dependency-audit.yml`) checks `Cargo.lock` and `crates/omgcode-desktop/ui/package-lock.json` against the OSV database (RustSec and GitHub advisories) on every pull request, daily on `main`, and before every Testing build publishes, and fails on any advisory that is not a reviewed exception in `osv-scanner.toml`. Each exception names one advisory, gives the evidence that it is not exploitable in OMGCode, and expires within six months; an exploitable advisory with no fix is a gap or an owner-accepted exception here, never only a scanner entry ([repository checks](repository-checks.md#dependency-audit), ADR-0172). Dependencies are locked, install scripts are off (`.npmrc`), actions and the scanner are pinned, and CodeQL runs. Dependabot security updates are configured (`.github/dependabot.yml`); turning them on is an [owner duty](#owner-duties). |
+| 6.1.1 | none | Only components without known exploitable vulnerabilities are used. | Met | The `Dependency audit` workflow (`.github/workflows/dependency-audit.yml`) checks `Cargo.lock` and `crates/omgcode-desktop/ui/package-lock.json` against the OSV database (RustSec and GitHub advisories) on every pull request, daily on `main`, and before every Testing build publishes, and fails on any advisory that is not a reviewed exception in `osv-scanner.toml`. Each exception names one advisory, gives the evidence that it is not exploitable in OMGCode, and expires within six months; an exploitable advisory with no fix is a gap or an owner-accepted exception here, never only a scanner entry ([repository checks](repository-checks.md#dependency-audit), ADR-0172). Dependencies are locked, install scripts are off (`.npmrc`), actions and the scanner are pinned, and CodeQL runs. A failing audit stops the Testing build from publishing; at merge it is enforced by review until the owner makes it a required check. Dependabot security updates are configured (`.github/dependabot.yml`). Making the audit a required check and turning on Dependabot are [owner duties](#owner-duties). |
 | 6.2.1 | 14.3.2 | Debug modes are off in production. | Met | Tauri is built without its `devtools` feature (`crates/omgcode-desktop/Cargo.toml`), and a release build refuses navigation to the development server (`navigation_allowed` in `crates/omgcode-desktop/src/windows.rs` and its tests). Published builds are release builds ([repository checks](repository-checks.md#testing-build-workflow)). |
 | 6.3.1 | 14.5.2 | The `Origin` header is not used for access decisions. | Met | Commands are authorized by the calling window's label, never by an `Origin` header (`authorize` in `crates/omgcode-desktop/src/policy.rs`). OMGCode serves no HTTP API. |
 | 6.4.1 | 10.3.3 | Not susceptible to subdomain takeover. | Owner | OMGCode serves no domain. Downloads and the update check use fixed `github.com` addresses. Any DNS record for the project is an [owner duty](#owner-duties). |
@@ -217,6 +217,10 @@ confirms them; this repository cannot show them.
   repository, so a known advisory raises an alert and a fix pull request
   between audit runs ([repository checks](repository-checks.md#dependency-audit))
   (relates to 6.1.1). Both were off on 2026-12-21.
+- The dependency audit's `Known vulnerabilities in the lockfiles` check is a
+  required status check in the `main` ruleset, so a pull request whose
+  audit fails cannot merge ([repository checks](repository-checks.md#main-branch))
+  (relates to 6.1.1). On 2026-12-21 the ruleset required no status check.
 - The `main` ruleset stays pull-request-only with no bypass actor
   ([repository checks](repository-checks.md#main-branch)).
 

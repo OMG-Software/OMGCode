@@ -106,6 +106,10 @@ or hiding later advisories.
 - A newly published advisory fails every open pull request and the next
   Testing build, so no build is published while it is open. Under ADR-0171's
   rule 4 it is fixed, or given a reviewed exception, before other work.
+- The `main` ruleset required no status check on 2026-12-21, so until the
+  owner makes this check required, a failing audit blocks a merge only through
+  review, like every other check. The publish gate does not depend on review.
+  Requiring the check is an owner duty in the CASA guide.
 - Each exception lapses after at most six months, so the job will fail when
   the current ones expire on 2027-06-21 unless the dependencies have moved or
   the exceptions are reviewed again.

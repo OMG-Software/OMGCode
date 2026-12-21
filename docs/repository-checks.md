@@ -16,7 +16,13 @@ rule is active. Repository administrators can still edit repository rules;
 this setting does not remove their administrative authority.
 
 Reviews and analysis results are visible on pull requests. Adding mandatory
-approvals or named checks is a separate policy change. Do not add an unverified
+approvals or named checks is a separate policy change. The
+`Known vulnerabilities in the lockfiles` check of the
+[dependency audit](#dependency-audit) is ready to be required: it runs on
+every pull request whatever its base and needs no secret. Requiring it is an
+[owner duty](casa-requirements.md#owner-duties); on 2026-12-21 the ruleset
+required no status check, so a failing audit blocks a merge only through
+review. Do not add an unverified
 or unavailable external check that would block every merge.
 
 Use feature branches and merge through GitHub. Do not temporarily disable this
@@ -430,7 +436,10 @@ It is the evidence for CASA requirement 6.1.1
 ([CASA requirements](casa-requirements.md)). It runs for every pull request
 whatever its base, daily on `main`, on manual dispatch, and from the
 [Testing build workflow](#testing-build-workflow), whose `publish` job needs
-it, so no build is published while an unreviewed advisory is open.
+it, so no build is published while an unreviewed advisory is open. Until the
+owner makes the check a required status check on `main`
+([Main branch](#main-branch)), a failing audit blocks a merge only through
+review, as every other check does.
 
 The one job, `Known vulnerabilities in the lockfiles`, runs on Ubuntu 24.04
 with `contents: read`, no secret, and a checkout without persisted

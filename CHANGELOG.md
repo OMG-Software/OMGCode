@@ -65,7 +65,8 @@ Changes are recorded here before a release version is assigned.
   - **Dependabot.** `.github/dependabot.yml` asks for security updates only
     for Cargo, npm, and GitHub Actions. Turning on Dependabot alerts and
     security updates in the repository settings is a new owner duty; both
-    were off on 2026-12-21.
+    were off on 2026-12-21. Making the audit a required status check on
+    `main` is another; the ruleset required no check on that date.
   - The coding rules, `AGENTS.md`, the documentation index, and the CASA
     guide's owner duties and code map name the audit and its exception
     rules.
