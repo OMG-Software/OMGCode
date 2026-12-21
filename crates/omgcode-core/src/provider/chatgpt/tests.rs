@@ -1396,7 +1396,7 @@ fn a_key_set_above_the_error_body_bound_is_read_and_one_above_a_mebibyte_is_refu
 }
 
 /// The sign-in client refuses a self-signed certificate and offers TLS 1.2
-/// or later only (ADR-0172, CASA 4.1.1 and 4.1.2).
+/// or later only (ADR-0173, CASA 4.1.1 and 4.1.2).
 #[test]
 fn the_sign_in_client_refuses_an_untrusted_certificate() {
     crate::test_support::assert_refuses_untrusted_certificate(|| {

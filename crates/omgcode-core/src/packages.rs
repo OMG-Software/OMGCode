@@ -382,7 +382,7 @@ async fn publish_cache_file(
 }
 
 /// The client for one package fetch: the shared builder's TLS 1.2 floor
-/// (ADR-0172), no proxy, no redirect, no retry, and a connect timeout within
+/// (ADR-0173), no proxy, no redirect, no retry, and a connect timeout within
 /// the fetch's own. Build it inside the runtime that drives it.
 fn fetch_client(timeout: Duration) -> reqwest::Result<Client> {
     crate::http_client::builder()

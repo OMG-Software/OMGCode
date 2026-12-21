@@ -33,6 +33,10 @@ jobs:
     name: Frontend tests
     uses: ./.github/workflows/frontend.yml
 
+  dependency-audit:
+    name: Dependency audit
+    uses: ./.github/workflows/dependency-audit.yml
+
   package-windows:
     name: Package (windows-x86_64)
     runs-on: windows-2025
@@ -380,9 +384,10 @@ jobs:
 
   publish:
     name: Publish the latest release
-    # Publish only after every test and package job succeeds, and only from
-    # main; a manual run on another branch builds but does not publish.
-    needs: [rust, frontend, package-windows, package-ubuntu, package-fedora, package-linux]
+    # Publish only after every test and package job and the dependency audit
+    # succeed, and only from main; a manual run on another branch builds but
+    # does not publish.
+    needs: [rust, frontend, dependency-audit, package-windows, package-ubuntu, package-fedora, package-linux]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -391,6 +396,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check that the dependency audit ran in this attempt
+        # Re-running only the failed publish job keeps the audit's earlier
+        # pass, which may predate a new advisory. Publish only when the audit
+        # passed in this same run attempt. To retry a failed publish, re-run
+        # the dependency-audit job (GitHub re-runs the jobs that depend on a
+        # re-run job) or re-run all jobs.
+        env:
+          AUDIT_ATTEMPT: ${{ needs.dependency-audit.outputs.run-attempt }}
+        run: |
+          set -euo pipefail
+          if [ "${AUDIT_ATTEMPT}" != "${GITHUB_RUN_ATTEMPT}" ]; then
+            echo "::error::The dependency audit passed in attempt '${AUDIT_ATTEMPT}', not this attempt ${GITHUB_RUN_ATTEMPT}. Re-run the dependency-audit job, which re-runs this job after it, or re-run all jobs."
+            exit 1
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: omgcode-*

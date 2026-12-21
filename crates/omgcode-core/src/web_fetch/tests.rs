@@ -1154,7 +1154,7 @@ fn the_loopback_policy_is_only_built_for_tests() {
 }
 
 /// The production fetch client refuses a self-signed certificate and offers
-/// TLS 1.2 or later only (ADR-0172, CASA 4.1.1 and 4.1.2).
+/// TLS 1.2 or later only (ADR-0173, CASA 4.1.1 and 4.1.2).
 #[test]
 fn the_fetch_client_refuses_an_untrusted_certificate() {
     use super::address::ResolveState;

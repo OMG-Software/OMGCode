@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/omgcode-core", "crates/omgcode-cli", "crates/omgcode-platform", "crates/omgcode-app", "crates/omgcode-desktop"]
 
 [workspace.package]
-version = "0.108.2"
+version = "0.108.5"
 edition = "2024"
 rust-version = "1.99.1"
 license = "Apache-2.0"
@@ -34,10 +34,10 @@ getrandom = { version = "0.4.3", default-features = false }
 # in a buffer that is zeroed when reqwest drops it (ADR-0093).
 bytes = { version = "1.12.1", default-features = false }
 # Already in the tree through reqwest; tests only, for a loopback TLS server
-# with an untrusted certificate (ADR-0172). No feature is enabled.
+# with an untrusted certificate (ADR-0173). No feature is enabled.
 native-tls = { version = "0.2.18", default-features = false }
 # Tests only: makes the loopback TLS fixture's self-signed certificate and RSA
-# key when the tests run, so no private key is committed (ADR-0172). The
+# key when the tests run, so no private key is committed (ADR-0173). The
 # `aws_lc_rs` backend is the one that can generate an RSA key, which the
 # Windows `native-tls` import needs; `pem` writes the PEM that it reads.
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
@@ -45,10 +45,15 @@ rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"
 saphyr-parser = "0.3.4"
 # Derived session index cache (ADR pending). Bundled SQLite; no extension loading.
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
-secret-service = { version = "5.2", default-features = false, features = ["rt-tokio-crypto-rust"] }
-# Pinned to the version secret-service already uses, with the same features,
-# for raw Secret Service calls that refuse prompts (ADR-0042).
-zbus = { version = "=5.19.0", default-features = false, features = ["blocking-api", "tokio"] }
+# Linux Secret Service credential store (ADR-0042). Rust crypto for the DH
+# session; zbus's default runtime, which the crate's blocking API runs on.
+secret-service = { version = "6.0.0", default-features = false, features = ["rt-default", "crypto-rust"] }
+# Pinned to the version secret-service already uses, with the same runtime,
+# for raw Secret Service calls that refuse prompts (ADR-0042). zbus 6 has no
+# blocking API: calls run through `zbus::block_on` on zruntime. The `tokio`
+# feature is deliberately off; with it, `block_on` would share one static
+# Tokio runtime across every caller.
+zbus = { version = "=6.8.0", default-features = false, features = ["default-rt"] }
 
 # Pseudoterminal for the operator's terminal (ADR-0124): ConPTY on Windows and
 # `openpty` on Unix, behind a safe API. No default features, no network.
@@ -66,7 +71,7 @@ unsafe_op_in_unsafe_fn = "deny"
 [workspace.lints.clippy]
 # Denied outright, not only warned, so the `clippy.toml` list that keeps
 # every reqwest client on the shared TLS builder fails any Clippy run, with
-# or without `-D warnings` (ADR-0172).
+# or without `-D warnings` (ADR-0173).
 disallowed_methods = "deny"
 
 [workspace.metadata]

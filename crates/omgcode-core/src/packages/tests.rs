@@ -794,7 +794,7 @@ fn a_trickled_body_cannot_outlive_the_fetch_deadline() {
 }
 
 /// The package fetch client refuses a self-signed certificate and offers
-/// TLS 1.2 or later only (ADR-0172, CASA 4.1.1 and 4.1.2).
+/// TLS 1.2 or later only (ADR-0173, CASA 4.1.1 and 4.1.2).
 #[test]
 fn the_package_client_refuses_an_untrusted_certificate() {
     crate::test_support::assert_refuses_untrusted_certificate(|| {

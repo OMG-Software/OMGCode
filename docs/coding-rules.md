@@ -212,7 +212,14 @@ that planned security controls or release requirements are complete.
   one. The security rules and the
   [desktop interface guide](desktop-interface.md#development) own the rest.
 - Build, dependency, and CI jobs must not grant untrusted pull requests secrets
-  or elevated permissions. Pin external CI actions to immutable revisions.
+  or elevated permissions. Pin external CI actions to immutable revisions, and
+  a tool a workflow downloads to a version and SHA-256 digest.
+- Both lockfiles pass the dependency audit. Fix a reported advisory by
+  updating the dependency. When no fixed version can be used and the advisory
+  is not exploitable in OMGCode, add a reviewed exception with evidence and an
+  expiry as the [repository-checks guide](repository-checks.md#dependency-audit)
+  describes (ADR-0172); an exploitable one is a CASA gap or an owner decision.
+  Never add a package-wide exception or remove the check.
 
 ## Tests and change workflow
 
@@ -240,8 +247,10 @@ The Cargo workspace contains `omgcode-core`, `omgcode-cli`,
 `.github/workflows/rust.yml` builds the desktop frontend, then runs formatting,
 Clippy, tests, and doc tests on Ubuntu 24.04 and Windows Server 2025.
 `.github/workflows/frontend.yml` runs the type check, Biome, Vitest, and the
-bundle checks on the same two systems. On a push to main,
-`.github/workflows/testing-build.yml` calls both, builds and packages release
+bundle checks on the same two systems. `.github/workflows/dependency-audit.yml`
+checks both lockfiles against the OSV vulnerability database on every pull
+request and daily. On a push to main,
+`.github/workflows/testing-build.yml` calls all three, builds and packages release
 binaries for Windows, Ubuntu, and Fedora 44, builds and install-checks
 Linux packages for seven distributions in their own containers, and replaces
 the `latest` prerelease through a staged draft. These workflows have run on GitHub; the

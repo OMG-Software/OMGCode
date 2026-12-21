@@ -1074,7 +1074,7 @@ fn form_body(pairs: &[(&str, &str)]) -> Zeroizing<String> {
 }
 
 /// The client for one device-flow request: the shared builder's TLS 1.2
-/// floor (ADR-0172), HTTPS only unless a loopback test says otherwise, no
+/// floor (ADR-0173), HTTPS only unless a loopback test says otherwise, no
 /// proxy, no redirect, no retry, and a 30-second deadline.
 fn device_client(endpoints: &DeviceEndpoints) -> reqwest::Result<Client> {
     crate::http_client::builder()

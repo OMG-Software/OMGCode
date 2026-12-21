@@ -1,0 +1,110 @@
+name: Dependency audit
+
+# Checks Cargo.lock and the desktop frontend's package-lock.json against the
+# OSV vulnerability database, which includes the RustSec and GitHub advisory
+# databases, and fails on any advisory that osv-scanner.toml does not list as
+# a reviewed exception. See docs/repository-checks.md#dependency-audit,
+# ADR-0172, and CASA requirement 6.1.1.
+#
+# It runs for every pull request whatever its base, so a stacked pull request
+# is checked too, and daily on main, because a new advisory can affect an
+# unchanged lockfile. testing-build.yml calls it before it publishes.
+
+on:
+  pull_request:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      run-attempt:
+        description: >-
+          The run attempt in which the scan passed. A re-run of failed jobs
+          keeps an earlier attempt's result, so testing-build.yml publishes
+          only when this equals its own run attempt.
+        value: ${{ jobs.osv-scanner.outputs.run-attempt }}
+
+permissions:
+  contents: read
+
+# In a called workflow github.workflow names the caller, so a direct run and a
+# Testing build run on the same ref never cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-dependency-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  osv-scanner:
+    name: Known vulnerabilities in the lockfiles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      run-attempt: ${{ steps.passed.outputs.run-attempt }}
+    env:
+      # Update both together, from the release's osv-scanner_SHA256SUMS and
+      # the asset digest GitHub shows for the release.
+      OSV_SCANNER_VERSION: v2.7.1
+      OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # A pull request checks out its merge commit; its first parent is
+          # the base branch, which the exception check below compares with.
+          fetch-depth: 2
+      - name: Show changed exceptions for review
+        # A pull request runs its own copy of this workflow and of
+        # osv-scanner.toml, so the scan below is not independent evidence for
+        # a pull request that changes either. This step only makes such a
+        # change easier to see; the same pull request could remove it, so the
+        # reviewer checks both files' diffs directly. The daily main scan and
+        # the Testing build's main push runs use only merged files.
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          paths=(osv-scanner.toml .github/workflows/dependency-audit.yml)
+          if git diff --quiet HEAD^1 HEAD -- "${paths[@]}"; then
+            echo "This pull request changes no advisory exception." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "## Changed advisory exceptions or audit workflow"
+            echo
+            echo "The scan uses this pull request's own versions of these files. Review each change against docs/repository-checks.md#dependency-audit before merging."
+            echo
+            echo '````diff'
+            git diff HEAD^1 HEAD -- "${paths[@]}"
+            echo '````'
+          } >> "$GITHUB_STEP_SUMMARY"
+          for path in "${paths[@]}"; do
+            if ! git diff --quiet HEAD^1 HEAD -- "$path"; then
+              echo "::warning file=${path}::This pull request changes the dependency audit's exceptions or workflow. Review each change before merging; this check's result is not independent evidence for it."
+            fi
+          done
+      - name: Download and verify OSV-Scanner
+        # The binary runs only after its SHA-256 matches the pinned digest.
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/osv-scanner"
+          mkdir -p "$dir"
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+            --retry 3 --output "$dir/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  $dir/osv-scanner" | sha256sum --check --strict
+          chmod 0755 "$dir/osv-scanner"
+          echo "$dir" >> "$GITHUB_PATH"
+      - name: Scan Cargo.lock and package-lock.json
+        # The scanner reads the lockfiles only. It installs nothing, runs no
+        # build or package script, and does no call analysis, so no repository
+        # or dependency code runs. Exit status 1 means an advisory was found.
+        run: >-
+          osv-scanner scan source
+          --config=osv-scanner.toml
+          --lockfile=Cargo.lock
+          --lockfile=crates/omgcode-desktop/ui/package-lock.json
+          --no-call-analysis=all
+      - name: Record the attempt that passed
+        id: passed
+        run: echo "run-attempt=${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
