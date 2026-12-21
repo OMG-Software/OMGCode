@@ -1130,7 +1130,7 @@ fn the_blocked_address_error_is_also_found_in_the_error_chain() {
         .expect("runtime");
     let error = runtime
         .block_on(async {
-            reqwest::Client::builder()
+            crate::http_client::builder()
                 .no_proxy()
                 .dns_resolver(resolver)
                 .build()
@@ -1151,4 +1151,17 @@ fn the_loopback_policy_is_only_built_for_tests() {
     let strict = FetchUrl::parse("http://127.0.0.1:8080/");
     assert_eq!(strict, Err(UrlRefusal::NotHttps));
     assert!(FetchUrl::parse_with(UrlRules::LoopbackHttp, "http://127.0.0.1:8080/").is_ok());
+}
+
+/// The production fetch client refuses a self-signed certificate and offers
+/// TLS 1.2 or later only (ADR-0176, CASA 4.1.1 and 4.1.2).
+#[test]
+fn the_fetch_client_refuses_an_untrusted_certificate() {
+    use super::address::ResolveState;
+    crate::test_support::assert_refuses_untrusted_certificate(|| {
+        super::client::build_client(
+            &ClientPolicy::production(),
+            &Arc::new(ResolveState::default()),
+        )
+    });
 }

@@ -394,6 +394,9 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --all-targets --locked
 ```
 
+Clippy reads the workspace `clippy.toml`, whose `disallowed-methods` keep every
+`reqwest` client on the shared TLS builder (ADR-0176).
+
 For workspace library targets, run documentation tests separately:
 
 ```text

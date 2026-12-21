@@ -100,9 +100,10 @@ the network either way.
   tests.
 - **A loopback TLS fixture with a test trust root.** This would test the
   credential header over TLS end to end. It needs a certificate the package
-  client trusts, through a test-only root injection, and shared TLS test
-  support that is under review separately. Left for later; the core header
-  tests keep using the opt-in.
+  client trusts, through a test-only root injection. The loopback TLS fixture
+  of [ADR-0176](0176-start-every-http-client-from-one-builder-with-a-tls-1-2-floor.md)
+  could carry it. Left for later; the core header tests keep using the
+  opt-in.
 - **Refuse earlier records on replay.** This would stop an existing settings
   store from opening because of a package profile, blocking every command.
   Rejected; the fetch-time and load-time refusals give the same protection.
@@ -113,7 +114,9 @@ the network either way.
 
 - No shipped build binds, reads, or sends a registry credential over plain
   HTTP, and no plain-HTTP fetch depends on name resolution. G-5 is closed.
-  CASA 4.1.1 still depends on G-2 (a TLS 1.2 floor on every client).
+  [ADR-0176](0176-start-every-http-client-from-one-builder-with-a-tls-1-2-floor.md)
+  closed G-2 (a TLS 1.2 floor on every client), so 4.1.1 has no open gap and
+  is Met. Exception E-1 stays recorded and unchanged.
 - An operator with an earlier `http://localhost` profile or a binding on an
   `http` origin gets a refusal on the next fetch that names the fix: declare
   `http://127.0.0.1` or `https`, and remove the binding.

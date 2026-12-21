@@ -494,6 +494,12 @@ crate.
   do not claim that dropping an ordinary string erases its memory.
 - Use established cryptographic and TLS libraries. Never disable certificate
   validation to make a connection work.
+- Start every HTTP client from `omgcode_core::http_client::builder`, which
+  sets TLS 1.2 as the minimum, and add a test that the new client refuses
+  the self-signed fixture in `test_support::untrusted_tls`. The workspace
+  `clippy.toml` refuses any other way to start a `reqwest` client and every
+  method that changes its TLS versions, turns off certificate or host name
+  verification, or replaces its TLS backend (ADR-0176).
 
 ## Pull request reviews
 

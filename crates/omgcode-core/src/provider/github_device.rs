@@ -1073,6 +1073,20 @@ fn form_body(pairs: &[(&str, &str)]) -> Zeroizing<String> {
     body
 }
 
+/// The client for one device-flow request: the shared builder's TLS 1.2
+/// floor (ADR-0176), HTTPS only unless a loopback test says otherwise, no
+/// proxy, no redirect, no retry, and a 30-second deadline.
+fn device_client(endpoints: &DeviceEndpoints) -> reqwest::Result<Client> {
+    crate::http_client::builder()
+        .no_proxy()
+        .https_only(endpoints.https_only)
+        .redirect(Policy::none())
+        .retry(reqwest::retry::never())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+}
+
 /// An answer's status and its body, `None` when the body was too long.
 type Answered = (u16, Option<Zeroizing<Vec<u8>>>);
 
@@ -1090,15 +1104,7 @@ fn exchange(
     limit: Duration,
     cancel: &CancelToken,
 ) -> Result<Answered, GitHubSignInError> {
-    let client = Client::builder()
-        .no_proxy()
-        .https_only(endpoints.https_only)
-        .redirect(Policy::none())
-        .retry(reqwest::retry::never())
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|_| GitHubSignInError::Transport)?;
+    let client = device_client(endpoints).map_err(|_| GitHubSignInError::Transport)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
