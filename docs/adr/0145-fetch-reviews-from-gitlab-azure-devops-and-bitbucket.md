@@ -76,6 +76,13 @@ documentation does not settle.
    `review_host_lfs_unsupported`, because Bitbucket redirects that request to
    another origin, which the client refuses; the fetch records it as
    `fetch_failed` with that code.
+
+   **Amended by [ADR-0174](0174-follow-no-review-host-redirect.md):** the changed files come from
+   `repositories/{source repo}/diffstat/{head}..{base}?pagelen=500&topic=false`,
+   the head commit first and the merge base second, asked directly. The pull
+   request's own `diffstat`, documented only as a redirect to that resource,
+   is no longer requested, because the client follows no redirect. The text
+   above is kept as the original decision.
 8. **Bitbucket Data Center.** The pull request, its `merge-base` resource, one
    `changes` request, the head tree (`files`, 1,000 names a page, at most 100
    requests), and `raw/<path>?at=<commit>`. `merge-base` exists from release

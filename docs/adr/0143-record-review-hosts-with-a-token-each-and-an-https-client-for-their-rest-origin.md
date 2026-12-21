@@ -97,6 +97,12 @@ The contract leaves these choices open:
      URL limit of a first request, and a query value the kind fixes (Azure DevOps's
      `api-version`) stays on every hop: a target without it gains it, and one
      that repeats the key or names another value is refused.
+
+     **Superseded by [ADR-0174](0174-follow-no-review-host-redirect.md):** no redirect is followed, not even one
+     within the origin. Every `3xx` answer fails with `review_host_redirect`
+     before a second request is sent, so the hops, the token on a hop, the
+     joined-target limit, and the `api-version` rule above no longer apply.
+     The text above is kept as the original decision.
    - Only `GET`. A JSON body stops at 8 MiB and a file at 1 MiB and one byte,
      and a file read ends at that byte without waiting for the rest.
      Connecting times out after 10 seconds and a request after 60, across
