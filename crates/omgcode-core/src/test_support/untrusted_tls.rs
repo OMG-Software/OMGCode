@@ -1,6 +1,6 @@
 //! A loopback TLS server whose self-signed certificate no trust store holds,
 //! and the check that a core HTTP client refuses it (CASA 4.1.2) and offers
-//! no TLS version below 1.2 (CASA 4.1.1), ADR-0173.
+//! no TLS version below 1.2 (CASA 4.1.1), ADR-0176.
 //!
 //! The certificate and its RSA key are made with `rcgen` the first time a
 //! test needs them, once per test process, and are never written to disk.

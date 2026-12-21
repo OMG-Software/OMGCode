@@ -34,10 +34,10 @@ getrandom = { version = "0.4.3", default-features = false }
 # in a buffer that is zeroed when reqwest drops it (ADR-0093).
 bytes = { version = "1.12.1", default-features = false }
 # Already in the tree through reqwest; tests only, for a loopback TLS server
-# with an untrusted certificate (ADR-0173). No feature is enabled.
+# with an untrusted certificate (ADR-0176). No feature is enabled.
 native-tls = { version = "0.2.18", default-features = false }
 # Tests only: makes the loopback TLS fixture's self-signed certificate and RSA
-# key when the tests run, so no private key is committed (ADR-0173). The
+# key when the tests run, so no private key is committed (ADR-0176). The
 # `aws_lc_rs` backend is the one that can generate an RSA key, which the
 # Windows `native-tls` import needs; `pem` writes the PEM that it reads.
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
@@ -71,7 +71,7 @@ unsafe_op_in_unsafe_fn = "deny"
 [workspace.lints.clippy]
 # Denied outright, not only warned, so the `clippy.toml` list that keeps
 # every reqwest client on the shared TLS builder fails any Clippy run, with
-# or without `-D warnings` (ADR-0173).
+# or without `-D warnings` (ADR-0176).
 disallowed_methods = "deny"
 
 [workspace.metadata]

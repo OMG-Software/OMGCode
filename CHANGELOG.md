@@ -199,7 +199,7 @@ Changes are recorded here before a release version is assigned.
 - Version 0.108.5: every HTTPS client in core negotiates TLS 1.2 or later,
   and a test shows each one refuses an untrusted certificate, closing CASA
   gaps G-2 and G-4
-  ([ADR-0173](docs/adr/0173-start-every-http-client-from-one-builder-with-a-tls-1-2-floor.md),
+  ([ADR-0176](docs/adr/0176-start-every-http-client-from-one-builder-with-a-tls-1-2-floor.md),
   [CASA requirements](docs/casa-requirements.md)).
   - **One builder.** The chat, model list, ChatGPT sign-in, GitHub device
     flow, web fetch, update check, package fetch, and review host clients

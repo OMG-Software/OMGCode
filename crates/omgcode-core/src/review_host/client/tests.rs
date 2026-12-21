@@ -1619,7 +1619,7 @@ fn a_replacement_client_starts_no_lookup_while_the_shared_limit_is_full() {
 }
 
 /// Every kind's production client refuses a self-signed certificate and
-/// offers TLS 1.2 or later only (ADR-0173, CASA 4.1.1 and 4.1.2).
+/// offers TLS 1.2 or later only (ADR-0176, CASA 4.1.1 and 4.1.2).
 #[test]
 fn every_review_host_client_refuses_an_untrusted_certificate() {
     for kind in ReviewHostKind::ALL {

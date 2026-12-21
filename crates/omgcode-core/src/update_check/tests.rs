@@ -731,7 +731,7 @@ fn error_messages_hold_no_path() {
 }
 
 /// The GitHub release client refuses a self-signed certificate and offers
-/// TLS 1.2 or later only (ADR-0173, CASA 4.1.1 and 4.1.2).
+/// TLS 1.2 or later only (ADR-0176, CASA 4.1.1 and 4.1.2).
 #[test]
 fn the_update_client_refuses_an_untrusted_certificate() {
     let source = UpdateSource::github().expect("source");

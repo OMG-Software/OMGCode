@@ -187,5 +187,5 @@ meaningful alternative does not need an ADR.
 | [0170: Match a recorded Linux folder by filesystem ID across a reboot](0170-match-a-recorded-linux-folder-by-filesystem-id-across-a-reboot.md) | Accepted; amends ADR-0012, ADR-0135 | 2026-12-19 |
 | [0171: Adopt CASA as the security minimum and make the pull request author answer for it](0171-adopt-casa-as-the-security-minimum.md) | Accepted | 2026-12-21 |
 | [0172: Check the lockfiles for known vulnerabilities with OSV-Scanner](0172-check-the-lockfiles-for-known-vulnerabilities-with-osv-scanner.md) | Accepted; amended by ADR-0175 | 2026-12-21 |
-| [0173: Start every HTTP client from one builder with a TLS 1.2 floor](0173-start-every-http-client-from-one-builder-with-a-tls-1-2-floor.md) | Accepted | 2026-12-21 |
 | [0175: Move the Linux Secret Service store to zbus 6 on its default runtime](0175-move-the-linux-secret-service-store-to-zbus-6.md) | Accepted; amends ADR-0042, ADR-0172 | 2026-12-21 |
+| [0176: Start every HTTP client from one builder with a TLS 1.2 floor](0176-start-every-http-client-from-one-builder-with-a-tls-1-2-floor.md) | Accepted | 2026-12-21 |

@@ -1,4 +1,4 @@
-# 0173: Start every HTTP client from one builder with a TLS 1.2 floor
+# 0176: Start every HTTP client from one builder with a TLS 1.2 floor
 
 - Status: Accepted
 - Date: 2026-12-21

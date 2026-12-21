@@ -927,7 +927,7 @@ impl LocalModelClient {
     /// Build the HTTP client for one request. Call it only inside the
     /// request's runtime.
     ///
-    /// The shared builder's TLS 1.2 floor (ADR-0173), no proxy, no redirect, no
+    /// The shared builder's TLS 1.2 floor (ADR-0176), no proxy, no redirect, no
     /// retry, the connect timeout, and the request deadline. The async client's `timeout` is a total deadline from the
     /// start of the request until the body has finished (reqwest 0.13.5,
     /// `async_impl/client.rs`).
@@ -2773,7 +2773,7 @@ Connection: close
     }
 
     /// A hosted chat client refuses a self-signed certificate and offers
-    /// TLS 1.2 or later only (ADR-0173, CASA 4.1.1 and 4.1.2).
+    /// TLS 1.2 or later only (ADR-0176, CASA 4.1.1 and 4.1.2).
     #[test]
     fn the_chat_client_refuses_an_untrusted_certificate() {
         let client = LocalModelClient::new(cloud_config(), Some("not-a-real-key".to_owned()))

@@ -499,7 +499,7 @@ crate.
   the self-signed fixture in `test_support::untrusted_tls`. The workspace
   `clippy.toml` refuses any other way to start a `reqwest` client and every
   method that changes its TLS versions, turns off certificate or host name
-  verification, or replaces its TLS backend (ADR-0173).
+  verification, or replaces its TLS backend (ADR-0176).
 
 ## Pull request reviews
 

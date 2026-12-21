@@ -1,4 +1,4 @@
-//! The one place core starts an HTTP client (ADR-0173).
+//! The one place core starts an HTTP client (ADR-0176).
 //!
 //! Every `reqwest` client in core starts from [`builder`]. It sets TLS 1.2
 //! as the lowest version a connection may negotiate (CASA 4.1.1) and leaves

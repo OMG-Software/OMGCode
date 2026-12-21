@@ -101,7 +101,7 @@ enum ListShape {
 }
 
 /// The client for one model list: the shared builder's TLS 1.2 floor
-/// (ADR-0173), HTTPS only for a hosted endpoint, no proxy, no redirect, no
+/// (ADR-0176), HTTPS only for a hosted endpoint, no proxy, no redirect, no
 /// retry, the connect timeout, and `timeout` for the whole request. Build it
 /// inside the runtime that drives it.
 fn list_client(https_only: bool, timeout: Duration) -> reqwest::Result<Client> {
@@ -695,7 +695,7 @@ mod tests {
     }
 
     /// The hosted model-list client refuses a self-signed certificate and
-    /// offers TLS 1.2 or later only (ADR-0173, CASA 4.1.1 and 4.1.2).
+    /// offers TLS 1.2 or later only (ADR-0176, CASA 4.1.1 and 4.1.2).
     #[test]
     fn the_list_client_refuses_an_untrusted_certificate() {
         crate::test_support::assert_refuses_untrusted_certificate(|| {

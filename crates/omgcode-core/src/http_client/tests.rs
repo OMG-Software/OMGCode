@@ -1,5 +1,5 @@
 //! The shared client builder's TLS floor and verification, and the fixture
-//! the per-client checks rely on (ADR-0173, CASA 4.1.1 and 4.1.2).
+//! the per-client checks rely on (ADR-0176, CASA 4.1.1 and 4.1.2).
 
 use std::time::Duration;
 
