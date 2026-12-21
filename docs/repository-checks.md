@@ -540,8 +540,10 @@ rebase onto the updated base branch) passed with all six exceptions applied:
 611 Cargo and 153 npm packages, no other advisory. Run 50805207477 restored
 the earlier `Cargo.lock` on purpose and failed on the five vulnerabilities in
 `url` 2.5.8, `cookie` 0.18.2, and `serde_json` 1.0.154, which shows that the
-job fails on a real advisory. No scheduled or Testing build run has happened
-yet.
+job fails on a real advisory. After the Linux credential store moved to zbus
+6 (ADR-0175), runs 50814052793 and 50815556530 on its pull request passed with
+the three remaining exceptions: 602 Cargo and 153 npm packages, no other
+advisory. No scheduled or Testing build run has happened yet.
 
 ## SonarQube Cloud
 

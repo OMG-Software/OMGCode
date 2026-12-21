@@ -56,7 +56,7 @@ meaningful alternative does not need an ADR.
 | [0039: Gate future model tools with bound, single-use approval records](0039-gate-future-model-tools-with-bound-single-use-approval-records.md) | Accepted; amended by ADR-0140 | 2026-11-14 |
 | [0040: Gate the model command tool with approvals and the trusted runner](0040-gate-the-model-command-tool-with-approvals-and-the-trusted-runner.md) | Accepted | 2026-11-14 |
 | [0041: Compact active context with readable summaries](0041-compact-active-context-with-readable-summaries.md) | Accepted; amended by ADR-0157 | 2026-11-15 |
-| [0042: Store provider credentials in protected OS storage](0042-store-provider-credentials-in-protected-os-storage.md) | Accepted | 2026-11-15 |
+| [0042: Store provider credentials in protected OS storage](0042-store-provider-credentials-in-protected-os-storage.md) | Accepted; amended by ADR-0175 | 2026-11-15 |
 | [0043: Gate the model file edit tool with approvals and checkpointed apply](0043-gate-the-model-file-edit-tool-with-approvals-and-checkpointed-apply.md) | Accepted; amended by ADR-0099 | 2026-11-16 |
 | [0044: Observe journals without the writer lock and index them in SQLite](0044-observe-journals-without-the-writer-lock-and-index-them-in-sqlite.md) | Accepted | 2026-11-16 |
 | [0045: Build the desktop shell on Tauri with a narrow command surface](0045-build-the-desktop-shell-on-tauri-with-a-narrow-command-surface.md) | Accepted | 2026-11-16 |
@@ -186,4 +186,5 @@ meaningful alternative does not need an ADR.
 | [0169: Save memories the operator approves and send the relevant ones with each request](0169-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md) | Accepted | 2026-12-17 |
 | [0170: Match a recorded Linux folder by filesystem ID across a reboot](0170-match-a-recorded-linux-folder-by-filesystem-id-across-a-reboot.md) | Accepted; amends ADR-0012, ADR-0135 | 2026-12-19 |
 | [0171: Adopt CASA as the security minimum and make the pull request author answer for it](0171-adopt-casa-as-the-security-minimum.md) | Accepted | 2026-12-21 |
-| [0172: Check the lockfiles for known vulnerabilities with OSV-Scanner](0172-check-the-lockfiles-for-known-vulnerabilities-with-osv-scanner.md) | Accepted | 2026-12-21 |
+| [0172: Check the lockfiles for known vulnerabilities with OSV-Scanner](0172-check-the-lockfiles-for-known-vulnerabilities-with-osv-scanner.md) | Accepted; amended by ADR-0175 | 2026-12-21 |
+| [0175: Move the Linux Secret Service store to zbus 6 on its default runtime](0175-move-the-linux-secret-service-store-to-zbus-6.md) | Accepted; amends ADR-0042, ADR-0172 | 2026-12-21 |

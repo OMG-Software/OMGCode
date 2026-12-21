@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/omgcode-core", "crates/omgcode-cli", "crates/omgcode-platform", "crates/omgcode-app", "crates/omgcode-desktop"]
 
 [workspace.package]
-version = "0.108.2"
+version = "0.108.4"
 edition = "2024"
 rust-version = "1.99.1"
 license = "Apache-2.0"
@@ -37,10 +37,15 @@ bytes = { version = "1.12.1", default-features = false }
 saphyr-parser = "0.3.4"
 # Derived session index cache (ADR pending). Bundled SQLite; no extension loading.
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
-secret-service = { version = "5.2", default-features = false, features = ["rt-tokio-crypto-rust"] }
-# Pinned to the version secret-service already uses, with the same features,
-# for raw Secret Service calls that refuse prompts (ADR-0042).
-zbus = { version = "=5.19.0", default-features = false, features = ["blocking-api", "tokio"] }
+# Linux Secret Service credential store (ADR-0042). Rust crypto for the DH
+# session; zbus's default runtime, which the crate's blocking API runs on.
+secret-service = { version = "6.0.0", default-features = false, features = ["rt-default", "crypto-rust"] }
+# Pinned to the version secret-service already uses, with the same runtime,
+# for raw Secret Service calls that refuse prompts (ADR-0042). zbus 6 has no
+# blocking API: calls run through `zbus::block_on` on zruntime. The `tokio`
+# feature is deliberately off; with it, `block_on` would share one static
+# Tokio runtime across every caller.
+zbus = { version = "=6.8.0", default-features = false, features = ["default-rt"] }
 
 # Pseudoterminal for the operator's terminal (ADR-0124): ConPTY on Windows and
 # `openpty` on Unix, behind a safe API. No default features, no network.
