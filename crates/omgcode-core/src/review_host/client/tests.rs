@@ -39,7 +39,10 @@ enum Reply {
     /// A response with no `Content-Length`, which the close delimits.
     Unframed { body: Vec<u8> },
     /// The head of a 100-byte response and 3 bytes of it, then silence.
-    StallBody,
+    StallBody {
+        status: u16,
+        headers: Vec<(&'static str, String)>,
+    },
     /// A file response one byte past the file limit, declared a byte longer
     /// than that, then silence: the sentinel byte alone proves it too large.
     StallFile,
@@ -63,8 +66,15 @@ fn status(code: u16, headers: Vec<(&'static str, String)>, body: &[u8]) -> Reply
     }
 }
 
+fn stalled(status: u16, headers: Vec<(&'static str, String)>) -> Reply {
+    Reply::StallBody { status, headers }
+}
+
+/// A redirect whose body never completes. A client that reads the body before
+/// it refuses the redirect ends with another error, or keeps the connection
+/// open until the fixture gives up on it, which fails the test.
 fn redirect(code: u16, location: &str) -> Reply {
-    status(code, vec![("Location", location.to_owned())], b"")
+    stalled(code, vec![("Location", location.to_owned())])
 }
 
 /// What the fixture saw once it finished.
@@ -210,9 +220,15 @@ fn answer(stream: &mut TcpStream, reply: Reply, replied: &Sender<()>) -> bool {
             let _ = replied.send(());
             true
         }
-        Reply::StallBody => {
-            let head = "HTTP/1.1 200 X\r\nContent-Length: 100\r\nContent-Type: text/plain\r\n\
-                        Connection: close\r\n\r\nabc";
+        Reply::StallBody { status, headers } => {
+            let mut head = format!(
+                "HTTP/1.1 {status} X\r\nContent-Length: 100\r\nContent-Type: text/plain\r\n\
+                 Connection: close\r\n"
+            );
+            for (name, value) in headers {
+                head.push_str(&format!("{name}: {value}\r\n"));
+            }
+            head.push_str("\r\nabc");
             if stream.write_all(head.as_bytes()).is_ok() {
                 let _ = replied.send(());
                 await_client_close(stream)
@@ -589,7 +605,8 @@ fn a_request_with_a_bad_part_is_refused_before_anything_is_sent() {
 /// (ADR-0177). Each case is a target on the fixture's own origin, in every
 /// form a host can write one, under every status that names a target. The
 /// fixture answers one connection only: a second request would fail to
-/// connect or time out, not end with this refusal.
+/// connect or time out, not end with this refusal. Its body stalls, so
+/// reading it before the refusal fails too (see [`redirect`]).
 #[test]
 fn a_redirect_within_the_origin_is_refused_and_sends_nothing_more() {
     let cases: [(ReviewHostKind, u16, &str); 10] = [
@@ -612,11 +629,7 @@ fn a_redirect_within_the_origin_is_refused_and_sends_nothing_more() {
     ];
     for (kind, code, target) in cases {
         let fixture = Fixture::start(1, move |address, _, _| {
-            status(
-                code,
-                vec![("Location", target.replace("{host}", &address.to_string()))],
-                b"the body of a redirect",
-            )
+            redirect(code, &target.replace("{host}", &address.to_string()))
         });
         let base = fixture.base("/api");
         let error = fetch(&client(kind, &base), &request(&["a"])).expect_err(target);
@@ -739,12 +752,13 @@ fn a_redirect_target_that_is_not_a_usable_url_is_refused() {
     }
 }
 
-/// Any `3xx` answer ends the request, also one that names no target; its body
-/// is never read.
+/// Any `3xx` answer ends the request, also one that names no target. Its body
+/// is never read: it stalls, as in [`redirect`]. A `304` has none by
+/// definition, so that case shows the refusal only.
 #[test]
 fn a_redirection_status_without_a_location_is_refused() {
     for code in [300, 301, 302, 304, 399] {
-        let fixture = Fixture::start(1, move |_, _, _| status(code, Vec::new(), b"moved"));
+        let fixture = Fixture::start(1, move |_, _, _| stalled(code, Vec::new()));
         let base = fixture.base("/api");
         let error =
             fetch(&client(ReviewHostKind::GitHub, &base), &request(&["a"])).expect_err("status");
@@ -1027,7 +1041,7 @@ fn a_cloud_kind_resolves_under_the_global_scope_and_a_self_hosted_kind_under_the
 
 #[test]
 fn a_stalled_body_times_out() {
-    let mut fixture = Fixture::start(1, |_, _, _| Reply::StallBody);
+    let mut fixture = Fixture::start(1, |_, _, _| stalled(200, Vec::new()));
     let replied = fixture.replied.take().expect("receiver");
     let base = fixture.base("/api");
     let started = Instant::now();
@@ -1055,7 +1069,7 @@ fn a_stalled_body_times_out() {
 
 #[test]
 fn cancelling_ends_a_waiting_request() {
-    let mut fixture = Fixture::start(1, |_, _, _| Reply::StallBody);
+    let mut fixture = Fixture::start(1, |_, _, _| stalled(200, Vec::new()));
     let base = fixture.base("/api");
     let cancel = CancelToken::new();
     let remote = cancel.clone();
