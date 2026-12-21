@@ -84,9 +84,9 @@ the owner, through an ADR, can add or widen an exception.
 - Every pull request gains a **CASA requirements** section and an author
   checkbox, and reviewers send back one that leaves it empty.
 - The recorded gaps block further feature work until they are fixed.
-- Requirement 4.1.1 stays a gap until G-2 is fixed. E-1 does not raise it,
-  and a loopback credential remains readable by a local process that holds
-  the port.
+- Requirement 4.1.1 stays a gap while any of its gaps (G-2, G-5) is open.
+  E-1 does not raise it, and a loopback credential remains readable by a
+  local process that holds the port.
 - The guide's evidence names tests and functions, so a change that renames
   or moves them must update the guide in the same change.
 - The statuses are this project's own assessment. No assessor has reviewed
