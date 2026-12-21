@@ -1,6 +1,8 @@
 # 0172: Check the lockfiles for known vulnerabilities with OSV-Scanner
 
-- Status: Accepted
+- Status: Accepted; amended by
+  [ADR-0175](0175-move-the-linux-secret-service-store-to-zbus-6.md), which
+  ends the `zvariant`, `zbus_names`, and `zvariant_derive` exceptions
 - Date: 2026-12-21
 
 ## Context
@@ -73,7 +75,9 @@ or hiding later advisories.
   no crate in the tree names; unmaintained notices for `proc-macro-error`
   (GTK3 build-time macro), `zvariant`, `zbus_names`, and `zvariant_derive`
   (zbus 5, which the Linux Secret Service store and `secret-service` 5.2 use);
-  and `chrono`, which `Cargo.lock` lists but no target builds.
+  and `chrono`, which `Cargo.lock` lists but no target builds. ADR-0175
+  moved the store to zbus 6 and `secret-service` 6 and removed the three
+  zbus 5 exceptions (RUSTSEC-2026-0370, -0371, and -0372); three remain.
 - Dependabot **security** updates are the chosen update service, for
   `cargo`, `npm`, and `github-actions`. `.github/dependabot.yml` sets
   `open-pull-requests-limit: 0` for each, which turns version updates off and
@@ -154,7 +158,7 @@ or hiding later advisories.
   the Linux packages link against, is not covered.
 - No local run of OSV-Scanner was possible here; its results come from the
   pull request's workflow runs. Moving `omgcode-platform` to zbus 6 and
-  `secret-service` 6 would end three exceptions and is follow-up work.
+  `secret-service` 6 ended three exceptions (ADR-0175).
 
 ## References
 

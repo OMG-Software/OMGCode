@@ -36,6 +36,6 @@ secret-service.workspace = true
 zbus.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-# A peer-to-peer mock Secret Service; neither adds a crate to the lockfile.
-tokio = { workspace = true, features = ["rt-multi-thread", "net"] }
-zbus = { workspace = true, features = ["p2p"] }
+# A peer-to-peer mock Secret Service: `p2p` for the socket-pair connection
+# and `service` for the served interfaces. Neither adds a crate to the lockfile.
+zbus = { workspace = true, features = ["p2p", "service"] }

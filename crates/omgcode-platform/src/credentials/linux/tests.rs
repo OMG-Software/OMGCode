@@ -6,10 +6,14 @@
 use super::*;
 use crate::credentials::tests::{exercise_contract, fresh_id, sentinel_secret};
 use crate::credentials::{CredentialStore, CredentialStoreStatus};
+use std::future::{Future, poll_fn};
+use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Poll;
 
 fn open() -> CredentialStore {
     CredentialStore::open(Path::new("/nonexistent-unused-root")).expect(
@@ -233,11 +237,11 @@ impl MockService {
     fn open_session(
         &self,
         algorithm: &str,
-        _input: Value<'_>,
-    ) -> zbus::fdo::Result<(Value<'static>, OwnedObjectPath)> {
+        _input: Variant<'_>,
+    ) -> zbus::fdo::Result<(Variant<'static>, OwnedObjectPath)> {
         self.0.note(format!("OpenSession {algorithm}"));
         if algorithm == "plain" {
-            Ok((Value::from(""), path(MOCK_SESSION)))
+            Ok((Variant::from(""), path(MOCK_SESSION)))
         } else {
             Err(zbus::fdo::Error::NotSupported(algorithm.to_owned()))
         }
@@ -266,7 +270,7 @@ struct MockCollection(Arc<Record>);
 impl MockCollection {
     fn create_item(
         &self,
-        _properties: HashMap<String, OwnedValue>,
+        _properties: HashMap<String, OwnedVariant>,
         secret: (OwnedObjectPath, Vec<u8>, Vec<u8>, String),
         _replace: bool,
     ) -> (OwnedObjectPath, OwnedObjectPath) {
@@ -305,58 +309,67 @@ impl MockPrompt {
     fn dismiss(&self) {}
 }
 
-/// A client connection to a mock Secret Service over a socket pair. Fields
-/// drop in order: the client, the server, then the runtime driving both.
+/// A client connection to a mock Secret Service over a socket pair. Both
+/// connections run on the test thread's zbus runtime, which that thread
+/// drives while a client call waits in `zbus::block_on`. Fields drop in
+/// order: the client, then the server.
 struct Mock {
     client: Connection,
     record: Arc<Record>,
-    _server: zbus::Connection,
-    _runtime: tokio::runtime::Runtime,
+    _server: Connection,
+}
+
+/// Run two futures to completion together, so that both ends of a
+/// peer-to-peer handshake make progress in one `zbus::block_on`.
+async fn both<A: Future, B: Future>(first: A, second: B) -> (A::Output, B::Output) {
+    let mut first = pin!(first);
+    let mut second = pin!(second);
+    let mut first_output = None;
+    let mut second_output = None;
+    poll_fn(|context| {
+        if first_output.is_none()
+            && let Poll::Ready(output) = first.as_mut().poll(context)
+        {
+            first_output = Some(output);
+        }
+        if second_output.is_none()
+            && let Poll::Ready(output) = second.as_mut().poll(context)
+        {
+            second_output = Some(output);
+        }
+        match (first_output.take(), second_output.take()) {
+            (Some(first), Some(second)) => Poll::Ready((first, second)),
+            (first, second) => {
+                first_output = first;
+                second_output = second;
+                Poll::Pending
+            }
+        }
+    })
+    .await
 }
 
 fn mock() -> Mock {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .build()
-        .expect("mock runtime");
     let record = Arc::new(Record::default());
-    let (server, client) = runtime.block_on(async {
-        let (server_stream, client_stream) = tokio::net::UnixStream::pair().expect("socket pair");
-        let server = zbus::connection::Builder::unix_stream(server_stream)
-            .server(zbus::Guid::generate())
-            .expect("server GUID")
-            .p2p()
-            .serve_at(SERVICE_PATH, MockService(Arc::clone(&record)))
-            .expect("service")
-            .serve_at(MOCK_SESSION, MockSession(Arc::clone(&record)))
-            .expect("session")
-            .serve_at(MOCK_COLLECTION, MockCollection(Arc::clone(&record)))
-            .expect("collection")
-            .serve_at(MOCK_ITEM, MockItem(Arc::clone(&record)))
-            .expect("item")
-            .serve_at("/prompt/1", MockPrompt(Arc::clone(&record)))
-            .expect("create prompt")
-            .serve_at("/prompt/2", MockPrompt(Arc::clone(&record)))
-            .expect("delete prompt")
-            .build();
-        let server = tokio::spawn(server);
-        let client = zbus::connection::Builder::unix_stream(client_stream)
-            .p2p()
-            .build()
-            .await
-            .expect("mock client");
-        let server = server
-            .await
-            .expect("mock server task")
-            .expect("mock server");
-        (server, client)
-    });
+    let (server_stream, client_stream) = UnixStream::pair().expect("socket pair");
+    let server = zbus::connection::Builder::unix_stream(server_stream)
+        .server(zbus::Guid::generate())
+        .p2p()
+        .serve_at(SERVICE_PATH, MockService(Arc::clone(&record)))
+        .serve_at(MOCK_SESSION, MockSession(Arc::clone(&record)))
+        .serve_at(MOCK_COLLECTION, MockCollection(Arc::clone(&record)))
+        .serve_at(MOCK_ITEM, MockItem(Arc::clone(&record)))
+        .serve_at("/prompt/1", MockPrompt(Arc::clone(&record)))
+        .serve_at("/prompt/2", MockPrompt(Arc::clone(&record)))
+        .build();
+    let client = zbus::connection::Builder::unix_stream(client_stream)
+        .p2p()
+        .build();
+    let (server, client) = zbus::block_on(both(server, client));
     Mock {
-        client: Connection::from(client),
+        client: client.expect("mock client"),
         record,
-        _server: server,
-        _runtime: runtime,
+        _server: server.expect("mock server"),
     }
 }
 

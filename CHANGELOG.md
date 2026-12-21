@@ -161,6 +161,39 @@ Changes are recorded here before a release version is assigned.
     runs it. The frontend checks ran locally in a Node container. No update
     was made from the running desktop.
 
+### Changed
+
+- Version 0.108.4: the Linux credential store moves from `secret-service`
+  5.2 and zbus 5.19 to `secret-service` 6.0.0 and zbus 6.8.0, which ends
+  three dependency audit exceptions
+  ([ADR-0175](docs/adr/0175-move-the-linux-secret-service-store-to-zbus-6.md)).
+  - **Runtime.** zbus 6 has no blocking API. The store's direct Secret
+    Service calls now run through `zbus::block_on` on zbus's own runtime,
+    zruntime, which `secret-service`'s blocking API also uses. The `tokio`
+    feature is off for both crates: with it, a call from a thread with no
+    Tokio runtime fails, and `zbus::block_on` would share one static Tokio
+    runtime across callers.
+  - **Unchanged guarantees.** Items keep the same attributes and label, the
+    pending marker, and the three-step create; secrets cross the bus only in
+    the encrypted DH session; `Collections` is read before `OpenSession`;
+    a locked collection is reported, never unlocked; every returned prompt
+    is dismissed, never run; and nothing falls back to plaintext.
+    `secret-service` 6.0.0 still runs prompts in its own `create_item` and
+    `Item::delete`, so those stay direct calls.
+  - **Audit exceptions.** `osv-scanner.toml` drops RUSTSEC-2026-0370,
+    RUSTSEC-2026-0371, and RUSTSEC-2026-0372 (the unmaintained standalone
+    `zvariant`, `zbus_names`, and `zvariant_derive`, merged into zbus 6).
+    Three exceptions remain.
+  - **Lockfile.** Fourteen packages leave, including `zvariant`,
+    `zbus_names`, `enumflags2`, and `async-broadcast`; `zruntime`, `zocket`,
+    and `zbus_utils` (MIT, from the zbus project, no build script) join,
+    with `windows-sys` and `windows-link` 0.101 that only Windows reaches.
+  - **Tests.** The mock Secret Service for the prompt-refusal tests runs on
+    the test thread's zruntime over a standard socket pair, so the Tokio test
+    dependency is gone; zbus's test features are now `p2p` and `service`.
+    The Linux credential tests passed against the local gnome-keyring and in
+    CI against the real Secret Service.
+
 ### Fixed
 
 - Version 0.108.1: a folder recorded on a Linux btrfs subvolume is no longer

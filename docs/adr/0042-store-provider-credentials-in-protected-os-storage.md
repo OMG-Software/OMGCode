@@ -1,6 +1,9 @@
 # 0042: Store provider credentials in protected OS storage
 
-- Status: Accepted
+- Status: Accepted; amended by
+  [ADR-0175](0175-move-the-linux-secret-service-store-to-zbus-6.md), which
+  moves the Linux store to `secret-service` 6.0 and zbus 6.8 on zbus's
+  default runtime
 - Date: 2026-11-15
 
 ## Context

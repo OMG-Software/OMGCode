@@ -37,38 +37,6 @@ Tauri leaves the gtk-rs 0.18 crates.\
 """
 
 [[IgnoredVulns]]
-id = "RUSTSEC-2026-0370"
-effectiveUntil = 2027-06-21
-reason = """\
-zvariant 5 is unmaintained as a standalone crate because it was merged into \
-zbus 6; the notice reports no vulnerability. omgcode-platform uses zbus 5, on \
-Linux only, for its Secret Service credential store, and secret-service 5.2 \
-requires zbus 5. Reviewed 2026-12-21. Ends when \
-omgcode-platform moves to zbus 6 and secret-service 6.\
-"""
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0371"
-effectiveUntil = 2027-06-21
-reason = """\
-zbus_names 4 is unmaintained as a standalone crate because it was merged into \
-zbus 6; the notice reports no vulnerability. It comes with zbus 5, which \
-omgcode-platform and secret-service 5.2 use. Reviewed 2026-12-21. Ends when \
-omgcode-platform moves to zbus 6 and secret-service 6.\
-"""
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0372"
-effectiveUntil = 2027-06-21
-reason = """\
-zvariant_derive 5 is unmaintained as a standalone crate because it was merged \
-into zbus 6; the notice reports no vulnerability. It is a compile-time \
-dependency of zvariant 5 and zbus 5, which omgcode-platform and \
-secret-service 5.2 use. Reviewed 2026-12-21. Ends when omgcode-platform moves \
-to zbus 6 and secret-service 6.\
-"""
-
-[[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"
 effectiveUntil = 2027-06-21
 reason = """\
