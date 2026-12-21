@@ -295,13 +295,13 @@ browser** through GCM replaces it, and an account that signed in keeps
   link-local (including `169.254.169.254`), unspecified, multicast, broadcast,
   documentation, and benchmarking addresses are always refused. The connection
   is pinned to the checked addresses.
-- **Redirects.** A redirect to another origin, or to another scheme of the
-  same host, is never followed and fails the request with
-  `review_host_redirect`. So does a target that carries a user name or a
-  password, because the transport would send them as a second
-  `Authorization` header beside the token. A redirect within the REST origin
-  is followed at most twice, because Bitbucket Cloud's PR diffstat answers
-  with one. The token therefore reaches no other origin.
+- **Redirects.** No redirect is followed, not even one within the REST
+  origin (ADR-0174). Every `3xx` answer fails the request with
+  `review_host_redirect` before a second request is sent, whether its target
+  is another origin, another scheme of the same host, a URL with a user name
+  or a password, a path on the same origin, or missing. An adapter asks for
+  a resource's final path itself, built from its own segments. The token
+  therefore goes only to the URL the adapter built.
 - **Methods.** Fetching uses `GET` only. Posting uses only the requests listed
   under [Posting](#posting). No request deletes, approves, votes, merges, or
   changes a PR's state.
@@ -315,7 +315,7 @@ browser** through GCM replaces it, and an account that signed in keeps
   [Increment 4b as implemented](#increment-4b-as-implemented)), and
   retry one request at most 5 times before failing it with
   `review_host_rate_limited`. The client (increment 3) keeps the four-request
-  limit, enforces the redirect rule and the bounds above, and gives an adapter only
+  limit, refuses every redirect, enforces the bounds above, and gives an adapter only
   the `Content-Type`, `Link`, `Retry-After`, and rate-limit headers it needs.
   Pacing, retries, and `review_host_rate_limited` belong to the adapters. Every
   adapter fetches one request at a time, so none has more than one in flight.
@@ -869,8 +869,8 @@ The **Skills** page lists only general skills.
 2. The model cannot build, run, use Git, fetch an address of its choosing,
    post, approve, request changes, or vote. Its only network effect is a fetch
    of a listed path of the reviewed head, through the review's own host.
-3. A host token goes only to that host's REST origin, follows no redirect to
-   another origin, and never reaches the model, a journal, or a log. It
+3. A host token goes only to that host's REST origin, follows no redirect,
+   and never reaches the model, a journal, or a log. It
    crosses the `settings` webview only once, as it is typed, and is kept in
    no webview state.
 4. The review folder is outside every operator workspace and granted folder
@@ -1090,8 +1090,10 @@ constructors.
   written `open`, `closed`, and `merged`. A change type the adapter does not
   know, or contradictory flags, is `review_host_response_invalid`.
 - **Bitbucket Cloud.** The pull request, `merge-base/<head>..<destination>` in
-  the target repository with no fallback, `diffstat?pagelen=500` (at most 40
-  pages), the head tree (`max_depth=10`, 100 entries a page, at most 100
+  the target repository with no fallback, the repository diffstat
+  `diffstat/<head>..<base>?pagelen=500&topic=false` in the source repository
+  (at most 40 pages; the pull request's own `diffstat` is only a redirect to
+  it, which the client does not follow, ADR-0174), the head tree (`max_depth=10`, 100 entries a page, at most 100
   requests), and `src/<commit>/<path>?format=meta` before the raw file, which
   is two requests for every version. A link and a submodule are told apart by
   the `meta` attributes. A Git LFS file is refused with
@@ -1125,10 +1127,11 @@ constructors.
   as an ordinary file; only Bitbucket Cloud produces the `lfs` outcome.
 - **Known limits an audit of the adapters found, not fixed.**
   - The changed-file list is not pinned to the commits that the versions are
-    read at. GitLab, Bitbucket Cloud, and Bitbucket Data Center read it live, so
-    a push during the fetch can make the list newer than the versions; the
-    manifest names the commits the versions were read at. Azure DevOps pins one
-    iteration and refuses a mismatch.
+    read at. GitLab and Bitbucket Data Center read it live, so a push during
+    the fetch can make the list newer than the versions; the manifest names
+    the commits the versions were read at. Azure DevOps pins one iteration and
+    refuses a mismatch, and Bitbucket Cloud asks the diffstat of the base and
+    head commits themselves (ADR-0174).
   - A host's path text is kept until `ReviewPath` has seen it, with no bound on
     one entry's length, so a hostile host's pages can hold memory up to the
     page caps times the 8 MiB response limit. Bitbucket Cloud's index of
@@ -1139,9 +1142,10 @@ constructors.
     sent it when it is at most 256 bytes, and the model can read that file;
     nothing joins it onto a file path. `ReviewPath` admits the zero-width
     characters U+200B to U+200D and U+2060, and the Unicode tag characters.
-  - A redirect to another path of the same origin is followed (the origin is the
-    token's own), its hops are not counted in the 6,000 requests, and GitLab,
-    Bitbucket Cloud, and Data Center accept any 2xx answer as a file's bytes.
+  - GitLab, Bitbucket Cloud, and Data Center accept any 2xx answer as a
+    file's bytes. A renamed or moved repository that the host answers with a
+    redirect fails with `review_host_redirect`; the operator gives the new
+    address (ADR-0174).
 - **Request cost.** A review of N changed files costs up to 2N requests, one
   for each version, plus the pull request, the listing, and the tree (at most
   about 310 for GitLab, 143 for Bitbucket Cloud, 103 for Bitbucket Data
@@ -1231,7 +1235,9 @@ confirmed, or are left to the implementing increment:
   on a comment; the diffstat page size; the base commit. Also from increment
   4b: that `merge-base/<head>..<destination>` returns the commit the pull
   request's own diff uses and knows a fork's head commit when asked in the
-  target repository; that the pull request's `diffstat` redirect keeps `pagelen`
+  target repository; that the repository diffstat of `<head>..<base>` with
+  `topic=false`, asked in the source repository (ADR-0174), lists what the
+  pull request's own diffstat would, also for a fork, and honours `pagelen`
   and `page`; that the root listing is served without its documented trailing
   slash (the request builder refuses an empty segment; a `404` or `555` is read
   as an empty, incomplete tree); that `max_depth` above 1 is honoured and

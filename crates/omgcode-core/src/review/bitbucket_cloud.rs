@@ -10,7 +10,7 @@
 //! | Pull request | `GET repositories/{repo}/pullrequests/{id}` | [get a pull request](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pullrequests/#api-repositories-workspace-repo-slug-pullrequests-pull-request-id-get) |
 //! | Full head commit, only when the pull request gives a short hash | `GET repositories/{source repo}/commit/{hash}` | [get a commit](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-commits/#api-repositories-workspace-repo-slug-commit-commit-get) |
 //! | Base commit | `GET repositories/{repo}/merge-base/{head}..{destination}` | [get the common ancestor](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-commits/#api-repositories-workspace-repo-slug-merge-base-revspec-get) |
-//! | Changed files | `GET repositories/{repo}/pullrequests/{id}/diffstat?pagelen=500[&page=N]` | [diffstat of a pull request](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pullrequests/#api-repositories-workspace-repo-slug-pullrequests-pull-request-id-diffstat-get) |
+//! | Changed files | `GET repositories/{source repo}/diffstat/{head}..{base}?pagelen=500&topic=false[&page=N]` | [diffstat of two commits](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-commits/#api-repositories-workspace-repo-slug-diffstat-spec-get) |
 //! | Head tree | `GET repositories/{repo}/src/{commit}?max_depth=10&pagelen=100[&page=N]` | [get a file or directory](https://developer.atlassian.com/cloud/bitbucket/rest/api-group-source/#api-repositories-workspace-repo-slug-src-commit-path-get) |
 //! | One entry's kind and size | `GET repositories/{repo}/src/{commit}/{path}?format=meta` | the same resource |
 //! | One file | `GET repositories/{repo}/src/{commit}/{path}` | the same resource |
@@ -26,11 +26,18 @@
 //! - **Short hashes.** The pull request's commit hashes are documented as at
 //!   least 7 hexadecimal characters, so a short one is resolved once, in the
 //!   repository it belongs to, and must give a full hash that starts with it.
-//! - **The diffstat redirect.** The pull request's diffstat is documented as a
-//!   redirect to the repository diffstat. The client follows it inside the REST
-//!   origin. Whether the redirect keeps `pagelen` and `page` is not documented,
-//!   so the adapter checks that the page the host answers is the page it asked
-//!   for and never loops on one page.
+//! - **The diffstat.** The pull request's own diffstat is documented only as
+//!   a redirect to the repository diffstat "with the revspec that corresponds
+//!   to the pull request", and the client follows no redirect (ADR-0174). The
+//!   adapter asks the repository diffstat itself, in the source repository,
+//!   for the two commits the versions are read at: the head commit, then the
+//!   base commit (the documented order, the opposite of `git diff`), with
+//!   `topic=false` for a plain two-commit diff. The base is the merge base of
+//!   the head, so the source repository holds both commits, and the list is
+//!   the pull request's own diff. That the host answers this as the pull
+//!   request's diffstat would is unverified. The adapter still checks that the
+//!   page the host answers is the page it asked for and never loops on one
+//!   page.
 //! - **The root listing.** The documentation asks for a trailing slash on the
 //!   root listing (`src/{commit}/`), and a request cannot end in an empty
 //!   segment, so the adapter asks for `src/{commit}`. A `404` or a `555` (the
@@ -243,26 +250,25 @@ impl ReviewAdapter for BitbucketCloudAdapter<'_> {
 
     fn changed_files(
         &mut self,
-        _info: &PullRequestInfo,
+        info: &PullRequestInfo,
         limit: usize,
     ) -> Result<ChangedList, ReviewError> {
-        let id = self.id.to_string();
+        let (workspace, name) = split_repository(&info.source_repository)?;
+        if !valid_commit(&info.head_commit) || !valid_commit(&info.base_commit) {
+            return Err(ReviewError::Malformed);
+        }
+        // The documented order: the commit with the changes, then the one it
+        // is compared to.
+        let spec = format!("{}..{}", info.head_commit, info.base_commit);
         let mut list = ChangedList::default();
         let mut token: Option<String> = None;
         for _ in 0..MAX_DIFFSTAT_PAGES {
-            let mut query = vec![("pagelen", DIFFSTAT_PAGELEN)];
+            let mut query = vec![("pagelen", DIFFSTAT_PAGELEN), ("topic", "false")];
             if let Some(token) = &token {
                 query.push(("page", token.as_str()));
             }
             let request = build(
-                &[
-                    "repositories",
-                    &self.workspace,
-                    &self.repository,
-                    "pullrequests",
-                    &id,
-                    "diffstat",
-                ],
+                &["repositories", workspace, name, "diffstat", &spec],
                 BodyLimit::Json,
                 &query,
                 None,

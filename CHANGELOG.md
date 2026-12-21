@@ -123,6 +123,24 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.108.3: the review host client follows no redirect, not even one
+  within the host's recorded REST origin, which closes CASA gap G-6
+  ([ADR-0174](docs/adr/0174-follow-no-review-host-redirect.md)).
+  - Every `3xx` answer fails the request with `review_host_redirect` before
+    a second request is sent and before its body is read, also one with no
+    `Location`. The refusal still names another origin, a target with
+    credentials, a target within the origin, or no usable target. Before, a
+    redirect within the origin was followed at most twice, with the token,
+    which the [security rules](docs/security-coding-rules.md#pull-request-reviews)
+    forbid.
+  - Bitbucket Cloud's changed files come from the repository diffstat of the
+    head commit against the base commit, `topic=false`, asked in the source
+    repository. The pull request's own `diffstat` is documented only as a
+    redirect to that resource. The list is now read at the same commits as
+    the versions. That the host answers it as the pull request's diffstat
+    would is unverified; no adapter has run against a real host.
+  - A repository that the host answers with a redirect, such as a renamed
+    one, now fails with `review_host_redirect`; give its new address.
 - Version 0.108.1: a folder recorded on a Linux btrfs subvolume is no longer
   reported as changed after a reboot gives the subvolume another device
   number

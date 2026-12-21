@@ -186,3 +186,4 @@ meaningful alternative does not need an ADR.
 | [0169: Save memories the operator approves and send the relevant ones with each request](0169-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md) | Accepted | 2026-12-17 |
 | [0170: Match a recorded Linux folder by filesystem ID across a reboot](0170-match-a-recorded-linux-folder-by-filesystem-id-across-a-reboot.md) | Accepted; amends ADR-0012, ADR-0135 | 2026-12-19 |
 | [0171: Adopt CASA as the security minimum and make the pull request author answer for it](0171-adopt-casa-as-the-security-minimum.md) | Accepted | 2026-12-21 |
+| [0174: Follow no review host redirect, and ask Bitbucket Cloud's repository diffstat directly](0174-follow-no-review-host-redirect.md) | Accepted; amends ADR-0143, ADR-0145 | 2026-12-21 |
