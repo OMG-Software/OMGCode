@@ -29,5 +29,5 @@ this empty is sent back. -->
       reason or accepted exception, adds no way to turn a control off or
       loosen it, and loosens none of the project's own security rules.
       Every affected requirement is checked, and the guide is updated in
-      this pull request where evidence moved, a status improved, or a gap
-      was found.
+      this pull request where evidence moved, a status improved, a gap was
+      found, or a new area or surface needs a code-map row.

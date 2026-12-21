@@ -257,7 +257,7 @@ Before raising a pull request:
    and that no rule in [Rules for every change](#rules-for-every-change) is
    broken. Run the named tests where the change touches them.
 3. Update this guide in the same change when evidence moves, a status
-   improves, or a gap is found.
+   improves, a gap is found, or a new area or surface needs a code-map row.
 4. Fill in the pull request's **CASA requirements** section: each requirement
    and how it still holds, or why the change touches none.
 
