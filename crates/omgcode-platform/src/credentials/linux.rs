@@ -9,10 +9,10 @@
 //! OMGCode never unlocks a collection or runs a prompt. A locked collection is
 //! reported as locked before any call that could prompt. The crate's blocking
 //! `create_item` and `Item::delete` would run a returned prompt and wait for
-//! it without a bound, so this module makes those two calls itself over the
-//! same bus connection. When the service answers with a prompt, the prompt is
-//! dismissed without being shown and the call fails with
-//! [`CredentialError::PromptRequired`].
+//! it without a bound (still so in `secret-service` 6.0.0), so this module
+//! makes those two calls itself over the same bus connection. When the
+//! service answers with a prompt, the prompt is dismissed without being shown
+//! and the call fails with [`CredentialError::PromptRequired`].
 //!
 //! A credential is created in three steps, so the secret never travels in a
 //! plain session:
@@ -29,14 +29,21 @@
 //! corrupt, never as its placeholder value. A failed step 2 or 3 deletes the
 //! placeholder through the raw delete; when that also fails, the item keeps
 //! its identifier, so the caller can delete or report it.
+//!
+//! zbus 6 has no blocking API. Every call here is synchronous and runs on
+//! zbus's default runtime, zruntime: the crate's blocking API through
+//! `zruntime::block_on` and this module's raw calls through `zbus::block_on`,
+//! which is the same function when zbus's `tokio` feature is off, as it is
+//! here. The runtime belongs to the calling thread, so the connection that
+//! one operation opens keeps working across its calls. A call blocks its
+//! thread and must not be made from an async task (ADR-0175).
 
 use std::collections::HashMap;
 
 use secret_service::blocking::{Collection, Item, SecretService};
 use secret_service::{EncryptionType, Error};
-use zbus::blocking::Connection;
 use zbus::message::{Flags, Message};
-use zbus::zvariant::{Dict, ObjectPath, OwnedObjectPath, OwnedValue, Value};
+use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 use super::{CredentialBackend, CredentialError, CredentialId, CredentialStoreStatus, Secret};
 
@@ -180,7 +187,7 @@ pub(super) fn label(id: &CredentialId) -> String {
 /// Connect to the session bus and open the crate's encrypted session on the
 /// same connection, so raw calls and crate calls reach the same service.
 fn connect<'a>() -> Result<(Connection, SecretService<'a>), CredentialError> {
-    let connection = Connection::session().map_err(|error| unavailable(&error))?;
+    let connection = zbus::block_on(Connection::session()).map_err(|error| unavailable(&error))?;
     let service = open_service(&connection, Some(SERVICE))?;
     Ok((connection, service))
 }
@@ -211,15 +218,14 @@ fn open_service<'a>(
     connection: &Connection,
     destination: Option<&str>,
 ) -> Result<SecretService<'a>, CredentialError> {
-    connection
-        .call_method(
-            destination,
-            SERVICE_PATH,
-            Some(PROPERTIES_INTERFACE),
-            "Get",
-            &(SERVICE_INTERFACE, COLLECTIONS_PROPERTY),
-        )
-        .map_err(|error| unavailable(&error))?;
+    zbus::block_on(connection.call_method(
+        destination,
+        SERVICE_PATH,
+        Some(PROPERTIES_INTERFACE),
+        "Get",
+        &(SERVICE_INTERFACE, COLLECTIONS_PROPERTY),
+    ))
+    .map_err(|error| unavailable(&error))?;
     SecretService::connect_with_existing(EncryptionType::Dh, connection.clone())
         .map_err(|error| unavailable(&error))
 }
@@ -259,7 +265,7 @@ fn single_item<'a, 'b>(items: &'b [Item<'a>]) -> Result<&'b Item<'a>, Credential
 
 /// Steps 2 and 3 of a store: find the placeholder, send the secret through
 /// the encrypted session, then remove the pending marker. Neither call can
-/// return a prompt: in `secret-service` 5.2.0 both are a plain method or
+/// return a prompt: in `secret-service` 6.0.0 both are a plain method or
 /// property call on the item proxy.
 fn complete_pending_item(
     collection: &Collection<'_>,
@@ -333,16 +339,15 @@ fn open_plain_session(
     connection: &Connection,
     destination: Option<&str>,
 ) -> Result<OwnedObjectPath, CredentialError> {
-    let reply = connection
-        .call_method(
-            destination,
-            SERVICE_PATH,
-            Some(SERVICE_INTERFACE),
-            "OpenSession",
-            &("plain", Value::from("")),
-        )
-        .map_err(bus_error)?;
-    let (_output, session): (OwnedValue, OwnedObjectPath) =
+    let reply = zbus::block_on(connection.call_method(
+        destination,
+        SERVICE_PATH,
+        Some(SERVICE_INTERFACE),
+        "OpenSession",
+        &("plain", Variant::from("")),
+    ))
+    .map_err(bus_error)?;
+    let (_output, session): (OwnedVariant, OwnedObjectPath) =
         reply.body().deserialize().map_err(bus_error)?;
     Ok(session)
 }
@@ -353,10 +358,15 @@ fn close_session(
     destination: Option<&str>,
     session: &OwnedObjectPath,
 ) -> Result<(), CredentialError> {
-    connection
-        .call_method(destination, session, Some(SESSION_INTERFACE), "Close", &())
-        .map(drop)
-        .map_err(bus_error)
+    zbus::block_on(connection.call_method(
+        destination,
+        session,
+        Some(SESSION_INTERFACE),
+        "Close",
+        &(),
+    ))
+    .map(drop)
+    .map_err(bus_error)
 }
 
 /// `Collection.CreateItem` with an empty value and the pending marker,
@@ -369,10 +379,9 @@ fn create_item(
     id: &CredentialId,
 ) -> Result<OwnedObjectPath, CredentialError> {
     let label = label(id);
-    let attributes: Dict<'_, '_> = pending_attributes(id).into();
-    let properties: HashMap<&str, Value<'_>> = HashMap::from([
-        (LABEL_PROPERTY, Value::from(label.as_str())),
-        (ATTRIBUTES_PROPERTY, Value::from(attributes)),
+    let properties: HashMap<&str, Variant<'_>> = HashMap::from([
+        (LABEL_PROPERTY, Variant::from(label.as_str())),
+        (ATTRIBUTES_PROPERTY, Variant::from(pending_attributes(id))),
     ]);
     let session_path: ObjectPath<'_> = session.into();
     let placeholder = (
@@ -381,15 +390,14 @@ fn create_item(
         Vec::<u8>::new(),
         "text/plain",
     );
-    let reply = connection
-        .call_method(
-            destination,
-            collection,
-            Some(COLLECTION_INTERFACE),
-            "CreateItem",
-            &(properties, placeholder, false),
-        )
-        .map_err(bus_error)?;
+    let reply = zbus::block_on(connection.call_method(
+        destination,
+        collection,
+        Some(COLLECTION_INTERFACE),
+        "CreateItem",
+        &(properties, placeholder, false),
+    ))
+    .map_err(bus_error)?;
     let (item, prompt): (OwnedObjectPath, OwnedObjectPath) =
         reply.body().deserialize().map_err(bus_error)?;
     if item.as_str() == NO_OBJECT {
@@ -419,9 +427,14 @@ fn delete_item(
     destination: Option<&str>,
     item: &OwnedObjectPath,
 ) -> Result<(), CredentialError> {
-    let reply = connection
-        .call_method(destination, item, Some(ITEM_INTERFACE), "Delete", &())
-        .map_err(bus_error)?;
+    let reply = zbus::block_on(connection.call_method(
+        destination,
+        item,
+        Some(ITEM_INTERFACE),
+        "Delete",
+        &(),
+    ))
+    .map_err(bus_error)?;
     let prompt: OwnedObjectPath = reply.body().deserialize().map_err(bus_error)?;
     refuse_prompt(connection, destination, &prompt)
 }
@@ -443,20 +456,19 @@ fn refuse_prompt(
 /// Ask the service to discard a prompt, best effort. The message expects no
 /// reply, so a service that never answers cannot block the caller.
 fn dismiss_prompt(connection: &Connection, destination: Option<&str>, prompt: &OwnedObjectPath) {
-    let message = Message::method_call(prompt, "Dismiss").and_then(|builder| {
-        let builder = builder
-            .interface(PROMPT_INTERFACE)?
-            .with_flags(Flags::NoReplyExpected)?;
-        match destination {
-            Some(destination) => builder.destination(destination)?.build(&()),
-            None => builder.build(&()),
-        }
-    });
+    let builder = Message::method_call(prompt, "Dismiss")
+        .interface(PROMPT_INTERFACE)
+        .with_flags(Flags::NO_REPLY_EXPECTED);
+    let message = match destination {
+        Some(destination) => builder.destination(destination).build(&()),
+        None => builder.build(&()),
+    };
     // The caller refuses the request whether or not the service drops the
     // prompt, so a failure to build or send the dismissal changes nothing
-    // and is deliberately not reported over that refusal.
+    // and is deliberately not reported over that refusal. Sending only
+    // writes the message; no reply is awaited.
     if let Ok(message) = message {
-        let _ = connection.send(&message);
+        let _ = zbus::block_on(connection.send(&message));
     }
 }
 

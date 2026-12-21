@@ -37,6 +37,46 @@ Changes are recorded here before a release version is assigned.
     section, and the author's check.
   - Documentation only; no application version is bumped.
 
+- Version 0.108.2: every pull request checks both lockfiles for known
+  vulnerabilities, which closes CASA gap G-1; requirement 6.1.1 is now Met
+  ([ADR-0172](docs/adr/0172-check-the-lockfiles-for-known-vulnerabilities-with-osv-scanner.md),
+  [repository checks](docs/repository-checks.md#dependency-audit)).
+  - **Dependency audit workflow.** `.github/workflows/dependency-audit.yml`
+    runs OSV-Scanner on `Cargo.lock` and the desktop frontend's
+    `package-lock.json` for every pull request whatever its base, daily on
+    `main`, on manual dispatch, and from the Testing build, whose publish job
+    now needs a pass from the same run attempt, so retrying only a failed
+    publish cannot reuse an earlier pass. Any advisory that is not a reviewed exception fails it,
+    including RustSec's unmaintained-crate notices. The job has read-only
+    contents permission and no secret, checks out without persisted
+    credentials, and runs a release binary pinned by version and SHA-256
+    digest that reads the lockfiles only. When a pull request changes the
+    exceptions or the workflow, the job shows the diff in its summary and a
+    warning. That pull request's own copies decide its result, so the
+    reviewer checks those files directly; only the daily `main` scan and
+    the `main` Testing build runs use merged files alone.
+  - **Reviewed exceptions.** `osv-scanner.toml` lists each accepted
+    advisory by ID with a reason and an expiry at most six months away. An
+    entry may only record that an advisory is not exploitable in OMGCode;
+    an exploitable advisory with no fix is a CASA gap or an owner decision.
+    Six are listed, all ending on 2027-06-21: the unsound `glib` 0.18 iterator
+    (RUSTSEC-2024-0429), which Tauri's GTK3 stack pins and whose API no
+    crate in the tree names, and unmaintained notices for
+    `proc-macro-error`, `zvariant`, `zbus_names`, `zvariant_derive`, and
+    `chrono`, which no target builds.
+  - **Fixed dependencies.** `url` 2.5.9 (RUSTSEC-2026-0592), `cookie`
+    0.18.4 (RUSTSEC-2026-0594), and `serde_json` 1.0.157
+    (RUSTSEC-2026-0649, RUSTSEC-2026-0650, and RUSTSEC-2026-0659), with
+    `form_urlencoded` 1.2.3.
+  - **Dependabot.** `.github/dependabot.yml` asks for security updates only
+    for Cargo, npm, and GitHub Actions. Turning on Dependabot alerts and
+    security updates in the repository settings is a new owner duty; both
+    were off on 2026-12-21. Making the audit a required status check on
+    `main` is another; the ruleset required no check on that date.
+  - The coding rules, `AGENTS.md`, the documentation index, and the CASA
+    guide's owner duties and code map name the audit and its exception
+    rules.
+
 - Version 0.108.0: saved memories that work with every model connection,
   a **Memories** page in the `settings` window, and a tool for models to
   propose memories that the operator approves
@@ -121,9 +161,42 @@ Changes are recorded here before a release version is assigned.
     runs it. The frontend checks ran locally in a Node container. No update
     was made from the running desktop.
 
+### Changed
+
+- Version 0.108.4: the Linux credential store moves from `secret-service`
+  5.2 and zbus 5.19 to `secret-service` 6.0.0 and zbus 6.8.0, which ends
+  three dependency audit exceptions
+  ([ADR-0175](docs/adr/0175-move-the-linux-secret-service-store-to-zbus-6.md)).
+  - **Runtime.** zbus 6 has no blocking API. The store's direct Secret
+    Service calls now run through `zbus::block_on` on zbus's own runtime,
+    zruntime, which `secret-service`'s blocking API also uses. The `tokio`
+    feature is off for both crates: with it, a call from a thread with no
+    Tokio runtime fails, and `zbus::block_on` would share one static Tokio
+    runtime across callers.
+  - **Unchanged guarantees.** Items keep the same attributes and label, the
+    pending marker, and the three-step create; secrets cross the bus only in
+    the encrypted DH session; `Collections` is read before `OpenSession`;
+    a locked collection is reported, never unlocked; every returned prompt
+    is dismissed, never run; and nothing falls back to plaintext.
+    `secret-service` 6.0.0 still runs prompts in its own `create_item` and
+    `Item::delete`, so those stay direct calls.
+  - **Audit exceptions.** `osv-scanner.toml` drops RUSTSEC-2026-0370,
+    RUSTSEC-2026-0371, and RUSTSEC-2026-0372 (the unmaintained standalone
+    `zvariant`, `zbus_names`, and `zvariant_derive`, merged into zbus 6).
+    Three exceptions remain.
+  - **Lockfile.** Fourteen packages leave, including `zvariant`,
+    `zbus_names`, `enumflags2`, and `async-broadcast`; `zruntime`, `zocket`,
+    and `zbus_utils` (MIT, from the zbus project, no build script) join,
+    with `windows-sys` and `windows-link` 0.101 that only Windows reaches.
+  - **Tests.** The mock Secret Service for the prompt-refusal tests runs on
+    the test thread's zruntime over a standard socket pair, so the Tokio test
+    dependency is gone; zbus's test features are now `p2p` and `service`.
+    The Linux credential tests passed against the local gnome-keyring and in
+    CI against the real Secret Service.
+
 ### Fixed
 
-- Version 0.108.3: the review host client follows no redirect, not even one
+- Version 0.108.6: the review host client follows no redirect, not even one
   within the host's recorded REST origin, which closes CASA gap G-6
   ([ADR-0174](docs/adr/0174-follow-no-review-host-redirect.md)).
   - Every `3xx` answer fails the request with `review_host_redirect` before
