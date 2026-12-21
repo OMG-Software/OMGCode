@@ -32,8 +32,9 @@ Service through the pure-Rust zbus stack on Linux.
      fails decryption and is reported as corrupt, never as absent.
    - **Linux:** each credential is one Secret Service item in the default
      collection, with attributes naming the application and the credential
-     identifier, through the `secret-service` crate (5.x, zbus with tokio and
-     the Rust crypto session) and direct zbus calls on the same connection.
+     identifier, through the `secret-service` crate (6.0, on zbus 6.8's
+     default runtime with the Rust crypto session; 5.x with Tokio before
+     ADR-0175) and direct zbus calls on the same connection.
      Secrets cross the bus only in an encrypted session. A locked collection
      is not unlocked by OMGCode; it is reported as locked. OMGCode never runs
      a Secret Service prompt: the crate's blocking `create_item` and
@@ -101,19 +102,24 @@ Service through the pure-Rust zbus stack on Linux.
 - `omgcode-platform` gains `secret-service`, zbus, and their dependencies on
   Linux, and new `windows-sys` features on Windows. `zeroize` is added for
   owned secret buffers. zbus is also a direct Linux dependency, pinned to the
-  exact version `secret-service` resolves (5.19.0) with the features it
-  already enables, so the direct prompt-refusing calls add no crate. Its
-  `p2p` feature is enabled only for tests, which run a mock Secret Service
-  over a socket pair to prove that a returned prompt is never run.
+  exact version `secret-service` resolves (6.8.0 since ADR-0175; 5.19.0
+  before) with the runtime it already uses, `default-rt`, so the direct
+  prompt-refusing calls add no crate. Its `p2p` and `service` features are
+  enabled only for tests, which run a mock Secret Service over a socket pair
+  to prove that a returned prompt is never run.
 - The three-step Linux create leaves a placeholder marked pending if it is
   interrupted. It holds no secret, loads as corrupt, blocks reuse of its
   identifier, and is removed by the normal delete.
 - A Secret Service configured to confirm item creation or deletion cannot be
   used: those commands fail with a prompt refusal rather than wait for a
   user.
-- The crate's blocking API, used here, runs calls on a process-wide tokio
-  runtime that zbus builds on first use (and panics if it cannot build).
-  Credential calls must therefore not be made from inside an async runtime.
+- The crate's blocking API, used here, runs each call with
+  `zruntime::block_on`, and the direct calls use `zbus::block_on`, on zbus's
+  default runtime for the calling thread (ADR-0175). A call blocks its
+  thread, so credential calls must not be made from inside an async task.
+  History: with `secret-service` 5.x and zbus 5's `tokio` feature, calls
+  ran on a process-wide Tokio runtime that zbus built on first use, and a
+  call from inside a Tokio runtime panicked.
   gnome-keyring 46 does not retain an item's content type and reports
   `text/plain`; OMGCode does not rely on it.
 - Linux tests and users need a running, unlocked Secret Service. CI installs
