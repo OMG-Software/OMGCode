@@ -423,9 +423,9 @@ container and checked only by installing it in a fresh one and starting both
 programs ([ADR-0151](docs/adr/0151-publish-linux-distribution-packages-in-the-latest-release.md)).
 A dependency audit checks `Cargo.lock` and the frontend's `package-lock.json`
 against the OSV vulnerability database on every pull request, daily, and
-before that release is published; an advisory with no usable fix needs a
-reviewed exception with a reason and an expiry in `osv-scanner.toml`
-(ADR-0172).
+before that release is published. An advisory with no usable fix that is not
+exploitable in OMGCode needs a reviewed exception with evidence and an expiry
+in `osv-scanner.toml`; an exploitable one is a CASA gap (ADR-0172).
 The `main` window's title shows the running version. A **Check for updates**
 switch in the `settings` window, off by default, lets Rust ask GitHub's API for
 that release at most every six hours; a newer version shows a notice whose

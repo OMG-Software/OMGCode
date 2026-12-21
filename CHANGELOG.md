@@ -49,7 +49,10 @@ Changes are recorded here before a release version is assigned.
     credentials, and runs a release binary pinned by version and SHA-256
     digest that reads the lockfiles only.
   - **Reviewed exceptions.** `osv-scanner.toml` lists each accepted
-    advisory by ID with a reason and an expiry at most six months away. Six
+    advisory by ID with a reason and an expiry at most six months away. An
+    entry may only record that an advisory is not exploitable in OMGCode;
+    an exploitable advisory with no fix is a CASA gap or an owner decision.
+    Six
     are listed, all ending on 2027-06-21: the unsound `glib` 0.18 iterator
     (RUSTSEC-2024-0429), which Tauri's GTK3 stack pins and whose API no
     crate in the tree names, and unmaintained notices for

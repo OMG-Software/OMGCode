@@ -215,10 +215,11 @@ that planned security controls or release requirements are complete.
   or elevated permissions. Pin external CI actions to immutable revisions, and
   a tool a workflow downloads to a version and SHA-256 digest.
 - Both lockfiles pass the dependency audit. Fix a reported advisory by
-  updating the dependency; when no fixed version can be used, add a reviewed
-  exception with a reason and an expiry as the
-  [repository-checks guide](repository-checks.md#dependency-audit) describes
-  (ADR-0172). Never add a package-wide exception or remove the check.
+  updating the dependency. When no fixed version can be used and the advisory
+  is not exploitable in OMGCode, add a reviewed exception with evidence and an
+  expiry as the [repository-checks guide](repository-checks.md#dependency-audit)
+  describes (ADR-0172); an exploitable one is a CASA gap or an owner decision.
+  Never add a package-wide exception or remove the check.
 
 ## Tests and change workflow
 

@@ -44,8 +44,13 @@ or hiding later advisories.
   it and what ends the exception, and an `effectiveUntil` date at most six
   months after the review. From that date the advisory fails again and is
   reviewed afresh. An exception is allowed only when no fixed version can be
-  used; otherwise the dependency is updated. A change to the file touches
-  6.1.1 and names it in its pull request.
+  used and the advisory is not exploitable in OMGCode: a notice that reports
+  no vulnerability, or a vulnerability whose affected code OMGCode does not
+  reach. Otherwise the dependency is updated. An advisory OMGCode is exposed
+  to, with no usable fix, falls short of 6.1.1, so it is recorded as a CASA
+  gap or accepted by the owner as a CASA exception through an ADR, as
+  ADR-0171 requires, and its entry names that record. A change to the file
+  touches 6.1.1 and names it in its pull request.
 - The scanner also reports RustSec's informational notices, such as an
   unmaintained crate. These are not vulnerabilities, but they fail the job
   like one and need the same reviewed exception. That is stricter than 6.1.1

@@ -449,12 +449,19 @@ an unmaintained crate, fail it too. To clear a failure:
 
 1. Update the dependency to a fixed version when one can be used, through
    Cargo or npm, and review the lockfile change.
-2. Only when no fixed version can be used, add an `[[IgnoredVulns]]` entry to
+2. Only when no fixed version can be used and the advisory is not
+   exploitable in OMGCode, add an `[[IgnoredVulns]]` entry to
    `osv-scanner.toml` with the advisory's `id`, a `reason`, and an
-   `effectiveUntil` date at most six months after the review. Name one
-   advisory, never a package. The reason says why OMGCode is not exposed or
-   what limits the exposure, how that was checked, the review date, and what
-   ends the exception.
+   `effectiveUntil` date at most six months after the review. Not exploitable
+   means a notice that reports no vulnerability, such as an unmaintained
+   crate, or a vulnerability whose affected code OMGCode does not reach. Name
+   one advisory, never a package. The reason gives the evidence that OMGCode
+   is not exposed, the review date, and what ends the exception.
+   An advisory OMGCode is exposed to, with no usable fix, falls short of
+   6.1.1: record it as a gap in the [CASA guide](casa-requirements.md#gaps)
+   in the same change, or stop for the owner to accept it as an
+   [exception](casa-requirements.md#accepted-exceptions) through an ADR. Its
+   `osv-scanner.toml` entry then names that gap or exception.
 3. Name CASA requirement 6.1.1 in the pull request's CASA requirements
    section and say what the exception accepts. A reviewer checks the reason,
    not only that the job passes.
