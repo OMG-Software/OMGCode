@@ -138,7 +138,9 @@ Changes are recorded here before a release version is assigned.
   - **A lint.** A workspace `clippy.toml` refuses `reqwest::Client::builder`,
     `Client::new`, `reqwest::get`, and the builder methods that change the
     TLS versions, turn off certificate or host name verification, or install
-    a preconfigured TLS backend anywhere but the shared builder.
+    a preconfigured TLS backend anywhere but the shared builder. The
+    workspace manifest denies `clippy::disallowed_methods`, so the list
+    fails any Clippy run, not only one with `-D warnings`.
   - **Tests.** A loopback TLS fixture with a committed self-signed
     certificate records each client's ClientHello and the handshake. Each
     client's test asserts that it refuses the certificate and offers TLS 1.2

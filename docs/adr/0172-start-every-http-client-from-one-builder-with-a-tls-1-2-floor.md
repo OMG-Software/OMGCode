@@ -48,9 +48,10 @@ none to SChannel, so the system policy alone decides.
    `ClientBuilder::new`, both names of each method that sets the minimum or
    maximum TLS version, both names of each method that turns off
    certificate or host name verification, and both names of the method that
-   installs a preconfigured TLS backend. CI runs Clippy with `-D warnings`
-   on every crate, so a new client that does not start from the builder, or
-   that loosens TLS, fails the check. The builder carries the one
+   installs a preconfigured TLS backend. The workspace manifest sets
+   `clippy::disallowed_methods` to `deny` (the lint warns by default), and
+   CI runs Clippy on every crate, so a new client that does not start from
+   the builder, or that loosens TLS, fails the check. The builder carries the one
    `#[expect(clippy::disallowed_methods)]`.
 3. **A test for each client.** A test fixture,
    `test_support::untrusted_tls`, serves one TLS connection on `127.0.0.1`
