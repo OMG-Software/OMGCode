@@ -27,5 +27,7 @@ this empty is sent back. -->
       `docs/casa-requirements.md` before opening it. It lowers no status,
       removes or weakens no named evidence, widens no "Not applicable"
       reason or accepted exception, adds no way to turn a control off or
-      loosen it, and loosens none of the project's own security rules. Every affected requirement, its evidence, and any new gap are
-      updated in that guide in this pull request.
+      loosen it, and loosens none of the project's own security rules.
+      Every affected requirement is checked, and the guide is updated in
+      this pull request where evidence moved, a status improved, or a gap
+      was found.
