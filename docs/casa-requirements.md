@@ -154,7 +154,7 @@ label (3.1.1). OMGCode is a client of provider tokens; their storage is 6.7.1.
 
 | ID | ASVS | Requirement (summary) | Status | How OMGCode meets it, and evidence |
 | --- | --- | --- | --- | --- |
-| 6.1.1 | none | Only components without known exploitable vulnerabilities are used. | Gap | Dependencies are locked (`Cargo.lock`, `package-lock.json`), install scripts are off (`.npmrc`), actions are pinned, and CodeQL runs ([repository checks](repository-checks.md)). Nothing checks the locked dependencies against a vulnerability database ([G-1](#gaps)). |
+| 6.1.1 | none | Only components without known exploitable vulnerabilities are used. | Met | The `Dependency audit` workflow (`.github/workflows/dependency-audit.yml`) checks `Cargo.lock` and `crates/omgcode-desktop/ui/package-lock.json` against the OSV database (RustSec and GitHub advisories) on every pull request, daily on `main`, and before every Testing build publishes, and fails on any advisory that is not a reviewed exception in `osv-scanner.toml`. Each exception names one advisory, gives a reason, and expires within six months ([repository checks](repository-checks.md#dependency-audit), ADR-0172). Dependencies are locked, install scripts are off (`.npmrc`), actions and the scanner are pinned, and CodeQL runs. Dependabot security updates are configured (`.github/dependabot.yml`); turning them on is an [owner duty](#owner-duties). |
 | 6.2.1 | 14.3.2 | Debug modes are off in production. | Met | Tauri is built without its `devtools` feature (`crates/omgcode-desktop/Cargo.toml`), and a release build refuses navigation to the development server (`navigation_allowed` in `crates/omgcode-desktop/src/windows.rs` and its tests). Published builds are release builds ([repository checks](repository-checks.md#testing-build-workflow)). |
 | 6.3.1 | 14.5.2 | The `Origin` header is not used for access decisions. | Met | Commands are authorized by the calling window's label, never by an `Origin` header (`authorize` in `crates/omgcode-desktop/src/policy.rs`). OMGCode serves no HTTP API. |
 | 6.4.1 | 10.3.3 | Not susceptible to subdomain takeover. | Owner | OMGCode serves no domain. Downloads and the update check use fixed `github.com` addresses. Any DNS record for the project is an [owner duty](#owner-duties). |
@@ -170,7 +170,6 @@ never reused; G-3 became [E-1](#accepted-exceptions) by the owner's decision.
 
 | Gap | Requirement | What is missing | Fix that would close it |
 | --- | --- | --- | --- |
-| G-1 | 6.1.1 | No CI job checks `Cargo.lock` or `package-lock.json` against a vulnerability database, and no dependency update service is enabled. | A pull request check that fails on a known exploitable advisory, with a recorded process for exceptions. |
 | G-2 | 4.1.1 | The chat, model list, ChatGPT sign-in, GitHub sign-in, and package fetch clients set no minimum TLS version (`provider.rs`, `provider/models.rs`, `provider/chatgpt.rs`, `provider/github_device.rs`, `packages.rs` in `crates/omgcode-core/src`). With `native-tls`, their floor is SChannel's or OpenSSL's configured policy, which an old or changed system can set below TLS 1.2. The web fetch, update check, and review host clients already set TLS 1.2. | Set TLS 1.2 as the minimum on every client, preferably through one shared builder, with a test against a TLS 1.1-only fixture. |
 | G-4 | 4.1.2 | Certificate verification rests on library defaults and code review. No test fails if a client accepts an untrusted certificate, so 4.1.2 is a gap until one does. | A test that each client refuses a self-signed fixture. |
 
@@ -214,6 +213,10 @@ confirms them; this repository cannot show them.
   with an expiry and least scope ([repository checks](repository-checks.md#sonarqube-cloud))
   (relates to 6.7.1).
 - No dangling DNS record for any project domain (6.4.1).
+- Dependabot alerts and Dependabot security updates are on for the
+  repository, so a known advisory raises an alert and a fix pull request
+  between audit runs ([repository checks](repository-checks.md#dependency-audit))
+  (relates to 6.1.1). Both were off on 2026-12-21.
 - The `main` ruleset stays pull-request-only with no bypass actor
   ([repository checks](repository-checks.md#main-branch)).
 
@@ -240,7 +243,7 @@ re-check those rows. Paths are prefixes.
 | `crates/omgcode-core/src/session`, `action_journal`, `run_journal`, `crates/omgcode-app/src/secrets.rs` | 6.5.1 |
 | `crates/omgcode-core/src/memory`, `skills`, `prompt.rs`, `project_instructions.rs` | 5.1.4, 5.1.10, 5.2.1, 6.5.1 |
 | `crates/omgcode-platform/src/credentials`, `private_store` | 6.5.1, 6.7.1 |
-| `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `.npmrc` | 4.1.1, 4.1.2, 4.1.3, 6.1.1, 6.2.1 |
+| `Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`, `.npmrc`, `osv-scanner.toml` | 4.1.1, 4.1.2, 4.1.3, 6.1.1, 6.2.1 |
 | `.github`, `packaging` | 6.1.1, 6.2.1, owner duties |
 | `docs`, `AGENTS.md`, `prompts` | Any requirement whose evidence or rule they describe |
 

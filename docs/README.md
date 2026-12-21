@@ -62,7 +62,7 @@ remaining product contracts.
 | [MCP support](mcp.md) | Server connections, transports, credentials, capabilities, and tool authorization |
 | [Session storage](session-storage.md) | JSONL layout/schema, tool events, durable journals, lock-free inspection, the derived session index, archive/restore, and safe resume |
 | [Memories](memories.md) | User-selected project/global scope, management, retrieval, and lifecycle |
-| [Repository checks](repository-checks.md) | Pull request review against the CASA minimum, CodeRabbit, CodeQL, Sonar, the Rust, Frontend, and Testing build workflows, credentials, and main protection |
+| [Repository checks](repository-checks.md) | Pull request review against the CASA minimum, CodeRabbit, CodeQL, Sonar, the Rust, Frontend, Dependency audit, and Testing build workflows, reviewed advisory exceptions, credentials, and main protection |
 | [Contributing](../CONTRIBUTING.md) | Short entry point for contributors, linking this index and the CASA rules |
 | [ADR register](adr/index.md) | Lasting decisions, alternatives, and consequences |
 | [Changelog](../CHANGELOG.md) | Changes awaiting release |
