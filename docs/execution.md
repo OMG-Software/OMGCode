@@ -380,9 +380,11 @@ never falls back to an unauthenticated request or another credential.
 Redirects stay refused, so the header cannot follow one. `package_fetch_started`
 records the `credential_id` only when one was attached, and the receipt shows
 it. A binding on a plain `http` origin, which only a journal from before
-ADR-0175 can hold, is never read: the fetch fails before the start record with
-an error that names the credential identifier and says to remove it with
-`package-credential-remove`, which still accepts that origin. The credential
+ADR-0175 can hold, is never read: before the credential store is opened, and
+before an `http://localhost` origin gets the generic refusal, the fetch fails
+before the start record with an error that names the credential identifier
+and says to remove it with `package-credential-remove`, which still accepts
+that origin. The credential
 crosses the network only over TLS to the declared origin, and the registry can
 still log it. The runner's environment is not touched.
 

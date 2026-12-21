@@ -462,6 +462,35 @@ impl ControlStore {
         })
     }
 
+    /// Refuse a credential bound to `origin` of profile `profile_id` when the
+    /// origin is plain `http`, without opening or reading the native store
+    /// (ADR-0175). An unbound origin, or one whose binding may be sent, is
+    /// accepted. A fetch calls this before anything else about the origin,
+    /// so a locked store or the generic `http` refusal never hides the
+    /// binding's identifier and its removal guidance.
+    ///
+    /// # Errors
+    ///
+    /// [`PackageCredentialUseError::PlainHttp`] for such a binding, and the
+    /// health and profile errors of [`Self::load_package_credential`].
+    pub fn check_package_credential_transport(
+        &self,
+        profile_id: Uuid,
+        origin: &PackageOrigin,
+    ) -> Result<(), PackageCredentialUseError> {
+        self.ensure_healthy()
+            .map_err(PackageCredentialUseError::Settings)?;
+        let status = self
+            .package_profiles()
+            .iter()
+            .find(|status| status.profile().id() == profile_id)
+            .ok_or(PackageCredentialUseError::UnknownProfile)?;
+        match status.credential_for(origin) {
+            Some(bound) => refuse_plain_http_binding(bound, origin),
+            None => Ok(()),
+        }
+    }
+
     /// Read the credential bound to `origin` of profile `profile_id` for one
     /// fetch, or `None` when the origin has no binding. This takes the origin
     /// the fetch matched, so a credential is never paired with another
@@ -495,12 +524,8 @@ impl ControlStore {
         let Some(bound) = status.credential_for(origin) else {
             return Ok(None);
         };
+        refuse_plain_http_binding(bound, origin)?;
         let binding = bound.binding();
-        if require_credential_transport(origin).is_err() {
-            return Err(PackageCredentialUseError::PlainHttp {
-                credential_id: binding.id().clone(),
-            });
-        }
         if binding.backend() != credentials.backend() {
             return Err(PackageCredentialUseError::OtherBackend {
                 credential_id: binding.id().clone(),
@@ -560,6 +585,16 @@ impl ControlStore {
             .find(|credential| credential.origin == origin)
             .map(|credential| credential.binding.clone())
     }
+}
+
+/// A binding on a plain `http` origin is never read or sent (ADR-0175).
+fn refuse_plain_http_binding(
+    bound: &PackageCredentialStatus,
+    origin: &PackageOrigin,
+) -> Result<(), PackageCredentialUseError> {
+    require_credential_transport(origin).map_err(|_| PackageCredentialUseError::PlainHttp {
+        credential_id: bound.binding().id().clone(),
+    })
 }
 
 /// Validate and apply one package-credential action during replay or append

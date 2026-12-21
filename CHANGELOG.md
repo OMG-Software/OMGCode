@@ -131,9 +131,11 @@ Changes are recorded here before a release version is assigned.
     that is not `https`, even `http://127.0.0.1`, before anything is stored
     or recorded. A binding on an `http` origin that an earlier version
     recorded still replays but is never read: `packages fetch` refuses
-    before its start record, sends nothing, and names the credential
-    identifier and `package-credential-remove`, which still accepts the
-    origin.
+    before its start record and before it opens the credential store, sends
+    nothing, and names the credential identifier and
+    `package-credential-remove`, which still accepts the origin. A bound
+    `http://localhost` origin gets this error, not only the generic `http`
+    refusal.
   - **Origins.** A new `http` origin must name `127.0.0.1` or `[::1]`.
     `localhost`, any other name, another loopback address, and an
     IPv4-mapped address are refused. A profile recorded earlier with

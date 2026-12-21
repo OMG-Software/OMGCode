@@ -925,6 +925,16 @@ fn an_earlier_plain_http_binding_is_never_read_and_can_be_removed() {
     let id = profile_id(&store);
     let recorded = store.package_profiles()[0].profile().origins()[0].clone();
     assert_eq!(recorded.host(), "localhost");
+    // Delete the item first: a load that read it before refusing would then
+    // fail with the store's not-found error instead.
+    credentials
+        .delete(set.binding.id())
+        .expect("remove the item before the load");
+    assert!(matches!(
+        store.check_package_credential_transport(id, &recorded),
+        Err(PackageCredentialUseError::PlainHttp { credential_id })
+            if &credential_id == set.binding.id()
+    ));
     let result = store.load_package_credential(credentials, id, &recorded);
     assert!(
         matches!(

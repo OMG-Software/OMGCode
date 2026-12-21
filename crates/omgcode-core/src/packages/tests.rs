@@ -498,6 +498,9 @@ fn a_credential_on_a_plain_http_origin_is_refused_before_any_request() {
         let _allowed = allow_plain_http_credentials_on_this_thread();
         scene.bind(&origin, PackageAuth::Bearer, "tok-sentinel")
     };
+    // With the item gone, a fetch that read the store before refusing would
+    // fail with the store's error instead.
+    scene.delete_native_item(&id);
     let before = scene.audit_text();
     let error = fetch(
         &scene.data,
@@ -516,7 +519,6 @@ fn a_credential_on_a_plain_http_origin_is_refused_before_any_request() {
     assert!(silent.received_nothing(), "a request reached the registry");
     assert_eq!(scene.audit_text(), before, "no start record is written");
     assert!(!scene.cache_file("pkg.bin").exists());
-    scene.delete_native_item(&id);
 }
 
 /// A binding cannot be made on a plain `http` origin in the first place, so
@@ -574,6 +576,53 @@ fn an_earlier_localhost_http_origin_is_refused_before_any_request() {
     .expect_err("http to a name is refused");
     assert!(
         matches!(error, FetchError::Refused(reason) if reason.contains("literal loopback")),
+        "{error}"
+    );
+    assert!(silent.received_nothing(), "a request reached the registry");
+    assert_eq!(scene.audit_text(), before, "no start record is written");
+}
+
+/// A binding on an `http://localhost` origin recorded before ADR-0175 gets
+/// the credential's identifier and removal guidance, not only the generic
+/// refusal, and the native store is never read.
+#[test]
+fn an_earlier_bound_localhost_http_origin_names_its_credential_before_any_request() {
+    let silent = Silent::new();
+    let port = silent.address().port();
+    let origin = format!("http://127.0.0.1:{port}/fixtures/");
+    let scene = Scene::new(std::slice::from_ref(&origin));
+    let id = {
+        let _allowed = allow_plain_http_credentials_on_this_thread();
+        scene.bind(&origin, PackageAuth::Bearer, "tok-sentinel")
+    };
+    scene.delete_native_item(&id);
+    let path = scene.data.join("control-v1.jsonl");
+    let text = fs::read_to_string(&path).expect("journal text");
+    let earlier = text
+        .replace("\"host\":\"127.0.0.1\"", "\"host\":\"localhost\"")
+        .replace(&origin, &format!("http://localhost:{port}/fixtures/"));
+    assert_ne!(text, earlier);
+    fs::write(&path, earlier).expect("write the earlier journal");
+    let before = scene.audit_text();
+    let error = fetch(
+        &scene.data,
+        &scene.request(
+            format!("http://localhost:{port}/fixtures/pkg.bin"),
+            "pkg.bin",
+            1024,
+        ),
+    )
+    .expect_err("a credential is never sent over http");
+    assert!(
+        matches!(
+            &error,
+            FetchError::Credential(PackageCredentialUseError::PlainHttp { credential_id })
+                if *credential_id == id
+        ),
+        "{error}"
+    );
+    assert!(
+        error.to_string().contains("package-credential-remove"),
         "{error}"
     );
     assert!(silent.received_nothing(), "a request reached the registry");

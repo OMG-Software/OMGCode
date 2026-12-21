@@ -48,8 +48,11 @@ Close G-5 with both of the gap's proposed fixes (option (c) of the review):
    refuses a binding on an `http` origin with the new
    `PackageCredentialUseError::PlainHttp` before it asks the native store, so
    `packages fetch` refuses the fetch before its start record and sends
-   nothing. The error names the credential identifier, never the secret, and
-   says to remove it with `package-credential-remove`.
+   nothing. `packages fetch` makes the same check first, through
+   `check_package_credential_transport`, before the generic `http` refusal
+   and before it opens the native store, so neither a locked store nor that
+   refusal hides it. The error names the credential identifier, never the
+   secret, and says to remove it with `package-credential-remove`.
 2. **Plain HTTP only to a literal loopback address.** A new origin may use
    `http` only for the literal addresses `127.0.0.1` and `[::1]`. A name,
    `localhost` included, another loopback address such as `127.0.0.2`, and an
@@ -136,8 +139,9 @@ the network either way.
   `a_literal_loopback_http_binding_is_not_read_without_the_test_opt_in` in
   `crates/omgcode-core/src/control/package/credential/tests.rs`;
   `a_credential_on_a_plain_http_origin_is_refused_before_any_request`,
-  `a_credential_cannot_be_bound_to_a_plain_http_origin`, and
-  `an_earlier_localhost_http_origin_is_refused_before_any_request` in
-  `crates/omgcode-core/src/packages/tests.rs`;
+  `a_credential_cannot_be_bound_to_a_plain_http_origin`,
+  `an_earlier_localhost_http_origin_is_refused_before_any_request`, and
+  `an_earlier_bound_localhost_http_origin_names_its_credential_before_any_request`
+  in `crates/omgcode-core/src/packages/tests.rs`;
   `a_plain_http_origin_takes_no_credential_and_localhost_http_is_refused` in
   `crates/omgcode-cli/tests/package_credential_workflow.rs`
