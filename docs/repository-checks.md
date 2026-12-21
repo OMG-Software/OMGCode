@@ -482,12 +482,13 @@ are free of vulnerabilities.
 
 The workflow ran on its pull request on 2026-12-21. Run 50803859154 failed
 on five RustSec unmaintained notices before they had exceptions, and showed
-the `glib` exception applied. Run 50804235007 (commit `4745c62`) passed with
-all six exceptions applied: 611 Cargo and 153 npm packages, no other
-advisory. Run 50805207477 restored the earlier `Cargo.lock` on purpose and
-failed on the five vulnerabilities in `url` 2.5.8, `cookie` 0.18.2, and
-`serde_json` 1.0.154, which shows that the job fails on a real advisory. No
-scheduled or Testing build run has happened yet.
+the `glib` exception applied. Run 50804235007 (commit `4745c62`, before a
+rebase onto the updated base branch) passed with all six exceptions applied:
+611 Cargo and 153 npm packages, no other advisory. Run 50805207477 restored
+the earlier `Cargo.lock` on purpose and failed on the five vulnerabilities in
+`url` 2.5.8, `cookie` 0.18.2, and `serde_json` 1.0.154, which shows that the
+job fails on a real advisory. No scheduled or Testing build run has happened
+yet.
 
 ## SonarQube Cloud
 
