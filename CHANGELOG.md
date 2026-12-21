@@ -49,7 +49,9 @@ Changes are recorded here before a release version is assigned.
     credentials, and runs a release binary pinned by version and SHA-256
     digest that reads the lockfiles only. When a pull request changes the
     exceptions or the workflow, the job shows the diff in its summary and a
-    warning, because that pull request's own copies decide its result.
+    warning. That pull request's own copies decide its result, so the
+    reviewer checks those files directly; only the daily `main` scan and
+    the `main` Testing build runs use merged files alone.
   - **Reviewed exceptions.** `osv-scanner.toml` lists each accepted
     advisory by ID with a reason and an expiry at most six months away. An
     entry may only record that an advisory is not exploitable in OMGCode;

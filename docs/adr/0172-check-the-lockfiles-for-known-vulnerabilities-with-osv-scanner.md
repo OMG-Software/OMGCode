@@ -52,11 +52,15 @@ or hiding later advisories.
   ADR-0171 requires, and its entry names that record. A change to the file
   touches 6.1.1 and names it in its pull request.
 - A pull request runs its own copy of the workflow and of `osv-scanner.toml`,
-  so its result cannot judge an exception that the same pull request adds.
-  When either file differs from the base branch, the job writes the diff to
-  its summary and a warning annotation on the file. Review decides the
-  exception under ADR-0171. The daily `main` scan and the Testing build use
-  only merged exceptions.
+  so its result is not independent evidence for a pull request that changes
+  either file. When either differs from the base branch, the job writes the
+  diff to its summary and a warning annotation on the file; the same pull
+  request could remove that step, so it is a convenience and not a control.
+  The reviewer checks the pull request's changes to both files directly, and
+  review decides the exception under ADR-0171. The independent runs are the
+  daily `main` scan and the Testing build's push runs on `main`, which use
+  only merged files; a manual Testing build on another branch uses that
+  branch's files and cannot publish.
 - The scanner also reports RustSec's informational notices, such as an
   unmaintained crate. These are not vulnerabilities, but they fail the job
   like one and need the same reviewed exception. That is stricter than 6.1.1
@@ -104,7 +108,11 @@ or hiding later advisories.
   write token and repository secrets to a job that checks out pull request
   content, which the repository's rules avoid. Requiring code-owner review
   for these files was also rejected: the owner's account opens most pull
-  requests and cannot approve its own.
+  requests and cannot approve its own. A separate report-only
+  `pull_request_target` job that fetched only the two lockfiles from the
+  pull request and scanned them with the base exceptions would give a signal
+  the pull request cannot change. It is left for later, because it cannot
+  run until it is on `main` and needs its own review of that event's risks.
 - **Renovate.** It is a third-party app that would need an organization
   installation with write access to open pull requests, and its version
   updates would add a steady stream of bot pull requests that each still need

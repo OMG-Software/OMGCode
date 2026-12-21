@@ -47,10 +47,11 @@ jobs:
           fetch-depth: 2
       - name: Show changed exceptions for review
         # A pull request runs its own copy of this workflow and of
-        # osv-scanner.toml, so the scan below cannot be a trusted judge of an
-        # exception the same pull request adds. This step makes any such
-        # change visible on the pull request; review decides it, and the
-        # daily and Testing build runs use only merged exceptions.
+        # osv-scanner.toml, so the scan below is not independent evidence for
+        # a pull request that changes either. This step only makes such a
+        # change easier to see; the same pull request could remove it, so the
+        # reviewer checks both files' diffs directly. The daily main scan and
+        # the Testing build's main push runs use only merged files.
         if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
@@ -70,7 +71,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           for path in "${paths[@]}"; do
             if ! git diff --quiet HEAD^1 HEAD -- "$path"; then
-              echo "::warning file=${path}::This pull request changes the dependency audit's exceptions or workflow. Review each change before merging; this check passing does not approve it."
+              echo "::warning file=${path}::This pull request changes the dependency audit's exceptions or workflow. Review each change before merging; this check's result is not independent evidence for it."
             fi
           done
       - name: Download and verify OSV-Scanner

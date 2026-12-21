@@ -476,14 +476,23 @@ an unmaintained crate, fail it too. To clear a failure:
    not only that the job passes.
 
 A pull request runs its own copy of the workflow and of `osv-scanner.toml`,
-so a passing check on a pull request that changes either file does not
-approve that change. When either differs from the base branch, the job's
+so its audit result is not independent evidence for a pull request that
+changes either file: that pull request decides both the exceptions and how
+they are applied. When either file differs from the base branch, the job's
 `Show changed exceptions for review` step writes the diff to the job summary
-and adds a warning annotation on the file. The reviewer checks each added or
-changed entry against these rules. The daily `main` scan and the Testing
-build use only merged exceptions. A new advisory fails them, and each open
-pull request on its next run; an earlier green result on a pull request is
-not re-run.
+and adds a warning annotation on the file. That is a convenience, not a
+control, because the same pull request could remove the step. The reviewer
+therefore checks the pull request's changed files for
+`osv-scanner.toml` and `.github/workflows/dependency-audit.yml` directly, and
+checks each added or changed entry against these rules (ADR-0171 makes
+review the control at merge).
+
+The independent runs are the daily scan of `main` and the Testing build's
+push runs on `main`, which use only merged exceptions and the merged
+workflow. A manual Testing build run on another branch uses that branch's
+files and cannot publish. A new advisory fails the daily scan and the next
+`main` Testing build, and each open pull request on its next run; an earlier
+green result on a pull request is not re-run.
 
 From an entry's `effectiveUntil` date its advisory fails the job again.
 Renew it only after a new review, with a new reason and date. Remove an entry
