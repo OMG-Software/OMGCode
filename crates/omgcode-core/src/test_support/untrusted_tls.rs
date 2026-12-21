@@ -80,6 +80,31 @@ pub(crate) struct HandshakeRecord {
     pub(crate) outcome: Result<(), String>,
 }
 
+/// The fixture's TLS acceptor, made once per test process and cloned for each
+/// server. On Windows, `native_tls::Identity::from_pkcs8` imports the key into
+/// a CryptoAPI key container that outlives the process (`native-tls-0`, the
+/// first name native-tls numbers per process, which the next run reuses), so
+/// one import per process leaves one container on the account, not one per
+/// server.
+fn fixture_acceptor() -> native_tls::TlsAcceptor {
+    // A `Mutex` makes the static `Sync` from an acceptor that is only `Send`
+    // on every backend; the lock is held only to clone it.
+    static ACCEPTOR: OnceLock<Mutex<native_tls::TlsAcceptor>> = OnceLock::new();
+    let shared = ACCEPTOR.get_or_init(|| {
+        let fixture = fixture_identity();
+        let identity = native_tls::Identity::from_pkcs8(
+            fixture.cert_pem.as_bytes(),
+            fixture.key_pem.as_bytes(),
+        )
+        .expect("fixture identity");
+        Mutex::new(native_tls::TlsAcceptor::new(identity).expect("fixture acceptor"))
+    });
+    shared
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
 /// A TLS server on `127.0.0.1` that serves one connection and then stops.
 pub(crate) struct UntrustedTlsServer {
     url: String,
@@ -92,13 +117,7 @@ impl UntrustedTlsServer {
     pub(crate) fn start() -> Self {
         let listener = bind_fixture_listener();
         let port = listener.local_addr().expect("fixture address").port();
-        let fixture = fixture_identity();
-        let identity = native_tls::Identity::from_pkcs8(
-            fixture.cert_pem.as_bytes(),
-            fixture.key_pem.as_bytes(),
-        )
-        .expect("fixture identity");
-        let acceptor = native_tls::TlsAcceptor::new(identity).expect("fixture acceptor");
+        let acceptor = fixture_acceptor();
         let handle = thread::spawn(move || serve_one(&listener, &acceptor));
         Self {
             url: format!("https://127.0.0.1:{port}/"),

@@ -129,9 +129,12 @@ none to SChannel, so the system policy alone decides.
   assembler objects on Windows. None of it is linked into a shipped
   program; it lengthens the first test build.
 - On Windows, `native_tls::Identity::from_pkcs8` imports the fixture key
-  into a new CryptoAPI key container for each server the tests start. CI
-  runners are discarded; a developer's Windows account keeps those
-  containers.
+  into a CryptoAPI key container that outlives the test process. The fixture
+  imports once per process and shares that acceptor across its servers, so
+  one container, `native-tls-0`, stays on a developer's Windows account.
+  native-tls numbers its container names from zero in each process, so the
+  next run imports into the same container rather than adding one. CI
+  runners are discarded.
 - The per-client tests ran on Fedora 45 with OpenSSL 4.0.4. The SChannel
   path runs only in Windows CI.
 
