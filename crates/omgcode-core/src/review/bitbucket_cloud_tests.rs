@@ -329,7 +329,7 @@ fn diffstat_page(values: Vec<Value>, page: u64, next: Option<&str>) -> Answer {
 }
 
 /// The repository diffstat of `head` against `base`, the final path of the
-/// pull request's documented diffstat redirect, asked directly (ADR-0174).
+/// pull request's documented diffstat redirect, asked directly (ADR-0177).
 fn diffstat_target(repository: &str, head: &str, base: &str) -> String {
     format!("/repositories/{repository}/diffstat/{head}..{base}?pagelen=500&topic=false")
 }

@@ -13,7 +13,7 @@
 //!   it is checked to stay on the REST origin. The token goes to that origin
 //!   only.
 //! - **Redirects.** None is followed, not even one within the REST origin
-//!   (ADR-0174). Every `3xx` answer fails the request with
+//!   (ADR-0177). Every `3xx` answer fails the request with
 //!   [`ReviewHostError::Redirect`] before a second request is sent and before
 //!   its body is read. The [`RedirectRefusal`] says why: another origin
 //!   (scheme, host, or port), a target that carries a user name or a
@@ -147,7 +147,7 @@ pub enum RedirectRefusal {
     /// beside the configured token.
     Credentials,
     /// The target is within the REST origin. The client follows no redirect,
-    /// not even one there (ADR-0174).
+    /// not even one there (ADR-0177).
     SameOrigin,
     /// The `Location` value is not a usable URL.
     Invalid,
@@ -894,7 +894,7 @@ async fn guarded<F: Future>(
 }
 
 /// Name why a redirect to `location` is refused. Every redirect is refused
-/// (ADR-0174); this only chooses the reason, and the target is never requested.
+/// (ADR-0177); this only chooses the reason, and the target is never requested.
 ///
 /// The `Location` is resolved against the request URL. The origin comparison
 /// covers scheme, host, and port. The scheme is compared as well: the origin

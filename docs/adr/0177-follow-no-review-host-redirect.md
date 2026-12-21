@@ -1,4 +1,4 @@
-# 0174: Follow no review host redirect, and ask Bitbucket Cloud's repository diffstat directly
+# 0177: Follow no review host redirect, and ask Bitbucket Cloud's repository diffstat directly
 
 - Status: Accepted
 - Date: 2026-12-21
@@ -12,7 +12,7 @@
 
 The review host client followed a redirect within the host's recorded REST
 origin at most twice, with the token, because Bitbucket Cloud documents the
-pull request diffstat only as a `302` to the repository diffstat. A redirect
+pull request diffstat only as a `302` to a repository diffstat. A redirect
 to another origin, or to a target with a user name or a password, was
 refused.
 
@@ -29,7 +29,7 @@ origin:
 
 - **Bitbucket Cloud.** `pullrequests/{id}/diffstat` is documented, in
   Atlassian's OpenAPI specification read on 2026-12-21, only as a `302` to
-  the repository diffstat "with the revspec that corresponds to the pull
+  a repository diffstat "with the revspec that corresponds to the pull
   request". The repository diffstat, `diffstat/{spec}`, takes two commits
   separated by `..`: the commit with the changes first, then the commit it
   is compared to, the opposite of `git diff`. `topic=false` gives a plain
@@ -72,9 +72,17 @@ origin:
 - A review of a renamed or moved repository, which a host may answer with a
   redirect to the new name, now fails with `review_host_redirect`. The
   operator gives the new address.
-- That Bitbucket Cloud answers the repository diffstat for these commits as
-  the pull request's diffstat would, and serves a fork's head and base from
-  the fork, is unverified. No adapter has run against a real host.
+- Bitbucket Cloud's own list can differ. Requests without a token to one
+  public repository on 2026-12-21, made by hand and not by the adapter,
+  showed that the pull request's diffstat redirects to the target
+  repository, even for a fork, and that for a merged pull request the
+  redirect can name another commit than the source head. Of six merged pull
+  requests, the direct request gave the same files and line counts for
+  five. The sixth differed; the likely cause, that other commit, was not
+  confirmed. The review keeps the head and base its versions are read at.
+- That the direct request matches for an open pull request, and that a fork
+  serves its head and base, is unverified. No adapter has run against a real
+  host.
 
 ## Alternatives considered
 

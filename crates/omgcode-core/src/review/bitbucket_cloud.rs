@@ -27,17 +27,17 @@
 //!   least 7 hexadecimal characters, so a short one is resolved once, in the
 //!   repository it belongs to, and must give a full hash that starts with it.
 //! - **The diffstat.** The pull request's own diffstat is documented only as
-//!   a redirect to the repository diffstat "with the revspec that corresponds
-//!   to the pull request", and the client follows no redirect (ADR-0174). The
+//!   a redirect to a repository diffstat "with the revspec that corresponds
+//!   to the pull request", and the client follows no redirect (ADR-0177). The
 //!   adapter asks the repository diffstat itself, in the source repository,
 //!   for the two commits the versions are read at: the head commit, then the
 //!   base commit (the documented order, the opposite of `git diff`), with
 //!   `topic=false` for a plain two-commit diff. The base is the merge base of
 //!   the head, so the source repository holds both commits, and the list is
-//!   the pull request's own diff. That the host answers this as the pull
-//!   request's diffstat would is unverified. The adapter still checks that the
-//!   page the host answers is the page it asked for and never loops on one
-//!   page.
+//!   the pull request's own diff. For a merged pull request the host's own
+//!   list can differ; for an open one or a fork that is unverified
+//!   (ADR-0177). The adapter still checks that the page the host answers is
+//!   the page it asked for and never loops on one page.
 //! - **The root listing.** The documentation asks for a trailing slash on the
 //!   root listing (`src/{commit}/`), and a request cannot end in an empty
 //!   segment, so the adapter asks for `src/{commit}`. A `404` or a `555` (the

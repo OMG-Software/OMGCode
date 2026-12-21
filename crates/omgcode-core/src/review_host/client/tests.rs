@@ -586,7 +586,7 @@ fn a_request_with_a_bad_part_is_refused_before_anything_is_sent() {
 // ---------------------------------------------------------------------------
 
 /// The client follows no redirect, not even one within the REST origin
-/// (ADR-0174). Each case is a target on the fixture's own origin, in every
+/// (ADR-0177). Each case is a target on the fixture's own origin, in every
 /// form a host can write one, under every status that names a target. The
 /// fixture answers one connection only: a second request would fail to
 /// connect or time out, not end with this refusal.

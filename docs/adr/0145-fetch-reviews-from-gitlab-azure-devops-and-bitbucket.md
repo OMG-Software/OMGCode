@@ -1,7 +1,7 @@
 # 0145: Fetch reviews from GitLab, Azure DevOps, and Bitbucket
 
 - Status: Accepted; Bitbucket Cloud's changed-file request is amended by
-  [ADR-0174](0174-follow-no-review-host-redirect.md): the repository diffstat is asked directly
+  [ADR-0177](0177-follow-no-review-host-redirect.md): the repository diffstat is asked directly
 - Date: 2026-12-04
 
 ## Context
@@ -77,11 +77,11 @@ documentation does not settle.
    another origin, which the client refuses; the fetch records it as
    `fetch_failed` with that code.
 
-   **Amended by [ADR-0174](0174-follow-no-review-host-redirect.md):** the changed files come from
+   **Amended by [ADR-0177](0177-follow-no-review-host-redirect.md):** the changed files come from
    `repositories/{source repo}/diffstat/{head}..{base}?pagelen=500&topic=false`,
    the head commit first and the merge base second, asked directly. The pull
-   request's own `diffstat`, documented only as a redirect to that resource,
-   is no longer requested, because the client follows no redirect. The text
+   request's own `diffstat`, documented only as a redirect to a repository
+   diffstat, which need not be this exact request, is no longer requested, because the client follows no redirect. The text
    above is kept as the original decision.
 8. **Bitbucket Data Center.** The pull request, its `merge-base` resource, one
    `changes` request, the head tree (`files`, 1,000 names a page, at most 100

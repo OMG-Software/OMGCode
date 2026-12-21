@@ -1,7 +1,7 @@
 # 0143: Record review hosts with a token each and an HTTPS client for their REST origin
 
 - Status: Accepted; the redirect rule is amended by
-  [ADR-0174](0174-follow-no-review-host-redirect.md): no redirect is followed, not even one within the origin
+  [ADR-0177](0177-follow-no-review-host-redirect.md): no redirect is followed, not even one within the origin
 - Date: 2026-12-03
 
 ## Context
@@ -98,7 +98,7 @@ The contract leaves these choices open:
      `api-version`) stays on every hop: a target without it gains it, and one
      that repeats the key or names another value is refused.
 
-     **Superseded by [ADR-0174](0174-follow-no-review-host-redirect.md):** no redirect is followed, not even one
+     **Superseded by [ADR-0177](0177-follow-no-review-host-redirect.md):** no redirect is followed, not even one
      within the origin. Every `3xx` answer fails with `review_host_redirect`
      before a second request is sent, so the hops, the token on a hop, the
      joined-target limit, and the `api-version` rule above no longer apply.

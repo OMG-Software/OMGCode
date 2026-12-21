@@ -296,7 +296,7 @@ browser** through GCM replaces it, and an account that signed in keeps
   documentation, and benchmarking addresses are always refused. The connection
   is pinned to the checked addresses.
 - **Redirects.** No redirect is followed, not even one within the REST
-  origin (ADR-0174). Every `3xx` answer fails the request with
+  origin (ADR-0177). Every `3xx` answer fails the request with
   `review_host_redirect` before a second request is sent, whether its target
   is another origin, another scheme of the same host, a URL with a user name
   or a password, a path on the same origin, or missing. An adapter asks for
@@ -1093,7 +1093,8 @@ constructors.
   the target repository with no fallback, the repository diffstat
   `diffstat/<head>..<base>?pagelen=500&topic=false` in the source repository
   (at most 40 pages; the pull request's own `diffstat` is only a redirect to
-  it, which the client does not follow, ADR-0174), the head tree (`max_depth=10`, 100 entries a page, at most 100
+  a repository diffstat, not always this one, which the client does not
+  follow, ADR-0177), the head tree (`max_depth=10`, 100 entries a page, at most 100
   requests), and `src/<commit>/<path>?format=meta` before the raw file, which
   is two requests for every version. A link and a submodule are told apart by
   the `meta` attributes. A Git LFS file is refused with
@@ -1131,7 +1132,7 @@ constructors.
     the fetch can make the list newer than the versions; the manifest names
     the commits the versions were read at. Azure DevOps pins one iteration and
     refuses a mismatch, and Bitbucket Cloud asks the diffstat of the base and
-    head commits themselves (ADR-0174).
+    head commits themselves (ADR-0177).
   - A host's path text is kept until `ReviewPath` has seen it, with no bound on
     one entry's length, so a hostile host's pages can hold memory up to the
     page caps times the 8 MiB response limit. Bitbucket Cloud's index of
@@ -1145,7 +1146,7 @@ constructors.
   - GitLab, Bitbucket Cloud, and Data Center accept any 2xx answer as a
     file's bytes. A renamed or moved repository that the host answers with a
     redirect fails with `review_host_redirect`; the operator gives the new
-    address (ADR-0174).
+    address (ADR-0177).
 - **Request cost.** A review of N changed files costs up to 2N requests, one
   for each version, plus the pull request, the listing, and the tree (at most
   about 310 for GitLab, 143 for Bitbucket Cloud, 103 for Bitbucket Data
@@ -1235,10 +1236,11 @@ confirmed, or are left to the implementing increment:
   on a comment; the diffstat page size; the base commit. Also from increment
   4b: that `merge-base/<head>..<destination>` returns the commit the pull
   request's own diff uses and knows a fork's head commit when asked in the
-  target repository; that the repository diffstat of `<head>..<base>` with
-  `topic=false`, asked in the source repository (ADR-0174), lists what the
-  pull request's own diffstat would, also for a fork, and honours `pagelen`
-  and `page`; that the root listing is served without its documented trailing
+  target repository (one open fork's short head hash got a `404` there); that
+  the repository diffstat of `<head>..<base>` with `topic=false`, asked in the
+  source repository (ADR-0177), lists what the pull request's own diffstat
+  would for an open pull request or a fork (it did for five of six merged
+  ones in one public repository), and honours `pagelen` and `page`; that the root listing is served without its documented trailing
   slash (the request builder refuses an empty segment; a `404` or `555` is read
   as an empty, incomplete tree); that `max_depth` above 1 is honoured and
   paged; that `format=meta` returns `attributes` as documented and that a
