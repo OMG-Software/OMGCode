@@ -198,7 +198,7 @@ Changes are recorded here before a release version is assigned.
 
 - Version 0.108.7: a registry credential is never sent over plain HTTP, and a
   package registry origin uses plain HTTP only to a literal loopback address
-  ([ADR-0176](docs/adr/0176-send-no-registry-credential-over-plain-http.md)).
+  ([ADR-0178](docs/adr/0178-send-no-registry-credential-over-plain-http.md)).
   This closes CASA gap G-5 (4.1.1).
   - **Credentials.** `workspace package-credential-set` refuses an origin
     that is not `https`, even `http://127.0.0.1`, before anything is stored

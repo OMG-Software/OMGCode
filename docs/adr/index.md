@@ -188,4 +188,4 @@ meaningful alternative does not need an ADR.
 | [0171: Adopt CASA as the security minimum and make the pull request author answer for it](0171-adopt-casa-as-the-security-minimum.md) | Accepted | 2026-12-21 |
 | [0172: Check the lockfiles for known vulnerabilities with OSV-Scanner](0172-check-the-lockfiles-for-known-vulnerabilities-with-osv-scanner.md) | Accepted; amended by ADR-0175 | 2026-12-21 |
 | [0175: Move the Linux Secret Service store to zbus 6 on its default runtime](0175-move-the-linux-secret-service-store-to-zbus-6.md) | Accepted; amends ADR-0042, ADR-0172 | 2026-12-21 |
-| [0176: Send no registry credential over plain HTTP, and allow plain HTTP only to a literal loopback address](0176-send-no-registry-credential-over-plain-http.md) | Accepted; amends ADR-0034, ADR-0056 | 2026-12-21 |
+| [0178: Send no registry credential over plain HTTP, and allow plain HTTP only to a literal loopback address](0178-send-no-registry-credential-over-plain-http.md) | Accepted; amends ADR-0034, ADR-0056 | 2026-12-21 |

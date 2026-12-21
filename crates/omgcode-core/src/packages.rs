@@ -193,7 +193,7 @@ pub fn fetch(data_root: &Path, request: &FetchRequest) -> Result<FetchReport, Fe
         .check_package_credential_transport(profile.id(), origin)
         .map_err(FetchError::Credential)?;
     // Plain HTTP goes only to a literal loopback address. A profile recorded
-    // before ADR-0176 may still name `http://localhost`, which replay keeps so
+    // before ADR-0178 may still name `http://localhost`, which replay keeps so
     // the journal opens; it is refused here, before anything is resolved or
     // sent.
     if origin.scheme() == PackageScheme::Http && !origin.is_literal_loopback_http() {

@@ -82,7 +82,7 @@ pub use omgcode_platform::private_store::{
     ExtraGrant, RootAccess, RootRepairError, inspect_root_access, remove_extra_root_grants,
 };
 /// Tests only: let a package test send a credential to its plain-HTTP loopback
-/// fixture (ADR-0176).
+/// fixture (ADR-0178).
 #[cfg(test)]
 pub(crate) use package::allow_plain_http_credentials_on_this_thread;
 pub use package::{

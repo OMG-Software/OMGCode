@@ -226,7 +226,7 @@ A profile is an operator-declared, revisioned list of registry origins:
 scheme, host, optional port, and an optional path prefix. Normal use is
 `https`; `http` is allowed only for the literal loopback addresses
 `127.0.0.1` and `[::1]`, never a name such as `localhost`
-([ADR-0176](adr/0176-send-no-registry-credential-over-plain-http.md)). A
+([ADR-0178](adr/0178-send-no-registry-credential-over-plain-http.md)). A
 profile recorded earlier with `http://localhost` still replays, but cannot be
 declared again and is refused at fetch time. A profile has no
 credentials, wildcards, user information, or redirects to another origin. It
@@ -301,7 +301,7 @@ Before the request it checks:
    path prefix. It has no credentials, query, or fragment. Normal use is
    `https`; `http` is accepted only when the origin's host is the literal
    address `127.0.0.1` or `[::1]`, and never with a bound credential
-   (ADR-0176). An `http` origin for any other host, including an earlier
+   (ADR-0178). An `http` origin for any other host, including an earlier
    `localhost` record, is refused before a name is resolved.
 4. The cache name is one safe file name and the file does not already exist.
 5. The byte limit is 1 byte to 1 GiB and the deadline is 1 to 600 seconds.
@@ -361,7 +361,7 @@ after normalization. The secret is at most 16 KiB of visible ASCII with no
 control character, line break, or leading or trailing whitespace. The origin
 must use `https`: a credential is never bound to a plain `http` origin, even a
 literal loopback one, and the refusal comes before anything is stored or
-recorded ([ADR-0176](adr/0176-send-no-registry-credential-over-plain-http.md)).
+recorded ([ADR-0178](adr/0178-send-no-registry-credential-over-plain-http.md)).
 A `bearer`
 token has no whitespace; a `basic` secret is `user:password` with a nonempty
 user. Invalid input is refused before anything is stored. Storage, rotation,
@@ -380,7 +380,7 @@ never falls back to an unauthenticated request or another credential.
 Redirects stay refused, so the header cannot follow one. `package_fetch_started`
 records the `credential_id` only when one was attached, and the receipt shows
 it. A binding on a plain `http` origin, which only a journal from before
-ADR-0176 can hold, is never read: before the credential store is opened, and
+ADR-0178 can hold, is never read: before the credential store is opened, and
 before an `http://localhost` origin gets the generic refusal, the fetch fails
 before the start record with an error that names the credential identifier
 and says to remove it with `package-credential-remove`, which still accepts

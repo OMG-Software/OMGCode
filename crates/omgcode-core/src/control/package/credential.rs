@@ -13,7 +13,7 @@
 //!
 //! A credential is bound only to an `https` origin and read only for one, so
 //! it never travels in plain HTTP. A binding to an `http` origin recorded
-//! before ADR-0176 still replays and can be removed, but is never read.
+//! before ADR-0178 still replays and can be removed, but is never read.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -230,7 +230,7 @@ pub enum PackageCredentialUseError {
     #[error("the package profile is not recorded")]
     UnknownProfile,
     /// The origin uses plain `http`, so its credential is never read or
-    /// sent. A binding like this can exist only from before ADR-0176; remove
+    /// sent. A binding like this can exist only from before ADR-0178; remove
     /// it with `package-credential-remove`.
     #[error(
         "credential {credential_id} is bound to a plain http origin and is never sent over http; remove it with package-credential-remove"
@@ -362,7 +362,7 @@ impl ControlStore {
     /// The revision, profile, origin, and secret checks run before any native
     /// I/O and return [`PackageCredentialError::Control`]. An origin that is
     /// not `https` is refused there, so no credential is bound to plain HTTP
-    /// (ADR-0176).
+    /// (ADR-0178).
     pub fn set_package_credential(
         &mut self,
         credentials: &CredentialStore,
@@ -464,7 +464,7 @@ impl ControlStore {
 
     /// Refuse a credential bound to `origin` of profile `profile_id` when the
     /// origin is plain `http`, without opening or reading the native store
-    /// (ADR-0176). An unbound origin, or one whose binding may be sent, is
+    /// (ADR-0178). An unbound origin, or one whose binding may be sent, is
     /// accepted. A fetch calls this before anything else about the origin,
     /// so a locked store or the generic `http` refusal never hides the
     /// binding's identifier and its removal guidance.
@@ -507,7 +507,7 @@ impl ControlStore {
     /// error, never `None`: the caller must not send an unauthenticated
     /// request in its place. A binding on a plain `http` origin returns
     /// [`PackageCredentialUseError::PlainHttp`] before the native store is
-    /// read (ADR-0176).
+    /// read (ADR-0178).
     pub fn load_package_credential(
         &self,
         credentials: &CredentialStore,
@@ -549,7 +549,7 @@ impl ControlStore {
 
     /// Resolve the profile and one of its origins, by the origin's canonical
     /// text. The origin must be one the profile declares. It is parsed as
-    /// replay accepts it, so an origin recorded before ADR-0176 can still be
+    /// replay accepts it, so an origin recorded before ADR-0178 can still be
     /// named to remove its binding.
     fn credential_target(
         &self,
@@ -587,7 +587,7 @@ impl ControlStore {
     }
 }
 
-/// A binding on a plain `http` origin is never read or sent (ADR-0176).
+/// A binding on a plain `http` origin is never read or sent (ADR-0178).
 fn refuse_plain_http_binding(
     bound: &PackageCredentialStatus,
     origin: &PackageOrigin,

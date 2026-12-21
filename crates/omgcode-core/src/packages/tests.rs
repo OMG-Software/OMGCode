@@ -100,7 +100,7 @@ fn join_bounded(task: JoinHandle<(String, usize)>) -> String {
 }
 
 // The credential tests below send a bound credential to a plain-HTTP loopback
-// fixture, which a shipped build refuses (ADR-0176). Each opts in for its own
+// fixture, which a shipped build refuses (ADR-0178). Each opts in for its own
 // thread with `allow_plain_http_credentials_on_this_thread`, so every other
 // test, including the refusal tests, sees the shipped rule.
 
@@ -268,7 +268,7 @@ fn authorization_values(head: &str) -> Vec<String> {
 
 #[test]
 fn a_bound_bearer_credential_is_sent_to_its_origin_and_audited_by_identifier() {
-    // The loopback fixture has no TLS (ADR-0176).
+    // The loopback fixture has no TLS (ADR-0178).
     let _allowed = allow_plain_http_credentials_on_this_thread();
     let body = b"bearer-bytes".to_vec();
     let fixture = Fixture::start(200, body.clone(), "");
@@ -302,7 +302,7 @@ fn a_bound_bearer_credential_is_sent_to_its_origin_and_audited_by_identifier() {
 
 #[test]
 fn a_bound_basic_credential_is_sent_as_base64_user_and_password() {
-    // The loopback fixture has no TLS (ADR-0176).
+    // The loopback fixture has no TLS (ADR-0178).
     let _allowed = allow_plain_http_credentials_on_this_thread();
     let fixture = Fixture::start(200, b"basic-bytes".to_vec(), "");
     let scene = Scene::new(&[format!("http://{}/fixtures/", fixture.address)]);
@@ -328,7 +328,7 @@ fn a_bound_basic_credential_is_sent_as_base64_user_and_password() {
 /// gets no `Authorization` header and no `credential_id` in its audit start.
 #[test]
 fn an_unbound_origin_of_the_same_profile_sends_no_authorization() {
-    // The loopback fixture has no TLS (ADR-0176).
+    // The loopback fixture has no TLS (ADR-0178).
     let _allowed = allow_plain_http_credentials_on_this_thread();
     let fixture = Fixture::start(200, b"public-bytes".to_vec(), "");
     let scene = Scene::new(&[
@@ -362,7 +362,7 @@ fn an_unbound_origin_of_the_same_profile_sends_no_authorization() {
 /// a broad origin is not sent to a path a narrower origin declares.
 #[test]
 fn the_most_specific_matching_origin_decides_the_credential() {
-    // The loopback fixture has no TLS (ADR-0176).
+    // The loopback fixture has no TLS (ADR-0178).
     let _allowed = allow_plain_http_credentials_on_this_thread();
     let fixture = Fixture::start(200, b"nested-bytes".to_vec(), "");
     let scene = Scene::new(&[
@@ -387,7 +387,7 @@ fn the_most_specific_matching_origin_decides_the_credential() {
 /// falls back to an unauthenticated request, and no start record exists.
 #[test]
 fn a_bound_credential_that_cannot_be_read_sends_nothing() {
-    // The loopback fixture has no TLS (ADR-0176).
+    // The loopback fixture has no TLS (ADR-0178).
     let _allowed = allow_plain_http_credentials_on_this_thread();
     let silent = Silent::new();
     let scene = Scene::new(&[format!("http://{}/fixtures/", silent.address())]);
@@ -428,7 +428,7 @@ fn a_bound_credential_that_cannot_be_read_sends_nothing() {
 /// cannot follow one to another origin.
 #[test]
 fn a_redirect_from_a_credentialed_origin_is_not_followed() {
-    // The loopback fixture has no TLS (ADR-0176).
+    // The loopback fixture has no TLS (ADR-0178).
     let _allowed = allow_plain_http_credentials_on_this_thread();
     let target = Silent::new();
     let fixture = Fixture::start(
@@ -461,7 +461,7 @@ fn a_redirect_from_a_credentialed_origin_is_not_followed() {
 /// receipt, whatever the registry answers.
 #[test]
 fn a_rejected_credential_is_not_echoed_anywhere() {
-    // The loopback fixture has no TLS (ADR-0176).
+    // The loopback fixture has no TLS (ADR-0178).
     let _allowed = allow_plain_http_credentials_on_this_thread();
     let fixture = Fixture::start(401, b"denied".to_vec(), "");
     let scene = Scene::new(&[format!("http://{}/fixtures/", fixture.address)]);
@@ -488,7 +488,7 @@ fn a_rejected_credential_is_not_echoed_anywhere() {
 /// A credential bound to a plain `http` origin, which only an earlier journal
 /// or a test opt-in can record, is refused before any request: nothing is
 /// sent, no start record is written, and the error names the credential but
-/// never the secret (ADR-0176).
+/// never the secret (ADR-0178).
 #[test]
 fn a_credential_on_a_plain_http_origin_is_refused_before_any_request() {
     let silent = Silent::new();
@@ -552,7 +552,7 @@ fn a_credential_cannot_be_bound_to_a_plain_http_origin() {
     assert!(authorization_values(&head).is_empty(), "{head}");
 }
 
-/// A profile recorded before ADR-0176 may still name `http://localhost`. A
+/// A profile recorded before ADR-0178 may still name `http://localhost`. A
 /// fetch under it is refused before any name is resolved or any byte is sent.
 #[test]
 fn an_earlier_localhost_http_origin_is_refused_before_any_request() {
@@ -582,7 +582,7 @@ fn an_earlier_localhost_http_origin_is_refused_before_any_request() {
     assert_eq!(scene.audit_text(), before, "no start record is written");
 }
 
-/// A binding on an `http://localhost` origin recorded before ADR-0176 gets
+/// A binding on an `http://localhost` origin recorded before ADR-0178 gets
 /// the credential's identifier and removal guidance, not only the generic
 /// refusal, and the native store is never read.
 #[test]
