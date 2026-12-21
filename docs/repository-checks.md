@@ -22,12 +22,38 @@ or unavailable external check that would block every merge.
 Use feature branches and merge through GitHub. Do not temporarily disable this
 rule to publish workflow or documentation changes.
 
+## Pull request review and the CASA minimum
+
+Every pull request must keep the CASA security minimum that
+[CASA requirements](casa-requirements.md) owns (ADR-0171). The author answers
+for that, whether a person or an agent preparing the pull request for its
+human: they check the change against that guide before opening the pull
+request and fill in the template's **CASA requirements this touches** section
+and author's check (`.github/pull_request_template.md`).
+
+A reviewer, human or automated, is the second line of defence. Review checks
+that:
+
+- the section names each requirement the changed areas touch in the guide's
+  code map, with how each still holds, or says why the change touches none;
+- no status is lowered, no named evidence is removed or weakened, no "Not
+  applicable" reason or accepted exception is widened or made untrue, no
+  switch, build feature, or environment variable turns a control off or
+  loosens it, and no project security rule is loosened;
+- the guide is updated in the same pull request when evidence moves or a gap
+  is found.
+
+Send back a pull request that leaves the section empty or fails any of these,
+whatever the size of the change. A CASA failure blocks the merge regardless of
+severity. These checks are made by people and CodeRabbit; no CI job enforces
+them, and a passing analysis is not evidence that a change keeps the minimum.
+
 ## CodeRabbit
 
 The organization installation already covers this repository. The root
 `.coderabbit.yaml` enables automatic and incremental reviews without the
 default pause after a fixed number of reviewed commits. Its guideline list
-includes contributor, coding, security, and testing rules.
+includes contributor, coding, security, testing, and CASA rules.
 The guides stored under docs are explicitly mapped to all repository paths;
 their directory location must not limit application-code reviews.
 
