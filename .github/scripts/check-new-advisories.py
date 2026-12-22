@@ -32,7 +32,8 @@ LOCKFILES = ("Cargo.lock", "crates/omgcode-desktop/ui/package-lock.json")
 def advisories(report):
     """Return {(lockfile, ecosystem, package, advisory ID)} from a JSON report."""
     found = set()
-    for result in report["results"]:
+    # A clean scan can write null for its empty list.
+    for result in report["results"] or []:
         path = Path(result["source"]["path"]).as_posix()
         lockfile = next((name for name in LOCKFILES if path.endswith(f"/{name}")), None)
         if lockfile is None:
@@ -62,13 +63,14 @@ def scan(folder):
         check=False,
     )
     # 0: no advisory without an exception. 1: at least one.
-    if done.returncode == 0:
-        return set()
-    if done.returncode != 1:
+    if done.returncode not in (0, 1):
         raise ValueError(f"osv-scanner ended with exit status {done.returncode}")
     found = advisories(json.loads(done.stdout))
-    if not found:
-        raise ValueError("osv-scanner reported an advisory, but its result names none")
+    if bool(found) != (done.returncode == 1):
+        raise ValueError(
+            f"osv-scanner ended with exit status {done.returncode}, "
+            f"but its result names {len(found)} advisories"
+        )
     return found
 
 

@@ -350,8 +350,11 @@ def report(*idents, lockfile="Cargo.lock", version="1.0.0"):
     return json.dumps({"results": [{"source": source, "packages": [entry]}]}).encode()
 
 
+CLEAN = (0, b'{"results": []}')
+
+
 class DependencyAuditTest(unittest.TestCase):
-    def audit(self, head, base=(0, b"")):
+    def audit(self, head, base=CLEAN):
         """Run the script on two scans, each (exit status, output)."""
         scans = [head, base]
 
@@ -366,7 +369,9 @@ class DependencyAuditTest(unittest.TestCase):
             return audit.main(), output.getvalue()
 
     def test_no_advisory_passes(self):
-        self.assertEqual(self.audit((0, b""))[0], 0)
+        for clean in (CLEAN, (0, b'{"results": null}'), (0, report())):
+            with self.subTest(clean=clean):
+                self.assertEqual(self.audit(clean)[0], 0)
 
     def test_a_new_advisory_fails(self):
         status, output = self.audit((1, report("A-1")))
@@ -400,6 +405,10 @@ class DependencyAuditTest(unittest.TestCase):
             (1, b'{"results": []}'),
             (1, report()),
             (1, report("A-1", lockfile="other.lock")),
+            (0, b""),
+            (0, b"not JSON"),
+            (0, b"{}"),
+            (0, report("A-1")),
         ):
             for scans in ((bad, good), (good, bad)):
                 with self.subTest(scans=scans):
