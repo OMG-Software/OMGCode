@@ -137,6 +137,25 @@ class BaselineTest(unittest.TestCase):
         self.assertTrue(errors(TEXT, path_exists=lambda path: False))
         self.assertTrue(errors(TEXT, names=set()))
 
+    def test_a_missing_file_of_any_kind_fails(self):
+        for path in (
+            ".github/scripts/missing.py",
+            ".github/scripts/missing.ps1",
+            ".github/workflows/missing.yml",
+            "packaging/linux/missing.sh",
+        ):
+            with self.subTest(path):
+                cited = edit(TEXT, "`clippy.toml`", f"`{path}`")
+                found = errors(cited, path_exists=baseline.path_exists)
+                self.assertEqual(found, [f"DASA-1.1.2: {path} does not exist"])
+
+    def test_a_name_that_is_no_rust_function_fails(self):
+        for name in ("tls_policy", "test_tls_policy", "test_a_repeated_row_fails"):
+            with self.subTest(name):
+                cited = edit(TEXT, "a_test_that_shows_it", name)
+                found = errors(cited, names={"a_test_that_shows_it"})
+                self.assertEqual(found, [f"DASA-1.1.2: no function is named {name}"])
+
     def test_a_missing_file_in_the_repository_root_fails(self):
         found = errors(TEXT, path_exists=lambda path: path != "clippy.toml")
         self.assertTrue(any("clippy.toml does not exist" in error for error in found))

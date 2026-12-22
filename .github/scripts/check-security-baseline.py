@@ -5,7 +5,7 @@ It checks the form of the baseline, not the truth of a status:
 
 - each DASA and LOCAL ID below is in exactly one row, with a valid status;
 - the counts, the gap list, and the unknown list match the rows;
-- every file path and test name given as evidence exists;
+- every file path and Rust function name given as evidence exists;
 - the CASA map names each of the 48 CASA IDs once;
 - no accepted exception is past its expiry date.
 
@@ -57,7 +57,9 @@ REQUIRED = [f"DASA-{i}" for i in DASA] + [f"LOCAL-{i}" for i in LOCAL]
 ROOTED = re.compile(
     r"(?:crates|docs|packaging|\.github)/[\w./-]+|[\w.-]+\.(?:toml|lock|md|properties|yaml)"
 )
-TEST_NAME = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+){3,}")
+# Any snake_case name given as evidence must be a Rust function in crates, so a
+# test in another language is cited by its file.
+FUNCTION = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)+")
 
 
 def tables(text):
@@ -115,7 +117,7 @@ def check(text, today, path_exists, test_names):
             if ROOTED.fullmatch(span) and not path_exists(span):
                 errors.append(f"{ident}: {span} does not exist")
         for span in re.findall(r"`([^`]+)`", row.get("Evidence", "")):
-            if TEST_NAME.fullmatch(span) and span not in test_names:
+            if FUNCTION.fullmatch(span) and span not in test_names:
                 errors.append(f"{ident}: no function is named {span}")
 
     def first_column(title, index=0):
