@@ -31,7 +31,7 @@ use uuid::Uuid;
 use crate::control::{
     ControlError, ControlStore, CredentialError, CredentialStore, PackageCredentialUseError,
     PackageFetchFailure, PackageFetchFinish, PackageFetchOutcome, PackageFetchStart, PackageOrigin,
-    PackageProfile, valid_output_name,
+    PackageProfile, PackageScheme, valid_output_name,
 };
 use crate::policy::WorkspaceId;
 use crate::session::NativePath;
@@ -186,6 +186,21 @@ pub fn fetch(data_root: &Path, request: &FetchRequest) -> Result<FetchReport, Fe
     let url =
         Url::parse(&request.url).map_err(|_| FetchError::Refused("the URL must be absolute"))?;
     let origin = matching_origin(profile, &url)?;
+    // A credential bound to a plain `http` origin is refused first, with its
+    // identifier and removal guidance, before the native store is opened, so
+    // neither a locked store nor the generic refusal below hides it.
+    control
+        .check_package_credential_transport(profile.id(), origin)
+        .map_err(FetchError::Credential)?;
+    // Plain HTTP goes only to a literal loopback address. A profile recorded
+    // before ADR-0178 may still name `http://localhost`, which replay keeps so
+    // the journal opens; it is refused here, before anything is resolved or
+    // sent.
+    if origin.scheme() == PackageScheme::Http && !origin.is_literal_loopback_http() {
+        return Err(FetchError::Refused(
+            "http is allowed only for the literal loopback addresses 127.0.0.1 and [::1]",
+        ));
+    }
     // A binding for the matched origin means the request must carry its
     // credential. Any failure to read it refuses the fetch before a start
     // record, like every other pre-request refusal, and nothing is sent.

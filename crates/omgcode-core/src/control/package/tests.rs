@@ -82,7 +82,8 @@ fn package_profiles_are_recorded_replayed_and_removed() {
     );
 }
 
-/// Origins are normalized, and only https (or loopback http) is accepted.
+/// Origins are normalized, and only https (or http to a literal loopback
+/// address) is accepted.
 #[test]
 fn origins_are_normalized_and_restricted() {
     let origin = parse_origin("https://registry.example.com").expect("default path");
@@ -94,13 +95,92 @@ fn origins_are_normalized_and_restricted() {
     let origin = parse_origin("https://registry.example.com/api/v4").expect("path prefix");
     assert_eq!(origin.path_prefix(), "/api/v4/");
 
-    let origin = parse_origin("http://localhost:8080/fixture/").expect("loopback http");
+    let origin = parse_origin("http://127.0.0.1:8080/fixture/").expect("loopback http");
     assert_eq!(origin.scheme(), PackageScheme::Http);
-    assert_eq!(origin.host(), "localhost");
+    assert_eq!(origin.host(), "127.0.0.1");
     assert_eq!(origin.port(), 8080);
+    assert!(origin.is_literal_loopback_http());
 
     let origin = parse_origin("http://[::1]:9000/").expect("IPv6 loopback");
     assert_eq!(origin.host(), "[::1]");
+    assert!(origin.is_literal_loopback_http());
+
+    // Other spellings of the same literal addresses normalize to them.
+    for (text, host) in [
+        ("http://127.1:8080/", "127.0.0.1"),
+        ("http://[0:0:0:0:0:0:0:1]:8080/", "[::1]"),
+    ] {
+        let origin = parse_origin(text).expect("literal loopback spelling");
+        assert_eq!(origin.host(), host, "{text}");
+    }
+    assert!(
+        !parse_origin("https://127.0.0.1/")
+            .expect("https loopback")
+            .is_literal_loopback_http(),
+        "an https origin never counts as plain http"
+    );
+}
+
+/// `http` is refused for a loopback name, another loopback address, or any
+/// other host: only the literal addresses `127.0.0.1` and `[::1]` qualify
+/// (ADR-0178). `https` to the same names stays accepted.
+#[test]
+fn plain_http_to_a_name_or_another_address_is_refused() {
+    for text in [
+        "http://localhost:8080/fixture/",
+        "http://LOCALHOST:8080/",
+        "http://app.localhost:8080/",
+        "http://127.0.0.2:8080/",
+        "http://[::ffff:127.0.0.1]:8080/",
+        "http://0.0.0.0:8080/",
+        "http://[::]:8080/",
+        "http://registry.example.com/",
+    ] {
+        assert!(
+            matches!(
+                parse_origin(text),
+                Err(ControlError::PackageProfileRefused(reason)) if reason.contains("literal loopback")
+            ),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        parse_origin("https://localhost:8443/")
+            .expect("https to a name")
+            .host(),
+        "localhost"
+    );
+}
+
+/// A profile recorded before ADR-0178 with `http://localhost` still replays,
+/// so an existing journal opens, but the same origin cannot be declared again.
+#[test]
+fn an_earlier_localhost_http_origin_replays_but_cannot_be_declared() {
+    let (_directory, data, mut store) = store();
+    store
+        .add_package_profile(&declaration("local", &["http://127.0.0.1:8080/"]), 1)
+        .expect("profile");
+    drop(store);
+    let journal = data.join(FILE_NAME);
+    let text = fs::read_to_string(&journal).expect("journal text");
+    let earlier = text.replacen("\"host\":\"127.0.0.1\"", "\"host\":\"localhost\"", 1);
+    assert_ne!(text, earlier);
+    fs::write(&journal, earlier).expect("write the earlier journal");
+
+    let mut store = ControlStore::open(&data).expect("an earlier journal still opens");
+    let origin = &store
+        .package_profile("local")
+        .expect("replayed")
+        .profile()
+        .origins()[0];
+    assert_eq!(origin.host(), "localhost");
+    assert!(!origin.is_literal_loopback_http());
+    let revision = store.revision();
+    assert!(matches!(
+        store.add_package_profile(&declaration("again", &["http://localhost:8080/"]), revision),
+        Err(ControlError::PackageProfileRefused(_))
+    ));
+    assert_eq!(store.revision(), revision);
 }
 
 /// Invalid declarations are refused without an event or revision change.

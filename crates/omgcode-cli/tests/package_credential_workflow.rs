@@ -285,14 +285,17 @@ fn fetch(scene: &Scene, url: &str, name: &str) -> Output {
     )
 }
 
-/// Bind, show, fetch with the header, rotate, and remove, with no output or
-/// file ever holding the secret.
+/// Bind, show, rotate, and remove, with no output or file ever holding the
+/// secret. The origin is `https`, because no credential is bound to plain
+/// HTTP (ADR-0178), and the loopback fixture has no TLS, so this test sends
+/// nothing; the core package tests check the header on the wire through a
+/// test-only opt-in that a shipped binary does not have.
 #[test]
-fn a_bound_credential_is_shown_sent_rotated_and_removed_without_disclosure() {
-    let fixture = Fixture::start();
-    let scene = scene(&fixture.origin());
+fn a_bound_credential_is_shown_rotated_and_removed_without_disclosure() {
+    const REGISTRY: &str = "https://registry.example.com/fixtures/";
+    let scene = scene(REGISTRY);
     let data = &scene.data;
-    let origin = fixture.origin();
+    let origin = REGISTRY.to_owned();
 
     // The secret is read from piped input, one line ending removed.
     let output = bind(
@@ -334,33 +337,16 @@ fn a_bound_credential_is_shown_sent_rotated_and_removed_without_disclosure() {
         credentials[0]["binding"]["credential_id"],
         first_id.as_str()
     );
-    assert!(
-        credentials[0]["origin"]
-            .as_str()
-            .expect("origin")
-            .starts_with("http://127.0.0.1:")
-    );
-
-    // A fetch sends exactly the bearer header and reports only the identifier.
-    let url = format!("{origin}pkg.bin");
-    let output = fetch(&scene, &url, "pkg.bin");
-    assert_success(&output);
-    assert_no_secret(&output);
-    let report = json_output(&output)["fetch"].clone();
-    assert_eq!(report["credential_id"], first_id.as_str());
-    assert_eq!(report["bytes"], BODY.len());
-    let head = fixture.finish();
-    assert!(
-        head.lines()
-            .any(|line| line.eq_ignore_ascii_case(&format!("authorization: Bearer {SENTINEL}"))),
-        "{head}"
+    assert_eq!(
+        credentials[0]["origin"].as_str().expect("origin"),
+        "https://registry.example.com:443/fixtures/"
     );
     let audit = run_cli(data, &["workspace", "audit", "--limit", "100"]);
     assert_success(&audit);
     assert_no_secret(&audit);
     assert!(
         String::from_utf8_lossy(&audit.stdout).contains(first_id.as_str()),
-        "the fetch start names the credential"
+        "the binding names the credential"
     );
 
     // Rotation binds a new identifier (now `basic`) and deletes the old item.
@@ -428,9 +414,9 @@ fn a_bound_credential_is_shown_sent_rotated_and_removed_without_disclosure() {
 /// Refused input records nothing and stores nothing.
 #[test]
 fn refused_registry_credential_input_records_nothing() {
-    let scene = scene("http://127.0.0.1:9/fixtures/");
+    let scene = scene("https://registry.example.com/fixtures/");
     let data = &scene.data;
-    let origin = "http://127.0.0.1:9/fixtures/";
+    let origin = "https://registry.example.com/fixtures/";
     let before = revision(data);
 
     // Empty or oversized input is refused as credential input.
@@ -469,7 +455,7 @@ fn refused_registry_credential_input_records_nothing() {
     ));
     assert_control_error(&bind(
         &scene,
-        "http://127.0.0.1:9/other/",
+        "https://registry.example.com/other/",
         "bearer",
         SENTINEL.as_bytes(),
     ));
@@ -545,11 +531,11 @@ fn a_fetch_to_an_unbound_origin_sends_no_authorization() {
 /// Removing a profile deletes every credential bound to its origins.
 #[test]
 fn removing_a_package_profile_deletes_its_credentials() {
-    let scene = scene("http://127.0.0.1:9/fixtures/");
+    let scene = scene("https://registry.example.com/fixtures/");
     let data = &scene.data;
     let mut ids = Vec::new();
     for origin in [
-        "http://127.0.0.1:9/fixtures/",
+        "https://registry.example.com/fixtures/",
         "https://cdn.example.com/files/",
     ] {
         let output = bind(&scene, origin, "bearer", SENTINEL.as_bytes());
@@ -584,6 +570,50 @@ fn removing_a_package_profile_deletes_its_credentials() {
         &["workspace", "package-profile-show", PROFILE],
     ));
     assert_no_secret_in_files(data);
+}
+
+/// Through the real CLI, a credential is refused for a plain `http` origin,
+/// even a literal loopback one, before anything is stored or recorded, and a
+/// profile cannot declare `http://localhost` (ADR-0178).
+#[test]
+fn a_plain_http_origin_takes_no_credential_and_localhost_http_is_refused() {
+    let origin = "http://127.0.0.1:9/fixtures/";
+    let scene = scene(origin);
+    let data = &scene.data;
+    let before = revision(data);
+    for (auth, input) in [("bearer", SENTINEL), ("basic", ROTATED)] {
+        let output = bind(&scene, origin, auth, input.as_bytes());
+        assert_control_error(&output);
+        assert_no_secret(&output);
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("https"),
+            "the refusal names the rule"
+        );
+    }
+    assert_eq!(revision(data), before, "no refused command was recorded");
+    #[cfg(windows)]
+    assert!(
+        !data.join("credentials-v1").exists(),
+        "no native credential was stored"
+    );
+    assert_no_secret_in_files(data);
+
+    for registry in ["http://localhost:9/fixtures/", "http://LocalHost:9/"] {
+        let output = run_cli(
+            data,
+            &[
+                "workspace",
+                "package-profile-add",
+                "local",
+                "--registry",
+                registry,
+                "--revision",
+                &revision(data).to_string(),
+            ],
+        );
+        assert_control_error(&output);
+    }
+    assert_eq!(revision(data), before, "no profile was recorded");
 }
 
 /// Capabilities report that registry credentials are available with the

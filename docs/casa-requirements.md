@@ -129,7 +129,7 @@ label (3.1.1). OMGCode is a client of provider tokens; their storage is 6.7.1.
 
 | ID | ASVS | Requirement (summary) | Status | How OMGCode meets it, and evidence |
 | --- | --- | --- | --- | --- |
-| 4.1.1 | 9.1.2 | TLS for all connections, TLS 1.2 or later by default, no vulnerable ciphers. | Gap | Every hosted provider, sign-in, review host, web fetch, package, and update request uses a `reqwest` client with `native-tls`, HTTPS-only wherever the endpoint is not loopback. Every client starts from `builder` in `crates/omgcode-core/src/http_client.rs`, which sets TLS 1.2 as the minimum, and the workspace `clippy.toml` refuses any other way to start a client or change its TLS versions (ADR-0176). Evidence: `the_builder_sets_tls_1_2_as_the_minimum` in `crates/omgcode-core/src/http_client/tests.rs`, and each client's untrusted-certificate test (4.1.2), which also asserts that its ClientHello offers TLS 1.2 or later only. Ciphers are the platform's (4.1.4). Loopback model connections use plain HTTP by the owner's decision ([E-1](#accepted-exceptions)). What remains is a package registry origin on `localhost`, `127.0.0.1`, or `::1`, which may be plain HTTP and carry a bound credential ([G-5](#gaps)). |
+| 4.1.1 | 9.1.2 | TLS for all connections, TLS 1.2 or later by default, no vulnerable ciphers. | Met | Every hosted provider, sign-in, review host, web fetch, package, and update request uses a `reqwest` client with `native-tls`, HTTPS-only wherever the endpoint is not loopback. Every client starts from `builder` in `crates/omgcode-core/src/http_client.rs`, which sets TLS 1.2 as the minimum, and the workspace `clippy.toml` refuses any other way to start a client or change its TLS versions (ADR-0176). Evidence: `the_builder_sets_tls_1_2_as_the_minimum` in `crates/omgcode-core/src/http_client/tests.rs`, and each client's untrusted-certificate test (4.1.2), which also asserts that its ClientHello offers TLS 1.2 or later only. Ciphers are the platform's (4.1.4). Loopback model connections use plain HTTP by the owner's decision ([E-1](#accepted-exceptions)). A package registry origin may use plain HTTP only to the literal addresses `127.0.0.1` and `[::1]`, never to a name such as `localhost`, and never with a registry credential: binding one to an `http` origin is refused, and a binding recorded earlier is never read, so the fetch sends nothing ([ADR-0178](adr/0178-send-no-registry-credential-over-plain-http.md); `plain_http_to_a_name_or_another_address_is_refused` in `crates/omgcode-core/src/control/package/tests.rs`, `a_credential_on_a_plain_http_origin_is_refused_before_any_request` and `an_earlier_localhost_http_origin_is_refused_before_any_request` in `crates/omgcode-core/src/packages/tests.rs`, `a_plain_http_origin_takes_no_credential_and_localhost_http_is_refused` in `crates/omgcode-cli/tests/package_credential_workflow.rs`). That loopback traffic carries no credential and never leaves the host, and E-1 does not cover it. |
 | 4.1.2 | 9.2.1 | Connections use trusted certificates; self-signed ones only when pinned. | Met | Clients keep `native-tls` certificate and host name verification against the system trust store. `clippy.toml` refuses the methods that turn either off, and the [security rules](security-coding-rules.md#git-and-credentials) forbid that (ADR-0176). Each client refuses a self-signed loopback fixture: `the_chat_client_refuses_an_untrusted_certificate` (`crates/omgcode-core/src/provider.rs`), `the_list_client_refuses_an_untrusted_certificate` (`provider/models.rs`), `the_sign_in_client_refuses_an_untrusted_certificate` (`provider/chatgpt/tests.rs`), `the_device_flow_client_refuses_an_untrusted_certificate` (`provider/github_device/tests.rs`), `the_fetch_client_refuses_an_untrusted_certificate` (`web_fetch/tests.rs`), `the_update_client_refuses_an_untrusted_certificate` (`update_check/tests.rs`), `the_package_client_refuses_an_untrusted_certificate` (`packages/tests.rs`), `every_review_host_client_refuses_an_untrusted_certificate` (`review_host/client/tests.rs`), and `a_builder_client_refuses_a_self_signed_certificate` (`http_client/tests.rs`). `a_client_that_trusts_the_fixture_gets_its_reply` shows that the refusals come from trust alone. |
 | 4.1.3 | none | No weak cryptography that affects confidentiality or integrity. | Met | Digests use SHA-256 (`sha2`), secrets use DPAPI or the Secret Service (6.7.1), ID tokens are checked with RS256 (`rsa`), and sign-in values come from the operating system's random source (`getrandom`). SHA-1 appears only as Git's object naming through `gix`, a format identity that no security decision rests on. |
 | 4.1.4 | 6.2.1 | Cryptographic modules fail securely, with no padding oracle. | By design | OMGCode implements no cipher and offers no decryption endpoint. TLS is the platform's; DPAPI and Secret Service failures stop the operation (6.7.1). |
@@ -164,15 +164,21 @@ label (3.1.1). OMGCode is a client of provider tokens; their storage is 6.7.1.
 
 ## Gaps
 
-Each gap is open until a change fixes it and moves its requirement's status.
-Under rule 4, these are fixed before further feature work. Gap numbers are
-never reused; G-3 became [E-1](#accepted-exceptions) by the owner's decision,
-and ADR-0176 closed G-2 (no minimum TLS version) and G-4 (no test that
-certificate verification stays on).
+**No gap is open.** That is this project's own assessment, not an assessor's.
 
-| Gap | Requirement | What is missing | Fix that would close it |
+A newly found gap is listed here, with its requirement, what is missing, and
+the fix that would close it. It stays open until a change fixes it and moves
+its requirement's status. Under rule 4, it is fixed before further feature
+work. Gap numbers are never reused, so the next one is G-7.
+
+| Closed gap | Requirement | What was missing | Closed by |
 | --- | --- | --- | --- |
-| G-5 | 4.1.1 | `parse_origin` in `crates/omgcode-core/src/control/package.rs` accepts an `http` registry origin for `localhost`, `127.0.0.1`, or `::1`, described as a test fixture but open to any operator profile. `packages fetch` then sends a bound credential to it in plain HTTP. `localhost` is a name, not a literal address. E-1 covers only model connections. | Restrict `http` origins to test builds, or refuse a credential binding on an `http` origin and accept only literal loopback addresses; or the owner accepts it as an exception through an ADR. |
+| G-1 | 6.1.1 | No check of the lockfiles against a vulnerability database. | [ADR-0172](adr/0172-check-the-lockfiles-for-known-vulnerabilities-with-osv-scanner.md) |
+| G-2 | 4.1.1 | No minimum TLS version on five clients. | [ADR-0176](adr/0176-start-every-http-client-from-one-builder-with-a-tls-1-2-floor.md) |
+| G-3 | 4.1.1 | Plain HTTP on loopback model connections. | Not fixed: accepted by the owner as [E-1](#accepted-exceptions) |
+| G-4 | 4.1.2 | No test that certificate verification stays on. | [ADR-0176](adr/0176-start-every-http-client-from-one-builder-with-a-tls-1-2-floor.md) |
+| G-5 | 4.1.1 | A registry credential could cross plain HTTP, and a plain-HTTP package origin could be the name `localhost`. | [ADR-0178](adr/0178-send-no-registry-credential-over-plain-http.md) |
+| G-6 | 5.1.2 (project rule) | The review host client followed redirects within its origin, with the token. | [ADR-0177](adr/0177-follow-no-review-host-redirect.md) |
 
 Evidence limits that are not CASA gaps: the desktop crate's tests run only in
 CI, several Windows paths have not run on a real Windows host, and no hosted

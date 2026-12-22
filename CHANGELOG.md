@@ -196,6 +196,34 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.108.7: a registry credential is never sent over plain HTTP, and a
+  package registry origin uses plain HTTP only to a literal loopback address
+  ([ADR-0178](docs/adr/0178-send-no-registry-credential-over-plain-http.md)).
+  This closes CASA gap G-5, the last open gap of 4.1.1, which is now Met.
+  - **Credentials.** `workspace package-credential-set` refuses an origin
+    that is not `https`, even `http://127.0.0.1`, before anything is stored
+    or recorded. A binding on an `http` origin that an earlier version
+    recorded still replays but is never read: `packages fetch` refuses
+    before its start record and before it opens the credential store, sends
+    nothing, and names the credential identifier and
+    `package-credential-remove`, which still accepts the origin. A bound
+    `http://localhost` origin gets this error, not only the generic `http`
+    refusal.
+  - **Origins.** A new `http` origin must name `127.0.0.1` or `[::1]`.
+    `localhost`, any other name, another loopback address, and an
+    IPv4-mapped address are refused. A profile recorded earlier with
+    `http://localhost` still opens, cannot be declared again, and its fetch
+    is refused before a name is resolved. `https` origins are unchanged, and
+    exception E-1 for loopback model connections is not widened.
+  - **Tests.** The core package tests that check the `Authorization` header
+    on a plain-HTTP loopback fixture opt in through a `cfg(test)`-only,
+    per-thread switch that a shipped build does not have; every other test
+    sees the shipped rule. The CLI credential workflow now binds to `https`
+    origins and checks the `http` and `localhost` refusals; it no longer
+    checks the header on the wire.
+  - Only the Linux core and CLI tests ran locally, against a real Secret
+    Service. Windows and the desktop crate are left to CI.
+
 - Version 0.108.6: the review host client follows no redirect, not even one
   within the host's recorded REST origin, which closes CASA gap G-6
   ([ADR-0177](docs/adr/0177-follow-no-review-host-redirect.md)).

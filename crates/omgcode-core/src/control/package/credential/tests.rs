@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use crate::control::{
     FILE_NAME, PackageProfileDeclaration, ProviderProfileDeclaration,
-    credential as provider_binding,
+    credential as provider_binding, parse_origin,
 };
 use crate::test_support::private_data_root;
 
@@ -820,4 +820,191 @@ fn a_tampered_journal_with_a_bad_binding_is_refused_on_open() {
         matches!(ControlStore::open(data), Err(ControlError::Invalid(_))),
         "a binding for an undeclared origin must not replay"
     );
+}
+
+/// A data root with one profile that declares only `origin`.
+fn single_origin_fixture(origin: &str) -> Fixture {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let data = directory.path().join("data");
+    private_data_root(&data);
+    let mut store = ControlStore::open(&data).expect("control store");
+    let revision = store.revision();
+    store
+        .add_package_profile(
+            &PackageProfileDeclaration {
+                name: "registries".into(),
+                origins: vec![origin.into()],
+            },
+            revision,
+        )
+        .expect("package profile");
+    drop(store);
+    let credentials = CredentialStore::open(&data)
+        .expect("a native credential store is required (on Linux, an unlocked Secret Service)");
+    Fixture {
+        data,
+        credentials,
+        _directory: directory,
+    }
+}
+
+/// No credential is bound to a plain `http` origin, even a literal loopback
+/// one, and the refusal comes before any native write or journal record
+/// (ADR-0178).
+#[test]
+fn a_credential_is_never_bound_to_a_plain_http_origin() {
+    const LOOPBACK: &str = "http://127.0.0.1:9/fixtures/";
+    let fixture = single_origin_fixture(LOOPBACK);
+    let (data, credentials) = (&fixture.data, &fixture.credentials);
+    let mut store = fixture.store();
+    let entries = store.entries.len();
+    let revision = store.revision();
+    for auth in [PackageAuth::Bearer, PackageAuth::Basic] {
+        let result = store.set_package_credential(
+            credentials,
+            "registries",
+            LOOPBACK,
+            auth,
+            &secret(b"alice:pw-sentinel"),
+            revision,
+        );
+        assert!(
+            matches!(
+                &result,
+                Err(PackageCredentialError::Control(ControlError::PackageProfileRefused(reason)))
+                    if reason.contains("https")
+            ),
+            "{result:?}"
+        );
+    }
+    assert_eq!(store.revision(), revision);
+    assert_eq!(store.entries.len(), entries, "nothing was recorded");
+    assert!(store.package_profiles()[0].credentials().is_empty());
+    drop(store);
+    assert!(!contains(&journal(data), b"sentinel"));
+    #[cfg(windows)]
+    assert!(!data.join("credentials-v1").exists());
+}
+
+/// A binding on a plain `http` origin, which only an earlier journal can hold,
+/// still replays and can be removed, but its secret is never read: the load
+/// is refused before the native store is asked (ADR-0178).
+#[test]
+fn an_earlier_plain_http_binding_is_never_read_and_can_be_removed() {
+    const LOOPBACK: &str = "http://127.0.0.1:9/fixtures/";
+    const EARLIER: &str = "http://localhost:9/fixtures/";
+    let fixture = single_origin_fixture(LOOPBACK);
+    let credentials = &fixture.credentials;
+    // Record the binding as an earlier version could, through the test-only
+    // opt-in, then end the opt-in so the shipped rule applies.
+    let set = {
+        let _allowed = super::super::allow_plain_http_credentials_on_this_thread();
+        let mut store = fixture.store();
+        let revision = store.revision();
+        store
+            .set_package_credential(
+                credentials,
+                "registries",
+                LOOPBACK,
+                PackageAuth::Bearer,
+                &secret(SENTINEL),
+                revision,
+            )
+            .expect("bind through the test-only opt-in")
+    };
+    // Rewrite the journal so the origin is `localhost`, as before ADR-0178.
+    let path = fixture.data.join(FILE_NAME);
+    let text = fs::read_to_string(&path).expect("journal text");
+    let earlier = text
+        .replace("\"host\":\"127.0.0.1\"", "\"host\":\"localhost\"")
+        .replace(&origin(LOOPBACK).render(), "http://localhost:9/fixtures/");
+    assert_ne!(text, earlier);
+    fs::write(&path, earlier).expect("write the earlier journal");
+
+    let mut store = fixture.store();
+    let id = profile_id(&store);
+    let recorded = store.package_profiles()[0].profile().origins()[0].clone();
+    assert_eq!(recorded.host(), "localhost");
+    // Delete the item first: a load that read it before refusing would then
+    // fail with the store's not-found error instead.
+    credentials
+        .delete(set.binding.id())
+        .expect("remove the item before the load");
+    assert!(matches!(
+        store.check_package_credential_transport(id, &recorded),
+        Err(PackageCredentialUseError::PlainHttp { credential_id })
+            if &credential_id == set.binding.id()
+    ));
+    let result = store.load_package_credential(credentials, id, &recorded);
+    assert!(
+        matches!(
+            &result,
+            Err(PackageCredentialUseError::PlainHttp { credential_id })
+                if credential_id == set.binding.id()
+        ),
+        "{result:?}"
+    );
+    let message = result.expect_err("refused").to_string();
+    assert!(message.contains("package-credential-remove"), "{message}");
+    assert!(!message.contains("omgcode-registry-sentinel"), "{message}");
+    // Rebinding the earlier origin is refused, but removal still works and
+    // deletes the native item.
+    let revision = store.revision();
+    assert!(matches!(
+        store.set_package_credential(
+            credentials,
+            "registries",
+            EARLIER,
+            PackageAuth::Bearer,
+            &secret(SENTINEL),
+            revision,
+        ),
+        Err(PackageCredentialError::Control(_))
+    ));
+    let removal = store
+        .remove_package_credential(credentials, "registries", EARLIER, revision)
+        .expect("an earlier binding can be removed");
+    assert_eq!(&removal.removed, set.binding.id());
+    assert!(removal.orphan.is_none());
+    assert!(matches!(
+        credentials.load(set.binding.id()),
+        Err(CredentialError::NotFound)
+    ));
+}
+
+/// The same refusal holds for a literal loopback `http` binding without the
+/// test-only opt-in, so a shipped build never reads one.
+#[test]
+fn a_literal_loopback_http_binding_is_not_read_without_the_test_opt_in() {
+    const LOOPBACK: &str = "http://[::1]:9/fixtures/";
+    let fixture = single_origin_fixture(LOOPBACK);
+    let credentials = &fixture.credentials;
+    let allowed = super::super::allow_plain_http_credentials_on_this_thread();
+    let mut store = fixture.store();
+    let revision = store.revision();
+    let set = store
+        .set_package_credential(
+            credentials,
+            "registries",
+            LOOPBACK,
+            PackageAuth::Bearer,
+            &secret(SENTINEL),
+            revision,
+        )
+        .expect("bind through the test-only opt-in");
+    let id = profile_id(&store);
+    assert!(
+        store
+            .load_package_credential(credentials, id, &origin(LOOPBACK))
+            .expect("read with the opt-in")
+            .is_some()
+    );
+    drop(allowed);
+    assert!(matches!(
+        store.load_package_credential(credentials, id, &origin(LOOPBACK)),
+        Err(PackageCredentialUseError::PlainHttp { .. })
+    ));
+    credentials
+        .delete(set.binding.id())
+        .expect("clean up the item");
 }
