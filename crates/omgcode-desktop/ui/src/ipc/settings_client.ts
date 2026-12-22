@@ -413,6 +413,13 @@ export const settingsApi = {
       revision,
       workspace_id: workspaceId,
     }),
+  /**
+   * Windows only. Revokes the grants that no longer work and makes the ones OMGCode needs now, for
+   * every workspace, worktree, and Claude Code connection, after one system confirmation that names
+   * each folder (ADR-0181). Only the revision is sent.
+   */
+  repairAccess: (revision: number) =>
+    invokeCommand<SettingsOverview>("settings_repair_access", { revision }),
   /** Windows only. Revokes one container grant after a system confirmation. */
   revokeContainerGrant: (revision: number, grantId: string) =>
     invokeCommand<SettingsOverview>("settings_revoke_container_grant", {

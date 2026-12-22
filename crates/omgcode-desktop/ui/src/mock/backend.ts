@@ -2674,6 +2674,68 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             state: "active",
           });
         });
+      // Like Rust (ADR-0181): grants that did not settle are made again, each workspace gets its
+      // own folder, the worker's, and its assigned profiles' roots, and each Claude Code connection
+      // its four. The confirmation is accepted.
+      case "settings_repair_access":
+        return changeSettings(args, () => {
+          if (!settings.container_grants_supported) {
+            fail("unsupported_platform", "Container grants exist only on Windows.");
+          }
+          const active = settings.container_grants.filter((grant) => grant.state === "active");
+          const missing = settings.workspaces
+            .flatMap(({ workspace_id, folder_display }) => [
+              { workspace_id, directory: folder_display, access: "read_write" as const },
+              { workspace_id, directory: MOCK_WORKER_FOLDER, access: "read_execute" as const },
+            ])
+            .filter(
+              (need) =>
+                !active.some(
+                  (grant) =>
+                    grant.workspace_id === need.workspace_id &&
+                    grant.directory === need.directory &&
+                    grant.access === need.access,
+                ),
+            );
+          const roots = settings.workspaces.flatMap((workspace) =>
+            settings.toolchain_profiles
+              .filter((profile) => mockAssigned(workspace, profile.name))
+              .flatMap((profile) => profile.read_only_roots)
+              .filter((root) => mockGrantNeed(workspace.workspace_id, root) === "needs_grant")
+              .map((root) => ({ workspace_id: workspace.workspace_id, root })),
+          );
+          const connections = settings.provider_profiles.flatMap(({ claude_code }) =>
+            claude_code && !mockClaudeCodeSettled(claude_code.grants) ? [claude_code] : [],
+          );
+          if (
+            missing.length === 0 &&
+            roots.length === 0 &&
+            connections.length === 0 &&
+            active.length === settings.container_grants.length
+          ) {
+            fail(
+              "nothing_to_repair",
+              "Every sandbox grant OMGCode needs is in place, so there is nothing to repair.",
+            );
+          }
+          settings.container_grants = [
+            ...active,
+            ...missing.map((need) => ({
+              ...need,
+              grant_id: mockGrantId(),
+              state: "active" as const,
+            })),
+          ];
+          for (const { workspace_id, root } of roots) {
+            // An earlier root in this list can be this one, or hold it.
+            if (mockGrantNeed(workspace_id, root) === "needs_grant") {
+              mockGrant(workspace_id, root);
+            }
+          }
+          for (const setup of connections) {
+            setup.grants = claudeCodeGrants(setup.config_folder);
+          }
+        });
       case "settings_revoke_container_grant":
         return changeSettings(args, () => {
           const index = settings.container_grants.findIndex(
@@ -2963,6 +3025,13 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       { role: "runtime", directory: "C:\\Data\\claude-code\\run", state: "active" },
       { role: "relay", directory: "C:\\OMGCode", state: "active" },
     ];
+  }
+
+  /** Whether a Claude Code connection holds an active grant for each of its four roles. */
+  function mockClaudeCodeSettled(grants: readonly ClaudeCodeGrantView[]): boolean {
+    return claudeCodeGrants("").every(({ role }) =>
+      grants.some((grant) => grant.role === role && grant.state === "active"),
+    );
   }
 
   function claudeCodeSetup(name: string) {

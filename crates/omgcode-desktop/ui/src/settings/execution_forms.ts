@@ -19,6 +19,9 @@ export const PACKAGE_HELP =
   "A package-network profile records registry origins as configuration only. No run uses it and it grants no network access. Registry credentials are bound with the trusted CLI, not here. Removing a profile also unbinds and deletes the credentials bound to its origins. A profile cannot be edited: remove it and add it again.";
 export const GRANT_HELP =
   "OMGCode runs each workspace's commands in that workspace's own AppContainer, a Windows sandbox that starts with no access to your files. A container grant adds the sandbox to one folder's access-control list on disk and stays until you revoke it. Every run needs read and write on the workspace's own folder, which registering the folder grants; a toolchain outside it needs read and execute, which turning its profile on for the workspace grants. Grant other folders here. A grant that shows pending or revoking did not finish: Revoke tries again.";
+export const REPAIR_ACCESS_LABEL = "Repair sandbox access…";
+export const REPAIR_ACCESS_HELP =
+  "Use this after you extract a new copy of OMGCode, or when a workspace says a grant is missing. It removes the grants that no longer work and makes the ones that every workspace, worktree, and Claude Code connection needs now. You see every folder and confirm once in a system dialog.";
 export const GRANT_READ_WRITE_HINT =
   "Lets the commands OMGCode runs for this workspace read and write its own folder, which every run needs. No folder dialog opens, because read and write can only be granted on the workspace's own folder. You confirm in a system dialog.";
 export const GRANT_READ_EXECUTE_HINT =
@@ -387,6 +390,16 @@ export function grantsGroup(ctx: SectionContext): HTMLElement {
   return block(
     "Container grants",
     GRANT_HELP,
+    el(
+      "div",
+      { class: "repair-access" },
+      el("p", { class: "section-help", text: REPAIR_ACCESS_HELP }),
+      el(
+        "div",
+        { class: "row-actions" },
+        button(REPAIR_ACCESS_LABEL, () => ctx.submit(ctx.actions.repairAccess())),
+      ),
+    ),
     form,
     list(grantRows(ctx), "No container grant is recorded."),
   );

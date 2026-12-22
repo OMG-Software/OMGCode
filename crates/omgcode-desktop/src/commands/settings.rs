@@ -1069,6 +1069,32 @@ pub async fn settings_grant_git_worker_folder(
     .await
 }
 
+/// `settings` only, Windows only. After one native confirmation that names
+/// every folder, revokes the sandbox grants that no longer work and makes the
+/// ones the workspaces, session worktrees, and Claude Code connections need
+/// now (ADR-0181). The webview sends only the revision and names no folder.
+///
+/// # Errors
+///
+/// `forbidden_window`, or the service's error (`unsupported_platform`,
+/// `nothing_to_repair`, `cancelled`, `stale_revision`,
+/// `access_repair_incomplete`, `runs_not_stopped`, or `control` with core's
+/// reason).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn settings_repair_access(
+    webview: Webview,
+    state: Service<'_>,
+    revision: u64,
+) -> Result<SettingsOverview, CommandError> {
+    authorize(Command::SettingsRepairAccess, webview.label())?;
+    let prompt = NativePrompt::new(webview.window());
+    let request = SettingsRevisionRequest { revision };
+    blocking(&state, move |service| {
+        service.settings_repair_access(request, &prompt)
+    })
+    .await
+}
+
 /// `settings` only. Opens a native file dialog for the `claude` program and a
 /// native folder dialog for its sign-in folder, then, after a native
 /// confirmation that names both, records a Claude Code connection

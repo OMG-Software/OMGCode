@@ -153,7 +153,7 @@ meaningful alternative does not need an ADR.
 | [0136: Group the settings window into six pages of cards](0136-group-the-settings-window-into-six-pages-of-cards.md) | Accepted; extended by ADR-0137 | 2026-12-02 |
 | [0137: Use the Cards design in the main and approvals windows](0137-use-the-cards-design-in-the-main-and-approvals-windows.md) | Accepted | 2026-12-02 |
 | [0138: Add the GitHub CLI to the generated toolchain profiles](0138-add-the-github-cli-to-the-generated-toolchain-profiles.md) | Accepted | 2026-12-02 |
-| [0139: Show why the Git tools are not offered and grant the worker's folder](0139-show-why-the-git-tools-are-not-offered-and-grant-the-worker-folder.md) | Accepted | 2026-12-02 |
+| [0139: Show why the Git tools are not offered and grant the worker's folder](0139-show-why-the-git-tools-are-not-offered-and-grant-the-worker-folder.md) | Accepted; amended by ADR-0181 | 2026-12-02 |
 | [0140: Keep approval records in their own rotating journal](0140-keep-approval-records-in-their-own-rotating-journal.md) | Accepted | 2026-12-02 |
 | [0141: Review pull requests from registered hosts in an isolated review folder](0141-review-pull-requests-from-registered-hosts-in-an-isolated-review-folder.md) | Accepted | 2026-12-03 |
 | [0142: Record a skill's purpose and bind one review skill to a session](0142-record-a-skills-purpose-and-bind-one-review-skill-to-a-session.md) | Accepted | 2026-12-03 |
@@ -163,7 +163,7 @@ meaningful alternative does not need an ADR.
 | [0146: Say why a review could not reach its pull request, and show how to create a token](0146-say-why-a-review-could-not-reach-its-pull-request-and-show-how-to-create-a-token.md) | Accepted | 2026-12-05 |
 | [0147: Give a bound gh profile a GitHub review host's token](0147-give-a-bound-gh-profile-a-github-review-hosts-token.md) | Accepted | 2026-12-05 |
 | [0148: Sign a GitHub review host in through the OAuth device flow](0148-sign-a-github-review-host-in-through-the-oauth-device-flow.md) | Accepted | 2026-12-07 |
-| [0149: Sign source control accounts in through Git Credential Manager and give validated git and gh runs a workspace's accounts](0149-sign-source-control-accounts-in-through-git-credential-manager-and-give-validated-git-and-gh-runs-a-workspaces-accounts.md) | Accepted | 2026-12-09 |
+| [0149: Sign source control accounts in through Git Credential Manager and give validated git and gh runs a workspace's accounts](0149-sign-source-control-accounts-in-through-git-credential-manager-and-give-validated-git-and-gh-runs-a-workspaces-accounts.md) | Accepted; amended by ADR-0181 | 2026-12-09 |
 | [0150: Configure the chat completion timeout and default tool calls to 500](0150-configure-the-chat-completion-timeout-and-default-tool-calls-to-500.md) | Accepted | 2026-12-14 |
 | [0151: Publish Linux distribution packages in the latest release](0151-publish-linux-distribution-packages-in-the-latest-release.md) | Accepted | 2026-12-14 |
 | [0152: Guide a first run through setup in the settings window](0152-guide-a-first-run-through-setup-in-the-settings-window.md) | Accepted | 2026-12-14 |
@@ -193,4 +193,5 @@ meaningful alternative does not need an ADR.
 | [0178: Send no registry credential over plain HTTP, and allow plain HTTP only to a literal loopback address](0178-send-no-registry-credential-over-plain-http.md) | Accepted; amends ADR-0034, ADR-0056 | 2026-12-21 |
 | [0179: Use DASA and LOCAL controls as the security baseline](0179-use-dasa-and-local-controls-as-the-security-baseline.md) | Accepted; supersedes ADR-0171 | 2026-12-22 |
 | [0180: Search only the system folder for libraries loaded by name](0180-search-only-the-system-folder-for-libraries-loaded-by-name.md) | Accepted; amends ADR-0124 | 2026-12-22 |
+| [0181: Repair every sandbox grant at once, and allow editor notes in a fetch's repository configuration](0181-repair-every-sandbox-grant-at-once.md) | Accepted; amends ADR-0139, ADR-0149 | 2026-12-22 |
 | [0182: Fail a pull request only for the advisories it brings in](0182-fail-a-pull-request-only-for-the-advisories-it-brings-in.md) | Accepted; amends ADR-0172 | 2026-12-22 |

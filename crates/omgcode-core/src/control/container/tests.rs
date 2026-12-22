@@ -695,18 +695,16 @@ mod windows {
                 store.revision(),
             )
             .expect("grant");
-        let moved = scene.toolchain.with_file_name("moved-toolchain");
-        fs::rename(&scene.toolchain, &moved).expect("move");
+        store.fail_next_revocation = true;
         assert!(store.revoke_container_grant(grant.id()).is_err());
         assert_eq!(
             store.container_grants()[0].state(),
             ContainerGrantState::Revoking
         );
         assert_eq!(
-            access(&moved, workspace),
+            access(&scene.toolchain, workspace),
             Some(ContainerAccess::ReadExecute)
         );
-        fs::rename(&moved, &scene.toolchain).expect("restore");
         let events = store.entries.len();
         store.revoke_container_grant(grant.id()).expect("retry");
         assert_eq!(
@@ -715,5 +713,50 @@ mod windows {
             "a retry does not request revocation twice"
         );
         assert_eq!(access(&scene.toolchain, workspace), None);
+    }
+
+    /// The grant on a folder that was moved is revoked where the folder is
+    /// now, and one on a deleted folder is recorded as revoked, also when
+    /// another folder took the path (ADR-0181). On ReFS, which finds no
+    /// folder by its identity, the grant stays `revoking`.
+    #[test]
+    fn grants_on_moved_and_deleted_folders_are_revoked() {
+        for deleted in [false, true] {
+            let scene = Scene::new();
+            let (mut store, workspace) = scene.store();
+            let grant = store
+                .grant_container_access(
+                    workspace,
+                    &scene.toolchain,
+                    ContainerGrantAccess::ReadExecute,
+                    store.revision(),
+                )
+                .expect("grant");
+            let moved = scene.toolchain.with_file_name("moved-toolchain");
+            if deleted {
+                fs::remove_dir(&scene.toolchain).expect("delete");
+            } else {
+                fs::rename(&scene.toolchain, &moved).expect("move");
+            }
+            fs::create_dir(&scene.toolchain).expect("another folder at the path");
+            if !crate::test_support::folders_found_by_identity(&scene.workspace) {
+                assert!(matches!(
+                    store.revoke_container_grant(grant.id()),
+                    Err(ControlError::Container(_))
+                ));
+                assert_eq!(
+                    store.container_grants()[0].state(),
+                    ContainerGrantState::Revoking
+                );
+                continue;
+            }
+            store
+                .revoke_container_grant(grant.id())
+                .expect("revoked by identity");
+            assert!(store.container_grants().is_empty());
+            if !deleted {
+                assert_eq!(access(&moved, workspace), None);
+            }
+        }
     }
 }

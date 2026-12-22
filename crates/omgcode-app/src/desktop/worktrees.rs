@@ -58,6 +58,13 @@ impl DesktopError {
                 Self::execution("worktree_fetch_failed", message.clone())
             }
             SessionWorktreeError::Cancelled => Self::cancelled(),
+            other if other.code() == "git_worker_not_granted" => Self::execution(
+                other.code(),
+                format!(
+                    "{other}. A new copy of OMGCode needs new grants: in Settings, open Sandbox \
+                     grants and choose Repair sandbox access."
+                ),
+            ),
             other => Self::execution(other.code(), other.to_string()),
         }
     }

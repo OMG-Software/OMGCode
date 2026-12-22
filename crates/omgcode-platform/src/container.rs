@@ -143,6 +143,61 @@ pub fn revoke(path: &Path, expected: DirectoryIdentity, name: &ContainerName) ->
     }
 }
 
+/// What a search for a directory by its recorded identity found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecordedDirectory {
+    /// The directory is on its volume, at its recorded path or another.
+    Found,
+    /// Its volume holds no directory with that identity: it was deleted.
+    Gone,
+}
+
+/// Look for the directory `expected` on the drive of the path `recorded`,
+/// wherever on that drive it is now, such as after a move or in the Recycle
+/// Bin. Nothing is changed. Windows NTFS only.
+///
+/// # Errors
+///
+/// When the answer is not certain: another volume or none at the drive
+/// letter, a filesystem other than NTFS, or a directory that cannot be opened.
+pub fn locate_by_identity(
+    recorded: &Path,
+    expected: DirectoryIdentity,
+) -> io::Result<RecordedDirectory> {
+    #[cfg(windows)]
+    {
+        windows::locate_by_identity(recorded, expected)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (recorded, expected);
+        Err(unsupported())
+    }
+}
+
+/// As [`revoke`], for the directory `expected` wherever on its drive it is
+/// now ([`locate_by_identity`]). [`RecordedDirectory::Gone`] means it was
+/// deleted, and its entry with it. No other directory is ever changed.
+///
+/// # Errors
+///
+/// As [`locate_by_identity`], and when the entry could not be removed.
+pub fn revoke_by_identity(
+    recorded: &Path,
+    expected: DirectoryIdentity,
+    name: &ContainerName,
+) -> io::Result<RecordedDirectory> {
+    #[cfg(windows)]
+    {
+        windows::revoke_by_identity(recorded, expected, name)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (recorded, expected, name);
+        Err(unsupported())
+    }
+}
+
 /// Whether the AppContainer profile for `name` exists.
 pub fn profile_exists(name: &ContainerName) -> io::Result<bool> {
     #[cfg(windows)]
@@ -297,6 +352,8 @@ mod tests {
             grant(path, identity, &name, ContainerAccess::ReadWrite).expect_err("grant"),
             revoke(path, identity, &name).expect_err("revoke"),
             granted_access(path, &name).expect_err("check"),
+            locate_by_identity(path, identity).expect_err("locate"),
+            revoke_by_identity(path, identity, &name).expect_err("revoke by identity"),
             profile_exists(&name).expect_err("profile"),
             profile_folder(&name).expect_err("profile folder"),
             delete_profile(&name).expect_err("delete profile"),

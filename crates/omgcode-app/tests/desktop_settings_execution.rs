@@ -21,7 +21,8 @@ use omgcode_app::desktop::{
     Confirmation, ContainerGrantRequest, DesktopConfig, DesktopError, DesktopService,
     FolderPurpose, GitWorkerGrantRequest, GitWorkerState, GitWorkerView, PackageProfileAddRequest,
     ProfileAssignmentRequest, ProfileRemoveRequest, SettingsOverview, SettingsPrompt,
-    SourceControlSelectRequest, ToolchainProfileAddRequest, WebHostChangeRequest,
+    SettingsRevisionRequest, SourceControlSelectRequest, ToolchainProfileAddRequest,
+    WebHostChangeRequest,
 };
 use omgcode_core::control::{
     ContainerGrantAccess, ContainerGrantState, ControlStore, CredentialId, CredentialStore,
@@ -165,6 +166,10 @@ fn worker_view(service: &DesktopService, workspace: Uuid) -> GitWorkerView {
 
 fn worker_grant(revision: u64, workspace: Uuid) -> GitWorkerGrantRequest {
     wire(json!({ "revision": revision, "workspace_id": workspace }))
+}
+
+fn repair_request(revision: u64) -> SettingsRevisionRequest {
+    wire(json!({ "revision": revision }))
 }
 
 fn current_revision(data: &Path) -> u64 {
@@ -1205,6 +1210,10 @@ mod unsupported {
             error_of(service(&fixture.data).settings_revoke_container_grant(revoke, &silent));
         assert_eq!(error.code(), "unsupported_platform");
 
+        let error =
+            error_of(service(&fixture.data).settings_repair_access(repair_request(now), &silent));
+        assert_eq!(error.code(), "unsupported_platform");
+
         assert!(silent.asked().is_empty());
         assert_eq!(current_revision(&fixture.data), now);
         let overview = service(&fixture.data)
@@ -1445,6 +1454,111 @@ mod windows {
             worker_view(&desktop, workspace).state,
             GitWorkerState::FolderNotGranted
         );
+    }
+
+    /// The repair (ADR-0181) opens no folder dialog. Its one confirmation
+    /// names every folder, declining changes nothing, confirming makes the
+    /// Git worker ready, and a second repair finds nothing. A copy of OMGCode
+    /// in another folder then needs only its own grant, and the repair also
+    /// removes the earlier copy's, even though that folder was deleted. Real
+    /// grants on temporary folders; the fixture revokes them.
+    #[test]
+    fn one_repair_makes_the_git_worker_ready_and_replaces_a_deleted_releases_grant() {
+        let fixture = Fixture::new();
+        let workspace = with_workspace(&fixture);
+        let now = current_revision(&fixture.data);
+        let program = worker_program(&fixture);
+        let desktop = service_with_worker(&fixture.data, Some(&program));
+
+        let declined = ScriptedPrompt::new().answer(false);
+        let error = error_of(desktop.settings_repair_access(repair_request(now), &declined));
+        assert_eq!(error.code(), "cancelled");
+        let asked = declined.confirmations();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        for expected in ["project", "omgcode-release", "read, write, and execute"] {
+            assert!(asked[0].message.contains(expected), "{expected}: {asked:?}");
+        }
+        assert_eq!(current_revision(&fixture.data), now);
+        assert!(recorded_grants(&fixture.data).is_empty());
+
+        let accepted = ScriptedPrompt::new().answer(true);
+        desktop
+            .settings_repair_access(repair_request(now), &accepted)
+            .expect("the repair succeeds");
+        assert_eq!(
+            worker_view(&desktop, workspace).state,
+            GitWorkerState::Ready
+        );
+        assert_eq!(recorded_grants(&fixture.data).len(), 2);
+
+        let silent = ScriptedPrompt::new();
+        let now = current_revision(&fixture.data);
+        let error = error_of(desktop.settings_repair_access(repair_request(now), &silent));
+        assert_eq!(error.code(), "nothing_to_repair");
+        assert!(silent.asked().is_empty());
+
+        // The next version, extracted beside the first, which is then deleted.
+        let release = program.parent().expect("release folder");
+        let next = release.with_file_name("omgcode-next");
+        fs::create_dir(&next).expect("next release folder");
+        let found_by_identity = finds_folders_by_identity(&next);
+        let next_program = next.join("omgcode.exe");
+        fs::write(&next_program, b"worker").expect("next worker program");
+        fs::remove_dir_all(release).expect("delete the first release");
+        let desktop = service_with_worker(&fixture.data, Some(&next_program));
+        assert_eq!(
+            worker_view(&desktop, workspace).state,
+            GitWorkerState::FolderNotGranted
+        );
+        let accepted = ScriptedPrompt::new().answer(true);
+        desktop
+            .settings_repair_access(repair_request(now), &accepted)
+            .expect("the repair succeeds");
+        assert_eq!(
+            worker_view(&desktop, workspace).state,
+            GitWorkerState::Ready
+        );
+        let grants = recorded_grants(&fixture.data);
+        assert!(
+            grants
+                .iter()
+                .all(|(_, state, _)| *state == ContainerGrantState::Active),
+            "{grants:?}"
+        );
+        let earlier = grants
+            .iter()
+            .filter(|(_, _, folder)| folder.ends_with("omgcode-release"))
+            .count();
+        // ReFS cannot tell a deleted folder from a moved one, so there the
+        // earlier grant stays, beside the workspace's and the next release's.
+        let kept = usize::from(!found_by_identity);
+        assert_eq!((grants.len(), earlier), (2 + kept, kept), "{grants:?}");
+    }
+
+    /// Whether the volume that holds `folder` finds a folder by its identity:
+    /// NTFS does, and ReFS, which `TEMP` may also be on, does not.
+    fn finds_folders_by_identity(folder: &Path) -> bool {
+        use omgcode_platform::container::{RecordedDirectory, locate_by_identity};
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let folder = fs::canonicalize(folder).expect("canonical folder");
+        let handle = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&folder)
+            .expect("open the folder");
+        let identity = omgcode_platform::directory_identity(&handle).expect("identity");
+        match locate_by_identity(&folder, identity) {
+            Ok(found) => {
+                assert_eq!(found, RecordedDirectory::Found);
+                true
+            }
+            Err(error) => {
+                assert_eq!(error.kind(), std::io::ErrorKind::Unsupported, "{error}");
+                false
+            }
+        }
     }
 
     /// A confirmed grant records read and execute on the program's folder;

@@ -912,10 +912,9 @@ impl Drop for Scene {
 }
 
 /// A scene whose connection cannot be revoked when it is dropped, here
-/// because its granted relay folder was moved, keeps its folders, whose
-/// settings a retry needs. Once the folder is back, the same folder by its
-/// identity, the retry revokes the connection and deletes its container
-/// profile.
+/// because another holder has the settings open, keeps its folders, whose
+/// settings a retry needs. Once they are released, the retry revokes the
+/// connection and deletes its container profile.
 #[cfg(windows)]
 fn a_scene_whose_revocation_fails_keeps_its_folders() {
     let scene = Scene::new();
@@ -926,11 +925,10 @@ fn a_scene_whose_revocation_fails_keeps_its_folders() {
         .expect("the scene's folder")
         .path()
         .to_owned();
-    let (relay, moved) = (base.join("relay"), base.join("relay-moved"));
-    fs::rename(&relay, &moved).expect("move the relay folder away");
+    let held = ControlStore::open(&data).expect("hold the settings");
     drop(scene);
     assert!(base.is_dir(), "the scene's folders are kept");
-    fs::rename(&moved, &relay).expect("move the relay folder back");
+    drop(held);
     let revocation = ControlStore::open(&data)
         .expect("control store")
         .revoke_claude_code_grants("claude")

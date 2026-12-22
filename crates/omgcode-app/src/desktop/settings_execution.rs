@@ -408,7 +408,7 @@ and everything beneath it?
 
 The model's Git tools run in a helper, omgcode.exe from that folder, inside the workspace's AppContainer, the Windows sandbox its commands run in. The sandbox cannot start it until it can read the folder. This adds the sandbox to the folder's access-control list on disk, and it stays until you revoke it. Every file in the folder becomes readable by the workspace's commands, so keep OMGCode in a folder of its own.
 
-The grant belongs to this folder, not its path. Extract a new copy of OMGCode over the files in it and the grant stays. A folder deleted and extracted again needs a new grant, and the grant on the deleted folder cannot be revoked: leave it listed, because revoking it fails and stops every run in the workspace."
+The grant belongs to this folder, not its path. Extract a new copy of OMGCode over the files in it and the grant stays. A folder deleted and extracted again, or a copy extracted to another folder, needs a new grant: Repair sandbox access on the Sandbox grants page makes it and removes the earlier one."
         ),
     }
 }
@@ -1411,11 +1411,11 @@ mod tests {
         assert!(message.contains("Every file in the folder"));
         assert!(message.contains("folder of its own"));
         // Files replaced inside the kept folder keep its grant; only a folder
-        // deleted and extracted again needs a new one, and the old grant is
-        // left listed rather than revoked.
+        // deleted and extracted again needs a new one, which the repair makes
+        // for every workspace (ADR-0181).
         assert!(message.contains("over the files in it and the grant stays"));
-        assert!(message.contains("deleted and extracted again needs a new grant"));
-        assert!(message.contains("cannot be revoked"));
+        assert!(message.contains("another folder, needs a new grant"));
+        assert!(message.contains("Repair sandbox access"));
         assert!(!message.contains("needs this grant again"));
     }
 

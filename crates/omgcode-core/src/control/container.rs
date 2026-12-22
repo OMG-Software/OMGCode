@@ -226,6 +226,29 @@ pub fn container_name(workspace: WorkspaceId) -> Result<ContainerName, ControlEr
     .map_err(|_| ControlError::Invalid("workspace container name is invalid"))
 }
 
+/// Remove the container `name`'s entry from the recorded `directory`: at its
+/// recorded path, or, when that fails, by its identity wherever on its drive
+/// it is now. A directory its volume no longer holds has no entry left
+/// (ADR-0181). No other directory is changed.
+///
+/// # Errors
+///
+/// The failure at the recorded path, when the directory was not found by its
+/// identity and is not known to be deleted, or its entry was not removed.
+pub(super) fn remove_entry(
+    directory: &DirectoryRecord,
+    name: &ContainerName,
+) -> Result<(), ControlError> {
+    let path = directory.live_path()?;
+    let identity = directory.live_identity()?;
+    let Err(error) = platform::revoke(&path, identity, name) else {
+        return Ok(());
+    };
+    platform::revoke_by_identity(&path, identity, name)
+        .map(|_| ())
+        .map_err(|_| ControlError::Container(error))
+}
+
 impl ControlStore {
     /// Every recorded grant that has not been confirmed revoked.
     pub fn container_grants(&self) -> &[ContainerGrantStatus] {
@@ -629,7 +652,10 @@ impl ControlStore {
     ///
     /// This needs no settings revision and can run when the journal is
     /// otherwise full. A failed ACL change leaves the grant `revoking`; run the
-    /// revocation again. The directory must still be the recorded one.
+    /// revocation again. Only the recorded directory is changed: at its path,
+    /// or, on Windows NTFS, wherever on its drive it was moved (ADR-0181). One
+    /// that was deleted took its entry with it, so its grant is recorded as
+    /// revoked.
     pub fn revoke_container_grant(
         &mut self,
         grant_id: Uuid,
@@ -650,15 +676,13 @@ impl ControlStore {
                 self.revision(),
             )?;
         }
-        let live = status.grant.directory.live_path()?;
         #[cfg(test)]
         if std::mem::take(&mut self.fail_next_revocation) {
             return Err(ControlError::Container(std::io::Error::other(
                 "injected revocation failure",
             )));
         }
-        platform::revoke(&live, status.grant.directory.live_identity()?, &name)
-            .map_err(ControlError::Container)?;
+        remove_entry(&status.grant.directory, &name)?;
         self.append(Action::ContainerGrantRevoked { grant_id }, self.revision())?;
         let last = !self
             .snapshot
@@ -676,7 +700,7 @@ impl ControlStore {
 
     /// Keep read-write grants on the workspace itself, and keep read grants
     /// from reaching other workspaces through the development root.
-    fn check_grant_scope(
+    pub(super) fn check_grant_scope(
         &self,
         workspace: &DirectoryRecord,
         directory: &DirectoryRecord,

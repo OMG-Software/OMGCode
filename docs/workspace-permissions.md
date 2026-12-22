@@ -930,7 +930,9 @@ The tool is offered only when all of these hold at the start of a turn:
   <id> <folder> --access read-execute --revision <n>`, or with **Grant the
   Git worker's folder…** on the workspace's page in the `settings` window,
   which also shows which of these is missing
-  ([ADR-0139](adr/0139-show-why-the-git-tools-are-not-offered-and-grant-the-worker-folder.md));
+  ([ADR-0139](adr/0139-show-why-the-git-tools-are-not-offered-and-grant-the-worker-folder.md)),
+  or for every workspace at once with **Repair sandbox access…**
+  ([ADR-0181](adr/0181-repair-every-sandbox-grant-at-once.md));
   the model cannot.
 
 Offering reads recorded state and starts nothing, so a later read can still
