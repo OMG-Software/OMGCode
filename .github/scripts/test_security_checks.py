@@ -101,15 +101,15 @@ class BaselineTest(unittest.TestCase):
         for status in ("FAIL", "UNKNOWN", "N/A"):
             with self.subTest(status):
                 weaker = TEXT.replace(line, line.replace("| PASS |", f"| {status} |"))
-                change = f"DASA-1.1.2: PASS -> {status}: weaker"
+                change = f"DASA-1.1.2: PASS -> {status}"
                 self.assertEqual(
                     baseline.compare(TEXT, weaker),
-                    ([f"{change}, with no accepted exception"], []),
+                    ([f"{change}: weaker, with no accepted exception"], []),
                 )
                 excepted = weaker.replace("| E-1 | DASA-1.1.1 |", "| E-1 | DASA-1.1.2 |")
                 self.assertEqual(
                     baseline.compare(TEXT, excepted),
-                    ([], [f"{change}, under an accepted exception"]),
+                    ([], [f"{change}: weaker, under an accepted exception"]),
                 )
 
     def test_a_known_gap_cannot_become_not_applicable(self):
