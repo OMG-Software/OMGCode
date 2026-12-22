@@ -25,7 +25,8 @@ use super::claude_code::{
     ClaudeCodeGrant, ClaudeCodeGrantRole, ClaudeCodeGrantStatus, claude_code_container,
 };
 use super::container::{
-    ContainerGrantAccess, ContainerGrantState, ContainerGrantStatus, container_name,
+    ContainerGrantAccess, ContainerGrantState, ContainerGrantStatus, GrantBatch, GrantKind,
+    container_name,
 };
 use super::folders::broad_folder;
 use super::{ControlError, ControlStore, ProfilePlatform, Revocations, WorkspaceRegistration};
@@ -178,6 +179,8 @@ pub enum RepairSkip {
     /// The folder OMGCode runs from could not be opened, so no grant on it
     /// was planned.
     ReleaseUnavailable,
+    /// No `omgcode` program is beside the desktop application.
+    ProgramMissing,
     /// Core's grant rules refuse the folder.
     Refused(&'static str),
 }
@@ -201,6 +204,9 @@ impl RepairSkip {
             Self::ReleaseUnavailable => {
                 "OMGCode's own folder could not be opened, so its Git tools and Claude Code connections were not checked"
             }
+            Self::ProgramMissing => {
+                "it is not beside the desktop application, so the access of the Git tools and Claude Code connections was not checked"
+            }
             Self::Refused(reason) => reason,
         }
     }
@@ -209,7 +215,8 @@ impl RepairSkip {
 /// Something the repair leaves as it is.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SkippedRepair {
-    /// The folder as display-safe text.
+    /// The folder, the connection's name, or the missing program's, as
+    /// display-safe text.
     pub display: String,
     /// Why.
     pub reason: RepairSkip,
@@ -406,7 +413,7 @@ impl ControlStore {
             .filter(|workspace| self.worktree(workspace.id()).is_none());
         for owner in owners {
             let mut group = AccessRepairPlan::default();
-            self.plan_container(owner, release.as_ref(), checks, &mut group);
+            self.plan_container(owner, release.as_ref(), checks, &plan, &mut group);
             let held = plan.revoke.len() + plan.grant.len();
             if held > 0 && held + group.revoke.len() + group.grant.len() > MAX_REPAIR_STEPS {
                 plan.more = true;
@@ -426,14 +433,21 @@ impl ControlStore {
         plan
     }
 
-    /// The folder that holds `program`, unless it must not be granted or
-    /// cannot be opened, which the plan then says.
+    /// The folder that holds `program`, unless there is no program, or its
+    /// folder must not be granted or cannot be opened, which the plan then
+    /// says.
     fn release_folder(
         &self,
         program: Option<&Path>,
         plan: &mut AccessRepairPlan,
     ) -> Option<DirectoryRecord> {
-        let program = program?;
+        let Some(program) = program else {
+            plan.skip_named(
+                format!("{}{}", RELEASE_PROGRAMS[0], std::env::consts::EXE_SUFFIX),
+                RepairSkip::ProgramMissing,
+            );
+            return None;
+        };
         let captured = program.parent().and_then(|folder| {
             let record = DirectoryRecord::capture(folder).ok()?;
             let path = record.live_path().ok()?;
@@ -454,11 +468,13 @@ impl ControlStore {
     }
 
     /// Plan one container: the workspace `owner` and its session worktrees.
+    /// `earlier` is what the repair changes for other workspaces first.
     fn plan_container(
         &self,
         owner: &WorkspaceRegistration,
         release: Option<&DirectoryRecord>,
         checks: &Checks<'_>,
+        earlier: &AccessRepairPlan,
         plan: &mut AccessRepairPlan,
     ) {
         let owner_id = owner.id();
@@ -537,19 +553,37 @@ impl ControlStore {
                 {
                     continue;
                 }
-                if need.folder.is_none()
-                    && let Err(error) = self.check_storage_overlap(&need.record).and_then(|()| {
-                        self.check_grant_scope(&workspace.directory, &need.record, need.access)
-                    })
-                {
-                    plan.skip(&need.record, RepairSkip::Refused(refusal(&error)));
-                    continue;
-                }
-                match (checks.can_change)(&need.path) {
-                    Ok(true) => planned.push(need),
-                    Ok(false) => plan.skip(&need.record, RepairSkip::NeedsAdministrator),
-                    Err(_) => plan.skip(&need.record, RepairSkip::AccessUnknown),
-                }
+                let refused =
+                    if let Err(error) = self.check_need(member, &need, &planned, earlier, plan) {
+                        RepairSkip::Refused(refusal(&error))
+                    } else {
+                        match (checks.can_change)(&need.path) {
+                            Ok(true) => {
+                                planned.push(need);
+                                continue;
+                            }
+                            Ok(false) => RepairSkip::NeedsAdministrator,
+                            Err(_) => RepairSkip::AccessUnknown,
+                        }
+                    };
+                plan.skip(&need.record, refused);
+                // The grant cannot be made again, so an active one stays
+                // recorded: nothing else may know the folder. So does one on an
+                // earlier release that this one cannot replace. An unsettled
+                // one still goes, because it refuses every run of the workspace.
+                let for_release =
+                    release.is_some_and(|release| release.same_directory(&need.record));
+                revoked.retain(|status| {
+                    let directory = status.grant().directory();
+                    let keep = status.state() == ContainerGrantState::Active
+                        && (directory.same_directory(&need.record)
+                            || for_release && is_release(directory));
+                    if keep {
+                        let id = status.grant().id();
+                        plan.revoke.retain(|step| step.grant_id != id);
+                    }
+                    !keep
+                });
             }
             // A grant reaches everything beneath its folder, so an ordinary
             // read grant inside another planned folder is not needed.
@@ -579,6 +613,40 @@ impl ControlStore {
                     }),
             );
         }
+    }
+
+    /// Every rule the grant for `need` must pass, once the revocations and
+    /// the other grants planned so far are made.
+    fn check_need(
+        &self,
+        workspace: WorkspaceId,
+        need: &Need,
+        planned: &[Need],
+        earlier: &AccessRepairPlan,
+        plan: &AccessRepairPlan,
+    ) -> Result<(), ControlError> {
+        let revoked: Vec<Uuid> = [earlier, plan]
+            .iter()
+            .flat_map(|plan| &plan.revoke)
+            .map(|step| step.grant_id)
+            .collect();
+        let granted: Vec<(WorkspaceId, DirectoryRecord)> = [earlier, plan]
+            .iter()
+            .flat_map(|plan| &plan.grant)
+            .map(|step| (step.workspace_id, step.record.clone()))
+            .chain(planned.iter().map(|need| (workspace, need.record.clone())))
+            .collect();
+        self.check_grant_rules(
+            need.folder
+                .map_or(GrantKind::Ordinary, GrantKind::GrantedFolder),
+            workspace,
+            &need.record,
+            need.access,
+            &GrantBatch {
+                revoked: &revoked,
+                granted: &granted,
+            },
+        )
     }
 
     /// What the repair does with one recorded grant.
@@ -641,8 +709,9 @@ impl ControlStore {
 
     /// Every folder `workspace`'s container needs: its own folder, then, for
     /// one that is not a session worktree, the release folder, the roots of
-    /// its assigned profiles, its granted folders with `execute`, and each
-    /// folder in `revoked` that is still in place and was not being revoked.
+    /// its assigned profiles, its package cache root, which a run is refused
+    /// without, its granted folders with `execute`, and each folder in
+    /// `revoked` that is still in place and was not being revoked.
     fn container_needs(
         &self,
         workspace: &WorkspaceRegistration,
@@ -673,6 +742,10 @@ impl ControlStore {
                             && Some(profile.platform()) == ProfilePlatform::current()
                     })
                     .flat_map(|profile| profile.read_only_roots())
+                    .map(|root| (root.clone(), read, None, false)),
+            );
+            wanted.extend(
+                self.package_cache_root(workspace.id())
                     .map(|root| (root.clone(), read, None, false)),
             );
             wanted.extend(
@@ -709,12 +782,15 @@ impl ControlStore {
     /// The Claude Code connections without a working grant on each folder they
     /// use now. As for a workspace, it does not matter why one is missing: a
     /// grant that failed after its revocation must be made by the next repair.
+    /// One whose grants would then be refused, as while a workspace's grant on
+    /// a moved folder stays, keeps what it has and is named with the reason.
     fn plan_connections(
         &self,
         release: &DirectoryRecord,
         checks: &Checks<'_>,
         plan: &mut AccessRepairPlan,
     ) {
+        let mut broken = Vec::new();
         for status in self.provider_profiles() {
             let profile = status.profile();
             let Some(setup) = profile.claude_code_setup() else {
@@ -759,16 +835,57 @@ impl ControlStore {
                 continue;
             }
             let [program_folder, sign_in_folder] = folders.map(DirectoryRecord::display);
-            plan.connections.push(PlannedConnection {
-                profile_id: profile.id(),
-                name: profile.name().to_owned(),
-                program_folder,
-                release: release.clone(),
-                release_folder: release.display(),
-                sign_in_folder,
-                holds_grants: !grants.is_empty(),
-            });
+            broken.push((
+                setup,
+                PlannedConnection {
+                    profile_id: profile.id(),
+                    name: profile.name().to_owned(),
+                    program_folder,
+                    release: release.clone(),
+                    release_folder: release.display(),
+                    sign_in_folder,
+                    holds_grants: !grants.is_empty(),
+                },
+            ));
         }
+        // A connection left out keeps its grants, which can refuse another
+        // one, so the rest are checked again after each.
+        loop {
+            let leaving: Vec<Uuid> = plan
+                .revoke
+                .iter()
+                .map(|step| step.grant_id)
+                .chain(
+                    self.claude_code_grants()
+                        .iter()
+                        .map(ClaudeCodeGrantStatus::grant)
+                        .filter(|grant| {
+                            broken
+                                .iter()
+                                .any(|(_, planned)| planned.profile_id == grant.profile_id())
+                        })
+                        .map(ClaudeCodeGrant::id),
+                )
+                .collect();
+            let refused = broken
+                .iter()
+                .enumerate()
+                .find_map(|(index, (setup, step))| {
+                    self.check_claude_code_folders(step.profile_id, setup, release, &leaving)
+                        .err()
+                        .map(|error| (index, refusal(&error)))
+                });
+            let Some((index, reason)) = refused else {
+                break;
+            };
+            let (_, step) = broken.remove(index);
+            plan.skip_named(
+                crate::turn::display_safe_line(&step.name),
+                RepairSkip::Refused(reason),
+            );
+        }
+        plan.connections
+            .extend(broken.into_iter().map(|(_, step)| step));
     }
 
     /// Apply the plan the operator confirmed, under this store's lock. The
@@ -951,8 +1068,16 @@ fn is_release(directory: &DirectoryRecord) -> bool {
 /// Core's fixed reason for refusing a folder.
 fn refusal(error: &ControlError) -> &'static str {
     match error {
-        ControlError::GrantRefused(reason) => reason,
+        ControlError::GrantRefused(reason) | ControlError::ProviderRefused(reason) => reason,
         ControlError::StorageOverlap => "the folder overlaps OMGCode's application storage",
+        ControlError::DirectoryChanged => {
+            "a folder it depends on was moved, replaced, or deleted since it was recorded"
+        }
+        ControlError::ClaudeCodeSignInReserved(_)
+        | ControlError::ClaudeCodeScopeReserved(_)
+        | ControlError::ClaudeCodeTurnRecordUnreadable(_) => {
+            "a Claude Code turn that was not observed to end may still use a folder; see `workspace claude-code-acknowledge`"
+        }
         _ => "the folder could not be checked",
     }
 }

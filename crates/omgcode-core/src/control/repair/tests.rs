@@ -4,7 +4,7 @@
 use std::fs;
 
 use super::*;
-use crate::control::{ClaudeCodeDeclaration, FolderAccess, ProfileDeclaration};
+use crate::control::{Action, ClaudeCodeDeclaration, FolderAccess, ProfileDeclaration};
 
 struct Scene {
     store: ControlStore,
@@ -304,8 +304,9 @@ fn a_grant_whose_entry_cannot_be_read_is_kept_and_named() {
     let mut scene = Scene::new();
     let app = scene.workspace_dir.clone();
     scene.record(&app, WRITE);
+    let program = scene.release("projects/app/release");
     let plan = scene.store.plan_repair_with(
-        None,
+        Some(&program),
         &Checks {
             granted: &|_, _| Err(io::Error::other("unread")),
             ..NO_ENTRIES
@@ -463,13 +464,248 @@ fn a_release_folder_that_cannot_be_opened_is_named() {
     assert_eq!(plan.skipped().len(), 1, "{:?}", plan.skipped());
     assert_eq!(plan.skipped()[0].reason, RepairSkip::ReleaseUnavailable);
     assert!(plan.skipped()[0].display.contains("missing"));
-    assert!(
-        scene
-            .store
-            .plan_repair_with(None, &NO_ENTRIES)
-            .skipped()
-            .is_empty()
+}
+
+/// Without the program nothing on the release folder can be checked, so an
+/// otherwise empty plan still says so.
+#[test]
+fn a_missing_program_is_named() {
+    let mut scene = Scene::new();
+    let app = scene.workspace_dir.clone();
+    scene.record(&app, WRITE);
+    scene.connection("claude");
+    let plan = scene.store.plan_repair_with(
+        None,
+        &Checks {
+            granted: &|_, _| Ok(Some(ContainerAccess::ReadWrite)),
+            ..NO_ENTRIES
+        },
     );
+    assert!(plan.is_empty(), "{plan:?}");
+    let [skipped] = plan.skipped() else {
+        panic!("the program is named: {plan:?}");
+    };
+    assert!(skipped.display.starts_with("omgcode"));
+    assert_eq!(skipped.reason, RepairSkip::ProgramMissing);
+}
+
+/// A run is refused without access to the workspace's package cache root, so
+/// it is a need like a profile's root, not a folder only its grant records.
+/// That holds also for a grant left `revoking`.
+#[test]
+fn a_package_cache_root_is_granted_and_not_marked_as_chosen() {
+    let mut scene = Scene::new();
+    let program = scene.release("release");
+    let cache = scene.folder("cache");
+    scene
+        .store
+        .set_package_cache_root(scene.workspace, &cache, scene.store.revision())
+        .expect("cache root");
+    let cache_steps = |plan: &AccessRepairPlan| -> Vec<(ContainerGrantAccess, bool)> {
+        plan.to_grant()
+            .iter()
+            .filter(|step| leaf(&step.display()) == "cache")
+            .map(|step| (step.access(), step.chosen()))
+            .collect()
+    };
+    let missing = scene.plan(&program, &[]);
+    assert_eq!(cache_steps(&missing), [(READ, false)]);
+
+    let grant = scene.record(&cache, READ);
+    let lost = scene.plan(&program, &[]);
+    assert_eq!(revoked(&lost), ["cache"]);
+    assert_eq!(cache_steps(&lost), [(READ, false)]);
+
+    scene
+        .store
+        .append(
+            Action::ContainerRevokeRequested { grant_id: grant },
+            scene.store.revision(),
+        )
+        .expect("revoking");
+    let readable = [(cache.as_path(), ContainerAccess::ReadExecute)];
+    let unsettled = scene.plan(&program, &readable);
+    assert_eq!(revoked(&unsettled), ["cache"]);
+    assert_eq!(cache_steps(&unsettled), [(READ, false)]);
+}
+
+/// Core refuses every grant while a connection's sign-in folder is not where
+/// it was recorded. The plan finds that out before it revokes: an active grant
+/// that could not be made again stays, and so does each other connection.
+#[test]
+fn nothing_is_revoked_that_a_moved_sign_in_folder_stops_being_granted() {
+    let mut scene = Scene::new();
+    let program = scene.release("release");
+    let manual = scene.folder("manual");
+    scene.record(&manual, READ);
+    scene.connection("one");
+    let two = scene.connection("two");
+    let earlier = scene.folder("earlier");
+    scene.store.test_record_claude_code_grants(two, &earlier);
+    let whole = scene.plan(&program, &[]);
+    assert_eq!(revoked(&whole), ["manual"]);
+    assert_eq!(whole.connections().len(), 2);
+
+    fs::rename(
+        scene.base.join("one-sign-in"),
+        scene.base.join("one-elsewhere"),
+    )
+    .expect("move");
+    let plan = scene.plan(&program, &[]);
+
+    assert!(plan.is_empty(), "{plan:?}");
+    for (name, sign_in) in [
+        ("app", true),
+        ("release", true),
+        ("manual", true),
+        ("two", true),
+        ("one-sign-in", false),
+    ] {
+        let reason = plan
+            .skipped()
+            .iter()
+            .find(|skipped| leaf(&skipped.display) == name)
+            .map(|skipped| skipped.reason);
+        if sign_in {
+            assert!(
+                matches!(reason, Some(RepairSkip::Refused(text)) if text.contains("sign-in folder changed")),
+                "{name}: {reason:?}"
+            );
+        } else {
+            assert_eq!(reason, Some(RepairSkip::FolderChanged));
+        }
+    }
+}
+
+/// An earlier release still in place keeps its grant when the running one's
+/// folder cannot be granted instead.
+#[test]
+fn an_earlier_release_keeps_its_grant_when_the_new_one_cannot_be_granted() {
+    let mut scene = Scene::new();
+    let app = scene.workspace_dir.clone();
+    let earlier = scene.release("omgcode-1");
+    let earlier = earlier.parent().expect("folder").to_path_buf();
+    let program = scene.release("omgcode-2");
+    scene.record(&app, WRITE);
+    scene.record(&earlier, READ);
+    let plan = scene.store.plan_repair_with(
+        Some(&program),
+        &Checks {
+            granted: &|_, path| {
+                Ok((!path.ends_with("omgcode-2")).then_some(ContainerAccess::ReadWrite))
+            },
+            can_change: &|_| Ok(false),
+            ..NO_ENTRIES
+        },
+    );
+    assert!(plan.is_empty(), "{plan:?}");
+    assert!(matches!(
+        plan.skipped(),
+        [skipped] if skipped.reason == RepairSkip::NeedsAdministrator
+    ));
+}
+
+/// An unsettled grant refuses every run of its workspace, so it goes even when
+/// no other can be made in its place.
+#[test]
+fn an_unsettled_grant_is_revoked_even_if_it_cannot_be_made_again() {
+    let mut scene = Scene::new();
+    let manual = scene.folder("manual");
+    let program = scene.release("release");
+    scene
+        .store
+        .test_record_pending_grant(scene.workspace, &manual, READ);
+    let plan = scene.store.plan_repair_with(
+        Some(&program),
+        &Checks {
+            can_change: &|_| Ok(false),
+            ..NO_ENTRIES
+        },
+    );
+    assert_eq!(revoked(&plan), ["manual"]);
+    assert!(plan.to_grant().is_empty(), "{plan:?}");
+}
+
+/// The limit on a container's grants is counted while planning, with the
+/// grants that are revoked first left out.
+#[test]
+fn a_full_container_is_named_while_planning() {
+    let mut scene = Scene::new();
+    let program = scene.release("release");
+    let app = scene.workspace_dir.clone();
+    scene.record(&app, WRITE);
+    let mut readable = vec![app];
+    let mut last = Uuid::nil();
+    for index in 1..32 {
+        let folder = scene.folder(&format!("folder-{index}"));
+        last = scene.record(&folder, READ);
+        readable.push(folder);
+    }
+    let readable: Vec<(&Path, ContainerAccess)> = readable
+        .iter()
+        .map(|path| (path.as_path(), ContainerAccess::ReadWrite))
+        .collect();
+    let plan = scene.plan(&program, &readable);
+    assert!(plan.is_empty(), "{plan:?}");
+    assert!(
+        matches!(
+            plan.skipped(),
+            [SkippedRepair { reason: RepairSkip::Refused(text), .. }] if text.contains("at most 32")
+        ),
+        "{plan:?}"
+    );
+
+    scene.store.test_record_revocation(last);
+    let plan = scene.plan(&program, &readable);
+    assert_eq!(granted(&plan), [("release".into(), READ)]);
+}
+
+/// A connection is refused while a workspace's grant on a missing folder
+/// stays, so it is planned only when that grant is revoked in the same repair:
+/// not when the folder cannot be reached, or when the workspace waits for the
+/// next plan.
+#[test]
+fn a_connection_waits_for_every_workspace_grant_on_a_missing_folder() {
+    let mut scene = Scene::new();
+    let program = scene.release("release");
+    let profile = scene.connection("claude");
+    let earlier = scene.folder("earlier");
+    scene
+        .store
+        .test_record_claude_code_grants(profile, &earlier);
+    let gone = scene.folder("gone");
+    scene.record(&gone, READ);
+    fs::remove_dir(&gone).expect("delete");
+    let kept = |plan: &AccessRepairPlan| {
+        assert!(plan.connections().is_empty(), "{plan:?}");
+        assert!(
+            plan.skipped().iter().any(|skipped| {
+                skipped.display == "claude"
+                    && matches!(skipped.reason, RepairSkip::Refused(text) if text.contains("container grant's folder changed"))
+            }),
+            "{plan:?}"
+        );
+    };
+
+    assert_eq!(scene.plan(&program, &[]).connections().len(), 1);
+    kept(&scene.plan_where(&program, &[], false));
+
+    // The grant on the missing folder belongs to a workspace of the next plan.
+    for index in 0..MAX_REPAIR_STEPS {
+        let path = scene.base.join("projects").join(format!("w{index}"));
+        fs::create_dir(&path).expect("workspace");
+        scene.workspace = scene
+            .store
+            .register_workspace(&path, scene.store.revision())
+            .expect("registered")
+            .id();
+    }
+    let gone = scene.folder("gone-too");
+    scene.record(&gone, READ);
+    fs::remove_dir(&gone).expect("delete");
+    let bounded = scene.plan(&program, &[]);
+    assert!(bounded.more());
+    kept(&bounded);
 }
 
 /// Checks on a system where no container has any entry.

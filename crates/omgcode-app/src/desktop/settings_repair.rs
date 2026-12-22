@@ -144,14 +144,15 @@ fn joined(errors: impl Iterator<Item = DesktopError>) -> Option<DesktopError> {
 
 impl DesktopError {
     /// The plan was empty; `skipped` says what it could not help with. Each
-    /// folder is named without its path, as in every error (DASA-1.8.1).
+    /// folder is named without its path, as in every error (DASA-1.8.1), and a
+    /// connection by its name.
     fn nothing_to_repair(skipped: &[SkippedRepair]) -> Self {
         let message = if skipped.is_empty() {
             "Every sandbox grant OMGCode needs is in place, so there is nothing to repair."
                 .to_owned()
         } else {
             format!(
-                "There is nothing this repair can change. It leaves these folders as they are:\n{}",
+                "There is nothing this repair can change. It leaves these as they are:\n{}",
                 skipped_lines(skipped, folder_name)
             )
         };
@@ -407,6 +408,20 @@ mod tests {
         assert!(!error.message().contains("secret"), "{}", error.message());
         assert!(error.message().ends_with("and 2 more"));
         assert!(error.message().contains("administrator"));
+
+        // Without the program, the Git tools' access was never checked.
+        let error = DesktopError::nothing_to_repair(&[SkippedRepair {
+            display: "omgcode.exe".to_owned(),
+            reason: RepairSkip::ProgramMissing,
+        }]);
+        assert!(!error.message().contains("in place"), "{}", error.message());
+        assert!(
+            error
+                .message()
+                .contains("  omgcode.exe: it is not beside the desktop application"),
+            "{}",
+            error.message()
+        );
     }
 
     #[test]

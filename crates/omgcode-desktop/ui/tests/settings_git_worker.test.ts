@@ -323,6 +323,17 @@ describe("the mock backend", () => {
       ),
     ).toHaveLength(1);
 
+    const cached = await change("settings_choose_package_cache", { workspace_id });
+    const cache = cached.workspaces.find(
+      (w) => w.workspace_id === workspace_id,
+    )?.package_cache_root;
+    expect(cache).toBeTruthy();
+    expect(
+      (await change("settings_repair_access")).container_grants.filter(
+        (grant) => grant.workspace_id === workspace_id && grant.directory === cache,
+      ),
+    ).toHaveLength(1);
+
     await change("settings_add_claude_code", { name: "claude" });
     await expect(change("settings_repair_access")).rejects.toMatchObject({
       code: "nothing_to_repair",

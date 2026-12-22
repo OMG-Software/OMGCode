@@ -103,6 +103,9 @@ Changes are recorded here before a release version is assigned.
     the grants that no longer work and makes the ones that every workspace,
     session worktree, and Claude Code connection needs now. One native
     confirmation names every folder. The worktree error now points to it.
+    A workspace's package cache root is included. A grant that could not be
+    made again is named with the reason and not revoked, and a missing
+    `omgcode` program is reported instead of taken as in order.
   - **Moved and deleted folders.** Revoking a grant finds a moved folder by
     its identity and removes the entry there, and records the grant on a
     deleted folder as revoked, on NTFS. Before, it stayed `revoking` and
