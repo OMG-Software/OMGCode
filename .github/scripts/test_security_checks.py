@@ -319,6 +319,16 @@ class HardeningTest(unittest.TestCase):
         self.assertTrue(judge("DASA-4.1.2", "full RELRO", False, "FAIL")[0])
         self.assertFalse(judge("DASA-2.1.1", "ASLR", True, "PASS")[0])
 
+    def test_a_signature_is_never_reported_as_verified(self):
+        self.assertIn(("DASA-2.2.1", "Authenticode signature"), hardening.inspect_pe(pe(0, 1)))
+        for ident, name in (
+            ("DASA-1.6.3", "package signature"),
+            ("DASA-2.2.1", "Authenticode signature"),
+        ):
+            for status in ("PASS", "FAIL", "UNKNOWN"):
+                with self.subTest(name=name, status=status):
+                    self.assertIn("NOT VERIFIED", hardening.judge(ident, name, True, status)[1])
+
     def test_every_reported_id_has_a_row(self):
         recorded = hardening.statuses(TEXT)
         for results in (hardening.inspect_pe(pe(0)), hardening.inspect_elf(elf())):

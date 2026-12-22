@@ -10,8 +10,9 @@ decides what a missing property means:
   the baseline with the owner's agreement.
 
 A property that is present where the row says FAIL or UNKNOWN is reported, so
-that the row can be updated. For signatures the check shows only that one is
-there. It does not validate it.
+that the row can be updated. For a signature the check shows only that
+something is in its place. It verifies neither the signature nor the signer,
+so it is never evidence that a file is signed, and it says so.
 
 It reads only files inside the repository folder.
 
@@ -163,6 +164,8 @@ def statuses(baseline):
 def judge(ident, name, present, status):
     """Return (fails, message) for one property."""
     if present:
+        if name.endswith("signature"):
+            return False, "present but NOT VERIFIED, so no evidence that the file is signed"
         if status == "PASS" or name in HELD_IN_FAILED_ROWS:
             return False, "present"
         return False, f"present; the baseline says {status}, so review the row"
