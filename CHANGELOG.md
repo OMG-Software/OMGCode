@@ -179,6 +179,12 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- A pull request fails the dependency audit only for an advisory it brings in.
+  One that its base branch already has is a warning. The daily scan of `main`
+  and the scan before a Testing build publishes still fail on every advisory
+  without a reviewed exception
+  ([ADR-0182](docs/adr/0182-fail-a-pull-request-only-for-the-advisories-it-brings-in.md)).
+  No application code changed.
 - Version 0.108.4: the Linux credential store moves from `secret-service`
   5.2 and zbus 5.19 to `secret-service` 6.0.0 and zbus 6.8.0, which ends
   three dependency audit exceptions

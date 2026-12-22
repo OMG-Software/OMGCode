@@ -3,8 +3,9 @@ name: Dependency audit
 # Checks Cargo.lock and the desktop frontend's package-lock.json against the
 # OSV vulnerability database, which includes the RustSec and GitHub advisory
 # databases, and fails on any advisory that osv-scanner.toml does not list as
-# a reviewed exception. See docs/repository-checks.md#dependency-audit,
-# ADR-0172, and baseline requirement DASA-1.5.1.
+# a reviewed exception. On a pull request, an advisory that its base branch
+# already has is only a warning. See docs/repository-checks.md#dependency-audit,
+# ADR-0172, ADR-0182, and baseline requirement DASA-1.5.1.
 #
 # It runs for every pull request whatever its base, so a stacked pull request
 # is checked too, and daily on main, because a new advisory can affect an
@@ -57,14 +58,15 @@ jobs:
       - name: Show changed exceptions for review
         # A pull request runs its own copy of this workflow and of
         # osv-scanner.toml, so the scan below is not independent evidence for
-        # a pull request that changes either. This step only makes such a
-        # change easier to see; the same pull request could remove it, so the
-        # reviewer checks both files' diffs directly. The daily main scan and
+        # a pull request that changes either, or the script that compares the
+        # scans. This step only makes such a change easier to see; the same
+        # pull request could remove it, so the reviewer checks their diffs
+        # directly. The daily main scan and
         # the Testing build's main push runs use only merged files.
         if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
-          paths=(osv-scanner.toml .github/workflows/dependency-audit.yml)
+          paths=(osv-scanner.toml .github/workflows/dependency-audit.yml .github/scripts/check-new-advisories.py)
           if git diff --quiet HEAD^1 HEAD -- "${paths[@]}"; then
             echo "This pull request changes no advisory exception." >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -95,7 +97,13 @@ jobs:
           echo "${OSV_SCANNER_SHA256}  $dir/osv-scanner" | sha256sum --check --strict
           chmod 0755 "$dir/osv-scanner"
           echo "$dir" >> "$GITHUB_PATH"
+      - name: Compare the pull request's advisories with its base branch
+        # Fails only for an advisory the pull request brings in (ADR-0182).
+        if: github.event_name == 'pull_request'
+        run: python3 .github/scripts/check-new-advisories.py
       - name: Scan Cargo.lock and package-lock.json
+        # Every other run, on main and before a release, fails on any advisory.
+        if: github.event_name != 'pull_request'
         # The scanner reads the lockfiles only. It installs nothing, runs no
         # build or package script, and does no call analysis, so no repository
         # or dependency code runs. Exit status 1 means an advisory was found.

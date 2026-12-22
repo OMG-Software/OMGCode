@@ -214,7 +214,8 @@ that planned security controls or release requirements are complete.
 - Build, dependency, and CI jobs must not grant untrusted pull requests secrets
   or elevated permissions. Pin external CI actions to immutable revisions, and
   a tool a workflow downloads to a version and SHA-256 digest.
-- Both lockfiles pass the dependency audit. Fix a reported advisory by
+- Both lockfiles pass the dependency audit, and no change brings in an
+  advisory (ADR-0182). Fix a reported advisory by
   updating the dependency. When no fixed version can be used and the advisory
   is not exploitable in OMGCode, add a reviewed exception with evidence and an
   expiry as the [repository-checks guide](repository-checks.md#dependency-audit)

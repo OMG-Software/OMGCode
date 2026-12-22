@@ -423,7 +423,8 @@ container and checked only by installing it in a fresh one and starting both
 programs ([ADR-0151](docs/adr/0151-publish-linux-distribution-packages-in-the-latest-release.md)).
 A dependency audit checks `Cargo.lock` and the frontend's `package-lock.json`
 against the OSV vulnerability database on every pull request, daily, and
-before that release is published. An advisory with no usable fix that is not
+before that release is published. A pull request fails only for an advisory
+its base branch does not have (ADR-0182). An advisory with no usable fix that is not
 exploitable in OMGCode needs a reviewed exception with evidence and an expiry
 in `osv-scanner.toml`; an exploitable one is a baseline failure (ADR-0172).
 The `main` window's title shows the running version. A **Check for updates**

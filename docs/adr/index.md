@@ -193,3 +193,4 @@ meaningful alternative does not need an ADR.
 | [0178: Send no registry credential over plain HTTP, and allow plain HTTP only to a literal loopback address](0178-send-no-registry-credential-over-plain-http.md) | Accepted; amends ADR-0034, ADR-0056 | 2026-12-21 |
 | [0179: Use DASA and LOCAL controls as the security baseline](0179-use-dasa-and-local-controls-as-the-security-baseline.md) | Accepted; supersedes ADR-0171 | 2026-12-22 |
 | [0180: Search only the system folder for libraries loaded by name](0180-search-only-the-system-folder-for-libraries-loaded-by-name.md) | Accepted; amends ADR-0124 | 2026-12-22 |
+| [0182: Fail a pull request only for the advisories it brings in](0182-fail-a-pull-request-only-for-the-advisories-it-brings-in.md) | Accepted; amends ADR-0172 | 2026-12-22 |
