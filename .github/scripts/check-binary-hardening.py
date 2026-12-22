@@ -13,7 +13,9 @@ A property that is present where the row says FAIL or UNKNOWN is reported, so
 that the row can be updated. For signatures the check shows only that one is
 there. It does not validate it.
 
-Usage: check-binary-hardening.py [--baseline FILE] FILE...
+It reads only files inside the repository folder.
+
+Usage: check-binary-hardening.py FILE...
 """
 
 import argparse
@@ -21,6 +23,9 @@ import re
 import struct
 import sys
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BASELINE = ROOT / "docs/security/baseline.md"
 
 PT_DYNAMIC, PT_GNU_STACK, PT_GNU_RELRO = 2, 0x6474E551, 0x6474E552
 DT_NULL, DT_STRTAB, DT_STRSZ, DT_RPATH, DT_BIND_NOW = 0, 5, 10, 15, 24
@@ -126,6 +131,9 @@ def inspect_deb(data):
 
 
 def inspect(path):
+    path = path.resolve()
+    if not path.is_relative_to(ROOT):
+        raise ValueError("outside the repository folder")
     data = path.read_bytes()
     try:
         if data.startswith(b"\x7fELF"):
@@ -162,13 +170,11 @@ def judge(ident, name, present, status):
 
 
 def main():
-    default = Path(__file__).resolve().parents[2] / "docs/security/baseline.md"
     parser = argparse.ArgumentParser(description="Check binary hardening")
-    parser.add_argument("--baseline", type=Path, default=default)
     parser.add_argument("files", nargs="+", type=Path)
     args = parser.parse_args()
 
-    recorded = statuses(args.baseline.read_text(encoding="utf-8"))
+    recorded = statuses(BASELINE.read_text(encoding="utf-8"))
     failed = False
     for path in args.files:
         print(path)

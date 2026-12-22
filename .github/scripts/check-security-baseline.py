@@ -9,12 +9,13 @@ It checks the form of the baseline, not the truth of a status:
 - the CASA map names each of the 48 CASA IDs once;
 - no accepted exception is past its expiry date.
 
-With --base FILE, an earlier copy of the baseline, it also warns about every
+With --base-parent it reads the baseline of the checked-out commit's first
+parent, the base branch of a pull request's merge commit, and also warns about every
 status that is no longer PASS and every row whose evidence changed, so that a
 reviewer sees them. A warning does not fail the check, because recording a
 newly found failure must stay possible.
 
-Usage: check-security-baseline.py [--root DIR] [--base FILE]
+Usage: check-security-baseline.py [--base-parent]
 """
 
 import argparse
@@ -24,6 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
 BASELINE = "docs/security/baseline.md"
 
 # From the pinned source, tag v2.2.0. Change these only with the pin.
@@ -174,14 +176,13 @@ def compare(base, text):
 
 def main():
     parser = argparse.ArgumentParser(description="Check the security baseline")
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--base", type=Path)
+    parser.add_argument("--base-parent", action="store_true")
     args = parser.parse_args()
 
-    text = (args.root / BASELINE).read_text(encoding="utf-8")
+    text = (ROOT / BASELINE).read_text(encoding="utf-8")
     listing = subprocess.run(
         ["git", "grep", "-hoE", r"\bfn [a-z0-9_]+", "--", "crates"],
-        cwd=args.root,
+        cwd=ROOT,
         capture_output=True,
         text=True,
         check=True,
@@ -190,11 +191,22 @@ def main():
 
     def path_exists(path):
         # A module is written without its suffix when both forms belong to it.
-        return (args.root / path).exists() or (args.root / f"{path}.rs").exists()
+        return (ROOT / path).exists() or (ROOT / f"{path}.rs").exists()
 
     errors, warnings = check(text, datetime.date.today(), path_exists, names)
-    if args.base:
-        warnings += compare(args.base.read_text(encoding="utf-8"), text)
+    if args.base_parent:
+        base = subprocess.run(
+            ["git", "show", f"HEAD^1:{BASELINE}"],
+            cwd=ROOT,
+            capture_output=True,
+            encoding="utf-8",
+            check=False,
+        )
+        # Only the change that adds the baseline has no earlier copy.
+        if base.returncode == 0:
+            warnings += compare(base.stdout, text)
+        else:
+            warnings.append("the base branch has no baseline to compare with")
     for warning in warnings:
         print(f"::warning file={BASELINE}::{warning}")
     for error in errors:

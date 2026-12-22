@@ -35,13 +35,7 @@ jobs:
       - name: Test the check scripts
         run: python3 .github/scripts/test_security_checks.py
       - name: Check the baseline
-        run: |
-          set -euo pipefail
-          base=()
-          if git show HEAD^1:docs/security/baseline.md > "$RUNNER_TEMP/base.md" 2>/dev/null; then
-            base=(--base "$RUNNER_TEMP/base.md")
-          fi
-          python3 .github/scripts/check-security-baseline.py "${base[@]}"
+        run: python3 .github/scripts/check-security-baseline.py --base-parent
 
   secrets:
     name: Secret scan
