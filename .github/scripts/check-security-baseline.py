@@ -58,7 +58,8 @@ ROOTED = re.compile(
     r"(?:crates|docs|packaging|\.github)/[\w./-]+|[\w.-]+\.(?:toml|lock|md|properties|yaml)"
 )
 # Any snake_case name given as evidence must be a Rust function in crates, so a
-# test in another language is cited by its file.
+# test in another language is cited by its file, and a function of a dependency
+# is written with parentheses.
 FUNCTION = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)+")
 
 
