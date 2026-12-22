@@ -15,18 +15,6 @@
 # this file touches baseline requirement DASA-1.5.1 and names it in its pull request.
 
 [[IgnoredVulns]]
-id = "RUSTSEC-2024-0429"
-effectiveUntil = 2027-06-21
-reason = """\
-Unsound Iterator impls for glib::VariantStrIter in glib 0.18.5, fixed in 0.20. \
-glib 0.18 is required by Tauri's GTK3 webview stack on Linux (webkit2gtk 2.0, \
-gtk 0.18, tao, wry), so no fixed version can be used. Reviewed 2026-12-21: no \
-crate that depends on glib 0.18 names VariantStrIter or Variant::array_iter_str, \
-and OMGCode calls only glib::set_prgname and glib::prgname. Ends when Tauri \
-moves to glib 0.20 or later.\
-"""
-
-[[IgnoredVulns]]
 id = "RUSTSEC-2024-0370"
 effectiveUntil = 2027-06-21
 reason = """\
