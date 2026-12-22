@@ -13,9 +13,9 @@ content in a webview, decides approvals in a separate window, and shows a
 read-only configuration view in a third; the rules below apply to it. Native confinement exists only for the trusted `run` command
 and the approval-gated command tool, and it is not whole-user containment.
 Configuration diagnostics always deny execution and do not replace per-target
-authorization. The [CASA requirements](casa-requirements.md) guide sets the
+authorization. The [security baseline](security/baseline.md) sets the
 external minimum. Many rules here go beyond it, and loosening any of them
-erodes the minimum just as lowering a CASA status does (ADR-0171). See
+erodes the minimum just as weakening a baseline status does (ADR-0179). See
 [workspace settings](workspace-permissions.md) and [current limits](development.md). Apply these rules with the
 [coding rules](coding-rules.md) and [testing standards](testing-standards.md).
 
@@ -244,6 +244,10 @@ confinement is implemented and tested. Its Windows `CreateProcessW`, job,
 AppContainer, and ACL wrappers and its Linux pre-exec `prctl`, seccomp,
 `close_range`, and Landlock calls are reviewed unsafe code in the platform
 crate.
+- Load a native library by its full path or from the system folder, never from
+  the program's folder, the current folder, or `PATH`. Each program calls
+  `library_search::restrict_to_system_folder` before anything else, and nothing
+  may undo it (ADR-0180). Review a new native dependency for loads by name.
 - Start processes only through `omgcode_core::run::run`. It checks the live
   `execute` preference, records the intent before the start and the outcome
   after it, and builds the environment from the profile only. Never inherit

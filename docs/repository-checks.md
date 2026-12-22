@@ -16,50 +16,129 @@ rule is active. Repository administrators can still edit repository rules;
 this setting does not remove their administrative authority.
 
 Reviews and analysis results are visible on pull requests. Adding mandatory
-approvals or named checks is a separate policy change. The
-`Known vulnerabilities in the lockfiles` check of the
-[dependency audit](#dependency-audit) is ready to be required: it runs on
-every pull request whatever its base and needs no secret. Requiring it is an
-[owner duty](casa-requirements.md#owner-duties); on 2026-12-21 the ruleset
-required no status check, so a failing audit blocks a merge only through
-review. Do not add an unverified
-or unavailable external check that would block every merge.
+approvals or named checks is a separate policy change that the owner makes. On
+2026-12-22 the ruleset required no status check, so a failing check blocks a
+merge only through review. Do not add an unverified or unavailable external
+check that would block every merge.
+
+### Checks to require
+
+These run on every pull request to `main` and need no secret. Requiring them
+is an [owner duty](security/baseline.md#owner-duties):
+
+- `Baseline is complete`, `Secret scan`, `Binary hardening (ubuntu-24.04)`,
+  and `Binary hardening (windows-2025)`, after their first passing run;
+- `Known vulnerabilities in the lockfiles`;
+- `Rust (ubuntu-24.04)` and `Rust (windows-2025)`;
+- `Desktop frontend (ubuntu-24.04)` and `Desktop frontend (windows-2025)`;
+- `Analyze (rust)`, `Analyze (javascript-typescript)`, and
+  `Analyze (actions)`.
 
 Use feature branches and merge through GitHub. Do not temporarily disable this
 rule to publish workflow or documentation changes.
 
-## Pull request review and the CASA minimum
+## Pull request review and the security baseline
 
-Every pull request must keep the CASA security minimum that
-[CASA requirements](casa-requirements.md) owns (ADR-0171). The author answers
-for that, whether a person or an agent preparing the pull request for its
-human: they check the change against that guide before opening the pull
-request and fill in the template's **CASA requirements this touches** section
-and author's check (`.github/pull_request_template.md`).
+Every pull request is checked against the
+[security baseline](security/baseline.md) (ADR-0179). The author answers for
+that, whether a person or an agent preparing the pull request for its human:
+they follow the [gate](../AGENTS.md#security-baseline-gate) before opening the
+pull request, and fill in the template's **Security baseline** report and
+author's check (`.github/pull_request_template.md`).
 
 A reviewer, human or automated, is the second line of defence. Review checks
 that:
 
-- the section names each requirement the changed areas touch in the guide's
-  code map, with how each still holds, or says why the change touches none;
-- no status is lowered, no named evidence is removed or weakened, no "Not
-  applicable" reason or accepted exception is widened or made untrue, no
-  switch, build feature, or environment variable turns a control off or
-  loosens it, and no project security rule is loosened;
-- the guide is updated in the same pull request when evidence moves or a gap
-  is found.
+- the report names each affected DASA and LOCAL ID with its evidence, or says
+  why there is none;
+- no PASS became FAIL or UNKNOWN, unless an
+  [accepted exception](security/baseline.md#accepted-exceptions) that is
+  already on `main` covers it, and no FAIL got worse;
+- no named evidence, test, or CI check is weakened, no N/A reason is made
+  untrue, no exception is widened, no switch, build feature, or environment
+  variable turns a control off, and no project security rule is loosened;
+- the baseline is updated in the same pull request.
 
-Send back a pull request that leaves the section empty or fails any of these,
-whatever the size of the change. A CASA failure blocks the merge regardless of
-severity. These checks are made by people and CodeRabbit; no CI job enforces
-them, and a passing analysis is not evidence that a change keeps the minimum.
+Send back a pull request that leaves the report empty or fails any of these,
+whatever the size of the change. The
+[Security baseline workflow](#security-baseline) checks the baseline's form,
+refuses a row that stops being PASS or becomes N/A, and warns about other
+changed statuses and evidence. It cannot tell whether a status is true,
+so a passing run is not evidence that a change keeps the baseline.
+
+## Security baseline
+
+`.github/workflows/security-baseline.yml` runs for every pull request, on each
+push to `main`, daily, and on manual dispatch. It has read-only contents
+permission and no secret
+([ADR-0179](adr/0179-use-dasa-and-local-controls-as-the-security-baseline.md)).
+
+| Job | Work |
+| --- | --- |
+| `Baseline is complete` | Runs `.github/scripts/test_security_checks.py`, then `.github/scripts/check-security-baseline.py` |
+| `Secret scan` | Runs gitleaks, pinned by version and SHA-256, over the branch's whole history |
+| `Binary hardening (<system>)` | Builds the release binaries as the Testing build does and runs `.github/scripts/check-binary-hardening.py`; on Windows, also starts the desktop and requires a WebView2 page process with `.github/scripts/check-desktop-opens.ps1`, as the Testing build does before it publishes (ADR-0180) |
+
+The baseline check fails when one of the 41 DASA or 23 LOCAL IDs is missing,
+repeated, or has an invalid status; when the counts, gap list, or unknown list
+disagree with the rows; when a file or Rust function named as evidence does not exist; or when an
+exception has expired or has no expiry date.
+
+It also compares the rows with the base branch. A status that is no longer
+PASS, or that becomes N/A, fails, unless an accepted exception names the ID.
+Only the owner can approve one, so it must already be on the base branch: a
+pull request that adds or edits an exception cannot use it, and gets a
+warning. The check cannot tell who approved the earlier pull request, or
+whether the exception's bounds cover the change. It names the exception in a
+warning, and the reviewer checks the bounds. A removed exception is a warning
+too, because a row that relied on it keeps its status.
+
+Any other changed status, such as FAIL to UNKNOWN after a fix that is not
+fully verified, is a warning. So is changed evidence. The reviewer judges
+those, because the check cannot.
+
+The hardening check reads the files and runs nothing. A missing property that
+the baseline records as FAIL is reported and passes; any other missing
+property fails. The [Testing build](#testing-build-workflow) runs the same
+check on the original programs of every build, in `target/release`, and on each
+Linux distribution package for its signature. It does not unpack an archive or
+a package, so it does not inspect the copies inside, which a packaging tool may
+strip.
+
+For a signature it shows only that something is in its place. It verifies
+neither the signature nor the signer, so its result is never evidence for
+DASA-1.6.3 or DASA-2.2.1. No signing key exists yet. The change that adds one
+must also add a step that verifies each signature against it.
+
+`.gitleaksignore` lists each reviewed finding by commit. Add an entry only for
+a value that is not a real credential, with the reason. Revoke a real one.
+
+A pull request runs its own copy of these scripts and lists, so its result is
+not independent evidence when it changes them. The reviewer reads those files
+directly.
+
+Run the checks locally with:
+
+```bash
+python3 .github/scripts/test_security_checks.py
+python3 .github/scripts/check-security-baseline.py
+python3 .github/scripts/check-binary-hardening.py target/release/omgcode target/release/omgcode-desktop
+```
+
+Run locally, the baseline check does not compare the rows with the base
+branch. CI does that with `--base-parent`, which reads the first parent of the
+pull request's merge commit. A local pass therefore does not show that CI will
+accept a changed status.
+
+This workflow had not run on GitHub when it was added.
 
 ## CodeRabbit
 
 The organization installation already covers this repository. The root
 `.coderabbit.yaml` enables automatic and incremental reviews without the
 default pause after a fixed number of reviewed commits. Its guideline list
-includes contributor, coding, security, testing, and CASA rules.
+includes contributor, coding, security, and testing rules and the security
+baseline.
 The guides stored under docs are explicitly mapped to all repository paths;
 their directory location must not limit application-code reviews.
 
@@ -445,8 +524,8 @@ Limits:
 `crates/omgcode-desktop/ui/package-lock.json` against the OSV vulnerability
 database, which includes the RustSec and GitHub advisory databases
 ([ADR-0172](adr/0172-check-the-lockfiles-for-known-vulnerabilities-with-osv-scanner.md)).
-It is the evidence for CASA requirement 6.1.1
-([CASA requirements](casa-requirements.md)). It runs for every pull request
+It is the evidence for baseline requirement DASA-1.5.1
+([security baseline](security/baseline.md)). It runs for every pull request
 whatever its base, daily on `main`, on manual dispatch, and from the
 [Testing build workflow](#testing-build-workflow), whose `publish` job needs
 a pass from the same run attempt, so no build is published while an
@@ -483,12 +562,16 @@ an unmaintained crate, fail it too. To clear a failure:
    one advisory, never a package. The reason gives the evidence that OMGCode
    is not exposed, the review date, and what ends the exception.
    An advisory OMGCode is exposed to, with no usable fix, falls short of
-   6.1.1: record it as a gap in the [CASA guide](casa-requirements.md#gaps)
-   in the same change, or stop for the owner to accept it as an
-   [exception](casa-requirements.md#accepted-exceptions) through an ADR. Its
-   `osv-scanner.toml` entry then names that gap or exception.
-3. Name CASA requirement 6.1.1 in the pull request's CASA requirements
-   section and say what the exception accepts. A reviewer checks the reason,
+   DASA-1.5.1. Stop for the owner to accept it as an
+   [exception](security/baseline.md#accepted-exceptions) through an ADR, in a
+   pull request of its own. After that merges, a second pull request records
+   the row as a failure in the [baseline](security/baseline.md#gaps) and adds
+   the `osv-scanner.toml` entry, which names the exception. The baseline check
+   refuses a row that stops being PASS in the pull request that adds its
+   exception. It does not read `osv-scanner.toml`, so the reviewer checks that
+   the exception an entry names is already on `main`.
+3. Name DASA-1.5.1 in the pull request's security baseline report
+   and say what the exception accepts. A reviewer checks the reason,
    not only that the job passes.
 
 A pull request runs its own copy of the workflow and of `osv-scanner.toml`,
@@ -500,7 +583,7 @@ and adds a warning annotation on the file. That is a convenience, not a
 control, because the same pull request could remove the step. The reviewer
 therefore checks the pull request's changed files for
 `osv-scanner.toml` and `.github/workflows/dependency-audit.yml` directly, and
-checks each added or changed entry against these rules (ADR-0171 makes
+checks each added or changed entry against these rules (ADR-0179 makes
 review the control at merge).
 
 The independent runs are the daily scan of `main` and the Testing build's
@@ -519,9 +602,9 @@ Dependabot is configured for security updates only, for `cargo`, `npm`, and
 `github-actions` (`.github/dependabot.yml`, with
 `open-pull-requests-limit: 0` to turn version updates off). Its pull requests
 appear only after the owner turns on Dependabot alerts and security updates
-in the repository settings, an [owner duty](casa-requirements.md#owner-duties).
+in the repository settings, an [owner duty](security/baseline.md#owner-duties).
 On 2026-12-21 both were off. A Dependabot pull request still needs a person
-to take it over, add the changelog entry and the CASA requirements section,
+to take it over, add the changelog entry and the security baseline report,
 and answer for it, and its Sonar analysis needs the Dependabot secret
 described under [SonarQube Cloud](#sonarqube-cloud).
 

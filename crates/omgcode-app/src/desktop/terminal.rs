@@ -1291,6 +1291,10 @@ fn start_with(
     sink: TerminalEventSink,
     open_streams: impl FnOnce(&dyn MasterPty, Option<u32>) -> Option<Streams>,
 ) -> Result<Arc<Terminal>, DesktopError> {
+    // On Windows the next call tries to load an optional `conpty.dll` by name.
+    // Both programs set this limit when they start; it is set again here so
+    // that no caller can start a terminal without it (ADR-0180).
+    omgcode_platform::library_search::restrict_to_system_folder().map_err(|_| start_failed())?;
     let pair = native_pty_system()
         .openpty(size)
         .map_err(|_| start_failed())?;

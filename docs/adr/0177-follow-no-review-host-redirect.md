@@ -20,7 +20,7 @@ That meets CASA 5.1.2 (redirects limited to an allowlist), but not the
 stricter project rule in the
 [security rules](../security-coding-rules.md#pull-request-reviews): never
 request a URL that a host's response names, "or a redirect". The
-[CASA requirements](../casa-requirements.md) recorded the conflict as gap
+[CASA requirements](../security/baseline.md) recorded the conflict as gap
 G-6 (ADR-0171). The owner decided to stop following these redirects rather
 than loosen the rule.
 

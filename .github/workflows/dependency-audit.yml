@@ -4,7 +4,7 @@ name: Dependency audit
 # OSV vulnerability database, which includes the RustSec and GitHub advisory
 # databases, and fails on any advisory that osv-scanner.toml does not list as
 # a reviewed exception. See docs/repository-checks.md#dependency-audit,
-# ADR-0172, and CASA requirement 6.1.1.
+# ADR-0172, and baseline requirement DASA-1.5.1.
 #
 # It runs for every pull request whatever its base, so a stacked pull request
 # is checked too, and daily on main, because a new advisory can affect an

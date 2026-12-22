@@ -2,8 +2,8 @@
 # (ADR-0172). A limit of 0 turns version updates off; it does not limit
 # security updates. Security updates also need Dependabot alerts and security
 # updates switched on in the repository's settings, which is an owner duty in
-# docs/casa-requirements.md. A Dependabot pull request still needs a person to
-# add the changelog entry and the CASA requirements section before it merges.
+# docs/security/baseline.md. A Dependabot pull request still needs a person to
+# add the changelog entry and the security baseline report before it merges.
 version: 2
 updates:
   - package-ecosystem: cargo
