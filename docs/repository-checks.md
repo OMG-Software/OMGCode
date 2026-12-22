@@ -543,10 +543,12 @@ an unmaintained crate, fail it too. To clear a failure:
    one advisory, never a package. The reason gives the evidence that OMGCode
    is not exposed, the review date, and what ends the exception.
    An advisory OMGCode is exposed to, with no usable fix, falls short of
-   DASA-1.5.1: record it as a failure in the [baseline](security/baseline.md#gaps)
-   in the same change, or stop for the owner to accept it as an
-   [exception](security/baseline.md#accepted-exceptions) through an ADR. Its
-   `osv-scanner.toml` entry then names that gap or exception.
+   DASA-1.5.1. Stop for the owner to accept it as an
+   [exception](security/baseline.md#accepted-exceptions) through an ADR, in a
+   pull request of its own. After that merges, a second pull request records
+   the row as a failure in the [baseline](security/baseline.md#gaps) and adds
+   the `osv-scanner.toml` entry, which names the exception. The baseline check
+   refuses both steps in one pull request.
 3. Name DASA-1.5.1 in the pull request's security baseline report
    and say what the exception accepts. A reviewer checks the reason,
    not only that the job passes.

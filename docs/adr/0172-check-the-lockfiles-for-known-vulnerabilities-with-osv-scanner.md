@@ -51,11 +51,11 @@ or hiding later advisories.
   used and the advisory is not exploitable in OMGCode: a notice that reports
   no vulnerability, or a vulnerability whose affected code OMGCode does not
   reach. Otherwise the dependency is updated. An advisory OMGCode is exposed
-  to, with no usable fix, falls short of DASA-1.5.1, so it is recorded as a
-  gap in the baseline or accepted by the owner as an exception there, and its
-  entry names that record. A change to the file
-  touches DASA-1.5.1, which replaced CASA 6.1.1 (ADR-0179), and names it in
-  its pull request.
+  to, with no usable fix, falls short of DASA-1.5.1. The owner first accepts it
+  as an exception in the baseline, in a pull request of its own. After that
+  merges, a second one records the row as FAIL and adds the entry, which names
+  the exception (ADR-0179). A change to the file touches DASA-1.5.1, which
+  replaced CASA 6.1.1, and names it in its pull request.
 - A pull request runs its own copy of the workflow and of `osv-scanner.toml`,
   so its result is not independent evidence for a pull request that changes
   either file. When either differs from the base branch, the job writes the
