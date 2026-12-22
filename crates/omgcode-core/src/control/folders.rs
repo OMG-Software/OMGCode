@@ -82,7 +82,7 @@ impl FolderAccess {
     /// The container access a model command needs for this set on Windows:
     /// none without `execute`, read-execute with it, and read-write when
     /// `write` is also set (ADR-0118).
-    const fn container_access(self) -> Option<ContainerGrantAccess> {
+    pub(super) const fn container_access(self) -> Option<ContainerGrantAccess> {
         match (self.execute, self.write) {
             (false, _) => None,
             (true, false) => Some(ContainerGrantAccess::ReadExecute),

@@ -93,6 +93,28 @@ Changes are recorded here before a release version is assigned.
     guide's owner duties and code map name the audit and its exception
     rules.
 
+- Version 0.109.0: one button repairs the sandbox access of every workspace,
+  and a worktree's fetch accepts the notes VS Code keeps in a repository
+  ([ADR-0181](docs/adr/0181-repair-every-sandbox-grant-at-once.md)).
+  - **Repair sandbox access… (Windows).** A grant belongs to a folder, so each
+    newly extracted copy of OMGCode lost the Git worker's, and creating a
+    session worktree failed with `git_worker_not_granted`. The button, on the
+    **Sandbox grants** page and on a workspace's **Git worker** line, removes
+    the grants that no longer work and makes the ones that every workspace,
+    session worktree, and Claude Code connection needs now. One native
+    confirmation names every folder. The worktree error now points to it.
+  - **Moved and deleted folders.** Revoking a grant finds a moved folder by
+    its identity and removes the entry there, and records the grant on a
+    deleted folder as revoked, on NTFS. Before, it stayed `revoking` and
+    refused every run of the workspace.
+  - **Fetch origin first.** A credentialed `git` or `gh` run no longer refuses
+    a repository whose configuration holds `branch.*.github-pr-owner-number`,
+    `branch.*.github-pr-base-branch`, `branch.*.vscode-merge-base`,
+    `branch.*.gh-merge-base`, or `remote.*.github-pr-remote`; a `git` run also
+    accepts `remote.*.gh-resolved`. Git reads none of them.
+  - The Windows code was type-checked on Linux; its tests run only in CI, and
+    no native dialog was observed.
+
 - Version 0.108.0: saved memories that work with every model connection,
   a **Memories** page in the `settings` window, and a tool for models to
   propose memories that the operator approves

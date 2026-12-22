@@ -52,6 +52,7 @@
     "allow-settings-remove-skill",
     "allow-settings-remove-toolchain-profile",
     "allow-settings-remove-web-fetch-host",
+    "allow-settings-repair-access",
     "allow-settings-repair-data-folder",
     "allow-settings-reset-worktree-root",
     "allow-settings-revoke-claude-code",

@@ -227,5 +227,26 @@ fn note_credential_id(value: &serde_json::Value, found: &mut Vec<crate::control:
     }
 }
 
+/// Whether a revocation can find a folder by its identity on the volume that
+/// holds `folder`: on NTFS, and not on ReFS, where CI also runs the core
+/// tests (ADR-0181).
+#[cfg(windows)]
+pub(crate) fn folders_found_by_identity(folder: &std::path::Path) -> bool {
+    use omgcode_platform::container::{RecordedDirectory, locate_by_identity};
+
+    let record = crate::workspace::DirectoryRecord::capture(folder).expect("capture the folder");
+    let path = record.live_path().expect("path");
+    match locate_by_identity(&path, record.live_identity().expect("identity")) {
+        Ok(found) => {
+            assert_eq!(found, RecordedDirectory::Found);
+            true
+        }
+        Err(error) => {
+            assert_eq!(error.kind(), std::io::ErrorKind::Unsupported, "{error}");
+            false
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

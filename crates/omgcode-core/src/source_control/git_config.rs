@@ -75,6 +75,13 @@ const ALLOWED_KEYS: &[&str] = &[
     "branch.*.rebase",
     "branch.*.pushremote",
     "branch.*.description",
+    // Notes that editors and `gh` keep for themselves (ADR-0181). Git reads
+    // none of them, and none names a program, a host, or a transport.
+    "branch.*.github-pr-owner-number",
+    "branch.*.github-pr-base-branch",
+    "branch.*.vscode-merge-base",
+    "branch.*.gh-merge-base",
+    "remote.*.github-pr-remote",
     "user.name",
     "user.email",
     "user.useconfigonly",
@@ -97,6 +104,10 @@ const ALLOWED_KEYS: &[&str] = &[
     "lfs.repositoryformatversion",
     "index.version",
 ];
+
+/// Keys allowed for a credentialed `git` run only (ADR-0181). Git reads none
+/// of them, but `gh` takes the repository it contacts from this one.
+const GIT_ONLY_KEYS: &[&str] = &["remote.*.gh-resolved"];
 
 /// Sections whose every key is allowed: they set display or repository
 /// format only.
@@ -298,7 +309,7 @@ pub fn check_text(bytes: &[u8], purpose: Purpose) -> Result<(), ConfigRefusal> {
         let subsection = header.subsection_name().map(ToString::to_string);
         for key in section.body().value_names() {
             let key = key.to_ascii_lowercase();
-            if !allowed(&name, subsection.is_some(), &key) {
+            if !allowed(&name, subsection.is_some(), &key, purpose) {
                 return Err(refusal(format!(
                     "the repository's configuration sets {}, which a credentialed run does not allow",
                     shown(&name, &key)
@@ -318,12 +329,17 @@ pub fn check_text(bytes: &[u8], purpose: Purpose) -> Result<(), ConfigRefusal> {
     Ok(())
 }
 
-/// Whether `section` (with or without a subsection) allows `key`.
-fn allowed(section: &str, has_subsection: bool, key: &str) -> bool {
+/// Whether `section` (with or without a subsection) allows `key` for a run
+/// of `purpose`.
+fn allowed(section: &str, has_subsection: bool, key: &str, purpose: Purpose) -> bool {
     if ALLOWED_SECTIONS.contains(&section) {
         return true;
     }
-    ALLOWED_KEYS.iter().any(|allowed| {
+    let git_only = match purpose {
+        Purpose::Git => GIT_ONLY_KEYS,
+        Purpose::Gh => &[],
+    };
+    ALLOWED_KEYS.iter().chain(git_only).any(|allowed| {
         let mut parts = allowed.split('.');
         let (Some(first), Some(second)) = (parts.next(), parts.next()) else {
             return false;

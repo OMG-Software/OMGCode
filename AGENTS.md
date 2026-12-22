@@ -170,7 +170,10 @@ waits for it. It returns bounded text labelled untrusted. It is offered when
 `model_tools` is on, `read` permits it, and a worker program is available; on
 Windows the container also needs a read-execute grant on the program's folder
 ([ADR-0133](docs/adr/0133-read-git-history-for-the-model-in-a-confined-worker.md)),
-which a workspace's `settings` page shows and grants (ADR-0139).
+which a workspace's `settings` page shows and grants (ADR-0139). **Repair
+sandbox access…** replaces every broken grant and makes the missing ones after
+one native confirmation, for use after a new copy is extracted; it has not run
+on Windows (ADR-0181).
 A `git` preference (new workspaces **Ask**, existing ones `deny`) offers
 `workspace_git_write` when `read` and `write` permit it: stage, unstage,
 commit, and create or delete a branch, in that worker, which can write

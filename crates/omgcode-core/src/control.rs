@@ -31,6 +31,7 @@ mod git_identity;
 mod package;
 mod profile;
 mod provider;
+mod repair;
 mod review_host;
 mod review_workspace;
 mod skill;
@@ -102,6 +103,10 @@ pub use profile::{
 pub use provider::{
     MAX_PROVIDER_ENDPOINT_BYTES, MAX_PROVIDER_PROFILES, ProviderAuth, ProviderEndpoint,
     ProviderKind, ProviderProfile, ProviderProfileDeclaration, ProviderProfileStatus,
+};
+pub use repair::{
+    AccessRepairOutcome, AccessRepairPlan, PlannedConnection, PlannedGrant, PlannedRevocation,
+    RepairFailure, RepairSkip, SkippedRepair,
 };
 pub use review_host::{
     AccountLoggedIn, CredentialManagerLogin, CredentialManagerToken, GitHubSignIn,
@@ -922,7 +927,7 @@ pub struct ControlStore {
     /// Fail the next container revocation's access-control change, after
     /// its request is recorded, as a real failure would.
     #[cfg(test)]
-    fail_next_revocation: bool,
+    pub(crate) fail_next_revocation: bool,
     /// Fail the next container grant's access-control change, after its
     /// request is recorded, as a real failure would.
     #[cfg(test)]

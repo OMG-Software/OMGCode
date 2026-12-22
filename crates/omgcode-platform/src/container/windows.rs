@@ -17,11 +17,13 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{GENERIC_ALL, GENERIC_WRITE, HANDLE, LocalFree};
+use windows_sys::Win32::Foundation::{
+    ERROR_INVALID_PARAMETER, GENERIC_ALL, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, EXPLICIT_ACCESS_W, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT,
     SET_ACCESS, SetEntriesInAclW, SetSecurityInfo, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
@@ -38,17 +40,19 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_ACCESS_RIGHTS, FILE_APPEND_DATA, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DELETE_CHILD,
     FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE,
-    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA,
-    READ_CONTROL, SYNCHRONIZE, WRITE_DAC, WRITE_OWNER,
+    FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_ID_DESCRIPTOR, FILE_ID_DESCRIPTOR_0,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA, FileIdType, OpenFileById, READ_CONTROL,
+    SYNCHRONIZE, WRITE_DAC, WRITE_OWNER,
 };
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::core::HRESULT;
 
-use super::{ContainerAccess, ContainerName};
+use super::{ContainerAccess, ContainerName, RecordedDirectory};
 use crate::broker::windows::{SHARE_READ_WRITE, validate_directory};
 use crate::private_store::windows::{
-    Ace, ObjectSecurity, Sid, VolumeRole, invalid_data, require_supported_filesystem,
+    Ace, ObjectSecurity, Sid, VolumeRole, WindowsFilesystem, invalid_data,
+    require_supported_filesystem,
 };
 use crate::{DirectoryIdentity, directory_identity};
 
@@ -277,8 +281,14 @@ pub(crate) fn revoke(
 ) -> io::Result<()> {
     let sid = derive_sid(name)?;
     let directory = open_granted_directory(path, expected)?;
-    set_entry(&directory, &sid, REVOKE_ACCESS, 0)?;
-    if explicit_entries(&directory, &sid)?
+    remove_entry(&directory, &sid)
+}
+
+/// Remove the container's explicit allow entries from an open directory and
+/// confirm none remain.
+fn remove_entry(directory: &File, sid: &Sid) -> io::Result<()> {
+    set_entry(directory, sid, REVOKE_ACCESS, 0)?;
+    if explicit_entries(directory, sid)?
         .iter()
         .any(|entry| matches!(entry, Explicit::Allowed { .. }))
     {
@@ -287,6 +297,123 @@ pub(crate) fn revoke(
         ));
     }
     Ok(())
+}
+
+pub(crate) fn locate_by_identity(
+    recorded: &Path,
+    expected: DirectoryIdentity,
+) -> io::Result<RecordedDirectory> {
+    Ok(
+        match open_by_identity(recorded, expected, FILE_READ_ATTRIBUTES | SYNCHRONIZE)? {
+            Some(_) => RecordedDirectory::Found,
+            None => RecordedDirectory::Gone,
+        },
+    )
+}
+
+pub(crate) fn revoke_by_identity(
+    recorded: &Path,
+    expected: DirectoryIdentity,
+    name: &ContainerName,
+) -> io::Result<RecordedDirectory> {
+    let sid = derive_sid(name)?;
+    let Some(directory) = open_by_identity(recorded, expected, GRANT_ACCESS)? else {
+        return Ok(RecordedDirectory::Gone);
+    };
+    remove_entry(&directory, &sid)?;
+    Ok(RecordedDirectory::Found)
+}
+
+/// Open the directory with the identity `expected` on the drive of the path
+/// `recorded`, wherever on that drive it is now, or `None` when the volume
+/// has no file with that identifier.
+///
+/// The error for an absent identifier is not documented. NTFS answers
+/// `ERROR_INVALID_PARAMETER`, which a malformed call would too, so the same
+/// call must first open the drive's root by its own identifier. Only NTFS is
+/// accepted: an NTFS identifier holds a sequence number that changes when its
+/// record is reused, and the answer has not been observed on ReFS.
+fn open_by_identity(
+    recorded: &Path,
+    expected: DirectoryIdentity,
+    access: u32,
+) -> io::Result<Option<File>> {
+    require_absolute(recorded)?;
+    let root_path = recorded
+        .ancestors()
+        .last()
+        .ok_or_else(|| invalid_data("the recorded path has no root"))?;
+    let root = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(root_path)?;
+    let root_identity = directory_identity(&root)?;
+    if root_identity.volume != expected.volume {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "the recorded volume is not at its drive letter",
+        ));
+    }
+    if require_supported_filesystem(&root, VolumeRole::ContainerGrant)? != WindowsFilesystem::Ntfs {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a directory is found by its identity only on NTFS",
+        ));
+    }
+    let probe = open_file_id(&root, ntfs_file_id(root_identity)?, FILE_READ_ATTRIBUTES)?;
+    if directory_identity(&probe)? != root_identity {
+        return Err(invalid_data("the volume root did not open by its identity"));
+    }
+    let directory = match open_file_id(&root, ntfs_file_id(expected)?, access) {
+        Ok(directory) => directory,
+        Err(error) if error.raw_os_error() == i32::try_from(ERROR_INVALID_PARAMETER).ok() => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    validate_directory(&directory, expected.volume)?;
+    if directory_identity(&directory)? != expected {
+        return Err(invalid_data("another directory opened by this identity"));
+    }
+    Ok(Some(directory))
+}
+
+/// The 64-bit NTFS file identifier in a 128-bit one, whose upper half is zero.
+fn ntfs_file_id(identity: DirectoryIdentity) -> io::Result<i64> {
+    u64::try_from(u128::from_le_bytes(identity.file_id))
+        .map(u64::cast_signed)
+        .map_err(|_| invalid_data("the file identifier is not an NTFS one"))
+}
+
+/// Open the directory `file_id` on the volume of `hint`.
+#[allow(unsafe_code)]
+fn open_file_id(hint: &File, file_id: i64, access: u32) -> io::Result<File> {
+    let descriptor = FILE_ID_DESCRIPTOR {
+        dwSize: u32::try_from(size_of::<FILE_ID_DESCRIPTOR>())
+            .map_err(|_| invalid_data("file identifier descriptor size"))?,
+        Type: FileIdType,
+        Anonymous: FILE_ID_DESCRIPTOR_0 { FileId: file_id },
+    };
+    // SAFETY: `hint` is a live handle and `descriptor` is an initialized
+    // structure whose `Type` names the member that is set; both outlive the
+    // call. The security attributes may be null.
+    let handle = unsafe {
+        OpenFileById(
+            hint.as_raw_handle() as HANDLE,
+            &descriptor,
+            access,
+            SHARE_READ_WRITE,
+            std::ptr::null(),
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the call succeeded, so `handle` is a new file handle that
+    // nothing else owns; the `File` closes it.
+    Ok(unsafe { File::from_raw_handle(handle.cast()) })
 }
 
 /// Effective container access from the DACL of the object at `path`.

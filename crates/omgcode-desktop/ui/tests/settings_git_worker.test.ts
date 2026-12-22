@@ -8,6 +8,7 @@ import type {
 } from "../src/ipc/types";
 import { createMockBackend } from "../src/mock/backend";
 import { type SettingsApp, startSettings } from "../src/settings/app";
+import { REPAIR_ACCESS_HELP, REPAIR_ACCESS_LABEL } from "../src/settings/execution_forms";
 import {
   GIT_WORKER_GRANT_LABEL,
   GIT_WORKER_HELP,
@@ -178,6 +179,46 @@ describe("the Git worker line", () => {
     expect(() => buttonByText(workerBlock(), GIT_WORKER_GRANT_LABEL)).toThrow();
   });
 
+  it.each<GitWorkerState>(["folder_not_granted", "workspace_not_granted", "grants_unsettled"])(
+    "offers the repair for %s and sends the revision only",
+    async (state) => {
+      await start(() => overview({ state, folder_display: null }), {
+        settings_repair_access: () => overview(READY, { revision: 4 }),
+      });
+      buttonByText(workerBlock(), REPAIR_ACCESS_LABEL).click();
+      await settle();
+      expect(ipc.callsTo("settings_repair_access")[0]?.args).toEqual({ revision: 3 });
+      expect(workerBlock().textContent).toContain(gitWorkerMessage("ready"));
+      expect(() => buttonByText(workerBlock(), REPAIR_ACCESS_LABEL)).toThrow();
+    },
+  );
+
+  it.each<GitWorkerState>(["no_program", "unavailable", "folder_unavailable"])(
+    "offers no repair for %s, which no grant causes",
+    async (state) => {
+      await start(() => overview({ state, folder_display: null }));
+      expect(() => buttonByText(workerBlock(), REPAIR_ACCESS_LABEL)).toThrow();
+    },
+  );
+
+  it("offers the repair on the Sandbox grants page, and only on Windows", async () => {
+    let supported = true;
+    await start(() => overview(READY, { container_grants_supported: supported }), {
+      settings_repair_access: () => rejection("nothing_to_repair", "Every grant is in place."),
+    });
+    buttonByText(root, "Sandbox grants").click();
+    expect(root.textContent).toContain(REPAIR_ACCESS_HELP);
+    buttonByText(root, REPAIR_ACCESS_LABEL).click();
+    await settle();
+    expect(ipc.callsTo("settings_repair_access")[0]?.args).toEqual({ revision: 3 });
+    expect(root.textContent).toContain("Every grant is in place.");
+
+    supported = false;
+    await app?.refresh();
+    await settle();
+    expect(() => buttonByText(root, REPAIR_ACCESS_LABEL)).toThrow();
+  });
+
   it("keeps the line when the grant is refused", async () => {
     await start(() => overview(NOT_GRANTED), {
       settings_grant_git_worker_folder: () =>
@@ -239,6 +280,61 @@ describe("the mock backend", () => {
       grant_id: grant?.grant_id,
     })) as SettingsOverview;
     expect(revoked.workspaces[0]?.git_worker.state).toBe("folder_not_granted");
+  });
+
+  it("repairs every workspace at once, and then has nothing to repair", async () => {
+    const { invoke } = createMockBackend();
+    const before = await overviewOf(invoke);
+    const repaired = (await invoke("settings_repair_access", {
+      revision: before.revision,
+    })) as SettingsOverview;
+    expect(repaired.workspaces[0]?.git_worker.state).toBe("ready");
+    for (const { git_worker } of repaired.workspaces) {
+      // A grant cannot help a workspace whose worker program is missing.
+      expect(["ready", "no_program"]).toContain(git_worker.state);
+    }
+    await expect(
+      invoke("settings_repair_access", { revision: repaired.revision }),
+    ).rejects.toMatchObject({ code: "nothing_to_repair" });
+  });
+
+  it("repairs a revoked root of an assigned profile and a connection without grants", async () => {
+    const { invoke } = createMockBackend();
+    const change = async (command: string, args: Record<string, unknown> = {}) =>
+      (await invoke(command, {
+        revision: (await overviewOf(invoke)).revision,
+        ...args,
+      })) as SettingsOverview;
+    const workspace_id = (await change("settings_repair_access")).workspaces[0]?.workspace_id;
+    const assigned = await change("settings_assign_toolchain_profile", {
+      workspace_id,
+      name: "rust",
+    });
+    const roots = assigned.toolchain_profiles.find((p) => p.name === "rust")?.read_only_roots ?? [];
+    const root = assigned.container_grants.find(
+      (grant) => grant.workspace_id === workspace_id && roots.includes(grant.directory),
+    );
+    expect(root).toBeDefined();
+    await change("settings_revoke_container_grant", { grant_id: root?.grant_id });
+    const restored = await change("settings_repair_access");
+    expect(
+      restored.container_grants.filter(
+        (grant) => grant.workspace_id === workspace_id && grant.directory === root?.directory,
+      ),
+    ).toHaveLength(1);
+
+    await change("settings_add_claude_code", { name: "claude" });
+    await expect(change("settings_repair_access")).rejects.toMatchObject({
+      code: "nothing_to_repair",
+    });
+    await change("settings_revoke_claude_code", { name: "claude" });
+    const repaired = await change("settings_repair_access");
+    expect(
+      repaired.provider_profiles.find((p) => p.name === "claude")?.claude_code?.grants,
+    ).toHaveLength(4);
+    await expect(change("settings_repair_access")).rejects.toMatchObject({
+      code: "nothing_to_repair",
+    });
   });
 
   it("derives the state from the grants, so following the line's advice makes it ready", async () => {

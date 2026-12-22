@@ -943,7 +943,7 @@ impl ControlStore {
     /// pending or revoking grant may hold no access, so it never stands in
     /// for this one, and neither does a grant whose containment of the root
     /// cannot be read: in both cases the grant is kept.
-    fn grant_needed(
+    pub(super) fn grant_needed(
         &self,
         workspace_id: WorkspaceId,
         grant: &ContainerGrant,
@@ -1032,7 +1032,7 @@ impl ControlStore {
     }
 
     /// Revoke each grant in order, attempting every one.
-    fn revoke_each(&mut self, grants: &[Uuid]) -> Revocations {
+    pub(super) fn revoke_each(&mut self, grants: &[Uuid]) -> Revocations {
         let mut revocations = Revocations::default();
         for grant in grants {
             // Every workspace that shares the grant's container.

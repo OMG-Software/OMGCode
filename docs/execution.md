@@ -429,8 +429,18 @@ Rules:
   container's last grant deletes the profile and its folder. If that deletion
   fails, the command reports an error after the revocation was recorded.
 - The granted directory must still be the recorded one, by volume and file
-  identity. A moved or replaced directory cannot be revoked through OMGCode
-  until it is back at its recorded path.
+  identity. When it is not at its recorded path, a revocation finds it by that
+  identity on the same NTFS volume: a moved directory loses its entry where it
+  is, and the grant on a deleted one is recorded as revoked. On another
+  filesystem, or while the volume is not at its drive letter, the revocation
+  fails and the grant stays `revoking`
+  ([ADR-0181](adr/0181-repair-every-sandbox-grant-at-once.md)).
+- **Repair sandbox access…** in the `settings` window plans, for every
+  workspace, session worktree, and Claude Code connection, which recorded
+  grants no longer work and which needed ones are missing, and applies the
+  plan after one native confirmation that names each folder (ADR-0181). Use it
+  after extracting a new copy of OMGCode. It makes no grant that the rules
+  here refuse.
 - A per-workspace package cache root outside the development root and
   application storage is a valid read-execute grant target. Grant that root,
   not a shared parent. The grant is container-wide, so use separate roots for
@@ -1032,7 +1042,12 @@ the arguments again, then:
   folder's, must parse and hold only allowlisted keys: the `core` keys that
   set file handling, and `remote.*`, `branch.*`, `user.*`, `init.*`,
   `push.*`, `pull.*`, `fetch.*`, `extensions.*`, `color.*`, and `advice.*`
-  keys that start no program and change no transport.
+  keys that start no program and change no transport. The notes that VS Code,
+  its GitHub pull request extension, and `gh` keep there
+  (`branch.*.github-pr-owner-number`, `branch.*.github-pr-base-branch`,
+  `branch.*.vscode-merge-base`, `branch.*.gh-merge-base`, and
+  `remote.*.github-pr-remote`) are allowed, and `remote.*.gh-resolved` for a
+  `git` run only, because `gh` reads it (ADR-0181).
 - **`gh` configuration.** `gh` must lie in a read-only profile root outside
   the workspace and every writable granted folder, and its folder holds no
   `config.yml`, `hosts.yml`, or `state.yml`.
@@ -1202,10 +1217,9 @@ first, with the same `ControlStore::has_unsettled_grant` a run uses, then the
 program folder. A grant is bound to the folder's identity, so a release
 extracted again at the same path, after the folder was deleted, shows the
 folder as not granted, and one extracted over the files of the kept folder
-keeps its grant. The grant on a deleted folder cannot be revoked (see the
-container grant rules above); a revocation of it fails, is left `revoking`,
-and refuses every run of the workspace, so the confirmation says to leave it
-listed. It still counts toward the container's grants. The grant
+keeps its grant. **Repair sandbox access…** makes the grant for every
+workspace and removes the ones on earlier copies (see the container grant
+rules above). The grant
 button sends only the settings revision and the workspace. Rust finds the
 folder again from the `omgcode` executable beside the desktop application,
 refuses it unless it is the missing piece, captures its identity and names it

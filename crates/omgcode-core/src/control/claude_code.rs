@@ -20,7 +20,7 @@ use omgcode_platform::process::CheckedFolder;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::container::{ContainerGrantAccess, ContainerGrantState, valid_sid};
+use super::container::{ContainerGrantAccess, ContainerGrantState, remove_entry, valid_sid};
 use super::folders::{BroadFolder, broad_folder};
 use super::provider::{MAX_PROVIDER_PROFILES, ProviderAuth, ProviderKind, ProviderProfile};
 use super::{Action, ControlError, ControlSnapshot, ControlStore, valid_profile_name, valid_uuid};
@@ -69,6 +69,11 @@ impl ClaudeCodeSetup {
             return Err(invalid("the recorded program path is not absolute"));
         }
         Ok(path)
+    }
+
+    /// The two recorded folders: the program's and the sign-in folder.
+    pub(super) const fn folders(&self) -> [&DirectoryRecord; 2] {
+        [&self.program_folder, &self.config_folder]
     }
 
     /// The program path as display text, for people only.
@@ -215,6 +220,11 @@ impl ClaudeCodeGrant {
     /// Why the grant exists.
     pub const fn role(&self) -> ClaudeCodeGrantRole {
         self.role
+    }
+
+    /// The granted folder as recorded.
+    pub(super) const fn directory(&self) -> &DirectoryRecord {
+        &self.directory
     }
 
     /// The granted folder as display text, for people only.
@@ -524,6 +534,19 @@ impl ControlStore {
         relay_folder: &Path,
         expected_revision: u64,
     ) -> Result<Vec<ClaudeCodeGrant>, ControlError> {
+        self.grant_confirmed_claude_code(name, relay_folder, None, expected_revision)
+    }
+
+    /// As [`Self::grant_claude_code`], and refuse with
+    /// [`ControlError::DirectoryChanged`] unless the relay folder is still
+    /// `confirmed`, the one the operator approved.
+    pub(super) fn grant_confirmed_claude_code(
+        &mut self,
+        name: &str,
+        relay_folder: &Path,
+        confirmed: Option<&DirectoryRecord>,
+        expected_revision: u64,
+    ) -> Result<Vec<ClaudeCodeGrant>, ControlError> {
         self.check_revision(expected_revision)?;
         if !omgcode_platform::container::CONTAINER_GRANTS_SUPPORTED {
             return Err(ControlError::Container(io::Error::new(
@@ -549,6 +572,9 @@ impl ControlStore {
             ));
         }
         let relay = DirectoryRecord::capture(relay_folder)?;
+        if confirmed.is_some_and(|confirmed| !confirmed.same_directory(&relay)) {
+            return Err(ControlError::DirectoryChanged);
+        }
         self.check_readable_folder(&relay, Some(profile_id))?;
         if !setup.program_folder.is_current()? || !setup.config_folder.is_current()? {
             return Err(ControlError::DirectoryChanged);
@@ -630,6 +656,52 @@ impl ControlStore {
             granted.push(grant);
         }
         Ok(granted)
+    }
+
+    /// Record an applied grant for each role without changing any ACL, for
+    /// tests of code that reads grant state.
+    #[cfg(test)]
+    pub(super) fn test_record_claude_code_grants(&mut self, profile_id: Uuid, relay: &Path) {
+        let setup = self
+            .provider_profiles()
+            .iter()
+            .find(|status| status.profile().id() == profile_id)
+            .and_then(|status| status.profile().claude_code_setup())
+            .cloned()
+            .expect("connection");
+        let data = self.data_directory.live_path().expect("data");
+        let runtime = claude_code_runtime_folder(&data, profile_id);
+        std::fs::create_dir_all(&runtime).expect("runtime folder");
+        for (role, directory) in [
+            (ClaudeCodeGrantRole::Program, setup.program_folder),
+            (ClaudeCodeGrantRole::Configuration, setup.config_folder),
+            (
+                ClaudeCodeGrantRole::Runtime,
+                DirectoryRecord::capture(&runtime).expect("runtime"),
+            ),
+            (
+                ClaudeCodeGrantRole::Relay,
+                DirectoryRecord::capture(relay).expect("relay"),
+            ),
+        ] {
+            let grant = ClaudeCodeGrant {
+                id: Uuid::new_v4(),
+                profile_id,
+                role,
+                container: claude_code_container(profile_id)
+                    .expect("name")
+                    .as_str()
+                    .to_owned(),
+                sid: "S-1-15-2-1-2-3-4-5-6-7".to_owned(),
+                directory,
+            };
+            let grant_id = grant.id;
+            let revision = self.next_revision().expect("revision");
+            self.append(Action::ClaudeCodeGrantRequested { grant }, revision)
+                .expect("request");
+            self.append(Action::ClaudeCodeGrantApplied { grant_id }, self.revision())
+                .expect("applied");
+        }
     }
 
     /// Revoke every grant of one Claude Code connection, then delete its
@@ -726,9 +798,13 @@ impl ControlStore {
                 *recorded |= matches!(appended, Ok(()) | Err(ControlError::Io(_)));
                 appended?;
             }
-            let live = status.grant.directory.live_path()?;
-            platform::revoke(&live, status.grant.directory.live_identity()?, &container)
-                .map_err(ControlError::Container)?;
+            #[cfg(test)]
+            if std::mem::take(&mut self.fail_next_revocation) {
+                return Err(ControlError::Container(io::Error::other(
+                    "injected revocation failure",
+                )));
+            }
+            remove_entry(&status.grant.directory, &container)?;
             self.append(Action::ClaudeCodeGrantRevoked { grant_id }, self.revision())?;
             revoked += 1;
         }
