@@ -29,18 +29,26 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCKFILES = ("Cargo.lock", "crates/omgcode-desktop/ui/package-lock.json")
 
 
+def items(value):
+    """Return value if it is a list. Another empty value must not pass for one."""
+    if not isinstance(value, list):
+        raise TypeError(f"expected a list, not {value!r:.80}")
+    return value
+
+
 def advisories(report):
     """Return {(lockfile, ecosystem, package, advisory ID)} from a JSON report."""
     found = set()
     # A clean scan can write null for its empty list.
-    for result in report["results"] or []:
+    results = report["results"]
+    for result in [] if results is None else items(results):
         path = Path(result["source"]["path"]).as_posix()
         lockfile = next((name for name in LOCKFILES if path.endswith(f"/{name}")), None)
         if lockfile is None:
             raise ValueError(f"unexpected lockfile {path!r}")
-        for entry in result["packages"]:
+        for entry in items(result["packages"]):
             package = entry["package"]
-            for vulnerability in entry.get("vulnerabilities", []):
+            for vulnerability in items(entry.get("vulnerabilities", [])):
                 key = (lockfile, package["ecosystem"], package["name"], vulnerability["id"])
                 found.add(key)
     return found

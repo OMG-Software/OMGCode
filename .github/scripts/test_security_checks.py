@@ -350,6 +350,20 @@ def report(*idents, lockfile="Cargo.lock", version="1.0.0"):
     return json.dumps({"results": [{"source": source, "packages": [entry]}]}).encode()
 
 
+def not_lists():
+    """Reports with an empty value that is not a list, at each level."""
+    source = {"path": "/somewhere/Cargo.lock", "type": "lockfile"}
+    package = {"name": "example", "version": "1.0.0", "ecosystem": "crates.io"}
+    for empty in (False, 0, "", {}):
+        entry = {"package": package, "vulnerabilities": empty}
+        for results in (
+            empty,
+            [{"source": source, "packages": empty}],
+            [{"source": source, "packages": [entry]}],
+        ):
+            yield json.dumps({"results": results}).encode()
+
+
 CLEAN = (0, b'{"results": []}')
 
 
@@ -409,6 +423,7 @@ class DependencyAuditTest(unittest.TestCase):
             (0, b"not JSON"),
             (0, b"{}"),
             (0, report("A-1")),
+            *((0, malformed) for malformed in not_lists()),
         ):
             for scans in ((bad, good), (good, bad)):
                 with self.subTest(scans=scans):
