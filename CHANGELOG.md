@@ -6,10 +6,25 @@ Changes are recorded here before a release version is assigned.
 
 ### Added
 
+- DASA 2.2.0 and the project's own LOCAL controls replace CASA as the
+  security baseline
+  ([ADR-0179](docs/adr/0179-use-dasa-and-local-controls-as-the-security-baseline.md),
+  [security baseline](docs/security/baseline.md)). No application code changed.
+  - **Baseline.** The CASA guide moved to `docs/security/baseline.md`. It has
+    one row for each of the 41 DASA requirements and 23 LOCAL controls, with
+    its status, evidence, and how to verify it, and a map of the 48 CASA rows.
+    It starts with 12 failures and 9 unknowns, among them unsigned releases and
+    a bare-name load of `conpty.dll` on Windows.
+  - **Gate.** `AGENTS.md`, the contributing guide, and the pull request
+    template use the new security baseline gate. A gap no longer stops all
+    feature work; a change may not make one worse.
+  - **Checks.** A Security baseline workflow checks the baseline, scans the
+    history for secrets, and inspects release builds for hardening and
+    signatures. The Testing build inspects each published build and package.
 - The App Defense Alliance's CASA 2.1.1, on OWASP ASVS 4.0.3, is the
   security minimum for all work
   ([ADR-0171](docs/adr/0171-adopt-casa-as-the-security-minimum.md),
-  [CASA requirements](docs/casa-requirements.md)).
+  [CASA requirements](docs/security/baseline.md)).
   - **Requirements guide.** Each of CASA's 48 requirements is summarised
     with its ASVS reference, a status (Met, By design, Not applicable,
     Owner, or Gap), and the code or test that shows it, with a map from
@@ -247,7 +262,7 @@ Changes are recorded here before a release version is assigned.
   and a test shows each one refuses an untrusted certificate, closing CASA
   gaps G-2 and G-4
   ([ADR-0176](docs/adr/0176-start-every-http-client-from-one-builder-with-a-tls-1-2-floor.md),
-  [CASA requirements](docs/casa-requirements.md)).
+  [CASA requirements](docs/security/baseline.md)).
   - **One builder.** The chat, model list, ChatGPT sign-in, GitHub device
     flow, web fetch, update check, package fetch, and review host clients
     all start from `omgcode_core::http_client::builder`, which sets TLS 1.2

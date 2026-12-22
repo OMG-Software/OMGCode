@@ -1,6 +1,6 @@
 # 0171: Adopt CASA as the security minimum and make the pull request author answer for it
 
-- Status: Accepted
+- Status: Superseded by [ADR-0179](0179-use-dasa-and-local-controls-as-the-security-baseline.md)
 - Date: 2026-12-21
 
 ## Context
@@ -19,7 +19,7 @@ many of its requirements do not apply as written.
 
 ## Decision
 
-- [CASA requirements](../casa-requirements.md) owns the minimum: each CASA
+- [CASA requirements](../security/baseline.md) owns the minimum: each CASA
   requirement summarised in this project's words with its ASVS reference, a
   status (Met, By design, Not applicable, Owner, or Gap), the code or test
   that shows it, a gap list, a list of owner duties, and a map from code areas
@@ -96,7 +96,7 @@ the owner, through an ADR, can add or widen an exception.
 
 ## References
 
-- [CASA requirements](../casa-requirements.md)
+- [CASA requirements](../security/baseline.md)
 - [Security coding rules](../security-coding-rules.md)
 - [Repository checks](../repository-checks.md)
 - [App Defense Alliance CASA Specification](https://github.com/appdefensealliance/ASA-WG/blob/main/CASA/CASA%20Specification.md),

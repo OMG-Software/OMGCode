@@ -13,9 +13,9 @@ content in a webview, decides approvals in a separate window, and shows a
 read-only configuration view in a third; the rules below apply to it. Native confinement exists only for the trusted `run` command
 and the approval-gated command tool, and it is not whole-user containment.
 Configuration diagnostics always deny execution and do not replace per-target
-authorization. The [CASA requirements](casa-requirements.md) guide sets the
+authorization. The [security baseline](security/baseline.md) sets the
 external minimum. Many rules here go beyond it, and loosening any of them
-erodes the minimum just as lowering a CASA status does (ADR-0171). See
+erodes the minimum just as weakening a baseline status does (ADR-0179). See
 [workspace settings](workspace-permissions.md) and [current limits](development.md). Apply these rules with the
 [coding rules](coding-rules.md) and [testing standards](testing-standards.md).
 

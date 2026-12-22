@@ -83,7 +83,7 @@ or hiding later advisories.
   `open-pull-requests-limit: 0` for each, which turns version updates off and
   leaves security updates on. Turning on Dependabot alerts and security
   updates in the repository settings is an owner duty in
-  [CASA requirements](../casa-requirements.md#owner-duties); on 2026-12-21 both
+  [CASA requirements](../security/baseline.md); on 2026-12-21 both
   were off. A Dependabot pull request is a proposal: a person takes it over,
   adds the changelog entry and the CASA requirements section, and answers for
   it before it merges.
@@ -162,7 +162,7 @@ or hiding later advisories.
 
 ## References
 
-- [CASA requirements](../casa-requirements.md), requirement 6.1.1
+- [CASA requirements](../security/baseline.md), requirement 6.1.1
 - [Repository checks](../repository-checks.md#dependency-audit)
 - [OSV-Scanner configuration](https://google.github.io/osv-scanner/configuration/)
 - [Dependabot options](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference)

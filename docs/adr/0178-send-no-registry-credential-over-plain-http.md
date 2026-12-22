@@ -11,7 +11,7 @@
 
 CASA requirement 4.1.1 (ASVS 9.1.2) asks for TLS on every connection.
 [ADR-0171](0171-adopt-casa-as-the-security-minimum.md) recorded gap G-5 in
-[the CASA requirements guide](../casa-requirements.md): `parse_origin` in
+[the CASA requirements guide](../security/baseline.md): `parse_origin` in
 `crates/omgcode-core/src/control/package.rs` accepted a plain `http` registry
 origin for `localhost`, `127.0.0.1`, or `::1`. The code called this a loopback
 test fixture, but any operator profile could declare it. `packages fetch`
@@ -128,7 +128,7 @@ the network either way.
 
 ## References
 
-- [CASA requirements guide](../casa-requirements.md), row 4.1.1 and E-1
+- [CASA requirements guide](../security/baseline.md), row 4.1.1 and E-1
 - [Execution contract: package-network profiles and registry credentials](../execution.md)
 - [ADR-0034](0034-gate-package-networking-behind-enforceable-destination-control.md),
   [ADR-0056](0056-send-registry-credentials-to-one-declared-origin.md),

@@ -140,7 +140,7 @@ none to SChannel, so the system policy alone decides.
 
 ## References
 
-- [CASA requirements](../casa-requirements.md), 4.1.1 and 4.1.2
+- [CASA requirements](../security/baseline.md), 4.1.1 and 4.1.2
 - [OWASP ASVS 4.0.3](https://github.com/OWASP/ASVS/tree/v4.0.3), 9.1.2 and 9.2.1
 - [RFC 8446, section 4.2.1](https://www.rfc-editor.org/rfc/rfc8446#section-4.2.1),
   `supported_versions`

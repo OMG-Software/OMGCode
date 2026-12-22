@@ -1,0 +1,21 @@
+# Reviewed findings of the secret scan (.github/workflows/security-baseline.yml).
+#
+# Each line is one finding, named by commit, file, rule, and line. Add one only
+# after confirming that the value is not a real credential, and say why. Never
+# ignore a whole path or rule. A real secret is revoked, not listed here.
+
+# The self-signed key of an earlier loopback TLS test fixture. No service used
+# it, and the file is no longer in the tree (ADR-0176).
+c0af1002099d6f8610d30c4046b0122b54950d1c:crates/omgcode-core/src/test_support/untrusted_tls_key.pem:private-key:1
+
+# Invented tokens in tests that check that memories refuse credentials.
+67a006f7acfb544f9e2425a4fd42a6ed97a8845c:crates/omgcode-core/tests/memories.rs:github-pat:601
+67a006f7acfb544f9e2425a4fd42a6ed97a8845c:crates/omgcode-desktop/ui/tests/mock_memories.test.ts:aws-access-token:107
+421efa32e5abee5a2e29137edc5222e7572dca76:crates/omgcode-desktop/ui/tests/mock_memories.test.ts:aws-access-token:107
+67a006f7acfb544f9e2425a4fd42a6ed97a8845c:crates/omgcode-core/src/memory/tests.rs:aws-access-token:125
+2933a967c391ef86b3b361a809b0dd94a5cb0eb5:crates/omgcode-core/src/memory/tests.rs:aws-access-token:124
+2933a967c391ef86b3b361a809b0dd94a5cb0eb5:crates/omgcode-core/tests/memories.rs:github-pat:588
+
+# Invented tokens in source control settings tests.
+fcc28c54527bd16df39065119986a9e5414d4f84:crates/omgcode-app/src/desktop/settings_github/tests.rs:gitlab-pat:336
+f691f4bf3ebfd7be12847099bde4b64cee7d4155:crates/omgcode-desktop/ui/tests/settings_review_hosts.test.ts:generic-api-key:27
