@@ -224,6 +224,25 @@ Changes are recorded here before a release version is assigned.
   - Only the Linux core and CLI tests ran locally, against a real Secret
     Service. Windows and the desktop crate are left to CI.
 
+- Version 0.108.6: the review host client follows no redirect, not even one
+  within the host's recorded REST origin, which closes CASA gap G-6
+  ([ADR-0177](docs/adr/0177-follow-no-review-host-redirect.md)).
+  - Every `3xx` answer fails the request with `review_host_redirect` before
+    a second request is sent and before its body is read, also one with no
+    `Location`. The refusal still names another origin, a target with
+    credentials, a target within the origin, or no usable target. Before, a
+    redirect within the origin was followed at most twice, with the token,
+    which the [security rules](docs/security-coding-rules.md#pull-request-reviews)
+    forbid.
+  - Bitbucket Cloud's changed files come from the repository diffstat of the
+    head commit against the base commit, `topic=false`, asked in the source
+    repository. The pull request's own `diffstat` is documented only as a
+    redirect to a repository diffstat. The list is now read at the same
+    commits as the versions. For a merged pull request it can differ from
+    the host's own list; for an open one or a fork that is unverified. No
+    adapter has run against a real host.
+  - A repository that the host answers with a redirect, such as a renamed
+    one, now fails with `review_host_redirect`; give its new address.
 - Version 0.108.5: every HTTPS client in core negotiates TLS 1.2 or later,
   and a test shows each one refuses an untrusted certificate, closing CASA
   gaps G-2 and G-4

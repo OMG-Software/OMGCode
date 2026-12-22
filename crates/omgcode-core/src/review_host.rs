@@ -14,7 +14,7 @@
 //! - [`ReviewHostClient`], the HTTPS client a fetch adapter sends through. It
 //!   builds every URL from the recorded REST base plus path segments the
 //!   caller gives, so a request cannot name another origin. It sends the token
-//!   only to the REST origin, follows no redirect to another origin, pins the
+//!   only to the REST origin, follows no redirect at all, pins the
 //!   connection to the addresses its policy checked, and bounds every
 //!   response.
 //!
@@ -27,9 +27,9 @@ mod endpoint;
 
 pub use authorization::{MAX_TOKEN_BYTES, TokenRefusal, validate_review_token};
 pub use client::{
-    BodyLimit, CONNECT_TIMEOUT, MAX_FILE_BYTES, MAX_IN_FLIGHT, MAX_JSON_BYTES, MAX_REDIRECTS,
-    REQUEST_DEADLINE, RedirectRefusal, RequestRefusal, ReviewHostClient, ReviewHostError,
-    ReviewRequest, ReviewResponse,
+    BodyLimit, CONNECT_TIMEOUT, MAX_FILE_BYTES, MAX_IN_FLIGHT, MAX_JSON_BYTES, REQUEST_DEADLINE,
+    RedirectRefusal, RequestRefusal, ReviewHostClient, ReviewHostError, ReviewRequest,
+    ReviewResponse,
 };
 pub use endpoint::{
     EndpointRefusal, MAX_BASE_URL_BYTES, MAX_ORGANIZATION_BYTES, ReviewHostEndpoint,

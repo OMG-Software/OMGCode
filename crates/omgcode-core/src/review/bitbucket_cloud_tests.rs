@@ -328,13 +328,22 @@ fn diffstat_page(values: Vec<Value>, page: u64, next: Option<&str>) -> Answer {
     Answer::json(&body)
 }
 
-const DIFFSTAT: &str = "/repositories/ws/repo/pullrequests/7/diffstat?pagelen=500";
+/// The repository diffstat of `head` against `base`, the final path of the
+/// pull request's documented diffstat redirect, asked directly (ADR-0177).
+fn diffstat_target(repository: &str, head: &str, base: &str) -> String {
+    format!("/repositories/{repository}/diffstat/{head}..{base}?pagelen=500&topic=false")
+}
+
+/// The diffstat of [`info`]'s commits.
+fn diffstat() -> String {
+    diffstat_target("ws/repo", &sha(2), &sha(1))
+}
 
 #[test]
 fn changed_files_map_each_status_and_page_with_the_hosts_own_page_token() {
     let host = TestHost::start(routes(vec![
         (
-            DIFFSTAT.to_owned(),
+            diffstat(),
             diffstat_page(
                 vec![
                     stat("added", None, Some("new file.txt")),
@@ -348,7 +357,7 @@ fn changed_files_map_each_status_and_page_with_the_hosts_own_page_token() {
             ),
         ),
         (
-            format!("{DIFFSTAT}&page=2"),
+            format!("{}&page=2", diffstat()),
             diffstat_page(
                 vec![stat("renamed", Some("old_name.rs"), Some("new_name.rs"))],
                 2,
@@ -394,7 +403,7 @@ fn changed_files_map_each_status_and_page_with_the_hosts_own_page_token() {
     // second request is built from our own segments.
     assert_eq!(
         host.targets(),
-        [DIFFSTAT.to_owned(), format!("{DIFFSTAT}&page=2")]
+        [diffstat(), format!("{}&page=2", diffstat())]
     );
     assert_eq!(adapter.requests_sent(), 2);
     assert_plain_gets(&host);
@@ -405,7 +414,7 @@ fn the_limit_stops_the_list_and_says_whether_the_host_lists_more() {
     let table = || {
         vec![
             (
-                DIFFSTAT.to_owned(),
+                diffstat(),
                 diffstat_page(
                     vec![
                         stat("modified", Some("a"), Some("a")),
@@ -417,7 +426,7 @@ fn the_limit_stops_the_list_and_says_whether_the_host_lists_more() {
                 ),
             ),
             (
-                format!("{DIFFSTAT}&page=2"),
+                format!("{}&page=2", diffstat()),
                 diffstat_page(vec![stat("modified", Some("d"), Some("d"))], 2, None),
             ),
         ]
@@ -463,7 +472,7 @@ fn a_pagination_link_that_is_not_a_plain_page_token_ends_the_step() {
         "https://api.bitbucket.org/2.0/x?page=",
     ] {
         let host = TestHost::start(routes(vec![(
-            DIFFSTAT.to_owned(),
+            diffstat(),
             diffstat_page(vec![stat("modified", Some("a"), Some("a"))], 1, Some(next)),
         )]));
         adapter!(host, adapter);
@@ -481,7 +490,7 @@ fn a_page_the_host_repeats_or_misnumbers_cannot_loop_the_adapter() {
     // The host keeps naming page 2.
     let host = TestHost::start(routes(vec![
         (
-            DIFFSTAT.to_owned(),
+            diffstat(),
             diffstat_page(
                 vec![stat("modified", Some("a"), Some("a"))],
                 1,
@@ -489,7 +498,7 @@ fn a_page_the_host_repeats_or_misnumbers_cannot_loop_the_adapter() {
             ),
         ),
         (
-            format!("{DIFFSTAT}&page=2"),
+            format!("{}&page=2", diffstat()),
             diffstat_page(
                 vec![stat("modified", Some("b"), Some("b"))],
                 2,
@@ -504,10 +513,10 @@ fn a_page_the_host_repeats_or_misnumbers_cannot_loop_the_adapter() {
     );
     assert_eq!(host.targets().len(), 2);
 
-    // The redirect dropped the page: the host answers page 1 for page 2.
+    // The host drops the page: it answers page 1 for page 2.
     let host = TestHost::start(routes(vec![
         (
-            DIFFSTAT.to_owned(),
+            diffstat(),
             diffstat_page(
                 vec![stat("modified", Some("a"), Some("a"))],
                 1,
@@ -515,7 +524,7 @@ fn a_page_the_host_repeats_or_misnumbers_cannot_loop_the_adapter() {
             ),
         ),
         (
-            format!("{DIFFSTAT}&page=2"),
+            format!("{}&page=2", diffstat()),
             diffstat_page(vec![stat("modified", Some("a"), Some("a"))], 1, None),
         ),
     ]));
@@ -561,7 +570,7 @@ fn an_entry_the_documentation_does_not_describe_is_a_malformed_response() {
         json!({"status": "added", "new": {"type": "commit_file"}}),
     ] {
         let host = TestHost::start(routes(vec![(
-            DIFFSTAT.to_owned(),
+            diffstat(),
             diffstat_page(vec![entry.clone()], 1, None),
         )]));
         adapter!(host, adapter);
@@ -573,38 +582,70 @@ fn an_entry_the_documentation_does_not_describe_is_a_malformed_response() {
     }
 }
 
+/// The pull request's diffstat is documented only as a redirect, and the
+/// client follows none: the adapter asks the repository diffstat of the head
+/// and base commits itself, in the source repository, and a redirect the host
+/// sends anyway ends the step after one request.
 #[test]
-fn the_diffstat_redirect_is_followed_inside_the_rest_origin_only() {
-    let page = diffstat_page(vec![stat("added", None, Some("a"))], 1, None);
-    let host = TestHost::start(routes(vec![
-        (
-            DIFFSTAT.to_owned(),
-            Answer::status(302).with_header(
-                "Location",
-                "/repositories/ws/repo/diffstat/aaa..bbb?pagelen=500&topic=true",
-            ),
-        ),
-        (
-            "/repositories/ws/repo/diffstat/aaa..bbb?pagelen=500&topic=true".to_owned(),
-            page,
-        ),
-    ]));
-    adapter!(host, adapter);
-    let list = adapter.changed_files(&info(), 10).expect("files");
-    assert_eq!(list.files.len(), 1);
-    // One request of the adapter's, two on the wire, the token on both.
-    assert_eq!(adapter.requests_sent(), 1);
-    assert_eq!(host.targets().len(), 2);
-    assert_plain_gets(&host);
-
+fn the_diffstat_is_asked_of_the_source_repository_by_commit_and_a_redirect_is_refused() {
+    let mut fork = info();
+    fork.source_repository = "fork/repo".to_owned();
+    let target = diffstat_target("fork/repo", &sha(2), &sha(1));
     let host = TestHost::start(routes(vec![(
-        DIFFSTAT.to_owned(),
-        Answer::status(302).with_header("Location", "http://127.0.0.1:9/steal"),
+        target.clone(),
+        diffstat_page(vec![stat("added", None, Some("a"))], 1, None),
     )]));
     adapter!(host, adapter);
-    let error = adapter.changed_files(&info(), 10).unwrap_err();
-    assert_eq!(error.code(), "review_host_redirect");
-    assert_eq!(host.targets().len(), 1);
+    let list = adapter.changed_files(&fork, 10).expect("files");
+    assert_eq!(list.files.len(), 1);
+    assert_eq!(host.targets(), [target]);
+    assert_eq!(adapter.requests_sent(), 1);
+    assert_plain_gets(&host);
+
+    for location in [
+        "/repositories/ws/repo/diffstat/aaa..bbb?pagelen=500&topic=true",
+        "http://127.0.0.1:9/steal",
+    ] {
+        let host = TestHost::start(routes(vec![
+            (
+                diffstat(),
+                Answer::status(302).with_header("Location", location),
+            ),
+            (
+                "/repositories/ws/repo/diffstat/aaa..bbb?pagelen=500&topic=true".to_owned(),
+                diffstat_page(vec![stat("added", None, Some("a"))], 1, None),
+            ),
+        ]));
+        adapter!(host, adapter);
+        let error = adapter.changed_files(&info(), 10).unwrap_err();
+        assert_eq!(error.code(), "review_host_redirect", "{location}");
+        assert_eq!(host.targets(), [diffstat()], "{location}");
+    }
+}
+
+#[test]
+fn a_diffstat_for_a_commit_or_repository_that_is_not_one_is_refused_without_a_request() {
+    let host = TestHost::start(routes(Vec::new()));
+    adapter!(host, adapter);
+    let mut bad = info();
+    bad.base_commit = "abc".to_owned();
+    assert_eq!(
+        adapter.changed_files(&bad, 10).unwrap_err(),
+        ReviewError::Malformed
+    );
+    let mut bad = info();
+    bad.head_commit = "../x".to_owned();
+    assert_eq!(
+        adapter.changed_files(&bad, 10).unwrap_err(),
+        ReviewError::Malformed
+    );
+    let mut bad = info();
+    bad.source_repository = "no-slash".to_owned();
+    assert_eq!(
+        adapter.changed_files(&bad, 10).unwrap_err(),
+        ReviewError::Malformed
+    );
+    assert!(host.targets().is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -1204,7 +1245,7 @@ fn many_git_lfs_files_in_a_row_are_recorded_as_lfs_and_do_not_abort_the_fetch() 
         ),
         (merge_base_target(&sha(2), &sha(1)), commit_json(&sha(9))),
         (
-            DIFFSTAT.to_owned(),
+            diffstat_target("ws/repo", &sha(2), &sha(9)),
             diffstat_page(
                 names
                     .iter()
@@ -1272,7 +1313,7 @@ fn a_file_thirty_components_deep_is_requested_and_stored() {
         ),
         (merge_base_target(&sha(2), &sha(1)), commit_json(&sha(9))),
         (
-            DIFFSTAT.to_owned(),
+            diffstat_target("ws/repo", &sha(2), &sha(9)),
             diffstat_page(vec![stat("added", None, Some(&deep))], 1, None),
         ),
         (
@@ -1295,7 +1336,7 @@ fn a_review_is_fetched_end_to_end_through_the_adapter_for_the_kind() {
         ),
         (merge_base_target(&sha(2), &sha(1)), commit_json(&sha(9))),
         (
-            DIFFSTAT.to_owned(),
+            diffstat_target("ws/repo", &sha(2), &sha(9)),
             diffstat_page(
                 vec![
                     stat("modified", Some("src/lib.rs"), Some("src/lib.rs")),

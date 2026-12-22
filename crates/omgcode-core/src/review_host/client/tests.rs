@@ -39,7 +39,10 @@ enum Reply {
     /// A response with no `Content-Length`, which the close delimits.
     Unframed { body: Vec<u8> },
     /// The head of a 100-byte response and 3 bytes of it, then silence.
-    StallBody,
+    StallBody {
+        status: u16,
+        headers: Vec<(&'static str, String)>,
+    },
     /// A file response one byte past the file limit, declared a byte longer
     /// than that, then silence: the sentinel byte alone proves it too large.
     StallFile,
@@ -63,8 +66,15 @@ fn status(code: u16, headers: Vec<(&'static str, String)>, body: &[u8]) -> Reply
     }
 }
 
+fn stalled(status: u16, headers: Vec<(&'static str, String)>) -> Reply {
+    Reply::StallBody { status, headers }
+}
+
+/// A redirect whose body never completes. A client that reads the body before
+/// it refuses the redirect ends with another error, or keeps the connection
+/// open until the fixture gives up on it, which fails the test.
 fn redirect(code: u16, location: &str) -> Reply {
-    status(code, vec![("Location", location.to_owned())], b"")
+    stalled(code, vec![("Location", location.to_owned())])
 }
 
 /// What the fixture saw once it finished.
@@ -210,9 +220,15 @@ fn answer(stream: &mut TcpStream, reply: Reply, replied: &Sender<()>) -> bool {
             let _ = replied.send(());
             true
         }
-        Reply::StallBody => {
-            let head = "HTTP/1.1 200 X\r\nContent-Length: 100\r\nContent-Type: text/plain\r\n\
-                        Connection: close\r\n\r\nabc";
+        Reply::StallBody { status, headers } => {
+            let mut head = format!(
+                "HTTP/1.1 {status} X\r\nContent-Length: 100\r\nContent-Type: text/plain\r\n\
+                 Connection: close\r\n"
+            );
+            for (name, value) in headers {
+                head.push_str(&format!("{name}: {value}\r\n"));
+            }
+            head.push_str("\r\nabc");
             if stream.write_all(head.as_bytes()).is_ok() {
                 let _ = replied.send(());
                 await_client_close(stream)
@@ -585,159 +601,55 @@ fn a_request_with_a_bad_part_is_refused_before_anything_is_sent() {
 // Redirects
 // ---------------------------------------------------------------------------
 
+/// The client follows no redirect, not even one within the REST origin
+/// (ADR-0177). Each case is a target on the fixture's own origin, in every
+/// form a host can write one, under every status that names a target. The
+/// fixture answers one connection only: a second request would fail to
+/// connect or time out, not end with this refusal. Its body stalls, so
+/// reading it before the refusal fails too (see [`redirect`]).
 #[test]
-fn a_redirect_within_the_origin_is_followed_twice_and_keeps_the_token() {
-    let fixture = Fixture::start(3, |address, index, _| match index {
-        0 => redirect(302, "/b?x=1"),
-        1 => redirect(307, &format!("http://{address}/c")),
-        _ => json(b"done"),
-    });
-    let base = fixture.base("/api");
-    let response =
-        fetch(&client(ReviewHostKind::GitHub, &base), &request(&["a"])).expect("response");
-    let seen = fixture.finish();
-    assert_eq!(response.status(), 200);
-    assert_eq!(response.body(), b"done");
-    let lines: Vec<&str> = seen.heads.iter().map(|head| request_line(head)).collect();
-    assert_eq!(
-        lines,
-        [
-            "GET /api/a HTTP/1.1",
-            "GET /b?x=1 HTTP/1.1",
-            "GET /c HTTP/1.1"
-        ]
-    );
-    for head in &seen.heads {
-        assert_eq!(
-            head_header(head, "authorization"),
-            Some(format!("Bearer {TOKEN}").as_str())
-        );
-    }
-}
-
-#[test]
-fn relative_and_scheme_relative_targets_on_the_same_origin_are_followed() {
-    for target in ["z", "../up", "//{host}/y", "/z", "http://{host}/w"] {
-        let fixture = Fixture::start(2, move |address, index, _| {
-            if index == 0 {
-                redirect(301, &target.replace("{host}", &address.to_string()))
-            } else {
-                json(b"ok")
-            }
+fn a_redirect_within_the_origin_is_refused_and_sends_nothing_more() {
+    let cases: [(ReviewHostKind, u16, &str); 10] = [
+        (ReviewHostKind::GitHub, 301, "/b?x=1"),
+        (ReviewHostKind::GitHub, 302, "z"),
+        (ReviewHostKind::GitHub, 303, "../up"),
+        (ReviewHostKind::GitHub, 307, "//{host}/y"),
+        (ReviewHostKind::GitHub, 308, "http://{host}/w"),
+        (ReviewHostKind::GitHub, 302, "/api/a"),
+        (
+            ReviewHostKind::BitbucketCloud,
+            302,
+            "/api/diffstat/a..b?pagelen=500",
+        ),
+        // Azure's fixed `api-version` no longer matters: kept or changed, the
+        // target is not requested.
+        (ReviewHostKind::AzureDevOps, 302, "/c?x=1&api-version=7.1"),
+        (ReviewHostKind::AzureDevOps, 302, "/b?api-version=6.0"),
+        (ReviewHostKind::AzureDevOps, 307, "/b"),
+    ];
+    for (kind, code, target) in cases {
+        let fixture = Fixture::start(1, move |address, _, _| {
+            redirect(code, &target.replace("{host}", &address.to_string()))
         });
-        let base = fixture.base("/a/b");
-        let response =
-            fetch(&client(ReviewHostKind::GitHub, &base), &request(&["c"])).expect(target);
-        let seen = fixture.finish();
-        assert_eq!(response.body(), b"ok", "{target}");
-        assert_eq!(seen.heads.len(), 2, "{target}");
-    }
-}
-
-#[test]
-fn a_third_redirect_is_refused() {
-    let fixture = Fixture::start(3, |_, _, _| redirect(302, "/again"));
-    let base = fixture.base("/api");
-    let error = fetch(&client(ReviewHostKind::GitHub, &base), &request(&["a"])).expect_err("loop");
-    let seen = fixture.finish();
-    assert_eq!(error, ReviewHostError::Redirect(RedirectRefusal::TooMany));
-    assert_eq!(error.code(), "review_host_redirect");
-    assert_eq!(seen.heads.len(), 3);
-}
-
-/// An Azure request carries its fixed `api-version` on every hop, wherever the
-/// host sends it.
-#[test]
-fn a_redirect_keeps_the_fixed_azure_api_version() {
-    let fixture = Fixture::start(3, |_, index, _| match index {
-        0 => redirect(302, "/b"),
-        1 => redirect(302, "/c?x=1&api-version=7.1"),
-        _ => json(b"done"),
-    });
-    let base = fixture.base("/org");
-    let response = fetch(
-        &client(ReviewHostKind::AzureDevOps, &base),
-        &request(&["a"]),
-    )
-    .expect("response");
-    let seen = fixture.finish();
-    assert_eq!(response.body(), b"done");
-    let lines: Vec<&str> = seen.heads.iter().map(|head| request_line(head)).collect();
-    assert_eq!(
-        lines,
-        [
-            "GET /org/a?api-version=7.1 HTTP/1.1",
-            "GET /b?api-version=7.1 HTTP/1.1",
-            "GET /c?x=1&api-version=7.1 HTTP/1.1"
-        ]
-    );
-}
-
-#[test]
-fn a_redirect_that_changes_or_repeats_the_azure_api_version_is_refused() {
-    for target in [
-        "/b?api-version=6.0",
-        "/b?api-version=7.1&api-version=7.1",
-        "/b?api-version=7.1&api-version=6.0",
-    ] {
-        // One connection: the refusal comes before a second request is sent,
-        // and a fixture waiting for another would only run out its accept wait.
-        let fixture = Fixture::start(1, move |_, _, _| redirect(302, target));
-        let base = fixture.base("/org");
-        let error = fetch(
-            &client(ReviewHostKind::AzureDevOps, &base),
-            &request(&["a"]),
-        )
-        .expect_err(target);
+        let base = fixture.base("/api");
+        let error = fetch(&client(kind, &base), &request(&["a"])).expect_err(target);
         let seen = fixture.finish();
         assert_eq!(
             error,
-            ReviewHostError::Redirect(RedirectRefusal::Invalid),
+            ReviewHostError::Redirect(RedirectRefusal::SameOrigin),
+            "{kind:?} {code} {target}"
+        );
+        assert_eq!(error.code(), "review_host_redirect");
+        assert_eq!(seen.heads.len(), 1, "{target}");
+        let line = request_line(&seen.heads[0]);
+        assert!(line.starts_with("GET /api/a"), "{line}");
+        // The token went with the one request (Azure's as `Basic`).
+        assert!(
+            head_header(&seen.heads[0], "authorization").is_some(),
             "{target}"
         );
-        assert_eq!(seen.heads.len(), 1, "{target}");
+        assert_clean(&format!("{error} {error:?}"));
     }
-}
-
-/// Only a host that fixes a query value gets one added; another kind's
-/// redirect target is followed exactly as the host wrote it.
-#[test]
-fn a_redirect_target_is_otherwise_left_as_written() {
-    let current = Url::parse("https://api.example.com/api/a?x=1").expect("url");
-    let rest_base = Url::parse("https://api.example.com/api").expect("url");
-    let location = HeaderValue::from_static("/b?y=2");
-    let target = redirect_target(&current, &location, &rest_base, None).expect("target");
-    assert_eq!(target.as_str(), "https://api.example.com/b?y=2");
-    let fixed = Some(("api-version", "7.1"));
-    let target = redirect_target(&current, &location, &rest_base, fixed).expect("target");
-    assert_eq!(
-        target.as_str(),
-        "https://api.example.com/b?y=2&api-version=7.1"
-    );
-}
-
-/// A redirect target obeys the length bound of a first request, however short
-/// its `Location` was: a relative target keeps the long path it extends.
-#[test]
-fn a_redirect_target_over_the_request_length_limit_is_refused() {
-    let segment = "a".repeat(4096);
-    let current = Url::parse(&format!(
-        "https://api.example.com/{segment}/{segment}/{segment}/last"
-    ))
-    .expect("url");
-    assert!(current.as_str().len() <= MAX_URL_BYTES);
-    let rest_base = Url::parse("https://api.example.com").expect("url");
-
-    let long = "b".repeat(MAX_LOCATION_BYTES - 1);
-    let location = HeaderValue::from_str(&long).expect("location");
-    assert_eq!(
-        redirect_target(&current, &location, &rest_base, None),
-        Err(RedirectRefusal::Invalid)
-    );
-
-    let short = HeaderValue::from_static("next");
-    let target = redirect_target(&current, &short, &rest_base, None).expect("short target");
-    assert!(target.as_str().len() <= MAX_URL_BYTES);
 }
 
 #[test]
@@ -840,15 +752,24 @@ fn a_redirect_target_that_is_not_a_usable_url_is_refused() {
     }
 }
 
+/// Any `3xx` answer ends the request, also one that names no target. Its body
+/// is never read: it stalls, as in [`redirect`]. A `304` has none by
+/// definition, so that case shows the refusal only.
 #[test]
-fn a_redirect_status_without_a_location_is_an_ordinary_response() {
-    let fixture = Fixture::start(1, |_, _, _| status(302, Vec::new(), b"moved"));
-    let base = fixture.base("/api");
-    let response =
-        fetch(&client(ReviewHostKind::GitHub, &base), &request(&["a"])).expect("response");
-    fixture.finish();
-    assert_eq!(response.status(), 302);
-    assert_eq!(response.body(), b"moved");
+fn a_redirection_status_without_a_location_is_refused() {
+    for code in [300, 301, 302, 304, 399] {
+        let fixture = Fixture::start(1, move |_, _, _| stalled(code, Vec::new()));
+        let base = fixture.base("/api");
+        let error =
+            fetch(&client(ReviewHostKind::GitHub, &base), &request(&["a"])).expect_err("status");
+        let seen = fixture.finish();
+        assert_eq!(
+            error,
+            ReviewHostError::Redirect(RedirectRefusal::NoTarget),
+            "{code}"
+        );
+        assert_eq!(seen.heads.len(), 1, "{code}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1120,7 +1041,7 @@ fn a_cloud_kind_resolves_under_the_global_scope_and_a_self_hosted_kind_under_the
 
 #[test]
 fn a_stalled_body_times_out() {
-    let mut fixture = Fixture::start(1, |_, _, _| Reply::StallBody);
+    let mut fixture = Fixture::start(1, |_, _, _| stalled(200, Vec::new()));
     let replied = fixture.replied.take().expect("receiver");
     let base = fixture.base("/api");
     let started = Instant::now();
@@ -1148,7 +1069,7 @@ fn a_stalled_body_times_out() {
 
 #[test]
 fn cancelling_ends_a_waiting_request() {
-    let mut fixture = Fixture::start(1, |_, _, _| Reply::StallBody);
+    let mut fixture = Fixture::start(1, |_, _, _| stalled(200, Vec::new()));
     let base = fixture.base("/api");
     let cancel = CancelToken::new();
     let remote = cancel.clone();
@@ -1194,7 +1115,6 @@ fn the_production_policy_is_https_only_with_the_contract_limits() {
     assert_eq!(policy.deadline, Duration::from_secs(60));
     assert_eq!(CONNECT_TIMEOUT, Duration::from_secs(10));
     assert_eq!(REQUEST_DEADLINE, Duration::from_secs(60));
-    assert_eq!(MAX_REDIRECTS, 2);
     assert_eq!(MAX_IN_FLIGHT, 4);
     assert_eq!(MAX_JSON_BYTES, 8 * 1024 * 1024);
     assert_eq!(MAX_FILE_BYTES, 1024 * 1024);
@@ -1274,8 +1194,10 @@ fn every_error_has_a_distinct_code_and_a_message_free_of_server_text() {
         ReviewHostError::Timeout,
         ReviewHostError::Cancelled,
         ReviewHostError::Redirect(RedirectRefusal::CrossOrigin),
-        ReviewHostError::Redirect(RedirectRefusal::TooMany),
+        ReviewHostError::Redirect(RedirectRefusal::Credentials),
+        ReviewHostError::Redirect(RedirectRefusal::SameOrigin),
         ReviewHostError::Redirect(RedirectRefusal::Invalid),
+        ReviewHostError::Redirect(RedirectRefusal::NoTarget),
         ReviewHostError::ResponseTooLarge,
         ReviewHostError::UnsupportedEncoding,
         ReviewHostError::BodyReadFailed,

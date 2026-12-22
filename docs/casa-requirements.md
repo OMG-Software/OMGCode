@@ -139,7 +139,7 @@ label (3.1.1). OMGCode is a client of provider tokens; their storage is 6.7.1.
 | ID | ASVS | Requirement (summary) | Status | How OMGCode meets it, and evidence |
 | --- | --- | --- | --- | --- |
 | 5.1.1 | 5.1.1 | Protection against HTTP parameter pollution. | Met | The only HTTP listener refuses a repeated parameter and more than 16 parameters (`check_callback` in `crates/omgcode-core/src/provider/chatgpt/callback.rs`; `a_callback_that_does_not_match_the_attempt_is_refused_before_any_exchange`). Provider tool calls with duplicate keys are refused ([security rules](security-coding-rules.md#filesystem-boundary)). |
-| 5.1.2 | 5.1.5 | Redirects are limited to an allowlist. | Met | Every client turns off `reqwest`'s automatic redirects (`Policy::none()`). Clients that need a redirect follow it themselves under a bounded, destination-checked rule: `web_fetch` follows at most five same-host redirects (`a_cross_host_redirect_is_returned_and_not_followed` in `crates/omgcode-core/src/web_fetch/tests.rs`), the update check follows only redirects inside its source (`allows_redirect` in `crates/omgcode-core/src/update_check.rs`), and a review host client follows only redirects within its recorded origin (`a_redirect_within_the_origin_is_followed_twice_and_keeps_the_token` in `crates/omgcode-core/src/review_host/client/tests.rs`). Other clients follow none. The review host client's same-origin redirects conflict with the wording of a stricter project rule ([G-6](#gaps)). |
+| 5.1.2 | 5.1.5 | Redirects are limited to an allowlist. | Met | Every client turns off `reqwest`'s automatic redirects (`Policy::none()`). Clients that need a redirect follow it themselves under a bounded, destination-checked rule: `web_fetch` follows at most five same-host redirects (`a_cross_host_redirect_is_returned_and_not_followed` in `crates/omgcode-core/src/web_fetch/tests.rs`), and the update check follows only redirects inside its source (`allows_redirect` in `crates/omgcode-core/src/update_check.rs`). The review host client is not one of them: it follows no redirects, not even within its recorded origin, and refuses every `3xx` answer with `review_host_redirect` before a second request (ADR-0177; `a_redirect_within_the_origin_is_refused_and_sends_nothing_more` in `crates/omgcode-core/src/review_host/client/tests.rs`). Other clients follow none. |
 | 5.1.3 | 5.2.4 | No `eval` or dynamic code execution of input. | Met | The frontend uses no `eval`, `new Function`, inline script, or `innerHTML`, and a test scans every source file (`crates/omgcode-desktop/ui/tests/security.test.ts`); the content security policy allows only the application's own scripts. Rust evaluates no input as code. The model command tool runs programs by purpose, only through the confined runner after the workspace's `execute` preference and an approval or `allow` ([execution](execution.md)). |
 | 5.1.4 | 5.2.5 | Protection against template injection. | By design | No template engine is a dependency. Untrusted text is sent to models as labelled messages and is never expanded as a template ([agent instructions](agent-instructions.md)). |
 | 5.1.5 | 5.2.6 | Server-side request forgery is prevented. | Met | `web_fetch` refuses IP literals, local names, and non-global addresses and pins the connection to the checked addresses (`ipv6_forms_that_embed_an_ipv4_address_are_refused` in `crates/omgcode-core/src/web_fetch/address/tests.rs`; `crates/omgcode-core/tests/web_fetch_tool.rs`). Review hosts refuse loopback, link-local, and similar addresses and pin connections (`crates/omgcode-core/src/review_host/client.rs`). Local model endpoints accept only literal loopback HTTP (`rejects_destinations_outside_literal_loopback_http_before_connecting` in `crates/omgcode-core/tests/local_provider.rs`). |
@@ -164,17 +164,21 @@ label (3.1.1). OMGCode is a client of provider tokens; their storage is 6.7.1.
 
 ## Gaps
 
-Each gap is open until a change fixes it and moves its requirement's status.
-Under rule 4, these are fixed before further feature work. Gap numbers are
-never reused; G-3 became [E-1](#accepted-exceptions) by the owner's decision,
-ADR-0176 closed G-2 (no minimum TLS version) and G-4 (no test that
-certificate verification stays on), and
-[ADR-0178](adr/0178-send-no-registry-credential-over-plain-http.md) closed G-5
-(a registry credential over plain HTTP).
+**No gap is open.** That is this project's own assessment, not an assessor's.
 
-| Gap | Requirement | What is missing | Fix that would close it |
+A newly found gap is listed here, with its requirement, what is missing, and
+the fix that would close it. It stays open until a change fixes it and moves
+its requirement's status. Under rule 4, it is fixed before further feature
+work. Gap numbers are never reused, so the next one is G-7.
+
+| Closed gap | Requirement | What was missing | Closed by |
 | --- | --- | --- | --- |
-| G-6 | 5.1.2 (project rule) | The review host client follows redirects within its recorded origin, with the token (`redirect_target` in `crates/omgcode-core/src/review_host/client.rs`; `a_redirect_within_the_origin_is_followed_twice_and_keeps_the_token`), as [pull request reviews](reviews.md) describes. The [security rules](security-coding-rules.md#pull-request-reviews) say never to request a URL that a host's response names, "or a redirect". CASA's allowlist requirement is met; the stricter project rule, as written, is not. | The owner decides: stop following these redirects, or amend the security rule through an ADR to allow same-origin redirects. Amending it loosens a project rule, so the owner must decide first. |
+| G-1 | 6.1.1 | No check of the lockfiles against a vulnerability database. | [ADR-0172](adr/0172-check-the-lockfiles-for-known-vulnerabilities-with-osv-scanner.md) |
+| G-2 | 4.1.1 | No minimum TLS version on five clients. | [ADR-0176](adr/0176-start-every-http-client-from-one-builder-with-a-tls-1-2-floor.md) |
+| G-3 | 4.1.1 | Plain HTTP on loopback model connections. | Not fixed: accepted by the owner as [E-1](#accepted-exceptions) |
+| G-4 | 4.1.2 | No test that certificate verification stays on. | [ADR-0176](adr/0176-start-every-http-client-from-one-builder-with-a-tls-1-2-floor.md) |
+| G-5 | 4.1.1 | A registry credential could cross plain HTTP, and a plain-HTTP package origin could be the name `localhost`. | [ADR-0178](adr/0178-send-no-registry-credential-over-plain-http.md) |
+| G-6 | 5.1.2 (project rule) | The review host client followed redirects within its origin, with the token. | [ADR-0177](adr/0177-follow-no-review-host-redirect.md) |
 
 Evidence limits that are not CASA gaps: the desktop crate's tests run only in
 CI, several Windows paths have not run on a real Windows host, and no hosted

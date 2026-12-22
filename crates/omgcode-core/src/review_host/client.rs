@@ -4,8 +4,7 @@
 //! both on return, so no pooled connection outlives the request (the shape of
 //! the web fetch and provider clients). Every wait, from the name lookup
 //! through the connect and the body, runs under [`guarded`], which enforces one
-//! deadline for the whole request across redirect hops and watches the cancel
-//! token.
+//! deadline for the whole request and watches the cancel token.
 //!
 //! What this client guarantees, and what an adapter cannot change:
 //!
@@ -13,12 +12,13 @@
 //!   The request URL is the host's recorded REST base plus those segments, and
 //!   it is checked to stay on the REST origin. The token goes to that origin
 //!   only.
-//! - **Redirects.** A redirect to another origin (scheme, host, or port) is
-//!   never followed and fails with [`RedirectRefusal::CrossOrigin`]; one that
-//!   carries a user name or a password fails with
-//!   [`RedirectRefusal::Credentials`]. A redirect within the origin is followed
-//!   at most [`MAX_REDIRECTS`] times, with the token, because the contract needs
-//!   it for Bitbucket Cloud's diffstat.
+//! - **Redirects.** None is followed, not even one within the REST origin
+//!   (ADR-0177). Every `3xx` answer fails the request with
+//!   [`ReviewHostError::Redirect`] before a second request is sent and before
+//!   its body is read. The [`RedirectRefusal`] says why: another origin
+//!   (scheme, host, or port), a target that carries a user name or a
+//!   password, a target within the origin, or no usable target. An adapter
+//!   asks for a resource's final path itself, built from its own segments.
 //! - **Addresses.** Every resolved address must pass the host kind's scope
 //!   (global unicast for cloud kinds, plus private ranges for self-hosted
 //!   kinds), and the connection is pinned to the checked answer.
@@ -55,10 +55,8 @@ use crate::web_fetch::client::{chain_has_io_error, chain_resolve_error};
 
 /// How long connecting may take.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long one request may take, across its redirect hops.
+/// How long one request may take.
 pub const REQUEST_DEADLINE: Duration = Duration::from_secs(60);
-/// The most redirects within the REST origin one request follows.
-pub const MAX_REDIRECTS: usize = 2;
 /// The most requests one client has in flight.
 pub const MAX_IN_FLIGHT: usize = 4;
 /// The largest JSON response, in bytes.
@@ -71,7 +69,7 @@ pub const MAX_FILE_BYTES: usize = 1024 * 1024;
 const CANCEL_POLL: Duration = Duration::from_millis(25);
 /// The longest request URL, in bytes.
 const MAX_URL_BYTES: usize = 16 * 1024;
-/// The longest `Location` value followed, in bytes.
+/// The longest `Location` value parsed to name a refusal, in bytes.
 const MAX_LOCATION_BYTES: usize = 8 * 1024;
 /// The most path segments, query pairs, and the longest of each part. The
 /// segments hold an adapter's fixed prefix (at most ten) and a repository path
@@ -138,7 +136,8 @@ impl std::fmt::Display for RequestRefusal {
     }
 }
 
-/// Why a redirect was not followed.
+/// Why a `3xx` answer was refused. The client follows no redirect, so every
+/// variant ends the request; the variant only names what the host asked for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RedirectRefusal {
     /// The target has another scheme, host, or port than the REST origin.
@@ -147,10 +146,13 @@ pub enum RedirectRefusal {
     /// and the transport would turn them into a second `Authorization` header
     /// beside the configured token.
     Credentials,
-    /// More than [`MAX_REDIRECTS`] redirects.
-    TooMany,
+    /// The target is within the REST origin. The client follows no redirect,
+    /// not even one there (ADR-0177).
+    SameOrigin,
     /// The `Location` value is not a usable URL.
     Invalid,
+    /// The answer has no `Location` header.
+    NoTarget,
 }
 
 impl RedirectRefusal {
@@ -159,8 +161,9 @@ impl RedirectRefusal {
         match self {
             Self::CrossOrigin => "the target is another origin",
             Self::Credentials => "the target carries credentials",
-            Self::TooMany => "there were too many redirects",
+            Self::SameOrigin => "the client follows no redirects",
             Self::Invalid => "the target is not a usable URL",
+            Self::NoTarget => "the answer names no target",
         }
     }
 }
@@ -199,7 +202,7 @@ pub enum ReviewHostError {
     /// The cancel token was set.
     #[error("the request was cancelled")]
     Cancelled,
-    /// A redirect was not followed.
+    /// The host answered with a `3xx` status, which the client never follows.
     #[error("the host redirected the request: {0}")]
     Redirect(RedirectRefusal),
     /// A JSON response was larger than its limit.
@@ -772,35 +775,27 @@ impl ReviewHostClient {
         ))
         .map_err(|_| ReviewHostError::Internal)?;
 
-        let mut current = start;
-        let mut followed = 0_usize;
-        loop {
-            let response = guarded(
-                self.send(&client, &current, request, &user_agent, deadline),
-                deadline,
-                cancel,
-            )
-            .await?
-            .map_err(|error| classify_send_error(&error, &state))?;
-            let status = response.status().as_u16();
+        let response = guarded(
+            self.send(&client, &start, request, &user_agent, deadline),
+            deadline,
+            cancel,
+        )
+        .await?
+        .map_err(|error| classify_send_error(&error, &state))?;
 
-            if matches!(status, 301 | 302 | 303 | 307 | 308)
-                && let Some(location) = response.headers().get(LOCATION)
-            {
-                let target = redirect_target(&current, location, &self.rest_base, self.fixed_query);
-                // The redirect body is never read; dropping the response
-                // closes the connection.
-                drop(response);
-                let target = target.map_err(ReviewHostError::Redirect)?;
-                followed = followed.saturating_add(1);
-                if followed > MAX_REDIRECTS {
-                    return Err(ReviewHostError::Redirect(RedirectRefusal::TooMany));
-                }
-                current = target;
-                continue;
-            }
-            return read_response(request.limit, response, deadline, cancel).await;
+        if response.status().is_redirection() {
+            let refusal = response
+                .headers()
+                .get(LOCATION)
+                .map_or(RedirectRefusal::NoTarget, |location| {
+                    redirect_refusal(&start, location, &self.rest_base)
+                });
+            // The body is never read, and no second request is sent; dropping
+            // the response closes the connection.
+            drop(response);
+            return Err(ReviewHostError::Redirect(refusal));
         }
+        read_response(request.limit, response, deadline, cancel).await
     }
 
     fn http_client(&self, state: &Arc<ResolveState>) -> Result<Client, ReviewHostError> {
@@ -897,58 +892,34 @@ async fn guarded<F: Future>(
     }
 }
 
-/// Resolve a `Location` against the current URL and require the REST origin.
+/// Name why a redirect to `location` is refused. Every redirect is refused
+/// (ADR-0177); this only chooses the reason, and the target is never requested.
 ///
-/// The origin comparison covers scheme, host, and port, so a redirect from
-/// `https` to `http`, to another port, or to another name is refused and the
-/// token never leaves. The scheme is compared as well: the origin of a
-/// `blob:` URL is the origin of the URL it wraps, so the origin alone would
-/// accept `blob:https://host/x` as this host.
-///
-/// A target with a user name or a password is refused. The origin ignores
-/// both, and the transport would add them as a second `Authorization` header
-/// beside the configured token.
-///
-/// A host that fixes a query value (Azure DevOps's `api-version`) keeps it on
-/// every hop: a target that lacks it gains it, and one that repeats the key or
-/// names another value is refused. The joined target obeys the same length
-/// bound as a first request, however short its `Location` was.
-fn redirect_target(
-    current: &Url,
-    location: &HeaderValue,
-    rest_base: &Url,
-    fixed_query: Option<(&str, &str)>,
-) -> Result<Url, RedirectRefusal> {
-    let location = location.to_str().map_err(|_| RedirectRefusal::Invalid)?;
-    if location.len() > MAX_LOCATION_BYTES {
-        return Err(RedirectRefusal::Invalid);
-    }
-    let mut target = current
-        .join(location)
-        .map_err(|_| RedirectRefusal::Invalid)?;
+/// The `Location` is resolved against the request URL. The origin comparison
+/// covers scheme, host, and port. The scheme is compared as well: the origin
+/// of a `blob:` URL is the origin of the URL it wraps, so the origin alone
+/// would call `blob:https://host/x` this host. A target on the origin with a
+/// user name or a password is named as carrying credentials, which the
+/// transport would have sent as a second `Authorization` header beside the
+/// token.
+fn redirect_refusal(current: &Url, location: &HeaderValue, rest_base: &Url) -> RedirectRefusal {
+    let Some(location) = location
+        .to_str()
+        .ok()
+        .filter(|location| location.len() <= MAX_LOCATION_BYTES)
+    else {
+        return RedirectRefusal::Invalid;
+    };
+    let Ok(target) = current.join(location) else {
+        return RedirectRefusal::Invalid;
+    };
     if target.origin() != rest_base.origin() || target.scheme() != rest_base.scheme() {
-        return Err(RedirectRefusal::CrossOrigin);
+        RedirectRefusal::CrossOrigin
+    } else if !target.username().is_empty() || target.password().is_some() {
+        RedirectRefusal::Credentials
+    } else {
+        RedirectRefusal::SameOrigin
     }
-    if !target.username().is_empty() || target.password().is_some() {
-        return Err(RedirectRefusal::Credentials);
-    }
-    if let Some((key, value)) = fixed_query {
-        let missing = {
-            let mut found = target.query_pairs().filter(|(name, _)| name == key);
-            match (found.next(), found.next()) {
-                (None, _) => true,
-                (Some((_, kept)), None) if kept == value => false,
-                _ => return Err(RedirectRefusal::Invalid),
-            }
-        };
-        if missing {
-            target.query_pairs_mut().append_pair(key, value);
-        }
-    }
-    if target.as_str().len() > MAX_URL_BYTES {
-        return Err(RedirectRefusal::Invalid);
-    }
-    Ok(target)
 }
 
 /// Turn a failed send into a typed error.
