@@ -170,7 +170,7 @@ change. It is a starting point; consider indirect effects as well.
 
 | ID | Component | Summary | Status | Evidence | How to verify | Affected by |
 | --- | --- | --- | --- | --- | --- | --- |
-| DASA-4.1.1 | release | PIE and NX | UNKNOWN | Both programs of the local build have PIE and a non-executable stack (R-2). **Missing:** the same inspection of the programs inside each published Linux archive and package, which nine other jobs make. Those jobs inspect the programs only before packaging, and a packaging tool may strip them. | Unpack each published Linux archive and package, and run `.github/scripts/check-binary-hardening.py` on the programs inside | `Cargo.toml`, `rust-toolchain.toml`, linker flags, `packaging/linux`, `.github/workflows` |
+| DASA-4.1.1 | release | PIE and NX | UNKNOWN | Both programs of the local build have PIE and a non-executable stack (R-2). **Missing:** the same inspection of the programs inside each published Linux archive and package, which nine other jobs make. Those jobs inspect the original programs in `target/release`, not the copies inside, which a packaging tool may strip. | Unpack each published Linux archive and package, and run `.github/scripts/check-binary-hardening.py` on the programs inside | `Cargo.toml`, `rust-toolchain.toml`, linker flags, `packaging/linux`, `.github/workflows` |
 | DASA-4.1.2 | release | Full RELRO and stack canaries | FAIL | Full RELRO is on, but neither program refers to `__stack_chk_fail`, so there are no stack canaries (R-2). A distribution whose compiler adds them to bundled C code may differ. | As DASA-4.1.1 | As DASA-4.1.1 |
 | DASA-4.1.3 | release | FORTIFY_SOURCE | FAIL | Neither program refers to a fortified `__*_chk` function (R-2), and no build sets `_FORTIFY_SOURCE`. Rust code does not use it; the bundled SQLite C code could. | As DASA-4.1.1 | As DASA-4.1.1 |
 | DASA-4.2.1 | release | Integrity-verified distribution | FAIL | Downloads come with `SHA256SUMS`, but nothing signs that file or the packages, and there is no signed repository (`publish` in `.github/workflows/testing-build.yml`). | Verify a GPG signature on `SHA256SUMS` or on the repository | `packaging`, `.github/workflows/testing-build.yml` |
@@ -239,7 +239,7 @@ it.
 | DASA-1.5.2 | Dummy copies of the Windows programs' own imports beside them, or a build with `/DEPENDENTLOADFLAG:0x800` and the same test |
 | DASA-2.1.1 | The first run of `Binary hardening (windows-2025)` |
 | DASA-2.1.3 | As DASA-2.1.1 |
-| DASA-4.1.1 | An inspection of the programs unpacked from every published Linux archive and package. The Testing build's own check does not settle it, because it runs before packaging |
+| DASA-4.1.1 | An inspection of the programs unpacked from every published Linux archive and package. The Testing build's own check does not settle it, because it reads the original programs and not the packaged copies |
 | DASA-1.1.3 | A captured ClientHello from Windows and from Linux |
 | DASA-1.2.3 | Memory dumps of both programs after a sign-in |
 | DASA-1.3.1 | A run of the core workflows as a standard Windows user |

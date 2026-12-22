@@ -20,8 +20,8 @@ Changes are recorded here before a release version is assigned.
     feature work; a change may not make one worse.
   - **Checks.** A Security baseline workflow checks the baseline, scans the
     history for secrets, and inspects release builds for hardening and
-    signatures. The Testing build inspects each build's programs before it
-    packages them, and each Linux package's signature.
+    signatures. The Testing build inspects each build's original programs, not
+    the packaged copies, and each Linux package's signature.
 - The App Defense Alliance's CASA 2.1.1, on OWASP ASVS 4.0.3, is the
   security minimum for all work
   ([ADR-0171](docs/adr/0171-adopt-casa-as-the-security-minimum.md),
