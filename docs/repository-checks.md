@@ -80,7 +80,7 @@ permission and no secret
 The baseline check fails when one of the 41 DASA or 23 LOCAL IDs is missing,
 repeated, or has an invalid status; when the counts, gap list, or unknown list
 disagree with the rows; when a named file or test does not exist; or when an
-exception has expired or, apart from E-1, has no expiry date.
+exception has expired or has no expiry date.
 
 It also compares the rows with the base branch. A status that is no longer
 PASS, or that becomes N/A, fails, unless an accepted exception names the ID.

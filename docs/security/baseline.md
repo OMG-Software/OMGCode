@@ -225,7 +225,7 @@ it.
 | High | DASA-2.2.1 | Sign and timestamp both Windows programs with an Authenticode certificate |
 | Medium | LOCAL-OPS-1 | The owner requires the checks named in [repository checks](../repository-checks.md#checks-to-require) and turns on the alerts |
 | Medium | DASA-1.2.2 | Encrypt transcripts, the index, and memories with a key in OS secure storage, or the owner accepts file permissions as an exception |
-| Medium | DASA-1.1.1 | Accepted as [E-1](#accepted-exceptions), which needs an expiry date |
+| Medium | DASA-1.1.1 | Accepted as [E-1](#accepted-exceptions) until 2051-12-22 |
 | Medium | DASA-4.1.2 | Build with stack protection where the toolchain supports it, or the owner accepts Rust's memory safety as the reason not to |
 | Low | DASA-2.1.2 | Build the Windows programs with `-C control-flow-guard` and the C code with `/guard:cf` |
 | Low | DASA-4.1.3 | Build the bundled C code with `_FORTIFY_SOURCE=2` or higher |
@@ -255,7 +255,7 @@ expiry date, the baseline check fails until the owner reviews it.
 
 | Exception | ID | Reason | Owner | Expires | Bounds and remaining risk |
 | --- | --- | --- | --- | --- | --- |
-| E-1 | DASA-1.1.1 | `lm_studio` and `ollama_local` connections use plain HTTP to a literal loopback address, including an API key bound to an `lm_studio` profile. The local servers OMGCode supports serve plain HTTP by default, and the traffic never leaves the host. Accepted in [ADR-0171](../adr/0171-adopt-casa-as-the-security-minimum.md). | Project owner | not set | Literal loopback addresses only (`rejects_destinations_outside_literal_loopback_http_before_connecting`); hosted kinds stay HTTPS only. Another local process that takes the port first can read the requests. Plain HTTP anywhere else is a new gap |
+| E-1 | DASA-1.1.1 | `lm_studio` and `ollama_local` connections use plain HTTP to a literal loopback address, including an API key bound to an `lm_studio` profile. The local servers OMGCode supports serve plain HTTP by default, and the traffic never leaves the host. Accepted in [ADR-0171](../adr/0171-adopt-casa-as-the-security-minimum.md). | Project owner | 2051-12-22 | Literal loopback addresses only (`rejects_destinations_outside_literal_loopback_http_before_connecting`); hosted kinds stay HTTPS only. Another local process that takes the port first can read the requests. Plain HTTP anywhere else is a new gap |
 
 The reviewed advisory exceptions in `osv-scanner.toml` are separate. They
 follow the [dependency audit](../repository-checks.md#dependency-audit) rules

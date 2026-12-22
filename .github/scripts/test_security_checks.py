@@ -36,7 +36,7 @@ class AnyName:
 
 
 def errors(text, today=TODAY, path_exists=lambda path: True, names=AnyName()):
-    return baseline.check(text, today, path_exists, names)[0]
+    return baseline.check(text, today, path_exists, names)
 
 
 class BaselineTest(unittest.TestCase):
@@ -95,12 +95,12 @@ class BaselineTest(unittest.TestCase):
         self.assertTrue((baseline.ROOT / outside).exists())
         self.assertFalse(baseline.path_exists(outside))
 
-    def test_only_the_carried_over_exception_may_have_no_date(self):
-        found = errors(TEXT.replace("| E-1 |", "| E-2 |"))
-        self.assertIn("E-2: invalid expiry date 'not set'", found)
+    def test_an_exception_without_a_date_fails(self):
+        found = errors(TEXT.replace("| 2051-12-22 |", "| not set |"))
+        self.assertEqual(found, ["E-1: invalid expiry date 'not set'"])
 
     def test_an_expired_exception_fails(self):
-        dated = TEXT.replace("| not set |", "| 2026-12-22 |")
+        dated = TEXT.replace("| 2051-12-22 |", "| 2026-12-22 |")
         self.assertIn("E-1: expired on 2026-12-22; the owner must review it", errors(dated))
         self.assertEqual(errors(dated, today=datetime.date(2026, 12, 21)), [])
 

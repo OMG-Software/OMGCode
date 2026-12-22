@@ -57,9 +57,6 @@ REQUIRED = [f"DASA-{i}" for i in DASA] + [f"LOCAL-{i}" for i in LOCAL]
 ROOTED = re.compile(
     r"(?:crates|docs|packaging|\.github)/[\w./-]+|[\w.-]+\.(?:toml|lock|md|properties|yaml)"
 )
-# The one exception that predates the expiry rule (ADR-0179). Any other needs a
-# date.
-UNDATED = ("E-1",)
 TEST_NAME = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+){3,}")
 
 
@@ -99,8 +96,8 @@ def once_each(name, found, expected):
 
 
 def check(text, today, path_exists, test_names):
-    """Return (errors, warnings) for the baseline text."""
-    errors, warnings = [], []
+    """Return the errors in the baseline text."""
+    errors = []
     all_tables = list(tables(text))
     for heading, header, rows in all_tables:
         for row in rows:
@@ -154,15 +151,12 @@ def check(text, today, path_exists, test_names):
             if exception.get("ID") not in REQUIRED:
                 errors.append(f"{name}: names no known ID")
             errors += [f"{name}: {c} is empty" for c in ("Reason", "Owner") if not exception.get(c)]
-            if expires == "not set" and name in UNDATED:
-                warnings.append(f"{name}: the owner has not set an expiry date")
-                continue
             try:
                 if datetime.date.fromisoformat(expires) <= today:
                     errors.append(f"{name}: expired on {expires}; the owner must review it")
             except ValueError:
                 errors.append(f"{name}: invalid expiry date {expires!r}")
-    return errors, warnings
+    return errors
 
 
 def exceptions(text):
@@ -227,7 +221,7 @@ def main():
     ).stdout
     names = {line.removeprefix("fn ") for line in listing.splitlines()}
 
-    errors, warnings = check(text, datetime.date.today(), path_exists, names)
+    errors, warnings = check(text, datetime.date.today(), path_exists, names), []
     if args.base_parent:
         base = subprocess.run(
             ["git", "show", f"HEAD^1:{BASELINE}"],
