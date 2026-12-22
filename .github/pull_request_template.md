@@ -32,6 +32,6 @@ Existing gaps:
 
 - [ ] I raised this pull request and checked the full change against
       `docs/security/baseline.md` before opening it. No PASS became FAIL or
-      UNKNOWN, no FAIL got worse, and no named evidence, test, or CI check
-      was weakened. The baseline is updated in this pull request where
+      UNKNOWN, unless an accepted exception already on `main` covers it, no
+      FAIL got worse, and no named evidence, test, or CI check was weakened. The baseline is updated in this pull request where
       evidence moved, a status changed, or a new surface needs a row.
