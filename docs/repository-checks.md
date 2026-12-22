@@ -51,7 +51,9 @@ that:
 
 - the report names each affected DASA and LOCAL ID with its evidence, or says
   why there is none;
-- no PASS became FAIL or UNKNOWN, and no FAIL got worse;
+- no PASS became FAIL or UNKNOWN, unless an
+  [accepted exception](security/baseline.md#accepted-exceptions) that is
+  already on `main` covers it, and no FAIL got worse;
 - no named evidence, test, or CI check is weakened, no N/A reason is made
   untrue, no exception is widened, no switch, build feature, or environment
   variable turns a control off, and no project security rule is loosened;
@@ -86,14 +88,21 @@ It also compares the rows with the base branch. A status that is no longer
 PASS, or that becomes N/A, fails, unless an accepted exception names the ID.
 Only the owner can approve one, so it must already be on the base branch: a
 pull request that adds or edits an exception cannot use it, and gets a
-warning. The check cannot tell who approved the earlier pull request. Any other changed status, such as FAIL to
-UNKNOWN after a fix that is not fully verified, is a warning. So is changed
-evidence. The reviewer judges those, because the check cannot.
+warning. The check cannot tell who approved the earlier pull request, or
+whether the exception's bounds cover the change. It names the exception in a
+warning, and the reviewer checks the bounds. A removed exception is a warning
+too, because a row that relied on it keeps its status.
+
+Any other changed status, such as FAIL to UNKNOWN after a fix that is not
+fully verified, is a warning. So is changed evidence. The reviewer judges
+those, because the check cannot.
 
 The hardening check reads the files and runs nothing. A missing property that
 the baseline records as FAIL is reported and passes; any other missing
 property fails. The [Testing build](#testing-build-workflow) runs the same
-check on every published build and Linux package before it publishes. For a
+check on the programs of every build before it packages them, and on each
+Linux distribution package for its signature. It does not unpack a package, so
+it does not inspect the copies inside, which a packaging tool may strip. For a
 signature it shows only that one is present.
 
 `.gitleaksignore` lists each reviewed finding by commit. Add an entry only for
@@ -110,6 +119,11 @@ python3 .github/scripts/test_security_checks.py
 python3 .github/scripts/check-security-baseline.py
 python3 .github/scripts/check-binary-hardening.py target/release/omgcode target/release/omgcode-desktop
 ```
+
+Run locally, the baseline check does not compare the rows with the base
+branch. CI does that with `--base-parent`, which reads the first parent of the
+pull request's merge commit. A local pass therefore does not show that CI will
+accept a changed status.
 
 This workflow had not run on GitHub when it was added.
 
@@ -548,7 +562,9 @@ an unmaintained crate, fail it too. To clear a failure:
    pull request of its own. After that merges, a second pull request records
    the row as a failure in the [baseline](security/baseline.md#gaps) and adds
    the `osv-scanner.toml` entry, which names the exception. The baseline check
-   refuses both steps in one pull request.
+   refuses a row that stops being PASS in the pull request that adds its
+   exception. It does not read `osv-scanner.toml`, so the reviewer checks that
+   the exception an entry names is already on `main`.
 3. Name DASA-1.5.1 in the pull request's security baseline report
    and say what the exception accepts. A reviewer checks the reason,
    not only that the job passes.

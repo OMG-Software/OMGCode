@@ -23,11 +23,62 @@ def load(name):
 
 baseline = load("check-security-baseline")
 hardening = load("check-binary-hardening")
-TEXT = (SCRIPTS.parents[1] / baseline.BASELINE).read_text(encoding="utf-8")
+REAL = (SCRIPTS.parents[1] / baseline.BASELINE).read_text(encoding="utf-8")
+
+
+def fixture():
+    """Return a small valid baseline.
+
+    The tests edit this copy, so a later change to the real baseline, such as a
+    closed gap or a new expiry date, cannot break them.
+    """
+
+    def table(heading, header, rows):
+        lines = [header, ["---"] * len(header), *rows]
+        return "\n".join([f"## {heading}", "", *(f"| {' | '.join(line)} |" for line in lines), ""])
+
+    status = {"DASA-1.1.1": "FAIL", "DASA-1.6.3": "FAIL", "DASA-1.8.2": "UNKNOWN"}
+    evidence = {"DASA-1.1.2": "`clippy.toml`, `a_test_that_shows_it`"}
+    rows = [
+        [i, "all", "Summary", status.get(i, "PASS"), evidence.get(i, "Seen."), "Read it", "Code"]
+        for i in baseline.REQUIRED
+    ]
+    return "\n".join(
+        [
+            table("Requirements", baseline.COLUMNS, rows),
+            table(
+                "Counts",
+                ["Standard", *baseline.STATUSES, "Total"],
+                [["DASA", "38", "2", "1", "0", "41"], ["LOCAL", "23", "0", "0", "0", "23"]],
+            ),
+            table(
+                "Gaps",
+                ["Risk", "ID", "What would close it"],
+                [["Low", i, "A fix"] for i in ("DASA-1.1.1", "DASA-1.6.3")],
+            ),
+            table("Unknowns", ["ID", "Evidence needed"], [["DASA-1.8.2", "A test"]]),
+            table(
+                "Accepted exceptions",
+                ["Exception", "ID", "Reason", "Owner", "Expires"],
+                [["E-1", "DASA-1.1.1", "Accepted", "Project owner", "2030-01-31"]],
+            ),
+            table("CASA map", ["CASA", "Now"], [[f"CASA-{i}", "DASA"] for i in baseline.CASA]),
+        ]
+    )
+
+
+TEXT = fixture()
 
 
 def row(ident):
     return next(line for line in TEXT.splitlines() if line.startswith(f"| {ident} |"))
+
+
+def edit(text, old, new):
+    """Replace text that must be there, so that no test passes on an unchanged copy."""
+    if old not in text:
+        raise AssertionError(f"{old!r} is not in the text")
+    return text.replace(old, new)
 
 
 class AnyName:
@@ -41,6 +92,10 @@ def errors(text, today=TODAY, path_exists=lambda path: True, names=AnyName()):
 
 class BaselineTest(unittest.TestCase):
     def test_the_real_baseline_is_well_formed(self):
+        # The script itself checks the dates, against the day it runs.
+        self.assertEqual(errors(REAL), [])
+
+    def test_the_fixture_is_well_formed(self):
         self.assertEqual(errors(TEXT), [])
 
     def test_the_id_lists_have_the_pinned_sizes(self):
@@ -50,32 +105,32 @@ class BaselineTest(unittest.TestCase):
     def test_removing_any_row_fails(self):
         for ident in baseline.REQUIRED:
             with self.subTest(ident):
-                found = errors(TEXT.replace(row(ident) + "\n", ""))
+                found = errors(edit(TEXT, row(ident) + "\n", ""))
                 self.assertIn(f"requirements: {ident} is missing", found)
 
     def test_a_repeated_row_fails(self):
         line = row("DASA-1.1.2") + "\n"
-        found = errors(TEXT.replace(line, line * 2))
+        found = errors(edit(TEXT, line, line * 2))
         self.assertIn("requirements: DASA-1.1.2 appears 2 times", found)
 
     def test_an_unknown_id_fails(self):
-        found = errors(TEXT.replace("| DASA-1.1.2 |", "| DASA-9.9.9 |"))
+        found = errors(edit(TEXT, "| DASA-1.1.2 |", "| DASA-9.9.9 |"))
         self.assertIn("requirements: DASA-9.9.9 is not a known ID", found)
 
     def test_an_invalid_status_fails(self):
         line = row("DASA-1.1.2")
-        found = errors(TEXT.replace(line, line.replace("| PASS |", "| Met |")))
+        found = errors(edit(TEXT, line, edit(line, "| PASS |", "| Met |")))
         self.assertIn("DASA-1.1.2: invalid status 'Met'", found)
 
     def test_a_status_that_disagrees_with_the_lists_fails(self):
         line = row("DASA-1.1.2")
-        found = errors(TEXT.replace(line, line.replace("| PASS |", "| FAIL |")))
+        found = errors(edit(TEXT, line, edit(line, "| PASS |", "| FAIL |")))
         self.assertIn("Gaps: DASA-1.1.2 is missing", found)
         self.assertTrue(any(error.startswith("Counts:") for error in found))
 
     def test_empty_evidence_fails(self):
         line = row("DASA-3.1.2")
-        found = errors(TEXT.replace(line, line.replace("| As DASA-3.1.1. |", "| |")))
+        found = errors(edit(TEXT, line, edit(line, "| Seen. |", "| |")))
         self.assertIn("DASA-3.1.2: Evidence is empty", found)
 
     def test_missing_evidence_fails(self):
@@ -96,11 +151,11 @@ class BaselineTest(unittest.TestCase):
         self.assertFalse(baseline.path_exists(outside))
 
     def test_an_exception_without_a_date_fails(self):
-        found = errors(TEXT.replace("| 2051-12-22 |", "| not set |"))
+        found = errors(edit(TEXT, "| 2030-01-31 |", "| not set |"))
         self.assertEqual(found, ["E-1: invalid expiry date 'not set'"])
 
     def test_an_expired_exception_fails(self):
-        dated = TEXT.replace("| 2051-12-22 |", "| 2026-12-22 |")
+        dated = edit(TEXT, "| 2030-01-31 |", "| 2026-12-22 |")
         self.assertIn("E-1: expired on 2026-12-22; the owner must review it", errors(dated))
         self.assertEqual(errors(dated, today=datetime.date(2026, 12, 21)), [])
 
@@ -108,7 +163,7 @@ class BaselineTest(unittest.TestCase):
         line = row("DASA-1.1.2")
         for status in ("FAIL", "UNKNOWN", "N/A"):
             with self.subTest(status):
-                weaker = TEXT.replace(line, line.replace("| PASS |", f"| {status} |"))
+                weaker = edit(TEXT, line, edit(line, "| PASS |", f"| {status} |"))
                 change = f"DASA-1.1.2: PASS -> {status}"
                 self.assertEqual(
                     baseline.compare(TEXT, weaker),
@@ -116,31 +171,37 @@ class BaselineTest(unittest.TestCase):
                 )
                 own = ("| E-1 | DASA-1.1.1 |", "| E-1 | DASA-1.1.2 |")
                 self.assertEqual(
-                    baseline.compare(TEXT.replace(*own), weaker.replace(*own)),
-                    ([], [f"{change}: weaker, under an accepted exception"]),
+                    baseline.compare(edit(TEXT, *own), edit(weaker, *own)),
+                    ([], [f"{change}: weaker; the reviewer must check that E-1 covers it"]),
                 )
 
     def test_a_change_cannot_approve_its_own_exception(self):
         line = row("DASA-1.1.2")
-        weaker = TEXT.replace(line, line.replace("| PASS |", "| FAIL |"))
+        weaker = edit(TEXT, line, edit(line, "| PASS |", "| FAIL |"))
         first = row("E-1")
-        added = first.replace("| E-1 | DASA-1.1.1 |", "| E-2 | DASA-1.1.2 |")
-        edited = first.replace("| DASA-1.1.1 |", "| DASA-1.1.2 |")
+        added = edit(first, "| E-1 | DASA-1.1.1 |", "| E-2 | DASA-1.1.2 |")
+        edited = edit(first, "| DASA-1.1.1 |", "| DASA-1.1.2 |")
         for name, table in (("E-2", f"{first}\n{added}"), ("E-1", edited)):
             with self.subTest(name):
                 self.assertEqual(
-                    baseline.compare(TEXT, weaker.replace(first, table)),
+                    baseline.compare(TEXT, edit(weaker, first, table)),
                     (
                         ["DASA-1.1.2: PASS -> FAIL: weaker, with no exception on the base branch"],
                         [f"{name}: new or edited exception; the owner must approve it"],
                     ),
                 )
 
+    def test_removing_an_exception_is_a_warning(self):
+        self.assertEqual(
+            baseline.compare(TEXT, edit(TEXT, row("E-1") + "\n", "")),
+            ([], ["E-1: exception removed; check the status of DASA-1.1.1"]),
+        )
+
     def test_a_known_gap_cannot_become_not_applicable(self):
         for ident, status in (("DASA-1.6.3", "FAIL"), ("DASA-1.8.2", "UNKNOWN")):
             with self.subTest(ident):
                 line = row(ident)
-                hidden = TEXT.replace(line, line.replace(f"| {status} |", "| N/A |"))
+                hidden = edit(TEXT, line, edit(line, f"| {status} |", "| N/A |"))
                 self.assertEqual(
                     baseline.compare(TEXT, hidden),
                     ([f"{ident}: {status} -> N/A: weaker, with no exception on the base branch"], []),
@@ -149,12 +210,12 @@ class BaselineTest(unittest.TestCase):
     def test_other_changes_are_warnings(self):
         self.assertEqual(baseline.compare(TEXT, TEXT), ([], []))
         line = row("DASA-1.6.3")
-        better = TEXT.replace(line, line.replace("| FAIL |", "| PASS |"))
+        better = edit(TEXT, line, edit(line, "| FAIL |", "| PASS |"))
         self.assertEqual(
             baseline.compare(TEXT, better), ([], ["DASA-1.6.3: FAIL -> PASS: status changed"])
         )
         line = row("DASA-3.1.2")
-        evidence = TEXT.replace(line, line.replace("| As DASA-3.1.1. |", "| Other. |"))
+        evidence = edit(TEXT, line, edit(line, "| Seen. |", "| Other. |"))
         failures, notes = baseline.compare(TEXT, evidence)
         self.assertEqual(failures, [])
         self.assertEqual([note.split(":")[0] for note in notes], ["DASA-3.1.2"])

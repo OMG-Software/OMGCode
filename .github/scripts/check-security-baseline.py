@@ -174,12 +174,18 @@ def compare(base, text):
     before = {row["ID"]: row for row in requirement_rows(base)}
     approved, current = exceptions(base), exceptions(text)
     # Only an exception that this change neither adds nor edits counts.
-    excepted = {row.get("ID") for name, row in current.items() if approved.get(name) == row}
+    excepted = {row.get("ID"): name for name, row in current.items() if approved.get(name) == row}
     errors = []
     warnings = [
         f"{name}: new or edited exception; the owner must approve it"
         for name, row in current.items()
         if approved.get(name) != row
+    ]
+    # A row that relied on it does not go back to its old status by itself.
+    warnings += [
+        f"{name}: exception removed; check the status of {row.get('ID')}"
+        for name, row in approved.items()
+        if name not in current
     ]
     for row in requirement_rows(text):
         old = before.get(row["ID"])
@@ -191,7 +197,9 @@ def compare(base, text):
             if old["Status"] != "PASS" and row["Status"] != "N/A":
                 warnings.append(f"{change}: status changed")
             elif row["ID"] in excepted:
-                warnings.append(f"{change}: weaker, under an accepted exception")
+                # Its bounds are prose, so the script cannot compare them.
+                name = excepted[row["ID"]]
+                warnings.append(f"{change}: weaker; the reviewer must check that {name} covers it")
             else:
                 errors.append(f"{change}: weaker, with no exception on the base branch")
         elif old["Evidence"] != row["Evidence"]:

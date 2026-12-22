@@ -239,7 +239,7 @@ it.
 | DASA-1.8.2 | An attempt to attach to a Windows release build through WebView2's remote-debugging port. Check this one first: if it attaches, another program run by the same user can drive the approvals window |
 | DASA-2.1.1 | The first run of `Binary hardening (windows-2025)` |
 | DASA-2.1.3 | As DASA-2.1.1 |
-| DASA-4.1.1 | The first Testing build that inspects every published Linux build |
+| DASA-4.1.1 | The first Testing build that inspects the programs of every published Linux build |
 | DASA-1.1.3 | A captured ClientHello from Windows and from Linux |
 | DASA-1.2.3 | Memory dumps of both programs after a sign-in |
 | DASA-1.3.1 | A run of the core workflows as a standard Windows user |
