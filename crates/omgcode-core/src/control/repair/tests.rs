@@ -554,6 +554,35 @@ fn a_connection_without_a_working_grant_for_each_role_is_planned() {
             .iter()
             .all(|skipped| skipped.reason == RepairSkip::AccessUnknown)
     );
+    // One entry that cannot be read keeps the connection's grants, whichever
+    // other role lost its own.
+    for unknown in ClaudeCodeGrantRole::ALL {
+        for lost in ClaudeCodeGrantRole::ALL {
+            if lost == unknown {
+                continue;
+            }
+            let mixed = scene.store.plan_repair_with(
+                Some(&program),
+                &Checks {
+                    connection_granted: &|grant, _| match grant.role() {
+                        role if role == unknown => Err(io::Error::other("unread")),
+                        role if role == lost => Ok(None),
+                        role => Ok(Some(role.access().into())),
+                    },
+                    ..NO_ENTRIES
+                },
+            );
+            assert!(mixed.connections().is_empty(), "{unknown:?} {lost:?}");
+            assert!(
+                matches!(
+                    mixed.skipped(),
+                    [skipped] if skipped.reason == RepairSkip::AccessUnknown
+                ),
+                "{unknown:?} {lost:?}: {:?}",
+                mixed.skipped()
+            );
+        }
+    }
 
     // The next release.
     let next = scene.release("next");

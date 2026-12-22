@@ -725,23 +725,27 @@ impl ControlStore {
                 .iter()
                 .filter(|status| status.grant().profile_id() == profile.id())
                 .collect();
-            let mut unread: Vec<&DirectoryRecord> = Vec::new();
-            let settled = ClaudeCodeGrantRole::ALL.iter().all(|role| {
-                grants
-                    .iter()
-                    .filter(|status| status.grant().role() == *role)
-                    .any(|status| {
-                        let works = connection_grant_works(status, release, checks);
-                        if works.is_err() {
-                            unread.push(status.grant().directory());
-                        }
-                        works.unwrap_or(true)
-                    })
-            });
-            if settled {
-                for directory in unread {
-                    plan.skip(directory, RepairSkip::AccessUnknown);
+            let mut working: Vec<ClaudeCodeGrantRole> = Vec::new();
+            let mut unread = false;
+            for status in &grants {
+                match connection_grant_works(status, release, checks) {
+                    Ok(true) => working.push(status.grant().role()),
+                    Ok(false) => {}
+                    Err(_) => {
+                        unread = true;
+                        plan.skip(status.grant().directory(), RepairSkip::AccessUnknown);
+                    }
                 }
+            }
+            // A repair revokes every grant of the connection first. That is
+            // not done while one of them is unknown, even if another is
+            // missing: its entry may be in order, and an entry that cannot be
+            // read can probably not be removed either.
+            if unread
+                || ClaudeCodeGrantRole::ALL
+                    .iter()
+                    .all(|role| working.contains(role))
+            {
                 continue;
             }
             // Granting again needs both recorded folders, so a connection

@@ -40,7 +40,8 @@ workspace with no way out.
    profiles' roots; each granted folder with `execute` gets the access
    recorded for it. A usable read-execute grant the operator chose is
    made again when only its entry was lost. A grant whose entry cannot be read
-   is kept and named, never reported as in place. A Claude Code connection without
+   is kept and named, never reported as in place; a connection with one such
+   grant keeps all of them, even if another is missing. A Claude Code connection without
    an active grant and a live access-list entry for each folder it uses now
    has its grants revoked and made again. One that holds none is granted too,
    as a workspace is, so a grant that failed after its revocation is retried;
