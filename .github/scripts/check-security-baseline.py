@@ -51,8 +51,14 @@ LOCAL = [
 STATUSES = ("PASS", "FAIL", "UNKNOWN", "N/A")
 COLUMNS = ["ID", "Component", "Summary", "Status", "Evidence", "How to verify", "Affected by"]
 REQUIRED = [f"DASA-{i}" for i in DASA] + [f"LOCAL-{i}" for i in LOCAL]
-# A path is checked when it is written from the repository root.
-ROOTED = re.compile(r"(?:crates|docs|packaging|\.github)/[\w./-]+")
+# A path is checked when it is written from the repository root. A file in the
+# root itself is known by its suffix, so that a symbol is not taken for one.
+ROOTED = re.compile(
+    r"(?:crates|docs|packaging|\.github)/[\w./-]+|[\w.-]+\.(?:toml|lock|md|properties|yaml)"
+)
+# The one exception that predates the expiry rule (ADR-0179). Any other needs a
+# date.
+UNDATED = ("E-1",)
 TEST_NAME = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+){3,}")
 
 
@@ -147,7 +153,7 @@ def check(text, today, path_exists, test_names):
             if exception.get("ID") not in REQUIRED:
                 errors.append(f"{name}: names no known ID")
             errors += [f"{name}: {c} is empty" for c in ("Reason", "Owner") if not exception.get(c)]
-            if expires == "not set":
+            if expires == "not set" and name in UNDATED:
                 warnings.append(f"{name}: the owner has not set an expiry date")
                 continue
             try:

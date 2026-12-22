@@ -82,6 +82,15 @@ class BaselineTest(unittest.TestCase):
         self.assertTrue(errors(TEXT, path_exists=lambda path: False))
         self.assertTrue(errors(TEXT, names=set()))
 
+    def test_a_missing_file_in_the_repository_root_fails(self):
+        found = errors(TEXT, path_exists=lambda path: path != "clippy.toml")
+        self.assertTrue(any("clippy.toml does not exist" in error for error in found))
+        self.assertIsNone(baseline.ROOTED.fullmatch("restrict_to_system_folder"))
+
+    def test_only_the_carried_over_exception_may_have_no_date(self):
+        found = errors(TEXT.replace("| E-1 |", "| E-2 |"))
+        self.assertIn("E-2: invalid expiry date 'not set'", found)
+
     def test_an_expired_exception_fails(self):
         dated = TEXT.replace("| not set |", "| 2026-12-22 |")
         self.assertIn("E-1: expired on 2026-12-22; the owner must review it", errors(dated))
@@ -154,6 +163,18 @@ class HardeningTest(unittest.TestCase):
 
         self.assertEqual(self.missing(hardening.inspect_rpm(rpm(268))), set())
         self.assertEqual(self.missing(hardening.inspect_rpm(rpm(1000))), {"package signature"})
+
+    def test_deb_signature(self):
+        def deb(*members):
+            body = b"".join(n.ljust(48) + s.ljust(10) + b"`\n" for n, s in members)
+            return b"!<arch>\n" + body
+
+        plain = (b"debian-binary", b"0")
+        self.assertEqual(self.missing(hardening.inspect_deb(deb(plain))), {"package signature"})
+        self.assertEqual(self.missing(hardening.inspect_deb(deb(plain, (b"_gpgorigin", b"0")))), set())
+        for size in (b"-60", b"-1", b"4"):
+            with self.subTest(size), self.assertRaises(ValueError):
+                hardening.inspect_deb(deb((b"debian-binary", size)))
 
     def test_a_missing_property_fails_unless_it_is_a_known_gap(self):
         judge = hardening.judge

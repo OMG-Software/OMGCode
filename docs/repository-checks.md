@@ -79,7 +79,7 @@ permission and no secret
 The baseline check fails when one of the 41 DASA or 23 LOCAL IDs is missing,
 repeated, or has an invalid status; when the counts, gap list, or unknown list
 disagree with the rows; when a named file or test does not exist; or when an
-exception has expired. It warns when a status differs from the base branch.
+exception has expired or, apart from E-1, has no expiry date. It warns when a status differs from the base branch.
 
 The hardening check reads the files and runs nothing. A missing property that
 the baseline records as FAIL is reported and passes; any other missing
