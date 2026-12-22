@@ -643,6 +643,13 @@ job fails on a real advisory. After the Linux credential store moved to zbus
 the three remaining exceptions: 602 Cargo and 153 npm packages, no other
 advisory. No scheduled or Testing build run has happened yet.
 
+The comparison with the base branch ran on its own pull request on 2026-12-22.
+Run 51050172093 passed with no advisory. Run 51050443775 restored an old
+`Cargo.lock` and dropped the `glib` exception on purpose: the `glib` advisory,
+which `main` also has, was a warning, and nine advisory IDs that only the pull
+request had failed the job. That a run with warnings alone passes is shown by
+a test, not by a run.
+
 ## SonarQube Cloud
 
 Project: [OMGCode](https://sonarcloud.io/project/overview?id=OMG-Software_OMGCode)
