@@ -9,7 +9,8 @@
 
 use omgcode_core::control::{
     AccessRepairOutcome, AccessRepairPlan, CLAUDE_CODE_TURN_STOP_WAIT, CONTAINER_GRANTS_SUPPORTED,
-    ContainerGrantAccess, ControlError, SkippedRepair, wait_for_claude_code_turns,
+    ContainerGrantAccess, ControlError, PlannedConnection, SkippedRepair,
+    wait_for_claude_code_turns,
 };
 use omgcode_core::policy::WorkspaceId;
 use omgcode_core::run;
@@ -211,6 +212,17 @@ fn folder_groups(steps: impl Iterator<Item = (String, String)>) -> String {
         .join("\n")
 }
 
+/// A connection with each folder outside application storage that its sandbox
+/// gets access to.
+fn connection_lines(connection: &PlannedConnection) -> String {
+    format!(
+        "  {}\n    read and execute: {}\n    read and write: {}",
+        display_safe_line(connection.name()),
+        connection.read_folders().map(display_safe_line).join(", "),
+        display_safe_line(connection.sign_in_folder()),
+    )
+}
+
 /// The native confirmation for a repair. It names every folder granted or
 /// revoked and every connection; only the list of folders left alone is cut.
 fn repair_confirmation(
@@ -251,16 +263,25 @@ fn repair_confirmation(
             )
         ));
     }
-    if !plan.connections().is_empty() {
-        let names: Vec<String> = plan
+    for (held, heading) in [
+        (
+            true,
+            "Remove the folder grants of these Claude Code connections and make them again:",
+        ),
+        (
+            false,
+            "Make the folder grants of these Claude Code connections, which hold none because they were revoked or never made:",
+        ),
+    ] {
+        let connections: Vec<String> = plan
             .connections()
             .iter()
-            .map(|name| format!("  {}", display_safe_line(name)))
+            .filter(|connection| connection.holds_grants() == held)
+            .map(connection_lines)
             .collect();
-        message.push_str(&format!(
-            "\n\nRemove the folder grants of these Claude Code connections and make them again, with this copy of OMGCode:\n{}",
-            names.join("\n")
-        ));
+        if !connections.is_empty() {
+            message.push_str(&format!("\n\n{heading}\n{}", connections.join("\n")));
+        }
     }
     if !plan.skipped().is_empty() {
         message.push_str(&format!(

@@ -5,7 +5,7 @@
 //! `pending` or `revoking`, and an access-control list changed outside
 //! OMGCode each leave a workspace whose runs or Git worker are refused. The
 //! repair plans, for every registered workspace, its session worktrees, and
-//! every Claude Code connection that holds grants, which recorded grants to
+//! every Claude Code connection, which recorded grants to
 //! revoke and which needed ones to make. The operator confirms the plan, and
 //! [`ControlStore::repair_access`] plans again and refuses a different one.
 //!
@@ -21,7 +21,9 @@ use omgcode_platform::container::{
 };
 use uuid::Uuid;
 
-use super::claude_code::{ClaudeCodeGrantRole, ClaudeCodeGrantStatus};
+use super::claude_code::{
+    ClaudeCodeGrant, ClaudeCodeGrantRole, ClaudeCodeGrantStatus, claude_code_container,
+};
 use super::container::{
     ContainerGrantAccess, ContainerGrantState, ContainerGrantStatus, container_name,
 };
@@ -90,6 +92,46 @@ impl PlannedRevocation {
     }
 }
 
+/// A Claude Code connection whose folder grants the repair would make, after
+/// revoking the ones it holds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PlannedConnection {
+    name: String,
+    program_folder: String,
+    release_folder: String,
+    sign_in_folder: String,
+    holds_grants: bool,
+}
+
+impl PlannedConnection {
+    /// The connection's name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The folders outside application storage that its container gets
+    /// read-execute access to: the program's and the running release's, as
+    /// display-safe text.
+    #[must_use]
+    pub fn read_folders(&self) -> [&str; 2] {
+        [&self.program_folder, &self.release_folder]
+    }
+
+    /// Its sign-in folder, which its container gets read-write access to, as
+    /// display-safe text.
+    #[must_use]
+    pub fn sign_in_folder(&self) -> &str {
+        &self.sign_in_folder
+    }
+
+    /// Whether it holds grants now, which are revoked first.
+    #[must_use]
+    pub const fn holds_grants(&self) -> bool {
+        self.holds_grants
+    }
+}
+
 /// Why the repair leaves something as it is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RepairSkip {
@@ -105,6 +147,9 @@ pub enum RepairSkip {
     AccessUnknown,
     /// OMGCode runs from a drive root, the home folder, or an ancestor of it.
     TooBroad,
+    /// The folder OMGCode runs from could not be opened, so no grant on it
+    /// was planned.
+    ReleaseUnavailable,
     /// Core's grant rules refuse the folder.
     Refused(&'static str),
 }
@@ -124,6 +169,9 @@ impl RepairSkip {
             Self::AccessUnknown => "the folder's access list could not be read",
             Self::TooBroad => {
                 "OMGCode runs from a drive root, your home folder, or a folder above it; move it into a folder of its own"
+            }
+            Self::ReleaseUnavailable => {
+                "OMGCode's own folder could not be opened, so its Git tools and Claude Code connections were not checked"
             }
             Self::Refused(reason) => reason,
         }
@@ -145,7 +193,7 @@ pub struct SkippedRepair {
 pub struct AccessRepairPlan {
     revoke: Vec<PlannedRevocation>,
     grant: Vec<PlannedGrant>,
-    connections: Vec<String>,
+    connections: Vec<PlannedConnection>,
     skipped: Vec<SkippedRepair>,
     more: bool,
 }
@@ -163,9 +211,10 @@ impl AccessRepairPlan {
         &self.grant
     }
 
-    /// The Claude Code connections whose grants are revoked and made again.
+    /// The Claude Code connections whose grants are made, after revoking the
+    /// ones they hold.
     #[must_use]
-    pub fn connections(&self) -> &[String] {
+    pub fn connections(&self) -> &[PlannedConnection] {
         &self.connections
     }
 
@@ -188,10 +237,11 @@ impl AccessRepairPlan {
     }
 
     fn skip(&mut self, record: &DirectoryRecord, reason: RepairSkip) {
-        let skipped = SkippedRepair {
-            display: record.display(),
-            reason,
-        };
+        self.skip_named(record.display(), reason);
+    }
+
+    fn skip_named(&mut self, display: String, reason: RepairSkip) {
+        let skipped = SkippedRepair { display, reason };
         if !self.skipped.contains(&skipped) {
             self.skipped.push(skipped);
         }
@@ -218,6 +268,8 @@ pub struct AccessRepairOutcome {
 struct Checks<'a> {
     /// The access the container of a workspace has at a path.
     granted: &'a dyn Fn(WorkspaceId, &Path) -> io::Result<Option<ContainerAccess>>,
+    /// The access the container a Claude Code grant names has at a path.
+    connection_granted: &'a dyn Fn(&ClaudeCodeGrant, &Path) -> io::Result<Option<ContainerAccess>>,
     /// Whether this account can change the access-control list at a path.
     can_change: &'a dyn Fn(&Path) -> io::Result<bool>,
     /// Whether a revocation can reach a folder that is not at its recorded
@@ -261,6 +313,11 @@ impl ControlStore {
                     let name = container_name(owner).map_err(io::Error::other)?;
                     platform::granted_access(path, &name)
                 },
+                connection_granted: &|grant, path| {
+                    let name =
+                        claude_code_container(grant.profile_id()).map_err(io::Error::other)?;
+                    platform::granted_access(path, &name)
+                },
                 can_change: &platform::can_change_access,
                 revocable: &|record| {
                     record.live_path().is_ok_and(|path| {
@@ -299,19 +356,31 @@ impl ControlStore {
             }
         }
         if let Some(release) = &release {
-            self.plan_connections(release, &mut plan);
+            self.plan_connections(release, checks, &mut plan);
         }
         plan
     }
 
-    /// The folder that holds `program`, unless it must not be granted.
+    /// The folder that holds `program`, unless it must not be granted or
+    /// cannot be opened, which the plan then says.
     fn release_folder(
         &self,
         program: Option<&Path>,
         plan: &mut AccessRepairPlan,
     ) -> Option<DirectoryRecord> {
-        let record = DirectoryRecord::capture(program?.parent()?).ok()?;
-        let path = record.live_path().ok()?;
+        let program = program?;
+        let captured = program.parent().and_then(|folder| {
+            let record = DirectoryRecord::capture(folder).ok()?;
+            let path = record.live_path().ok()?;
+            Some((record, path))
+        });
+        let Some((record, path)) = captured else {
+            plan.skip_named(
+                crate::turn::display_safe_line(&program.to_string_lossy()),
+                RepairSkip::ReleaseUnavailable,
+            );
+            return None;
+        };
         if broad_folder(&path).is_some() {
             plan.skip(&record, RepairSkip::TooBroad);
             return None;
@@ -562,10 +631,15 @@ impl ControlStore {
         needs
     }
 
-    /// The Claude Code connections that hold grants, but not an active one on
-    /// each folder they use now. A connection with none is left alone: its
-    /// grants were revoked, or never made.
-    fn plan_connections(&self, release: &DirectoryRecord, plan: &mut AccessRepairPlan) {
+    /// The Claude Code connections without a working grant on each folder they
+    /// use now. As for a workspace, it does not matter why one is missing: a
+    /// grant that failed after its revocation must be made by the next repair.
+    fn plan_connections(
+        &self,
+        release: &DirectoryRecord,
+        checks: &Checks<'_>,
+        plan: &mut AccessRepairPlan,
+    ) {
         for status in self.provider_profiles() {
             let profile = status.profile();
             let Some(setup) = profile.claude_code_setup() else {
@@ -578,29 +652,31 @@ impl ControlStore {
                 .collect();
             let settled = ClaudeCodeGrantRole::ALL.iter().all(|role| {
                 grants.iter().any(|status| {
-                    let directory = status.grant().directory();
                     status.grant().role() == *role
-                        && status.state() == ContainerGrantState::Active
-                        && if *role == ClaudeCodeGrantRole::Relay {
-                            directory.same_directory(release)
-                        } else {
-                            directory.is_current().unwrap_or(false)
-                        }
+                        && connection_grant_works(status, release, checks)
                 })
             });
-            if grants.is_empty() || settled {
+            if settled {
                 continue;
             }
             // Granting again needs both recorded folders, so a connection
             // that lost one keeps what it has.
-            let missing = setup
-                .folders()
+            let folders = setup.folders();
+            if let Some(folder) = folders
                 .into_iter()
-                .find(|folder| !folder.is_current().unwrap_or(false));
-            match missing {
-                Some(folder) => plan.skip(folder, RepairSkip::FolderChanged),
-                None => plan.connections.push(profile.name().to_owned()),
+                .find(|folder| !folder.is_current().unwrap_or(false))
+            {
+                plan.skip(folder, RepairSkip::FolderChanged);
+                continue;
             }
+            let [program_folder, sign_in_folder] = folders.map(DirectoryRecord::display);
+            plan.connections.push(PlannedConnection {
+                name: profile.name().to_owned(),
+                program_folder,
+                release_folder: release.display(),
+                sign_in_folder,
+                holds_grants: !grants.is_empty(),
+            });
         }
     }
 
@@ -654,31 +730,51 @@ impl ControlStore {
                 }
             }
         }
-        let relay = program.and_then(Path::parent);
-        for name in &plan.connections {
-            let result = match self.revoke_claude_code_grants(name) {
-                Ok(revocation) => {
-                    outcome.withdrawn_connections.push(revocation.profile_id);
-                    relay.map_or(
-                        Err(ControlError::GrantRefused("there is no relay folder")),
-                        |relay| {
-                            self.grant_claude_code(name, relay, self.revision())
-                                .map(|_| ())
-                        },
-                    )
+        self.repair_connections(program, &plan.connections, &mut outcome);
+        Ok(outcome)
+    }
+
+    /// Revoke the grants of every planned connection, then make them all. One
+    /// connection's grant on a folder that is gone refuses the sign-in folder
+    /// of every other, so no grant is made before the last revocation.
+    fn repair_connections(
+        &mut self,
+        program: Option<&Path>,
+        connections: &[PlannedConnection],
+        outcome: &mut AccessRepairOutcome,
+    ) {
+        let mut ready = Vec::new();
+        for connection in connections {
+            if connection.holds_grants {
+                match self.revoke_claude_code_grants(&connection.name) {
+                    Ok(revocation) => outcome.withdrawn_connections.push(revocation.profile_id),
+                    Err(failure) => {
+                        outcome.withdrawn_connections.extend(failure.withdrawn);
+                        // Every grant was revoked, and the grants made next
+                        // use the container profile that was left.
+                        if !matches!(failure.error, ControlError::ProfileRemoval(_)) {
+                            outcome.failures.push((
+                                crate::turn::display_safe_line(&connection.name),
+                                failure.error,
+                            ));
+                            continue;
+                        }
+                    }
                 }
-                Err(failure) => {
-                    outcome.withdrawn_connections.extend(failure.withdrawn);
-                    Err(failure.error)
-                }
-            };
-            if let Err(error) = result {
+            }
+            ready.push(connection);
+        }
+        for connection in ready {
+            let granted = program.and_then(Path::parent).map_or(
+                Err(ControlError::GrantRefused("there is no relay folder")),
+                |relay| self.grant_claude_code(&connection.name, relay, self.revision()),
+            );
+            if let Err(error) = granted {
                 outcome
                     .failures
-                    .push((crate::turn::display_safe_line(name), error));
+                    .push((crate::turn::display_safe_line(&connection.name), error));
             }
         }
-        Ok(outcome)
     }
 
     fn repair_grant(&mut self, step: &PlannedGrant) -> Result<(), ControlError> {
@@ -700,6 +796,33 @@ impl ControlStore {
             ),
         }
         .map(|_| ())
+    }
+}
+
+/// Whether a Claude Code grant is active, on the folder its role uses now,
+/// and its access-list entry still gives the role's access. An entry that
+/// cannot be read is taken as it was recorded, as for a workspace grant.
+fn connection_grant_works(
+    status: &ClaudeCodeGrantStatus,
+    release: &DirectoryRecord,
+    checks: &Checks<'_>,
+) -> bool {
+    let grant = status.grant();
+    let directory = grant.directory();
+    let in_place = if grant.role() == ClaudeCodeGrantRole::Relay {
+        directory.same_directory(release)
+    } else {
+        directory.is_current().unwrap_or(false)
+    };
+    if status.state() != ContainerGrantState::Active || !in_place {
+        return false;
+    }
+    let Ok(path) = directory.live_path() else {
+        return true;
+    };
+    match (checks.connection_granted)(grant, &path) {
+        Ok(live) => live.is_some_and(|live| covers(live.into(), grant.role().access())),
+        Err(_) => true,
     }
 }
 

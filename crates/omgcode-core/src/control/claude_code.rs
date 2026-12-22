@@ -642,6 +642,52 @@ impl ControlStore {
         Ok(granted)
     }
 
+    /// Record an applied grant for each role without changing any ACL, for
+    /// tests of code that reads grant state.
+    #[cfg(test)]
+    pub(super) fn test_record_claude_code_grants(&mut self, profile_id: Uuid, relay: &Path) {
+        let setup = self
+            .provider_profiles()
+            .iter()
+            .find(|status| status.profile().id() == profile_id)
+            .and_then(|status| status.profile().claude_code_setup())
+            .cloned()
+            .expect("connection");
+        let data = self.data_directory.live_path().expect("data");
+        let runtime = claude_code_runtime_folder(&data, profile_id);
+        std::fs::create_dir_all(&runtime).expect("runtime folder");
+        for (role, directory) in [
+            (ClaudeCodeGrantRole::Program, setup.program_folder),
+            (ClaudeCodeGrantRole::Configuration, setup.config_folder),
+            (
+                ClaudeCodeGrantRole::Runtime,
+                DirectoryRecord::capture(&runtime).expect("runtime"),
+            ),
+            (
+                ClaudeCodeGrantRole::Relay,
+                DirectoryRecord::capture(relay).expect("relay"),
+            ),
+        ] {
+            let grant = ClaudeCodeGrant {
+                id: Uuid::new_v4(),
+                profile_id,
+                role,
+                container: claude_code_container(profile_id)
+                    .expect("name")
+                    .as_str()
+                    .to_owned(),
+                sid: "S-1-15-2-1-2-3-4-5-6-7".to_owned(),
+                directory,
+            };
+            let grant_id = grant.id;
+            let revision = self.next_revision().expect("revision");
+            self.append(Action::ClaudeCodeGrantRequested { grant }, revision)
+                .expect("request");
+            self.append(Action::ClaudeCodeGrantApplied { grant_id }, self.revision())
+                .expect("applied");
+        }
+    }
+
     /// Revoke every grant of one Claude Code connection, then delete its
     /// container profile, also when no grant remains, so an interrupted
     /// deletion can be retried. A pending grant is revoked too: its ACL change may

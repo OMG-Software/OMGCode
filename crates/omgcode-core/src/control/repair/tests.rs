@@ -4,7 +4,7 @@
 use std::fs;
 
 use super::*;
-use crate::control::{FolderAccess, ProfileDeclaration};
+use crate::control::{ClaudeCodeDeclaration, FolderAccess, ProfileDeclaration};
 
 struct Scene {
     store: ControlStore,
@@ -74,6 +74,26 @@ impl Scene {
         root
     }
 
+    /// A Claude Code connection with a program and a sign-in folder.
+    fn connection(&mut self, name: &str) -> Uuid {
+        let program = self
+            .folder(&format!("{name}-tool"))
+            .join(format!("claude{}", std::env::consts::EXE_SUFFIX));
+        fs::write(&program, b"claude").expect("claude program");
+        let config_folder = self.folder(&format!("{name}-sign-in"));
+        self.store
+            .add_claude_code_profile(
+                &ClaudeCodeDeclaration {
+                    name: name.into(),
+                    program,
+                    config_folder,
+                },
+                self.store.revision(),
+            )
+            .expect("connection")
+            .id()
+    }
+
     fn record(&mut self, path: &Path, access: ContainerGrantAccess) -> Uuid {
         self.store.test_record_grant(self.workspace, path, access)
     }
@@ -104,6 +124,7 @@ impl Scene {
                         .find(|(entry, _)| *entry == path)
                         .map(|(_, access)| *access))
                 },
+                connection_granted: &|grant, _| Ok(Some(grant.role().access().into())),
                 can_change: &|_| Ok(true),
                 revocable: &|_| revocable,
             },
@@ -286,6 +307,7 @@ fn folders_that_cannot_be_granted_are_skipped() {
         Some(&program),
         &Checks {
             granted: &|_, _| Ok(None),
+            connection_granted: &|_, _| Ok(None),
             can_change: &|_| Ok(false),
             revocable: &|_| true,
         },
@@ -301,6 +323,168 @@ fn folders_that_cannot_be_granted_are_skipped() {
             ),
         ]
     );
+}
+
+/// A running release that cannot be opened is named, not taken as absent.
+#[test]
+fn a_release_folder_that_cannot_be_opened_is_named() {
+    let scene = Scene::new();
+    let program = scene.base.join("missing").join("omgcode");
+    let plan = scene.plan(&program, &[]);
+    assert_eq!(granted(&plan), [("app".into(), WRITE)]);
+    assert_eq!(plan.skipped().len(), 1, "{:?}", plan.skipped());
+    assert_eq!(plan.skipped()[0].reason, RepairSkip::ReleaseUnavailable);
+    assert!(plan.skipped()[0].display.contains("missing"));
+    assert!(
+        scene
+            .store
+            .plan_repair_with(None, &NO_ENTRIES)
+            .skipped()
+            .is_empty()
+    );
+}
+
+/// Checks on a system where no container has any entry.
+const NO_ENTRIES: Checks<'static> = Checks {
+    granted: &|_, _| Ok(None),
+    connection_granted: &|_, _| Ok(None),
+    can_change: &|_| Ok(true),
+    revocable: &|_| true,
+};
+
+/// A connection is left alone only while each role's grant is active and its
+/// access-list entry is live. One that holds no grant, as after a grant that
+/// failed once its revocation had succeeded, is planned again.
+#[test]
+fn a_connection_without_a_working_grant_for_each_role_is_planned() {
+    let mut scene = Scene::new();
+    let program = scene.release("release");
+    let profile = scene.connection("claude");
+    let planned = |plan: &AccessRepairPlan| -> Vec<(String, bool)> {
+        plan.connections()
+            .iter()
+            .map(|connection| (connection.name().to_owned(), connection.holds_grants()))
+            .collect()
+    };
+
+    let empty = scene.plan(&program, &[]);
+    assert_eq!(planned(&empty), [("claude".into(), false)]);
+    let [tool, release] = empty.connections()[0].read_folders().map(leaf);
+    assert_eq!(
+        (tool.as_str(), release.as_str()),
+        ("claude-tool", "release")
+    );
+    assert_eq!(
+        leaf(empty.connections()[0].sign_in_folder()),
+        "claude-sign-in"
+    );
+
+    let release = program.parent().expect("folder").to_path_buf();
+    scene
+        .store
+        .test_record_claude_code_grants(profile, &release);
+    assert!(scene.plan(&program, &[]).connections().is_empty());
+
+    // An entry removed or narrowed outside OMGCode, for each role in turn.
+    for lost in ClaudeCodeGrantRole::ALL {
+        let live =
+            |grant: &ClaudeCodeGrant| (grant.role() != lost).then(|| grant.role().access().into());
+        let plan = scene.store.plan_repair_with(
+            Some(&program),
+            &Checks {
+                connection_granted: &|grant, _| Ok(live(grant)),
+                ..NO_ENTRIES
+            },
+        );
+        assert_eq!(planned(&plan), [("claude".into(), true)], "{lost:?}");
+    }
+    let narrowed = scene.store.plan_repair_with(
+        Some(&program),
+        &Checks {
+            connection_granted: &|_, _| Ok(Some(ContainerAccess::ReadExecute)),
+            ..NO_ENTRIES
+        },
+    );
+    assert_eq!(planned(&narrowed), [("claude".into(), true)]);
+    let unread = scene.store.plan_repair_with(
+        Some(&program),
+        &Checks {
+            connection_granted: &|_, _| Err(io::Error::other("unread")),
+            ..NO_ENTRIES
+        },
+    );
+    assert!(unread.connections().is_empty());
+
+    // The next release.
+    let next = scene.release("next");
+    assert_eq!(planned(&scene.plan(&next, &[])), [("claude".into(), true)]);
+}
+
+/// Two connections with grants on a deleted release are both repaired in one
+/// go, a failed grant is planned again, and the next repair makes it.
+#[cfg(windows)]
+#[test]
+fn connections_are_repaired_together_and_a_failed_one_is_retried() {
+    let mut scene = Scene::new();
+    let old = scene.release("omgcode-1");
+    let old = old.parent().expect("folder").to_path_buf();
+    for name in ["one", "two"] {
+        scene.connection(name);
+        scene
+            .store
+            .grant_claude_code(name, &old, scene.store.revision())
+            .expect("the earlier grants");
+    }
+    let program = scene.release("omgcode-2");
+    if crate::test_support::folders_found_by_identity(&old) {
+        fs::remove_dir_all(&old).expect("delete the earlier release");
+    }
+    let plan = scene
+        .store
+        .plan_access_repair(Some(&program))
+        .expect("plan");
+    assert_eq!(plan.connections().len(), 2);
+    let outcome = scene
+        .store
+        .repair_access(Some(&program), &plan, scene.store.revision())
+        .expect("repaired");
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    assert_eq!(outcome.withdrawn_connections.len(), 2);
+
+    // Revoked, and never granted again, as when the grant was refused.
+    scene
+        .store
+        .revoke_claude_code_grants("one")
+        .expect("revoked");
+    let plan = scene
+        .store
+        .plan_access_repair(Some(&program))
+        .expect("plan again");
+    assert_eq!(plan.connections().len(), 1, "{plan:?}");
+    let outcome = scene
+        .store
+        .repair_access(Some(&program), &plan, scene.store.revision())
+        .expect("retried");
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    let settled = scene
+        .store
+        .plan_access_repair(Some(&program))
+        .expect("nothing left");
+    assert!(settled.is_empty(), "{settled:?}");
+
+    for name in ["one", "two"] {
+        scene
+            .store
+            .revoke_claude_code_grants(name)
+            .expect("cleaned up");
+    }
+    let ids: Vec<Uuid> = scene
+        .store
+        .container_grants()
+        .iter()
+        .map(|status| status.grant().id())
+        .collect();
+    assert!(scene.store.revoke_each(&ids).failures.is_empty());
 }
 
 /// One plan stays small enough for one confirmation and says when more

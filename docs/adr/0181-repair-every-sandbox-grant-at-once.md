@@ -39,12 +39,17 @@ workspace with no way out.
    and read-execute on the running release's folder and the assigned
    profiles' roots; each granted folder with `execute` gets the access
    recorded for it. A usable read-execute grant the operator chose is
-   made again when only its entry was lost. A Claude Code connection that
-   holds grants, but not all it needs now, has them revoked and made again;
-   one that holds none is left alone.
+   made again when only its entry was lost. A Claude Code connection without
+   an active grant and a live access-list entry for each folder it uses now
+   has its grants revoked and made again. One that holds none is granted too,
+   as a workspace is, so a grant that failed after its revocation is retried;
+   the confirmation lists it apart. All connections are revoked before any is
+   granted, because a grant on a folder that is gone refuses the sign-in
+   folder of every other connection. A running release whose folder cannot be
+   opened is named, not taken as absent.
 3. **One confirmation.** The native dialog names every folder with its access
-   and workspaces, every grant removed, every connection, and what is left
-   alone and why. A plan holds about 40 steps, whole workspaces at a time, and
+   and workspaces, every grant removed, every connection with its folders, and
+   what is left alone and why. A plan holds about 40 steps, whole workspaces at a time, and
    says when more remain. Core plans again under its lock and refuses a plan
    that differs from the confirmed one, or a changed settings revision.
 4. **No new rule.** Every step uses the existing grant and revoke methods,
