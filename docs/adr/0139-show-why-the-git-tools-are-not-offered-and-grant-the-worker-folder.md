@@ -1,6 +1,6 @@
 # 0139: Show why the Git tools are not offered and grant the worker's folder
 
-- Status: Accepted
+- Status: Accepted; amended by [ADR-0181](0181-repair-every-sandbox-grant-at-once.md)
 - Date: 2026-12-02
 - Amends: [ADR-0133](0133-read-git-history-for-the-model-in-a-confined-worker.md)
   decision 3, and the root and home check of

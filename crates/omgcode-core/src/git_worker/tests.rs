@@ -541,11 +541,10 @@ fn on_windows_the_state_names_the_program_folder_until_it_is_granted() {
     assert!(last.profile_deleted);
 }
 
-/// A grant left revoking, here on a folder moved away from its recorded path,
-/// refuses every run of the workspace, so the state names it rather than a
-/// missing grant, even though both grants the worker needs are active. Real
-/// grants on temporary folders; the folder is put back and every grant
-/// revoked at the end.
+/// A grant left revoking, here by a failed access-list change, refuses every
+/// run of the workspace, so the state names it rather than a missing grant,
+/// even though both grants the worker needs are active. Real grants on
+/// temporary folders; every grant is revoked at the end.
 #[cfg(windows)]
 #[test]
 fn on_windows_a_grant_left_revoking_is_named_before_any_missing_grant() {
@@ -568,8 +567,7 @@ fn on_windows_a_grant_left_revoking_is_named_before_any_missing_grant() {
     let stale = grant(&old, ContainerGrantAccess::ReadExecute);
     assert_eq!(scene.state(Some(&program)), WorkerState::Ready);
 
-    let moved = old.with_file_name("moved-release");
-    fs::rename(&old, &moved).expect("move");
+    scene.store.fail_next_revocation = true;
     assert!(scene.store.revoke_container_grant(stale.id()).is_err());
     assert_eq!(scene.state(Some(&program)), WorkerState::GrantsUnsettled);
     assert!(!worker_offerable(
@@ -578,7 +576,6 @@ fn on_windows_a_grant_left_revoking_is_named_before_any_missing_grant() {
         Some(&program)
     ));
 
-    fs::rename(&moved, &old).expect("restore");
     scene
         .store
         .revoke_container_grant(stale.id())

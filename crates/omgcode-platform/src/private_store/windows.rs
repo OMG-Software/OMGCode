@@ -22,7 +22,7 @@ pub(crate) use metadata::{
     apply_security, read_native_security, set_content_indexing, split_native_security,
     validate_file_metadata,
 };
-pub(crate) use volume::{VolumeRole, require_supported_filesystem};
+pub(crate) use volume::{VolumeRole, WindowsFilesystem, require_supported_filesystem};
 
 use std::ffi::{OsStr, OsString, c_void};
 use std::fs::{File, OpenOptions};

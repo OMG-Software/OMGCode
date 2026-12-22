@@ -118,6 +118,7 @@ mod settings_discovery;
 mod settings_execution;
 mod settings_folders;
 mod settings_github;
+mod settings_repair;
 mod settings_review_hosts;
 mod settings_skills;
 mod settings_source_control;

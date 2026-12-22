@@ -1881,14 +1881,15 @@ mod windows {
             .expect_err("unknown connection");
         assert!(refused.withdrawn.is_none());
         // Recorded grants without ACL changes: revoking an absent entry
-        // succeeds, and the moved relay folder's revocation fails last.
+        // succeeds, so the failure is injected after the withdrawal.
         record_claude_code_grants(&mut store, &scene, profile.id());
-        fs::rename(&scene.relay, scene.relay.with_file_name("relay-moved")).expect("move");
+        store.fail_next_revocation = true;
         let failure = store
             .revoke_claude_code_grants("claude")
-            .expect_err("the relay revocation fails");
+            .expect_err("the revocation fails");
         assert_eq!(failure.withdrawn, Some(profile.id()), "{:?}", failure.error);
         assert!(store.claude_code_withdrawn(profile.id()).is_some());
+        store.fail_next_revocation = true;
         let again = store
             .revoke_claude_code_grants("claude")
             .expect_err("still fails");
@@ -1949,11 +1950,12 @@ mod windows {
         assert!(store.claude_code_withdrawal_recorded(profile.id(), &[]));
     }
 
-    /// A granted sign-in folder that moved keeps every scope unproven and
-    /// can be neither revoked nor removed. Once the same folder is back at
-    /// its recorded path, revocation and then removal recover the settings.
+    /// A granted sign-in folder that moved keeps every scope unproven, and
+    /// its connection cannot be removed while it is granted. Revocation takes
+    /// the entry off the folder where it is now (ADR-0181), and removal then
+    /// recovers the settings.
     #[test]
-    fn a_moved_granted_sign_in_folder_recovers_once_restored() {
+    fn a_moved_granted_sign_in_folder_is_revoked_where_it_is() {
         let scene = Scene::new();
         let mut store = scene.store();
         let profile = store
@@ -1976,19 +1978,13 @@ mod windows {
             store.remove_provider_profile("claude", store.revision()),
             Err(ControlError::ProviderRefused(_))
         ));
-        let failure = store
-            .revoke_claude_code_grants("claude")
-            .expect_err("the recorded folder is not at its path");
-        assert_eq!(failure.withdrawn, Some(profile.id()), "{:?}", failure.error);
-
-        fs::rename(&moved, &scene.sign_in).expect("restore the folder");
         let revoked = store
             .revoke_claude_code_grants("claude")
-            .expect("revoked once restored");
+            .expect("revoked where the folder is");
         assert!(revoked.profile_deleted);
         let program_folder = scene.program.parent().expect("folder");
         let runtime = claude_code_runtime_folder(&scene.data, profile.id());
-        for path in [program_folder, &scene.sign_in, &runtime, &scene.relay] {
+        for path in [program_folder, &moved, &runtime, &scene.relay] {
             assert_eq!(access(path, profile.id()), None, "{}", path.display());
         }
         let _ = store

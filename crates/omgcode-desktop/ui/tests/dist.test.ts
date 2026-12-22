@@ -110,8 +110,8 @@ suite(
     });
 
     it("reads every settings-window command from the settings client", () => {
-      // 68 in `settings`, as `policy.rs` counts them.
-      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(68);
+      // 69 in `settings`, as `policy.rs` counts them.
+      expect(SETTINGS_WINDOW_COMMANDS).toHaveLength(69);
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_overview");
       for (const command of [
         "settings_memories",
@@ -134,6 +134,7 @@ suite(
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_set_review_host_token");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_remove_review_host");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_grant_git_worker_folder");
+      expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_repair_access");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_discover_toolchains");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_add_discovered_profiles");
       expect(SETTINGS_WINDOW_COMMANDS).toContain("settings_assign_toolchain_profile");

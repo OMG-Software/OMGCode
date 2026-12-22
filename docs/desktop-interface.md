@@ -362,7 +362,7 @@ there is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 117 commands (52 in `main`, 3 in `approvals`, and 62 in `settings`). No other command exists.
+The shell has three webview windows and 124 commands (52 in `main`, 3 in `approvals`, and 69 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -488,7 +488,8 @@ their registered identifier, and approvals by identifier.
 | `settings_remove_package_profile` | settings | Remove a package-network profile, which also unbinds and deletes the credentials bound to its origins, after a native confirmation (ADR-0088) |
 | `settings_grant_container_folder` | settings | Windows only. Open a native folder dialog and, after a native confirmation that names the workspace, folder, and access and says the folder's access-control list changes, grant it to the workspace's container (ADR-0088) |
 | `settings_revoke_container_grant` | settings | Windows only. Revoke one recorded grant after a native confirmation and stop the workspace's earlier runs (ADR-0088) |
-| `settings_grant_git_worker_folder` | settings | Windows only. Open no folder dialog: while the workspace's sandbox cannot read the folder of the `omgcode` executable beside the desktop application, and unless that folder is a drive root or the home folder or one of its ancestors, grant it read and execute to the workspace's container after a native confirmation that names the workspace and the folder and says everything in it becomes readable and that a grant on a deleted folder cannot be revoked, so the Git worker can start; the grant is bound to the folder's identity captured before the confirmation, and a folder put at the same path meanwhile is refused (ADR-0139) |
+| `settings_grant_git_worker_folder` | settings | Windows only. Open no folder dialog: while the workspace's sandbox cannot read the folder of the `omgcode` executable beside the desktop application, and unless that folder is a drive root or the home folder or one of its ancestors, grant it read and execute to the workspace's container after a native confirmation that names the workspace and the folder and says everything in it becomes readable, so the Git worker can start; the grant is bound to the folder's identity captured before the confirmation, and a folder put at the same path meanwhile is refused (ADR-0139) |
+| `settings_repair_access` | settings | Windows only. Send the revision only. Core plans which sandbox grants no longer work and which ones every workspace, session worktree, and Claude Code connection needs now; one native confirmation names each folder, and core refuses a plan that changed meanwhile. Stop the runs and turns that lose a grant. `nothing_to_repair` when nothing would change, `access_repair_incomplete` when a step failed (ADR-0181) |
 | `settings_discover_toolchains` | settings | Read the standard install folders and the operator's `PATH` and return toolchain profile proposals with core's refusal reason for each; with a workspace, on Windows, each root's container access. Runs no program and records nothing (ADR-0103) |
 | `settings_add_discovered_profiles` | settings | Discover again and, after one native confirmation that lists every root, `PATH` entry, and variable, record the proposals whose digests the window sent as `workspace profile-add` does; with a workspace, also assign them to it, granting on Windows the folders its container needs, named in the same confirmation (ADR-0103, ADR-0107) |
 
@@ -1865,6 +1866,8 @@ waits. The window shows:
   its read-write grant on the workspace folder. For the
   folder case, **Grant the Git worker's folder…** calls
   `settings_grant_git_worker_folder` with the revision and the workspace only.
+  For the three cases a grant causes, **Repair sandbox access…** calls
+  `settings_repair_access` with the revision only (ADR-0181).
   What narrows or extends a
   permission sits in a darker panel under its row. **Granted folders** and
   **Details** (the identifier and package cache) share a row of cards, then
@@ -2103,14 +2106,16 @@ waits. The window shows:
   key that could not be deleted. Binding a credential stays CLI-only.
 
   **Container grants** are Windows only. Elsewhere the group says so and offers
-  no control, the overview's `container_grants_supported` is false, and the two
+  no control, the overview's `container_grants_supported` is false, and the
   commands return `unsupported_platform`. On Windows each grant lists its
   folder, workspace, access, and state (`pending`, `active`, `revoking`) with a
   **Revoke** button. The group's help says that each workspace's commands run
   in its own AppContainer, a Windows sandbox with no access to the operator's
   files until a grant adds it, that registering a folder grants it read and
   write there, and that turning a profile on for a workspace grants its
-  folders (ADR-0107).
+  folders (ADR-0107). **Repair sandbox access…** above the list replaces every
+  grant that no longer works and makes the missing ones, for use after a new
+  copy of OMGCode is extracted (ADR-0181).
   **Grant a folder** has a **Workspace whose commands get access** select, an
   access select (**Read and execute a folder you choose**, or **Read and write
   the workspace's own folder**), and a hint that follows the access. Both

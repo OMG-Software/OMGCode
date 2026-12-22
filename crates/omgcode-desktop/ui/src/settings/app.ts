@@ -209,6 +209,7 @@ const ACTIONS: Omit<
     settingsApi.grantContainerFolder(revision, workspaceId, access),
   grantGitWorkerFolder: (workspaceId) => (revision) =>
     settingsApi.grantGitWorkerFolder(revision, workspaceId),
+  repairAccess: () => (revision) => settingsApi.repairAccess(revision),
   revokeContainerGrant: (grantId) => (revision) =>
     settingsApi.revokeContainerGrant(revision, grantId),
   // A read: it records nothing, so it names no revision.

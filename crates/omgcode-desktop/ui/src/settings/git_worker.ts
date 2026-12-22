@@ -1,6 +1,7 @@
 import { button, el } from "../dom";
 import type { GitWorkerState, WorkspaceSettingsView } from "../ipc/types";
 import type { SectionContext } from "./context";
+import { REPAIR_ACCESS_LABEL } from "./execution_forms";
 import { settingInfo } from "./parts";
 
 /** Help for the Git worker line (ADR-0139). */
@@ -12,6 +13,13 @@ export const GIT_WORKER_HELP =
 
 export const GIT_WORKER_GRANT_LABEL = "Grant the Git worker's folder…";
 
+/** The states a missing or broken sandbox grant causes, which the repair can end (ADR-0181). */
+const REPAIRABLE: ReadonlySet<GitWorkerState> = new Set([
+  "grants_unsettled",
+  "folder_not_granted",
+  "workspace_not_granted",
+]);
+
 /** What each state means for the operator. */
 const GIT_WORKER_MESSAGES: Readonly<Record<GitWorkerState, string>> = {
   ready: "The Git tools are offered. The Git worker runs them in this workspace's sandbox.",
@@ -22,20 +30,18 @@ const GIT_WORKER_MESSAGES: Readonly<Record<GitWorkerState, string>> = {
   grants_unsettled:
     "The Git tools are not offered: a sandbox grant of this workspace is pending or being " +
     "revoked, and nothing runs in the sandbox until it settles. Revoke it on the Sandbox grants " +
-    "page. A grant on a folder that was moved can be revoked once the folder is back at its " +
-    "path; one on a folder that was deleted cannot be.",
+    "page, or use Repair sandbox access….",
   folder_unavailable:
     "The Git tools are not offered: the folder that holds the Git worker cannot be opened now, " +
     "so whether this workspace's sandbox can read it cannot be checked.",
   folder_not_granted:
     "The Git tools are not offered: this workspace's sandbox cannot read the folder that holds " +
-    "the Git worker. A copy of OMGCode extracted again after its folder was deleted needs the " +
-    "grant again. If an earlier copy's folder was deleted, leave its grant listed: it cannot be " +
-    "revoked, and trying stops every run in this workspace.",
+    "the Git worker. Each new copy of OMGCode needs the grant again. Repair sandbox access… " +
+    "makes it for every workspace and removes the grants of earlier copies.",
   workspace_not_granted:
     "The Git tools are not offered: this workspace's sandbox has no read-write grant on the " +
     "workspace folder, which every run in it needs. Register the folder again to grant it, or " +
-    "use Grant the workspace folder… on the Sandbox grants page.",
+    "use Repair sandbox access… or, on the Sandbox grants page, Grant the workspace folder….",
 };
 
 /** The sentence for a Git worker state. */
@@ -45,7 +51,8 @@ export function gitWorkerMessage(state: GitWorkerState): string {
 
 /**
  * Whether the Git tools are offered for the workspace, and, when the sandbox cannot read the
- * worker's folder, the folder and a button that grants it (ADR-0139). The window sends only the
+ * worker's folder, the folder and a button that grants it (ADR-0139). A state that a grant causes
+ * also offers the repair of every sandbox grant (ADR-0181). The window sends only the
  * workspace: Rust finds the folder again, refuses one that is too broad, and names it in a native
  * confirmation before anything changes.
  */
@@ -75,13 +82,16 @@ export function gitWorkerBlock(
     grantable && worker.folder_display !== null
       ? el("p", { class: "root git-worker-folder", text: worker.folder_display })
       : null,
-    grantable
+    REPAIRABLE.has(worker.state)
       ? el(
           "div",
           { class: "row-actions" },
-          button(GIT_WORKER_GRANT_LABEL, () =>
-            submit(actions.grantGitWorkerFolder(workspace.workspace_id)),
-          ),
+          grantable
+            ? button(GIT_WORKER_GRANT_LABEL, () =>
+                submit(actions.grantGitWorkerFolder(workspace.workspace_id)),
+              )
+            : null,
+          button(REPAIR_ACCESS_LABEL, () => submit(actions.repairAccess())),
         )
       : null,
   );

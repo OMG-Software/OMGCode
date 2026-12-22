@@ -130,6 +130,7 @@ pub enum Command {
     SettingsSetGitIdentity,
     SettingsClearGitIdentity,
     SettingsGrantGitWorkerFolder,
+    SettingsRepairAccess,
     SettingsAddReviewHost,
     SettingsSetReviewHostToken,
     SettingsRemoveReviewHost,
@@ -166,7 +167,7 @@ pub enum Command {
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 123] = [
+    pub const ALL: [Self; 124] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -258,6 +259,7 @@ impl Command {
         Self::SettingsSetGitIdentity,
         Self::SettingsClearGitIdentity,
         Self::SettingsGrantGitWorkerFolder,
+        Self::SettingsRepairAccess,
         Self::SettingsAddReviewHost,
         Self::SettingsSetReviewHostToken,
         Self::SettingsRemoveReviewHost,
@@ -389,6 +391,7 @@ impl Command {
             Self::SettingsSetGitIdentity => "settings_set_git_identity",
             Self::SettingsClearGitIdentity => "settings_clear_git_identity",
             Self::SettingsGrantGitWorkerFolder => "settings_grant_git_worker_folder",
+            Self::SettingsRepairAccess => "settings_repair_access",
             Self::SettingsAddReviewHost => "settings_add_review_host",
             Self::SettingsSetReviewHostToken => "settings_set_review_host_token",
             Self::SettingsRemoveReviewHost => "settings_remove_review_host",
@@ -481,6 +484,7 @@ impl Command {
             | Self::SettingsFinishSetup
             | Self::SettingsClearGitIdentity
             | Self::SettingsGrantGitWorkerFolder
+            | Self::SettingsRepairAccess
             | Self::SettingsAddReviewHost
             | Self::SettingsSetReviewHostToken
             | Self::SettingsRemoveReviewHost
@@ -588,10 +592,10 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 123);
+        assert_eq!(Command::ALL.len(), 124);
         assert_eq!(with_window(WindowLabel::Main).len(), 52);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
-        assert_eq!(with_window(WindowLabel::Settings).len(), 68);
+        assert_eq!(with_window(WindowLabel::Settings).len(), 69);
     }
 
     #[test]
@@ -834,8 +838,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 123);
-        assert_eq!(shared.len(), 123);
+        assert_eq!(COMMAND_NAMES.len(), 124);
+        assert_eq!(shared.len(), 124);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

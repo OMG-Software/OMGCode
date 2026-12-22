@@ -20,7 +20,7 @@ use omgcode_platform::process::CheckedFolder;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::container::{ContainerGrantAccess, ContainerGrantState, valid_sid};
+use super::container::{ContainerGrantAccess, ContainerGrantState, remove_entry, valid_sid};
 use super::folders::{BroadFolder, broad_folder};
 use super::provider::{MAX_PROVIDER_PROFILES, ProviderAuth, ProviderKind, ProviderProfile};
 use super::{Action, ControlError, ControlSnapshot, ControlStore, valid_profile_name, valid_uuid};
@@ -69,6 +69,11 @@ impl ClaudeCodeSetup {
             return Err(invalid("the recorded program path is not absolute"));
         }
         Ok(path)
+    }
+
+    /// The two recorded folders: the program's and the sign-in folder.
+    pub(super) const fn folders(&self) -> [&DirectoryRecord; 2] {
+        [&self.program_folder, &self.config_folder]
     }
 
     /// The program path as display text, for people only.
@@ -215,6 +220,11 @@ impl ClaudeCodeGrant {
     /// Why the grant exists.
     pub const fn role(&self) -> ClaudeCodeGrantRole {
         self.role
+    }
+
+    /// The granted folder as recorded.
+    pub(super) const fn directory(&self) -> &DirectoryRecord {
+        &self.directory
     }
 
     /// The granted folder as display text, for people only.
@@ -726,9 +736,13 @@ impl ControlStore {
                 *recorded |= matches!(appended, Ok(()) | Err(ControlError::Io(_)));
                 appended?;
             }
-            let live = status.grant.directory.live_path()?;
-            platform::revoke(&live, status.grant.directory.live_identity()?, &container)
-                .map_err(ControlError::Container)?;
+            #[cfg(test)]
+            if std::mem::take(&mut self.fail_next_revocation) {
+                return Err(ControlError::Container(io::Error::other(
+                    "injected revocation failure",
+                )));
+            }
+            remove_entry(&status.grant.directory, &container)?;
             self.append(Action::ClaudeCodeGrantRevoked { grant_id }, self.revision())?;
             revoked += 1;
         }

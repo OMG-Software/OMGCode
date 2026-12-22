@@ -2674,6 +2674,43 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             state: "active",
           });
         });
+      // Like Rust (ADR-0181): grants that did not settle are made again, and each workspace gets
+      // its own folder and the worker's. The confirmation is accepted.
+      case "settings_repair_access":
+        return changeSettings(args, () => {
+          if (!settings.container_grants_supported) {
+            fail("unsupported_platform", "Container grants exist only on Windows.");
+          }
+          const active = settings.container_grants.filter((grant) => grant.state === "active");
+          const missing = settings.workspaces
+            .flatMap(({ workspace_id, folder_display }) => [
+              { workspace_id, directory: folder_display, access: "read_write" as const },
+              { workspace_id, directory: MOCK_WORKER_FOLDER, access: "read_execute" as const },
+            ])
+            .filter(
+              (need) =>
+                !active.some(
+                  (grant) =>
+                    grant.workspace_id === need.workspace_id &&
+                    grant.directory === need.directory &&
+                    grant.access === need.access,
+                ),
+            );
+          if (missing.length === 0 && active.length === settings.container_grants.length) {
+            fail(
+              "nothing_to_repair",
+              "Every sandbox grant OMGCode needs is in place, so there is nothing to repair.",
+            );
+          }
+          settings.container_grants = [
+            ...active,
+            ...missing.map((need) => ({
+              ...need,
+              grant_id: mockGrantId(),
+              state: "active" as const,
+            })),
+          ];
+        });
       case "settings_revoke_container_grant":
         return changeSettings(args, () => {
           const index = settings.container_grants.findIndex(

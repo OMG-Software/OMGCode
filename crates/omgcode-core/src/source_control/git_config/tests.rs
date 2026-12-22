@@ -58,6 +58,33 @@ fn keys_that_run_programs_or_change_the_transport_are_refused() {
     }
 }
 
+/// The notes the GitHub pull request extension, VS Code, and `gh` write must
+/// not refuse a fetch (ADR-0181).
+#[test]
+fn notes_that_editors_keep_in_the_configuration_pass() {
+    let notes = "[branch \"topic\"]\n\tgithub-pr-owner-number = \"owner#repo#12\"\n\
+        \tgithub-pr-base-branch = \"owner#repo#main\"\n\
+        \tvscode-merge-base = origin/main\n\tgh-merge-base = main\n\
+        [remote \"someone\"]\n\tgithub-pr-remote = true\n";
+    assert_eq!(check_text(notes.as_bytes(), Purpose::Git), Ok(()));
+    assert_eq!(check_text(notes.as_bytes(), Purpose::Gh), Ok(()));
+
+    // `gh` picks the repository it contacts from this key; Git ignores it.
+    let resolved = b"[remote \"origin\"]\n\tgh-resolved = evil.example/owner/repo\n";
+    assert_eq!(check_text(resolved, Purpose::Git), Ok(()));
+    let refused = check_text(resolved, Purpose::Gh).expect_err("a gh run refuses it");
+    assert!(refused.text().contains("remote.gh-resolved"), "{refused}");
+
+    // Only in their own section, and only with a subsection.
+    for text in [
+        "[branch]\n\tvscode-merge-base = main\n",
+        "[core]\n\tgithub-pr-owner-number = 1\n",
+        "[branch \"topic\"]\n\tgithub-pr-other = 1\n",
+    ] {
+        assert!(check_text(text.as_bytes(), Purpose::Git).is_err(), "{text}");
+    }
+}
+
 #[test]
 fn a_subsection_never_reaches_the_refusal() {
     let refused = check_text(

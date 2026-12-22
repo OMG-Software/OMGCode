@@ -1,0 +1,421 @@
+//! Plans are tested on every platform with scripted access checks. Windows
+//! tests apply one with real access-control entries on temporary folders.
+
+use std::fs;
+
+use super::*;
+use crate::control::{FolderAccess, ProfileDeclaration};
+
+struct Scene {
+    store: ControlStore,
+    base: PathBuf,
+    workspace: WorkspaceId,
+    workspace_dir: PathBuf,
+    _directory: tempfile::TempDir,
+}
+
+const READ: ContainerGrantAccess = ContainerGrantAccess::ReadExecute;
+const WRITE: ContainerGrantAccess = ContainerGrantAccess::ReadWrite;
+
+impl Scene {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let base = directory.path().to_path_buf();
+        let root = base.join("projects");
+        let workspace_dir = root.join("app");
+        fs::create_dir_all(&workspace_dir).expect("workspace");
+        let mut store = ControlStore::open(&base.join("data")).expect("store");
+        store.set_development_root(&root, 0).expect("root");
+        let workspace = store
+            .register_workspace(&workspace_dir, 1)
+            .expect("registered")
+            .id();
+        Self {
+            store,
+            base,
+            workspace,
+            workspace_dir,
+            _directory: directory,
+        }
+    }
+
+    fn folder(&self, name: &str) -> PathBuf {
+        let path = self.base.join(name);
+        fs::create_dir_all(&path).expect("folder");
+        path
+    }
+
+    /// A release folder with both programs; returns the worker's path.
+    fn release(&self, name: &str) -> PathBuf {
+        let folder = self.folder(name);
+        let program = |name: &str| folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        for name in RELEASE_PROGRAMS {
+            fs::write(program(name), b"program").expect("program");
+        }
+        program(RELEASE_PROGRAMS[0])
+    }
+
+    /// Assign a profile whose one root is the folder `name`.
+    fn profile(&mut self, name: &str) -> PathBuf {
+        let root = self.folder(name);
+        self.store
+            .add_profile(
+                &ProfileDeclaration {
+                    name: name.into(),
+                    read_only_roots: vec![root.clone()],
+                    ..ProfileDeclaration::default()
+                },
+                self.store.revision(),
+            )
+            .expect("profile");
+        self.store
+            .assign_profile(self.workspace, name, self.store.revision())
+            .expect("assigned");
+        root
+    }
+
+    fn record(&mut self, path: &Path, access: ContainerGrantAccess) -> Uuid {
+        self.store.test_record_grant(self.workspace, path, access)
+    }
+
+    /// A plan on a system where each path in `readable` has the entry its
+    /// grant recorded and every list can be changed.
+    fn plan(&self, program: &Path, readable: &[(&Path, ContainerAccess)]) -> AccessRepairPlan {
+        self.plan_where(program, readable, true)
+    }
+
+    fn plan_where(
+        &self,
+        program: &Path,
+        readable: &[(&Path, ContainerAccess)],
+        revocable: bool,
+    ) -> AccessRepairPlan {
+        let readable: Vec<(PathBuf, ContainerAccess)> = readable
+            .iter()
+            .map(|(path, access)| (fs::canonicalize(path).expect("path"), *access))
+            .collect();
+        self.store.plan_repair_with(
+            Some(program),
+            &Checks {
+                granted: &|_, path| {
+                    let path = fs::canonicalize(path)?;
+                    Ok(readable
+                        .iter()
+                        .find(|(entry, _)| *entry == path)
+                        .map(|(_, access)| *access))
+                },
+                can_change: &|_| Ok(true),
+                revocable: &|_| revocable,
+            },
+        )
+    }
+}
+
+/// The folder name and access of each planned grant, in order.
+fn granted(plan: &AccessRepairPlan) -> Vec<(String, ContainerGrantAccess)> {
+    plan.to_grant()
+        .iter()
+        .map(|step| (leaf(&step.display()), step.access()))
+        .collect()
+}
+
+fn revoked(plan: &AccessRepairPlan) -> Vec<String> {
+    plan.to_revoke()
+        .iter()
+        .map(|step| leaf(step.display()))
+        .collect()
+}
+
+fn leaf(display: &str) -> String {
+    display
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn a_workspace_without_grants_gets_each_one_it_needs() {
+    let mut scene = Scene::new();
+    let program = scene.release("release");
+    scene.profile("rust");
+    let shared = scene.folder("shared");
+    scene
+        .store
+        .add_granted_folder(
+            scene.workspace,
+            &shared,
+            Some("shared"),
+            FolderAccess::new(true, false, true),
+            scene.store.revision(),
+        )
+        .map(|_| ())
+        .or_else(|error| {
+            // Windows applies a real grant here, which the plan then finds.
+            if CONTAINER_GRANTS_SUPPORTED {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })
+        .expect("granted folder");
+    if CONTAINER_GRANTS_SUPPORTED {
+        return;
+    }
+    let plan = scene.plan(&program, &[]);
+    assert_eq!(
+        granted(&plan),
+        [
+            ("app".into(), WRITE),
+            ("shared".into(), READ),
+            ("release".into(), READ),
+            ("rust".into(), READ),
+        ]
+    );
+    assert!(plan.to_revoke().is_empty());
+    assert!(plan.skipped().is_empty(), "{:?}", plan.skipped());
+}
+
+/// The case that asked for this: OMGCode now runs from a new folder. The
+/// earlier release's grant goes, the new folder's comes, and everything that
+/// is in order stays.
+#[test]
+fn a_new_release_folder_replaces_the_earlier_one() {
+    let mut scene = Scene::new();
+    let app = scene.workspace_dir.clone();
+    let earlier = scene.release("omgcode-1");
+    let earlier = earlier.parent().expect("folder").to_path_buf();
+    let program = scene.release("omgcode-2");
+    let rust = scene.profile("rust");
+    let manual = scene.folder("manual");
+    scene.record(&app, WRITE);
+    scene.record(&earlier, READ);
+    scene.record(&rust, READ);
+    scene.record(&manual, READ);
+    let readable = [
+        (app.as_path(), ContainerAccess::ReadWrite),
+        (earlier.as_path(), ContainerAccess::ReadExecute),
+        (rust.as_path(), ContainerAccess::ReadExecute),
+        (manual.as_path(), ContainerAccess::ReadExecute),
+    ];
+
+    let plan = scene.plan(&program, &readable);
+
+    assert_eq!(revoked(&plan), ["omgcode-1"]);
+    assert_eq!(granted(&plan), [("omgcode-2".into(), READ)]);
+
+    // Once that grant exists, nothing is left to do.
+    let current = program.parent().expect("folder").to_path_buf();
+    let stale = plan.revoke[0].grant_id;
+    scene.store.test_record_revocation(stale);
+    scene.record(&current, READ);
+    let mut readable = readable.to_vec();
+    readable.push((current.as_path(), ContainerAccess::ReadExecute));
+    assert!(scene.plan(&program, &readable).is_empty());
+}
+
+/// A deleted release's grant is revoked when the folder is known to be gone,
+/// and left, with its reason, when it cannot be found.
+#[test]
+fn a_grant_on_a_missing_folder_is_revoked_only_when_that_is_certain() {
+    let mut scene = Scene::new();
+    let app = scene.workspace_dir.clone();
+    let program = scene.release("omgcode-2");
+    let current = program.parent().expect("folder").to_path_buf();
+    let gone = scene.folder("omgcode-1");
+    scene.record(&app, WRITE);
+    scene.record(&current, READ);
+    scene.record(&gone, READ);
+    fs::remove_dir(&gone).expect("delete");
+    let readable = [
+        (app.as_path(), ContainerAccess::ReadWrite),
+        (current.as_path(), ContainerAccess::ReadExecute),
+    ];
+
+    let certain = scene.plan(&program, &readable);
+    assert_eq!(revoked(&certain), ["omgcode-1"]);
+    assert!(certain.to_grant().is_empty());
+
+    let uncertain = scene.plan_where(&program, &readable, false);
+    assert!(uncertain.is_empty());
+    assert_eq!(uncertain.skipped().len(), 1);
+    assert_eq!(uncertain.skipped()[0].reason, RepairSkip::GrantUnreachable);
+}
+
+/// A pending grant, an entry removed outside OMGCode, and a read-execute
+/// grant on the workspace folder are each made again with the access needed.
+#[test]
+fn unsettled_lost_and_too_narrow_grants_are_made_again() {
+    let mut scene = Scene::new();
+    let app = scene.workspace_dir.clone();
+    let program = scene.release("release");
+    let release = program.parent().expect("folder").to_path_buf();
+    let manual = scene.folder("manual");
+    scene.record(&app, READ);
+    scene
+        .store
+        .test_record_pending_grant(scene.workspace, &release, READ);
+    scene.record(&manual, READ);
+
+    let plan = scene.plan(
+        &program,
+        &[
+            (app.as_path(), ContainerAccess::ReadExecute),
+            (release.as_path(), ContainerAccess::ReadExecute),
+        ],
+    );
+
+    assert_eq!(revoked(&plan), ["app", "release", "manual"]);
+    assert_eq!(
+        granted(&plan),
+        [
+            ("app".into(), WRITE),
+            ("release".into(), READ),
+            ("manual".into(), READ),
+        ]
+    );
+}
+
+/// A folder only an administrator can change, and one core's rules refuse,
+/// are named and left.
+#[test]
+fn folders_that_cannot_be_granted_are_skipped() {
+    let scene = Scene::new();
+    let program = scene.release("projects/release");
+    let plan = scene.store.plan_repair_with(
+        Some(&program),
+        &Checks {
+            granted: &|_, _| Ok(None),
+            can_change: &|_| Ok(false),
+            revocable: &|_| true,
+        },
+    );
+    assert!(plan.is_empty());
+    let reasons: Vec<RepairSkip> = plan.skipped().iter().map(|skip| skip.reason).collect();
+    assert_eq!(
+        reasons,
+        [
+            RepairSkip::NeedsAdministrator,
+            RepairSkip::Refused(
+                "read grants under the development root must stay inside the workspace"
+            ),
+        ]
+    );
+}
+
+/// One plan stays small enough for one confirmation and says when more
+/// workspaces are left.
+#[test]
+fn a_plan_is_bounded_by_whole_workspaces() {
+    let mut scene = Scene::new();
+    let program = scene.release("release");
+    for index in 0..MAX_REPAIR_STEPS {
+        let path = scene.base.join("projects").join(format!("w{index}"));
+        fs::create_dir(&path).expect("workspace");
+        let revision = scene.store.revision();
+        scene
+            .store
+            .register_workspace(&path, revision)
+            .expect("registered");
+    }
+    let plan = scene.plan(&program, &[]);
+    assert_eq!(plan.to_grant().len(), MAX_REPAIR_STEPS);
+    assert!(plan.more());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn off_windows_nothing_is_planned() {
+    let scene = Scene::new();
+    let program = scene.release("release");
+    let plan = scene
+        .store
+        .plan_access_repair(Some(&program))
+        .expect("plan");
+    assert_eq!(plan, AccessRepairPlan::default());
+}
+
+/// The whole repair on real folders: the grant on a deleted release is
+/// recorded as revoked, the new release and the workspace are granted, a
+/// changed plan is refused, and a second repair has nothing to do.
+#[cfg(windows)]
+#[test]
+fn a_repair_moves_the_grants_to_the_new_release() {
+    let mut scene = Scene::new();
+    let old = scene.release("omgcode-1");
+    let old = old.parent().expect("folder").to_path_buf();
+    scene
+        .store
+        .grant_container_access(scene.workspace, &old, READ, scene.store.revision())
+        .expect("the earlier grant");
+    fs::remove_dir_all(&old).expect("delete the earlier release");
+    let program = scene.release("omgcode-2");
+    let plan = scene
+        .store
+        .plan_access_repair(Some(&program))
+        .expect("plan");
+    assert_eq!(revoked(&plan), ["omgcode-1"]);
+    assert_eq!(
+        granted(&plan),
+        [("app".into(), WRITE), ("omgcode-2".into(), READ)]
+    );
+    let refused = scene.store.repair_access(
+        Some(&program),
+        &AccessRepairPlan::default(),
+        scene.store.revision(),
+    );
+    assert!(matches!(refused, Err(ControlError::GrantRefused(_))));
+
+    let outcome = scene
+        .store
+        .repair_access(Some(&program), &plan, scene.store.revision())
+        .expect("repaired");
+
+    assert_eq!(outcome.granted, 2);
+    assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    assert!(outcome.revocations.failures.is_empty());
+    assert!(crate::git_worker::worker_offerable(
+        &scene.store,
+        scene.workspace,
+        Some(&program)
+    ));
+    let again = scene
+        .store
+        .plan_access_repair(Some(&program))
+        .expect("plan again");
+    assert!(again.is_empty(), "{again:?}");
+    let ids: Vec<Uuid> = scene
+        .store
+        .container_grants()
+        .iter()
+        .map(|status| status.grant().id())
+        .collect();
+    assert!(scene.store.revoke_each(&ids).failures.is_empty());
+}
+
+/// A grant whose access-list change fails is revoked again, so the workspace
+/// is not left with a pending grant that refuses its runs.
+#[cfg(windows)]
+#[test]
+fn a_failed_grant_is_not_left_pending() {
+    let mut scene = Scene::new();
+    let program = scene.release("release");
+    let plan = scene
+        .store
+        .plan_access_repair(Some(&program))
+        .expect("plan");
+    scene.store.fail_next_grant = true;
+    let outcome = scene
+        .store
+        .repair_access(Some(&program), &plan, scene.store.revision())
+        .expect("attempted");
+    assert_eq!((outcome.granted, outcome.failures.len()), (1, 1));
+    assert!(!scene.store.has_unsettled_grant(scene.workspace));
+    let ids: Vec<Uuid> = scene
+        .store
+        .container_grants()
+        .iter()
+        .map(|status| status.grant().id())
+        .collect();
+    assert!(scene.store.revoke_each(&ids).failures.is_empty());
+}
