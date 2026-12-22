@@ -69,7 +69,8 @@ work. The gate's rule that a failure may not get worse replaces it.
   runner time.
 - The checks prove form and binary flags. They do not prove that a status is
   right; the author and the reviewer do that against the Test Guide.
-- Exception E-1 carries over without an expiry date, which the owner must set.
+- Exception E-1 carries over. The owner set its expiry date to 2051-12-22, 25
+  years after this record.
 
 ## References
 
