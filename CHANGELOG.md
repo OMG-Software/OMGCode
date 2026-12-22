@@ -211,6 +211,14 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.108.8: on Windows, a library loaded by name comes only from the
+  system folder
+  ([ADR-0180](docs/adr/0180-search-only-the-system-folder-for-libraries-loaded-by-name.md)).
+  Starting a terminal could load a `conpty.dll` that someone had placed beside
+  the program, in the current folder, or on `PATH`, and run it inside OMGCode.
+  Both programs now set the limit before anything else, and each terminal start
+  sets it again. DASA-1.5.2 moves from FAIL to UNKNOWN: the libraries that the
+  programs import themselves have not been checked.
 - Version 0.108.7: a registry credential is never sent over plain HTTP, and a
   package registry origin uses plain HTTP only to a literal loopback address
   ([ADR-0178](docs/adr/0178-send-no-registry-credential-over-plain-http.md)).

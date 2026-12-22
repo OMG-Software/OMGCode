@@ -790,3 +790,158 @@ fn the_acknowledgement_request_is_strict_and_an_unknown_terminal_is_not_an_error
         })
         .expect("an unknown terminal is not an error");
 }
+
+/// A `conpty.dll` that someone placed where Windows looks by default must not
+/// run when a terminal starts (ADR-0180, DASA-1.5.2).
+///
+/// Each case starts a copy of this test program in its own process, because
+/// the library is looked for once per process and the search limit cannot be
+/// undone.
+#[cfg(windows)]
+mod planted_library {
+    use std::ffi::OsString;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    use super::{LIMIT, Prompt, open, print_folder_name, setup};
+
+    /// Which way the child process opens a pseudoconsole.
+    const MODE: &str = "OMGCODE_TEST_PLANTED_MODE";
+    /// The folder where the planted library names each process that loads it.
+    const MARKERS: &str = "OMGCODE_TEST_PLANTED_MARKERS";
+
+    /// A library that leaves a file named for the process that loads it. It
+    /// exports no pseudoconsole function: loading it is already the attack.
+    const PLANT: &str = r#"
+        #[unsafe(no_mangle)]
+        pub extern "system" fn DllMain(_: *mut u8, reason: u32, _: *mut u8) -> i32 {
+            const PROCESS_ATTACH: u32 = 1;
+            if reason == PROCESS_ATTACH {
+                if let Some(folder) = std::env::var_os("OMGCODE_TEST_PLANTED_MARKERS") {
+                    let name = std::process::id().to_string();
+                    let _ = std::fs::write(std::path::Path::new(&folder).join(name), b"");
+                }
+            }
+            1
+        }
+    "#;
+
+    fn build_plant(folder: &Path) -> std::path::PathBuf {
+        let source = folder.join("plant.rs");
+        let library = folder.join("plant.dll");
+        std::fs::write(&source, PLANT).expect("write the library's source");
+        let built = Command::new("rustc")
+            .args(["--edition", "2024", "--crate-type", "cdylib", "-o"])
+            .arg(&library)
+            .arg(&source)
+            .output()
+            .expect("run rustc");
+        assert!(
+            built.status.success(),
+            "rustc: {}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        library
+    }
+
+    /// Run this program's `child` test in `mode` with the library in `place`,
+    /// and report whether that process loaded it.
+    fn child_loads_plant(plant: &Path, place: &str, mode: &str) -> bool {
+        let root = tempfile::tempdir().expect("a temporary folder");
+        let folder = |name: &str| {
+            let path = root.path().join(name);
+            std::fs::create_dir(&path).expect("create a folder");
+            path
+        };
+        let (program, current, listed, markers) = (
+            folder("program"),
+            folder("current"),
+            folder("path"),
+            folder("markers"),
+        );
+        let executable = program.join("terminal-test.exe");
+        std::fs::copy(std::env::current_exe().expect("this program"), &executable)
+            .expect("copy this program");
+        let target = root.path().join(place).join("conpty.dll");
+        std::fs::copy(plant, target).expect("plant the library");
+
+        let mut search = OsString::from(&listed);
+        if let Some(path) = std::env::var_os("PATH") {
+            search.push(";");
+            search.push(path);
+        }
+        let mut child = Command::new(&executable)
+            .args([
+                "--exact",
+                "planted_library::child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .current_dir(&current)
+            .env("PATH", search)
+            .env(MODE, mode)
+            .env(MARKERS, &markers)
+            .stdin(Stdio::null())
+            .spawn()
+            .expect("start the child");
+        let marker = markers.join(child.id().to_string());
+        let started = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("ask for the child") {
+                break status;
+            }
+            if started.elapsed() > LIMIT * 2 {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the child did not end: {place}, {mode}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert!(status.success(), "the child failed: {place}, {mode}");
+        marker.exists()
+    }
+
+    /// The child process of the test below. It does nothing on its own.
+    #[test]
+    #[ignore = "started by a_planted_conpty_library_is_not_loaded"]
+    fn child() {
+        match std::env::var(MODE).as_deref() {
+            Ok("terminal") => {
+                let setup = setup();
+                let mut terminal = open(&setup, &Prompt::new(true)).expect("a terminal");
+                terminal.type_text(&setup.service, &print_folder_name());
+                let printed = format!("LEAF={}=END", setup.folder_name);
+                assert!(
+                    terminal.wait_for_text(&setup.service, &printed),
+                    "the shell works; it printed:\n{}",
+                    terminal.transcript()
+                );
+            }
+            Ok("unprotected") => {
+                let pair = portable_pty::native_pty_system()
+                    .openpty(portable_pty::PtySize::default())
+                    .expect("a pseudoconsole");
+                // Closing a pseudoconsole that nobody reads can block.
+                std::mem::forget(pair);
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn a_planted_conpty_library_is_not_loaded() {
+        let build = tempfile::tempdir().expect("a temporary folder");
+        let plant = build_plant(build.path());
+        for place in ["program", "current", "path"] {
+            assert!(
+                child_loads_plant(&plant, place, "unprotected"),
+                "without the limit the library in `{place}` loads, or this test shows nothing"
+            );
+            assert!(
+                !child_loads_plant(&plant, place, "terminal"),
+                "a terminal loaded the library planted in `{place}`"
+            );
+        }
+    }
+}

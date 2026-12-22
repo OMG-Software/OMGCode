@@ -244,6 +244,10 @@ confinement is implemented and tested. Its Windows `CreateProcessW`, job,
 AppContainer, and ACL wrappers and its Linux pre-exec `prctl`, seccomp,
 `close_range`, and Landlock calls are reviewed unsafe code in the platform
 crate.
+- Load a native library by its full path or from the system folder, never from
+  the program's folder, the current folder, or `PATH`. Each program calls
+  `library_search::restrict_to_system_folder` before anything else, and nothing
+  may undo it (ADR-0180). Review a new native dependency for loads by name.
 - Start processes only through `omgcode_core::run::run`. It checks the live
   `execute` preference, records the intent before the start and the outcome
   after it, and builds the environment from the profile only. Never inherit
