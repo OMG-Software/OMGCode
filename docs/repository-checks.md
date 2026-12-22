@@ -100,10 +100,10 @@ those, because the check cannot.
 The hardening check reads the files and runs nothing. A missing property that
 the baseline records as FAIL is reported and passes; any other missing
 property fails. The [Testing build](#testing-build-workflow) runs the same
-check on the programs of every build before it packages them, and on each
-Linux distribution package for its signature. It does not unpack a package, so
-it does not inspect the copies inside, which a packaging tool may strip. For a
-signature it shows only that one is present.
+check on the original programs of every build, in `target/release`, and on each
+Linux distribution package for its signature. It does not unpack an archive or
+a package, so it does not inspect the copies inside, which a packaging tool may
+strip. For a signature it shows only that one is present.
 
 `.gitleaksignore` lists each reviewed finding by commit. Add an entry only for
 a value that is not a real credential, with the reason. Revoke a real one.
