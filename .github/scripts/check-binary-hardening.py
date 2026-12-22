@@ -124,6 +124,8 @@ def inspect_deb(data):
     while offset + 60 <= len(data):
         names.append(data[offset : offset + 16].strip())
         length = int(data[offset + 48 : offset + 58])
+        if not 0 <= length <= len(data) - offset - 60:
+            raise ValueError("an archive member does not fit in the file")
         offset += 60 + length + length % 2
     if b"debian-binary" not in names and b"debian-binary/" not in names:
         raise ValueError("not a Debian package")
