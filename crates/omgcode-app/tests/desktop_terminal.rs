@@ -802,9 +802,9 @@ mod planted_library {
     use std::ffi::OsString;
     use std::path::Path;
     use std::process::{Command, Stdio};
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
-    use super::{LIMIT, Prompt, open, print_folder_name, setup};
+    use super::{DesktopService, LIMIT, Prompt, open, print_folder_name, setup};
 
     /// Which way the child process opens a pseudoconsole.
     const MODE: &str = "OMGCODE_TEST_PLANTED_MODE";
@@ -896,10 +896,20 @@ mod planted_library {
                 let _ = child.wait();
                 panic!("the child did not end: {place}, {mode}");
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
         };
         assert!(status.success(), "the child failed: {place}, {mode}");
         marker.exists()
+    }
+
+    /// Ends every shell when dropped, a failed assertion included, so that none
+    /// outlives the child or holds its workspace folder.
+    struct EndTerminals<'a>(&'a DesktopService);
+
+    impl Drop for EndTerminals<'_> {
+        fn drop(&mut self) {
+            self.0.shutdown(Duration::from_secs(5));
+        }
     }
 
     /// The child process of the test below. It does nothing on its own.
@@ -909,6 +919,7 @@ mod planted_library {
         match std::env::var(MODE).as_deref() {
             Ok("terminal") => {
                 let setup = setup();
+                let _ended = EndTerminals(&setup.service);
                 let mut terminal = open(&setup, &Prompt::new(true)).expect("a terminal");
                 terminal.type_text(&setup.service, &print_folder_name());
                 let printed = format!("LEAF={}=END", setup.folder_name);

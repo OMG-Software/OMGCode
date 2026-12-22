@@ -1236,7 +1236,7 @@ Core, CLI, application, and desktop crates forbid unsafe code through the
 workspace lint. Their dependencies, such as Tauri and SQLite, use it. The platform crate denies unsafe code except
 inside its reviewed Windows handle wrappers for directory identity, native file
 operations, process creation and job control, AppContainer profiles and ACL
-grants, and console control handler registration, and its Linux pre-exec
+grants, the library search limit, and console control handler registration, and its Linux pre-exec
 `prctl`, seccomp, and `close_range` calls and `sigaction` registration. Linux uses Rustix's safe `openat2` API. Directory registration
 uses native file IDs and requires directory creation-time metadata. The broker
 reopens the registered root and workspace, checks their identities and creation

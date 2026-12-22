@@ -22,7 +22,9 @@ and Windows looks in the program's folder before the system folder.
 
 `omgcode_platform::library_search::restrict_to_system_folder` calls
 `SetDefaultDllDirectories` with `LOAD_LIBRARY_SEARCH_SYSTEM32`. A library
-loaded by name alone then comes from the system folder or not at all.
+loaded by name alone then comes from the system folder or not at all, unless
+the caller passes its own search flags to `LoadLibraryEx`, which override this
+default. `portable-pty` and `tao` pass none in the loads above.
 
 - `omgcode` and `omgcode-desktop` call it first, and exit if it fails.
 - Starting a terminal calls it again and refuses the terminal if it fails, so
@@ -59,8 +61,8 @@ pseudoconsole.
   the three places. It first shows that the library loads without the limit,
   then that a working terminal does not load it. It runs only on Windows, in
   CI.
-- The Windows `Binary hardening` job starts the release desktop and requires a
-  WebView2 page process, because the limit applies to WebView2's libraries too.
+- The Windows `Binary hardening` job and the Testing build, before it
+  publishes, start the release desktop and require a WebView2 page process, because the limit applies to WebView2's libraries too.
 
 ## References
 

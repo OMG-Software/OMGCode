@@ -72,6 +72,10 @@ jobs:
         # Known gaps in docs/security/baseline.md are reported; anything else
         # that is missing fails the job (ADR-0179).
         run: python .github/scripts/check-binary-hardening.py target/release/omgcode.exe target/release/omgcode-desktop.exe
+      - name: Check that the desktop opens a WebView2 page
+        # A build whose desktop cannot open a page is not published (ADR-0180).
+        shell: pwsh
+        run: .\.github\scripts\check-desktop-opens.ps1
       - name: Package
         shell: pwsh
         run: |

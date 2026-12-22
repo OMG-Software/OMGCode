@@ -74,7 +74,7 @@ permission and no secret
 | --- | --- |
 | `Baseline is complete` | Runs `.github/scripts/test_security_checks.py`, then `.github/scripts/check-security-baseline.py` |
 | `Secret scan` | Runs gitleaks, pinned by version and SHA-256, over the branch's whole history |
-| `Binary hardening (<system>)` | Builds the release binaries as the Testing build does and runs `.github/scripts/check-binary-hardening.py`; on Windows, also starts the desktop and requires a WebView2 page process (ADR-0180) |
+| `Binary hardening (<system>)` | Builds the release binaries as the Testing build does and runs `.github/scripts/check-binary-hardening.py`; on Windows, also starts the desktop and requires a WebView2 page process with `.github/scripts/check-desktop-opens.ps1`, as the Testing build does before it publishes (ADR-0180) |
 
 The baseline check fails when one of the 41 DASA or 23 LOCAL IDs is missing,
 repeated, or has an invalid status; when the counts, gap list, or unknown list
