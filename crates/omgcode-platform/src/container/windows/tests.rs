@@ -481,8 +481,28 @@ fn all_packages_entries_count_toward_access() {
     );
 }
 
+/// Whether `folder` is on ReFS, where CI also runs these tests and a folder
+/// is never found by its identity (ADR-0181).
+fn on_refs(folder: &Path) -> bool {
+    let directory = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(folder)
+        .expect("open directory");
+    require_supported_filesystem(&directory, VolumeRole::ContainerGrant).expect("filesystem")
+        == WindowsFilesystem::Refs
+}
+
+fn assert_refused_on_refs(recorded: &Path, expected: DirectoryIdentity, name: &ContainerName) {
+    let located = locate_by_identity(recorded, expected).expect_err("not looked for");
+    assert_eq!(located.kind(), io::ErrorKind::Unsupported);
+    let revoked = revoke_by_identity(recorded, expected, name).expect_err("not revoked");
+    assert_eq!(revoked.kind(), io::ErrorKind::Unsupported);
+}
+
 /// A folder that was moved on its drive is found by its identity and loses
-/// its entry there; one put at its old path is never changed.
+/// its entry there; one put at its old path is never changed. On ReFS it is
+/// refused and nothing changes.
 #[test]
 fn a_moved_folder_is_revoked_by_its_identity() {
     let name = unique_name();
@@ -503,6 +523,12 @@ fn a_moved_folder_is_revoked_by_its_identity() {
     )
     .expect("grant the other folder");
 
+    if on_refs(base.path()) {
+        assert_refused_on_refs(&recorded, expected, &name);
+        assert_eq!(access(&moved, &name), Some(ContainerAccess::ReadExecute));
+        assert_eq!(access(&recorded, &name), Some(ContainerAccess::ReadExecute));
+        return;
+    }
     assert_eq!(
         locate_by_identity(&recorded, expected).expect("located"),
         RecordedDirectory::Found
@@ -519,7 +545,8 @@ fn a_moved_folder_is_revoked_by_its_identity() {
 }
 
 /// A deleted folder is reported gone, also when another folder took its
-/// path; a folder on another volume is never reported gone.
+/// path; a folder on another volume is never reported gone, and neither is
+/// one on ReFS.
 #[test]
 fn a_deleted_folder_is_gone_and_another_volume_is_not_an_answer() {
     let name = unique_name();
@@ -530,6 +557,10 @@ fn a_deleted_folder_is_gone_and_another_volume_is_not_an_answer() {
     fs::remove_dir(&recorded).expect("delete");
     fs::create_dir(&recorded).expect("another folder at the path");
 
+    if on_refs(base.path()) {
+        assert_refused_on_refs(&recorded, expected, &name);
+        return;
+    }
     assert_eq!(
         locate_by_identity(&recorded, expected).expect("located"),
         RecordedDirectory::Gone

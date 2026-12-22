@@ -337,7 +337,9 @@ fn off_windows_nothing_is_planned() {
 
 /// The whole repair on real folders: the grant on a deleted release is
 /// recorded as revoked, the new release and the workspace are granted, a
-/// changed plan is refused, and a second repair has nothing to do.
+/// changed plan is refused, and a second repair has nothing to do. On ReFS,
+/// which cannot tell a deleted folder from a moved one, the old grant is left
+/// alone and named.
 #[cfg(windows)]
 #[test]
 fn a_repair_moves_the_grants_to_the_new_release() {
@@ -354,11 +356,19 @@ fn a_repair_moves_the_grants_to_the_new_release() {
         .store
         .plan_access_repair(Some(&program))
         .expect("plan");
-    assert_eq!(revoked(&plan), ["omgcode-1"]);
     assert_eq!(
         granted(&plan),
         [("app".into(), WRITE), ("omgcode-2".into(), READ)]
     );
+    if !crate::test_support::folders_found_by_identity(program.parent().expect("folder")) {
+        assert!(plan.to_revoke().is_empty(), "{plan:?}");
+        assert!(matches!(
+            plan.skipped(),
+            [skipped] if skipped.reason == RepairSkip::GrantUnreachable
+        ));
+        return;
+    }
+    assert_eq!(revoked(&plan), ["omgcode-1"]);
     let refused = scene.store.repair_access(
         Some(&program),
         &AccessRepairPlan::default(),

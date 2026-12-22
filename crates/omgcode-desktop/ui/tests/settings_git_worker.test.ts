@@ -8,10 +8,7 @@ import type {
 } from "../src/ipc/types";
 import { createMockBackend } from "../src/mock/backend";
 import { type SettingsApp, startSettings } from "../src/settings/app";
-import {
-  REPAIR_ACCESS_HELP,
-  REPAIR_ACCESS_LABEL,
-} from "../src/settings/execution_forms";
+import { REPAIR_ACCESS_HELP, REPAIR_ACCESS_LABEL } from "../src/settings/execution_forms";
 import {
   GIT_WORKER_GRANT_LABEL,
   GIT_WORKER_HELP,

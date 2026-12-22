@@ -1953,7 +1953,8 @@ mod windows {
     /// A granted sign-in folder that moved keeps every scope unproven, and
     /// its connection cannot be removed while it is granted. Revocation takes
     /// the entry off the folder where it is now (ADR-0181), and removal then
-    /// recovers the settings.
+    /// recovers the settings. On ReFS, which finds no folder by its identity,
+    /// the folder must be put back first.
     #[test]
     fn a_moved_granted_sign_in_folder_is_revoked_where_it_is() {
         let scene = Scene::new();
@@ -1978,6 +1979,16 @@ mod windows {
             store.remove_provider_profile("claude", store.revision()),
             Err(ControlError::ProviderRefused(_))
         ));
+        let moved = if crate::test_support::folders_found_by_identity(&scene.data) {
+            moved
+        } else {
+            let failure = store
+                .revoke_claude_code_grants("claude")
+                .expect_err("the recorded folder is not at its path");
+            assert_eq!(failure.withdrawn, Some(profile.id()), "{:?}", failure.error);
+            fs::rename(&moved, &scene.sign_in).expect("restore the folder");
+            scene.sign_in.clone()
+        };
         let revoked = store
             .revoke_claude_code_grants("claude")
             .expect("revoked where the folder is");

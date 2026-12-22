@@ -717,7 +717,8 @@ mod windows {
 
     /// The grant on a folder that was moved is revoked where the folder is
     /// now, and one on a deleted folder is recorded as revoked, also when
-    /// another folder took the path (ADR-0181).
+    /// another folder took the path (ADR-0181). On ReFS, which finds no
+    /// folder by its identity, the grant stays `revoking`.
     #[test]
     fn grants_on_moved_and_deleted_folders_are_revoked() {
         for deleted in [false, true] {
@@ -738,6 +739,17 @@ mod windows {
                 fs::rename(&scene.toolchain, &moved).expect("move");
             }
             fs::create_dir(&scene.toolchain).expect("another folder at the path");
+            if !crate::test_support::folders_found_by_identity(&scene.workspace) {
+                assert!(matches!(
+                    store.revoke_container_grant(grant.id()),
+                    Err(ControlError::Container(_))
+                ));
+                assert_eq!(
+                    store.container_grants()[0].state(),
+                    ContainerGrantState::Revoking
+                );
+                continue;
+            }
             store
                 .revoke_container_grant(grant.id())
                 .expect("revoked by identity");
