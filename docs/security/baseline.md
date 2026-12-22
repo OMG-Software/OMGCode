@@ -212,9 +212,10 @@ no change may make one worse. When a change does close a gap, it updates the
 row too. Record a newly found failure here.
 
 CI refuses a row that stops being PASS or that becomes N/A, unless an
-[accepted exception](#accepted-exceptions) names it. Every other changed
-status, such as FAIL to UNKNOWN or UNKNOWN to PASS, and all changed evidence
-is only a warning, so the reviewer must judge it.
+[accepted exception](#accepted-exceptions) that is already on the base branch
+names it. Every other changed status, such as FAIL to UNKNOWN or UNKNOWN to
+PASS, and all changed evidence is only a warning, so the reviewer must judge
+it.
 
 | Risk | ID | What would close it |
 | --- | --- | --- |
@@ -247,7 +248,8 @@ is only a warning, so the reviewer must judge it.
 
 ## Accepted exceptions
 
-Only the owner can approve or widen an exception. It names the ID, reason,
+Only the owner can approve or widen an exception, in a pull request of its own
+that merges before any change relies on it. It names the ID, reason,
 owner, and expiry date, and it does not change the row's status. After its
 expiry date, the baseline check fails until the owner reviews it.
 

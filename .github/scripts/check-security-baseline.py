@@ -12,7 +12,8 @@ It checks the form of the baseline, not the truth of a status:
 With --base-parent it reads the baseline of the checked-out commit's first
 parent, the base branch of a pull request's merge commit. A status that is no
 longer PASS, or that becomes N/A, then fails the check, unless an accepted
-exception names the ID: only the owner can approve one. Every other changed status and every row whose
+exception names the ID. The exception must already be on the base branch, so
+that no change approves itself. A new or edited exception is a warning. Every other changed status and every row whose
 evidence changed is a warning, because only a reviewer can judge them.
 
 Usage: check-security-baseline.py [--base-parent]
@@ -164,16 +165,28 @@ def check(text, today, path_exists, test_names):
     return errors, warnings
 
 
-def compare(base, text):
-    """Return (errors, warnings) for each status or evidence that changed."""
-    before = {row["ID"]: row for row in requirement_rows(base)}
-    excepted = {
-        dict(zip(header, row)).get("ID")
+def exceptions(text):
+    """Return the accepted exceptions as {name: row dictionary}."""
+    return {
+        row[0]: dict(zip(header, row))
         for heading, header, table in tables(text)
         if heading == "Accepted exceptions"
         for row in table
     }
-    errors, warnings = [], []
+
+
+def compare(base, text):
+    """Return (errors, warnings) for each status or evidence that changed."""
+    before = {row["ID"]: row for row in requirement_rows(base)}
+    approved, current = exceptions(base), exceptions(text)
+    # Only an exception that this change neither adds nor edits counts.
+    excepted = {row.get("ID") for name, row in current.items() if approved.get(name) == row}
+    errors = []
+    warnings = [
+        f"{name}: new or edited exception; the owner must approve it"
+        for name, row in current.items()
+        if approved.get(name) != row
+    ]
     for row in requirement_rows(text):
         old = before.get(row["ID"])
         if old is None:
@@ -186,7 +199,7 @@ def compare(base, text):
             elif row["ID"] in excepted:
                 warnings.append(f"{change}: weaker, under an accepted exception")
             else:
-                errors.append(f"{change}: weaker, with no accepted exception")
+                errors.append(f"{change}: weaker, with no exception on the base branch")
         elif old["Evidence"] != row["Evidence"]:
             warnings.append(f"{row['ID']}: evidence changed; status stays {row['Status']}")
     return errors, warnings

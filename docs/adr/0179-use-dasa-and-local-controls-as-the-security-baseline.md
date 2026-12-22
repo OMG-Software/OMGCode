@@ -36,8 +36,9 @@ both standards in full, and chose the first.
 5. CASA returns for any component that is a web application, API, backend, or
    listener that other machines can reach.
 6. CI checks the baseline's form, refuses a row that stops being PASS or
-   becomes N/A without an accepted exception, scans the history for secrets, and inspects
-   release builds ([repository checks](../repository-checks.md#security-baseline)).
+   becomes N/A without an accepted exception that is already on the base
+   branch, scans the history for secrets, and inspects release builds
+   ([repository checks](../repository-checks.md#security-baseline)).
    The binary check reports a gap that the baseline records and fails on any
    other missing property.
 

@@ -83,8 +83,10 @@ disagree with the rows; when a named file or test does not exist; or when an
 exception has expired or, apart from E-1, has no expiry date.
 
 It also compares the rows with the base branch. A status that is no longer
-PASS, or that becomes N/A, fails, unless an accepted exception names the ID,
-and only the owner can approve one. Any other changed status, such as FAIL to
+PASS, or that becomes N/A, fails, unless an accepted exception names the ID.
+Only the owner can approve one, so it must already be on the base branch: a
+pull request that adds or edits an exception cannot use it, and gets a
+warning. The check cannot tell who approved the earlier pull request. Any other changed status, such as FAIL to
 UNKNOWN after a fix that is not fully verified, is a warning. So is changed
 evidence. The reviewer judges those, because the check cannot.
 
