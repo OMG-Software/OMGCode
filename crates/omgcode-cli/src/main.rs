@@ -393,7 +393,10 @@ impl CliError {
 
 /// Emit controlled JSON errors; never render untrusted text as terminal escapes.
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    // First, so that nothing is loaded by name before the limit holds (ADR-0180).
+    let limited = omgcode_core::library_search::restrict_to_system_folder()
+        .map_err(|error| CliError::new("library_search", error.to_string()));
+    match limited.and_then(|()| run(Cli::parse())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             // A closed error stream cannot be repaired by recursively printing.

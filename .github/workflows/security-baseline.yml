@@ -106,3 +106,7 @@ jobs:
         run: |
           "$PYTHON" .github/scripts/check-binary-hardening.py \
             "target/release/omgcode$SUFFIX" "target/release/omgcode-desktop$SUFFIX"
+      - name: Check that the desktop opens a WebView2 page
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\.github\scripts\check-desktop-opens.ps1

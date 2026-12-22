@@ -90,7 +90,7 @@ weaker one.
 
 | Standard | PASS | FAIL | UNKNOWN | N/A | Total |
 | --- | --- | --- | --- | --- | --- |
-| DASA | 17 | 11 | 7 | 6 | 41 |
+| DASA | 17 | 10 | 8 | 6 | 41 |
 | LOCAL | 20 | 1 | 2 | 0 | 23 |
 
 ### Evidence runs
@@ -133,7 +133,7 @@ change. It is a starting point; consider indirect effects as well.
 | DASA-1.4.3 | all | No path traversal | PASS | `traversal_absolute_and_hard_link_paths_cannot_read_outside_data`, `a_package_name_that_would_leave_the_release_folder_is_not_fetched` (R-1). | Run those tests; try `../`, absolute paths, and links | `crates/omgcode-platform/src/broker`; `crates/omgcode-core/src/files`, `packages`, `skills` |
 | DASA-1.4.4 | all | Untrusted files are parsed safely | PASS | Formats: JSON and JSONL into fixed types, YAML front matter as events, HTML to text, event streams, Git objects through `gix`, and XDG desktop entries. OMGCode parses no XML; `quick-xml` is in the tree only through Tauri's `plist`. `xhtml_is_converted_like_html`, `an_oversized_release_is_refused` (R-1). | Run the parser tests; add malformed and oversized cases for a new format | Any new format or parser dependency |
 | DASA-1.5.1 | all | No components with known exploitable vulnerabilities | PASS | The dependency audit passed on `6ccfe7f0` (R-1), with three reviewed exceptions in `osv-scanner.toml`, none exploitable. The audit does not see bundled C code: SQLite is 3.54.1, and no fix version on SQLite's own CVE list on 2026-12-22 is newer than 3.54.0. There is no SBOM, which an AL1 submission needs. | Read the audit job; compare the bundled SQLite version with SQLite's CVE list | `Cargo.toml`, `Cargo.lock`, `osv-scanner.toml`, `crates/omgcode-desktop/ui/package-lock.json` |
-| DASA-1.5.2 | desktop, cli | Safe library loading | FAIL | Linux passes: no `RPATH` or `RUNPATH` (R-2). Windows fails: `portable-pty` 0.9.0 (`load_conpty()` in its `src/win/psuedocon.rs`) loads `conpty.dll` by bare name through `LoadLibraryW` when a terminal starts, and prefers it to the system's. Nothing calls `SetDefaultDllDirectories`, so a planted `conpty.dll` on the search path would load. Found by reading the code, not by an attack. | Put a dummy `conpty.dll` beside the program and in the current folder, open the Terminal tab, and watch with Process Monitor; `readelf -d` on Linux | `Cargo.toml`, `crates/omgcode-app/src/desktop/terminal.rs`; any native dependency |
+| DASA-1.5.2 | desktop, cli | Safe library loading | UNKNOWN | Linux: no `RPATH` or `RUNPATH` (R-2). Windows: both programs, and each terminal start, limit a load by name to the system folder with `SetDefaultDllDirectories` (`restrict_to_system_folder` in `crates/omgcode-platform/src/library_search.rs`, ADR-0180). `a_planted_conpty_library_is_not_loaded` plants a library beside the program, in the current folder, and on `PATH`. **Missing:** a check of the libraries that the Windows programs import themselves, which load before that limit and may come from the program's folder. | Run that test on Windows; put a dummy copy of each library that `dumpbin /imports` names beside the program, and watch with Process Monitor; `readelf -d` on Linux | `Cargo.toml`, `crates/omgcode-platform/src/library_search.rs`, `crates/omgcode-app/src/desktop/terminal.rs`; any native dependency |
 | DASA-1.6.1 | updater | Updates travel over TLS | PASS | `the_production_source_is_github_over_https`, `production_redirects_stay_on_github_over_https`, `a_redirect_to_another_host_is_refused` (R-1). | Run those tests | `crates/omgcode-core/src/update_check` |
 | DASA-1.6.2 | updater | Updates are signed and verified | FAIL | The updater checks only a SHA-256 from `SHA256SUMS` in the same release, so whoever replaces the release replaces the digest too (`crates/omgcode-core/src/update_check.rs`). It never installs a package. | Publish an altered package with a matching digest to a test source and confirm that it is refused | `crates/omgcode-core/src/update_check`, `.github/workflows/testing-build.yml` |
 | DASA-1.6.3 | release | Installers are signed and use least privilege | FAIL | The Linux packages are unsigned ([repository checks](../repository-checks.md#linux-packages)); openSUSE needs `--allow-unsigned-rpm`. There is no Windows installer. | `rpm -K` and the package manager's own check on each package | `packaging`, `.github/workflows/testing-build.yml` |
@@ -219,7 +219,6 @@ it.
 
 | Risk | ID | What would close it |
 | --- | --- | --- |
-| High | DASA-1.5.2 | Load `conpty.dll` only from the system folder: patch or replace `portable-pty`, or call `SetDefaultDllDirectories` before any library loads, then test on Windows |
 | High | DASA-1.6.2 | Sign releases with a key that the release job's token cannot replace, and verify the signature in the updater against a pinned public key |
 | High | DASA-4.2.1 | GPG-sign `SHA256SUMS`, or publish signed repositories |
 | High | DASA-1.6.3 | Sign the RPM, DEB, and Arch packages, and publish the detached signature with each Arch package; sign any later Windows installer. The release job must verify each signature against the project's key, because the hardening check shows only that one is present |
@@ -237,6 +236,7 @@ it.
 | ID | Evidence needed |
 | --- | --- |
 | DASA-1.8.2 | An attempt to attach to a Windows release build through WebView2's remote-debugging port. Check this one first: if it attaches, another program run by the same user can drive the approvals window |
+| DASA-1.5.2 | Dummy copies of the Windows programs' own imports beside them, or a build with `/DEPENDENTLOADFLAG:0x800` and the same test |
 | DASA-2.1.1 | The first run of `Binary hardening (windows-2025)` |
 | DASA-2.1.3 | As DASA-2.1.1 |
 | DASA-4.1.1 | An inspection of the programs unpacked from every published Linux archive and package. The Testing build's own check does not settle it, because it reads the original programs and not the packaged copies |
@@ -333,7 +333,7 @@ requirement is about a service OMGCode does not have; it returns with CASA, as
 | CASA-5.1.7 | Met | LOCAL-WEB-6 | |
 | CASA-5.1.8 | Met | LOCAL-DATA-1 | |
 | CASA-5.1.9 | Met | DASA-1.4.2 | |
-| CASA-5.1.10 | Met | DASA-1.4.3, DASA-1.5.2 | FAIL for library loading: the CASA row did not consider DLL search paths |
+| CASA-5.1.10 | Met | DASA-1.4.3, DASA-1.5.2 | UNKNOWN for library loading: the CASA row did not consider DLL search paths |
 | CASA-5.2.1 | By design | LOCAL-DATA-1 | |
 | CASA-6.1.1 | Met | DASA-1.5.1 | |
 | CASA-6.2.1 | Met | DASA-1.8.2, LOCAL-WEB-4 | UNKNOWN for remote debugging: the CASA evidence was source code only |

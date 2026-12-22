@@ -42,3 +42,7 @@ mod workspace;
 pub mod workspace_diff;
 pub mod workspace_entries;
 pub mod workspace_file;
+
+/// The limit on where Windows looks for a library loaded by name. Each program
+/// sets it before anything else runs (ADR-0180).
+pub use omgcode_platform::library_search;
