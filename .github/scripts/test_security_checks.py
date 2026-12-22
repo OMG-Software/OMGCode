@@ -112,6 +112,16 @@ class BaselineTest(unittest.TestCase):
                     ([], [f"{change}, under an accepted exception"]),
                 )
 
+    def test_a_known_gap_cannot_become_not_applicable(self):
+        for ident, status in (("DASA-1.6.3", "FAIL"), ("DASA-1.8.2", "UNKNOWN")):
+            with self.subTest(ident):
+                line = row(ident)
+                hidden = TEXT.replace(line, line.replace(f"| {status} |", "| N/A |"))
+                self.assertEqual(
+                    baseline.compare(TEXT, hidden),
+                    ([f"{ident}: {status} -> N/A: weaker, with no accepted exception"], []),
+                )
+
     def test_other_changes_are_warnings(self):
         self.assertEqual(baseline.compare(TEXT, TEXT), ([], []))
         line = row("DASA-1.6.3")
