@@ -104,12 +104,28 @@ class BaselineTest(unittest.TestCase):
                 change = f"DASA-1.1.2: PASS -> {status}"
                 self.assertEqual(
                     baseline.compare(TEXT, weaker),
-                    ([f"{change}: weaker, with no accepted exception"], []),
+                    ([f"{change}: weaker, with no exception on the base branch"], []),
                 )
-                excepted = weaker.replace("| E-1 | DASA-1.1.1 |", "| E-1 | DASA-1.1.2 |")
+                own = ("| E-1 | DASA-1.1.1 |", "| E-1 | DASA-1.1.2 |")
                 self.assertEqual(
-                    baseline.compare(TEXT, excepted),
+                    baseline.compare(TEXT.replace(*own), weaker.replace(*own)),
                     ([], [f"{change}: weaker, under an accepted exception"]),
+                )
+
+    def test_a_change_cannot_approve_its_own_exception(self):
+        line = row("DASA-1.1.2")
+        weaker = TEXT.replace(line, line.replace("| PASS |", "| FAIL |"))
+        first = row("E-1")
+        added = first.replace("| E-1 | DASA-1.1.1 |", "| E-2 | DASA-1.1.2 |")
+        edited = first.replace("| DASA-1.1.1 |", "| DASA-1.1.2 |")
+        for name, table in (("E-2", f"{first}\n{added}"), ("E-1", edited)):
+            with self.subTest(name):
+                self.assertEqual(
+                    baseline.compare(TEXT, weaker.replace(first, table)),
+                    (
+                        ["DASA-1.1.2: PASS -> FAIL: weaker, with no exception on the base branch"],
+                        [f"{name}: new or edited exception; the owner must approve it"],
+                    ),
                 )
 
     def test_a_known_gap_cannot_become_not_applicable(self):
@@ -119,7 +135,7 @@ class BaselineTest(unittest.TestCase):
                 hidden = TEXT.replace(line, line.replace(f"| {status} |", "| N/A |"))
                 self.assertEqual(
                     baseline.compare(TEXT, hidden),
-                    ([f"{ident}: {status} -> N/A: weaker, with no accepted exception"], []),
+                    ([f"{ident}: {status} -> N/A: weaker, with no exception on the base branch"], []),
                 )
 
     def test_other_changes_are_warnings(self):
