@@ -59,7 +59,7 @@ that:
 
 Send back a pull request that leaves the report empty or fails any of these,
 whatever the size of the change. The
-[Security baseline workflow](#security-baseline) checks the baseline's form
+[Security baseline workflow](#security-baseline) checks the baseline's form,
 refuses a row that stops being PASS or becomes N/A, and warns about other
 changed statuses and evidence. It cannot tell whether a status is true,
 so a passing run is not evidence that a change keeps the baseline.
