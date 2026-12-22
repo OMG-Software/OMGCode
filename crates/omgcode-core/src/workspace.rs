@@ -250,7 +250,21 @@ impl DirectoryRecord {
     /// prefix check. The result is a configuration-time observation, not proof
     /// that later file access will remain contained.
     pub(crate) fn contains(&self, other: &Self) -> io::Result<bool> {
-        if !self.is_current()? || !other.is_current()? {
+        if !self.is_current()? {
+            return Ok(false);
+        }
+        self.is_above(other)
+    }
+
+    /// As [`Self::contains`], also when this directory is no longer at its
+    /// recorded path: the walk up from `other` finds a moved directory by its
+    /// identity, and never finds a deleted one.
+    ///
+    /// # Errors
+    ///
+    /// A directory on the way that cannot be opened or checked.
+    pub(crate) fn is_above(&self, other: &Self) -> io::Result<bool> {
+        if !other.is_current()? {
             return Ok(false);
         }
         let live = self.live_identity()?;

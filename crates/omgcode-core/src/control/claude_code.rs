@@ -534,6 +534,19 @@ impl ControlStore {
         relay_folder: &Path,
         expected_revision: u64,
     ) -> Result<Vec<ClaudeCodeGrant>, ControlError> {
+        self.grant_confirmed_claude_code(name, relay_folder, None, expected_revision)
+    }
+
+    /// As [`Self::grant_claude_code`], and refuse with
+    /// [`ControlError::DirectoryChanged`] unless the relay folder is still
+    /// `confirmed`, the one the operator approved.
+    pub(super) fn grant_confirmed_claude_code(
+        &mut self,
+        name: &str,
+        relay_folder: &Path,
+        confirmed: Option<&DirectoryRecord>,
+        expected_revision: u64,
+    ) -> Result<Vec<ClaudeCodeGrant>, ControlError> {
         self.check_revision(expected_revision)?;
         if !omgcode_platform::container::CONTAINER_GRANTS_SUPPORTED {
             return Err(ControlError::Container(io::Error::new(
@@ -559,6 +572,9 @@ impl ControlStore {
             ));
         }
         let relay = DirectoryRecord::capture(relay_folder)?;
+        if confirmed.is_some_and(|confirmed| !confirmed.same_directory(&relay)) {
+            return Err(ControlError::DirectoryChanged);
+        }
         self.check_readable_folder(&relay, Some(profile_id))?;
         if !setup.program_folder.is_current()? || !setup.config_folder.is_current()? {
             return Err(ControlError::DirectoryChanged);

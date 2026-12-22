@@ -39,7 +39,8 @@ workspace with no way out.
    and read-execute on the running release's folder and the assigned
    profiles' roots; each granted folder with `execute` gets the access
    recorded for it. A usable read-execute grant the operator chose is
-   made again when only its entry was lost. A Claude Code connection without
+   made again when only its entry was lost. A grant whose entry cannot be read
+   is kept and named, never reported as in place. A Claude Code connection without
    an active grant and a live access-list entry for each folder it uses now
    has its grants revoked and made again. One that holds none is granted too,
    as a workspace is, so a grant that failed after its revocation is retried;
@@ -51,7 +52,9 @@ workspace with no way out.
    and workspaces, every grant removed, every connection with its folders, and
    what is left alone and why. A plan holds about 40 steps, whole workspaces at a time, and
    says when more remain. Core plans again under its lock and refuses a plan
-   that differs from the confirmed one, or a changed settings revision.
+   that differs from the confirmed one, or a changed settings revision. The
+   plan holds each folder's identity, also the running release's for a
+   connection, so another folder put at the same path is refused.
 4. **No new rule.** Every step uses the existing grant and revoke methods,
    with their scope, overlap, identity, and limit checks. A release folder
    that is a drive root, the home folder, or an ancestor of it is not granted.
@@ -59,7 +62,10 @@ workspace with no way out.
    is attempted, a grant whose list change fails is revoked again, and the
    command reports what failed. Its errors give a folder's own name without
    the path, which only the native confirmation shows. Runs and Claude Code turns that lose a grant
-   are stopped and waited for.
+   are stopped and waited for. A connection is granted again only after its
+   turns were observed ended, because a `claude` still running would get its
+   access back. One whose turns did not end holds no grant, so the next repair
+   plans it, and waits for it, again.
 5. **A revocation follows the folder.** When the recorded folder is not at its
    path, a revocation opens it by its volume and file identifier with
    `OpenFileById`. A moved folder's entry is removed where it is. A folder
@@ -102,6 +108,10 @@ workspace with no way out.
 - After an update the operator uses one button and one confirmation.
 - The repair gives every workspace read access to the release folder, also one
   whose Git tools were never used. The confirmation names each.
+- A read-execute grant on a folder the operator chose is recorded nowhere
+  else. If its replacement fails or the repair is interrupted, a later repair
+  does not know it. The confirmation and the error ask the operator to grant
+  it again.
 - Another extension's key can still refuse a fetch. The refusal names it.
 - The Windows code was type-checked on Linux. Its tests run only in CI, and no
   native dialog was observed.

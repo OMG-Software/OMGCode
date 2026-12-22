@@ -1501,6 +1501,7 @@ mod windows {
         let release = program.parent().expect("release folder");
         let next = release.with_file_name("omgcode-next");
         fs::create_dir(&next).expect("next release folder");
+        let found_by_identity = finds_folders_by_identity(&next);
         let next_program = next.join("omgcode.exe");
         fs::write(&next_program, b"worker").expect("next worker program");
         fs::remove_dir_all(release).expect("delete the first release");
@@ -1518,14 +1519,46 @@ mod windows {
             GitWorkerState::Ready
         );
         let grants = recorded_grants(&fixture.data);
-        assert_eq!(grants.len(), 2, "{grants:?}");
         assert!(
             grants
                 .iter()
-                .all(|(_, state, folder)| *state == ContainerGrantState::Active
-                    && !folder.ends_with("omgcode-release")),
+                .all(|(_, state, _)| *state == ContainerGrantState::Active),
             "{grants:?}"
         );
+        let earlier = grants
+            .iter()
+            .filter(|(_, _, folder)| folder.ends_with("omgcode-release"))
+            .count();
+        // ReFS cannot tell a deleted folder from a moved one, so there the
+        // earlier grant stays, beside the workspace's and the next release's.
+        let kept = usize::from(!found_by_identity);
+        assert_eq!((grants.len(), earlier), (2 + kept, kept), "{grants:?}");
+    }
+
+    /// Whether the volume that holds `folder` finds a folder by its identity:
+    /// NTFS does, and ReFS, which `TEMP` may also be on, does not.
+    fn finds_folders_by_identity(folder: &Path) -> bool {
+        use omgcode_platform::container::{RecordedDirectory, locate_by_identity};
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let folder = fs::canonicalize(folder).expect("canonical folder");
+        let handle = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&folder)
+            .expect("open the folder");
+        let identity = omgcode_platform::directory_identity(&handle).expect("identity");
+        match locate_by_identity(&folder, identity) {
+            Ok(found) => {
+                assert_eq!(found, RecordedDirectory::Found);
+                true
+            }
+            Err(error) => {
+                assert_eq!(error.kind(), std::io::ErrorKind::Unsupported, "{error}");
+                false
+            }
+        }
     }
 
     /// A confirmed grant records read and execute on the program's folder;

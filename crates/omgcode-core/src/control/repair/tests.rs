@@ -297,6 +297,134 @@ fn unsettled_lost_and_too_narrow_grants_are_made_again() {
     );
 }
 
+/// An entry that cannot be read is not taken as in place: the grant is kept
+/// and named.
+#[test]
+fn a_grant_whose_entry_cannot_be_read_is_kept_and_named() {
+    let mut scene = Scene::new();
+    let app = scene.workspace_dir.clone();
+    scene.record(&app, WRITE);
+    let plan = scene.store.plan_repair_with(
+        None,
+        &Checks {
+            granted: &|_, _| Err(io::Error::other("unread")),
+            ..NO_ENTRIES
+        },
+    );
+    assert!(plan.is_empty(), "{plan:?}");
+    let [skipped] = plan.skipped() else {
+        panic!("one folder is named: {plan:?}");
+    };
+    assert_eq!(leaf(&skipped.display), "app");
+    assert_eq!(skipped.reason, RepairSkip::AccessUnknown);
+}
+
+/// The entry of a folder that was moved still reaches what lies beneath it,
+/// and goes with its grant, so a release there is granted although it is
+/// readable now. A folder readable in another way needs nothing.
+#[test]
+fn a_release_beneath_a_moved_granted_folder_is_granted() {
+    let mut scene = Scene::new();
+    let app = scene.workspace_dir.clone();
+    let tools = scene.folder("tools");
+    scene.record(&app, WRITE);
+    scene.record(&tools, READ);
+    fs::rename(&tools, scene.base.join("moved")).expect("move");
+    let beneath = scene.release("moved/release");
+    let elsewhere = scene.release("elsewhere");
+    let readable = [
+        (app.as_path(), ContainerAccess::ReadWrite),
+        (
+            beneath.parent().expect("folder"),
+            ContainerAccess::ReadExecute,
+        ),
+        (
+            elsewhere.parent().expect("folder"),
+            ContainerAccess::ReadExecute,
+        ),
+    ];
+
+    let plan = scene.plan(&beneath, &readable);
+    assert_eq!(revoked(&plan), ["tools"]);
+    assert_eq!(granted(&plan), [("release".into(), READ)]);
+
+    let plan = scene.plan(&elsewhere, &readable);
+    assert_eq!(revoked(&plan), ["tools"]);
+    assert!(plan.to_grant().is_empty(), "{plan:?}");
+}
+
+/// Only a folder that nothing but its lost grant records is the operator's to
+/// grant again when a repair stops.
+#[test]
+fn a_folder_only_the_operator_chose_is_marked() {
+    let mut scene = Scene::new();
+    let program = scene.release("release");
+    let rust = scene.profile("rust");
+    let manual = scene.folder("manual");
+    scene.record(&rust, READ);
+    scene.record(&manual, READ);
+    let plan = scene.plan(&program, &[]);
+    let chosen: Vec<String> = plan
+        .to_grant()
+        .iter()
+        .filter(|step| step.chosen())
+        .map(|step| leaf(&step.display()))
+        .collect();
+    assert_eq!(chosen, ["manual"]);
+}
+
+/// Only a connection whose turns were observed ended is left to grant. One
+/// whose turns may still run is a failure, also when it held no grant, as
+/// after an earlier repair that ended the same way.
+#[test]
+fn a_connection_whose_turns_did_not_end_is_not_granted() {
+    let mut scene = Scene::new();
+    let program = scene.release("release");
+    let running = scene.connection("one");
+    scene.connection("two");
+    let mut outcome = AccessRepairOutcome {
+        connections: scene.plan(&program, &[]).connections,
+        ..AccessRepairOutcome::default()
+    };
+    let ready = outcome.ended_connections(|profile_id| {
+        if profile_id == running {
+            Err(ControlError::ClaudeCodeTurnsRunning)
+        } else {
+            Ok(())
+        }
+    });
+    let names: Vec<&str> = ready.iter().map(PlannedConnection::name).collect();
+    assert_eq!(names, ["two"]);
+    assert!(outcome.connections.is_empty());
+    assert!(
+        matches!(
+            outcome.failures.as_slice(),
+            [RepairFailure { name, error: ControlError::ClaudeCodeTurnsRunning, .. }] if name == "one"
+        ),
+        "{:?}",
+        outcome.failures
+    );
+}
+
+/// The confirmed plan names the release folder by identity, so another folder
+/// put at its path makes a different plan.
+#[test]
+fn a_replaced_release_folder_changes_a_connections_plan() {
+    let mut scene = Scene::new();
+    let program = scene.release("release");
+    scene.connection("claude");
+    let confirmed = scene.plan(&program, &[]);
+    assert_eq!(confirmed, scene.plan(&program, &[]));
+    fs::rename(scene.base.join("release"), scene.base.join("aside")).expect("move");
+    scene.release("release");
+    let replaced = scene.plan(&program, &[]);
+    assert_eq!(
+        confirmed.connections()[0].read_folders(),
+        replaced.connections()[0].read_folders()
+    );
+    assert_ne!(confirmed.connections(), replaced.connections());
+}
+
 /// A folder only an administrator can change, and one core's rules refuse,
 /// are named and left.
 #[test]
@@ -414,6 +542,18 @@ fn a_connection_without_a_working_grant_for_each_role_is_planned() {
         },
     );
     assert!(unread.connections().is_empty());
+    assert_eq!(
+        unread.skipped().len(),
+        ClaudeCodeGrantRole::ALL.len(),
+        "{:?}",
+        unread.skipped()
+    );
+    assert!(
+        unread
+            .skipped()
+            .iter()
+            .all(|skipped| skipped.reason == RepairSkip::AccessUnknown)
+    );
 
     // The next release.
     let next = scene.release("next");
@@ -449,7 +589,21 @@ fn connections_are_repaired_together_and_a_failed_one_is_retried() {
         .repair_access(Some(&program), &plan, scene.store.revision())
         .expect("repaired");
     assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
-    assert_eq!(outcome.withdrawn_connections.len(), 2);
+    // Both are revoked, and neither is granted before its turns are waited for.
+    assert_eq!(outcome.connections.len(), 2);
+    assert!(scene.store.claude_code_grants().is_empty());
+    let revision = scene.store.revision();
+    assert!(matches!(
+        scene
+            .store
+            .grant_repaired_connections(&outcome.connections, revision + 1),
+        Err(ControlError::Conflict { .. })
+    ));
+    let failures = scene
+        .store
+        .grant_repaired_connections(&outcome.connections, revision)
+        .expect("granted");
+    assert!(failures.is_empty(), "{failures:?}");
 
     // Revoked, and never granted again, as when the grant was refused.
     scene
@@ -466,6 +620,33 @@ fn connections_are_repaired_together_and_a_failed_one_is_retried() {
         .repair_access(Some(&program), &plan, scene.store.revision())
         .expect("retried");
     assert!(outcome.failures.is_empty(), "{:?}", outcome.failures);
+    // Another folder at the confirmed path is refused.
+    let release = program.parent().expect("folder").to_path_buf();
+    let aside = release.with_file_name("aside");
+    let revision = scene.store.revision();
+    fs::rename(&release, &aside).expect("move the release");
+    scene.release("omgcode-2");
+    let failures = scene
+        .store
+        .grant_repaired_connections(&outcome.connections, revision)
+        .expect("attempted");
+    assert!(
+        matches!(
+            failures.as_slice(),
+            [RepairFailure {
+                error: ControlError::DirectoryChanged,
+                ..
+            }]
+        ),
+        "{failures:?}"
+    );
+    fs::remove_dir_all(&release).expect("remove the other folder");
+    fs::rename(&aside, &release).expect("put the release back");
+    let failures = scene
+        .store
+        .grant_repaired_connections(&outcome.connections, revision)
+        .expect("granted");
+    assert!(failures.is_empty(), "{failures:?}");
     let settled = scene
         .store
         .plan_access_repair(Some(&program))

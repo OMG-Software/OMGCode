@@ -15,7 +15,6 @@ use omgcode_core::control::{
 use omgcode_core::policy::WorkspaceId;
 use omgcode_core::run;
 use omgcode_core::turn::display_safe_line;
-use uuid::Uuid;
 
 use super::DesktopService;
 use super::error::DesktopError;
@@ -34,8 +33,9 @@ impl DesktopService {
     /// grant that no longer works or belongs to an earlier copy of OMGCode,
     /// and the grants every workspace, session worktree, and Claude Code
     /// connection needs now; then, after one native confirmation that names
-    /// each folder, apply it, stop the runs it withdrew, and wait for the
-    /// withdrawn connections' turns to end (ADR-0181).
+    /// each folder, apply it, stop the runs it withdrew, wait for the
+    /// connections' turns to end, and only then grant those connections again
+    /// (ADR-0181).
     ///
     /// # Errors
     ///
@@ -43,7 +43,8 @@ impl DesktopService {
     /// message names what was left as it is; `cancelled`; `stale_revision`;
     /// `settings_change_running`; `busy`; `control` with core's reason, also
     /// when the plan changed while the confirmation was open;
-    /// `access_repair_incomplete` when some steps failed, which names them;
+    /// `access_repair_incomplete` when some steps failed, which names them,
+    /// also a connection whose turns were not observed ended;
     /// `runs_not_stopped`; `runs_unchecked`.
     pub fn settings_repair_access(
         &self,
@@ -73,40 +74,72 @@ impl DesktopService {
             (plan, confirmation)
         };
         confirm(prompt, &confirmation)?;
-        let mut connections: Vec<Uuid> = Vec::new();
-        let outcome = self.apply_reporting(|store| {
+        let mut applied: Option<(AccessRepairOutcome, u64)> = None;
+        let mut result = self.apply_reporting(|store| {
             // Listed under the lock, before the repair withdraws any run.
             let before = run::pending_runs(store);
             let repaired = store
                 .repair_access(program, &plan, request.revision)
                 .map_err(|error| DesktopError::from_control(&error))?;
-            connections.clone_from(&repaired.withdrawn_connections);
             let (also, _) =
                 revocation_outcome(before, &repaired.revocations, RevokingChange::Recorded);
-            Ok((also, DesktopError::repair_incomplete(&repaired)))
+            applied = Some((repaired, store.revision()));
+            Ok((also, None))
         });
+        let Some((mut repaired, revision)) = applied else {
+            return result;
+        };
         // The settings are released here, so the running turns' watchers can
-        // read the withdrawal and end their processes.
-        let mut unfinished = Vec::new();
-        for profile_id in connections {
-            if let Err(error) = wait_for_claude_code_turns(
+        // read the withdrawal and end their processes. A connection is granted
+        // only after its turns ended, or a `claude` still running would get
+        // its access back.
+        let wait = |profile_id| {
+            wait_for_claude_code_turns(
                 &self.inner.data_root,
                 profile_id,
                 CLAUDE_CODE_TURN_STOP_WAIT,
-            ) {
-                unfinished.push(DesktopError::from_control(&error));
+            )
+        };
+        let mut unfinished: Vec<DesktopError> = repaired
+            .withdrawn_connections
+            .iter()
+            .filter_map(|profile_id| wait(*profile_id).err())
+            .map(|error| DesktopError::from_control(&error))
+            .collect();
+        let ready = repaired.ended_connections(wait);
+        if !ready.is_empty() {
+            let granted = self.apply_checked(|store| {
+                let failures = store
+                    .grant_repaired_connections(&ready, revision)
+                    .map_err(|error| DesktopError::from_control(&error))?;
+                repaired.failures.extend(failures);
+                Ok(())
+            });
+            match (&result, granted) {
+                (Ok(_), granted) => result = granted,
+                (Err(_), Ok(_)) => {}
+                (Err(_), Err(error)) => unfinished.push(error),
             }
         }
-        unfinished
+        let errors = DesktopError::repair_incomplete(&repaired)
             .into_iter()
-            .fold(outcome, |outcome, turns| match outcome {
-                Ok(_) => Err(turns),
-                Err(error) => Err(DesktopError::execution(
-                    error.code(),
-                    format!("{} {}", error.message(), turns.message()),
-                )),
-            })
+            .chain(result.as_ref().err().cloned())
+            .chain(unfinished);
+        match joined(errors) {
+            Some(error) => Err(error),
+            None => result,
+        }
     }
+}
+
+/// One error with the first one's code and every message, or `None`.
+fn joined(errors: impl Iterator<Item = DesktopError>) -> Option<DesktopError> {
+    errors.reduce(|first, next| {
+        DesktopError::execution(
+            first.code(),
+            format!("{} {}", first.message(), next.message()),
+        )
+    })
 }
 
 impl DesktopError {
@@ -150,14 +183,23 @@ impl DesktopError {
             ));
         }
         if !outcome.failures.is_empty() {
-            let lines = outcome.failures.iter().map(|(name, error)| {
-                let cause = match error {
+            let lines = outcome.failures.iter().map(|failure| {
+                let cause = match &failure.error {
                     ControlError::Container(_) => {
                         "the folder's access list could not be changed or read back".to_owned()
                     }
                     other => Self::from_control(other).message().to_owned(),
                 };
-                format!("  {}: {cause}", display_safe_line(folder_name(name)))
+                let again = if failure.chosen {
+                    " You granted this folder yourself, and a later repair does not know it: grant it again on the Sandbox grants page."
+                } else {
+                    ""
+                };
+                format!(
+                    "  {}: {}.{again}",
+                    display_safe_line(folder_name(&failure.name)),
+                    cause.trim_end_matches('.')
+                )
             });
             message.push_str(&format!(" These failed:\n{}", bounded_lines(lines)));
         }
@@ -273,6 +315,18 @@ fn repair_confirmation(
             )
         ));
     }
+    let chosen: Vec<String> = plan
+        .to_grant()
+        .iter()
+        .filter(|step| step.chosen())
+        .map(|step| format!("  {}", display_safe_line(&step.display())))
+        .collect();
+    if !chosen.is_empty() {
+        message.push_str(&format!(
+            "\n\nYou granted these folders yourself, and nothing else records them. If the repair does not finish, grant them again on the Sandbox grants page:\n{}",
+            chosen.join("\n")
+        ));
+    }
     for (held, heading) in [
         (
             true,
@@ -311,7 +365,8 @@ fn repair_confirmation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use omgcode_core::control::{RepairSkip, Revocations};
+    use omgcode_core::control::{RepairFailure, RepairSkip, Revocations};
+    use uuid::Uuid;
 
     fn skipped(count: usize) -> Vec<SkippedRepair> {
         (0..count)
@@ -366,13 +421,18 @@ mod tests {
             },
             granted: 3,
             failures: vec![
-                ("C:\\secret\\omgcode\\".to_owned(), failed()),
-                (
-                    "claude".to_owned(),
-                    ControlError::GrantRefused("the folder is too broad"),
-                ),
+                RepairFailure {
+                    name: "C:\\secret\\omgcode\\".to_owned(),
+                    error: failed(),
+                    chosen: true,
+                },
+                RepairFailure {
+                    name: "claude".to_owned(),
+                    error: ControlError::GrantRefused("the folder is too broad"),
+                    chosen: false,
+                },
             ],
-            withdrawn_connections: Vec::new(),
+            ..AccessRepairOutcome::default()
         };
         let error = DesktopError::repair_incomplete(&outcome).expect("incomplete");
         assert_eq!(error.code(), "access_repair_incomplete");
@@ -386,5 +446,24 @@ mod tests {
             assert!(error.message().contains(expected), "{}", error.message());
         }
         assert!(!error.message().contains("secret"), "{}", error.message());
+        // Only the folder the operator chose needs them to grant it again.
+        assert_eq!(
+            error.message().matches("You granted this folder").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn joined_errors_keep_the_first_code_and_every_message() {
+        assert!(joined(std::iter::empty()).is_none());
+        let error = joined(
+            [
+                DesktopError::execution("first", "One."),
+                DesktopError::execution("second", "Two."),
+            ]
+            .into_iter(),
+        )
+        .expect("an error");
+        assert_eq!((error.code(), error.message()), ("first", "One. Two."));
     }
 }

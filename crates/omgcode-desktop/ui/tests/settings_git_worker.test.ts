@@ -298,6 +298,45 @@ describe("the mock backend", () => {
     ).rejects.toMatchObject({ code: "nothing_to_repair" });
   });
 
+  it("repairs a revoked root of an assigned profile and a connection without grants", async () => {
+    const { invoke } = createMockBackend();
+    const change = async (command: string, args: Record<string, unknown> = {}) =>
+      (await invoke(command, {
+        revision: (await overviewOf(invoke)).revision,
+        ...args,
+      })) as SettingsOverview;
+    const workspace_id = (await change("settings_repair_access")).workspaces[0]?.workspace_id;
+    const assigned = await change("settings_assign_toolchain_profile", {
+      workspace_id,
+      name: "rust",
+    });
+    const roots = assigned.toolchain_profiles.find((p) => p.name === "rust")?.read_only_roots ?? [];
+    const root = assigned.container_grants.find(
+      (grant) => grant.workspace_id === workspace_id && roots.includes(grant.directory),
+    );
+    expect(root).toBeDefined();
+    await change("settings_revoke_container_grant", { grant_id: root?.grant_id });
+    const restored = await change("settings_repair_access");
+    expect(
+      restored.container_grants.filter(
+        (grant) => grant.workspace_id === workspace_id && grant.directory === root?.directory,
+      ),
+    ).toHaveLength(1);
+
+    await change("settings_add_claude_code", { name: "claude" });
+    await expect(change("settings_repair_access")).rejects.toMatchObject({
+      code: "nothing_to_repair",
+    });
+    await change("settings_revoke_claude_code", { name: "claude" });
+    const repaired = await change("settings_repair_access");
+    expect(
+      repaired.provider_profiles.find((p) => p.name === "claude")?.claude_code?.grants,
+    ).toHaveLength(4);
+    await expect(change("settings_repair_access")).rejects.toMatchObject({
+      code: "nothing_to_repair",
+    });
+  });
+
   it("derives the state from the grants, so following the line's advice makes it ready", async () => {
     const { invoke } = createMockBackend();
     const before = await overviewOf(invoke);
