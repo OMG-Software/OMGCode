@@ -96,13 +96,34 @@ class BaselineTest(unittest.TestCase):
         self.assertIn("E-1: expired on 2026-12-22; the owner must review it", errors(dated))
         self.assertEqual(errors(dated, today=datetime.date(2026, 12, 21)), [])
 
-    def test_a_weaker_status_is_reported(self):
+    def test_a_weaker_status_fails_without_an_exception(self):
         line = row("DASA-1.1.2")
-        weaker = TEXT.replace(line, line.replace("| PASS |", "| UNKNOWN |"))
+        for status in ("FAIL", "UNKNOWN", "N/A"):
+            with self.subTest(status):
+                weaker = TEXT.replace(line, line.replace("| PASS |", f"| {status} |"))
+                change = f"DASA-1.1.2: PASS -> {status}: weaker"
+                self.assertEqual(
+                    baseline.compare(TEXT, weaker),
+                    ([f"{change}, with no accepted exception"], []),
+                )
+                excepted = weaker.replace("| E-1 | DASA-1.1.1 |", "| E-1 | DASA-1.1.2 |")
+                self.assertEqual(
+                    baseline.compare(TEXT, excepted),
+                    ([], [f"{change}, under an accepted exception"]),
+                )
+
+    def test_other_changes_are_warnings(self):
+        self.assertEqual(baseline.compare(TEXT, TEXT), ([], []))
+        line = row("DASA-1.6.3")
+        better = TEXT.replace(line, line.replace("| FAIL |", "| PASS |"))
         self.assertEqual(
-            baseline.compare(TEXT, weaker), ["DASA-1.1.2: WEAKER STATUS: PASS -> UNKNOWN"]
+            baseline.compare(TEXT, better), ([], ["DASA-1.6.3: FAIL -> PASS: status changed"])
         )
-        self.assertEqual(baseline.compare(TEXT, TEXT), [])
+        line = row("DASA-3.1.2")
+        evidence = TEXT.replace(line, line.replace("| As DASA-3.1.1. |", "| Other. |"))
+        failures, notes = baseline.compare(TEXT, evidence)
+        self.assertEqual(failures, [])
+        self.assertEqual([note.split(":")[0] for note in notes], ["DASA-3.1.2"])
 
 
 def pe(flags, signature=0):

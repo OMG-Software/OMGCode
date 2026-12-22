@@ -60,7 +60,7 @@ that:
 Send back a pull request that leaves the report empty or fails any of these,
 whatever the size of the change. The
 [Security baseline workflow](#security-baseline) checks the baseline's form
-and warns about each weaker status. It cannot tell whether a status is true,
+and refuses a status that is no longer PASS. It cannot tell whether a status is true,
 so a passing run is not evidence that a change keeps the baseline.
 
 ## Security baseline
@@ -79,7 +79,12 @@ permission and no secret
 The baseline check fails when one of the 41 DASA or 23 LOCAL IDs is missing,
 repeated, or has an invalid status; when the counts, gap list, or unknown list
 disagree with the rows; when a named file or test does not exist; or when an
-exception has expired or, apart from E-1, has no expiry date. It warns when a status differs from the base branch.
+exception has expired or, apart from E-1, has no expiry date.
+
+It also compares the rows with the base branch. A status that is no longer
+PASS fails, unless an accepted exception names the ID, and only the owner can
+approve one. Any other changed status, and changed evidence, is a warning for
+the reviewer, because the check cannot judge it.
 
 The hardening check reads the files and runs nothing. A missing property that
 the baseline records as FAIL is reported and passes; any other missing

@@ -51,10 +51,11 @@ or hiding later advisories.
   used and the advisory is not exploitable in OMGCode: a notice that reports
   no vulnerability, or a vulnerability whose affected code OMGCode does not
   reach. Otherwise the dependency is updated. An advisory OMGCode is exposed
-  to, with no usable fix, falls short of 6.1.1, so it is recorded as a CASA
-  gap or accepted by the owner as a CASA exception through an ADR, as
-  ADR-0171 requires, and its entry names that record. A change to the file
-  touches 6.1.1 and names it in its pull request.
+  to, with no usable fix, falls short of DASA-1.5.1, so it is recorded as a
+  gap in the baseline or accepted by the owner as an exception there, and its
+  entry names that record. A change to the file
+  touches DASA-1.5.1, which replaced CASA 6.1.1 (ADR-0179), and names it in
+  its pull request.
 - A pull request runs its own copy of the workflow and of `osv-scanner.toml`,
   so its result is not independent evidence for a pull request that changes
   either file. When either differs from the base branch, the job writes the
@@ -83,9 +84,9 @@ or hiding later advisories.
   `open-pull-requests-limit: 0` for each, which turns version updates off and
   leaves security updates on. Turning on Dependabot alerts and security
   updates in the repository settings is an owner duty in
-  [CASA requirements](../security/baseline.md); on 2026-12-21 both
+  [the security baseline](../security/baseline.md); on 2026-12-21 both
   were off. A Dependabot pull request is a proposal: a person takes it over,
-  adds the changelog entry and the CASA requirements section, and answers for
+  adds the changelog entry and the Security baseline section, and answers for
   it before it merges.
 
 ## Alternatives considered
@@ -147,7 +148,7 @@ or hiding later advisories.
 - The `main` ruleset required no status check on 2026-12-21, so until the
   owner makes this check required, a failing audit blocks a merge only through
   review, like every other check. The publish gate does not depend on review.
-  Requiring the check is an owner duty in the CASA guide.
+  Requiring the check is an owner duty in the baseline.
 - Each exception lapses after at most six months, so the job will fail when
   the current ones expire on 2027-06-21 unless the dependencies have moved or
   the exceptions are reviewed again.
@@ -162,7 +163,8 @@ or hiding later advisories.
 
 ## References
 
-- [CASA requirements](../security/baseline.md), requirement 6.1.1
+- [Security baseline](../security/baseline.md), DASA-1.5.1 (CASA 6.1.1 before
+  ADR-0179)
 - [Repository checks](../repository-checks.md#dependency-audit)
 - [OSV-Scanner configuration](https://google.github.io/osv-scanner/configuration/)
 - [Dependabot options](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference)
