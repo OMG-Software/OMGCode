@@ -252,6 +252,8 @@ Changes are recorded here before a release version is assigned.
   - A missing `omgcode` program beside the desktop application is reported.
   - The planning was tested on Linux with scripted access checks. No native
     dialog was observed.
+  - The frontend test that draws the longest comparison has a 30-second limit,
+    because it took longer than the default five seconds in CI.
 
 - Version 0.108.8: on Windows, a library loaded by name comes only from the
   system folder
