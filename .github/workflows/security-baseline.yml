@@ -1,7 +1,7 @@
 name: Security baseline
 
 # Checks docs/security/baseline.md, scans the history for secrets, and
-# inspects release builds for hardening and signatures. See
+# inspects release builds for hardening and unsigned files. See
 # docs/repository-checks.md#security-baseline and ADR-0179. The published
 # builds are inspected in testing-build.yml.
 
@@ -98,7 +98,7 @@ jobs:
           npm run build
       - name: Build the release binaries as the Testing build does
         run: cargo build --release --locked -p omgcode-cli -p omgcode-desktop
-      - name: Check binary hardening and signatures
+      - name: Check binary hardening and that signatures are present
         shell: bash
         env:
           SUFFIX: ${{ matrix.suffix }}

@@ -103,7 +103,12 @@ property fails. The [Testing build](#testing-build-workflow) runs the same
 check on the original programs of every build, in `target/release`, and on each
 Linux distribution package for its signature. It does not unpack an archive or
 a package, so it does not inspect the copies inside, which a packaging tool may
-strip. For a signature it shows only that one is present.
+strip.
+
+For a signature it shows only that something is in its place. It verifies
+neither the signature nor the signer, so its result is never evidence for
+DASA-1.6.3 or DASA-2.2.1. No signing key exists yet. The change that adds one
+must also add a step that verifies each signature against it.
 
 `.gitleaksignore` lists each reviewed finding by commit. Add an entry only for
 a value that is not a real credential, with the reason. Revoke a real one.

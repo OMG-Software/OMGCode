@@ -222,8 +222,8 @@ it.
 | High | DASA-1.5.2 | Load `conpty.dll` only from the system folder: patch or replace `portable-pty`, or call `SetDefaultDllDirectories` before any library loads, then test on Windows |
 | High | DASA-1.6.2 | Sign releases with a key that the release job's token cannot replace, and verify the signature in the updater against a pinned public key |
 | High | DASA-4.2.1 | GPG-sign `SHA256SUMS`, or publish signed repositories |
-| High | DASA-1.6.3 | Sign the RPM, DEB, and Arch packages, and publish the detached signature with each Arch package; sign any later Windows installer |
-| High | DASA-2.2.1 | Sign and timestamp both Windows programs with an Authenticode certificate |
+| High | DASA-1.6.3 | Sign the RPM, DEB, and Arch packages, and publish the detached signature with each Arch package; sign any later Windows installer. The release job must verify each signature against the project's key, because the hardening check shows only that one is present |
+| High | DASA-2.2.1 | Sign and timestamp both Windows programs with an Authenticode certificate, and verify both in the release job, as for DASA-1.6.3 |
 | Medium | LOCAL-OPS-1 | The owner requires the checks named in [repository checks](../repository-checks.md#checks-to-require) and turns on the alerts |
 | Medium | DASA-1.2.2 | Encrypt transcripts, the index, and memories with a key in OS secure storage, or the owner accepts file permissions as an exception |
 | Medium | DASA-1.1.1 | Accepted as [E-1](#accepted-exceptions) until 2051-12-22 |
