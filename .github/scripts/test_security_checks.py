@@ -87,6 +87,14 @@ class BaselineTest(unittest.TestCase):
         self.assertTrue(any("clippy.toml does not exist" in error for error in found))
         self.assertIsNone(baseline.ROOTED.fullmatch("restrict_to_system_folder"))
 
+    def test_evidence_outside_the_repository_does_not_count(self):
+        inside = "docs/security/baseline.md"
+        self.assertTrue(baseline.path_exists(inside))
+        self.assertTrue(baseline.path_exists("crates/omgcode-core/src/lib"))
+        outside = f"docs/../../{baseline.ROOT.name}/../"
+        self.assertTrue((baseline.ROOT / outside).exists())
+        self.assertFalse(baseline.path_exists(outside))
+
     def test_only_the_carried_over_exception_may_have_no_date(self):
         found = errors(TEXT.replace("| E-1 |", "| E-2 |"))
         self.assertIn("E-2: invalid expiry date 'not set'", found)

@@ -205,6 +205,13 @@ def compare(base, text):
     return errors, warnings
 
 
+def path_exists(path):
+    """Whether evidence names something inside the repository."""
+    # A module is written without its suffix when both forms belong to it.
+    found = ((ROOT / name).resolve() for name in (path, f"{path}.rs"))
+    return any(item.is_relative_to(ROOT) and item.exists() for item in found)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Check the security baseline")
     parser.add_argument("--base-parent", action="store_true")
@@ -219,10 +226,6 @@ def main():
         check=True,
     ).stdout
     names = {line.removeprefix("fn ") for line in listing.splitlines()}
-
-    def path_exists(path):
-        # A module is written without its suffix when both forms belong to it.
-        return (ROOT / path).exists() or (ROOT / f"{path}.rs").exists()
 
     errors, warnings = check(text, datetime.date.today(), path_exists, names)
     if args.base_parent:
