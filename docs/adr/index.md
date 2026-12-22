@@ -185,10 +185,12 @@ meaningful alternative does not need an ADR.
 | [0168: Update a skill in place and allow a 128 KiB SKILL.md](0168-update-a-skill-in-place-and-allow-a-128-kib-skill-md.md) | Accepted; amends ADR-0057, ADR-0082, ADR-0142 | 2026-12-17 |
 | [0169: Save memories the operator approves and send the relevant ones with each request](0169-save-memories-the-operator-approves-and-send-the-relevant-ones-with-each-request.md) | Accepted | 2026-12-17 |
 | [0170: Match a recorded Linux folder by filesystem ID across a reboot](0170-match-a-recorded-linux-folder-by-filesystem-id-across-a-reboot.md) | Accepted; amends ADR-0012, ADR-0135 | 2026-12-19 |
-| [0171: Adopt CASA as the security minimum and make the pull request author answer for it](0171-adopt-casa-as-the-security-minimum.md) | Accepted | 2026-12-21 |
+| [0171: Adopt CASA as the security minimum and make the pull request author answer for it](0171-adopt-casa-as-the-security-minimum.md) | Superseded by ADR-0179 | 2026-12-21 |
 | [0172: Check the lockfiles for known vulnerabilities with OSV-Scanner](0172-check-the-lockfiles-for-known-vulnerabilities-with-osv-scanner.md) | Accepted; amended by ADR-0175 | 2026-12-21 |
 | [0175: Move the Linux Secret Service store to zbus 6 on its default runtime](0175-move-the-linux-secret-service-store-to-zbus-6.md) | Accepted; amends ADR-0042, ADR-0172 | 2026-12-21 |
 | [0176: Start every HTTP client from one builder with a TLS 1.2 floor](0176-start-every-http-client-from-one-builder-with-a-tls-1-2-floor.md) | Accepted | 2026-12-21 |
 | [0177: Follow no review host redirect, and ask Bitbucket Cloud's repository diffstat directly](0177-follow-no-review-host-redirect.md) | Accepted; amends ADR-0143, ADR-0145 | 2026-12-21 |
 | [0178: Send no registry credential over plain HTTP, and allow plain HTTP only to a literal loopback address](0178-send-no-registry-credential-over-plain-http.md) | Accepted; amends ADR-0034, ADR-0056 | 2026-12-21 |
+| [0179: Use DASA and LOCAL controls as the security baseline](0179-use-dasa-and-local-controls-as-the-security-baseline.md) | Accepted; supersedes ADR-0171 | 2026-12-22 |
+| [0180: Search only the system folder for libraries loaded by name](0180-search-only-the-system-folder-for-libraries-loaded-by-name.md) | Accepted; amends ADR-0124 | 2026-12-22 |
 | [0181: Repair every sandbox grant at once, and allow editor notes in a fetch's repository configuration](0181-repair-every-sandbox-grant-at-once.md) | Accepted; amends ADR-0139, ADR-0149 | 2026-12-22 |

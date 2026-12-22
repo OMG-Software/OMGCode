@@ -428,7 +428,7 @@ A dependency audit checks `Cargo.lock` and the frontend's `package-lock.json`
 against the OSV vulnerability database on every pull request, daily, and
 before that release is published. An advisory with no usable fix that is not
 exploitable in OMGCode needs a reviewed exception with evidence and an expiry
-in `osv-scanner.toml`; an exploitable one is a CASA gap (ADR-0172).
+in `osv-scanner.toml`; an exploitable one is a baseline failure (ADR-0172).
 The `main` window's title shows the running version. A **Check for updates**
 switch in the `settings` window, off by default, lets Rust ask GitHub's API for
 that release at most every six hours; a newer version shows a notice whose
@@ -493,27 +493,49 @@ this file. The [documentation index](docs/README.md) identifies the owning guide
 Repository instructions and model output cannot grant permissions or override
 the user's explicit authorization.
 
-## Security minimum
+## Security baseline gate
 
-All work meets or exceeds CASA 2.1.1 (on OWASP ASVS 4.0.3) and the project's
-own stricter security rules. [CASA requirements](docs/casa-requirements.md)
-owns the requirement list, the evidence, the gaps, and these rules in full
-(ADR-0171). They apply to every agent and contributor and to every kind of
-change, not only to changes labelled as security work: a feature, refactor,
-dependency bump, build or CI change, or documentation edit can weaken a
-control.
+Applies to every change, including dependencies, build, CI, packaging,
+deployment and configuration. The [baseline](docs/security/baseline.md) holds
+DASA 2.2.0 and this project's `LOCAL-*` controls (ADR-0179). CASA applies again
+to any web application, API, backend, or network listener that a change adds.
+Before you call a change complete:
 
-- Whoever raises a pull request answers for it, including an agent preparing
-  one for its human. Check the change against the CASA guide before opening
-  it. Review is a second line of defence, not a substitute.
-- Do not lower a requirement's status, remove or weaken its named evidence,
-  widen a "Not applicable" reason or an accepted exception or make one
-  untrue, add a switch, feature, or variable that turns a control off or
-  loosens it, or loosen a project security rule. If the work needs one of these, stop and ask the owner before
-  raising the pull request.
-- A CASA failure blocks the change, whatever its severity. Record a newly
-  found gap in the guide's gap list in the same change; gaps are fixed before
-  further feature work.
+1. Read `docs/security/baseline.md` and inspect the full diff.
+2. List the affected DASA and LOCAL IDs. Consider indirect effects, not only
+   the mapped paths. If there are none in one of them, say why.
+3. For a change to an API contract, auth, tokens, updates or shared code,
+   check both sides: the client and the service it talks to, the webview and
+   the Rust core, or the updater and the release job.
+4. Verify each affected DASA ID against the pinned Test Guide, and each LOCAL
+   ID as its row says. Run the relevant checks and inspect their exit status.
+5. The change is BLOCKED if a PASS becomes FAIL or UNKNOWN, if a FAIL gets
+   worse, or if new functionality does not meet an applicable requirement.
+6. Re-evaluate N/A entries when the change adds a platform, component,
+   data type or trust boundary.
+7. Update the baseline evidence in the same change. Never weaken a status,
+   requirement, test or CI check to make a change pass, and never add a switch,
+   feature, or variable that turns a control off. Only the user can approve an
+   exception; record the ID, reason, owner and expiry date.
+8. End with this report:
+
+   ```text
+   Security baseline: PASS | BLOCKED | INCOMPLETE
+   DASA affected: <ID: before -> after, evidence>
+   LOCAL affected: <ID: before -> after, evidence>
+   Checks run: <command, exit status>
+   Not verified: <items, or none>
+   Existing gaps: <FAIL and UNKNOWN IDs>
+   ```
+
+PASS means no regression was found in the affected requirements. It does not
+mean that the project is DASA or CASA certified. Use INCOMPLETE if any
+required check did not run to completion.
+
+Whoever raises a pull request answers for this gate, including an agent
+preparing one for its human. Review is a second line of defence. The project's
+own [security rules](docs/security-coding-rules.md) stay in force; do not loosen
+one without the owner's decision.
 
 ## Working practices
 
@@ -547,7 +569,7 @@ judgment with the coordinator. Inspect material outputs and completed results.
 A worker summary is not proof that a check passed.
 
 Before reporting completion, compare the change with the coding rules and the
-[CASA guide](docs/casa-requirements.md). State
+[security baseline gate](#security-baseline-gate). State
 which checks completed, which were not run, and any unresolved requirements.
 Report timeouts, aborted checks, and incomplete runs as failures. End the user
 report with a confidence score from 0 to 100%.
@@ -562,11 +584,10 @@ Use brief descriptions with these headings:
 - Tests
   - Updated
   - New
-- CASA requirements
+- Security baseline
 
-Fill in the template in `.github/pull_request_template.md`. Under **CASA
-requirements**, name each requirement the change touches and how it still
-holds, or say why it touches none, and tick the author's check. Reviewers send
+Fill in the template in `.github/pull_request_template.md`. Under **Security
+baseline**, give the gate's report, and tick the author's check. Reviewers send
 back a pull request that leaves this out.
 
 For documentation-only changes, state that application tests were not applicable

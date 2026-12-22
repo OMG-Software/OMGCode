@@ -110,7 +110,8 @@ impl DesktopService {
 }
 
 impl DesktopError {
-    /// The plan was empty; `skipped` says what it could not help with.
+    /// The plan was empty; `skipped` says what it could not help with. Each
+    /// folder is named without its path, as in every error (DASA-1.8.1).
     fn nothing_to_repair(skipped: &[SkippedRepair]) -> Self {
         let message = if skipped.is_empty() {
             "Every sandbox grant OMGCode needs is in place, so there is nothing to repair."
@@ -118,7 +119,7 @@ impl DesktopError {
         } else {
             format!(
                 "There is nothing this repair can change. It leaves these folders as they are:\n{}",
-                skipped_lines(skipped)
+                skipped_lines(skipped, folder_name)
             )
         };
         Self::execution("nothing_to_repair", message)
@@ -127,7 +128,8 @@ impl DesktopError {
     /// The error of a repair whose steps did not all succeed, or `None`. A
     /// grant revoked whose AppContainer profile alone could not be deleted
     /// holds no access and is not a failure here: the grants made next use
-    /// that profile. The operating system's own text is never shown.
+    /// that profile. The operating system's own text and a folder's path are
+    /// never shown.
     fn repair_incomplete(outcome: &AccessRepairOutcome) -> Option<Self> {
         let unrevoked = outcome
             .revocations
@@ -155,7 +157,7 @@ impl DesktopError {
                     }
                     other => Self::from_control(other).message().to_owned(),
                 };
-                format!("  {}: {cause}", display_safe_line(name))
+                format!("  {}: {cause}", display_safe_line(folder_name(name)))
             });
             message.push_str(&format!(" These failed:\n{}", bounded_lines(lines)));
         }
@@ -174,11 +176,19 @@ fn bounded_lines(lines: impl ExactSizeIterator<Item = String>) -> String {
     listed.join("\n")
 }
 
-fn skipped_lines(skipped: &[SkippedRepair]) -> String {
+/// The last part of a folder's path, for an error, which shows no path. A
+/// connection's name has no separator and is returned whole.
+fn folder_name(display: &str) -> &str {
+    let trimmed = display.trim_end_matches(['\\', '/']);
+    trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed)
+}
+
+/// Each skipped folder, as `shown` gives it, with the reason.
+fn skipped_lines(skipped: &[SkippedRepair], shown: impl Fn(&str) -> &str) -> String {
     bounded_lines(skipped.iter().map(|skipped| {
         format!(
             "  {}: {}",
-            display_safe_line(&skipped.display),
+            display_safe_line(shown(&skipped.display)),
             skipped.reason.message()
         )
     }))
@@ -286,7 +296,7 @@ fn repair_confirmation(
     if !plan.skipped().is_empty() {
         message.push_str(&format!(
             "\n\nLeft as they are:\n{}",
-            skipped_lines(plan.skipped())
+            skipped_lines(plan.skipped(), |folder| folder)
         ));
     }
     if plan.more() {
@@ -306,7 +316,7 @@ mod tests {
     fn skipped(count: usize) -> Vec<SkippedRepair> {
         (0..count)
             .map(|index| SkippedRepair {
-                display: format!("C:\\tools\\{index}"),
+                display: format!("C:\\secret\\tool-{index}"),
                 reason: RepairSkip::NeedsAdministrator,
             })
             .collect()
@@ -337,14 +347,15 @@ mod tests {
         assert!(error.message().contains("in place"), "{}", error.message());
 
         let error = DesktopError::nothing_to_repair(&skipped(MAX_LISTED + 2));
-        assert!(error.message().contains("C:\\tools\\9"));
-        assert!(!error.message().contains("C:\\tools\\10"));
+        assert!(error.message().contains("  tool-9: "));
+        assert!(!error.message().contains("tool-10"));
+        assert!(!error.message().contains("secret"), "{}", error.message());
         assert!(error.message().ends_with("and 2 more"));
         assert!(error.message().contains("administrator"));
     }
 
     #[test]
-    fn a_failed_step_is_named_without_the_operating_systems_text() {
+    fn a_failed_step_is_named_without_its_path_or_the_operating_systems_text() {
         assert!(DesktopError::repair_incomplete(&AccessRepairOutcome::default()).is_none());
 
         let failed = || ControlError::Container(std::io::Error::other("secret account"));
@@ -355,7 +366,7 @@ mod tests {
             },
             granted: 3,
             failures: vec![
-                ("C:\\omgcode".to_owned(), failed()),
+                ("C:\\secret\\omgcode\\".to_owned(), failed()),
                 (
                     "claude".to_owned(),
                     ControlError::GrantRefused("the folder is too broad"),
@@ -368,8 +379,8 @@ mod tests {
         for expected in [
             "3 grant(s) were made",
             "1 grant(s) could not be removed",
-            "C:\\omgcode",
-            "claude: ",
+            "  omgcode: ",
+            "  claude: ",
             "too broad",
         ] {
             assert!(error.message().contains(expected), "{}", error.message());

@@ -51,6 +51,11 @@ const PROBE_CONTEXT_TOKENS: u64 = 8192;
 /// redirected.
 #[must_use]
 pub fn run() -> ExitCode {
+    // First, so that nothing is loaded by name before the limit holds (ADR-0180).
+    if let Err(error) = omgcode_platform::library_search::restrict_to_system_folder() {
+        eprintln!("omgcode-desktop: could not limit the library search: {error}");
+        return ExitCode::FAILURE;
+    }
     let Ok(args) = launch::parse_args(std::env::args_os().skip(1)) else {
         eprintln!("{USAGE}");
         return ExitCode::from(EXIT_USAGE);

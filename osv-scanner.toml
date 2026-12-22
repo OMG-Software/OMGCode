@@ -4,7 +4,7 @@
 # and it is not exploitable in OMGCode: a notice that reports no
 # vulnerability, such as an unmaintained crate, or a vulnerability whose
 # affected code OMGCode does not reach. An advisory OMGCode is exposed to is
-# a CASA gap or an owner-accepted exception in docs/casa-requirements.md,
+# a failure or an owner-accepted exception in docs/security/baseline.md,
 # never only an entry here. Each entry names one advisory ID, never a whole
 # package, so a new advisory for the same package still fails the audit. Its
 # reason gives the evidence that OMGCode is not exposed and what would end
@@ -12,7 +12,7 @@
 # Its effectiveUntil date is at most six months after the review; from that
 # date the advisory fails the audit again and is reviewed afresh. The rules
 # are in docs/repository-checks.md#dependency-audit and ADR-0172. A change to
-# this file touches CASA requirement 6.1.1 and names it in its pull request.
+# this file touches baseline requirement DASA-1.5.1 and names it in its pull request.
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2024-0429"

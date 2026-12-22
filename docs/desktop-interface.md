@@ -1539,6 +1539,10 @@ ADR-0072 left.
   shell, its pipe fills, and the program blocks, so neither the queue nor the
   webview's channel grows without bound. The screen keeps 1,000 lines of
   scrollback.
+- **Library search.** On Windows `portable-pty` tries an optional `conpty.dll`
+  by name. OMGCode ships none and limits such a load to the system folder, so a
+  planted one is not run; the shell does not inherit the limit
+  ([ADR-0180](adr/0180-search-only-the-system-folder-for-libraries-loaded-by-name.md)).
 - **Ending.** A shell that ends reports its exit code and the tab offers **New
   terminal**; its place is freed. **Close** hangs the terminal up (on Unix,
   SIGHUP sent to the shell's process group, because `portable-pty` keeps a

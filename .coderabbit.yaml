@@ -18,5 +18,5 @@ knowledge_base:
         applyTo: "**"
       - files: docs/testing-standards.md
         applyTo: "**"
-      - files: docs/casa-requirements.md
+      - files: docs/security/baseline.md
         applyTo: "**"

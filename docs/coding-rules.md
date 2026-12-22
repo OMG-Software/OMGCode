@@ -218,7 +218,7 @@ that planned security controls or release requirements are complete.
   updating the dependency. When no fixed version can be used and the advisory
   is not exploitable in OMGCode, add a reviewed exception with evidence and an
   expiry as the [repository-checks guide](repository-checks.md#dependency-audit)
-  describes (ADR-0172); an exploitable one is a CASA gap or an owner decision.
+  describes (ADR-0172); an exploitable one is a baseline failure or an owner decision.
   Never add a package-wide exception or remove the check.
 
 ## Tests and change workflow
@@ -235,9 +235,9 @@ that planned security controls or release requirements are complete.
   Merovingian-specific modules, Matrix rules, Meson commands, or BSD limits.
 - Never weaken a requirement or test assertion to make a check pass without
   evidence that the requirement itself is wrong. A test or function named as
-  evidence in the [CASA requirements](casa-requirements.md) may not be
+  evidence in the [security baseline](security/baseline.md) may not be
   removed or weakened at all without the owner's decision; check every change
-  against that guide before raising its pull request (ADR-0171).
+  against that guide before raising its pull request (ADR-0179).
 
 ## Enforcement and verification limits
 

@@ -57,7 +57,8 @@ workspace with no way out.
    that is a drive root, the home folder, or an ancestor of it is not granted.
    A folder whose list only an administrator can change is skipped. Every step
    is attempted, a grant whose list change fails is revoked again, and the
-   command reports what failed. Runs and Claude Code turns that lose a grant
+   command reports what failed. Its errors give a folder's own name without
+   the path, which only the native confirmation shows. Runs and Claude Code turns that lose a grant
    are stopped and waited for.
 5. **A revocation follows the folder.** When the recorded folder is not at its
    path, a revocation opens it by its volume and file identifier with
@@ -109,4 +110,5 @@ workspace with no way out.
 
 - [Execution](../execution.md)
 - [Desktop interface](../desktop-interface.md)
-- [CASA requirements](../casa-requirements.md): 3.1.1 and 3.1.2
+- [Security baseline](../security/baseline.md): LOCAL-ACC-1 to LOCAL-ACC-4,
+  LOCAL-WEB-1, LOCAL-WEB-5, DASA-1.4.1, DASA-1.4.2, and DASA-1.8.1
