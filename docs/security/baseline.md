@@ -207,12 +207,14 @@ These are this project's additions. `LOCAL-WEB` covers the Tauri webview.
 
 ## Gaps
 
-Each FAIL, by risk. Do not make one worse. Fix one by changing the code or
-the release process, then update its row in the same change.
+Each FAIL, by risk. A recorded gap may stay open while other work goes on, but
+no change may make one worse. When a change does close a gap, it updates the
+row too. Record a newly found failure here.
 
 CI refuses a row that stops being PASS or that becomes N/A, unless an
-[accepted exception](#accepted-exceptions) names it. It only warns about FAIL
-to UNKNOWN and about changed evidence, so the reviewer must judge those.
+[accepted exception](#accepted-exceptions) names it. Every other changed
+status, such as FAIL to UNKNOWN or UNKNOWN to PASS, and all changed evidence
+is only a warning, so the reviewer must judge it.
 
 | Risk | ID | What would close it |
 | --- | --- | --- |
