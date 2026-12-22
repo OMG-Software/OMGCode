@@ -2,7 +2,9 @@
 
 - Status: Accepted; amended by
   [ADR-0175](0175-move-the-linux-secret-service-store-to-zbus-6.md), which
-  ends the `zvariant`, `zbus_names`, and `zvariant_derive` exceptions
+  ends the `zvariant`, `zbus_names`, and `zvariant_derive` exceptions, and by
+  [ADR-0182](0182-fail-a-pull-request-only-for-the-advisories-it-brings-in.md),
+  which fails a pull request only for the advisories it brings in
 - Date: 2026-12-21
 
 ## Context

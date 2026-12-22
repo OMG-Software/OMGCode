@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Tests for the two security baseline scripts.
+"""Tests for the security baseline scripts and the dependency audit script.
 
 Run: python3 .github/scripts/test_security_checks.py
 """
 
 import datetime
+import contextlib
 import importlib.util
+import io
+import json
 import struct
+import subprocess
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent
 TODAY = datetime.date(2026, 12, 22)
@@ -23,6 +28,7 @@ def load(name):
 
 baseline = load("check-security-baseline")
 hardening = load("check-binary-hardening")
+audit = load("check-new-advisories")
 REAL = (SCRIPTS.parents[1] / baseline.BASELINE).read_text(encoding="utf-8")
 
 
@@ -334,6 +340,96 @@ class HardeningTest(unittest.TestCase):
         for results in (hardening.inspect_pe(pe(0)), hardening.inspect_elf(elf())):
             for ident, _ in results:
                 self.assertIn(ident, recorded)
+
+
+def report(*idents, lockfile="Cargo.lock", version="1.0.0"):
+    """An OSV-Scanner JSON report of one package with these advisories."""
+    package = {"name": "example", "version": version, "ecosystem": "crates.io"}
+    entry = {"package": package, "vulnerabilities": [{"id": ident} for ident in idents]}
+    source = {"path": f"/somewhere/{lockfile}", "type": "lockfile"}
+    return json.dumps({"results": [{"source": source, "packages": [entry]}]}).encode()
+
+
+def not_lists():
+    """Reports with an empty value that is not a list, at each level."""
+    source = {"path": "/somewhere/Cargo.lock", "type": "lockfile"}
+    package = {"name": "example", "version": "1.0.0", "ecosystem": "crates.io"}
+    for empty in (False, 0, "", {}):
+        entry = {"package": package, "vulnerabilities": empty}
+        for results in (
+            empty,
+            [{"source": source, "packages": empty}],
+            [{"source": source, "packages": [entry]}],
+        ):
+            yield json.dumps({"results": results}).encode()
+
+
+CLEAN = (0, b'{"results": []}')
+
+
+class DependencyAuditTest(unittest.TestCase):
+    def audit(self, head, base=CLEAN):
+        """Run the script on two scans, each (exit status, output)."""
+        scans = [head, base]
+
+        def run(command, **_):
+            if command[0] == "git":
+                self.assertIn(command[2], [f"HEAD^1:{name}" for name in audit.LOCKFILES])
+                return subprocess.CompletedProcess(command, 0, b"base")
+            return subprocess.CompletedProcess(command, *scans.pop(0))
+
+        output = io.StringIO()
+        with mock.patch.object(audit.subprocess, "run", run), contextlib.redirect_stdout(output):
+            return audit.main(), output.getvalue()
+
+    def test_no_advisory_passes(self):
+        for clean in (CLEAN, (0, b'{"results": null}'), (0, report())):
+            with self.subTest(clean=clean):
+                self.assertEqual(self.audit(clean)[0], 0)
+
+    def test_a_new_advisory_fails(self):
+        status, output = self.audit((1, report("A-1")))
+        self.assertEqual(status, 1)
+        self.assertIn("::error file=Cargo.lock::A-1 in example is new", output)
+
+    def test_an_advisory_on_the_base_branch_is_a_warning(self):
+        old, new = report("A-1", version="1.0.0"), report("A-1", version="1.0.1")
+        status, output = self.audit((1, new), (1, old))
+        self.assertEqual(status, 0)
+        self.assertIn("::warning file=Cargo.lock::A-1 in example is already", output)
+
+    def test_an_existing_advisory_does_not_hide_a_new_one(self):
+        status, output = self.audit((1, report("A-1", "A-2")), (1, report("A-1")))
+        self.assertEqual(status, 1)
+        self.assertIn("::warning file=Cargo.lock::A-1", output)
+        self.assertIn("::error file=Cargo.lock::A-2", output)
+
+    def test_the_same_advisory_in_the_other_lockfile_is_new(self):
+        other = report("A-1", lockfile=audit.LOCKFILES[1])
+        self.assertEqual(self.audit((1, other), (1, report("A-1")))[0], 1)
+
+    def test_a_scan_that_cannot_be_read_fails(self):
+        good = (1, report("A-1"))
+        for bad in (
+            (127, b""),
+            (128, b""),
+            (1, b""),
+            (1, b"{}"),
+            (1, b"[]"),
+            (1, b'{"results": []}'),
+            (1, report()),
+            (1, report("A-1", lockfile="other.lock")),
+            (0, b""),
+            (0, b"not JSON"),
+            (0, b"{}"),
+            (0, report("A-1")),
+            *((0, malformed) for malformed in not_lists()),
+        ):
+            for scans in ((bad, good), (good, bad)):
+                with self.subTest(scans=scans):
+                    status, output = self.audit(*scans)
+                    self.assertEqual(status, 1)
+                    self.assertIn("could not finish", output)
 
 
 if __name__ == "__main__":

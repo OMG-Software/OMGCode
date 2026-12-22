@@ -547,9 +547,21 @@ lockfiles only, with call analysis off, so no build script, procedural macro,
 or package script runs. It sends the lockfiles' package names and versions to
 `api.osv.dev`.
 
-Any advisory the scanner reports fails the job unless `osv-scanner.toml`
-lists it as a reviewed exception. RustSec's informational notices, such as
-an unmaintained crate, fail it too. To clear a failure:
+On `main`, in the daily scan and before a Testing build publishes, any advisory
+the scanner reports fails the job unless `osv-scanner.toml` lists it as a
+reviewed exception. RustSec's informational notices, such as an unmaintained
+crate, fail it too.
+
+On a pull request, `.github/scripts/check-new-advisories.py` also scans the
+lockfiles of the base branch. Only an advisory that the base branch does not
+have fails the job. One that it has is a warning, because the pull request did
+not cause it
+([ADR-0182](adr/0182-fail-a-pull-request-only-for-the-advisories-it-brings-in.md)).
+A passing pull request therefore does not show that `main` is clear; the daily
+scan does. An advisory is matched by lockfile, package, and ID, whatever the
+version. A scan that cannot be read fails the job.
+
+To clear a failure, or an advisory already on `main`:
 
 1. Update the dependency to a fixed version when one can be used, through
    Cargo or npm, and review the lockfile change.
@@ -562,38 +574,42 @@ an unmaintained crate, fail it too. To clear a failure:
    one advisory, never a package. The reason gives the evidence that OMGCode
    is not exposed, the review date, and what ends the exception.
    An advisory OMGCode is exposed to, with no usable fix, falls short of
-   DASA-1.5.1. Stop for the owner to accept it as an
+   DASA-1.5.1. Do not bring one in. For one already on `main`, stop for the
+   owner to accept it as an
    [exception](security/baseline.md#accepted-exceptions) through an ADR, in a
    pull request of its own. After that merges, a second pull request records
    the row as a failure in the [baseline](security/baseline.md#gaps) and adds
    the `osv-scanner.toml` entry, which names the exception. The baseline check
    refuses a row that stops being PASS in the pull request that adds its
    exception. It does not read `osv-scanner.toml`, so the reviewer checks that
-   the exception an entry names is already on `main`.
+   the exception an entry names is already on `main`. The audit does not block
+   either pull request, because the advisory is already on `main`.
 3. Name DASA-1.5.1 in the pull request's security baseline report
    and say what the exception accepts. A reviewer checks the reason,
    not only that the job passes.
 
-A pull request runs its own copy of the workflow and of `osv-scanner.toml`,
-so its audit result is not independent evidence for a pull request that
-changes either file: that pull request decides both the exceptions and how
-they are applied. When either file differs from the base branch, the job's
+A pull request runs its own copy of the workflow, its comparison script, and
+`osv-scanner.toml`, so its audit result is not independent evidence for a pull
+request that changes any of them: that pull request decides both the exceptions
+and how they are applied. When one differs from the base branch, the job's
 `Show changed exceptions for review` step writes the diff to the job summary
 and adds a warning annotation on the file. That is a convenience, not a
 control, because the same pull request could remove the step. The reviewer
 therefore checks the pull request's changed files for
-`osv-scanner.toml` and `.github/workflows/dependency-audit.yml` directly, and
+`osv-scanner.toml`, `.github/workflows/dependency-audit.yml`, and
+`.github/scripts/check-new-advisories.py` directly, and
 checks each added or changed entry against these rules (ADR-0179 makes
 review the control at merge).
 
 The independent runs are the daily scan of `main` and the Testing build's
 push runs on `main`, which use only merged exceptions and the merged
 workflow. A manual Testing build run on another branch uses that branch's
-files and cannot publish. A new advisory fails the daily scan and the next
-`main` Testing build, and each open pull request on its next run; an earlier
-green result on a pull request is not re-run.
+files and cannot publish. A newly published advisory that affects `main` fails
+the daily scan and the next `main` Testing build. On its next run, a pull
+request shows it as a warning if its own base branch is affected too. A stacked
+pull request that brings it in fails, even when `main` has it.
 
-From an entry's `effectiveUntil` date its advisory fails the job again.
+From an entry's `effectiveUntil` date its advisory fails those runs again.
 Renew it only after a new review, with a new reason and date. Remove an entry
 as soon as its advisory no longer applies. The scanner warns about the
 deprecated `ignoreUntil` key; use `effectiveUntil`.
@@ -610,11 +626,12 @@ described under [SonarQube Cloud](#sonarqube-cloud).
 
 The job checks lockfiles, not built programs. A toolchain, a system library
 that the Linux packages link against, or anything else outside the two
-lockfiles is not covered. A passing run means that no advisory in the OSV
+lockfiles is not covered. A passing run on `main` means that no advisory in the OSV
 database matched a locked version at that time, apart from the reviewed
 exceptions in `osv-scanner.toml`, not that the dependencies are free of
-vulnerabilities. An excepted advisory still matches; the scanner reports it
-as ignored and passes.
+vulnerabilities. A passing run on a pull request can also leave advisories of
+its base branch open, each shown as a warning. An excepted advisory still
+matches; the scanner reports it as ignored and passes.
 
 The workflow ran on its pull request on 2026-12-21. Run 50803859154 failed
 on five RustSec unmaintained notices before they had exceptions, and showed
@@ -626,7 +643,15 @@ the earlier `Cargo.lock` on purpose and failed on the five vulnerabilities in
 job fails on a real advisory. After the Linux credential store moved to zbus
 6 (ADR-0175), runs 50814052793 and 50815556530 on its pull request passed with
 the three remaining exceptions: 602 Cargo and 153 npm packages, no other
-advisory. No scheduled or Testing build run has happened yet.
+advisory. The audit also passed on `main` at `64e797c3` in Testing build run
+51033355930 on 2026-12-22. No scheduled run has happened yet.
+
+The comparison with the base branch ran on its own pull request on 2026-12-22.
+Run 51050172093 passed with no advisory. Run 51050443775 restored an old
+`Cargo.lock` and dropped the `glib` exception on purpose: the `glib` advisory,
+which `main` also has, was a warning, and nine advisory IDs that only the pull
+request had failed the job. That a run with warnings alone passes is shown by
+a test, not by a run.
 
 ## SonarQube Cloud
 

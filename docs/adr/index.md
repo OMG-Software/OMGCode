@@ -194,3 +194,4 @@ meaningful alternative does not need an ADR.
 | [0179: Use DASA and LOCAL controls as the security baseline](0179-use-dasa-and-local-controls-as-the-security-baseline.md) | Accepted; supersedes ADR-0171 | 2026-12-22 |
 | [0180: Search only the system folder for libraries loaded by name](0180-search-only-the-system-folder-for-libraries-loaded-by-name.md) | Accepted; amends ADR-0124 | 2026-12-22 |
 | [0181: Repair every sandbox grant at once, and allow editor notes in a fetch's repository configuration](0181-repair-every-sandbox-grant-at-once.md) | Accepted; amends ADR-0139, ADR-0149 | 2026-12-22 |
+| [0182: Fail a pull request only for the advisories it brings in](0182-fail-a-pull-request-only-for-the-advisories-it-brings-in.md) | Accepted; amends ADR-0172 | 2026-12-22 |
