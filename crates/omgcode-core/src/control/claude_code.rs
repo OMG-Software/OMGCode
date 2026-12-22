@@ -602,8 +602,8 @@ impl ControlStore {
                 }
                 None => {}
             }
-            // Read-execute folders are shared by several roles only in odd
-            // setups; one ACE per folder keeps revocation exact.
+            // The roles were compared above, but not the runtime folder or
+            // the folders of the connection's other grants.
             if todo
                 .iter()
                 .any(|(_, earlier)| earlier.same_directory(&directory))
@@ -992,6 +992,16 @@ impl ControlStore {
         relay: &DirectoryRecord,
         leaving: &[Uuid],
     ) -> Result<(), ControlError> {
+        // Read-execute folders are shared by several roles only in odd
+        // setups; one ACE per folder keeps revocation exact.
+        if relay.same_directory(&setup.program_folder)
+            || relay.same_directory(&setup.config_folder)
+            || setup.program_folder.same_directory(&setup.config_folder)
+        {
+            return Err(ControlError::GrantRefused(
+                "two roles of this connection name the same folder",
+            ));
+        }
         self.check_readable_folder(relay, Some(profile_id))?;
         if !setup.program_folder.is_current()? || !setup.config_folder.is_current()? {
             return Err(ControlError::DirectoryChanged);

@@ -248,7 +248,9 @@ Changes are recorded here before a release version is assigned.
     be made again, for example while a Claude Code sign-in folder is not where
     it was recorded, is named with the reason and no longer revoked.
   - A Claude Code connection keeps its grants while a workspace's grant that
-    stays would refuse the new ones.
+    stays would refuse the new ones, or if two of its roles name one folder.
+  - Near the limit of 32 grants, no grant is promised a place that another one
+    keeps, and a folder that another planned grant reaches takes no place.
   - A missing `omgcode` program beside the desktop application is reported.
   - The planning was tested on Linux with scripted access checks. No native
     dialog was observed.

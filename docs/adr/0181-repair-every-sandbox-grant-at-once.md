@@ -61,7 +61,9 @@ workspace with no way out.
 4. **No new rule.** Every step uses the existing grant and revoke methods,
    with their scope, overlap, identity, and limit checks. Planning applies
    the same rules, counting what the plan itself revokes and grants, so a grant
-   that would be refused is named instead. An active grant that cannot be made
+   that would be refused is named instead. A workspace is planned again until
+   nothing more is refused, because a grant that stays frees no place under
+   the limit; a folder that another planned grant reaches takes none. An active grant that cannot be made
    again is then not revoked. Nor are a connection's grants while another
    grant that stays, such as one on a drive that is not connected or in a
    workspace left for the next plan, would refuse the new ones. A `pending` or

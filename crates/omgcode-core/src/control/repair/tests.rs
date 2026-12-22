@@ -98,6 +98,19 @@ impl Scene {
         self.store.test_record_grant(self.workspace, path, access)
     }
 
+    /// Record `count` grants in the container: one on each folder in `first`,
+    /// and the rest on new ones. Returns every granted folder.
+    fn fill_container(&mut self, count: usize, first: &[&Path]) -> Vec<PathBuf> {
+        let mut folders: Vec<PathBuf> = first.iter().map(|path| path.to_path_buf()).collect();
+        while folders.len() < count {
+            folders.push(self.folder(&format!("folder-{}", folders.len())));
+        }
+        for folder in &folders {
+            self.record(folder, READ);
+        }
+        folders
+    }
+
     /// A plan on a system where each path in `readable` has the entry its
     /// grant recorded and every list can be changed.
     fn plan(&self, program: &Path, readable: &[(&Path, ContainerAccess)]) -> AccessRepairPlan {
@@ -130,6 +143,13 @@ impl Scene {
             },
         )
     }
+}
+
+fn all_readable(paths: &[PathBuf]) -> Vec<(&Path, ContainerAccess)> {
+    paths
+        .iter()
+        .map(|path| (path.as_path(), ContainerAccess::ReadWrite))
+        .collect()
 }
 
 /// The folder name and access of each planned grant, in order.
@@ -658,6 +678,101 @@ fn a_full_container_is_named_while_planning() {
     scene.store.test_record_revocation(last);
     let plan = scene.plan(&program, &readable);
     assert_eq!(granted(&plan), [("release".into(), READ)]);
+}
+
+/// With one place left, a profile's root that holds the release folder takes
+/// it: the one grant reaches both folders.
+#[test]
+fn a_covered_folder_takes_no_place_from_the_grant_that_covers_it() {
+    let mut scene = Scene::new();
+    let app = scene.workspace_dir.clone();
+    scene.record(&app, WRITE);
+    let mut readable = scene.fill_container(30, &[]);
+    readable.push(app);
+    scene.profile("tools");
+    let program = scene.release("tools/release");
+    let plan = scene.plan(&program, &all_readable(&readable));
+    assert_eq!(granted(&plan), [("tools".into(), READ)]);
+    assert!(plan.skipped().is_empty(), "{:?}", plan.skipped());
+
+    // A root that cannot be granted covers nothing.
+    let plan = scene.store.plan_repair_with(
+        Some(&program),
+        &Checks {
+            granted: &|_, path| {
+                Ok((!path.ends_with("tools") && !path.ends_with("release"))
+                    .then_some(ContainerAccess::ReadWrite))
+            },
+            can_change: &|path| Ok(!path.ends_with("tools")),
+            ..NO_ENTRIES
+        },
+    );
+    assert_eq!(granted(&plan), [("release".into(), READ)]);
+    assert!(matches!(
+        plan.skipped(),
+        [skipped] if skipped.reason == RepairSkip::NeedsAdministrator
+    ));
+}
+
+/// An earlier release's grant that stays, because the running one's folder
+/// cannot be granted, keeps its place, so no other grant is promised it.
+#[test]
+fn a_grant_that_stays_frees_no_place_for_another() {
+    let mut scene = Scene::new();
+    let earlier = scene.release("omgcode-1");
+    let earlier = earlier.parent().expect("folder").to_path_buf();
+    let program = scene.release("omgcode-2");
+    scene.fill_container(32, &[&earlier]);
+    let plan = |changeable: bool| {
+        scene.store.plan_repair_with(
+            Some(&program),
+            &Checks {
+                granted: &|_, path| {
+                    Ok((!path.ends_with("omgcode-2") && !path.ends_with("app"))
+                        .then_some(ContainerAccess::ReadWrite))
+                },
+                can_change: &|path| Ok(changeable || !path.ends_with("omgcode-2")),
+                ..NO_ENTRIES
+            },
+        )
+    };
+
+    // The one place the earlier release frees goes to the workspace's folder,
+    // so the running release has none and the earlier one stays after all.
+    for changeable in [true, false] {
+        let plan = plan(changeable);
+        assert!(plan.is_empty(), "{plan:?}");
+        for name in ["app", "omgcode-2"] {
+            assert!(
+                plan.skipped()
+                    .iter()
+                    .any(|skipped| leaf(&skipped.display) == name),
+                "{name}: {plan:?}"
+            );
+        }
+    }
+}
+
+/// One folder cannot hold two of a connection's roles, so a connection whose
+/// program is in the release folder keeps its grants.
+#[test]
+fn a_connection_whose_program_is_in_the_release_folder_is_not_revoked() {
+    let mut scene = Scene::new();
+    let program = scene.release("claude-tool");
+    let profile = scene.connection("claude");
+    let earlier = scene.folder("earlier");
+    scene
+        .store
+        .test_record_claude_code_grants(profile, &earlier);
+    let plan = scene.plan(&program, &[]);
+    assert!(plan.connections().is_empty(), "{plan:?}");
+    assert!(
+        plan.skipped().iter().any(|skipped| {
+            skipped.display == "claude"
+                && matches!(skipped.reason, RepairSkip::Refused(text) if text.contains("two roles"))
+        }),
+        "{plan:?}"
+    );
 }
 
 /// A connection is refused while a workspace's grant on a missing folder
