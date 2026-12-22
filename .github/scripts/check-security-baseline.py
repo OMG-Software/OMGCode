@@ -11,8 +11,8 @@ It checks the form of the baseline, not the truth of a status:
 
 With --base-parent it reads the baseline of the checked-out commit's first
 parent, the base branch of a pull request's merge commit. A status that is no
-longer PASS then fails the check, unless an accepted exception names the ID:
-only the owner can approve one. Every other changed status and every row whose
+longer PASS, or that becomes N/A, then fails the check, unless an accepted
+exception names the ID: only the owner can approve one. Every other changed status and every row whose
 evidence changed is a warning, because only a reviewer can judge them.
 
 Usage: check-security-baseline.py [--base-parent]
@@ -180,7 +180,8 @@ def compare(base, text):
             continue
         if old["Status"] != row["Status"]:
             change = f"{row['ID']}: {old['Status']} -> {row['Status']}"
-            if old["Status"] != "PASS":
+            # N/A takes a requirement out of scope, which can hide a known gap.
+            if old["Status"] != "PASS" and row["Status"] != "N/A":
                 warnings.append(f"{change}: status changed")
             elif row["ID"] in excepted:
                 warnings.append(f"{change}: weaker, under an accepted exception")

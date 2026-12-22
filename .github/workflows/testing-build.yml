@@ -384,7 +384,8 @@ jobs:
             -v "$PWD:/src" -w /src \
             "$IMAGE" bash packaging/linux/build.sh "$OS" "dist/$ASSET"
       - name: Check binary hardening and the package signature
-        # Runs on the runner, on the files the container wrote (ADR-0179).
+        # Runs on the runner. The container built both programs into
+        # target/release of this checkout, which it mounts at /src (ADR-0179).
         run: |
           python3 .github/scripts/check-binary-hardening.py \
             target/release/omgcode target/release/omgcode-desktop "dist/$ASSET"
