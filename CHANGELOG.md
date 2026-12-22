@@ -103,9 +103,6 @@ Changes are recorded here before a release version is assigned.
     the grants that no longer work and makes the ones that every workspace,
     session worktree, and Claude Code connection needs now. One native
     confirmation names every folder. The worktree error now points to it.
-    A workspace's package cache root is included. A grant that could not be
-    made again is named with the reason and not revoked, and a missing
-    `omgcode` program is reported instead of taken as in order.
   - **Moved and deleted folders.** Revoking a grant finds a moved folder by
     its identity and removes the entry there, and records the grant on a
     deleted folder as revoked, on NTFS. Before, it stayed `revoking` and
@@ -242,6 +239,19 @@ Changes are recorded here before a release version is assigned.
     CI against the real Secret Service.
 
 ### Fixed
+
+- Version 0.109.1: **Repair sandbox access…** plans only what it can finish
+  ([ADR-0181](docs/adr/0181-repair-every-sandbox-grant-at-once.md)).
+  - A workspace's package cache root is granted too. Without it every run was
+    refused while the repair said that all was in place.
+  - Planning applies core's own grant rules, so an active grant that could not
+    be made again, for example while a Claude Code sign-in folder is not where
+    it was recorded, is named with the reason and no longer revoked.
+  - A Claude Code connection keeps its grants while a workspace's grant that
+    stays would refuse the new ones.
+  - A missing `omgcode` program beside the desktop application is reported.
+  - The planning was tested on Linux with scripted access checks. No native
+    dialog was observed.
 
 - Version 0.108.8: on Windows, a library loaded by name comes only from the
   system folder
