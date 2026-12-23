@@ -933,8 +933,9 @@ before the run, and refuses the call with GCM's code, such as
 
 A workspace selects accounts with `omgcode workspace account-select
 <workspace> <account> --revision <n>`, `account-deselect`, and
-`account-list`, or a switch per account on the workspace's page, which asks
-for a native confirmation before it selects. It uses at most one account of
+`account-list`, a switch per account on the workspace's page, or the
+new-session dialog's **Source control account** (ADR-0183). The last two ask
+for a native confirmation before they select. It uses at most one account of
 each kind and endpoint: selecting another replaces the first. A selection is
 configuration: it advances the settings revision, so pending command
 approvals of the workspace go stale, and it ends when the workspace is

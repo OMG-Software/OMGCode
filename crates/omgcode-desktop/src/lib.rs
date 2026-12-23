@@ -353,6 +353,7 @@ fn run_app(service: Arc<DesktopService>) -> ExitCode {
             commands::settings::settings_reset_worktree_root,
             commands::worktrees::worktree_offer,
             commands::worktrees::worktree_remove,
+            commands::workspace_accounts::workspace_account_select,
             commands::memories::settings_memories,
             commands::memories::settings_memory_add,
             commands::memories::settings_memory_update,

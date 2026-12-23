@@ -251,11 +251,22 @@ export interface WorkspaceChoice {
    * `null` for an ordinary workspace. A worktree workspace gets no further worktree.
    */
   parent_workspace_id: string | null;
+  /** The names of the source control accounts the workspace uses (ADR-0183). */
+  source_control_accounts: string[];
+}
+
+/** A recorded source control account, by name and host only (ADR-0183). */
+export interface SourceControlAccountChoice {
+  name: string;
+  /** The host in words, such as `GitHub`; display text only. */
+  host: string;
 }
 
 export interface WorkspaceList {
   development_root_set: boolean;
   workspaces: WorkspaceChoice[];
+  /** Every recorded source control account. */
+  source_control_accounts: SourceControlAccountChoice[];
 }
 
 export interface AppInfo {

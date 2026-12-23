@@ -74,13 +74,19 @@ erodes the minimum just as weakening a baseline status does (ADR-0179). See
   renders no transcript text, tool output, or skill description or body, and
   grant the configuration commands to that window only (ADR-0059). The
   `main` window may receive only the workspace summaries of `workspace_list`
-  (identifier, folder display text, and the `model_tools`, `read`, `write`,
-  and `execute` preferences), the fixed endpoint text, and the names of the
-  skills enabled for a session's workspace. Return recorded
+  (identifier, folder display text, the `model_tools`, `read`, `write`,
+  and `execute` preferences, and the names of the source control accounts it
+  uses), the name and host of each recorded source control account and never
+  its username, token, or sign-in state (ADR-0183), the fixed endpoint text,
+  and the names of the skills enabled for a session's workspace. Return recorded
   paths and names as display-safe text, never a secret, and never accept them
   back as input.
 - A desktop settings change runs only from the `settings` window and through
-  the same core function, revision check, and audit event as the CLI. Get
+  the same core function, revision check, and audit event as the CLI. One
+  other command changes settings from the `main` window:
+  `workspace_account_select` lets the new-session dialog choose the source
+  control account of a workspace, after the same native confirmation, and can
+  end no selection (ADR-0183). Get
   every folder from a native dialog that Rust opens; never accept a path from
   a webview. Apply a change that widens access only after the operator
   confirms a native dialog whose text Rust composes from fixed words and

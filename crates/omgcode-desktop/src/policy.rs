@@ -157,6 +157,7 @@ pub enum Command {
     SettingsResetWorktreeRoot,
     WorktreeOffer,
     WorktreeRemove,
+    WorkspaceAccountSelect,
     SettingsMemories,
     SettingsMemoryAdd,
     SettingsMemoryUpdate,
@@ -167,7 +168,7 @@ pub enum Command {
 
 impl Command {
     /// All commands, in the order of `command_names.rs`.
-    pub const ALL: [Self; 124] = [
+    pub const ALL: [Self; 125] = [
         Self::AppInfo,
         Self::SessionTree,
         Self::SessionSearch,
@@ -286,6 +287,7 @@ impl Command {
         Self::SettingsResetWorktreeRoot,
         Self::WorktreeOffer,
         Self::WorktreeRemove,
+        Self::WorkspaceAccountSelect,
         Self::SettingsMemories,
         Self::SettingsMemoryAdd,
         Self::SettingsMemoryUpdate,
@@ -418,6 +420,7 @@ impl Command {
             Self::SettingsResetWorktreeRoot => "settings_reset_worktree_root",
             Self::WorktreeOffer => "worktree_offer",
             Self::WorktreeRemove => "worktree_remove",
+            Self::WorkspaceAccountSelect => "workspace_account_select",
             Self::SettingsMemories => "settings_memories",
             Self::SettingsMemoryAdd => "settings_memory_add",
             Self::SettingsMemoryUpdate => "settings_memory_update",
@@ -554,7 +557,8 @@ impl Command {
             | Self::UpdateDownload
             | Self::UpdateDismiss
             | Self::WorktreeOffer
-            | Self::WorktreeRemove => WindowLabel::Main,
+            | Self::WorktreeRemove
+            | Self::WorkspaceAccountSelect => WindowLabel::Main,
         }
     }
 }
@@ -592,8 +596,8 @@ mod tests {
 
     #[test]
     fn every_command_has_exactly_one_window_and_the_counts_match() {
-        assert_eq!(Command::ALL.len(), 124);
-        assert_eq!(with_window(WindowLabel::Main).len(), 52);
+        assert_eq!(Command::ALL.len(), 125);
+        assert_eq!(with_window(WindowLabel::Main).len(), 53);
         assert_eq!(with_window(WindowLabel::Approvals).len(), 3);
         assert_eq!(with_window(WindowLabel::Settings).len(), 69);
     }
@@ -776,6 +780,8 @@ mod tests {
             (Command::SettingsResetWorktreeRoot, WindowLabel::Settings),
             (Command::WorktreeOffer, WindowLabel::Main),
             (Command::WorktreeRemove, WindowLabel::Main),
+            // ADR-0183: the new-session dialog's account choice.
+            (Command::WorkspaceAccountSelect, WindowLabel::Main),
         ] {
             assert_eq!(authorize(command, window.as_str()), Ok(()));
             for other in WindowLabel::ALL
@@ -838,8 +844,8 @@ mod tests {
     #[test]
     fn shared_name_list_has_unique_names_matching_the_enum() {
         let shared: BTreeSet<&str> = COMMAND_NAMES.iter().copied().collect();
-        assert_eq!(COMMAND_NAMES.len(), 124);
-        assert_eq!(shared.len(), 124);
+        assert_eq!(COMMAND_NAMES.len(), 125);
+        assert_eq!(shared.len(), 125);
         let from_enum: Vec<&str> = Command::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(from_enum, COMMAND_NAMES);
     }

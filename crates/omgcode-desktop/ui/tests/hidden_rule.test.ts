@@ -28,12 +28,13 @@ describe("the hidden attribute in each window stylesheet", () => {
   // The settings sidebar, and the collapsible Workspaces group inside it, whose list sets
   // `display: flex` and is hidden when the group is collapsed.
   // The main window's new-session worktree choices, hidden for a worktree workspace (ADR-0164),
-  // and the offer to remove an archived session's worktree.
+  // the fetch's account choice (ADR-0183), and the offer to remove an archived session's worktree.
   it.each([
     ["settings.css", "nav", "settings-nav", "flex"],
     ["settings.css", "div", "nav-children", "flex"],
     ["main.css", "div", "worktree-fields", "grid"],
     ["main.css", "div", "worktree-offer", "flex"],
+    ["main.css", "div", "worktree-account", "grid"],
   ] as const)(
     "%s hides a %s.%s when it has the hidden attribute",
     (name, tag, className, shown) => {

@@ -8,7 +8,8 @@
 //! dialog to core without passing through any webview.
 //!
 //! The dialogs are modal to the window whose command asked: the `settings`
-//! window, the `main` window for a session's provider (ADR-0071), or the
+//! window, the `main` window for a session's provider (ADR-0071) or for the
+//! source control account of a new session's workspace (ADR-0183), or the
 //! `approvals` window for **Allow host** (ADR-0110), or the `main` window for
 //! an update package's save dialog (ADR-0162). They block the calling
 //! thread, so those handlers call the service on the blocking pool. Each dialog

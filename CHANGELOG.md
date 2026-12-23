@@ -93,6 +93,22 @@ Changes are recorded here before a release version is assigned.
     guide's owner duties and code map name the audit and its exception
     rules.
 
+- Version 0.110.0: the new-session dialog chooses the source control account
+  that **Fetch origin first** uses, and a refused fetch explains itself
+  ([ADR-0183](docs/adr/0183-choose-the-fetch-account-in-the-new-session-dialog.md)).
+  - **Source control account.** The choice shows the account the workspace uses
+    now and offers the other recorded ones. Choosing another changes the
+    workspace, for all its sessions, after the same native confirmation as the
+    switch in Settings. Before, a new account had to be selected on the
+    workspace's page, and the dialog did not say which one was used.
+  - **Refused fetches.** The error names the accounts the fetch had. When the
+    host refused access, it says what to check: expiry, repository access,
+    permission to read contents, and the organization's approval.
+  - **Security rules.** The `main` window may now receive the names and hosts
+    of recorded accounts and run one settings change,
+    `workspace_account_select`. It receives no token or username.
+  - No native dialog and no fetch against a real host was observed.
+
 - Version 0.109.0: one button repairs the sandbox access of every workspace,
   and a worktree's fetch accepts the notes VS Code keeps in a repository
   ([ADR-0181](docs/adr/0181-repair-every-sandbox-grant-at-once.md)).

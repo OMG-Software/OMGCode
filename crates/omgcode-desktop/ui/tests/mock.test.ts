@@ -711,6 +711,41 @@ describe("mock backend", () => {
     expect(reset.worktree_root).toBeNull();
   });
 
+  it("chooses a workspace's account for a new session's fetch (ADR-0183)", async () => {
+    const { invoke } = createMockBackend();
+    const { workspaces, revision } = (await invoke("settings_overview", {})) as SettingsOverview;
+    const id = workspaces[0]?.workspace_id;
+    let next = revision;
+    for (const name of ["work", "personal"]) {
+      const added = (await invoke("settings_add_review_host", {
+        revision: next,
+        name,
+        kind: "github",
+        base_url: null,
+        organization: null,
+        token: "t",
+      })) as SettingsOverview;
+      next = added.revision;
+    }
+    const select = (account: string) =>
+      invoke("workspace_account_select", { workspace_id: id, account });
+    expect(await select("work")).toEqual(["work"]);
+    expect(await select("personal")).toEqual(["personal"]);
+    const { revision: changed } = (await invoke("settings_overview", {})) as SettingsOverview;
+    expect(changed).toBe(next + 2);
+    // An account already in use changes nothing.
+    expect(await select("personal")).toEqual(["personal"]);
+    expect(((await invoke("settings_overview", {})) as SettingsOverview).revision).toBe(changed);
+    await expect(select("absent")).rejects.toMatchObject({ code: "control" });
+    const listed = (await invoke("workspace_list", {})) as WorkspaceList;
+    expect(listed.workspaces[0]?.source_control_accounts).toEqual(["personal"]);
+    expect(listed.source_control_accounts.map((account) => account.name)).toEqual([
+      "work",
+      "personal",
+    ]);
+    expect(Object.keys(listed.source_control_accounts[0] ?? {})).toEqual(["name", "host"]);
+  });
+
   it("opens Workspace settings for the workspace a new session belongs to", async () => {
     const { invoke } = createMockBackend();
     const { workspaces } = (await invoke("workspace_list", {})) as WorkspaceList;
@@ -1356,6 +1391,7 @@ describe("mock backend", () => {
         write: "allow",
         execute: "allow",
         parent_workspace_id: null,
+        source_control_accounts: [],
       });
     });
   });

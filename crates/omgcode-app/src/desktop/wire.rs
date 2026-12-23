@@ -816,6 +816,29 @@ pub struct WorkspaceChoice {
     /// For a session worktree, the workspace it was made from, whose
     /// settings it follows (ADR-0164); `None` for an ordinary workspace.
     pub parent_workspace_id: Option<Uuid>,
+    /// The names of the source control accounts the workspace uses, in the
+    /// order they were selected (ADR-0183). A worktree has its parent's.
+    pub source_control_accounts: Vec<String>,
+}
+
+/// A recorded source control account the new-session dialog can offer
+/// (ADR-0183). It carries no username, token, or sign-in state.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SourceControlAccountChoice {
+    /// The account's recorded name.
+    pub name: String,
+    /// Its host in words, such as `GitHub`, for display only.
+    pub host: String,
+}
+
+/// Arguments of `workspace_account_select` (ADR-0183).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceAccountSelectRequest {
+    /// A registered workspace.
+    pub workspace_id: Uuid,
+    /// A recorded account name.
+    pub account: String,
 }
 
 /// The `workspace_list` response.
@@ -825,6 +848,8 @@ pub struct WorkspaceList {
     pub development_root_set: bool,
     /// Registered workspaces.
     pub workspaces: Vec<WorkspaceChoice>,
+    /// Every recorded source control account, in the order they were added.
+    pub source_control_accounts: Vec<SourceControlAccountChoice>,
 }
 
 /// The `approvals_summary` response.

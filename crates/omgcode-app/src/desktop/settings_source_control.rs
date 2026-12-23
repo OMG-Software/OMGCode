@@ -12,6 +12,9 @@
 //! workspace, after a native confirmation that names the workspace, the
 //! account, the hosts its token goes to, and the commands that get it.
 //! Ending a selection narrows access, so it needs no dialog (ADR-0115).
+//! The `main` window's new-session dialog can ask for a selection too, for the
+//! workspace a session will start in, through the same check, confirmation,
+//! and core call (ADR-0183). It can end none.
 //!
 //! As for every settings change, the store is released before a dialog or a
 //! GCM call, and the change is applied with the revision the operator
@@ -23,8 +26,10 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use omgcode_core::control::{
-    ControlError, CredentialManagerLogin, CredentialStore, NewReviewHost, valid_git_username,
+    ControlError, ControlStore, CredentialManagerLogin, CredentialStore, NewReviewHost,
+    valid_git_username,
 };
+use omgcode_core::policy::WorkspaceId;
 use omgcode_core::review_host::{
     MAX_BASE_URL_BYTES, MAX_ORGANIZATION_BYTES, ReviewHostEndpoint, ReviewHostKind,
 };
@@ -33,12 +38,13 @@ use omgcode_core::turn::{CancelToken, display_safe_line};
 
 use super::DesktopService;
 use super::error::DesktopError;
+use super::settings::source_control_account_names;
 use super::settings_changes::{
     ChangeGuard, Confirmation, MAX_NAME_INPUT_BYTES, SettingsPrompt, check_revision, confirm,
 };
 use super::settings_github::CancelSlot;
 use super::state::folder_of_directory;
-use super::wire::SettingsOverview;
+use super::wire::{SettingsOverview, WorkspaceAccountSelectRequest};
 
 /// Runs a GCM login. Tests replace it so no test starts GCM.
 pub(crate) type CredentialManagerLogIn =
@@ -211,6 +217,32 @@ fn select_confirmation(
             audience(endpoint),
         ),
     }
+}
+
+/// What the new-session dialog's confirmation adds: the choice is the
+/// workspace's, not the session's.
+const EVERY_SESSION: &str = "This changes the workspace, so it applies to every session in it, not only the new one. Commands still running with a replaced account are stopped. The new session's git fetch origin runs next, with the workspace's accounts.";
+
+/// The workspace a selection request names and the confirmation it needs.
+/// Nothing is recorded.
+fn plan_selection(
+    store: &ControlStore,
+    workspace_id: Uuid,
+    account: &str,
+) -> Result<(WorkspaceId, Confirmation), DesktopError> {
+    let workspace = store
+        .registered_workspace(workspace_id)
+        .ok_or_else(DesktopError::unknown_workspace)?;
+    let (account, replaced) = store
+        .plan_account_selection(workspace.id(), account)
+        .map_err(|error| DesktopError::from_control(&error))?;
+    let confirmation = select_confirmation(
+        &folder_of_directory(workspace.directory_path()),
+        account.name(),
+        account.endpoint(),
+        replaced.map(|old| old.name()),
+    );
+    Ok((workspace.id(), confirmation))
 }
 
 /// The window's error for a GCM login that did not finish.
@@ -416,19 +448,7 @@ impl DesktopService {
         let (workspace_id, confirmation) = {
             let store = self.inner.open_or_create_control()?;
             check_revision(&store, request.revision)?;
-            let workspace = store
-                .registered_workspace(request.workspace_id)
-                .ok_or_else(DesktopError::unknown_workspace)?;
-            let (account, replaced) = store
-                .plan_account_selection(workspace.id(), &request.account)
-                .map_err(|error| DesktopError::from_control(&error))?;
-            let confirmation = select_confirmation(
-                &folder_of_directory(workspace.directory_path()),
-                account.name(),
-                account.endpoint(),
-                replaced.map(|old| old.name()),
-            );
-            (workspace.id(), confirmation)
+            plan_selection(&store, request.workspace_id, &request.account)?
         };
         confirm(prompt, &confirmation)?;
         self.apply(|store| {
@@ -436,6 +456,63 @@ impl DesktopService {
                 .select_source_control_account(workspace_id, &request.account, request.revision)
                 .map(drop)
         })
+    }
+
+    /// `main` only. Let the workspace a new session will start in use the
+    /// account the new-session dialog chose, after the native confirmation of
+    /// [`settings_select_source_control_account`](Self::settings_select_source_control_account)
+    /// with a note that the change is the whole workspace's (ADR-0183). It
+    /// answers with the names of the accounts the workspace then uses. An
+    /// account the workspace already uses opens no dialog and changes nothing.
+    ///
+    /// The window sends no revision, because it shows no settings: the
+    /// confirmation is worded from the settings read here, and the change is
+    /// applied only to that revision.
+    ///
+    /// # Errors
+    ///
+    /// `unknown_workspace`; `control` for an unknown account;
+    /// `worktree_follows_parent` for a session worktree; `cancelled`;
+    /// `stale_revision` for a change made while the dialog was open;
+    /// `settings_change_running`; `busy`; `runs_not_stopped`;
+    /// `runs_unchecked`.
+    pub fn workspace_account_select(
+        &self,
+        request: WorkspaceAccountSelectRequest,
+        prompt: &dyn SettingsPrompt,
+    ) -> Result<Vec<String>, DesktopError> {
+        if request.account.len() > MAX_NAME_INPUT_BYTES {
+            return Err(DesktopError::invalid_request("A value is too long."));
+        }
+        let _guard = ChangeGuard::take(&self.inner.settings_change)?;
+        let (workspace_id, mut confirmation, revision) = {
+            let store = self
+                .inner
+                .open_control()?
+                .ok_or_else(DesktopError::unknown_workspace)?;
+            let (workspace_id, confirmation) =
+                plan_selection(&store, request.workspace_id, &request.account)?;
+            if store
+                .selected_accounts(workspace_id)
+                .iter()
+                .any(|status| status.name() == request.account)
+            {
+                return Ok(source_control_account_names(&store, workspace_id));
+            }
+            (workspace_id, confirmation, store.revision())
+        };
+        confirmation.message.push_str("\n\n");
+        confirmation.message.push_str(EVERY_SESSION);
+        confirm(prompt, &confirmation)?;
+        let mut names = Vec::new();
+        self.apply(|store| {
+            store
+                .select_source_control_account(workspace_id, &request.account, revision)
+                .map(drop)?;
+            names = source_control_account_names(store, workspace_id);
+            Ok(())
+        })?;
+        Ok(names)
     }
 
     /// `settings` only. Stop a workspace using an account (ADR-0149). This

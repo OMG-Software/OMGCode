@@ -47,6 +47,7 @@ pub mod sessions;
 pub mod settings;
 pub mod terminal;
 pub mod updates;
+pub mod workspace_accounts;
 pub mod worktrees;
 
 /// The service as Tauri state.

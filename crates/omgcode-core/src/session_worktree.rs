@@ -858,6 +858,11 @@ fn run_fetch(
             )
         }
     })?;
+    let accounts: Vec<String> = selected
+        .accounts
+        .iter()
+        .map(|account| crate::turn::display_safe_line(&account.name))
+        .collect();
     let request = RunRequest {
         workspace_id: parent,
         profile,
@@ -888,16 +893,55 @@ fn run_fetch(
     match report.finish.result {
         RunResult::Exited { code: 0 } => Ok(()),
         RunResult::Cancelled => Err(SessionWorktreeError::Cancelled),
-        result => {
-            // Shown beside the new-session controls: escaped for display.
-            let shown: String = report.stderr.text.chars().take(FETCH_ERROR_CHARS).collect();
-            let detail = crate::turn::display_safe_line(shown.trim());
-            Err(SessionWorktreeError::Fetch(format!(
-                "git fetch origin did not succeed ({}): {detail}",
-                describe(&result)
-            )))
-        }
+        result => Err(SessionWorktreeError::Fetch(fetch_failure(
+            &result,
+            &report.stderr.text,
+            &accounts,
+        ))),
     }
+}
+
+/// What Git prints when a host refuses a credential, asks for one, or hides a
+/// repository the credential does not cover. Git's own wording, in lower case.
+const ACCESS_REFUSALS: [&str; 5] = [
+    "returned error: 403",
+    "returned error: 401",
+    "authentication failed",
+    "could not read username",
+    "repository not found",
+];
+
+/// The text of a fetch that ran and did not succeed, shown beside the
+/// new-session controls: Git's message escaped for display, the source
+/// control accounts the fetch had, by name, and, when Git reports that the
+/// host refused access, what to check (ADR-0183). The host's words only choose
+/// that fixed advice; they decide nothing else.
+fn fetch_failure(result: &RunResult, stderr: &str, accounts: &[String]) -> String {
+    let shown: String = stderr.chars().take(FETCH_ERROR_CHARS).collect();
+    let detail = crate::turn::display_safe_line(shown.trim());
+    let used = match accounts {
+        [] => "The workspace uses no source control account.".to_owned(),
+        [name] => format!("The fetch had the source control account {name}."),
+        names => format!(
+            "The fetch had the source control accounts {}.",
+            names.join(", ")
+        ),
+    };
+    let text = stderr.to_lowercase();
+    let refused = ACCESS_REFUSALS.iter().any(|phrase| text.contains(phrase));
+    let advice = match (refused, accounts.is_empty()) {
+        (false, _) => "",
+        (true, true) => " A private repository needs one: choose an account for the fetch.",
+        (true, false) => {
+            " The host refused access. Check that the account's token has not expired, covers \
+             this repository, may read its contents, and is approved by the organization that \
+             owns it, or choose another account."
+        }
+    };
+    format!(
+        "git fetch origin did not succeed ({}): {detail}\n{used}{advice}",
+        describe(result)
+    )
 }
 
 fn describe(result: &RunResult) -> String {

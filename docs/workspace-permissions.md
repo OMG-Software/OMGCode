@@ -1220,8 +1220,12 @@ A session can run in its own Git worktree
   accounts, under every source control check. It needs `execute` and
   `task_network` (not `deny`) and an assigned toolchain profile that
   provides `git` on its `PATH`. A failed fetch creates nothing
-  (`worktree_fetch_failed`), and Git's message is shown escaped. Without a
-  fetch, origin's branches are as last fetched.
+  (`worktree_fetch_failed`). Git's message is shown escaped, followed by the
+  names of the accounts the fetch had and, when the host refused access, what
+  to check about the token. The dialog can first change the account the
+  workspace uses, after a native confirmation
+  ([ADR-0183](adr/0183-choose-the-fetch-account-in-the-new-session-dialog.md)).
+  Without a fetch, origin's branches are as last fetched.
 - **Settings follow the parent.** A worktree workspace has the parent's
   preferences, tool limits, `web_fetch` allowlist, toolchain profile
   assignments, granted folders, source control accounts, skill overrides,

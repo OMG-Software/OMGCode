@@ -309,7 +309,11 @@ describe("the new-session dialog in the Cards design (ADR-0137)", () => {
   it("opens with an eyebrow over the title that still names the dialog", async () => {
     vi.useFakeTimers();
     installFakeIpc({
-      workspace_list: () => ({ development_root_set: true, workspaces: [] }),
+      workspace_list: () => ({
+        development_root_set: true,
+        workspaces: [],
+        source_control_accounts: [],
+      }),
       connection_status: () => connectionStatus(),
       settings_show_window: () => null,
     });

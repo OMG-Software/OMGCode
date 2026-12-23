@@ -22,7 +22,7 @@ use omgcode_app::desktop::{
     FolderPurpose, GitWorkerGrantRequest, GitWorkerState, GitWorkerView, PackageProfileAddRequest,
     ProfileAssignmentRequest, ProfileRemoveRequest, SettingsOverview, SettingsPrompt,
     SettingsRevisionRequest, SourceControlSelectRequest, ToolchainProfileAddRequest,
-    WebHostChangeRequest,
+    WebHostChangeRequest, WorkspaceAccountSelectRequest,
 };
 use omgcode_core::control::{
     ContainerGrantAccess, ContainerGrantState, ControlStore, CredentialId, CredentialStore,
@@ -1917,6 +1917,137 @@ fn selecting_a_source_control_account_is_confirmed_and_listed_by_name() {
         let error = error_of(desktop.settings_deselect_source_control_account(request));
         assert_eq!(error.code(), code, "{error}");
     }
+
+    fixture
+        .revoke_grants()
+        .expect("every container grant is revoked");
+}
+
+fn choose_account(workspace: Uuid, account: &str) -> WorkspaceAccountSelectRequest {
+    wire(json!({"workspace_id": workspace, "account": account}))
+}
+
+/// The new-session dialog's account choice changes the workspace only after a
+/// native confirmation that says so; a declined, stale, or unknown one records
+/// nothing; an account already in use opens no dialog; and a provider setup
+/// prepared before the choice still creates the session (ADR-0183).
+#[test]
+fn the_new_session_account_choice_is_confirmed_and_keeps_the_prepared_setup() {
+    let fixture = Fixture::new();
+    let workspace = with_workspace(&fixture);
+    let _credentials = [
+        review_host_added(&fixture, "work", ReviewHostKind::GitHub),
+        review_host_added(&fixture, "personal", ReviewHostKind::GitHub),
+    ];
+    let desktop = service(&fixture.data);
+    let silent = ScriptedPrompt::new();
+    let before = current_revision(&fixture.data);
+
+    let listed = desktop.workspace_list().expect("listed");
+    assert!(listed.workspaces[0].source_control_accounts.is_empty());
+    let offered: Vec<(&str, &str)> = listed
+        .source_control_accounts
+        .iter()
+        .map(|account| (account.name.as_str(), account.host.as_str()))
+        .collect();
+    assert_eq!(offered, [("work", "GitHub"), ("personal", "GitHub")]);
+    assert!(!text_of(&listed).contains(HOST_TOKEN));
+
+    // Unknown names are refused before any dialog.
+    for (request, code) in [
+        (choose_account(Uuid::new_v4(), "work"), "unknown_workspace"),
+        (choose_account(workspace, "missing"), "control"),
+        (
+            choose_account(workspace, &"a".repeat(300)),
+            "invalid_request",
+        ),
+    ] {
+        let error = desktop
+            .workspace_account_select(request, &silent)
+            .expect_err("refused");
+        assert_eq!(error.code(), code, "{error}");
+    }
+    assert!(silent.asked().is_empty());
+
+    // Declining records nothing, and the text names the wider effect.
+    let declined = ScriptedPrompt::new().answer(false);
+    let error = desktop
+        .workspace_account_select(choose_account(workspace, "work"), &declined)
+        .expect_err("declined");
+    assert_eq!(error.code(), "cancelled");
+    let message = declined.confirmations().remove(0).message;
+    for part in [
+        "project",
+        "account work",
+        "https://github.com",
+        "every session in it",
+        "git fetch origin",
+    ] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
+    assert!(!message.contains(HOST_TOKEN));
+    assert_eq!(current_revision(&fixture.data), before);
+
+    let setup = desktop
+        .session_setup(wire(json!({"kind": "follow"})), &silent)
+        .expect("a prepared provider");
+    let used = desktop
+        .workspace_account_select(
+            choose_account(workspace, "work"),
+            &ScriptedPrompt::new().answer(true),
+        )
+        .expect("selected");
+    assert_eq!(used, ["work"]);
+    assert_eq!(current_revision(&fixture.data), before + 1);
+
+    // The account in use opens no dialog and records nothing.
+    let same = desktop
+        .workspace_account_select(choose_account(workspace, "work"), &silent)
+        .expect("already used");
+    assert_eq!(same, ["work"]);
+    assert_eq!(current_revision(&fixture.data), before + 1);
+
+    // Another account of the same host replaces it, and says so.
+    let accepted = ScriptedPrompt::new().answer(true);
+    let used = desktop
+        .workspace_account_select(choose_account(workspace, "personal"), &accepted)
+        .expect("replaced");
+    assert_eq!(used, ["personal"]);
+    assert!(
+        accepted.confirmations()[0]
+            .message
+            .contains("replaces the account work")
+    );
+    let listed = desktop.workspace_list().expect("listed");
+    assert_eq!(listed.workspaces[0].source_control_accounts, ["personal"]);
+
+    // The setup prepared before both changes is still redeemed.
+    desktop
+        .session_create(wire(json!({
+            "workspace_id": workspace,
+            "title": "t",
+            "setup": {"setup_id": setup.setup_id, "model": "", "reasoning_effort": null},
+        })))
+        .expect("the prepared setup survives the account change");
+
+    // A settings change made while the dialog is open refuses the choice.
+    let data = fixture.data.clone();
+    let raced = ScriptedPrompt::new().answer(true).meanwhile(move || {
+        let mut store = ControlStore::open_existing(&data)
+            .expect("open")
+            .expect("exists");
+        let id = store.workspaces().next().expect("a workspace").id();
+        let revision = store.revision();
+        store
+            .deselect_source_control_account(id, "personal", revision)
+            .expect("deselected");
+    });
+    let error = desktop
+        .workspace_account_select(choose_account(workspace, "work"), &raced)
+        .expect_err("stale");
+    assert_eq!(error.code(), "stale_revision");
+    let listed = desktop.workspace_list().expect("listed");
+    assert!(listed.workspaces[0].source_control_accounts.is_empty());
 
     fixture
         .revoke_grants()

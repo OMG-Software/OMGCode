@@ -177,6 +177,7 @@ describe("New session from a workspace row", () => {
     {
       workspace_id: "w-one",
       parent_workspace_id: null,
+      source_control_accounts: [],
       folder_display: "C:\\work\\one",
       model_tools: false,
       read: "allow",
@@ -186,6 +187,7 @@ describe("New session from a workspace row", () => {
     {
       workspace_id: "w-two",
       parent_workspace_id: null,
+      source_control_accounts: [],
       folder_display: "/home/dev/two",
       model_tools: false,
       read: "allow",
@@ -206,7 +208,11 @@ describe("New session from a workspace row", () => {
     await start({
       session_tree: () =>
         tree([group("g1", "C:\\work\\one", [live]), group("g2", "/home/dev/two", [other])]),
-      workspace_list: () => ({ development_root_set: true, workspaces: registered }),
+      workspace_list: () => ({
+        development_root_set: true,
+        workspaces: registered,
+        source_control_accounts: [],
+      }),
       ...extra,
     });
   }

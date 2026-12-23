@@ -2426,6 +2426,32 @@ mark {
   display: none;
 }
 
+/* The fetch's account (ADR-0183), indented to the labels like the help. */
+.worktree-account {
+  display: grid;
+  gap: 4px;
+  padding-left: 24px;
+}
+
+.worktree-account[hidden] {
+  display: none;
+}
+
+.worktree-account .field {
+  margin: 0;
+}
+
+.worktree-account-help {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* A refused fetch puts Git's message and OMGCode's advice on lines of their own. */
+.dialog .error {
+  white-space: pre-line;
+}
+
 /* Indented to the labels: the 16px box and its 8px gap. */
 .worktree-help {
   margin: 0;

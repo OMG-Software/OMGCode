@@ -147,6 +147,12 @@ export const api = {
     invokeCommand<SessionSummary>("session_interrupt", { session_id: sessionId }),
   workspaceList: () => invokeCommand<WorkspaceList>("workspace_list", {}),
   /**
+   * Lets a workspace use a recorded source control account after a native confirmation Rust shows,
+   * and answers with the names of the accounts it then uses (ADR-0183). No token is sent or shown.
+   */
+  workspaceAccountSelect: (workspaceId: string, account: string) =>
+    invokeCommand<string[]>("workspace_account_select", { workspace_id: workspaceId, account }),
+  /**
    * Creates a session. With `worktree`, Rust first makes a Git worktree of the workspace on a new
    * branch from its main branch and runs the session there; `fetch` first runs one confined
    * `git fetch origin` (ADR-0164). The webview names the workspace, never a folder or branch.

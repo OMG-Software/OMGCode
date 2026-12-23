@@ -1,7 +1,12 @@
 import { button, el, replaceChildren } from "../dom";
 import { api } from "../ipc/client";
 import { toIpcError } from "../ipc/errors";
-import type { ConnectionStatus, SessionSummary, WorkspaceChoice } from "../ipc/types";
+import type {
+  ConnectionStatus,
+  SessionSummary,
+  SourceControlAccountChoice,
+  WorkspaceChoice,
+} from "../ipc/types";
 import { pageHead } from "../ui/cards";
 import { closeDialog, openDialog } from "../ui/dialog";
 import { TITLE_MAX_BYTES, titleProblem } from "./model";
@@ -19,6 +24,31 @@ export interface NewSessionDialog {
 /** The help under **Fetch origin first** (ADR-0164). */
 export const FETCH_HELP =
   "Runs git fetch origin through the trusted runner before the worktree is created. It needs the workspace's execute, read, write, and task networking preferences set to Allow or Ask, a Git toolchain profile assigned to the workspace, and a source control account for a private remote. A worktree without a fetch needs none of these. The new branch starts from the branch that origin/HEAD points to, or else the first of origin/main, origin/master, main, and master that exists. Without a fetch, origin's branches are as last fetched.";
+
+/** The help under **Source control account** (ADR-0183). */
+export const ACCOUNT_HELP =
+  "The fetch signs in with the workspace's accounts. Choosing another one changes the workspace, for all its sessions, after a system confirmation; it replaces an account of the same host.";
+
+/** Shown instead of the account choice when no account is recorded. */
+export const NO_ACCOUNTS =
+  "No source control account is recorded, so only a public remote can be fetched. Add one in Settings, under Source control.";
+
+/** The account options: what the workspace uses now, then every account it does not use. */
+function accountOptions(
+  choice: WorkspaceChoice,
+  accounts: SourceControlAccountChoice[],
+): HTMLOptionElement[] {
+  const used = choice.source_control_accounts;
+  const keep = used.length === 0 ? "No account" : `Workspace's own: ${used.join(", ")}`;
+  return [
+    el("option", { text: keep, attrs: { value: "" } }),
+    ...accounts
+      .filter((account) => !used.includes(account.name))
+      .map((account) =>
+        el("option", { text: `${account.name} · ${account.host}`, attrs: { value: account.name } }),
+      ),
+  ];
+}
 
 /** The workspace's preferences, using the same labels as Settings. */
 function permissionText(choice: WorkspaceChoice): string {
@@ -88,10 +118,13 @@ export function createNewSessionDialog(
   }
 
   function showForm(
-    workspaces: WorkspaceChoice[],
+    listed: WorkspaceChoice[],
+    accounts: SourceControlAccountChoice[],
     status: ConnectionStatus,
     folder?: string,
   ): void {
+    // This form's own copies: a changed account updates the chosen one.
+    const workspaces = listed.map((choice) => ({ ...choice }));
     const opened = opening;
     const isCurrent = (): boolean => opened === opening && dialog.open;
     const select = el("select", { attrs: { "aria-label": "Workspace" } });
@@ -109,6 +142,24 @@ export function createNewSessionDialog(
     const worktree = el("input", { attrs: { type: "checkbox" } });
     worktree.checked = true;
     const fetchFirst = el("input", { attrs: { type: "checkbox" } });
+    // The account the fetch uses (ADR-0183), shown only while a fetch is wanted. The empty value
+    // keeps the workspace's own accounts, so an untouched choice changes nothing.
+    const account = el("select", { attrs: { "aria-label": "Source control account" } });
+    const accountFields = el(
+      "div",
+      { class: "worktree-account" },
+      ...(accounts.length === 0
+        ? [el("p", { class: "muted worktree-account-help", text: NO_ACCOUNTS })]
+        : [
+            el(
+              "label",
+              { class: "field" },
+              el("span", { text: "Source control account" }),
+              account,
+            ),
+            el("p", { class: "muted worktree-account-help", text: ACCOUNT_HELP }),
+          ]),
+    );
     const worktreeFields = el(
       "div",
       { class: "worktree-fields" },
@@ -124,6 +175,7 @@ export function createNewSessionDialog(
         fetchFirst,
         el("span", { text: "Fetch origin first" }),
       ),
+      accountFields,
       el("p", { class: "muted worktree-help", text: FETCH_HELP }),
     );
     const error = el("p", { class: "error", attrs: { role: "alert" } });
@@ -144,6 +196,8 @@ export function createNewSessionDialog(
       title.disabled = creating;
       worktree.disabled = creating;
       fetchFirst.disabled = creating || !worktree.checked;
+      account.disabled = creating;
+      accountFields.hidden = !fetchFirst.checked;
     }
 
     const fields = createSetupFields(status, { isCurrent, showError, onChange: syncControls });
@@ -158,13 +212,22 @@ export function createNewSessionDialog(
       const choice = workspaces.find((w) => w.workspace_id === select.value);
       replaceChildren(detail, choice === undefined ? "" : permissionText(choice));
       worktreeFields.hidden = !worktreeOffered();
+      showAccounts(choice);
     }
+
+    /** Offers the accounts for `choice`, keeping its own ones until another is chosen. */
+    function showAccounts(choice: WorkspaceChoice | undefined): void {
+      replaceChildren(account, ...(choice === undefined ? [] : accountOptions(choice, accounts)));
+      account.value = "";
+    }
+
     worktree.addEventListener("change", () => {
       if (!worktree.checked) {
         fetchFirst.checked = false;
       }
       syncControls();
     });
+    fetchFirst.addEventListener("change", syncControls);
     // The setup load (`fields.start`) lists the connection's providers, models, and efforts and
     // takes no workspace, so a preselected workspace needs no reload: it reaches the new session
     // only through this select, which `syncDetail` and `create` both read.
@@ -196,14 +259,29 @@ export function createNewSessionDialog(
       syncControls();
       showError("");
       const inWorktree = worktreeOffered() && worktree.checked;
-      api
-        .sessionCreate(
-          choice.workspace_id,
-          title.value.trim(),
-          setup,
-          inWorktree,
-          inWorktree && fetchFirst.checked,
-        )
+      const fetch = inWorktree && fetchFirst.checked;
+      const chosenAccount = fetch ? account.value : "";
+      // The account is the workspace's, so Rust confirms and records it before the fetch uses it.
+      // It stays when the fetch then fails, and the choice shows it as the workspace's own.
+      const accountReady: Promise<void> =
+        chosenAccount === ""
+          ? Promise.resolve()
+          : api.workspaceAccountSelect(choice.workspace_id, chosenAccount).then((used) => {
+              choice.source_control_accounts = used;
+              showAccounts(choice);
+            });
+      let accountDone = false;
+      accountReady
+        .then(() => {
+          accountDone = true;
+          return api.sessionCreate(
+            choice.workspace_id,
+            title.value.trim(),
+            setup,
+            inWorktree,
+            fetch,
+          );
+        })
         .then(async (session) => {
           // A worktree session runs in its new worktree, not the chosen workspace.
           const folder = inWorktree
@@ -216,8 +294,11 @@ export function createNewSessionDialog(
         .catch((reason: unknown) => {
           const failure = toIpcError(reason);
           creating = false;
-          // A setup is redeemed once, so the next create needs a new one.
-          fields.discard();
+          // A setup is redeemed once, so the next create needs a new one. A refused or declined
+          // account choice came before the create, so its setup is still good.
+          if (accountDone) {
+            fields.discard();
+          }
           fields.setBusy(false);
           syncControls();
           showError(`${failure.message} (${failure.code})`);
@@ -285,7 +366,7 @@ export function createNewSessionDialog(
         }
         const status = await api.connectionStatus(null);
         if (opened === opening && dialog.open) {
-          showForm(list.workspaces, status, folder);
+          showForm(list.workspaces, list.source_control_accounts, status, folder);
         }
       } catch (reason) {
         if (opened === opening && dialog.open) {
