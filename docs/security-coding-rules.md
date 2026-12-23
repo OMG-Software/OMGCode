@@ -75,8 +75,11 @@ erodes the minimum just as weakening a baseline status does (ADR-0179). See
   grant the configuration commands to that window only (ADR-0059). The
   `main` window may receive only the workspace summaries of `workspace_list`
   (identifier, folder display text, and the `model_tools`, `read`, `write`,
-  and `execute` preferences), the fixed endpoint text, and the names of the
-  skills enabled for a session's workspace. Return recorded
+  and `execute` preferences), the fixed endpoint text, the names of the
+  skills enabled for a session's workspace, and, only in the error of a new
+  session's `git fetch origin` that ran and failed, the names of the source
+  control accounts that fetch had, never a username or token (ADR-0183).
+  Return recorded
   paths and names as display-safe text, never a secret, and never accept them
   back as input.
 - A desktop settings change runs only from the `settings` window and through

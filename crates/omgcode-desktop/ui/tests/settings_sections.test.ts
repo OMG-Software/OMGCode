@@ -1926,6 +1926,8 @@ describe("source control accounts on the workspace page (ADR-0149)", () => {
       }),
     );
     expect(root.textContent).toContain(ACCOUNTS_HELP);
+    // ADR-0183: this is the one place that chooses the account of a new session's fetch.
+    expect(ACCOUNTS_HELP).toContain("a new session's Fetch origin first");
     expect(accountSwitch("work")?.checked).toBe(true);
     expect(accountSwitch("lab")?.checked).toBe(false);
     // The help sits with the Task network row that each credentialed command needs.

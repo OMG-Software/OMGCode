@@ -103,6 +103,21 @@ Changes are recorded here before a release version is assigned.
   In a narrow window a long path ends in an ellipsis, and the approvals
   segment keeps its **Review** button in view.
 
+- Version 0.109.2: a refused **Fetch origin first** says which source control
+  account it used and what to check
+  ([ADR-0183](docs/adr/0183-choose-a-workspaces-source-control-account-only-in-its-settings.md)).
+  - When Git ran and failed, the error names the accounts the fetch had. When
+    Git's English text shows that the host refused access or hides the
+    repository, it says to check that an account is for origin's host, and the
+    token's expiry, repository access, permission to read contents, and
+    organization approval, or to turn on another account in the workspace's
+    settings.
+  - The security rules allow the `main` window to receive those account names,
+    in this error only.
+  - The help of **Source control accounts** on a workspace's page now names the
+    new-session fetch, and the new-session dialog's help names that setting.
+  - No fetch against a real host was observed.
+
 - Version 0.109.0: one button repairs the sandbox access of every workspace,
   and a worktree's fetch accepts the notes VS Code keeps in a repository
   ([ADR-0181](docs/adr/0181-repair-every-sandbox-grant-at-once.md)).

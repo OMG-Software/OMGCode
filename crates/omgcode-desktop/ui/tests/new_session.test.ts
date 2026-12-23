@@ -531,7 +531,7 @@ describe("new session dialog: worktree (ADR-0164)", () => {
     for (const fact of [
       "execute, read, write, and task networking preferences set to Allow or Ask",
       "a Git toolchain profile assigned to the workspace",
-      "a source control account for a private remote",
+      "a source control account for a private remote, turned on in the workspace's settings",
       "A worktree without a fetch needs none of these.",
       "the branch that origin/HEAD points to, or else the first of origin/main, origin/master, main, and master",
     ]) {
