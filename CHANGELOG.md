@@ -102,6 +102,8 @@ Changes are recorded here before a release version is assigned.
     token's expiry, repository access, permission to read contents, and
     organization approval, or to turn on another account in the workspace's
     settings.
+  - The security rules allow the `main` window to receive those account names,
+    in this error only.
   - The help of **Source control accounts** on a workspace's page now names the
     new-session fetch, and the new-session dialog's help names that setting.
   - No fetch against a real host was observed.

@@ -30,7 +30,12 @@ model's commands.
    account in the workspace's settings.
    Git's text selects the advice and nothing else, and it stays escaped and
    bounded.
-3. **The help says so.** The help of the account switches names the
+3. **A narrow rule exception.** The error is shown in the `main` window,
+   which the [security rules](../security-coding-rules.md) did not let receive
+   account names. The project owner approved one exception on 2026-12-23: the
+   names of the accounts a failed fetch had, in that error only, as
+   display-safe text. No username, token, or other account is included.
+4. **The help says so.** The help of the account switches names the
    new-session fetch, and the dialog's help names the workspace's settings.
 
 ## Alternatives considered
@@ -38,11 +43,13 @@ model's commands.
 - **An account choice in the new-session dialog.** It was built and withdrawn
   before release. It made an account look like the session's own while it
   changed the workspace for every session. It also needed a settings command
-  and the names of recorded accounts in the `main` window, both exceptions to
-  the [security rules](../security-coding-rules.md).
+  and the names of recorded accounts in the `main` window, both wider
+  exceptions to the security rules than decision 3.
 - **An account per session or per fetch.** A later `git push` could use
   another account than the fetch did, and every credentialed run, approval
   digest, and withdrawal check would need a second source of accounts.
+- **An error without account names.** It needs no rule exception, but a retry
+  that still uses the old account would look the same as before.
 
 ## Consequences
 
