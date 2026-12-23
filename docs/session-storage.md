@@ -485,7 +485,7 @@ parse, so a journal with an uppercase UUID opens by path but is never listed.
 `<data_root>/session-index-v1/index.sqlite3`. The journals remain the source of
 truth, and the index authorizes nothing.
 
-- **Storage.** `rusqlite` 0.43.0 with bundled SQLite 3.54.1. A rollback journal
+- **Storage.** `rusqlite` 0.44.0 with bundled SQLite 3.55.0. A rollback journal
   (no WAL), `foreign_keys=ON`, `trusted_schema=OFF`, `secure_delete=ON`,
   defensive mode, SQL extension loading disabled, and a 2 second busy timeout.
   `application_id` is `0x4F4D4749` and `user_version` is 2. The file is opened

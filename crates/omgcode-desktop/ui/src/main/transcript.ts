@@ -456,8 +456,7 @@ function renderToolCall(parts: ToolCallParts): HTMLElement {
 
 /** One item of the transcript as shown: a single entry, or a run of tool activity in one card. */
 export type EntryItem =
-  | { kind: "entry"; index: number }
-  | { kind: "tools"; start: number; end: number };
+  { kind: "entry"; index: number } | { kind: "tools"; start: number; end: number };
 
 /**
  * Splits entries into display items. A tool entry is a request, a result, or the output a tool

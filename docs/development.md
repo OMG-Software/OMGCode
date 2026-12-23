@@ -1276,8 +1276,8 @@ Direct dependencies have specific purposes:
 | --- | --- |
 | serde / serde_json | Typed JSON serialization and bounded protocol parsing; derive macros run during compilation |
 | uuid | Random UUIDv4 identifiers and typed JSON identifiers; OS-backed randomness through its dependency graph |
-| libc (Unix only) | Locked at 0.2.191; supplies `O_DIRECTORY` and `O_NOFOLLOW` constants to safe `std::fs::OpenOptions` flag configuration, avoiding ABI-specific numeric flags without adding unsafe core code |
-| rustix (Linux only) | Locked at 1.1.6 with the `fs` feature; supplies safe Rust wrappers for `openat2`, directory-relative opens, metadata, enumeration, and sync without adding unsafe Linux code |
+| libc (Unix only) | Locked at 0.2.192; supplies `O_DIRECTORY` and `O_NOFOLLOW` constants to safe `std::fs::OpenOptions` flag configuration, avoiding ABI-specific numeric flags without adding unsafe core code |
+| rustix (Linux only) | Locked at 1.1.7 with the `fs` feature; supplies safe Rust wrappers for `openat2`, directory-relative opens, metadata, enumeration, and sync without adding unsafe Linux code |
 | time | UTC date layout and RFC 3339 formatting/parsing |
 | sha2 | Standard SHA-256 prompt digest; no custom cryptography |
 | thiserror | Typed component errors; derive macro runs during compilation |
@@ -1286,29 +1286,29 @@ Direct dependencies have specific purposes:
 | rsa, base64, getrandom, bytes | ChatGPT sign-in (ADR-0093): RS256 ID-token verification with a public key, base64url decoding, random state, nonce, and PKCE values, and a zeroed buffer for outgoing token forms. Default features disabled |
 | saphyr-parser | Event-level YAML parser for skill frontmatter (ADR-0057); builds no value tree |
 | zbus (Linux only) | Pinned to `=6.8.0`, the version `secret-service` uses, with only `default-rt`, for raw Secret Service calls that refuse prompts (ADR-0042, ADR-0175). zbus 6 has no blocking API; the calls run through `zbus::block_on` on its own runtime, zruntime, with no Tokio feature. MIT. Since 0.108.4 it brings `zruntime`, `zocket`, and `zbus_utils` from the zbus project, none with a build script; the tests add `p2p` and `service` |
-| rfd (`omgcode-desktop`) | 0.17.2 with `gtk3` and default features disabled; native folder and confirmation dialogs that Rust opens for the `settings` window (ADR-0060). Adds no IPC command |
+| rfd (`omgcode-desktop`) | 0.18.0 with `gtk3` and default features disabled; native folder and confirmation dialogs that Rust opens for the `settings` window (ADR-0060). Adds no IPC command. Do not go below 0.18.0: earlier versions gave a GTK message's text to a printf-style function, so a `%` in a folder name could garble a confirmation or crash |
 | clap | CLI parsing and help; derive macro runs during compilation |
 | directories | Platform application-data location selection |
 | windows-sys | Maintained Windows API bindings behind narrow reviewed wrappers for Win32/WDK Foundation and Storage/FileSystem, Security, DPAPI (`Win32_Security_Cryptography`), I/O handles, processes and jobs, and console control events; the full feature list is in `crates/omgcode-platform/Cargo.toml` and includes window-message calls for the foreground-ownership check (ADR-0105) and `SetDefaultDllDirectories` (ADR-0180) |
 | windows (Windows only, `omgcode-platform`) | Pinned at `=0.62.2`, already locked through other crates, with default features disabled and only `std`, `Win32_System_Com`, and `Win32_UI_Shell`. Its COM interface wrappers list a file type's recommended shell handlers and invoke one for **Open with** (ADR-0155). Not compiled on a development host without a Windows target |
 | zeroize | Zeroes owned secret buffers on drop; `alloc` only, no derive macro |
 | secret-service (Linux only) | 6.0.0. Freedesktop Secret Service client over pure-Rust zbus, with zbus's default runtime and Rust AES/DH session crypto (`rt-default`, `crypto-rust`); its blocking API runs each call with `zruntime::block_on` on the calling thread (ADR-0175). MIT OR Apache-2.0 |
-| rusqlite | 0.43.0 with `default-features = false` and `bundled`; SQLite 3.54.1 with FTS5 for the derived session index. MIT. Compiles SQLite's C amalgamation through `cc` at build time, so a C compiler is required. Uses `unsafe` internally; core uses only its safe API. Adds `libsqlite3-sys`, `fallible-iterator`, and `fallible-streaming-iterator` |
-| tauri (`omgcode-desktop`) | 2.12.6 with `default-features = false` and features `wry` and `x11`. Apache-2.0 OR MIT. No plugin, tray, updater, asset protocol, or devtools feature. Linux needs the WebKitGTK development packages. The lockfile gained about 283 entries |
-| tauri-build (`omgcode-desktop`, build dependency) | 2.7.5 with `config-json`. Runs in `build.rs` to declare the application commands and generate permission manifests |
+| rusqlite | 0.44.0 with `default-features = false` and `bundled`; SQLite 3.55.0 with FTS5 for the derived session index. MIT. Compiles SQLite's C amalgamation through `cc` at build time, so a C compiler is required. Uses `unsafe` internally; core uses only its safe API. Adds `libsqlite3-sys`, `fallible-iterator`, and `fallible-streaming-iterator` |
+| tauri (`omgcode-desktop`) | 2.13.1 with `default-features = false` and features `wry` and `x11`. Apache-2.0 OR MIT. No plugin, tray, updater, asset protocol, or devtools feature. Linux needs the WebKitGTK development packages. The lockfile gained about 283 entries |
+| tauri-build (`omgcode-desktop`, build dependency) | 2.8.1 with `config-json`. Runs in `build.rs` to declare the application commands and generate permission manifests |
 | gix (`omgcode-core`) | 0.91.0, pinned with `=`, `default-features = false` and features `status`, `sha1`, `revision`, and `worktree-mutation` (the last since 0.105.0). MIT OR Apache-2.0. Pure Rust: reads the Git index, objects, and worktree for the Git status tab without running Git (ADR-0085). No network, transport client, credential, `fsmonitor`, or `max-performance` feature; compression is `zlib-rs`. The lockfile gained 81 packages net (82 added, one `syn` patch release replaced), the `gix-*` crates and helpers such as `jiff`, `dashmap`, `memmap2`, and `prodash`. `gix-filter` and `gix-command` compile but the status run is opened with isolated permissions and a section filter that rejects the repository's own configuration, so no filter, diff driver, hook, or fsmonitor command is known to it. Not audited beyond the feature selection. Version 0.105.0 adds the `worktree-mutation` feature for session worktrees (ADR-0164): `Repository::add_worktree` and the linked-worktree removal, run only in the confined Git worker with no hook or filter. It adds seven packages: `gix-worktree-state` (checkout), `dua-core` (MIT; parallel deletion; its build script acts only on macOS and its `unsafe` is Windows FFI), `io-close`, and `crossbeam`, `crossbeam-deque`, `crossbeam-epoch`, and `crossbeam-queue`. The checkout is asked for one worker and the removal for one thread. Not audited beyond the feature selection |
 | tempfile | Private disposable test data; development dependency only |
 
 The frontend in `crates/omgcode-desktop/ui` has one runtime dependency,
-`@tauri-apps/api` 2.12.5. Its build and test tools are `@tauri-apps/cli`
-2.12.5, `typescript` 7.0.2, `vite` 8.3.8, `vitest` 5.1.0, `jsdom` 31.0.1,
-`@biomejs/biome` 2.6.8, and `@vitest/coverage-v8` 5.1.0. Versions are exact,
+`@tauri-apps/api` 2.13.0. Its build and test tools are `@tauri-apps/cli`
+2.13.1, `typescript` 7.1.2, `vite` 8.4.5, `vitest` 5.1.2, `jsdom` 31.3.0,
+`@biomejs/biome` 2.6.12, and `@vitest/coverage-v8` 5.1.2. Versions are exact,
 `package-lock.json` is committed, and `.npmrc` sets `ignore-scripts=true`.
 `@vitest/coverage-v8` is Vitest's own coverage provider, published with each
 Vitest release under the MIT licence. It is a development dependency that
 writes the report the Sonar quality gate needs, and nothing in the built
 bundle uses it. It added 12 packages to the lockfile, none with an install
-script. `npm audit` reported no vulnerabilities on 2026-11-17. See the
+script. `npm audit` reported no vulnerabilities on 2026-12-23. See the
 [desktop interface guide](desktop-interface.md#development).
 
 The selected direct crates declare MIT and/or Apache-2.0 licensing and support

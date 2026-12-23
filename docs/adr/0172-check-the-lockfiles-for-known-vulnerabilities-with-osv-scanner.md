@@ -80,7 +80,10 @@ or hiding later advisories.
   (zbus 5, which the Linux Secret Service store and `secret-service` 5.2 use);
   and `chrono`, which `Cargo.lock` lists but no target builds. ADR-0175
   moved the store to zbus 6 and `secret-service` 6 and removed the three
-  zbus 5 exceptions (RUSTSEC-2026-0370, -0371, and -0372); three remain.
+  zbus 5 exceptions (RUSTSEC-2026-0370, -0371, and -0372). Version 0.110.1
+  moved to Tauri 2.13, `gtk` 0.19, and `glib` 0.22 and removed the last
+  three (RUSTSEC-2024-0429, RUSTSEC-2024-0370, and RUSTSEC-2026-0543), whose
+  crates left `Cargo.lock`; none remains.
 - Dependabot **security** updates are the chosen update service, for
   `cargo`, `npm`, and `github-actions`. `.github/dependabot.yml` sets
   `open-pull-requests-limit: 0` for each, which turns version updates off and
@@ -151,9 +154,10 @@ or hiding later advisories.
   owner makes this check required, a failing audit blocks a merge only through
   review, like every other check. The publish gate does not depend on review.
   Requiring the check is an owner duty in the baseline.
-- Each exception lapses after at most six months, so the job will fail when
-  the current ones expire on 2027-06-21 unless the dependencies have moved or
-  the exceptions are reviewed again.
+- Each exception lapses after at most six months, so the job fails when one
+  expires, unless the dependency has moved or the exception is reviewed
+  again. The first six were to expire on 2027-06-21; all ended before then,
+  the last three in version 0.110.1.
 - Scanning sends package names and versions from the lockfiles to
   `api.osv.dev`. They are public in this repository already.
 - The job checks lockfiles, not built programs. A dependency vendored or
