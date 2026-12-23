@@ -1220,9 +1220,12 @@ A session can run in its own Git worktree
   accounts, under every source control check. It needs `execute` and
   `task_network` (not `deny`) and an assigned toolchain profile that
   provides `git` on its `PATH`. A failed fetch creates nothing
-  (`worktree_fetch_failed`). Git's message is shown escaped, followed by the
-  names of the accounts the fetch had and, when the host refused access, what
-  to check about the token. The account is chosen on the workspace's page in
+  (`worktree_fetch_failed`). When Git ran and failed, its message is shown
+  escaped, followed by the names of the accounts the fetch had. If that
+  message holds one of Git's known English refusal texts, the error also says
+  what to check about the token. A fetch that could not start, for example
+  without a Git profile or a usable login, gives its own reason and no
+  account names. The account is chosen on the workspace's page in
   the `settings` window, not in the new-session dialog
   ([ADR-0183](adr/0183-choose-a-workspaces-source-control-account-only-in-its-settings.md)).
   Without a fetch, origin's branches are as last fetched.

@@ -96,8 +96,8 @@ Changes are recorded here before a release version is assigned.
 - Version 0.109.2: a refused **Fetch origin first** says which source control
   account it used and what to check
   ([ADR-0183](docs/adr/0183-choose-a-workspaces-source-control-account-only-in-its-settings.md)).
-  - The error names the accounts the fetch had. When the host refused access,
-    it says to check the token's expiry, repository access, permission to read
+  - When Git ran and failed, the error names the accounts the fetch had. When
+    Git's English text shows that the host refused access, it says to check the token's expiry, repository access, permission to read
     contents, and the organization's approval, or to turn on another account
     in the workspace's settings.
   - The help of **Source control accounts** on a workspace's page now names the

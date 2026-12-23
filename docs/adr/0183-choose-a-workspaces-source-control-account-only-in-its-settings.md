@@ -20,8 +20,9 @@ model's commands.
    chooses it with the switches under **Source control accounts** on the
    workspace's page in the `settings` window, or with the trusted CLI. The
    new-session dialog offers no choice of account.
-2. **The error points there.** `worktree_fetch_failed` names the accounts the
-   fetch had. When Git's text shows that the host refused access, it adds
+2. **The error points there.** When Git ran and failed,
+   `worktree_fetch_failed` names the accounts the fetch had. A fetch that
+   could not start keeps its own reason. When Git's text shows that the host refused access, it adds
    fixed advice: check that the token has not expired, covers the repository,
    may read its contents, and is approved by the organization, or turn on
    another account in the workspace's settings. Git's text selects the advice
