@@ -154,9 +154,10 @@ or hiding later advisories.
   owner makes this check required, a failing audit blocks a merge only through
   review, like every other check. The publish gate does not depend on review.
   Requiring the check is an owner duty in the baseline.
-- Each exception lapses after at most six months, so the job will fail when
-  the current ones expire on 2027-06-21 unless the dependencies have moved or
-  the exceptions are reviewed again.
+- Each exception lapses after at most six months, so the job fails when one
+  expires, unless the dependency has moved or the exception is reviewed
+  again. The first six were to expire on 2027-06-21; all ended before then,
+  the last three in version 0.110.1.
 - Scanning sends package names and versions from the lockfiles to
   `api.osv.dev`. They are public in this repository already.
 - The job checks lockfiles, not built programs. A dependency vendored or
