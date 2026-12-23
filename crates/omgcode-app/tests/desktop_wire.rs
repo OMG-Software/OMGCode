@@ -8,16 +8,17 @@ use std::fs;
 use omgcode_app::desktop::{
     AllowHostView, ApprovalDecideRequest, ApprovalDetail, ApprovalField, ApprovalList,
     ApprovalOperationDto, ApprovalRequest, ApprovalStateDto, ApprovalView, ApprovalsSummary,
-    Binding, ChatEvent, ChatOutcome, ChatSendRequest, ChatSettingsDto, ChatState, ChatStatus,
-    ContextMeterDto, Decision, DesktopError, EntryKind, MemoriesView, MemoryErrorView,
-    MemoryScopeKind, MemorySourceKind, MemoryView, MemoryWorkspaceView, MessageRoleDto,
-    ReasoningEffort, ReviewInfoView, ReviewMark, ReviewOperation, ReviewOperationError,
-    ReviewOperationRequest, ReviewOperationState, ReviewProgressView, ReviewRemoveResult,
-    ReviewSkillList, ReviewSkillView, ReviewStartRequest, SearchHit, SearchRequest, SearchResult,
-    SearchRoleDto, SessionCreateRequest, SessionRequest, SessionStatus, SessionSummary,
-    SessionTree, SnippetPart, ToolOutcomeDto, ToolsMode, TranscriptEntry, TranscriptPage,
-    TranscriptRequest, TreeRequest, TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup,
-    WorkspaceList, WorktreeOffer, WorktreeRemoval, WorktreeRemoveRequest,
+    Binding, BranchState, BranchView, ChatEvent, ChatOutcome, ChatSendRequest, ChatSettingsDto,
+    ChatState, ChatStatus, ContextMeterDto, Decision, DesktopError, EntryKind, MemoriesView,
+    MemoryErrorView, MemoryScopeKind, MemorySourceKind, MemoryView, MemoryWorkspaceView,
+    MessageRoleDto, ReasoningEffort, ReviewInfoView, ReviewMark, ReviewOperation,
+    ReviewOperationError, ReviewOperationRequest, ReviewOperationState, ReviewProgressView,
+    ReviewRemoveResult, ReviewSkillList, ReviewSkillView, ReviewStartRequest, SearchHit,
+    SearchRequest, SearchResult, SearchRoleDto, SessionContext, SessionCreateRequest,
+    SessionRequest, SessionStatus, SessionSummary, SessionTree, SessionWorktreeView, SnippetPart,
+    ToolOutcomeDto, ToolsMode, TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest,
+    TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup, WorkspaceList, WorktreeOffer,
+    WorktreeRemoval, WorktreeRemoveRequest,
 };
 use omgcode_core::policy::Access;
 use omgcode_core::review::fetch::Phase;
@@ -816,6 +817,18 @@ fn every_serialized_interface_has_exactly_the_fields_types_ts_declares() {
         max_text_bytes: 2048,
         max_memories: 500,
     });
+    let context = json_of(&SessionContext {
+        workspace_registered: true,
+        worktree: Some(SessionWorktreeView {
+            workspace_folder: "w".to_owned(),
+            folder: "f".to_owned(),
+        }),
+        branch: BranchView {
+            state: BranchState::Branch,
+            name: Some("b".to_owned()),
+            note: None,
+        },
+    });
     let checks: Vec<(&str, BTreeSet<String>)> = vec![
         ("IpcError", keys_of(&error)),
         ("IpcError", keys_of(&progress["error"])),
@@ -840,6 +853,8 @@ fn every_serialized_interface_has_exactly_the_fields_types_ts_declares() {
             })),
         ),
         ("ReviewInfoView", keys_of(&info)),
+        ("SessionContext", keys_of(&context)),
+        ("SessionWorktreeView", keys_of(&context["worktree"])),
         (
             "WorktreeOffer",
             keys_of(&json_of(&WorktreeOffer {

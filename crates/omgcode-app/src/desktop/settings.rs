@@ -51,8 +51,8 @@ use super::wire::{
     ConnectionView, ContainerGrantView, GitHubSignInView, GitIdentityView, GitIndexState,
     GitPathView, GitStatusState, GitStatusView, GitWorkerState, GitWorkerView, GitWorktreeState,
     GrantedFolderView, PackageProfileView, ProviderProfileView, ReviewHostView, SessionContext,
-    SessionRequest, SessionSkills, SettingsOverview, SkillOverrideView, SkillSettingView,
-    ToolchainProfileView, WorkspaceSettingsView,
+    SessionRequest, SessionSkills, SessionWorktreeView, SettingsOverview, SkillOverrideView,
+    SkillSettingView, ToolchainProfileView, WorkspaceSettingsView,
 };
 use super::{DesktopService, Inner, TokenResolver};
 use crate::TokenSource;
@@ -427,8 +427,9 @@ impl DesktopService {
     }
 
     /// What the `main` window's status bar shows about a session: whether its
-    /// workspace is registered here, and the Git branch that workspace has
-    /// checked out (ADR-0064).
+    /// workspace is registered here, the folders of a session worktree and of
+    /// the workspace it was made from (ADR-0164), and the Git branch that
+    /// workspace has checked out (ADR-0064).
     ///
     /// The branch is read from `HEAD` through the anchored broker, with no Git
     /// program, configuration, or link followed. It is display text only.
@@ -440,13 +441,16 @@ impl DesktopService {
         let Some((store, workspace_id)) = self.session_workspace(request)? else {
             return Ok(SessionContext {
                 workspace_registered: false,
+                worktree: None,
                 branch: branch_view(None),
             });
         };
+        let worktree = worktree_view(&store, workspace_id);
         let head = workspace_head(&store, workspace_id);
         drop(store);
         Ok(SessionContext {
             workspace_registered: true,
+            worktree,
             branch: branch_view(Some(head.unwrap_or(WorkspaceHead::Unreadable(
                 "the workspace record cannot be used",
             )))),
@@ -698,6 +702,24 @@ impl Inner {
                 .map(|workspace| (workspace, session.review_skill.is_some())))
         })
     }
+}
+
+/// The status bar's folders for a session worktree, or `None` when the
+/// workspace is an ordinary one.
+fn worktree_view(store: &ControlStore, workspace_id: WorkspaceId) -> Option<SessionWorktreeView> {
+    let folder = |id| {
+        folder_of_directory(
+            store
+                .workspace(id)
+                .and_then(|workspace| workspace.directory_path()),
+        )
+    };
+    store
+        .worktree(workspace_id)
+        .map(|record| SessionWorktreeView {
+            workspace_folder: folder(record.parent_id()),
+            folder: folder(record.id()),
+        })
 }
 
 /// The status bar's view of a workspace's `HEAD`. `None` means no registered

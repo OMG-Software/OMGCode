@@ -303,6 +303,7 @@ fn body_of_a_session_worktree_is_created_used_and_removed() {
     // the parent's `.git` (ADR-0164).
     fs::write(created.path.join("a.txt"), b"one\nchanged\n").expect("file");
     side_panel_reads(&scene, created.workspace_id, &created.branch);
+    status_bar_names_both_folders(&scene, parent, &created);
     fs::write(created.path.join("a.txt"), b"one\n").expect("file");
     fs::write(created.path.join("b.txt"), b"two\n").expect("file");
     for request in [
@@ -471,4 +472,50 @@ fn side_panel_reads(scene: &Scene, workspace: WorkspaceId, branch: &str) {
         }
         other => panic!("expected a text diff: {other:?}"),
     }
+}
+
+/// The status bar names the parent workspace's folder and the worktree's own
+/// for a session in the worktree, and no worktree for one in the parent.
+#[cfg(target_os = "linux")]
+fn status_bar_names_both_folders(
+    scene: &Scene,
+    parent: WorkspaceId,
+    created: &omgcode_core::session_worktree::CreatedWorktree,
+) {
+    use omgcode_app::desktop::{
+        ClaudeCodeHost, DesktopConfig, DesktopService, SessionRequest, SessionWorktreeView,
+    };
+    use omgcode_core::session::SessionJournal;
+
+    let session = |folder: &Path, workspace| {
+        let journal =
+            SessionJournal::create_with_workspace_id(&scene.data, folder, "Status bar", workspace)
+                .expect("session");
+        SessionRequest {
+            session_id: journal.snapshot().session_id,
+        }
+    };
+    let in_worktree = session(&created.path, created.workspace_id);
+    let in_parent = session(&scene.workspace, parent);
+    let service = DesktopService::open(DesktopConfig {
+        data_root: scene.data.clone(),
+        endpoint: "http://127.0.0.1:9/v1".to_owned(),
+        token_source: omgcode_app::TokenSource::Environment,
+        stream: false,
+        claude_code: ClaudeCodeHost::default(),
+    })
+    .expect("service");
+
+    let context = service.session_context(in_worktree).expect("context");
+    let workspace = fs::canonicalize(&scene.workspace).expect("workspace");
+    assert_eq!(
+        context.worktree,
+        Some(SessionWorktreeView {
+            workspace_folder: workspace.display().to_string(),
+            folder: created.path.display().to_string(),
+        })
+    );
+    assert_eq!(context.branch.name.as_deref(), Some(&*created.branch));
+    let context = service.session_context(in_parent).expect("context");
+    assert_eq!(context.worktree, None);
 }

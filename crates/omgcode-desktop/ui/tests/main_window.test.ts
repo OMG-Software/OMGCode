@@ -2137,6 +2137,7 @@ describe("status bar", () => {
       session_transcript: () => page(s, []),
       session_context: () => ({
         workspace_registered: true,
+        worktree: null,
         branch: { state: "branch", name: "codex/ollama-provider", note: null },
       }),
     });
@@ -2145,6 +2146,87 @@ describe("status bar", () => {
     expect(ipc.callsTo("session_context")[0]?.args).toEqual({ session_id: "s-foot" });
     expect(footer().textContent).toContain("Workspace: C:\\work\\one");
     expect(footer().textContent).toContain("Branch: codex/ollama-provider");
+  });
+
+  const WORKTREE = {
+    workspace_registered: true,
+    worktree: {
+      workspace_folder: "/home/dev/project",
+      folder: "/home/dev/.worktrees/project-fix-abc123",
+    },
+    branch: { state: "branch", name: "omgcode/fix-abc123", note: null },
+  };
+
+  function shownSegments(): Array<string | null> {
+    return Array.from(footer().querySelectorAll<HTMLElement>(".status-segment"))
+      .filter((node) => !node.hidden && node.textContent !== "")
+      .map((node) => node.textContent);
+  }
+
+  it("shows a session worktree's path to the right of its workspace (ADR-0164)", async () => {
+    await start({
+      session_tree: treeOf(s),
+      session_transcript: () => page(s, []),
+      session_context: () => WORKTREE,
+    });
+    itemFor("s-foot").click();
+    await settle();
+    expect(shownSegments()).toEqual([
+      "Workspace: /home/dev/project",
+      "Worktree: /home/dev/.worktrees/project-fix-abc123",
+      "Branch: omgcode/fix-abc123",
+    ]);
+
+    // A failed read keeps both folders.
+    ipc.on("session_context", () => rejection("busy", "busy"));
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(shownSegments()).toEqual([
+      "Workspace: /home/dev/project",
+      "Worktree: /home/dev/.worktrees/project-fix-abc123",
+      "Branch unavailable",
+    ]);
+  });
+
+  it("drops the worktree when a session without one opens", async () => {
+    const other = session({ session_id: "s-other", title: "Other" });
+    await start({
+      session_tree: () =>
+        tree([
+          { id: "g1", folder: "/home/dev/.worktrees/project-fix-abc123", sessions: [s] },
+          { id: "g2", folder: "/home/dev/two", sessions: [other] },
+        ]),
+      session_transcript: (args) => page(args.session_id === "s-foot" ? s : other, []),
+      session_context: (args) =>
+        args.session_id === "s-foot"
+          ? WORKTREE
+          : {
+              workspace_registered: true,
+              worktree: null,
+              branch: { state: "branch", name: "main", note: null },
+            },
+    });
+    itemFor("s-foot").click();
+    await settle();
+    itemFor("s-other").click();
+    await settle();
+    expect(shownSegments()).toEqual(["Workspace: /home/dev/two", "Branch: main"]);
+  });
+
+  it("renders hostile worktree folders as inert text", async () => {
+    await start({
+      session_tree: treeOf(s),
+      session_transcript: () => page(s, []),
+      session_context: () => ({
+        ...WORKTREE,
+        worktree: { workspace_folder: HOSTILE, folder: HOSTILE },
+      }),
+    });
+    itemFor("s-foot").click();
+    await settle();
+    expect(footer().querySelector("img")).toBeNull();
+    expect(footer().textContent).toContain(neutralise(`Workspace: ${HOSTILE}`));
+    expect(footer().textContent).toContain(neutralise(`Worktree: ${HOSTILE}`));
   });
 
   it.each([
@@ -2159,7 +2241,7 @@ describe("status bar", () => {
     await start({
       session_tree: treeOf(s),
       session_transcript: () => page(s, []),
-      session_context: () => ({ workspace_registered: true, branch }),
+      session_context: () => ({ workspace_registered: true, worktree: null, branch }),
     });
     itemFor("s-foot").click();
     await settle();
@@ -2175,6 +2257,7 @@ describe("status bar", () => {
       session_transcript: () => page(s, []),
       session_context: () => ({
         workspace_registered: false,
+        worktree: null,
         branch: { state: "none", name: null, note: null },
       }),
     });
@@ -2194,6 +2277,7 @@ describe("status bar", () => {
       session_transcript: () => page(s, []),
       session_context: () => ({
         workspace_registered: true,
+        worktree: null,
         branch: { state: "branch", name: HOSTILE, note: null },
       }),
     });
@@ -2250,6 +2334,7 @@ describe("status bar", () => {
         if (args.session_id !== "s-foot") {
           return {
             workspace_registered: true,
+            worktree: null,
             branch: { state: "branch", name: "two", note: null },
           };
         }
@@ -2264,6 +2349,7 @@ describe("status bar", () => {
     await settle();
     finishFirst({
       workspace_registered: true,
+      worktree: null,
       branch: { state: "branch", name: "one", note: null },
     });
     await settle();

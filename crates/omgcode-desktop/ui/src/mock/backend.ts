@@ -35,6 +35,7 @@ import type {
   ReviewHostView,
   RootGrantNeed,
   SearchHit,
+  SessionContext,
   SessionProcesses,
   SessionSetup,
   SessionSetupChoice,
@@ -1886,19 +1887,17 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
         reviews.requireOpen(id);
         return mockWorkspaceEntries(args.path);
       }
-      // The main window's status bar (ADR-0064). The mock's workspace is on a fixed branch.
+      // The main window's status bar (ADR-0064, ADR-0164).
       case "session_context":
         if (reviews.isReview(str(args, "session_id"))) {
           // A review has no registered workspace, so there is no branch to read.
           return {
             workspace_registered: false,
+            worktree: null,
             branch: { state: "none", name: null, note: null },
           };
         }
-        return {
-          workspace_registered: true,
-          branch: { state: "branch", name: "main", note: null },
-        };
+        return mockSessionContext(str(args, "session_id"));
       // The session's command-tool calls (ADR-0086): fixed fake entries. A call is `running` only
       // while the mock session's chat turn runs, as with core; otherwise it is `unfinished`.
       case "session_processes": {
@@ -3241,6 +3240,28 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
     settings.workspaces.push(child);
     settings.revision += 1;
     return child.workspace_id;
+  }
+
+  /**
+   * The status bar's folders and branch: a session worktree names the workspace it was made from
+   * and is on its own branch (ADR-0164); every other workspace is on `main`.
+   */
+  function mockSessionContext(sessionId: string): SessionContext {
+    const id = sessionWorkspaces.get(sessionId);
+    const child = settings.workspaces.find((w) => w.workspace_id === id);
+    const parent = settings.workspaces.find((w) => w.workspace_id === child?.parent_workspace_id);
+    if (child === undefined || parent === undefined) {
+      return {
+        workspace_registered: true,
+        worktree: null,
+        branch: { state: "branch", name: "main", note: null },
+      };
+    }
+    return {
+      workspace_registered: true,
+      worktree: { workspace_folder: parent.folder_display, folder: child.folder_display },
+      branch: { state: "branch", name: child.worktree_branch, note: null },
+    };
   }
 
   /** `<development root>/.worktrees`, or `null` without a development root. */

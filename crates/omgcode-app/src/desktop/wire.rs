@@ -1708,8 +1708,21 @@ pub struct SessionEffortSelectRequest {
 pub struct SessionContext {
     /// Whether the session's recorded workspace is registered here.
     pub workspace_registered: bool,
+    /// For a session worktree (ADR-0164), its folder and the folder of the
+    /// workspace it was made from; `None` for an ordinary workspace.
+    pub worktree: Option<SessionWorktreeView>,
     /// The Git branch that workspace has checked out.
     pub branch: BranchView,
+}
+
+/// The folders the status bar shows for a session worktree (ADR-0164). Both
+/// are display-safe text and never a path to open.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SessionWorktreeView {
+    /// The folder of the workspace the worktree was made from.
+    pub workspace_folder: String,
+    /// The worktree's own folder.
+    pub folder: String,
 }
 
 /// The parts of a context estimate, in display order (ADR-0087).

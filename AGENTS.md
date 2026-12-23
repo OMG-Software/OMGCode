@@ -383,7 +383,8 @@ refusal that names `reasoning_effort` fails the turn with `effort_refused`
 and the value sent, and no hosted provider was observed with an effort
 ([ADR-0108](docs/adr/0108-report-a-refused-reasoning-effort-by-name.md)).
 A status bar at the bottom of the `main`
-window shows the open session's workspace and Git branch, read from `HEAD`
+window shows the open session's workspace, the path of its worktree when it has
+one, its Git branch, read from `HEAD`
 without a Git process, and the approvals count; it offers no connection choice
 ([ADR-0064](docs/adr/0064-choose-the-model-connection-in-settings-and-add-ollama-local.md),
 [ADR-0084](docs/adr/0084-drop-the-status-bar-connection-choice.md)).

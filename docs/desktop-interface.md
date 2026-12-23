@@ -383,7 +383,7 @@ their registered identifier, and approvals by identifier.
 | `chat_preferences_save` | main | Save the composer's own chat defaults: compaction threshold, auto-compact, and the send key (ADR-0080) |
 | `session_skills` | main | List the names of the general skills enabled for a session's workspace; review skills are never listed, and a session that bound a review skill lists none (ADR-0142) |
 | `session_context_breakdown` | main | Estimate each part of the session's next request and report recorded usage totals; takes the session id and reads the journal without sending or recording anything (ADR-0087, ADR-0121) |
-| `session_context` | main | Report whether a session's workspace is registered and the Git branch it has checked out, for display |
+| `session_context` | main | Report whether a session's workspace is registered, the folders of a session worktree and of the workspace it was made from (`worktree`, or `null`; ADR-0164), and the Git branch it has checked out, for display |
 | `workspace_entries` | main | List the names and kinds in one directory of a session's registered workspace, for the Files tab; takes the session id and relative name components; for a review session it lists the review's folder the same way and refuses a closed review with `review_closed` (ADR-0083, ADR-0144) |
 | `workspace_file_view` | main | Return one file of a session's workspace or open review folder as text, at most 1 MiB, or say it is binary or too large; takes the session id and relative name components (ADR-0155) |
 | `workspace_file_handlers` | main | List the installed applications that can open one file of a session's workspace, as names and identifiers; starts nothing, and a review folder gets none and a note (ADR-0155) |
@@ -617,7 +617,8 @@ The `main` window is laid out as follows.
   are navigation rows at the bottom, each led by an icon, drawn like the
   `settings` navigation (ADR-0137). At the panel's 200-pixel minimum the
   search field narrows so that the **View** menu stays inside the panel.
-- **Status bar.** The workspace, the branch, and an approvals segment.
+- **Status bar.** The workspace, the worktree's path when the session runs in
+  one, the branch, and an approvals segment.
   It has no model or provider control and shows no connection message
   (ADR-0084). The segment reads "N approvals waiting" with a
   **Review** button while the advisory count is above zero, and is hidden at
@@ -2037,9 +2038,9 @@ waits. The window shows:
   archive its sessions and remove it with **Remove worktree** or the CLI
   `workspace remove-worktree`, which remove its Git worktree too, and
   `settings_unregister_workspace` refuses a worktree with
-  `worktree_remove_instead`. A worktree session opens with the worktree's
-  folder in the status bar, and opening an archived worktree session again
-  asks for the removal offer, as archiving it did.
+  `worktree_remove_instead`. The status bar shows a worktree session's
+  workspace and, to its right, the worktree's path; opening an archived
+  worktree session again asks for the removal offer, as archiving it did.
 - **System.** Four groups, each with controls (ADR-0082, ADR-0088), on three
   pages since ADR-0136: **Toolchains** holds the toolchain and
   package-network profiles, **Skills** the skills with **Import skill…** in
@@ -2287,7 +2288,13 @@ waits. The window shows:
   nothing. A poisoned scope lock reads as no scope.
 - **Status bar.** A footer along the bottom of `main` shows the open
   session's workspace folder, its Git branch, and the approvals segment
-  (ADR-0064). Until ADR-0084 it also held a **Model** provider dropdown and
+  (ADR-0064). For a session worktree (ADR-0164), **Workspace** is the folder
+  of the workspace it was made from, and **Worktree**, to its right, is the
+  worktree's own folder. Both come from the `worktree` field of
+  `session_context`, which reads them from the settings store as display-safe
+  text. Until that read returns, or if the first one fails, **Workspace**
+  shows the worktree's folder, which is the session's recorded one.
+  Until ADR-0084 it also held a **Model** provider dropdown and
   a connection message; both are removed because the model box in the side
   panel footer chooses the provider and model per session (ADR-0071, ADR-0089)
   and shows the failure or
@@ -2326,7 +2333,7 @@ only the workspace summaries of `workspace_list` (each registered
 workspace's identifier, folder display text, and `model_tools`, `read`,
 `write`, and `execute` states), the endpoint text of
 `chat_defaults`, the model ids of `chat_models`, the enabled skill names of `session_skills`, the branch
-display of `session_context`, and the connection view, the session's model,
+and worktree folder display of `session_context`, and the connection view, the session's model,
 and the profile names, kinds, and endpoints of `connection_status`. None
 carries a credential.
 
