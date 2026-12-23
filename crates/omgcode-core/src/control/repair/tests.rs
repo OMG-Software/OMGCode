@@ -644,6 +644,75 @@ fn an_unsettled_grant_is_revoked_even_if_it_cannot_be_made_again() {
     );
     assert_eq!(revoked(&plan), ["manual"]);
     assert!(plan.to_grant().is_empty(), "{plan:?}");
+    // It is named as lost, and not also as left alone.
+    let [lost] = plan.unreplaced() else {
+        panic!("one grant is lost: {plan:?}");
+    };
+    assert_eq!(leaf(&lost.display), "manual");
+    assert_eq!(lost.reason, RepairSkip::NeedsAdministrator);
+    assert!(lost.chosen);
+    assert!(
+        plan.skipped()
+            .iter()
+            .all(|skipped| leaf(&skipped.display) != "manual"),
+        "{plan:?}"
+    );
+}
+
+/// Nothing can be granted for a workspace that is not where it was recorded,
+/// such as one on a drive that is not connected. Its active grants stay for
+/// the repair that follows its return; an unsettled one goes and is named.
+#[test]
+fn a_moved_workspace_keeps_its_active_grants() {
+    let mut scene = Scene::new();
+    let earlier = scene.release("omgcode-1");
+    let earlier = earlier.parent().expect("folder").to_path_buf();
+    let program = scene.release("omgcode-2");
+    let manual = scene.folder("manual");
+    let unsettled = scene.folder("unsettled");
+    let gone = scene.folder("gone");
+    scene.record(&earlier, READ);
+    scene.record(&manual, READ);
+    scene.record(&gone, READ);
+    scene
+        .store
+        .test_record_pending_grant(scene.workspace, &unsettled, READ);
+    fs::remove_dir(&gone).expect("delete");
+    let away = scene.base.join("away");
+    fs::rename(&scene.workspace_dir, &away).expect("move");
+
+    let plan = scene.plan(&program, &[]);
+    let mut removed = revoked(&plan);
+    removed.sort();
+    assert_eq!(removed, ["gone", "unsettled"]);
+    assert!(plan.to_grant().is_empty(), "{plan:?}");
+    assert!(
+        matches!(
+            plan.unreplaced(),
+            [lost] if leaf(&lost.display) == "unsettled"
+                && lost.reason == RepairSkip::WorkspaceMoved
+                && lost.chosen
+        ),
+        "{plan:?}"
+    );
+    for (name, reason) in [
+        ("app", RepairSkip::FolderChanged),
+        ("manual", RepairSkip::WorkspaceMoved),
+        ("omgcode-2", RepairSkip::WorkspaceMoved),
+    ] {
+        assert!(
+            plan.skipped()
+                .iter()
+                .any(|skipped| leaf(&skipped.display) == name && skipped.reason == reason),
+            "{name}: {plan:?}"
+        );
+    }
+
+    fs::rename(&away, &scene.workspace_dir).expect("move back");
+    let back = granted(&scene.plan(&program, &[]));
+    for name in ["app", "omgcode-2", "manual"] {
+        assert!(back.iter().any(|(folder, _)| folder == name), "{back:?}");
+    }
 }
 
 /// The limit on a container's grants is counted while planning, with the
@@ -773,6 +842,37 @@ fn a_connection_whose_program_is_in_the_release_folder_is_not_revoked() {
         }),
         "{plan:?}"
     );
+}
+
+/// A connection left out keeps its grants. One of them, on a folder that is
+/// gone, refuses the other connection's sign-in folder, so that one is left
+/// out as well, although it was checked first.
+#[test]
+fn a_connection_left_out_can_stop_another() {
+    let mut scene = Scene::new();
+    let elsewhere = scene.release("release");
+    let one = scene.connection("one");
+    let two = scene.connection("two");
+    let gone = scene.folder("gone");
+    for profile in [one, two] {
+        scene.store.test_record_claude_code_grants(profile, &gone);
+    }
+    fs::remove_dir(&gone).expect("delete");
+    assert_eq!(scene.plan(&elsewhere, &[]).connections().len(), 2);
+
+    let beside_two = scene.release("two-tool");
+    let plan = scene.plan(&beside_two, &[]);
+    assert!(plan.connections().is_empty(), "{plan:?}");
+    assert!(plan.to_revoke().is_empty(), "{plan:?}");
+    for (name, text) in [("one", "changed"), ("two", "two roles")] {
+        assert!(
+            plan.skipped().iter().any(|skipped| {
+                skipped.display == name
+                    && matches!(skipped.reason, RepairSkip::Refused(reason) if reason.contains(text))
+            }),
+            "{name}: {plan:?}"
+        );
+    }
 }
 
 /// A connection is refused while a workspace's grant on a missing folder

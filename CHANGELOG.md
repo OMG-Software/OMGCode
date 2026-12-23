@@ -247,6 +247,10 @@ Changes are recorded here before a release version is assigned.
   - Planning applies core's own grant rules, so an active grant that could not
     be made again, for example while a Claude Code sign-in folder is not where
     it was recorded, is named with the reason and no longer revoked.
+  - The same holds while a workspace's folder is not where it was recorded, for
+    example on a drive that is not connected.
+  - The confirmation names an unfinished grant that is removed and cannot be
+    made again, with the reason, instead of listing its folder as left alone.
   - A Claude Code connection keeps its grants while a workspace's grant that
     stays would refuse the new ones, or if two of its roles name one folder.
   - Near the limit of 32 grants, no grant is promised a place that another one

@@ -440,7 +440,8 @@ Rules:
   grants no longer work and which needed ones are missing, and applies the
   plan after one native confirmation that names each folder (ADR-0181). Use it
   after extracting a new copy of OMGCode. It makes no grant that the rules
-  here refuse, and does not revoke an active one it could not make again. It
+  here refuse, and does not revoke an active one it could not make again. A
+  `pending` or `revoking` one is removed even then, and named as such. It
   also grants each workspace's package cache root.
 - A per-workspace package cache root outside the development root and
   application storage is a valid read-execute grant target. Grant that root,

@@ -63,11 +63,14 @@ workspace with no way out.
    the same rules, counting what the plan itself revokes and grants, so a grant
    that would be refused is named instead. A workspace is planned again until
    nothing more is refused, because a grant that stays frees no place under
-   the limit; a folder that another planned grant reaches takes none. An active grant that cannot be made
-   again is then not revoked. Nor are a connection's grants while another
+   the limit; a folder that another planned grant reaches takes none. An active
+   grant that cannot be made again is then not revoked, also while its
+   workspace's own folder is not where it was recorded. Nor are a connection's grants while another
    grant that stays, such as one on a drive that is not connected or in a
    workspace left for the next plan, would refuse the new ones. A `pending` or
-   `revoking` grant is still revoked, because it refuses every run. A release folder
+   `revoking` grant is still revoked, because it refuses every run; if it
+   cannot be made again, the confirmation says so and why, and asks the
+   operator to grant a folder that nothing else records. A release folder
    that is a drive root, the home folder, or an ancestor of it is not granted.
    A folder whose list only an administrator can change is skipped. Every step
    is attempted, a grant whose list change fails is revoked again, and the

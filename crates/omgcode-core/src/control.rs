@@ -106,7 +106,7 @@ pub use provider::{
 };
 pub use repair::{
     AccessRepairOutcome, AccessRepairPlan, PlannedConnection, PlannedGrant, PlannedRevocation,
-    RepairFailure, RepairSkip, SkippedRepair,
+    RepairFailure, RepairSkip, SkippedRepair, UnreplacedGrant,
 };
 pub use review_host::{
     AccountLoggedIn, CredentialManagerLogin, CredentialManagerToken, GitHubSignIn,

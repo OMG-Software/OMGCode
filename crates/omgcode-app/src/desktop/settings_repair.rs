@@ -9,7 +9,7 @@
 
 use omgcode_core::control::{
     AccessRepairOutcome, AccessRepairPlan, CLAUDE_CODE_TURN_STOP_WAIT, CONTAINER_GRANTS_SUPPORTED,
-    ContainerGrantAccess, ControlError, PlannedConnection, SkippedRepair,
+    ContainerGrantAccess, ControlError, PlannedConnection, SkippedRepair, UnreplacedGrant,
     wait_for_claude_code_turns,
 };
 use omgcode_core::policy::WorkspaceId;
@@ -237,6 +237,27 @@ fn skipped_lines(skipped: &[SkippedRepair], shown: impl Fn(&str) -> &str) -> Str
     }))
 }
 
+/// Each folder that loses its grant for good, with the reason. None is left
+/// out, and one that no setting records says so.
+fn unreplaced_lines(grants: &[UnreplacedGrant]) -> String {
+    grants
+        .iter()
+        .map(|grant| {
+            let again = if grant.chosen {
+                ". You granted this folder yourself, and nothing else records it: grant it again on the Sandbox grants page"
+            } else {
+                ""
+            };
+            format!(
+                "  {}: {}{again}",
+                display_safe_line(&grant.display),
+                grant.reason.message()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Each folder once, with the workspaces it concerns beneath it, so that a
 /// release folder every workspace needs is one entry.
 fn folder_groups(steps: impl Iterator<Item = (String, String)>) -> String {
@@ -314,6 +335,12 @@ fn repair_confirmation(
                     .iter()
                     .map(|step| (step.display().to_owned(), workspace(step.workspace_id())))
             )
+        ));
+    }
+    if !plan.unreplaced().is_empty() {
+        message.push_str(&format!(
+            "\n\nOf those, these cannot be made again. Each was left unfinished, and stops every command of its workspace until it is removed:\n{}",
+            unreplaced_lines(plan.unreplaced())
         ));
     }
     let chosen: Vec<String> = plan
@@ -394,6 +421,23 @@ mod tests {
             text,
             "  C:\\omgcode\n    for O:\\a, O:\\b\n  O:\\a\n    for O:\\a"
         );
+    }
+
+    #[test]
+    fn a_grant_that_is_not_made_again_says_who_must_make_it() {
+        let grants: Vec<UnreplacedGrant> = (0..=MAX_LISTED)
+            .map(|index| UnreplacedGrant {
+                display: format!("C:\\tool-{index}"),
+                reason: RepairSkip::NeedsAdministrator,
+                chosen: index == 0,
+            })
+            .collect();
+        let text = unreplaced_lines(&grants);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), grants.len(), "none is cut");
+        assert!(lines[0].starts_with("  C:\\tool-0: only an administrator"));
+        assert!(lines[0].contains("grant it again on the Sandbox grants page"));
+        assert!(!lines[1].contains("yourself"), "{text}");
     }
 
     #[test]

@@ -181,6 +181,9 @@ pub enum RepairSkip {
     ReleaseUnavailable,
     /// No `omgcode` program is beside the desktop application.
     ProgramMissing,
+    /// The workspace's own folder is not where it was recorded, so nothing can
+    /// be granted to its container.
+    WorkspaceMoved,
     /// Core's grant rules refuse the folder.
     Refused(&'static str),
 }
@@ -207,6 +210,9 @@ impl RepairSkip {
             Self::ProgramMissing => {
                 "it is not beside the desktop application, so the access of the Git tools and Claude Code connections was not checked"
             }
+            Self::WorkspaceMoved => {
+                "its workspace's folder was moved, replaced, or deleted, or is on a drive that is not connected"
+            }
             Self::Refused(reason) => reason,
         }
     }
@@ -222,12 +228,25 @@ pub struct SkippedRepair {
     pub reason: RepairSkip,
 }
 
+/// A recorded grant the repair revokes and cannot make again.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnreplacedGrant {
+    /// The folder as display-safe text.
+    pub display: String,
+    /// Why no other grant can be made.
+    pub reason: RepairSkip,
+    /// Whether the operator chose the folder and nothing else records it, so
+    /// that no later repair knows it.
+    pub chosen: bool,
+}
+
 /// What a repair would change, planned before the operator confirms.
 /// Planning changes and records nothing.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AccessRepairPlan {
     revoke: Vec<PlannedRevocation>,
     grant: Vec<PlannedGrant>,
+    unreplaced: Vec<UnreplacedGrant>,
     connections: Vec<PlannedConnection>,
     skipped: Vec<SkippedRepair>,
     more: bool,
@@ -244,6 +263,13 @@ impl AccessRepairPlan {
     #[must_use]
     pub fn to_grant(&self) -> &[PlannedGrant] {
         &self.grant
+    }
+
+    /// The grants in [`Self::to_revoke`] that cannot be made again. Each was
+    /// left `pending` or `revoking`, which refuses every run of its workspace.
+    #[must_use]
+    pub fn unreplaced(&self) -> &[UnreplacedGrant] {
+        &self.unreplaced
     }
 
     /// The Claude Code connections whose grants are made, after revoking the
@@ -436,6 +462,7 @@ impl ControlStore {
             }
             plan.revoke.append(&mut group.revoke);
             plan.grant.append(&mut group.grant);
+            plan.unreplaced.append(&mut group.unreplaced);
             for skipped in group.skipped {
                 if !plan.skipped.contains(&skipped) {
                     plan.skipped.push(skipped);
@@ -504,8 +531,21 @@ impl ControlStore {
             let more =
                 self.plan_container_without(&refused, owner, release, checks, earlier, &mut plan);
             if more.is_empty() {
-                for refused in refused {
-                    plan.skip(&refused.need.record, refused.reason);
+                for RefusedNeed { need, reason, .. } in refused {
+                    let revoked = self.container_grants().iter().any(|status| {
+                        let grant = status.grant();
+                        grant.directory().same_directory(&need.record)
+                            && plan.revoke.iter().any(|step| step.grant_id == grant.id())
+                    });
+                    if revoked {
+                        plan.unreplaced.push(UnreplacedGrant {
+                            display: need.record.display(),
+                            reason,
+                            chosen: need.chosen,
+                        });
+                    } else {
+                        plan.skip(&need.record, reason);
+                    }
                 }
                 return plan;
             }
@@ -560,10 +600,7 @@ impl ControlStore {
             let Some(workspace) = self.workspace(member) else {
                 continue;
             };
-            if !workspace.directory.is_current().unwrap_or(false) {
-                plan.skip(&workspace.directory, RepairSkip::FolderChanged);
-                continue;
-            }
+            let moved = !workspace.directory.is_current().unwrap_or(false);
             let mut wanted: Vec<Need> = Vec::new();
             for need in self.container_needs(workspace, release, &revoked, plan) {
                 let covered = kept.iter().any(|status| {
@@ -606,6 +643,26 @@ impl ControlStore {
                     continue;
                 }
                 wanted.push(need);
+            }
+            if moved {
+                // Nothing can be granted until the folder is back, so each
+                // grant that needs a replacement is refused one. The folder
+                // itself is already named, as one that is not current.
+                more.extend(
+                    wanted
+                        .into_iter()
+                        .filter(|need| {
+                            revoked
+                                .iter()
+                                .any(|status| is_replaced_by(status, &need.record, release))
+                        })
+                        .map(|need| RefusedNeed {
+                            workspace: member,
+                            need,
+                            reason: RepairSkip::WorkspaceMoved,
+                        }),
+                );
+                continue;
             }
             // A grant reaches everything beneath its folder, so an ordinary
             // read grant inside another planned folder is not needed. It goes
@@ -1099,14 +1156,23 @@ fn stays_recorded(
     refused: &[RefusedNeed],
     release: Option<&DirectoryRecord>,
 ) -> bool {
-    let directory = status.grant().directory();
     status.state() == ContainerGrantState::Active
-        && refused.iter().any(|refused| {
-            let record = &refused.need.record;
-            directory.same_directory(record)
-                || is_release(directory)
-                    && release.is_some_and(|release| release.same_directory(record))
-        })
+        && refused
+            .iter()
+            .any(|refused| is_replaced_by(status, &refused.need.record, release))
+}
+
+/// Whether a grant on `record` would take the place of the revoked one: it is
+/// on the same folder, or on the running release's when that one is on an
+/// earlier release's.
+fn is_replaced_by(
+    status: &ContainerGrantStatus,
+    record: &DirectoryRecord,
+    release: Option<&DirectoryRecord>,
+) -> bool {
+    let directory = status.grant().directory();
+    directory.same_directory(record)
+        || is_release(directory) && release.is_some_and(|release| release.same_directory(record))
 }
 
 /// Whether the folder holds the programs of an OMGCode release.
