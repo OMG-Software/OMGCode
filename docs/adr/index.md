@@ -178,7 +178,7 @@ meaningful alternative does not need an ADR.
 | [0161: Read the Secret Service before opening a session](0161-read-the-secret-service-before-opening-a-session.md) | Accepted | 2026-12-15 |
 | [0162: Check GitHub for a newer version and download it for the operator to install](0162-check-github-for-a-newer-version-and-download-it-for-the-operator-to-install.md) | Accepted | 2026-12-15 |
 | [0163: Name the GTK program after the application identifier](0163-name-the-gtk-program-after-the-application-identifier.md) | Accepted | 2026-12-15 |
-| [0164: Create a Git worktree for each session under a worktree root](0164-create-a-git-worktree-for-each-session-under-a-worktree-root.md) | Accepted; amends ADR-0149 | 2026-12-15 |
+| [0164: Create a Git worktree for each session under a worktree root](0164-create-a-git-worktree-for-each-session-under-a-worktree-root.md) | Accepted; amends ADR-0149; amended by ADR-0183 | 2026-12-15 |
 | [0165: Accept an empty alternates file](0165-accept-an-empty-alternates-file.md) | Accepted; amends ADR-0133, ADR-0160 | 2026-12-16 |
 | [0166: Name the failed lockdown check](0166-name-the-failed-lockdown-check.md) | Accepted; amends ADR-0109 | 2026-12-17 |
 | [0167: Show a decided approval's recorded request in History](0167-show-a-decided-approvals-recorded-request-in-history.md) | Accepted; amends ADR-0046, ADR-0065 | 2026-12-17 |
@@ -195,3 +195,4 @@ meaningful alternative does not need an ADR.
 | [0180: Search only the system folder for libraries loaded by name](0180-search-only-the-system-folder-for-libraries-loaded-by-name.md) | Accepted; amends ADR-0124 | 2026-12-22 |
 | [0181: Repair every sandbox grant at once, and allow editor notes in a fetch's repository configuration](0181-repair-every-sandbox-grant-at-once.md) | Accepted; amends ADR-0139, ADR-0149 | 2026-12-22 |
 | [0182: Fail a pull request only for the advisories it brings in](0182-fail-a-pull-request-only-for-the-advisories-it-brings-in.md) | Accepted; amends ADR-0172 | 2026-12-22 |
+| [0183: Choose a workspace's source control account only in its settings](0183-choose-a-workspaces-source-control-account-only-in-its-settings.md) | Accepted; amends ADR-0164 | 2026-12-23 |

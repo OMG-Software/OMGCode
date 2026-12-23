@@ -2433,3 +2433,8 @@ mark {
   font-size: 12px;
   line-height: 1.45;
 }
+
+/* A failed fetch puts Git's message and OMGCode's advice on lines of their own (ADR-0183). */
+.dialog .error {
+  white-space: pre-line;
+}

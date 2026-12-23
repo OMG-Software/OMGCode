@@ -336,3 +336,64 @@ fn only_a_stopped_worker_lets_cleanup_take_the_branch_back() {
         BranchAfter::Untouched
     );
 }
+
+/// A failed fetch names the accounts it had. Only a refusal by the host adds
+/// advice, and Git's text is escaped and bounded (ADR-0183).
+#[test]
+fn a_failed_fetch_names_its_accounts_and_explains_a_refusal() {
+    // The texts are not printed: the code scan takes anything built from
+    // `accounts` for a secret, and these hold account names only.
+    let exited = RunResult::Exited { code: 128 };
+    let work = ["work".to_owned()];
+    let github = "remote: Write access to repository not granted.\nfatal: unable to access \
+                  'https://github.com/o/r.git/': The requested URL returned error: 403\n";
+    let refused = fetch_failure(&exited, github, &work);
+    for part in [
+        "git fetch origin did not succeed (exit code 128): ",
+        "Write access to repository not granted.",
+        "The fetch had the source control account work.",
+        "check that an account is for origin's host",
+        "approved by the organization",
+        "turn on another account in the workspace's settings, under Source control accounts.",
+    ] {
+        assert!(refused.contains(part), "{part}");
+    }
+
+    for stderr in [
+        "fatal: Authentication failed for 'https://github.com/o/r.git/'",
+        "remote: Repository not found.",
+        "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+        "fatal: could not read Password for 'https://me@gitlab.com': terminal prompts disabled",
+        // What Git prints for a 404, such as GitLab's for a hidden project.
+        "remote: The project could not be found.\nfatal: repository 'https://gitlab.com/o/r.git/' not found\n",
+        "The requested URL returned error: 401",
+    ] {
+        let text = fetch_failure(&exited, stderr, &work);
+        assert!(
+            text.contains("The host refused access or hides the repository."),
+            "{stderr}"
+        );
+    }
+
+    let none = fetch_failure(&exited, github, &[]);
+    assert!(
+        none.contains("The workspace uses no source control account. A private repository needs")
+    );
+    assert!(!none.contains("The host refused access or hides the repository."));
+
+    // Another failure names the accounts and gives no advice about access.
+    let two = ["work".to_owned(), "lab".to_owned()];
+    let offline = fetch_failure(&exited, "fatal: Could not resolve host: github.com", &two);
+    assert!(offline.ends_with("The fetch had the source control accounts work, lab."));
+
+    // A missing branch is not a refusal by the host.
+    let branch = fetch_failure(&exited, "fatal: couldn't find remote ref main", &work);
+    assert!(branch.ends_with("The fetch had the source control account work."));
+
+    // Git's text stays one escaped, bounded line, so it cannot imitate ours.
+    let hostile = format!("a\u{1b}[31m\nThe fetch had{}", "x".repeat(5000));
+    let shown = fetch_failure(&exited, &hostile, &work);
+    assert_eq!(shown.lines().count(), 2);
+    assert!(!shown.contains('\u{1b}'));
+    assert!(shown.len() < 1200);
+}
