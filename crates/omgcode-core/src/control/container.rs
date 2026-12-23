@@ -473,7 +473,8 @@ impl ControlStore {
         expected_revision: u64,
     ) -> Result<ContainerGrant, ControlError> {
         self.check_revision(expected_revision)?;
-        let directory = self.prepare_grant(kind, workspace_id, path, access, &[])?;
+        let directory =
+            self.prepare_grant(kind, workspace_id, path, access, &GrantBatch::default())?;
         if confirmed.is_some_and(|confirmed| !confirmed.same_directory(&directory)) {
             return Err(ControlError::GrantRefused(
                 "a folder changed after its grant was confirmed; review the change again",
@@ -537,25 +538,29 @@ impl ControlStore {
         paths: &[PathBuf],
         access: ContainerGrantAccess,
     ) -> Result<(), (usize, ControlError)> {
-        let mut batch: Vec<DirectoryRecord> = Vec::with_capacity(paths.len());
+        let mut granted: Vec<(WorkspaceId, DirectoryRecord)> = Vec::with_capacity(paths.len());
         for (index, path) in paths.iter().enumerate() {
+            let batch = GrantBatch {
+                granted: &granted,
+                ..GrantBatch::default()
+            };
             let directory = self
                 .prepare_grant(GrantKind::Ordinary, workspace_id, path, access, &batch)
                 .map_err(|error| (index, error))?;
-            batch.push(directory);
+            granted.push((workspace_id, directory));
         }
         Ok(())
     }
 
-    /// Every check a grant passes before its intent is recorded. `batch` is
-    /// the folders that earlier grants of the same batch would record first.
+    /// Capture the folder at `path` and apply every check a grant passes
+    /// before its intent is recorded.
     fn prepare_grant(
         &self,
         kind: GrantKind,
         workspace_id: WorkspaceId,
         path: &Path,
         access: ContainerGrantAccess,
-        batch: &[DirectoryRecord],
+        batch: &GrantBatch<'_>,
     ) -> Result<DirectoryRecord, ControlError> {
         if !CONTAINER_GRANTS_SUPPORTED {
             return Err(ControlError::Container(std::io::Error::new(
@@ -563,6 +568,22 @@ impl ControlStore {
                 "container grants exist only on Windows",
             )));
         }
+        let directory = DirectoryRecord::capture(path)?;
+        self.check_grant_rules(kind, workspace_id, &directory, access, batch)?;
+        Ok(directory)
+    }
+
+    /// The rules for a grant on `directory`, once the changes in `batch` are
+    /// made. A repair plan uses them on every platform, so it plans no grant
+    /// that would be refused after its revocations (ADR-0181).
+    pub(super) fn check_grant_rules(
+        &self,
+        kind: GrantKind,
+        workspace_id: WorkspaceId,
+        directory: &DirectoryRecord,
+        access: ContainerGrantAccess,
+        batch: &GrantBatch<'_>,
+    ) -> Result<(), ControlError> {
         let workspace = self
             .workspace(workspace_id)
             .ok_or(ControlError::UnknownWorkspace)?;
@@ -570,15 +591,14 @@ impl ControlStore {
             Some(worktree) => self.check_worktree_scope(worktree)?,
             None => self.check_directory_scope(&workspace.directory)?,
         }
-        let directory = DirectoryRecord::capture(path)?;
-        self.check_storage_overlap(&directory)?;
+        self.check_storage_overlap(directory)?;
         // A worktree workspace runs in its parent's container and follows
         // its parent's grants. Its one grant of its own is read-write on its
         // folder, which creating it records (ADR-0164).
         if let Some(worktree) = self.worktree(workspace_id)
             && !(kind == GrantKind::Ordinary
                 && access == ContainerGrantAccess::ReadWrite
-                && worktree.directory().same_directory(&directory))
+                && worktree.directory().same_directory(directory))
         {
             return Err(ControlError::Worktree(
                 super::WorktreeRefusal::FollowsParent,
@@ -588,10 +608,17 @@ impl ControlStore {
         // folder is granted once per container: revoking one record must not
         // remove access another still relies on.
         let owner = self.settings_owner(workspace_id);
-        if self.snapshot.container_grants.iter().any(|status| {
-            status.grant.workspace_id != workspace_id
-                && self.settings_owner(status.grant.workspace_id) == owner
-                && status.grant.directory.same_directory(&directory)
+        let held = || {
+            self.snapshot
+                .container_grants
+                .iter()
+                .map(|status| &status.grant)
+                .filter(|grant| !batch.revoked.contains(&grant.id))
+        };
+        if held().any(|grant| {
+            grant.workspace_id != workspace_id
+                && self.settings_owner(grant.workspace_id) == owner
+                && grant.directory.same_directory(directory)
         }) {
             return Err(ControlError::GrantRefused(
                 "this directory already has a grant in the workspace's container, through its \
@@ -599,53 +626,55 @@ impl ControlStore {
             ));
         }
         if kind == GrantKind::Ordinary {
-            self.check_grant_scope(&workspace.directory, &directory, access)?;
+            self.check_grant_scope(&workspace.directory, directory, access)?;
             if self
                 .granted_folders(workspace_id)
-                .any(|folder| folder.directory().same_directory(&directory))
+                .any(|folder| folder.directory().same_directory(directory))
             {
                 return Err(ControlError::GrantRefused(
                     "this directory is already a granted folder for the workspace; remove it first",
                 ));
             }
         }
-        if self.overlaps_claude_code_sign_in(&directory, None)? {
+        if self.overlaps_claude_code_sign_in(directory, None)? {
             return Err(ControlError::GrantRefused(
                 "a container grant must not overlap a Claude Code sign-in folder",
             ));
         }
-        if self.container_grant_on(workspace_id, &directory).is_some() {
+        if held().any(|grant| {
+            grant.workspace_id == workspace_id && grant.directory.same_directory(directory)
+        }) {
             return Err(ControlError::GrantRefused(
                 "this directory already has a grant for the workspace; revoke it first",
             ));
         }
-        if batch
-            .iter()
-            .any(|earlier| earlier.same_directory(&directory))
-        {
+        let in_container = || {
+            batch
+                .granted
+                .iter()
+                .filter(|(workspace, _)| self.settings_owner(*workspace) == owner)
+        };
+        if in_container().any(|(_, earlier)| earlier.same_directory(directory)) {
             return Err(ControlError::GrantRefused(
                 "this directory is granted twice in one batch",
             ));
         }
         // The limit is the container's, which a workspace shares with its
         // session worktrees (ADR-0164).
-        let held = self
-            .snapshot
-            .container_grants
-            .iter()
-            .filter(|status| self.settings_owner(status.grant.workspace_id) == owner)
+        let container = held()
+            .filter(|grant| self.settings_owner(grant.workspace_id) == owner)
             .count();
-        if held + batch.len() >= MAX_GRANTS_PER_WORKSPACE {
+        if container + in_container().count() >= MAX_GRANTS_PER_WORKSPACE {
             return Err(ControlError::GrantRefused(
                 "a workspace container can hold at most 32 grants; revoke one first",
             ));
         }
-        if self.snapshot.container_grants.len() + batch.len() >= MAX_GRANTS {
+        if held().count() + batch.granted.len() >= MAX_GRANTS {
             return Err(ControlError::GrantRefused(
                 "at most 256 container grants can be recorded; revoke one first",
             ));
         }
-        Ok(directory)
+        Ok(())
     }
 
     /// Remove a recorded grant from its directory and record the outcome.
@@ -747,9 +776,18 @@ impl ControlStore {
     }
 }
 
+/// What the same batch changes before a grant is made.
+#[derive(Clone, Copy, Default)]
+pub(super) struct GrantBatch<'a> {
+    /// The recorded grants it revokes.
+    pub(super) revoked: &'a [Uuid],
+    /// The folders it grants earlier, each with its workspace.
+    pub(super) granted: &'a [(WorkspaceId, DirectoryRecord)],
+}
+
 /// Which scope rule a container grant is held to.
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum GrantKind {
+pub(super) enum GrantKind {
     /// A grant the operator asks for directly: read-write only on the
     /// workspace, and read-execute inside it or outside the development root.
     Ordinary,

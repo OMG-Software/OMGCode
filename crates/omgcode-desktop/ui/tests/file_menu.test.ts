@@ -631,7 +631,9 @@ describe("the diff view (ADR-0160)", () => {
     expect(viewer.element.textContent).toContain(
       `Showing the first ${MAX_ROWS.toLocaleString("en")} of ${count.toLocaleString("en")} lines`,
     );
-  });
+    // Drawing every row up to the limit is slow in jsdom, and took longer
+    // than the default five seconds in CI.
+  }, 30_000);
 });
 
 describe("wrapping lines", () => {

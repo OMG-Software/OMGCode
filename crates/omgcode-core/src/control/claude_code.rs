@@ -484,7 +484,7 @@ impl ControlStore {
                 "the Claude sign-in folder must be an existing folder; create it and sign in with `claude auth login` first",
             )
         })?;
-        self.check_config_folder(&config_folder, None)?;
+        self.check_config_folder(&config_folder, None, &[])?;
         if config_folder.same_directory(&program_folder) {
             return Err(ControlError::ProviderRefused(
                 "the Claude sign-in folder must not be the program's folder",
@@ -575,12 +575,7 @@ impl ControlStore {
         if confirmed.is_some_and(|confirmed| !confirmed.same_directory(&relay)) {
             return Err(ControlError::DirectoryChanged);
         }
-        self.check_readable_folder(&relay, Some(profile_id))?;
-        if !setup.program_folder.is_current()? || !setup.config_folder.is_current()? {
-            return Err(ControlError::DirectoryChanged);
-        }
-        self.check_readable_folder(&setup.program_folder, Some(profile_id))?;
-        self.check_config_folder(&setup.config_folder, Some(profile_id))?;
+        self.check_claude_code_folders(profile_id, &setup, &relay, &[])?;
         let planned = [
             (ClaudeCodeGrantRole::Program, setup.program_folder.clone()),
             (
@@ -607,8 +602,8 @@ impl ControlStore {
                 }
                 None => {}
             }
-            // Read-execute folders are shared by several roles only in odd
-            // setups; one ACE per folder keeps revocation exact.
+            // The roles were compared above, but not the runtime folder or
+            // the folders of the connection's other grants.
             if todo
                 .iter()
                 .any(|(_, earlier)| earlier.same_directory(&directory))
@@ -842,7 +837,7 @@ impl ControlStore {
         let config_folder = setup.live_config_folder()?;
         // The sign-in folder must still be outside everything a model-run
         // program can reach, which can have changed since it was recorded.
-        self.check_config_folder(&setup.config_folder, Some(profile_id))?;
+        self.check_config_folder(&setup.config_folder, Some(profile_id), &[])?;
         let relay_program = std::fs::canonicalize(relay_program)?;
         let relay_folder = relay_program.parent().ok_or(ControlError::GrantRefused(
             "the relay program has no folder",
@@ -986,6 +981,35 @@ impl ControlStore {
         Ok(())
     }
 
+    /// The folder rules [`Self::grant_claude_code`] applies to a connection
+    /// whose relay is in `relay`, once the grants in `leaving` are revoked, so
+    /// that a repair plans no connection it would revoke and then refuse
+    /// (ADR-0181).
+    pub(super) fn check_claude_code_folders(
+        &self,
+        profile_id: Uuid,
+        setup: &ClaudeCodeSetup,
+        relay: &DirectoryRecord,
+        leaving: &[Uuid],
+    ) -> Result<(), ControlError> {
+        // Read-execute folders are shared by several roles only in odd
+        // setups; one ACE per folder keeps revocation exact.
+        if relay.same_directory(&setup.program_folder)
+            || relay.same_directory(&setup.config_folder)
+            || setup.program_folder.same_directory(&setup.config_folder)
+        {
+            return Err(ControlError::GrantRefused(
+                "two roles of this connection name the same folder",
+            ));
+        }
+        self.check_readable_folder(relay, Some(profile_id))?;
+        if !setup.program_folder.is_current()? || !setup.config_folder.is_current()? {
+            return Err(ControlError::DirectoryChanged);
+        }
+        self.check_readable_folder(&setup.program_folder, Some(profile_id))?;
+        self.check_config_folder(&setup.config_folder, Some(profile_id), leaving)
+    }
+
     /// Refuse a sign-in folder that is too broad or that any other part of
     /// OMGCode can reach: it must not overlap application storage, the
     /// development root, any workspace, any granted folder, any workspace
@@ -994,11 +1018,13 @@ impl ControlStore {
     /// folder that a turn record of such a connection names, so no model file
     /// tool, model-run program, or other connection's process can read it. A grant
     /// record whose folder changed proves nothing about where its
-    /// access-control entry now is, so it is refused until revoked.
+    /// access-control entry now is, so it is refused until revoked. The
+    /// grants in `leaving`, which a repair revokes first, are left out.
     fn check_config_folder(
         &self,
         directory: &DirectoryRecord,
         profile: Option<Uuid>,
+        leaving: &[Uuid],
     ) -> Result<(), ControlError> {
         check_not_broad(directory)?;
         if directory.contains(&self.data_directory)? || self.data_directory.contains(directory)? {
@@ -1032,6 +1058,9 @@ impl ControlStore {
         // program folder of a removed connection, while a turn reads them.
         self.check_turn_scopes(directory, profile)?;
         for status in &self.snapshot.container_grants {
+            if leaving.contains(&status.grant().id()) {
+                continue;
+            }
             let granted = status.grant().directory();
             if !granted.is_current()? {
                 return Err(ControlError::ProviderRefused(
@@ -1066,6 +1095,7 @@ impl ControlStore {
             // connections' sign-in folders below; the runtime folder lies in
             // application storage.
             if Some(status.grant.profile_id) == profile
+                || leaving.contains(&status.grant.id)
                 || !matches!(
                     status.grant.role,
                     ClaudeCodeGrantRole::Program | ClaudeCodeGrantRole::Relay
