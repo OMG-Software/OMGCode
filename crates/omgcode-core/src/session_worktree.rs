@@ -931,11 +931,14 @@ fn fetch_failure(result: &RunResult, stderr: &str, accounts: &[String]) -> Strin
     let refused = ACCESS_REFUSALS.iter().any(|phrase| text.contains(phrase));
     let advice = match (refused, accounts.is_empty()) {
         (false, _) => "",
-        (true, true) => " A private repository needs one: choose an account for the fetch.",
+        (true, true) => {
+            " A private repository needs one: turn one on in the workspace's settings, under Source control accounts."
+        }
         (true, false) => {
             " The host refused access. Check that the account's token has not expired, covers \
              this repository, may read its contents, and is approved by the organization that \
-             owns it, or choose another account."
+             owns it, or turn on another account in the workspace's settings, under Source \
+             control accounts."
         }
     };
     format!(

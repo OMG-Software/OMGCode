@@ -1222,9 +1222,9 @@ A session can run in its own Git worktree
   provides `git` on its `PATH`. A failed fetch creates nothing
   (`worktree_fetch_failed`). Git's message is shown escaped, followed by the
   names of the accounts the fetch had and, when the host refused access, what
-  to check about the token. The dialog can first change the account the
-  workspace uses, after a native confirmation
-  ([ADR-0183](adr/0183-choose-the-fetch-account-in-the-new-session-dialog.md)).
+  to check about the token. The account is chosen on the workspace's page in
+  the `settings` window, not in the new-session dialog
+  ([ADR-0183](adr/0183-choose-a-workspaces-source-control-account-only-in-its-settings.md)).
   Without a fetch, origin's branches are as last fetched.
 - **Settings follow the parent.** A worktree workspace has the parent's
   preferences, tool limits, `web_fetch` allowlist, toolchain profile

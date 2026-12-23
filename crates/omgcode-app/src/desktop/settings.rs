@@ -99,7 +99,7 @@ fn git_worker_view(store: &ControlStore, workspace: WorkspaceId, inner: &Inner) 
 
 /// The names of the source control accounts the workspace uses
 /// (ADR-0149), in the order selected.
-pub(super) fn source_control_account_names(
+fn source_control_account_names(
     store: &ControlStore,
     workspace_id: omgcode_core::policy::WorkspaceId,
 ) -> Vec<String> {

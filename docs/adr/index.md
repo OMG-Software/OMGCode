@@ -73,7 +73,7 @@ meaningful alternative does not need an ADR.
 | [0056: Send registry credentials to one declared origin](0056-send-registry-credentials-to-one-declared-origin.md) | Accepted | 2026-11-17 |
 | [0057: Import skills into a private registry and load them on explicit selection](0057-import-skills-into-a-private-registry-and-load-them-on-explicit-selection.md) | Accepted, amended by ADR-0082 | 2026-11-18 |
 | [0058: Stage the latest release as a draft before the swap](0058-stage-the-latest-release-as-a-draft-before-the-swap.md) | Accepted | 2026-11-18 |
-| [0059: Configure trusted settings in an isolated desktop settings window](0059-configure-trusted-settings-in-an-isolated-desktop-settings-window.md) | Accepted, amended by ADR-0080, ADR-0082, ADR-0088, and ADR-0183 | 2026-11-18 |
+| [0059: Configure trusted settings in an isolated desktop settings window](0059-configure-trusted-settings-in-an-isolated-desktop-settings-window.md) | Accepted, amended by ADR-0080, ADR-0082, and ADR-0088 | 2026-11-18 |
 | [0060: Change workspace settings from the desktop with native dialogs](0060-change-workspace-settings-from-the-desktop-with-native-dialogs.md) | Accepted, amended by ADR-0081 and ADR-0088 | 2026-11-19 |
 | [0061: Check every recorded settings state in run watchers](0061-check-every-recorded-settings-state-in-run-watchers.md) | Accepted | 2026-11-19 |
 | [0062: Send the desktop message on Enter as a saved chat preference](0062-send-the-desktop-message-on-enter-as-a-saved-chat-preference.md) | Accepted | 2026-11-19 |
@@ -163,7 +163,7 @@ meaningful alternative does not need an ADR.
 | [0146: Say why a review could not reach its pull request, and show how to create a token](0146-say-why-a-review-could-not-reach-its-pull-request-and-show-how-to-create-a-token.md) | Accepted | 2026-12-05 |
 | [0147: Give a bound gh profile a GitHub review host's token](0147-give-a-bound-gh-profile-a-github-review-hosts-token.md) | Accepted | 2026-12-05 |
 | [0148: Sign a GitHub review host in through the OAuth device flow](0148-sign-a-github-review-host-in-through-the-oauth-device-flow.md) | Accepted | 2026-12-07 |
-| [0149: Sign source control accounts in through Git Credential Manager and give validated git and gh runs a workspace's accounts](0149-sign-source-control-accounts-in-through-git-credential-manager-and-give-validated-git-and-gh-runs-a-workspaces-accounts.md) | Accepted; amended by ADR-0181, ADR-0183 | 2026-12-09 |
+| [0149: Sign source control accounts in through Git Credential Manager and give validated git and gh runs a workspace's accounts](0149-sign-source-control-accounts-in-through-git-credential-manager-and-give-validated-git-and-gh-runs-a-workspaces-accounts.md) | Accepted; amended by ADR-0181 | 2026-12-09 |
 | [0150: Configure the chat completion timeout and default tool calls to 500](0150-configure-the-chat-completion-timeout-and-default-tool-calls-to-500.md) | Accepted | 2026-12-14 |
 | [0151: Publish Linux distribution packages in the latest release](0151-publish-linux-distribution-packages-in-the-latest-release.md) | Accepted | 2026-12-14 |
 | [0152: Guide a first run through setup in the settings window](0152-guide-a-first-run-through-setup-in-the-settings-window.md) | Accepted | 2026-12-14 |
@@ -195,4 +195,4 @@ meaningful alternative does not need an ADR.
 | [0180: Search only the system folder for libraries loaded by name](0180-search-only-the-system-folder-for-libraries-loaded-by-name.md) | Accepted; amends ADR-0124 | 2026-12-22 |
 | [0181: Repair every sandbox grant at once, and allow editor notes in a fetch's repository configuration](0181-repair-every-sandbox-grant-at-once.md) | Accepted; amends ADR-0139, ADR-0149 | 2026-12-22 |
 | [0182: Fail a pull request only for the advisories it brings in](0182-fail-a-pull-request-only-for-the-advisories-it-brings-in.md) | Accepted; amends ADR-0172 | 2026-12-22 |
-| [0183: Choose the source control account of a new session's fetch in its dialog](0183-choose-the-fetch-account-in-the-new-session-dialog.md) | Accepted; amends ADR-0059, ADR-0149, ADR-0164 | 2026-12-23 |
+| [0183: Choose a workspace's source control account only in its settings](0183-choose-a-workspaces-source-control-account-only-in-its-settings.md) | Accepted; amends ADR-0164 | 2026-12-23 |

@@ -15,10 +15,9 @@ use omgcode_app::desktop::{
     ReviewOperationRequest, ReviewOperationState, ReviewProgressView, ReviewRemoveResult,
     ReviewSkillList, ReviewSkillView, ReviewStartRequest, SearchHit, SearchRequest, SearchResult,
     SearchRoleDto, SessionCreateRequest, SessionRequest, SessionStatus, SessionSummary,
-    SessionTree, SnippetPart, SourceControlAccountChoice, ToolOutcomeDto, ToolsMode,
-    TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest, TreeSort, TreeView,
-    WorkspaceAccountSelectRequest, WorkspaceChoice, WorkspaceGroup, WorkspaceList, WorktreeOffer,
-    WorktreeRemoval, WorktreeRemoveRequest,
+    SessionTree, SnippetPart, ToolOutcomeDto, ToolsMode, TranscriptEntry, TranscriptPage,
+    TranscriptRequest, TreeRequest, TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup,
+    WorkspaceList, WorktreeOffer, WorktreeRemoval, WorktreeRemoveRequest,
 };
 use omgcode_core::policy::Access;
 use omgcode_core::review::fetch::Phase;
@@ -431,23 +430,11 @@ fn workspace_and_approval_responses_have_exactly_the_declared_keys() {
             write: Access::Deny,
             execute: Access::Prompt,
             parent_workspace_id: None,
-            source_control_accounts: vec!["work".to_owned()],
         }],
-        source_control_accounts: vec![account_choice()],
     });
     assert_shape(
         &list,
-        &[
-            ("development_root_set", "bool"),
-            ("workspaces", "array"),
-            ("source_control_accounts", "array"),
-        ],
-    );
-    // ADR-0183: an account is a name and a host in words. A username, a
-    // binding, or a sign-in state would be a new key here.
-    assert_shape(
-        &list["source_control_accounts"][0],
-        &[("name", "string"), ("host", "string")],
+        &[("development_root_set", "bool"), ("workspaces", "array")],
     );
     assert_shape(
         &list["workspaces"][0],
@@ -459,7 +446,6 @@ fn workspace_and_approval_responses_have_exactly_the_declared_keys() {
             ("write", "string"),
             ("execute", "string"),
             ("parent_workspace_id", "string|null"),
-            ("source_control_accounts", "array"),
         ],
     );
     assert_shape(
@@ -768,9 +754,7 @@ fn every_serialized_interface_has_exactly_the_fields_types_ts_declares() {
             write: Access::Deny,
             execute: Access::Deny,
             parent_workspace_id: Some(id()),
-            source_control_accounts: Vec::new(),
         }],
-        source_control_accounts: vec![account_choice()],
     });
     let detail = json_of(&ApprovalDetail {
         approval: approval_view(false),
@@ -886,10 +870,6 @@ fn every_serialized_interface_has_exactly_the_fields_types_ts_declares() {
         ("ChatStatus", keys_of(&status)),
         ("WorkspaceChoice", keys_of(&workspaces["workspaces"][0])),
         ("WorkspaceList", keys_of(&workspaces)),
-        (
-            "SourceControlAccountChoice",
-            keys_of(&workspaces["source_control_accounts"][0]),
-        ),
         ("ApprovalView", keys_of(&list["approvals"][0])),
         ("ApprovalList", keys_of(&list)),
         ("ApprovalField", keys_of(&detail["fields"][0])),
@@ -1365,36 +1345,6 @@ fn requests_reject_unknown_fields_and_wrong_values() {
         ),
         "an extra settings field",
     );
-}
-
-fn account_choice() -> SourceControlAccountChoice {
-    SourceControlAccountChoice {
-        name: "work".to_owned(),
-        host: "GitHub".to_owned(),
-    }
-}
-
-/// ADR-0183: the account choice names a workspace and an account, and has no
-/// field for a token, a revision, or a path.
-#[test]
-fn an_account_choice_names_a_workspace_and_an_account_only() {
-    let client = fs::read_to_string(CLIENT_TS).expect("client.ts");
-    assert!(
-        client.contains("\"workspace_account_select\", { workspace_id: workspaceId, account }")
-    );
-    let WorkspaceAccountSelectRequest {
-        workspace_id: _,
-        account,
-    } = wire(json!({"workspace_id": Uuid::new_v4(), "account": "work"}));
-    assert_eq!(account, "work");
-    for extra in ["token", "revision", "path", "username"] {
-        let mut request = json!({"workspace_id": Uuid::new_v4(), "account": "work"});
-        request[extra] = json!("x");
-        assert!(
-            serde_json::from_value::<WorkspaceAccountSelectRequest>(request).is_err(),
-            "{extra}"
-        );
-    }
 }
 
 #[test]

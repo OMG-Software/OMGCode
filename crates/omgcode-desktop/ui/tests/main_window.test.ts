@@ -1302,11 +1302,7 @@ describe("approvals segment and new session", () => {
 
   it("sends the operator to Settings to register workspaces when none exist", async () => {
     await start({
-      workspace_list: () => ({
-        development_root_set: false,
-        workspaces: [],
-        source_control_accounts: [],
-      }),
+      workspace_list: () => ({ development_root_set: false, workspaces: [] }),
       settings_show_window: () => null,
     });
     buttonByText(root, "New session").click();
@@ -1353,10 +1349,8 @@ describe("approvals segment and new session", () => {
             write: "prompt",
             execute: "deny",
             parent_workspace_id: null,
-            source_control_accounts: [],
           },
         ],
-        source_control_accounts: [],
       }),
       connection_status: () => connectionStatus({ choices: [cloud, plan, ollama] }),
       session_create: () => created,

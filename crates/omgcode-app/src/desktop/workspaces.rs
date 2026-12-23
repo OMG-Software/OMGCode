@@ -5,24 +5,17 @@
 //! the settings store, never from the caller.
 
 use omgcode_core::session::{SessionError, SessionJournal};
-use omgcode_core::turn::display_safe_line;
 
 use super::DesktopService;
 use super::error::DesktopError;
 use super::sessions::refreshed_summary;
-use super::settings::source_control_account_names;
 use super::settings_changes::ChangeGuard;
 use super::state::folder_of_directory;
-use super::wire::{
-    SessionCreateRequest, SessionSummary, SourceControlAccountChoice, WorkspaceChoice,
-    WorkspaceList,
-};
+use super::wire::{SessionCreateRequest, SessionSummary, WorkspaceChoice, WorkspaceList};
 use crate::create_session;
 
 impl DesktopService {
-    /// List the workspaces the operator registered, with their preferences
-    /// and the names of the source control accounts they use, and every
-    /// recorded account by name and host (ADR-0183).
+    /// List the workspaces the operator registered, with their preferences.
     ///
     /// Without a settings store the list is empty and `development_root_set` is
     /// false. The store is opened and released inside this call.
@@ -36,7 +29,6 @@ impl DesktopService {
             return Ok(WorkspaceList {
                 development_root_set: false,
                 workspaces: Vec::new(),
-                source_control_accounts: Vec::new(),
             });
         };
         let development_root_set = store.has_development_root();
@@ -54,23 +46,13 @@ impl DesktopService {
                     parent_workspace_id: store
                         .worktree(workspace.id())
                         .map(|record| *record.parent_id().as_uuid()),
-                    source_control_accounts: source_control_account_names(&store, workspace.id()),
                 }
-            })
-            .collect();
-        let source_control_accounts = store
-            .review_hosts()
-            .iter()
-            .map(|status| SourceControlAccountChoice {
-                name: display_safe_line(status.name()),
-                host: display_safe_line(&status.endpoint().describe()),
             })
             .collect();
         drop(store);
         Ok(WorkspaceList {
             development_root_set,
             workspaces,
-            source_control_accounts,
         })
     }
 

@@ -1,6 +1,6 @@
 # 0164: Create a Git worktree for each session under a worktree root
 
-- Status: Accepted; amended by [ADR-0183](0183-choose-the-fetch-account-in-the-new-session-dialog.md)
+- Status: Accepted; amended by [ADR-0183](0183-choose-a-workspaces-source-control-account-only-in-its-settings.md)
 - Date: 2026-12-15
 - Builds on: [ADR-0133](0133-read-git-history-for-the-model-in-a-confined-worker.md)
   (confined Git worker), [ADR-0134](0134-write-git-changes-for-the-model-behind-a-git-preference.md)

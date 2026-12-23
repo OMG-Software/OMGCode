@@ -1,7 +1,6 @@
 # 0149: Sign source control accounts in through Git Credential Manager and give validated git and gh runs a workspace's accounts
 
 - Status: Accepted; amended by [ADR-0181](0181-repair-every-sandbox-grant-at-once.md)
-  and [ADR-0183](0183-choose-the-fetch-account-in-the-new-session-dialog.md)
 - Date: 2026-12-09
 
 ## Context

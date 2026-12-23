@@ -351,7 +351,7 @@ fn a_failed_fetch_names_its_accounts_and_explains_a_refusal() {
         "Write access to repository not granted.",
         "The fetch had the source control account work.",
         "approved by the organization",
-        "choose another account",
+        "turn on another account in the workspace's settings, under Source control accounts.",
     ] {
         assert!(refused.contains(part), "{part}: {refused}");
     }

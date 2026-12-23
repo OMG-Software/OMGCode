@@ -188,9 +188,7 @@ development root, `<development root>/.worktrees` by default), registers it
 as a worktree workspace that follows its parent's settings, and the confined
 worker creates branch `omgcode/<slug>-<hex>` at the main branch with `gix`,
 running no program. **Fetch origin first** runs one confined, credentialed
-`git fetch origin` first and needs task networking; the dialog can first
-change the source control account the workspace uses, after a native
-confirmation (ADR-0183). After archive the
+`git fetch origin` first and needs task networking. After archive the
 `main` window offers to remove a clean worktree. Only Linux was tested,
 through the real worker; no worktree was created from the running desktop
 ([ADR-0164](docs/adr/0164-create-a-git-worktree-for-each-session-under-a-worktree-root.md)). Chat offers tools only for a

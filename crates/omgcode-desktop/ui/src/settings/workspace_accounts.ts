@@ -6,7 +6,8 @@ import { facts, settingInfo } from "./parts";
 /** Help for the workspace's source control accounts (ADR-0149). */
 export const ACCOUNTS_HELP =
   "The model's git push, fetch, pull, clone, and ls-remote in this workspace, and gh for a " +
-  "GitHub account, use the accounts turned on here. Each such command still needs Execute and " +
+  "GitHub account, use the accounts turned on here, and so does a new session's Fetch origin " +
+  "first. A worktree uses its parent's. Each such command still needs Execute and " +
   "Task network, and a system dialog names the account and where its token goes before it is " +
   "turned on. Turning one off stops the runs that use it. One account of each host at a time: " +
   "turning on a second replaces the first.";

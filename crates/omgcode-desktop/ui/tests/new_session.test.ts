@@ -4,7 +4,6 @@ import type {
   ConnectionChoice,
   SessionSetup,
   SessionSummary,
-  SourceControlAccountChoice,
   WorkspaceChoice,
 } from "../src/ipc/types";
 import {
@@ -14,13 +13,7 @@ import {
   HOSTED_WARNING,
   UNLISTED_SUFFIX,
 } from "../src/main/model_picker";
-import {
-  ACCOUNT_HELP,
-  createNewSessionDialog,
-  FETCH_HELP,
-  type NewSessionDialog,
-  NO_ACCOUNTS,
-} from "../src/main/new_session";
+import { createNewSessionDialog, FETCH_HELP, type NewSessionDialog } from "../src/main/new_session";
 import {
   buttonByText,
   choose,
@@ -36,18 +29,12 @@ import {
 const WORKSPACE: WorkspaceChoice = {
   workspace_id: "w1",
   parent_workspace_id: null,
-  source_control_accounts: ["github"],
   folder_display: "C:\\work",
   model_tools: true,
   read: "allow",
   write: "prompt",
   execute: "deny",
 };
-
-const ACCOUNTS: SourceControlAccountChoice[] = [
-  { name: "github", host: "GitHub" },
-  { name: "work-token", host: "GitHub" },
-];
 
 const OLLAMA: ConnectionChoice = {
   name: "ollama",
@@ -90,11 +77,7 @@ let created: Array<{ session: SessionSummary; folder: string }>;
 
 function mount(handlers: Record<string, Handler> = {}): void {
   ipc = installFakeIpc({
-    workspace_list: () => ({
-      development_root_set: true,
-      workspaces: [WORKSPACE],
-      source_control_accounts: ACCOUNTS,
-    }),
+    workspace_list: () => ({ development_root_set: true, workspaces: [WORKSPACE] }),
     connection_status: () => connectionStatus(),
     session_setup: () => prepared(),
     session_create: () => session({ session_id: "s-new", title: "Fresh" }),
@@ -167,11 +150,7 @@ describe("new session dialog: loading workspaces", () => {
     void dialog.show();
     await settle();
     closeFromOutside();
-    list.resolve({
-      development_root_set: true,
-      workspaces: [WORKSPACE],
-      source_control_accounts: ACCOUNTS,
-    });
+    list.resolve({ development_root_set: true, workspaces: [WORKSPACE] });
     await settle();
     expect(ipc.callsTo("connection_status")).toHaveLength(0);
     expect(dialog.element.querySelector("select")).toBeNull();
@@ -498,11 +477,7 @@ describe("new session dialog: creating", () => {
 describe("new session dialog: no workspace", () => {
   it("sends the operator to Settings, and says nothing when Settings cannot open", async () => {
     await show({
-      workspace_list: () => ({
-        development_root_set: false,
-        workspaces: [],
-        source_control_accounts: ACCOUNTS,
-      }),
+      workspace_list: () => ({ development_root_set: false, workspaces: [] }),
       settings_show_window: () => rejection("window_unavailable", "gone"),
     });
     expect(dialog.element.textContent).toContain("register a workspace in Settings");
@@ -556,7 +531,7 @@ describe("new session dialog: worktree (ADR-0164)", () => {
     for (const fact of [
       "execute, read, write, and task networking preferences set to Allow or Ask",
       "a Git toolchain profile assigned to the workspace",
-      "a source control account for a private remote",
+      "a source control account for a private remote, turned on in the workspace's settings",
       "A worktree without a fetch needs none of these.",
       "the branch that origin/HEAD points to, or else the first of origin/main, origin/master, main, and master",
     ]) {
@@ -590,11 +565,7 @@ describe("new session dialog: worktree (ADR-0164)", () => {
 
   it("hides the worktree choices for a workspace that is itself a worktree", async () => {
     await show({
-      workspace_list: () => ({
-        development_root_set: true,
-        workspaces: [WORKSPACE, WORKTREE],
-        source_control_accounts: ACCOUNTS,
-      }),
+      workspace_list: () => ({ development_root_set: true, workspaces: [WORKSPACE, WORKTREE] }),
     });
     const fields = field(".worktree-fields");
     expect(fields.hidden).toBe(false);
@@ -648,123 +619,5 @@ describe("new session dialog: worktree (ADR-0164)", () => {
     await create();
     expect(ipc.callsTo("session_tree")).toHaveLength(0);
     expect(created[0]?.folder).toBe(WORKSPACE.folder_display);
-  });
-
-  describe("the fetch's source control account (ADR-0183)", () => {
-    const accountSelect = (): HTMLSelectElement => field('[aria-label="Source control account"]');
-    const accountFields = (): HTMLElement => field(".worktree-account");
-    const optionTexts = (): (string | null)[] =>
-      Array.from(accountSelect().options, (option) => option.textContent);
-
-    /** The names of the calls that change something, in order. */
-    const changes = (): string[] =>
-      ipc.calls
-        .map((call) => call.command)
-        .filter((name) => name === "workspace_account_select" || name === "session_create");
-
-    it("offers the accounts only while a fetch is wanted, the workspace's own first", async () => {
-      await show();
-      expect(accountFields().hidden).toBe(true);
-      toggle(check("Fetch origin first"));
-      expect(accountFields().hidden).toBe(false);
-      expect(accountFields().textContent).toContain(ACCOUNT_HELP);
-      expect(accountSelect().value).toBe("");
-      expect(optionTexts()).toEqual(["Workspace's own: github", "work-token · GitHub"]);
-      toggle(check("Create a worktree"));
-      expect(accountFields().hidden).toBe(true);
-    });
-
-    it("changes no account when the workspace's own is kept", async () => {
-      await show();
-      toggle(check("Fetch origin first"));
-      expect(await create()).toMatchObject({ fetch: true });
-      expect(changes()).toEqual(["session_create"]);
-    });
-
-    it("changes the workspace's account before the fetch", async () => {
-      await show({ workspace_account_select: () => ["work-token"] });
-      toggle(check("Fetch origin first"));
-      choose(accountSelect(), "work-token");
-      expect(await create()).toMatchObject({ workspace_id: "w1", worktree: true, fetch: true });
-      expect(changes()).toEqual(["workspace_account_select", "session_create"]);
-      expect(ipc.callsTo("workspace_account_select")[0]?.args).toEqual({
-        workspace_id: "w1",
-        account: "work-token",
-      });
-      expect(created).toHaveLength(1);
-    });
-
-    it("sends no account that was chosen before the fetch was turned off", async () => {
-      await show();
-      toggle(check("Fetch origin first"));
-      choose(accountSelect(), "work-token");
-      toggle(check("Fetch origin first"));
-      expect(await create()).toMatchObject({ worktree: true, fetch: false });
-      expect(changes()).toEqual(["session_create"]);
-    });
-
-    it("creates nothing and keeps the prepared provider when the change is declined", async () => {
-      await show({
-        workspace_account_select: () => rejection("cancelled", "No change was made."),
-      });
-      toggle(check("Fetch origin first"));
-      choose(accountSelect(), "work-token");
-      await create();
-      expect(changes()).toEqual(["workspace_account_select"]);
-      expect(errorLine().textContent).toBe("No change was made. (cancelled)");
-      expect(accountSelect().value).toBe("work-token");
-      expect(accountSelect().disabled).toBe(false);
-      // The setup was not redeemed, so another try needs no new one.
-      expect(modelSelect().value).toBe("qwen");
-      choose(accountSelect(), "");
-      buttonByText(dialog.element, "Create").click();
-      await settle();
-      expect(created).toHaveLength(1);
-      expect(setupCalls()).toHaveLength(1);
-    });
-
-    it("shows the new account as the workspace's own when the fetch then fails", async () => {
-      await show({
-        workspace_account_select: () => ["work-token"],
-        session_create: () => rejection("worktree_fetch_failed", "refused"),
-      });
-      toggle(check("Fetch origin first"));
-      choose(accountSelect(), "work-token");
-      await create();
-      expect(errorLine().textContent).toBe("refused (worktree_fetch_failed)");
-      expect(accountSelect().value).toBe("");
-      expect(optionTexts()).toEqual(["Workspace's own: work-token", "github · GitHub"]);
-    });
-
-    it("offers each workspace its own accounts and forgets a choice for another one", async () => {
-      const other = { ...WORKSPACE, workspace_id: "w3", source_control_accounts: [] };
-      await show({
-        workspace_list: () => ({
-          development_root_set: true,
-          workspaces: [WORKSPACE, other],
-          source_control_accounts: ACCOUNTS,
-        }),
-      });
-      toggle(check("Fetch origin first"));
-      choose(accountSelect(), "work-token");
-      choose(field('[aria-label="Workspace"]'), "w3");
-      expect(accountSelect().value).toBe("");
-      expect(optionTexts()).toEqual(["No account", "github · GitHub", "work-token · GitHub"]);
-    });
-
-    it("says where to add an account when none is recorded", async () => {
-      await show({
-        workspace_list: () => ({
-          development_root_set: true,
-          workspaces: [{ ...WORKSPACE, source_control_accounts: [] }],
-          source_control_accounts: [],
-        }),
-      });
-      toggle(check("Fetch origin first"));
-      expect(accountFields().textContent).toBe(NO_ACCOUNTS);
-      expect(accountFields().querySelector("select")).toBeNull();
-      expect(await create()).toMatchObject({ fetch: true });
-      expect(changes()).toEqual(["session_create"]);
-    });
   });
 });

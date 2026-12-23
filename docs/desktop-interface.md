@@ -362,7 +362,7 @@ there is unverified.
 
 ## Windows and commands
 
-The shell has three webview windows and 125 commands (53 in `main`, 3 in `approvals`, and 69 in `settings`). No other command exists.
+The shell has three webview windows and 124 commands (52 in `main`, 3 in `approvals`, and 69 in `settings`). No other command exists.
 No command accepts a host path. Sessions are addressed by UUID, workspaces by
 their registered identifier, and approvals by identifier.
 
@@ -375,8 +375,7 @@ their registered identifier, and approvals by identifier.
 | `session_archive` | main | Archive an idle session |
 | `session_restore` | main | Restore an archived session |
 | `session_interrupt` | main | Close a session's unfinished turn as `operator_interrupted` |
-| `workspace_list` | main | List the registered workspaces a session can be created in, with the names of the source control accounts each uses, and every recorded account by name and host (ADR-0183) |
-| `workspace_account_select` | main | After a native confirmation, let the workspace a new session will start in use a recorded source control account, and return the names of the accounts it then uses; takes the workspace identifier and the account name (ADR-0183) |
+| `workspace_list` | main | List the registered workspaces a session can be created in |
 | `session_setup` | main | Prepare a recorded provider choice and obtain its models and supported effort values for a new session |
 | `session_create` | main | Create a session in a registered workspace and save its initial model choices; with `worktree`, first create a Git worktree of the workspace and create the session there, and with `fetch`, run one confined `git fetch origin` before that (ADR-0164) |
 | `chat_defaults` | main | Return the endpoint the next turn uses and the saved or built-in chat preferences |
@@ -1022,13 +1021,11 @@ A new session is created in a workspace the operator has already registered
 in the `settings` window or with the trusted CLI. The webview cannot name a
 folder. `workspace_list`
 returns each registered workspace with its folder display text and its
-`model_tools`, `read`, `write`, and `execute` preferences and the names of its
-source control accounts. A workspace whose
+`model_tools`, `read`, `write`, and `execute` preferences. A workspace whose
 folder was recorded by another operating system cannot be used to create a
 session here. When no workspace is registered, the new-session dialog offers
 **Open settings**, which calls `settings_show_window`. The `main` window
-registers no workspace itself, and changes only the source control account a
-workspace uses, as described below.
+registers and changes no workspace itself.
 
 The **New session** dialog contains **Workspace**, **Title**, **Provider**,
 **Model**, and **Effort**. **Follow Settings default** uses the active model
@@ -1060,21 +1057,7 @@ to it, and a source control account for a private remote, and that a
 worktree without a fetch needs none of these. It also gives the base order:
 the branch that `origin/HEAD` points to, or else the first of `origin/main`,
 `origin/master`, `main`, and `master` that exists, with origin's branches as
-last fetched when there is no fetch.
-
-Since 0.110.0, turning **Fetch origin first** on shows **Source control
-account**
-([ADR-0183](adr/0183-choose-the-fetch-account-in-the-new-session-dialog.md)).
-Its first entry is what the workspace uses now, and keeping it changes
-nothing. Choosing another account changes the workspace, for all its sessions,
-when **Create** is pressed: `workspace_account_select` shows the native
-confirmation of the workspace page's switch, with a note on that wider effect,
-before `session_create` runs. A declined change creates nothing and keeps the
-rest of the form. An accepted one stays when the fetch then fails, and the
-dialog shows it as the workspace's own. A failed fetch names the accounts it
-had and, when the host refused access, says what to check about the token.
-
-With **Create a worktree** on, `session_create`
+last fetched when there is no fetch. With the box on, `session_create`
 creates the worktree and its workspace before the session, and on a failure
 creates no session and undoes the worktree as far as it can. When the undo
 is incomplete, the error says what was left: a workspace that is still

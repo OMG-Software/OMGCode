@@ -1426,29 +1426,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             write: w.write,
             execute: w.execute,
             parent_workspace_id: w.parent_workspace_id,
-            // A worktree has its parent's accounts (ADR-0164).
-            source_control_accounts: clone(
-              settings.workspaces.find((p) => p.workspace_id === w.parent_workspace_id)
-                ?.source_control_accounts ?? w.source_control_accounts,
-            ),
-          })),
-          source_control_accounts: settings.review_hosts.map((host) => ({
-            name: host.name,
-            host: host.kind_label,
           })),
         };
-      // Like core (ADR-0183): the confirmation is accepted here, and an account the workspace
-      // already uses changes nothing.
-      case "workspace_account_select": {
-        refuseWorktreeChange(args);
-        const workspace = mockWorkspace(args);
-        const account = mockAccount(str(args, "account"));
-        if (!workspace.source_control_accounts.includes(account.name)) {
-          selectMockAccount(workspace, account);
-          settings.revision += 1;
-        }
-        return clone(workspace.source_control_accounts);
-      }
       case "session_setup": {
         const target = args.provider as SessionSetupProvider;
         if (target.kind === "refresh") {
@@ -2425,7 +2404,15 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
       case "settings_select_source_control_account":
         return changeSettings(args, () => {
           const workspace = mockWorkspace(args);
-          selectMockAccount(workspace, mockAccount(str(args, "account")));
+          const account = mockAccount(str(args, "account"));
+          const sameHost = (name: string): boolean => {
+            const other = settings.review_hosts.find((entry) => mockSameName(entry.name, name));
+            return other?.kind === account.kind && other.rest_origin === account.rest_origin;
+          };
+          workspace.source_control_accounts = [
+            ...workspace.source_control_accounts.filter((name) => !sameHost(name)),
+            account.name,
+          ];
         });
       case "settings_deselect_source_control_account":
         return changeSettings(args, () => {
@@ -3204,18 +3191,6 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
   }
 
   /** Applies one mock settings change after the same revision check as core. */
-  /** Lets `workspace` use `account`, which replaces an account of the same host. */
-  function selectMockAccount(workspace: WorkspaceSettingsView, account: ReviewHostView): void {
-    const sameHost = (name: string): boolean => {
-      const other = settings.review_hosts.find((entry) => mockSameName(entry.name, name));
-      return other?.kind === account.kind && other.rest_origin === account.rest_origin;
-    };
-    workspace.source_control_accounts = [
-      ...workspace.source_control_accounts.filter((name) => !sameHost(name)),
-      account.name,
-    ];
-  }
-
   /** Like core (ADR-0164): a session worktree follows its parent, so its own settings stay. */
   function refuseWorktreeChange(args: Record<string, unknown>): void {
     if (mockWorkspace(args).parent_workspace_id !== null) {
