@@ -240,6 +240,27 @@ Changes are recorded here before a release version is assigned.
 
 ### Fixed
 
+- Version 0.109.1: **Repair sandbox access…** plans only what it can finish
+  ([ADR-0181](docs/adr/0181-repair-every-sandbox-grant-at-once.md)).
+  - A workspace's package cache root is granted too. Without it every run was
+    refused while the repair said that all was in place.
+  - Planning applies core's own grant rules, so an active grant that could not
+    be made again, for example while a Claude Code sign-in folder is not where
+    it was recorded, is named with the reason and no longer revoked.
+  - The same holds while a workspace's folder is not where it was recorded, for
+    example on a drive that is not connected.
+  - The confirmation names an unfinished grant that is removed and cannot be
+    made again, with the reason, instead of listing its folder as left alone.
+  - A Claude Code connection keeps its grants while a workspace's grant that
+    stays would refuse the new ones, or if two of its roles name one folder.
+  - Near the limit of 32 grants, no grant is promised a place that another one
+    keeps, and a folder that another planned grant reaches takes no place.
+  - A missing `omgcode` program beside the desktop application is reported.
+  - The planning was tested on Linux with scripted access checks. No native
+    dialog was observed.
+  - The frontend test that draws the longest comparison has a 30-second limit,
+    because it took longer than the default five seconds in CI.
+
 - Version 0.108.8: on Windows, a library loaded by name comes only from the
   system folder
   ([ADR-0180](docs/adr/0180-search-only-the-system-folder-for-libraries-loaded-by-name.md)).

@@ -640,11 +640,11 @@ fn connections_keep_separate_sign_in_folders() {
         .expect("a separate folder");
     let (_, setup) = store.claude_code_setup("claude").expect("setup");
     store
-        .check_config_folder(&setup.config_folder, Some(profile.id()))
+        .check_config_folder(&setup.config_folder, Some(profile.id()), &[])
         .expect("an unchanged connection passes its own check");
     assert!(
         store
-            .check_config_folder(&setup.config_folder, None)
+            .check_config_folder(&setup.config_folder, None, &[])
             .is_err(),
         "without the exception the connection's own folder overlaps"
     );
