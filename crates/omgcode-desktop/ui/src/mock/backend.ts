@@ -2674,8 +2674,8 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
           });
         });
       // Like Rust (ADR-0181): grants that did not settle are made again, each workspace gets its
-      // own folder, the worker's, and its assigned profiles' roots, and each Claude Code connection
-      // its four. The confirmation is accepted.
+      // own folder, the worker's, its assigned profiles' roots, and its package cache root, and each
+      // Claude Code connection its four. The confirmation is accepted.
       case "settings_repair_access":
         return changeSettings(args, () => {
           if (!settings.container_grants_supported) {
@@ -2700,6 +2700,7 @@ export function createMockBackend(now: () => number = Date.now): { invoke: Invok
             settings.toolchain_profiles
               .filter((profile) => mockAssigned(workspace, profile.name))
               .flatMap((profile) => profile.read_only_roots)
+              .concat(workspace.package_cache_root ?? [])
               .filter((root) => mockGrantNeed(workspace.workspace_id, root) === "needs_grant")
               .map((root) => ({ workspace_id: workspace.workspace_id, root })),
           );

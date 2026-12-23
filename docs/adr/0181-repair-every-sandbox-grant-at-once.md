@@ -36,8 +36,9 @@ workspace with no way out.
    deleted, whose access-list entry is gone or too weak, or that is on an
    earlier release's folder that nothing else needs. It plans to grant what is
    then missing: read-write on the workspace's and each worktree's own folder,
-   and read-execute on the running release's folder and the assigned
-   profiles' roots; each granted folder with `execute` gets the access
+   and read-execute on the running release's folder, the assigned
+   profiles' roots, and the workspace's package cache root, without which its
+   runs are refused; each granted folder with `execute` gets the access
    recorded for it. A usable read-execute grant the operator chose is
    made again when only its entry was lost. A grant whose entry cannot be read
    is kept and named, never reported as in place; a connection with one such
@@ -48,7 +49,8 @@ workspace with no way out.
    the confirmation lists it apart. All connections are revoked before any is
    granted, because a grant on a folder that is gone refuses the sign-in
    folder of every other connection. A running release whose folder cannot be
-   opened is named, not taken as absent.
+   opened is named, not taken as absent, and so is a missing `omgcode` program
+   beside the desktop application.
 3. **One confirmation.** The native dialog names every folder with its access
    and workspaces, every grant removed, every connection with its folders, and
    what is left alone and why. A plan holds about 40 steps, whole workspaces at a time, and
@@ -57,7 +59,18 @@ workspace with no way out.
    plan holds each folder's identity, also the running release's for a
    connection, so another folder put at the same path is refused.
 4. **No new rule.** Every step uses the existing grant and revoke methods,
-   with their scope, overlap, identity, and limit checks. A release folder
+   with their scope, overlap, identity, and limit checks. Planning applies
+   the same rules, counting what the plan itself revokes and grants, so a grant
+   that would be refused is named instead. A workspace is planned again until
+   nothing more is refused, because a grant that stays frees no place under
+   the limit; a folder that another planned grant reaches takes none. An active
+   grant that cannot be made again is then not revoked, also while its
+   workspace's own folder is not where it was recorded. Nor are a connection's grants while another
+   grant that stays, such as one on a drive that is not connected or in a
+   workspace left for the next plan, would refuse the new ones. A `pending` or
+   `revoking` grant is still revoked, because it refuses every run; if it
+   cannot be made again, the confirmation says so and why, and asks the
+   operator to grant a folder that nothing else records. A release folder
    that is a drive root, the home folder, or an ancestor of it is not granted.
    A folder whose list only an administrator can change is skipped. Every step
    is attempted, a grant whose list change fails is revoked again, and the
@@ -114,8 +127,11 @@ workspace with no way out.
   does not know it. The confirmation and the error ask the operator to grant
   it again.
 - Another extension's key can still refuse a fetch. The refusal names it.
-- The Windows code was type-checked on Linux. Its tests run only in CI, and no
-  native dialog was observed.
+- While a Claude Code connection's sign-in folder is not where it was recorded,
+  core refuses every container grant. The repair then says so for each folder,
+  and works again once the folder is restored or the connection is removed.
+- The Windows tests pass in CI, with real access lists. The repair was not
+  observed in the running desktop application, nor was its native dialog.
 
 ## References
 
