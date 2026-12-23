@@ -19,7 +19,7 @@ containment.
 | Pinned development toolchain | Rust 1.99.1 in `rust-toolchain.toml`, with rustfmt and Clippy |
 | Webview and frontend prerequisites | Windows needs the WebView2 runtime. Linux needs the WebKitGTK 4.1 development packages to build ([Desktop shell](#desktop-shell)). The frontend build needs Node 24. No other version is qualified |
 | Desktop shell | Prototype `omgcode-desktop`. Built, tested, and driven end to end on Windows 11 build 26300 with WebView2 on 2026-11-16. On WSL 6.6 (Ubuntu 24.04) it compiled against WebKitGTK and its tests passed, but no window has been opened on Linux. CI builds and tests it on Ubuntu and Windows Server 2025 ([repository checks](repository-checks.md#rust-and-frontend-workflows)). No Windows installer; CI publishes testing archives and Linux packages |
-| Session index | `rusqlite` with bundled SQLite 3.54.1, so a C compiler is required on every build host. Tested on Windows 11 build 26300 and WSL 6.6 only; the Linux run covered the Unix-only inspection branch and the link-refusal tests |
+| Session index | `rusqlite` with bundled SQLite 3.55.0, so a C compiler is required on every build host. With an earlier SQLite, tested on Windows 11 build 26300 and WSL 6.6 only; the Linux run covered the Unix-only inspection branch and the link-refusal tests |
 | User-project toolchains | Required; native installed/managed profile matrix not yet qualified |
 | Workspace directory identity | Configuration-only metadata check; required native ID and creation time must be available |
 | Workspace file broker | Bounded read/list/exclusive-create/single-directory creation through trusted CLI commands; release filesystem support is not qualified |

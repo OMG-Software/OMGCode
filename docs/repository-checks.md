@@ -191,7 +191,7 @@ deliberately when the implementation needs them.
 packages on Ubuntu (`libwebkit2gtk-4.1-dev`, `build-essential`, `curl`, `wget`,
 `file`, `libxdo-dev`, `libssl-dev`, `libayatana-appindicator3-dev`, and
 `librsvg2-dev`), sets up Node 24 with `actions/setup-node` pinned to a full
-commit (v7.1.0), and runs `npm ci` and `npm run build` in
+commit (v7.2.0), and runs `npm ci` and `npm run build` in
 `crates/omgcode-desktop/ui`. The desktop crate embeds `ui/dist` at compile time,
 so every workspace-wide Cargo step needs that build first.
 
@@ -645,6 +645,11 @@ job fails on a real advisory. After the Linux credential store moved to zbus
 the three remaining exceptions: 602 Cargo and 153 npm packages, no other
 advisory. The audit also passed on `main` at `64e797c3` in Testing build run
 51033355930 on 2026-12-22. No scheduled run has happened yet.
+
+Since version 0.110.1 `osv-scanner.toml` lists no exception. On 2026-12-23 a
+local query of the OSV API with every name and version in both lockfiles, 572
+Cargo and 150 npm packages, returned no advisory. That is not a run of the
+scanner.
 
 The comparison with the base branch ran on its own pull request on 2026-12-22.
 Run 51050172093 passed with no advisory. Run 51050443775 restored an old

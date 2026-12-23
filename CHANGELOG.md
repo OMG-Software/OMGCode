@@ -226,6 +226,37 @@ Changes are recorded here before a release version is assigned.
 
 ### Changed
 
+- Version 0.110.1: dependency updates. All three remaining dependency audit
+  exceptions end, and a native confirmation on Linux shows its text exactly.
+  - **Fixed: `%` in a Linux confirmation.** `rfd` 0.17 gave a message to GTK as
+    a format string, so a `%` in a folder name could garble the text the
+    operator confirms, or crash the desktop. `rfd` 0.18 shows it as given.
+    Windows was not affected.
+  - **Desktop.** Tauri 2.12.6 to 2.13.1, `tauri-build` 2.7.5 to 2.8.1, `rfd`
+    0.17.2 to 0.18.0, and `glib` 0.18.5 to 0.22.11. They move together,
+    because Tauri 2.13 uses `gtk` 0.19. Linux still uses GTK 3 and WebKitGTK
+    4.1.
+  - **Core.** `rusqlite` 0.43.0 to 0.44.0, which bundles SQLite 3.55.0 instead
+    of 3.54.1; `saphyr-parser` 0.3.4 to 0.4.1; and every other crate to its
+    newest compatible version.
+  - **Audit exceptions.** `osv-scanner.toml` drops RUSTSEC-2024-0429 (`glib`
+    0.18), RUSTSEC-2024-0370 (`proc-macro-error`), and RUSTSEC-2026-0543
+    (`chrono`), because the crates left `Cargo.lock`. None remains.
+  - **Lockfile.** `Cargo.lock` goes from 622 to 577 packages. Six names join,
+    none with a build script: `async-channel`, `concurrent-queue`,
+    `event-listener`, `event-listener-strategy`, and `parking` through Tao,
+    and `objc2-uniform-type-identifiers`, which only macOS would build.
+  - **Frontend.** `@tauri-apps/api` 2.13.0, `@tauri-apps/cli` 2.13.1,
+    TypeScript 7.1.2, Vite 8.4.5, Vitest and its coverage provider 5.1.2,
+    jsdom 31.3.0, and Biome 2.6.12, which formats short union types on one
+    line and adds seven warnings about the order of CSS rules.
+  - **CI actions.** `setup-node` 7.2.0, `codeql-action` 4.39.7, which fixes
+    GHSA-r4rr-x8p7-qv2x, and `sonarqube-scan-action` 9.0.0.
+  - **Not updated.** `windows` and `windows-sys` stay at 0.62.2 and 0.61.2, the
+    versions Tauri and `rfd` use.
+  - **Observed.** On Fedora 45 the release desktop started in a headless
+    Wayland session and drew its `main` and `settings` windows. No native
+    dialog was opened, and nothing was run on Windows.
 - A pull request fails the dependency audit only for an advisory it brings in.
   One that its base branch already has is a warning. The daily scan of `main`
   and the scan before a Testing build publishes still fail on every advisory

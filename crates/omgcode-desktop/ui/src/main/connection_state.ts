@@ -12,13 +12,7 @@ export const CONNECTION_UNCHANGED = "The model provider was not changed.";
  * effort choice (ADR-0102); `busy` and `message` change only what the dropdowns show.
  */
 export type ConnectionChange =
-  | "opening"
-  | "read"
-  | "selected"
-  | "model"
-  | "effort"
-  | "busy"
-  | "message";
+  "opening" | "read" | "selected" | "model" | "effort" | "busy" | "message";
 
 export interface ConnectionModel {
   /** The open session, or `null` when none is open. */

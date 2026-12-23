@@ -19,12 +19,7 @@ import { developmentRoot, workspaceBlock, worktreeRoot } from "./workspaces_sect
 
 /** The guide's steps, in order; `done` is the summary after the five. */
 export type SetupStep =
-  | "root"
-  | "toolchains"
-  | "source_control"
-  | "connections"
-  | "workspace"
-  | "done";
+  "root" | "toolchains" | "source_control" | "connections" | "workspace" | "done";
 
 /** One step: its label in the step list, its page title, and its help line. */
 interface StepInfo {

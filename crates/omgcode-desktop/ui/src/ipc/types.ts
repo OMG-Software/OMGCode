@@ -364,13 +364,7 @@ export interface UpdateDownloadResult {
 
 export type ApprovalState = "pending" | "approved" | "denied" | "consumed" | "expired";
 export type ApprovalOperation =
-  | "command"
-  | "file_read"
-  | "file_write"
-  | "git_push"
-  | "git_write"
-  | "memory"
-  | "network";
+  "command" | "file_read" | "file_write" | "git_push" | "git_write" | "memory" | "network";
 
 export interface ApprovalView {
   id: string;
@@ -409,8 +403,7 @@ export type AllowHostState = "offered" | "not_allow" | "full" | "unavailable";
  * `unavailable`: the host is listed already or is not a valid host name.
  */
 export type AllowHostView =
-  | { state: "offered"; host: string }
-  | { state: Exclude<AllowHostState, "offered"> };
+  { state: "offered"; host: string } | { state: Exclude<AllowHostState, "offered"> };
 
 export interface ApprovalDetail {
   approval: ApprovalView;
@@ -1053,11 +1046,7 @@ export interface ContainerGrantView {
  * (ADR-0103). `not_applicable` off Windows or with no workspace selected.
  */
 export type RootGrantNeed =
-  | "not_applicable"
-  | "readable"
-  | "needs_grant"
-  | "needs_administrator"
-  | "unknown";
+  "not_applicable" | "readable" | "needs_grant" | "needs_administrator" | "unknown";
 
 export type ToolchainFamily =
   | "rust"
@@ -1385,11 +1374,7 @@ export interface WorktreeOffer {
 
 /** What happened to a removed worktree's branch (ADR-0164). Unmerged work is never deleted. */
 export type WorktreeBranchOutcome =
-  | "deleted"
-  | "kept"
-  | "kept_not_merged"
-  | "kept_no_identity"
-  | "kept_unavailable";
+  "deleted" | "kept" | "kept_not_merged" | "kept_no_identity" | "kept_unavailable";
 
 /** What `worktree_remove` did. */
 export interface WorktreeRemoval {

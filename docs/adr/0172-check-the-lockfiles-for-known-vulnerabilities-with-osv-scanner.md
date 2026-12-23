@@ -80,7 +80,10 @@ or hiding later advisories.
   (zbus 5, which the Linux Secret Service store and `secret-service` 5.2 use);
   and `chrono`, which `Cargo.lock` lists but no target builds. ADR-0175
   moved the store to zbus 6 and `secret-service` 6 and removed the three
-  zbus 5 exceptions (RUSTSEC-2026-0370, -0371, and -0372); three remain.
+  zbus 5 exceptions (RUSTSEC-2026-0370, -0371, and -0372). Version 0.110.1
+  moved to Tauri 2.13, `gtk` 0.19, and `glib` 0.22 and removed the last
+  three (RUSTSEC-2024-0429, RUSTSEC-2024-0370, and RUSTSEC-2026-0543), whose
+  crates left `Cargo.lock`; none remains.
 - Dependabot **security** updates are the chosen update service, for
   `cargo`, `npm`, and `github-actions`. `.github/dependabot.yml` sets
   `open-pull-requests-limit: 0` for each, which turns version updates off and
