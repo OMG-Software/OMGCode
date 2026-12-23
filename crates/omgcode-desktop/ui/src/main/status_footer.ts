@@ -1,6 +1,6 @@
 import { button, el, neutralise, replaceChildren } from "../dom";
 import { api } from "../ipc/client";
-import type { BranchView, SessionSummary } from "../ipc/types";
+import type { BranchView, SessionSummary, SessionWorktreeView } from "../ipc/types";
 import type { ConnectionModel } from "./connection_state";
 
 export interface StatusFooterDeps {
@@ -16,8 +16,9 @@ export interface StatusFooterDeps {
 export interface StatusFooter {
   element: HTMLElement;
   /**
-   * Shows the session's workspace folder and reads its Git branch. A review session shows `folder`
-   * as given and reads no branch.
+   * Shows the session's workspace folder and reads its Git branch and, for a session worktree, the
+   * workspace it was made from, which then takes the place of `folder` (ADR-0164). A review session
+   * shows `folder` as given and reads no branch.
    */
   showSession(session: SessionSummary, folder: string): void;
   /** Shows how many approvals wait; the segment is hidden at zero. */
@@ -45,12 +46,15 @@ export function branchText(branch: BranchView): string {
 }
 
 /**
- * The bar along the bottom of the main window (ADR-0064): the open session's workspace, its Git
- * branch, and the approvals segment. It no longer offers a provider choice (ADR-0084); the composer
- * chooses the provider and model and shows a connection failure.
+ * The bar along the bottom of the main window (ADR-0064): the open session's workspace, the folder
+ * of its worktree when it has one (ADR-0164), its Git branch, and the approvals segment. It no
+ * longer offers a provider choice (ADR-0084); the composer chooses the provider and model and shows
+ * a connection failure.
  */
 export function createStatusFooter(deps: StatusFooterDeps): StatusFooter {
   const workspace = el("span", { class: "status-segment", text: "No session open" });
+  const worktree = el("span", { class: "status-segment muted" });
+  worktree.hidden = true;
   const registration = el("span", { class: "status-segment muted" });
   const branch = el("span", { class: "status-segment muted" });
   const approvalsText = el("span");
@@ -73,6 +77,7 @@ export function createStatusFooter(deps: StatusFooterDeps): StatusFooter {
     "footer",
     { class: "status-footer" },
     workspace,
+    worktree,
     registration,
     branch,
     approvals,
@@ -81,9 +86,20 @@ export function createStatusFooter(deps: StatusFooterDeps): StatusFooter {
   );
 
   let sessionId: string | null = null;
+  let sessionFolder = "";
   // Each read carries the counter it started with; a stale answer is dropped.
   let branchRead = 0;
   let disposed = false;
+
+  /** Shows the workspace and, to its right, the session's worktree when it runs in one. */
+  function showFolders(view: SessionWorktreeView | null): void {
+    replaceChildren(
+      workspace,
+      neutralise(`Workspace: ${view === null ? sessionFolder : view.workspace_folder}`),
+    );
+    replaceChildren(worktree, view === null ? null : neutralise(`Worktree: ${view.folder}`));
+    worktree.hidden = view === null;
+  }
 
   async function readBranch(): Promise<void> {
     const id = sessionId;
@@ -97,6 +113,7 @@ export function createStatusFooter(deps: StatusFooterDeps): StatusFooter {
       if (disposed || read !== branchRead) {
         return;
       }
+      showFolders(context.worktree);
       replaceChildren(branch, neutralise(branchText(context.branch)));
       replaceChildren(
         registration,
@@ -124,12 +141,14 @@ export function createStatusFooter(deps: StatusFooterDeps): StatusFooter {
       if (session.review !== null) {
         // A review session has no registered workspace and no Git branch to read (ADR-0144).
         sessionId = null;
+        showFolders(null);
         replaceChildren(workspace, neutralise(folder));
         void readBranch();
         return;
       }
       sessionId = session.session_id;
-      replaceChildren(workspace, neutralise(`Workspace: ${folder}`));
+      sessionFolder = folder;
+      showFolders(null);
       void readBranch();
     },
     setPending(count) {

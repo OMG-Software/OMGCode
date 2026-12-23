@@ -755,7 +755,17 @@ export interface BranchView {
 /** What the status bar shows about a session's workspace. */
 export interface SessionContext {
   workspace_registered: boolean;
+  /** Set for a session worktree (ADR-0164); `null` for an ordinary workspace. */
+  worktree: SessionWorktreeView | null;
   branch: BranchView;
+}
+
+/** A session worktree's folders, display text that is never sent back. */
+export interface SessionWorktreeView {
+  /** The folder of the workspace the worktree was made from. */
+  workspace_folder: string;
+  /** The worktree's own folder. */
+  folder: string;
 }
 
 /** The parts of a context estimate, in display order (ADR-0087). */

@@ -639,7 +639,17 @@ describe("mock backend", () => {
     const { workspaces } = (await invoke("workspace_list", {})) as WorkspaceList;
     const child = workspaces.find((w) => w.parent_workspace_id === parent);
     expect(child?.folder_display).toMatch(/\/\.worktrees\/.+-fix-the-build-[0-9a-f]{6}$/);
+    // The status bar names the parent's folder, the worktree's, and the worktree's branch.
     const recorded = (await invoke("settings_overview", {})) as SettingsOverview;
+    const recordedChild = recorded.workspaces.find((w) => w.workspace_id === child?.workspace_id);
+    expect(await invoke("session_context", { session_id: created.session_id })).toEqual({
+      workspace_registered: true,
+      worktree: {
+        workspace_folder: before.workspaces[0]?.folder_display,
+        folder: child?.folder_display,
+      },
+      branch: { state: "branch", name: recordedChild?.worktree_branch, note: null },
+    });
     expect(recorded.worktree_root).toBe(before.worktree_root_default);
     // A worktree follows its parent: its own preferences cannot change.
     await expect(

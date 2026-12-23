@@ -1214,6 +1214,8 @@ fn session_context_reads_the_workspace_branch_for_display() {
         .session_context(wire(session_request(session)))
         .expect("context");
     assert!(context.workspace_registered);
+    // An ordinary workspace is no session worktree (ADR-0164).
+    assert_eq!(context.worktree, None);
     assert_eq!(context.branch.state, BranchState::None);
     assert_eq!(context.branch.name, None);
 

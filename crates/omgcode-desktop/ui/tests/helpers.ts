@@ -166,6 +166,7 @@ export function mainHandlers(overrides: Record<string, Handler> = {}): Record<st
       connectionStatus({ reasoning_effort: args.reasoning_effort as ReasoningEffort | null }),
     session_context: () => ({
       workspace_registered: true,
+      worktree: null,
       branch: { state: "branch", name: "main", note: null },
     }),
     // The title's version and the update check, off (ADR-0162).

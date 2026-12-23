@@ -1642,7 +1642,7 @@ mark {
   display: none;
 }
 
-/* The bar along the bottom of the main window: workspace, branch, approvals, model (ADR-0064). */
+/* The bar along the bottom of the main window: workspace, worktree, branch, approvals (ADR-0064). */
 .status-footer {
   display: flex;
   gap: 14px;
@@ -1655,10 +1655,9 @@ mark {
   font-size: 12px;
 }
 
+/* A block, not a flex box, so that a path too long for the bar ends in an ellipsis. */
 .status-segment {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
+  display: block;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -1673,7 +1672,12 @@ mark {
   color: var(--muted);
 }
 
+/* Long paths give way to the approvals segment, so Review stays in reach. */
 .status-approvals {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 6px;
+  align-items: center;
   color: var(--accent-fg);
 }
 

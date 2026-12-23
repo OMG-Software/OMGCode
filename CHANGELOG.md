@@ -93,6 +93,16 @@ Changes are recorded here before a release version is assigned.
     guide's owner duties and code map name the audit and its exception
     rules.
 
+- Version 0.110.0: the `main` window's status bar shows a session worktree's
+  path to the right of its workspace
+  ([desktop interface](docs/desktop-interface.md)). **Workspace** now names the
+  workspace the worktree was made from; before, it showed the worktree's own
+  folder. A session outside a worktree shows no **Worktree** text. Both
+  folders are display text that `session_context` reads from the settings
+  store.
+  In a narrow window a long path ends in an ellipsis, and the approvals
+  segment keeps its **Review** button in view.
+
 - Version 0.109.0: one button repairs the sandbox access of every workspace,
   and a worktree's fetch accepts the notes VS Code keeps in a repository
   ([ADR-0181](docs/adr/0181-repair-every-sandbox-grant-at-once.md)).

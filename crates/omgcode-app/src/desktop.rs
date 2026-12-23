@@ -217,10 +217,11 @@ pub use self::wire::{
     SearchRoleDto, SessionContext, SessionCreateRequest, SessionEffortSelectRequest,
     SessionModelSelectRequest, SessionRequest, SessionSetup, SessionSetupChoice,
     SessionSetupProvider, SessionSkills, SessionStatus, SessionSummary, SessionTree,
-    SettingsOverview, SettingsRevisionRequest, SettingsScope, SkillOverrideView, SkillSettingView,
-    SnippetPart, ToolOutcomeDto, ToolchainProfileView, ToolsMode, TranscriptEntry, TranscriptPage,
-    TranscriptRequest, TreeRequest, TreeSort, TreeView, WorkspaceChoice, WorkspaceGroup,
-    WorkspaceInstructionsRequest, WorkspaceList, WorkspaceRevisionRequest, WorkspaceSettingsView,
+    SessionWorktreeView, SettingsOverview, SettingsRevisionRequest, SettingsScope,
+    SkillOverrideView, SkillSettingView, SnippetPart, ToolOutcomeDto, ToolchainProfileView,
+    ToolsMode, TranscriptEntry, TranscriptPage, TranscriptRequest, TreeRequest, TreeSort, TreeView,
+    WorkspaceChoice, WorkspaceGroup, WorkspaceInstructionsRequest, WorkspaceList,
+    WorkspaceRevisionRequest, WorkspaceSettingsView,
 };
 pub use self::workspace_entries::WorkspaceEntriesRequest;
 pub use self::workspace_file::{
