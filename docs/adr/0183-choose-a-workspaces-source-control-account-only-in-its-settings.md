@@ -23,9 +23,11 @@ model's commands.
 2. **The error points there.** When Git ran and failed,
    `worktree_fetch_failed` names the accounts the fetch had. A fetch that
    could not start keeps its own reason. When Git's text shows that the host
-   refused access, the error adds fixed advice: check that the token has not
-   expired, covers the repository, may read its contents, and is approved by
-   the organization, or turn on another account in the workspace's settings.
+   refused access or hides the repository, the error adds fixed advice: check
+   that an account is for origin's host, because Git sends a token only to its
+   own host; that the token has not expired, covers the repository, may read
+   its contents, and is approved by the organization; or turn on another
+   account in the workspace's settings.
    Git's text selects the advice and nothing else, and it stays escaped and
    bounded.
 3. **The help says so.** The help of the account switches names the

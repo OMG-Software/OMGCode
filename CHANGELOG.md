@@ -97,10 +97,11 @@ Changes are recorded here before a release version is assigned.
   account it used and what to check
   ([ADR-0183](docs/adr/0183-choose-a-workspaces-source-control-account-only-in-its-settings.md)).
   - When Git ran and failed, the error names the accounts the fetch had. When
-    Git's English text shows that the host refused access, it says to check
-    the token's expiry, repository access, permission to read contents, and
-    the organization's approval, or to turn on another account in the
-    workspace's settings.
+    Git's English text shows that the host refused access or hides the
+    repository, it says to check that an account is for origin's host, and the
+    token's expiry, repository access, permission to read contents, and
+    organization approval, or to turn on another account in the workspace's
+    settings.
   - The help of **Source control accounts** on a workspace's page now names the
     new-session fetch, and the new-session dialog's help names that setting.
   - No fetch against a real host was observed.

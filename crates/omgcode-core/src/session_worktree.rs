@@ -903,13 +903,25 @@ fn run_fetch(
 
 /// What Git prints when a host refuses a credential, asks for one, or hides a
 /// repository the credential does not cover. Git's own wording, in lower case.
-const ACCESS_REFUSALS: [&str; 5] = [
+const ACCESS_REFUSALS: [&str; 6] = [
     "returned error: 403",
     "returned error: 401",
     "authentication failed",
     "could not read username",
+    "could not read password",
     "repository not found",
 ];
+
+/// Whether Git's text says that the host refused access or hides the
+/// repository. For a 404 Git prints `repository '<url>' not found`, so the
+/// address splits that phrase.
+fn access_refused(stderr: &str) -> bool {
+    let text = stderr.to_lowercase();
+    ACCESS_REFUSALS.iter().any(|phrase| text.contains(phrase))
+        || text
+            .lines()
+            .any(|line| line.contains("repository '") && line.trim_end().ends_with("' not found"))
+}
 
 /// The text of a fetch that ran and did not succeed, shown beside the
 /// new-session controls: Git's message escaped for display, the source
@@ -927,18 +939,17 @@ fn fetch_failure(result: &RunResult, stderr: &str, accounts: &[String]) -> Strin
             names.join(", ")
         ),
     };
-    let text = stderr.to_lowercase();
-    let refused = ACCESS_REFUSALS.iter().any(|phrase| text.contains(phrase));
-    let advice = match (refused, accounts.is_empty()) {
+    let advice = match (access_refused(stderr), accounts.is_empty()) {
         (false, _) => "",
         (true, true) => {
             " A private repository needs one: turn one on in the workspace's settings, under Source control accounts."
         }
         (true, false) => {
-            " The host refused access. Check that the account's token has not expired, covers \
-             this repository, may read its contents, and is approved by the organization that \
-             owns it, or turn on another account in the workspace's settings, under Source \
-             control accounts."
+            " The host refused access or hides the repository. A token is sent only to its own \
+             account's host, so check that an account is for origin's host. Then check that its \
+             token has not expired, covers this repository, may read its contents, and is \
+             approved by the organization that owns it, or turn on another account in the \
+             workspace's settings, under Source control accounts."
         }
     };
     format!(
