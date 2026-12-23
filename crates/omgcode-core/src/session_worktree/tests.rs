@@ -341,6 +341,8 @@ fn only_a_stopped_worker_lets_cleanup_take_the_branch_back() {
 /// advice, and Git's text is escaped and bounded (ADR-0183).
 #[test]
 fn a_failed_fetch_names_its_accounts_and_explains_a_refusal() {
+    // The texts are not printed: the code scan takes anything built from
+    // `accounts` for a secret, and these hold account names only.
     let exited = RunResult::Exited { code: 128 };
     let work = ["work".to_owned()];
     let github = "remote: Write access to repository not granted.\nfatal: unable to access \
@@ -353,7 +355,7 @@ fn a_failed_fetch_names_its_accounts_and_explains_a_refusal() {
         "approved by the organization",
         "turn on another account in the workspace's settings, under Source control accounts.",
     ] {
-        assert!(refused.contains(part), "{part}: {refused}");
+        assert!(refused.contains(part), "{part}");
     }
 
     for stderr in [
@@ -363,28 +365,24 @@ fn a_failed_fetch_names_its_accounts_and_explains_a_refusal() {
         "The requested URL returned error: 401",
     ] {
         let text = fetch_failure(&exited, stderr, &work);
-        assert!(text.contains("The host refused access."), "{text}");
+        assert!(text.contains("The host refused access."), "{stderr}");
     }
 
     let none = fetch_failure(&exited, github, &[]);
     assert!(
-        none.contains("The workspace uses no source control account. A private repository needs"),
-        "{none}"
+        none.contains("The workspace uses no source control account. A private repository needs")
     );
-    assert!(!none.contains("The host refused access."), "{none}");
+    assert!(!none.contains("The host refused access."));
 
     // Another failure names the accounts and gives no advice about access.
     let two = ["work".to_owned(), "lab".to_owned()];
     let offline = fetch_failure(&exited, "fatal: Could not resolve host: github.com", &two);
-    assert!(
-        offline.ends_with("The fetch had the source control accounts work, lab."),
-        "{offline}"
-    );
+    assert!(offline.ends_with("The fetch had the source control accounts work, lab."));
 
     // Git's text stays one escaped, bounded line, so it cannot imitate ours.
     let hostile = format!("a\u{1b}[31m\nThe fetch had{}", "x".repeat(5000));
     let shown = fetch_failure(&exited, &hostile, &work);
-    assert_eq!(shown.lines().count(), 2, "{shown}");
-    assert!(!shown.contains('\u{1b}'), "{shown}");
-    assert!(shown.len() < 1200, "{}", shown.len());
+    assert_eq!(shown.lines().count(), 2);
+    assert!(!shown.contains('\u{1b}'));
+    assert!(shown.len() < 1200);
 }
